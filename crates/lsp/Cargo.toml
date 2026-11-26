@@ -104,6 +104,7 @@ test-support = []
 
 [dev-dependencies]
 borzoi-oracle-harness.workspace = true
+borzoi-verdict.workspace = true
 # Self-reference turns on `test-support` for the integration tests.
 borzoi = { path = ".", default-features = false, features = ["test-support"] }
 # The metric-path walk the stats dashboard plots by, so a generator's
@@ -119,6 +120,10 @@ borzoi-msbuild = { workspace = true, features = ["test-support"] }
 # `borzoi-corpus-diff`, used by `resolve_real_project_diff`.
 borzoi-sema = { workspace = true, features = ["test-support"] }
 proptest.workspace = true
+# The source scans that hold a table of consumers to the functions that read
+# a verdict (`tests/all/served_reference_grid.rs`).
+quote.workspace = true
+syn.workspace = true
 # The Markdown oracle for the XML-doc renderer: the property tests parse what the
 # renderer prints and check that every piece of doc text comes back as text,
 # never as Markdown structure. Test-only; the server never parses Markdown.
