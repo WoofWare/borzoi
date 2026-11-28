@@ -208,7 +208,7 @@ fn report_names(title: &str, counts: &BTreeMap<String, usize>) {
 /// Measured 2026-10-25 against the pinned SDK 10.0.401.
 #[test]
 #[ignore = "walks the whole pinned SDK chain; a measurement, run in CI's sweep lane"]
-fn the_unseeded_reserved_names_are_worth_four_expressions_and_thirty_conditions() {
+fn the_unseeded_reserved_names_are_worth_five_expressions_and_thirty_conditions() {
     let sdk = sdk_dir();
     let files = msbuild_files(&sdk);
     let census_seeds = seeded_props();
@@ -397,11 +397,13 @@ fn the_unseeded_reserved_names_are_worth_four_expressions_and_thirty_conditions(
 /// `(census seeds, + what we already seed, + what seeding work would add)`.
 /// The **third minus the second** is the value of the work; the second minus
 /// the first is an artefact of the census not seeding reserved names at all.
-/// Measured 2026-11-20, pinned SDK 10.0.401: up from (66, 77, 81) on
-/// 2026-10-25, the evaluator reducing more of the SDK's call expressions
-/// (#1009: `NormalizeDirectory`, version arguments spliced from text). The
-/// value of the work, the third minus the second, is unchanged.
-const EXPRESSION_STEPS: (usize, usize, usize) = (68, 80, 84);
+/// Measured 2026-11-29, pinned SDK 10.0.401: the third step up from 84 on
+/// 2026-11-20, so the work is worth one more expression: with `MSBuildVersion`
+/// seeded, `_MSBuildVersionMajorMinor`'s `Version.ToString(2)` reduces (#1219).
+/// On 2026-11-20 it was up from (66, 77, 81) on 2026-10-25, the evaluator
+/// reducing more of the SDK's call expressions (#1009: `NormalizeDirectory`,
+/// version arguments spliced from text).
+const EXPRESSION_STEPS: (usize, usize, usize) = (68, 80, 85);
 /// As [`EXPRESSION_STEPS`], for `Condition` attributes: up from
 /// (139, 155, 185) on 2026-10-25, by one at each step.
 const CONDITION_STEPS: (usize, usize, usize) = (140, 156, 186);

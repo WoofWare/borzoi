@@ -912,9 +912,29 @@ fn eval_string_member(
 }
 
 /// `System.Version` instance members: the paren-less `.Major`/`.Minor`/
-/// `.Build` components. An absent `Build` (a 2-component version) is `-1`,
-/// matching .NET. `.Revision` and any other member are declined.
+/// `.Build` components, and `ToString(fieldCount)`. An absent `Build` (a
+/// 2-component version) is `-1`, matching .NET. `.Revision` and any other
+/// member are declined.
+///
+/// `ToString(fieldCount)` is the first `fieldCount` components joined with
+/// `.`, for a count spelled as one ASCII digit no larger than the number of
+/// components (.NET throws past it). Every other spelling of the count
+/// declines. `version_to_string_sweep` holds it to MSBuild (#1219): every
+/// .NET SDK derives `_MSBuildVersionMajorMinor` as
+/// `[System.Version]::Parse('$(MSBuildVersion)').ToString(2)`.
 fn eval_version_member(components: &[i64], member: &Member<'_>) -> Result<Value, Failure> {
+    if member.name.eq_ignore_ascii_case("ToString")
+        && let Some([count]) = member.args.as_deref()
+    {
+        let &[digit @ b'0'..=b'9'] = count.as_bytes() else {
+            return Err(Unsupported);
+        };
+        let count = usize::from(digit - b'0');
+        return components
+            .get(..count)
+            .map(|fields| Value::Str(render_version(fields)))
+            .ok_or(Unsupported);
+    }
     // These are properties, not methods — a parenthesised form is not the
     // shape MSBuild binds, so decline it.
     if member.args.is_some() {

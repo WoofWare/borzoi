@@ -1208,3 +1208,178 @@ fn whitespace_variant_sweep_soak() {
     let census = whitespace_variant_sweep(&mut oracle, &mut rng, cases);
     eprintln!("property-body whitespace-variant soak: {census:?}");
 }
+
+/// `[System.Version]::Parse(v).ToString(n)` over versions drawn from an
+/// alphabet of components (zero, leading zeros, `Int32.MaxValue` and one
+/// past it, a sign, a letter, a space, nothing) at one to five fields, and
+/// field counts drawn from an alphabet of spellings (every digit, a negative,
+/// a leading zero or sign, whitespace around it, a quoted one, a property, a
+/// decimal, a hex literal, nothing), the version as a quoted literal and as a
+/// defined property's value. Graded certain-implies-exact against MSBuild.
+///
+/// The domain the evaluator commits on is closed: a version
+/// `[System.Version]::Parse` reads (2–4 fields of ASCII digits, each at most
+/// `Int32.MaxValue`), and a field count spelled as one ASCII digit no larger
+/// than the version's field count. Every such point must commit, to the first
+/// `n` fields with their leading zeros dropped, computed here independently,
+/// and MSBuild must give the same; every other point may decline. Every .NET
+/// SDK's `Microsoft.NETCoreSdk.BundledMSBuildInformation.props` derives
+/// `_MSBuildVersionMajorMinor` this way (#1219).
+#[test]
+fn version_to_string_sweep() {
+    const COMPONENTS: &[&str] = &[
+        "0",
+        "1",
+        "9",
+        "18",
+        "007",
+        "00",
+        "2147483647",
+        "2147483648",
+        "-1",
+        "+1",
+        "1a",
+        " 1",
+        "",
+    ];
+    const FIELD_COUNTS: &[&str] = &[
+        "0", "1", "2", "3", "4", "5", "9", "-1", "02", "+2", " 2", "2 ", "\t2", "\u{a0}2", "'2'",
+        "$(N)", "2.0", "0x2", "", "2, 3",
+    ];
+    let mut versions: Vec<String> = Vec::new();
+    for a in COMPONENTS {
+        for b in COMPONENTS {
+            versions.push(format!("{a}.{b}"));
+        }
+    }
+    let mut rng = SplitMix64(0x1219_7e25_10c0);
+    for fields in [1usize, 3, 4, 5] {
+        for _ in 0..40 {
+            let version: Vec<&str> = (0..fields)
+                .map(|_| COMPONENTS[rng.below(COMPONENTS.len())])
+                .collect();
+            versions.push(version.join("."));
+        }
+    }
+    // The SDK's own shape, at every field count it could be read with.
+    versions.push("18.9.11".to_owned());
+    versions.push("18.11.0.0".to_owned());
+    // Other one-argument members of `System.Version`, and case respellings of
+    // `ToString`, on a few versions: only `ToString`, in any case, is the
+    // domain.
+    const MEMBERS: &[&str] = &[
+        "ToString",
+        "tostring",
+        "TOSTRING",
+        "Equals",
+        "CompareTo",
+        "GetHashCode",
+        "TryFormat",
+    ];
+
+    /// The version's fields as `[System.Version]::Parse` reads them, where it
+    /// does: 2–4 fields of ASCII digits, each at most `Int32.MaxValue`.
+    fn parsed(version: &str) -> Option<Vec<u32>> {
+        let fields: Vec<&str> = version.split('.').collect();
+        if !(2..=4).contains(&fields.len()) {
+            return None;
+        }
+        fields
+            .iter()
+            .map(|field| {
+                if field.is_empty() || !field.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                field
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|n| *n <= i32::MAX as u64)
+                    .map(|n| n as u32)
+            })
+            .collect()
+    }
+
+    let mut oracle = Oracle::spawn();
+    let mut exact = 0usize;
+    let mut must_commit = 0usize;
+    let mut violations = Vec::new();
+    let points = versions
+        .iter()
+        .map(|version| (version.as_str(), "ToString"))
+        .chain(
+            ["1.02", "18.9.11", "1.2.3.4"]
+                .into_iter()
+                .flat_map(|version| MEMBERS[1..].iter().map(move |member| (version, *member))),
+        );
+    for (version, member) in points {
+        for count in FIELD_COUNTS {
+            let calls = [
+                (
+                    format!("$([System.Version]::Parse('{version}').{member}({count}))"),
+                    props(&[("N", "2")]),
+                ),
+                (
+                    format!("$([System.Version]::Parse($(V)).{member}({count}))"),
+                    props(&[("V", version), ("N", "2")]),
+                ),
+            ];
+            // The reference: in the domain, the first `n` fields, leading
+            // zeros dropped.
+            let in_domain = member.eq_ignore_ascii_case("ToString");
+            let reference = parsed(version).filter(|_| in_domain).and_then(|fields| {
+                let n = match count.as_bytes() {
+                    [digit @ b'0'..=b'9'] => usize::from(digit - b'0'),
+                    _ => return None,
+                };
+                (n <= fields.len()).then(|| {
+                    fields[..n]
+                        .iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(".")
+                })
+            });
+            for (value, props) in calls {
+                let committed = ours(&value, &props);
+                if let Some(reference) = &reference {
+                    must_commit += 1;
+                    if committed.as_deref() != Some(reference.as_str()) {
+                        violations.push(format!(
+                            "{value} under {props:?}: must commit {reference:?}, we give {committed:?}"
+                        ));
+                    }
+                }
+                let Some(committed) = committed else {
+                    continue;
+                };
+                exact += 1;
+                let theirs = oracle.expand(&format!("|{value}|"), &props);
+                let theirs = theirs.as_deref().map(|t| {
+                    t.strip_prefix('|')
+                        .and_then(|t| t.strip_suffix('|'))
+                        .expect("sentinels survive MSBuild expansion verbatim")
+                });
+                if theirs != Some(committed.as_str()) {
+                    violations.push(format!(
+                        "{value} under {props:?}: we commit {committed:?}, MSBuild gives {theirs:?}"
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "Version.ToString(n) sweep: {exact} committed, {must_commit} must commit, of {} versions",
+        versions.len()
+    );
+    assert!(
+        violations.is_empty(),
+        "{} violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+    // Anti-vacuity: the alphabets reach the domain at every field count.
+    assert!(
+        must_commit >= 300,
+        "too few in-domain points: {must_commit}"
+    );
+}
