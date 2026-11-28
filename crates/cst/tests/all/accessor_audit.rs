@@ -673,19 +673,27 @@ const ITERATOR_EXERCISES: &[IteratorExercise] = &[
     // `as_str` is private: every text reader below reaches it.
     ("SyntaxText::as_str", |f| {
         let t = text(f);
-        Box::new(move || drop(t.contains_char('.')))
+        Box::new(move || {
+            let _ = t.contains_char('.');
+        })
     }),
     ("SyntaxText::char_at", |f| {
         let t = text(f);
-        Box::new(move || drop(t.char_at(0.into())))
+        Box::new(move || {
+            let _ = t.char_at(0.into());
+        })
     }),
     ("SyntaxText::contains_char", |f| {
         let t = text(f);
-        Box::new(move || drop(t.contains_char('.')))
+        Box::new(move || {
+            let _ = t.contains_char('.');
+        })
     }),
     ("SyntaxText::find_char", |f| {
         let t = text(f);
-        Box::new(move || drop(t.find_char('.')))
+        Box::new(move || {
+            let _ = t.find_char('.');
+        })
     }),
     ("SyntaxText::for_each_chunk", |f| {
         let t = text(f);
@@ -693,59 +701,87 @@ const ITERATOR_EXERCISES: &[IteratorExercise] = &[
     }),
     ("SyntaxText::try_for_each_chunk", |f| {
         let t = text(f);
-        Box::new(move || drop(t.try_for_each_chunk(|_| Ok::<(), ()>(()))))
+        Box::new(move || {
+            let _ = t.try_for_each_chunk(|_| Ok::<(), ()>(()));
+        })
     }),
     ("Debug for SyntaxText::fmt", |f| {
         let t = text(f);
-        Box::new(move || drop(format!("{t:?}")))
+        Box::new(move || {
+            let _ = format!("{t:?}");
+        })
     }),
     ("Display for SyntaxText::fmt", |f| {
         let t = text(f);
-        Box::new(move || drop(t.to_string()))
+        Box::new(move || {
+            let _ = t.to_string();
+        })
     }),
     ("PartialEq for SyntaxText::eq", |f| {
         let t = text(f);
-        Box::new(move || drop(t == t.clone()))
+        Box::new(move || {
+            let _ = t == t.clone();
+        })
     }),
     ("PartialEq<&str> for SyntaxText::eq", |f| {
         let t = text(f);
-        Box::new(move || drop(t == "A.B"))
+        Box::new(move || {
+            let _ = t == "A.B";
+        })
     }),
     ("PartialEq<str> for SyntaxText::eq", |f| {
         let t = text(f);
-        Box::new(move || drop(t == *"A.B"))
+        Box::new(move || {
+            let _ = t == *"A.B";
+        })
     }),
     ("Iterator for SyntaxNodeChildren::next", |f| {
         let mut it = f.node.children();
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for SyntaxElementChildren::next", |f| {
         let mut it = f.node.children_with_tokens();
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for Descendants::next", |f| {
         let mut it = f.node.descendants();
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for DescendantsWhere::next", |f| {
         let mut it = f.node.descendants_where(|_| true);
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for TokensWhere::next", |f| {
         let mut it = f.node.tokens_where(|_| true);
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for DescendantsWithTokens::next", |f| {
         let mut it = f.node.descendants_with_tokens();
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for Preorder::next", |f| {
         let mut it = f.node.preorder();
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
     ("Iterator for PreorderWithTokens::next", |f| {
         let mut it = f.node.preorder_with_tokens();
-        Box::new(move || drop(it.next()))
+        Box::new(move || {
+            let _ = it.next();
+        })
     }),
 ];
 
