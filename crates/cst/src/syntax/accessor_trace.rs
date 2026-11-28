@@ -34,6 +34,20 @@
 //! handles has its role pinned, and exercised, by
 //! `crates/cst/tests/all/accessor_audit.rs`. A walk is held to
 //! [`Audit::unaccounted`] being empty.
+//!
+//! **Its domain** is in-repo tooling's: code written here, not code written
+//! to evade it. The audit holds a walk's child reads through the tree's
+//! handle API to the views. Out of its domain, each with its backstop where
+//! one exists:
+//! - a walk or accessor written to dodge it (an accessor that calls a view
+//!   and keeps some of its children; a navigation method that reads the
+//!   tree without its hook): backstopped by the syn scan that no accessor
+//!   names `view`, and by the closed role table, which every navigation
+//!   method and iterator of the handles must be in, its hook run;
+//! - the test-only reference tree (`reference_green`): refused, by the role
+//!   table, but its own API is not modelled;
+//! - reads made outside an audit's dynamic extent, before it starts or after
+//!   it ends: no backstop; a walk's test wraps the whole walk.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};

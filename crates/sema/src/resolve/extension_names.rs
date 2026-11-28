@@ -834,6 +834,16 @@ type T with
                 Whole,
                 NotCalled,
             ),
+            // No head identifier at all: an active pattern's name and an
+            // argument.
+            (
+                "static member (|Big|_|) x = None",
+                Result_::Unnamed,
+                Whole,
+                NotCalled,
+            ),
+            // Recovery leaves a head identifier with no segment.
+            ("member = 0", Result_::Unnamed, Whole, Whole),
             // Recovery leaves the `global` a token of the pattern.
             (
                 "member x.A.global = 0",
@@ -880,13 +890,11 @@ type T with
                 (false, false) => NotCalled,
                 (true, true) => panic!("{head:?}: one view both whole and refused"),
             };
-            let identifier = member_head.head().expect("a head identifier");
+            let identifier_view = member_head
+                .head()
+                .map_or(NotCalled, |identifier| what(identifier.syntax()));
             assert_eq!(
-                (
-                    result,
-                    what(member_head.syntax()),
-                    what(identifier.syntax())
-                ),
+                (result, what(member_head.syntax()), identifier_view),
                 (expected, pattern_view, head_view),
                 "{head:?}"
             );

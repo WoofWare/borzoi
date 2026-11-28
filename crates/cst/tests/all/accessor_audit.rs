@@ -269,7 +269,7 @@ const NAVIGATION: &[(&str, Role)] = {
         ("SyntaxNode::text_range", Pure),
         ("SyntaxNode::index", Pure),
         ("SyntaxNode::text", Refused),
-        ("SyntaxNode::reference_green", Pure),
+        ("SyntaxNode::reference_green", Refused),
         ("SyntaxNode::table_heap_bytes", Pure),
         ("SyntaxNode::structurally_eq", Refused),
         ("SyntaxNode::structure", Refused),
@@ -345,6 +345,12 @@ const NAVIGATION: &[(&str, Role)] = {
         // A value the refused `token_at_offset` computed.
         ("Iterator for TokenAtOffset::next", Pure),
         ("Iterator for TokenAtOffset::size_hint", Pure),
+        ("TokenAtOffset::map", Pure),
+        ("TokenAtOffset::right_biased", Pure),
+        ("TokenAtOffset::left_biased", Pure),
+        // Moves a refused walk past a subtree; reads no list.
+        ("Preorder::skip_subtree", Pure),
+        ("PreorderWithTokens::skip_subtree", Pure),
     ]
 };
 
@@ -376,13 +382,15 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
         };
         let ty = ty.path.segments.last().expect("a type").ident.to_string();
         let owner = match &imp.trait_ {
-            None if handles.contains(&ty.as_str()) => ty.clone(),
+            None if handles.contains(&ty.as_str()) || iterators.contains(&ty.as_str()) => {
+                ty.clone()
+            }
             None => continue,
             Some((_, tr, _)) => {
                 let tr = tr.segments.last().expect("a trait").ident.to_string();
                 let navigates = (handles.contains(&ty.as_str())
                     && matches!(tr.as_str(), "Display" | "Debug"))
-                    || (iterators.contains(&ty.as_str()) && tr == "Iterator");
+                    || iterators.contains(&ty.as_str());
                 if !navigates {
                     continue;
                 }
@@ -476,26 +484,30 @@ fn a_sibling_iterator_reports_its_parent_when_built() {
 /// No accessor calls a view, so every view that runs during an audit is the
 /// walk's own: an accessor that viewed a node and returned only some of its
 /// children would hand the walk the view's credit for children it never
-/// saw. Every method body in `union.rs`, closures included, is held to it.
+/// saw. Held at the token level: the identifier `view` appears nowhere in
+/// `union.rs`, so no method call, path (`LongIdent::view`), function value
+/// or macro argument can name one.
 #[test]
 fn no_accessor_calls_a_view() {
-    use syn::visit::Visit;
-    struct Views(Vec<String>);
-    impl<'a> Visit<'a> for Views {
-        fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
-            if call.method == "view" {
-                self.0
-                    .push(quote::ToTokens::to_token_stream(call).to_string());
+    fn views(tokens: proc_macro2::TokenStream, out: &mut Vec<String>) {
+        for tt in tokens {
+            match tt {
+                proc_macro2::TokenTree::Ident(id) if id == "view" => {
+                    out.push(format!("{id:?}"));
+                }
+                proc_macro2::TokenTree::Group(g) => views(g.stream(), out),
+                _ => {}
             }
-            syn::visit::visit_expr_method_call(self, call);
         }
     }
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/syntax/union.rs");
-    let file = syn::parse_file(&std::fs::read_to_string(path).expect("read union.rs"))
-        .expect("parse union.rs");
-    let mut views = Views(Vec::new());
-    views.visit_file(&file);
-    assert_eq!(views.0, Vec::<String>::new(), "accessors that call a view");
+    let tokens: proc_macro2::TokenStream = std::fs::read_to_string(path)
+        .expect("read union.rs")
+        .parse()
+        .expect("tokenize union.rs");
+    let mut found = Vec::new();
+    views(tokens, &mut found);
+    assert_eq!(found, Vec::<String>::new(), "`view` named in union.rs");
 }
 
 /// A subtree's text or shape, read inside an accessor during an audit, is a
@@ -601,6 +613,9 @@ const EXERCISES: &[Exercise] = {
             drop(f.node.child_or_token_at_range(f.node.text_range()))
         }),
         ("Display for SyntaxNode::fmt", |f| drop(f.node.to_string())),
+        ("SyntaxNode::reference_green", |f| {
+            drop(f.node.tree_top().reference_green())
+        }),
         ("SyntaxToken::next_sibling_or_token", |f| {
             drop(f.token.next_sibling_or_token())
         }),

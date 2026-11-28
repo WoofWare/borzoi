@@ -809,6 +809,8 @@ impl SyntaxNode {
     #[cfg(feature = "rowan-reference")]
     #[doc(hidden)]
     pub fn reference_green(&self) -> Option<&rowan::GreenNodeData> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a read of the reference tree");
         (self.id == 0).then(|| &*self.tree.green)
     }
 
