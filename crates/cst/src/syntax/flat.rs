@@ -887,6 +887,7 @@ impl SyntaxNode {
         super::accessor_trace::children_read(self);
         SyntaxNodeChildren {
             tree: self.tree.clone(),
+            #[cfg(feature = "accessor-trace")]
             parent: self.id,
             next: self.tree.first_child_or_token(self.id),
         }
@@ -898,6 +899,7 @@ impl SyntaxNode {
         super::accessor_trace::children_read(self);
         SyntaxElementChildren {
             tree: self.tree.clone(),
+            #[cfg(feature = "accessor-trace")]
             parent: self.id,
             next: self.tree.first_child_or_token(self.id),
         }
@@ -1439,6 +1441,7 @@ impl fmt::Display for SyntaxToken {
 pub struct SyntaxNodeChildren {
     tree: Shared<Tree>,
     /// The node whose children these are: each step reads its list.
+    #[cfg(feature = "accessor-trace")]
     parent: u32,
     next: u32,
 }
@@ -1470,6 +1473,7 @@ impl Iterator for SyntaxNodeChildren {
 pub struct SyntaxElementChildren {
     tree: Shared<Tree>,
     /// The node whose children these are: each step reads its list.
+    #[cfg(feature = "accessor-trace")]
     parent: u32,
     next: u32,
 }

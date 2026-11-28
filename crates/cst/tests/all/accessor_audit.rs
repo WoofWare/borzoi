@@ -619,6 +619,9 @@ const EXERCISES: &[Exercise] = {
 /// before the audit, and only stepped inside it.
 type IteratorExercise = (&'static str, fn(&Fixture) -> Box<dyn FnMut()>);
 
+/// A method or step to run under an audit, by name.
+type Run = (&'static str, Box<dyn FnMut()>);
+
 const ITERATOR_EXERCISES: &[IteratorExercise] = &[
     ("Iterator for SyntaxNodeChildren::next", |f| {
         let mut it = f.node.children();
@@ -691,7 +694,7 @@ fn every_navigation_hook_runs() {
             .expect("a role")
             .1
     };
-    let runs: Vec<(&str, Box<dyn FnMut()>)> = EXERCISES
+    let runs: Vec<Run> = EXERCISES
         .iter()
         .map(|(name, call)| {
             let f = Fixture {
@@ -715,7 +718,7 @@ fn every_navigation_hook_runs() {
                     (_, true) => fixture.token.parent().expect("a parent"),
                     (_, false) => fixture.node.parent().expect("a parent"),
                 };
-                let ((), seen) = audit(|| run());
+                let ((), seen) = audit(&mut run);
                 assert!(
                     seen.read.contains(&expected) && seen.read.len() == 1,
                     "`{name}` reported {:?}, not the `{:?}` its role names",
@@ -726,7 +729,7 @@ fn every_navigation_hook_runs() {
             Role::Refused => {
                 let refused = {
                     let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(|| run())))
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(&mut run)))
                         .is_err()
                 };
                 assert!(refused, "`{name}` is not refused during an audit");
