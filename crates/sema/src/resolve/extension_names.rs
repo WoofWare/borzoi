@@ -766,6 +766,48 @@ type T with
         assert!(statics.contains(&"op_Addition".to_owned()), "{n:?}");
     }
 
+    /// `head_name` declines on any child it does not account for, so it may
+    /// read a node only through that node's exhaustive view: every node an
+    /// accessor reads during it must have been viewed (#1161). Over every
+    /// long-identifier pattern of the shapes a member head takes, clean and
+    /// recovered.
+    #[test]
+    fn head_name_reads_no_node_it_did_not_view() {
+        use borzoi_cst::syntax::LongIdentPat;
+        use borzoi_cst::syntax::accessor_trace::audit;
+        let heads = [
+            "member s.A = 1",
+            "member s.G<'a> (x: 'a) = 1",
+            "member this.N(x) = x",
+            "member s.``Q R`` = 1",
+            "static member (+) (a: string, b: int) = 0",
+            "static member B () = 2",
+            "member _.(|Big|_|) x = None",
+            "member x.(|Big|_|) with get () = None",
+            "member s.C with get () = 3",
+            "member x.M(a = 1) = 0",
+            "member x.A.B.C y = 0",
+            "new (x: int) = T()",
+            "member s.Shout() = (1 +",
+            "member s.( |Big|_| ) (x: int) = None",
+        ];
+        let mut audited = 0;
+        for head in heads {
+            let src = format!("module M\ntype System.String with\n    {head}\n");
+            let parsed = parse(&src);
+            for l in parsed.root.descendants_of::<LongIdentPat>() {
+                let (_, seen) = audit(|| super::head_name(&l));
+                assert!(
+                    seen.unaccounted().is_empty(),
+                    "{head:?}: `head_name` read {:?} without viewing it",
+                    seen.unaccounted()
+                );
+                audited += 1;
+            }
+        }
+        assert!(audited >= heads.len(), "{audited} heads audited");
+    }
+
     #[test]
     fn a_marked_member_names_both_groups_and_its_accessors() {
         let src = "module M\ntype E =\n    [<Ext>]\n    static member Shout(s: string) = s\n";

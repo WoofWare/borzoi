@@ -46,6 +46,10 @@ test-support = []
 surface-reference = []
 
 [dev-dependencies]
+# `accessor-trace`, so a walk that must decline on a child it does not account
+# for can be held to reading no node it did not view
+# (`borzoi_cst::syntax::accessor_trace::audit`).
+borzoi-cst = { workspace = true, features = ["unstable-union", "accessor-trace"] }
 borzoi-oracle-harness.workspace = true
 # The metric-path walk the stats dashboard plots by, so a generator's
 # pinned metric namespace is read exactly as it is published.

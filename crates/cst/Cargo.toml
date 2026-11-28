@@ -13,8 +13,10 @@ text-size.workspace = true
 # Records which typed-AST accessors a computation reads
 # (`syntax::accessor_trace`). Test-only: the parser differential uses it to
 # check that its projection reads every accessor `borzoi-sema` and the LSP
-# read. The self-reference in `[dev-dependencies]` turns it on for this
-# crate's own tests.
+# read, and `accessor_trace::audit` to hold a walk that must decline on a
+# child it does not account for to reading no node it did not view. The
+# self-reference in `[dev-dependencies]` turns it on for this crate's own
+# tests; `borzoi-sema`'s dev-dependencies turn it on for its own.
 accessor-trace = []
 # Drives rowan's green-tree builder beside the syntax table's, asserts on
 # every parse that the two trees are the same, and keeps the green tree for

@@ -383,6 +383,8 @@ fn gen_view(view: &View, out: &mut String) {
          /// [`Parse::view`](crate::parser::Parse::view), which reads a parse\n\
          /// through a facade.)\n\
          pub fn view(&self) -> Result<Vec<{child}>, UnexpectedChild> {{\n\
+         #[cfg(feature = \"accessor-trace\")]\n\
+         crate::syntax::accessor_trace::classified(&self.0);\n\
          let parent = self.0.kind();\n\
          self.0\n\
          .children_with_tokens()\n\

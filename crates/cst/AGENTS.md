@@ -59,7 +59,11 @@ walk reads that way. The walk matches the variants without a wildcard, so a
 child kind the table comes to declare is a compile error there until it is
 handled; and `view-reference` fails this crate's tests when a parse that
 recovered from nothing holds a child under a viewed node that its view does
-not declare, so the table follows the parser.
+not declare, so the table follows the parser. Nothing stops a walk calling a
+filtering accessor on a node it never viewed, so its tests run it under
+`accessor_trace::audit` (the `accessor-trace` feature), which records every
+node whose child list an accessor read and every node a view classified, and
+assert that `Audit::unaccounted` is empty.
 
 ## Working here
 
