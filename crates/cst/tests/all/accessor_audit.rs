@@ -38,12 +38,41 @@ fn an_accessor_s_read_is_recorded_and_a_view_accounts_for_it() {
     assert!(seen.unaccounted().is_empty(), "{:?}", seen.unaccounted());
 }
 
-/// A walk's own `children()` is not an accessor's read: it sees every child.
+/// The walk's own child walk is a read like an accessor's: the audit's rule
+/// is that every list read is of a node the walk viewed whole.
 #[test]
-fn a_raw_child_walk_outside_any_accessor_is_not_a_read() {
+fn a_walk_s_own_child_walk_is_a_read() {
     let li = first::<LongIdent>("let x = A.B\n");
     let (_, seen) = audit(|| li.syntax().children_with_tokens().count());
-    assert!(seen.read.is_empty());
+    assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::LONG_IDENT]);
+}
+
+/// An iterator an accessor returns runs its reads when the walk polls it,
+/// after the accessor's call has closed: each is a read all the same.
+#[test]
+fn reads_an_returned_iterator_makes_later_are_reads() {
+    let li = first::<LongIdent>("let f = A.(|B|_|)\n");
+    let pattern_name = li
+        .syntax()
+        .children()
+        .next()
+        .expect("an active-pattern name");
+    let (n, seen) = audit(|| {
+        let iter = {
+            let _open = enter("test::returns_an_iterator");
+            li.syntax()
+                .children()
+                .filter(|n| n.first_child_or_token().is_some())
+        };
+        li.view().expect("declared children");
+        iter.count()
+    });
+    assert_eq!(n, 1);
+    assert!(
+        seen.read.contains(&pattern_name),
+        "the predicate read the child's list"
+    );
+    assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::ACTIVE_PAT_NAME]);
 }
 
 /// An accessor that reads a child's children (`GetSetMember::name` reads the
@@ -143,7 +172,14 @@ fn a_refused_view_accounts_for_nothing() {
     });
     assert_eq!(n, 3);
     assert!(seen.classified.is_empty());
+    assert!(seen.refused.contains(li.syntax()));
     assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::LONG_IDENT]);
+    // A walk that declines on the refusal reads nothing: the view's own
+    // reads are not the walk's.
+    let (_, seen) = audit(|| li.view().is_err());
+    assert!(seen.read.is_empty());
+    assert!(seen.refused.contains(li.syntax()));
+    assert!(seen.unaccounted().is_empty());
 }
 
 /// A parse made under an audit counts for nothing: the views the parse-time
@@ -314,8 +350,10 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
         };
         for item in imp.items {
             let syn::ImplItem::Fn(f) = item else { continue };
-            let public = matches!(f.vis, syn::Visibility::Public(_)) || imp.trait_.is_some();
-            if !public {
+            // Any method another module can call: `pub`, `pub(crate)`,
+            // `pub(super)` (the typed accessors live beside `flat`).
+            let callable = !matches!(f.vis, syn::Visibility::Inherited) || imp.trait_.is_some();
+            if !callable {
                 continue;
             }
             let body: String = f
@@ -429,4 +467,162 @@ fn structural_reads_inside_an_accessor_during_an_audit_are_refused() {
     }));
     assert!(refused(&|| drop(node.text())));
     assert!(refused(&|| drop(node.to_string())));
+}
+
+/// The fixture every navigation method is exercised on: a long identifier
+/// with siblings and a parent, and its first token.
+struct Fixture {
+    node: borzoi_cst::syntax::SyntaxNode,
+    token: borzoi_cst::syntax::SyntaxToken,
+}
+
+/// A call of each method whose role has a hook, on [`Fixture`].
+type Exercise = (&'static str, fn(&Fixture));
+
+const EXERCISES: &[Exercise] = {
+    use borzoi_cst::syntax::Direction;
+    &[
+        ("SyntaxNode::text", |f| drop(f.node.text())),
+        ("SyntaxNode::structurally_eq", |f| {
+            let _ = f.node.structurally_eq(&f.node);
+        }),
+        ("SyntaxNode::structure", |f| drop(f.node.structure())),
+        ("SyntaxNode::children", |f| drop(f.node.children())),
+        ("SyntaxNode::children_with_tokens", |f| {
+            drop(f.node.children_with_tokens())
+        }),
+        ("SyntaxNode::first_child", |f| drop(f.node.first_child())),
+        ("SyntaxNode::last_child", |f| drop(f.node.last_child())),
+        ("SyntaxNode::first_child_or_token", |f| {
+            drop(f.node.first_child_or_token())
+        }),
+        ("SyntaxNode::last_child_or_token", |f| {
+            drop(f.node.last_child_or_token())
+        }),
+        ("SyntaxNode::next_sibling", |f| drop(f.node.next_sibling())),
+        ("SyntaxNode::prev_sibling", |f| drop(f.node.prev_sibling())),
+        ("SyntaxNode::next_sibling_or_token", |f| {
+            drop(f.node.next_sibling_or_token())
+        }),
+        ("SyntaxNode::prev_sibling_or_token", |f| {
+            drop(f.node.prev_sibling_or_token())
+        }),
+        ("SyntaxNode::first_token", |f| drop(f.node.first_token())),
+        ("SyntaxNode::last_token", |f| drop(f.node.last_token())),
+        ("SyntaxNode::siblings", |f| {
+            drop(f.node.siblings(Direction::Next))
+        }),
+        ("SyntaxNode::siblings_with_tokens", |f| {
+            drop(f.node.siblings_with_tokens(Direction::Next))
+        }),
+        ("SyntaxNode::descendants", |f| drop(f.node.descendants())),
+        ("SyntaxNode::descendants_where", |f| {
+            drop(f.node.descendants_where(|_| true))
+        }),
+        ("SyntaxNode::descendants_of", |f| {
+            drop(f.node.descendants_of::<LongIdent>())
+        }),
+        ("SyntaxNode::tokens_where", |f| {
+            drop(f.node.tokens_where(|_| true))
+        }),
+        ("SyntaxNode::first_token_where", |f| {
+            drop(f.node.first_token_where(|_| true))
+        }),
+        ("SyntaxNode::last_token_where", |f| {
+            drop(f.node.last_token_where(|_| true))
+        }),
+        ("SyntaxNode::descendants_with_tokens", |f| {
+            drop(f.node.descendants_with_tokens())
+        }),
+        ("SyntaxNode::preorder", |f| drop(f.node.preorder())),
+        ("SyntaxNode::preorder_with_tokens", |f| {
+            drop(f.node.preorder_with_tokens())
+        }),
+        ("SyntaxNode::token_at_offset", |f| {
+            drop(f.node.token_at_offset(f.node.text_range().start()))
+        }),
+        ("SyntaxNode::covering_element", |f| {
+            drop(f.node.covering_element(f.node.text_range()))
+        }),
+        ("SyntaxNode::child_or_token_at_range", |f| {
+            drop(f.node.child_or_token_at_range(f.node.text_range()))
+        }),
+        ("Display for SyntaxNode::fmt", |f| drop(f.node.to_string())),
+        ("SyntaxToken::next_sibling_or_token", |f| {
+            drop(f.token.next_sibling_or_token())
+        }),
+        ("SyntaxToken::prev_sibling_or_token", |f| {
+            drop(f.token.prev_sibling_or_token())
+        }),
+        ("SyntaxToken::siblings_with_tokens", |f| {
+            drop(f.token.siblings_with_tokens(Direction::Next))
+        }),
+        ("SyntaxToken::next_token", |f| drop(f.token.next_token())),
+        ("SyntaxToken::prev_token", |f| drop(f.token.prev_token())),
+    ]
+};
+
+/// Each hook a method's role names runs, in the build every consumer links:
+/// the method, called under an audit, reports the node its role names, or
+/// (refused) panics inside an accessor. A hook spelled in the source but
+/// compiled out fails here.
+#[test]
+fn every_navigation_hook_runs() {
+    let li = first::<LongIdent>("let x = A.B\n");
+    let fixture = Fixture {
+        node: li.syntax().clone(),
+        token: li.idents().next().expect("a segment"),
+    };
+    let hooked: std::collections::BTreeSet<&str> = NAVIGATION
+        .iter()
+        .filter(|(_, role)| matches!(role, Role::OwnList | Role::ParentList | Role::Refused))
+        .map(|(name, _)| *name)
+        .collect();
+    let exercised: std::collections::BTreeSet<&str> = EXERCISES.iter().map(|(n, _)| *n).collect();
+    assert_eq!(
+        hooked, exercised,
+        "every hooked method is exercised, and only those"
+    );
+    let role = |name: &str| {
+        NAVIGATION
+            .iter()
+            .find(|(n, _)| *n == name)
+            .expect("a role")
+            .1
+    };
+    for (name, call) in EXERCISES {
+        match role(name) {
+            Role::OwnList | Role::ParentList => {
+                let expected = match (role(name), name.starts_with("SyntaxToken::")) {
+                    (Role::OwnList, _) => fixture.node.clone(),
+                    (_, true) => fixture.token.parent().expect("a parent"),
+                    (_, false) => fixture.node.parent().expect("a parent"),
+                };
+                let ((), seen) = audit(|| call(&fixture));
+                assert!(
+                    seen.read.contains(&expected) && seen.read.len() == 1,
+                    "`{name}` reported {:?}, not the `{:?}` its role names",
+                    seen.read.iter().map(|n| n.kind()).collect::<Vec<_>>(),
+                    expected.kind()
+                );
+            }
+            Role::Refused => {
+                let refused = {
+                    let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        audit(|| {
+                            let _open = enter("test::exercise");
+                            call(&fixture);
+                        })
+                    }))
+                    .is_err()
+                };
+                assert!(
+                    refused,
+                    "`{name}` is not refused inside an accessor during an audit"
+                );
+            }
+            Role::Pure | Role::Delegates => unreachable!("only hooked methods are exercised"),
+        }
+    }
 }

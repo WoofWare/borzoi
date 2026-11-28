@@ -16,22 +16,23 @@
 //! [`audit`] serves walks that must decline on a child they do not account for
 //! (#1161). An accessor filters its node's children by kind and skips the
 //! rest, so such a walk accounts for a node by reading it through its
-//! exhaustive child view (`view()`), which classifies every child. While an
-//! audit runs, every node whose child list an accessor reads (inside any open
-//! accessor call: the syntax tree's child-list and sibling methods report it,
-//! a sibling step reporting the parent) is [`Audit::read`], and every node a
-//! view classifies is [`Audit::classified`]. An accessor that walks a whole
-//! subtree, searches it by position or for its first or last token, or steps
+//! exhaustive child view (`view()`), which classifies every child. The rule
+//! the audit holds is bounded: **every node whose child list is read while it
+//! runs must be one the walk viewed whole.** A read is any child-list or
+//! sibling read of the tree's handles, wherever it happens (in an accessor's
+//! body, in an iterator an accessor returned and the walk polls later, or in
+//! the walk's own code), except the view's own; a sibling step reads its
+//! parent's list. Such reads are [`Audit::read`]; the nodes whose view the
+//! walk called and that classified every child are [`Audit::classified`], and
+//! those whose view refused a child [`Audit::refused`]. A view an accessor
+//! calls inside its own body counts for neither. Reading a whole subtree,
+//! searching it by position or for its first or last token, or stepping
 //! across the tree to a neighbouring token, reads lists the audit cannot name
-//! one by one, so it panics during an audit; none does. A view counts only
-//! when it classified every child, and only when the walk called it, not an
-//! accessor: a refused view, or one inside an accessor, accounts for nothing.
-//! Every navigation method of the tree's handles has its role here pinned by
-//! `crates/cst/tests/all/accessor_audit.rs`'s table, so a new one is
-//! classified before it can bypass the audit.
-//! The parser runs outside any audit. A walk is held to [`Audit::unaccounted`] being
-//! empty: a node it read through an accessor without viewing it is one whose
-//! skipped children it never saw.
+//! one by one: inside an accessor during an audit it panics (none does); a
+//! walk may make such a scan itself, which visits everything. The parser runs
+//! outside any audit. Every navigation method of the tree's handles has its
+//! role pinned, and exercised, by `crates/cst/tests/all/accessor_audit.rs`.
+//! A walk is held to [`Audit::unaccounted`] being empty.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
@@ -46,6 +47,9 @@ struct State {
     log: Option<BTreeSet<&'static str>>,
     /// The nodes read and classified while an [`audit`] runs.
     audit: Option<Audit>,
+    /// How many views are classifying on this thread: their own child-list
+    /// reads are no walk's.
+    viewing: u32,
 }
 
 thread_local! {
@@ -99,19 +103,21 @@ pub fn record<R>(f: impl FnOnce() -> R) -> (R, BTreeSet<&'static str>) {
     (result, read)
 }
 
-/// What an [`audit`] saw: the nodes whose children accessors read, and the
-/// nodes exhaustive views classified.
+/// What an [`audit`] saw: the nodes whose child lists were read, and the
+/// nodes whose views the walk called.
 #[derive(Default)]
 pub struct Audit {
-    /// Every node whose child list an open accessor call read.
+    /// Every node whose child list was read, other than by its view.
     pub read: HashSet<SyntaxNode>,
-    /// Every node whose `view()` ran.
+    /// Every node whose view the walk called and that classified every child.
     pub classified: HashSet<SyntaxNode>,
+    /// Every node whose view the walk called and that refused a child.
+    pub refused: HashSet<SyntaxNode>,
 }
 
 impl Audit {
-    /// The nodes read through an accessor and never classified, each by kind
-    /// and range, in source order.
+    /// The nodes whose child lists were read and that no whole view
+    /// classified, each by kind and range, in source order.
     pub fn unaccounted(&self) -> Vec<(SyntaxKind, TextRange)> {
         let mut out: Vec<(SyntaxKind, TextRange)> = self
             .read
@@ -148,13 +154,13 @@ pub fn audit<R>(f: impl FnOnce() -> R) -> (R, Audit) {
     (result, seen)
 }
 
-/// `node`'s child list is being read: an accessor's read when an accessor
-/// call is open and an [`audit`] runs. Called by every child-list method of
+/// `node`'s child list is being read: a read, while an [`audit`] runs and
+/// no view is classifying. Called by every child-list and sibling method of
 /// the syntax tree.
 pub(crate) fn children_read(node: &SyntaxNode) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        if s.depth > 0
+        if s.viewing == 0
             && let Some(audit) = s.audit.as_mut()
         {
             audit.read.insert(node.clone());
@@ -205,16 +211,36 @@ pub(crate) fn outside_audit<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-/// `node` was classified by its exhaustive view: every child accounted for.
-/// It counts only when the walk itself called the view: one an accessor
-/// calls inside its own body hands the walk only what that accessor picked.
-pub(crate) fn classified(node: &SyntaxNode) {
+/// A view classifying its node: its own child-list reads are no walk's.
+/// Dropping it (on return or unwind) ends the classification.
+pub(crate) struct Viewing(());
+
+/// Start a view's classification ([`Viewing`]).
+pub(crate) fn viewing() -> Viewing {
+    STATE.with(|s| s.borrow_mut().viewing += 1);
+    Viewing(())
+}
+
+impl Drop for Viewing {
+    fn drop(&mut self) {
+        STATE.with(|s| s.borrow_mut().viewing -= 1);
+    }
+}
+
+/// `node`'s view ran, classifying every child (`whole`) or refusing one. It
+/// counts only when the walk itself called the view: one an accessor calls
+/// inside its own body hands the walk only what that accessor picked.
+pub(crate) fn view_ran(node: &SyntaxNode, whole: bool) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
         if s.depth == 0
             && let Some(audit) = s.audit.as_mut()
         {
-            audit.classified.insert(node.clone());
+            if whole {
+                audit.classified.insert(node.clone());
+            } else {
+                audit.refused.insert(node.clone());
+            }
         }
     });
 }

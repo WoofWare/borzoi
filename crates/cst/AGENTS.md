@@ -61,9 +61,12 @@ handled; and `view-reference` fails this crate's tests when a parse that
 recovered from nothing holds a child under a viewed node that its view does
 not declare, so the table follows the parser. Nothing stops a walk calling a
 filtering accessor on a node it never viewed, so its tests run it under
-`accessor_trace::audit` (the `accessor-trace` feature), which records every
-node whose child list an accessor read and every node a view classified, and
-assert that `Audit::unaccounted` is empty.
+`accessor_trace::audit` (the `accessor-trace` feature) and assert that
+`Audit::unaccounted` is empty: every node whose child list is read while the
+audit runs (by an accessor, by an iterator one returned, or by the walk
+itself) must be one whose view the walk called and that classified every
+child. Every navigation method of the tree's handles has its role pinned and
+exercised in `tests/all/accessor_audit.rs`, so a new one cannot bypass it.
 
 ## Working here
 
