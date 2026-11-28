@@ -1,4 +1,4 @@
-//! Resolution and inference cost time linear in the length of every flat
+//! Resolution and inference cost work linear in the length of every flat
 //! repetition form of the grammar.
 //!
 //! A walk that re-reads what came before at each step — a scope scanned from
@@ -9,7 +9,7 @@
 //! a few thousand bindings takes seconds on every keystroke.
 //!
 //! Each shape is resolved and inferred at `n` and [`FACTOR`]` * n` repeats, and
-//! each walk's time must grow by at most [`MAX_RATIO`] (linear is 8, quadratic
+//! each walk's work must grow by at most [`MAX_RATIO`] (linear is 8, quadratic
 //! 64). A shape that nests once per repeat stops growing at the parser's
 //! height bound, so its ratio falls to about 1.
 //!
@@ -28,29 +28,31 @@
 //! earlier ones, statements, types, opens — which the grammar's table holds
 //! only in a form that binds or uses nothing.
 //!
-//! Timing is the measure because a cost per repeat is what is held, and only
-//! the clock sees every walk at once. The clock is the walking thread's CPU
-//! time ([`thread_cpu_time`](borzoi_oracle_harness::thread_cpu)), not the
-//! wall: the suite runs on loaded machines, where a wall clock reads a walk of
-//! a few milliseconds as however long the scheduler kept its thread off a
-//! core. What keeps the CPU time from flaking is the spread: load still slows
-//! each instruction somewhat (shared caches, a sibling hyperthread), but a
-//! quadratic walk grows 64x, so the bound sits a factor of four below it and
-//! twice above linear, and a shape over it is measured again, keeping each
-//! length's fastest run, before it fails.
+//! The measure is the instructions each walk retires
+//! ([`process_instructions`]). The count moves by a few percent between runs,
+//! however loaded the machine; a clock, even the thread's CPU clock, reads a
+//! walk as however fast a shared core ran it, which load moves by more than
+//! the bound's margin. Only the instruction count sees every walk at once: an
+//! allocation count misses a scan that allocates nothing, and a counter in
+//! the walk misses work outside the operation it counts. The kernel counts
+//! instructions per process, so the walks run in a child copy of the test
+//! binary ([`COST_CHILD`]), where no other test runs.
+//!
+//! Only macOS counts them, so on any other platform both tests are ignored:
+//! there they hold nothing. Every pre-push gate runs on macOS; CI's Linux
+//! runners do not run them (#1220).
 
 use std::path::PathBuf;
-use std::time::Duration;
 
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_oracle_harness::alloc_limit;
+use borzoi_oracle_harness::instructions::process_instructions;
 use borzoi_oracle_harness::repetition_shapes::{
     Case, Form, Kind, MODULE_NEST, SHAPES, SHORT, Shape, nestable_shapes, nested_in_modules_at,
     tallest_clean_count,
 };
 use borzoi_oracle_harness::stack_probe;
-use borzoi_oracle_harness::thread_cpu::cpu_timed;
 use borzoi_sema::{
     AssemblyEnv, ProjectFile, SourceFile, SyntaxRecovery, WALK_STACK_BYTES, infer_project,
     qualified_names, resolve_project_files,
@@ -63,18 +65,16 @@ use borzoi_sema::{
 /// resolution only 7.7x.
 const FACTOR: usize = 8;
 
-/// The most a walk's time may grow from `n` to [`FACTOR`]` * n` repeats: twice
+/// The most a walk's work may grow from `n` to [`FACTOR`]` * n` repeats: twice
 /// linear, and a quarter of quadratic.
 const MAX_RATIO: f64 = 16.0;
 
-/// Added to the allowance, so a walk too fast to time at either length (a
-/// shape the walk declines at once, a nested shape stopped at the bound) does
-/// not fail on the noise CPU time keeps.
-const SLACK: Duration = Duration::from_millis(20);
-
-/// How often a shape over the allowance is measured again before it fails:
-/// each length keeps its fastest run, which a loaded machine slows least.
-const RETRIES: usize = 3;
+/// Added to the instructions allowed, so a walk that does almost nothing at
+/// either length (a shape the walk declines at once, a nested shape stopped
+/// at the bound) does not fail on the instructions the kernel spends in the
+/// process meanwhile, which vary from run to run. Well under a thousandth of
+/// a typical long walk.
+const INSTRUCTION_SLACK: u64 = 1_000_000;
 
 /// The repeat count at the short length. `BORZOI_SCALING_N` overrides it.
 const N: usize = 512;
@@ -184,9 +184,19 @@ fn parse_kind(kind: Kind, src: &str) -> borzoi_cst::parser::Parse {
     }
 }
 
-/// The calling thread's CPU time resolving, then (if `infer`) inferring, `src`
-/// as a one-file project.
-fn walk_times(kind: Kind, src: &str, infer: bool) -> (Duration, Duration) {
+/// Run `f`, and return its result with the instructions the process retired
+/// meanwhile. No other thread may run meanwhile: the count is the whole
+/// process's.
+fn instructions_in<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let count = || process_instructions().expect("the platform counts retired instructions");
+    let before = count();
+    let value = f();
+    (value, count() - before)
+}
+
+/// What resolving, then (if `infer`) inferring, `src` as a one-file project
+/// cost, in instructions: `[resolution, inference]`.
+fn walk_work(kind: Kind, src: &str, infer: bool) -> [u64; 2] {
     let parsed = parse_kind(kind, src);
     let root = parsed.root.clone();
     let (file, path) = match kind {
@@ -204,14 +214,14 @@ fn walk_times(kind: Kind, src: &str, infer: bool) -> (Duration, Duration) {
         .expect("one name per file");
     let files = vec![ProjectFile::new(file, qnof, SyntaxRecovery::of(&parsed))];
     let env = AssemblyEnv::default();
-    let (resolved, resolving) = cpu_timed(|| resolve_project_files(&files, &env));
-    let ((), inferring) = cpu_timed(|| {
+    let (resolved, resolving) = instructions_in(|| resolve_project_files(&files, &env));
+    let ((), inferring) = instructions_in(|| {
         if infer {
             drop(infer_project(&files, &resolved, &env));
         }
     });
     drop(resolved);
-    (resolving, inferring)
+    [resolving, inferring]
 }
 
 /// `shape` at `n` repeats, after the prelude where it can stand.
@@ -224,59 +234,189 @@ fn source(shape: &'static Shape, n: usize) -> String {
     .source(n)
 }
 
-/// A shape's fastest times at `n` and [`FACTOR`]` * n` over `runs` runs each.
-#[derive(Clone, Copy)]
-struct Timing {
-    short: (Duration, Duration),
-    long: (Duration, Duration),
+/// One measured pair of sources: the instructions each walk retired on the
+/// short source and on the long one, which is [`FACTOR`] times longer or
+/// taller.
+#[derive(Clone, Debug)]
+struct Measured {
+    /// What the failure message calls the pair.
+    label: String,
+    /// The name of the shape both sources repeat, which [`EXEMPT`] lists.
+    shape: String,
+    /// The two sizes, in words.
+    sizes: String,
+    /// `[resolution, inference]` on the short source.
+    short: [u64; 2],
+    /// `[resolution, inference]` on the long source.
+    long: [u64; 2],
 }
 
-impl Timing {
-    fn measure(shape: &'static Shape, n: usize, runs: usize) -> Timing {
-        Timing::measure_sources(
-            shape.kind,
-            &source(shape, n),
-            &source(shape, FACTOR * n),
-            !exempt(shape, Walk::Inference),
-            runs,
+impl Measured {
+    /// Walk `short_src` and then `long_src`, inferring each unless `shape`'s
+    /// inference is [`exempt`]. Run in [`COST_CHILD`], alone in its process.
+    fn measure(
+        label: String,
+        shape: &'static Shape,
+        sizes: String,
+        short_src: &str,
+        long_src: &str,
+    ) -> Measured {
+        let infer = !exempt(shape, Walk::Inference);
+        let (short, long) = on_case_stack(|| {
+            let short = walk_work(shape.kind, short_src, infer);
+            let long = walk_work(shape.kind, long_src, infer);
+            (short, long)
+        });
+        Measured {
+            label,
+            shape: shape.name.to_string(),
+            sizes,
+            short,
+            long,
+        }
+    }
+
+    /// The walks not [`exempt`] whose instructions grew past the bound,
+    /// described.
+    fn over(&self) -> Vec<String> {
+        let shape = SHAPES
+            .iter()
+            .chain(FLAT_FORMS)
+            .find(|shape| shape.name == self.shape)
+            .unwrap_or_else(|| panic!("the child measured an unknown shape {}", self.shape));
+        [Walk::Resolution, Walk::Inference]
+            .into_iter()
+            .zip(self.short.into_iter().zip(self.long))
+            .filter(|&(walk, (short, long))| {
+                !exempt(shape, walk) && long > (short as f64 * MAX_RATIO) as u64 + INSTRUCTION_SLACK
+            })
+            .map(|(walk, (short, long))| {
+                format!(
+                    "{}: {walk:?} retired {short} -> {long} instructions ({:.1}x) at {}",
+                    self.label,
+                    long as f64 / short.max(1) as f64,
+                    self.sizes
+                )
+            })
+            .collect()
+    }
+
+    /// One `|`-separated entry of a [`cost_probe_child`] report.
+    fn spell(&self) -> String {
+        let [rs, is] = self.short;
+        let [rl, il] = self.long;
+        format!(
+            "{}|{}|{}|{rs} {is} {rl} {il}",
+            self.label, self.shape, self.sizes
         )
     }
 
-    /// The fastest times of `short_src` and `long_src` over `runs` runs each.
-    fn measure_sources(
-        kind: Kind,
-        short_src: &str,
-        long_src: &str,
-        infer: bool,
-        runs: usize,
-    ) -> Timing {
-        let mut timing: Option<Timing> = None;
-        for _ in 0..runs {
-            let short = walk_times(kind, short_src, infer);
-            let long = walk_times(kind, long_src, infer);
-            timing = Some(match timing {
-                None => Timing { short, long },
-                Some(t) => Timing {
-                    short: (t.short.0.min(short.0), t.short.1.min(short.1)),
-                    long: (t.long.0.min(long.0), t.long.1.min(long.1)),
-                },
-            });
+    fn parse(entry: &str) -> Measured {
+        let mut fields = entry.split('|');
+        let (Some(label), Some(shape), Some(sizes), Some(counts), None) = (
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+            fields.next(),
+        ) else {
+            panic!("a label, a shape, sizes and counts: {entry:?}");
+        };
+        let counts: Vec<u64> = counts
+            .split(' ')
+            .map(|count| count.parse().expect("an instruction count"))
+            .collect();
+        let [rs, is, rl, il] = counts[..] else {
+            panic!("four counts: {entry:?}");
+        };
+        let (short, long) = ([rs, is], [rl, il]);
+        Measured {
+            label: label.to_string(),
+            shape: shape.to_string(),
+            sizes: sizes.to_string(),
+            short,
+            long,
         }
-        timing.expect("at least one run")
     }
+}
 
-    /// The walks not `exempt` whose time grew past the bound:
-    /// `(walk, short, long)`.
-    fn over(&self, exempt: impl Fn(Walk) -> bool) -> Vec<(Walk, Duration, Duration)> {
-        let allowed = |short: Duration| short.mul_f64(MAX_RATIO) + SLACK;
-        [
-            (Walk::Resolution, self.short.0, self.long.0),
-            (Walk::Inference, self.short.1, self.long.1),
-        ]
-        .into_iter()
-        .filter(|&(walk, short, long)| !exempt(walk) && long > allowed(short))
-        .collect()
+/// The [`cost_probe_child`] entry's path, for
+/// [`run_case`](stack_probe::run_case).
+const COST_CHILD: &str = "walk_cost_scaling::cost_probe_child";
+
+/// The variable a [`cost_probe_child`] reads its case from: which test's
+/// pairs to measure, `flat` or `height`.
+const COST_CASE_VAR: &str = "BORZOI_SEMA_WALK_COST_CASE";
+
+/// Child entry: measure every pair of one test, alone in its process so the
+/// instructions it counts are its walks' alone, and report them as
+/// [`Measured`] entries joined by `;`.
+#[test]
+#[ignore = "child-process entry for walk_cost_scaling's work probe"]
+fn cost_probe_child() {
+    let Some(case) = stack_probe::requested_case(COST_CASE_VAR) else {
+        return;
+    };
+    let measured = match case.as_str() {
+        "flat" => flat_pairs(),
+        "height" => on_case_stack(height_pairs)
+            .into_iter()
+            .filter(|pair| selected(pair.shape.name))
+            .map(|pair| {
+                Measured::measure(
+                    pair.name,
+                    pair.shape,
+                    format!("{FACTOR}x the height"),
+                    &pair.short,
+                    &pair.long,
+                )
+            })
+            .collect(),
+        other => panic!("an unknown cost case {other:?}"),
+    };
+    let facts = measured
+        .iter()
+        .map(Measured::spell)
+        .collect::<Vec<_>>()
+        .join(";");
+    stack_probe::report(&facts);
+}
+
+/// Measure `case`'s pairs in a [`cost_probe_child`], print each, and fail
+/// naming every walk whose work grew past the bound.
+fn assert_linear(case: &str, what: &str) {
+    let facts = match stack_probe::run_case(COST_CHILD, COST_CASE_VAR, case) {
+        stack_probe::Outcome::Survived(facts) => facts,
+        stack_probe::Outcome::Overflowed => panic!("the {case} cost probe overflowed"),
+    };
+    let mut failures = Vec::new();
+    let mut entries = 0;
+    for entry in facts.split(';').filter(|entry| !entry.is_empty()) {
+        let measured = Measured::parse(entry);
+        println!(
+            "{:28} instructions: resolution {} -> {}, inference {} -> {}",
+            measured.label,
+            measured.short[0],
+            measured.long[0],
+            measured.short[1],
+            measured.long[1],
+        );
+        failures.extend(measured.over());
+        entries += 1;
     }
+    assert!(entries > 0, "the {case} cost probe measured nothing");
+    assert!(
+        failures.is_empty(),
+        "walks grew faster than {MAX_RATIO}x over {what}:\n{}",
+        failures.join("\n")
+    );
+}
+
+/// Whether `BORZOI_SCALING_ONLY`, when set, selects the shape named `name`.
+fn selected(name: &str) -> bool {
+    std::env::var("BORZOI_SCALING_ONLY")
+        .ok()
+        .is_none_or(|only| only.split(',').any(|o| o == name))
 }
 
 /// Run `f` on a thread with [`WALK_STACK_BYTES`] of stack: a nesting shape
@@ -312,24 +452,15 @@ fn indented_count(shape: &'static Shape, n: usize) -> usize {
     (n / 4).min(tallest / FACTOR)
 }
 
-#[test]
-fn every_flat_repetition_walks_in_linear_time() {
+/// Every flat repetition form's pair, at `n` and [`FACTOR`]` * n` repeats
+/// (`BORZOI_SCALING_N` overrides `n`), measured. Run in [`COST_CHILD`].
+fn flat_pairs() -> Vec<Measured> {
     let n = std::env::var("BORZOI_SCALING_N")
         .ok()
         .map_or(N, |s| s.parse().expect("BORZOI_SCALING_N is a count"));
-    for (name, _, _) in EXEMPT {
-        assert!(
-            SHAPES.iter().chain(FLAT_FORMS).any(|s| s.name == *name),
-            "exempt shape {name} is not a shape"
-        );
-    }
-    let only = std::env::var("BORZOI_SCALING_ONLY").ok();
-    let mut failures = Vec::new();
+    let mut measured = Vec::new();
     for shape in SHAPES.iter().chain(FLAT_FORMS) {
-        if only
-            .as_deref()
-            .is_some_and(|only| !only.split(',').any(|o| o == shape.name))
-        {
+        if !selected(shape.name) {
             continue;
         }
         let n = if shape.indent > 0 {
@@ -347,29 +478,30 @@ fn every_flat_repetition_walks_in_linear_time() {
         } else {
             n
         };
-        let mut timing = on_case_stack(|| Timing::measure(shape, n, 1));
-        println!(
-            "{:28} resolution {:?} -> {:?}, inference {:?} -> {:?}",
-            shape.name, timing.short.0, timing.long.0, timing.short.1, timing.long.1
-        );
-        let exempt = |walk| exempt(shape, walk);
-        if !timing.over(exempt).is_empty() {
-            timing = on_case_stack(|| Timing::measure(shape, n, RETRIES));
-        }
-        for (walk, short, long) in timing.over(exempt) {
-            failures.push(format!(
-                "{}: {walk:?} took {short:?} at {n} repeats and {long:?} at {} ({:.1}x)",
-                shape.name,
-                FACTOR * n,
-                long.as_secs_f64() / short.as_secs_f64().max(1e-9),
-            ));
-        }
+        measured.push(Measured::measure(
+            shape.name.to_string(),
+            shape,
+            format!("{n} -> {} repeats", FACTOR * n),
+            &source(shape, n),
+            &source(shape, FACTOR * n),
+        ));
     }
-    assert!(
-        failures.is_empty(),
-        "walks grew faster than {MAX_RATIO}x from n to {FACTOR}n repeats:\n{}",
-        failures.join("\n")
-    );
+    measured
+}
+
+#[test]
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "only macOS counts retired instructions"
+)]
+fn every_flat_repetition_walks_in_linear_work() {
+    for (name, _, _) in EXEMPT {
+        assert!(
+            SHAPES.iter().chain(FLAT_FORMS).any(|s| s.name == *name),
+            "exempt shape {name} is not a shape"
+        );
+    }
+    assert_linear("flat", &format!("{FACTOR}x the repeats"));
 }
 
 /// The most repeats of a shape's body under nested modules: long enough that
@@ -461,52 +593,18 @@ fn height_pairs() -> Vec<HeightPair> {
 }
 
 #[test]
-fn every_nesting_walks_in_linear_time_in_its_height() {
-    let only = std::env::var("BORZOI_SCALING_ONLY").ok();
-    let pairs = on_case_stack(height_pairs);
-    let mut failures = Vec::new();
-    for pair in pairs {
-        if only
-            .as_deref()
-            .is_some_and(|only| !only.split(',').any(|o| o == pair.shape.name))
-        {
-            continue;
-        }
-        let infer = !exempt(pair.shape, Walk::Inference);
-        let measure = |runs| {
-            on_case_stack(|| {
-                Timing::measure_sources(pair.shape.kind, &pair.short, &pair.long, infer, runs)
-            })
-        };
-        let mut timing = measure(1);
-        println!(
-            "{:28} resolution {:?} -> {:?}, inference {:?} -> {:?}",
-            pair.name, timing.short.0, timing.long.0, timing.short.1, timing.long.1
-        );
-        let exempt = |walk| exempt(pair.shape, walk);
-        if !timing.over(exempt).is_empty() {
-            timing = measure(RETRIES);
-        }
-        for (walk, short, long) in timing.over(exempt) {
-            failures.push(format!(
-                "{}: {walk:?} took {short:?} and {long:?} at {FACTOR}x the height ({:.1}x)",
-                pair.name,
-                long.as_secs_f64() / short.as_secs_f64().max(1e-9),
-            ));
-        }
-    }
-    assert!(
-        failures.is_empty(),
-        "walks grew faster than {MAX_RATIO}x over {FACTOR}x the tree height:\n{}",
-        failures.join("\n")
-    );
+#[cfg_attr(
+    not(target_os = "macos"),
+    ignore = "only macOS counts retired instructions"
+)]
+fn every_nesting_walks_in_linear_work_in_its_height() {
+    assert_linear("height", &format!("{FACTOR}x the tree height"));
 }
 
 /// The most the memory a resolution holds may grow from a layout-nested
-/// shape's depth `d` to [`FACTOR`]` * d`. Unlike time, the bytes a walk holds
-/// are the same on every run and every machine, so the bound sits nearer
-/// linear (8) than the timing tests' [`MAX_RATIO`] does, and far below
-/// quadratic (64).
+/// shape's depth `d` to [`FACTOR`]` * d`. The bytes a walk holds are the same
+/// on every run and every machine, so the bound sits nearer linear (8) than
+/// [`MAX_RATIO`] does, and far below quadratic (64).
 const MAX_MEMORY_RATIO: f64 = 12.0;
 
 /// `nested_modules` under a `module` header: an anonymous root's modules
@@ -624,8 +722,8 @@ fn memory_probe_child() {
 
 /// A walk that copies the enclosing container's path at every nested module
 /// holds `d` paths of up to `d` segments at a depth of `d`: quadratic in the
-/// nesting, and invisible to the timing tests at any depth the parser
-/// accepts, where the copies are cheap beside the rest of the walk. The bytes
+/// nesting, and invisible to the work tests at any depth the parser accepts,
+/// where the copies are cheap beside the rest of the walk. The bytes
 /// the walk holds see it exactly. Each layout-nested shape is resolved at an
 /// eighth of its tallest clean count and at that count, both parsing cleanly,
 /// so neither depth measures a recovered tail.
@@ -785,8 +883,9 @@ fn allocation_probe_child() {
 /// it at every enclosing container's path, copying and hashing that path
 /// each time. The copies are freed at once, so the bytes the walk holds
 /// ([`nested_modules_resolve_in_linear_memory_in_their_depth`]) do not see
-/// them, and at a few dozen uses the timing tests read them as noise; the
-/// allocation count sees them exactly.
+/// them, and at a few dozen uses they are too small a share of the walk for
+/// the work tests' bound to see; the allocation count under the same modules
+/// with and without the body sees them exactly.
 ///
 /// The nested modules cost allocations quadratic in their depth themselves:
 /// the result names each one's export by its full qualified path. So what is

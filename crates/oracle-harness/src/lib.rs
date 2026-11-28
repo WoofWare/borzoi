@@ -39,6 +39,7 @@ pub mod corpus_key;
 pub mod fcs_position;
 pub mod fsc_args;
 pub mod hostile;
+pub mod instructions;
 pub mod manifest;
 pub mod module_tree;
 pub mod msbuild_oracle;
@@ -50,7 +51,6 @@ pub mod project_graph;
 pub mod repetition_shapes;
 pub mod restore_globals;
 pub mod stack_probe;
-pub mod thread_cpu;
 pub mod workload_oracle;
 pub mod xml_pump;
 
