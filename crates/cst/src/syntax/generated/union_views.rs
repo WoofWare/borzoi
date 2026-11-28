@@ -177,14 +177,19 @@ impl LongIdentPat {
     /// [`Parse::view`](crate::parser::Parse::view), which reads a parse
     /// through a facade.)
     pub fn view(&self) -> Result<Vec<LongIdentPatChild>, UnexpectedChild> {
-        #[cfg(feature = "accessor-trace")]
-        crate::syntax::accessor_trace::classified(&self.0);
         let parent = self.0.kind();
-        self.0
+        let children: Result<Vec<LongIdentPatChild>, UnexpectedChild> = self
+            .0
             .children_with_tokens()
             .filter(|el| !el.kind().is_trivia())
             .map(|el| LongIdentPatChild::classify(parent, el))
-            .collect()
+            .collect();
+        // Only a view that classified every child accounts for the node.
+        #[cfg(feature = "accessor-trace")]
+        if children.is_ok() {
+            crate::syntax::accessor_trace::classified(&self.0);
+        }
+        children
     }
 }
 
@@ -266,14 +271,19 @@ impl LongIdent {
     /// [`Parse::view`](crate::parser::Parse::view), which reads a parse
     /// through a facade.)
     pub fn view(&self) -> Result<Vec<LongIdentChild>, UnexpectedChild> {
-        #[cfg(feature = "accessor-trace")]
-        crate::syntax::accessor_trace::classified(&self.0);
         let parent = self.0.kind();
-        self.0
+        let children: Result<Vec<LongIdentChild>, UnexpectedChild> = self
+            .0
             .children_with_tokens()
             .filter(|el| !el.kind().is_trivia())
             .map(|el| LongIdentChild::classify(parent, el))
-            .collect()
+            .collect();
+        // Only a view that classified every child accounts for the node.
+        #[cfg(feature = "accessor-trace")]
+        if children.is_ok() {
+            crate::syntax::accessor_trace::classified(&self.0);
+        }
+        children
     }
 }
 

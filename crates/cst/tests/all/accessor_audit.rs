@@ -131,3 +131,58 @@ fn nested_audits_each_see_their_own() {
         [SyntaxKind::MODULE_OR_NAMESPACE]
     );
 }
+
+/// A view that refuses a child accounts for nothing: a walk that reads the
+/// node through a filtering accessor after the refusal is caught.
+#[test]
+fn a_refused_view_accounts_for_nothing() {
+    let li = first::<LongIdent>("let g = f (Some t.) t.Name\n");
+    let (n, seen) = audit(|| {
+        assert!(li.view().is_err(), "the debris is refused");
+        li.idents().count()
+    });
+    assert_eq!(n, 3);
+    assert!(seen.classified.is_empty());
+    assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::LONG_IDENT]);
+}
+
+/// A parse made under an audit counts for nothing: the views the parse-time
+/// check calls do not account for the walk's reads.
+#[test]
+fn a_parse_inside_an_audit_earns_nothing() {
+    let ((), seen) = audit(|| {
+        let li = first::<LongIdent>("let x = A.B\n");
+        li.idents().for_each(drop);
+    });
+    assert!(seen.classified.is_empty());
+    assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::LONG_IDENT]);
+}
+
+/// A search by position or for a first or last token descends through child
+/// lists the audit cannot name one by one: refused inside an accessor during
+/// an audit. A child at a range reads its node's own list.
+#[test]
+fn positional_searches_inside_an_accessor_during_an_audit_are_refused() {
+    let li = first::<LongIdent>("let x = A.B\n");
+    let node = li.syntax().clone();
+    let range = node.text_range();
+    let refused = |f: &dyn Fn()| {
+        let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            audit(|| {
+                let _open = enter("test::position");
+                f();
+            })
+        }))
+        .is_err()
+    };
+    assert!(refused(&|| drop(node.first_token())));
+    assert!(refused(&|| drop(node.last_token())));
+    assert!(refused(&|| drop(node.token_at_offset(range.start()))));
+    assert!(refused(&|| drop(node.covering_element(range))));
+    let (_, seen) = audit(|| {
+        let _open = enter("test::range");
+        node.child_or_token_at_range(range)
+    });
+    assert!(seen.read.contains(&node));
+}

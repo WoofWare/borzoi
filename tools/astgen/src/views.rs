@@ -383,14 +383,18 @@ fn gen_view(view: &View, out: &mut String) {
          /// [`Parse::view`](crate::parser::Parse::view), which reads a parse\n\
          /// through a facade.)\n\
          pub fn view(&self) -> Result<Vec<{child}>, UnexpectedChild> {{\n\
-         #[cfg(feature = \"accessor-trace\")]\n\
-         crate::syntax::accessor_trace::classified(&self.0);\n\
          let parent = self.0.kind();\n\
-         self.0\n\
+         let children: Result<Vec<{child}>, UnexpectedChild> = self.0\n\
          .children_with_tokens()\n\
          .filter(|el| !el.kind().is_trivia())\n\
          .map(|el| {child}::classify(parent, el))\n\
-         .collect()\n\
+         .collect();\n\
+         // Only a view that classified every child accounts for the node.\n\
+         #[cfg(feature = \"accessor-trace\")]\n\
+         if children.is_ok() {{\n\
+         crate::syntax::accessor_trace::classified(&self.0);\n\
+         }}\n\
+         children\n\
          }}\n\
          }}\n\n",
     ));

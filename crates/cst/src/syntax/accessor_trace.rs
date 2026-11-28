@@ -21,8 +21,11 @@
 //! accessor call: the syntax tree's child-list and sibling methods report it,
 //! a sibling step reporting the parent) is [`Audit::read`], and every node a
 //! view classifies is [`Audit::classified`]. An accessor that walks a whole
-//! subtree, or steps across the tree to a neighbouring token, reads lists the
-//! audit cannot name one by one, so it panics during an audit; none does. A walk is held to [`Audit::unaccounted`] being
+//! subtree, searches it by position or for its first or last token, or steps
+//! across the tree to a neighbouring token, reads lists the audit cannot name
+//! one by one, so it panics during an audit; none does. A view counts only
+//! when it classified every child: a refused view leaves its node unaccounted.
+//! The parser runs outside any audit. A walk is held to [`Audit::unaccounted`] being
 //! empty: a node it read through an accessor without viewing it is one whose
 //! skipped children it never saw.
 
@@ -155,10 +158,11 @@ pub(crate) fn children_read(node: &SyntaxNode) {
     });
 }
 
-/// `node`'s subtree is being walked. An audit attributes reads to the nodes
-/// whose child lists were read, which a lazy subtree walk inside an accessor
-/// does not report one by one, so an accessor that walks a subtree while an
-/// [`audit`] runs is refused, loudly. No accessor does today.
+/// `node`'s subtree is being walked, or searched by position or for its
+/// first or last token. An audit attributes reads to the nodes whose child
+/// lists were read, which such a walk inside an accessor does not report one
+/// by one, so an accessor that makes one while an [`audit`] runs is refused,
+/// loudly. No accessor does today.
 pub(crate) fn subtree_read(node: &SyntaxNode) {
     STATE.with(|s| {
         let s = s.borrow();
@@ -186,7 +190,18 @@ pub(crate) fn token_walk() {
     });
 }
 
-/// `node` is being classified by its exhaustive view.
+/// Run `f` outside any [`audit`]: what it reads and classifies counts for
+/// none. The parser runs this way, so a walk under audit that parses gets no
+/// credit for the views `view-reference` checks every parse with.
+pub(crate) fn outside_audit<R>(f: impl FnOnce() -> R) -> R {
+    let outer = STATE.with(|s| s.borrow_mut().audit.take());
+    let guard = Auditing { outer };
+    let result = f();
+    drop(guard);
+    result
+}
+
+/// `node` was classified by its exhaustive view: every child accounted for.
 pub(crate) fn classified(node: &SyntaxNode) {
     STATE.with(|s| {
         if let Some(audit) = s.borrow_mut().audit.as_mut() {

@@ -957,13 +957,13 @@ impl SyntaxNode {
 
     pub fn first_token(&self) -> Option<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
-        super::accessor_trace::children_read(self);
+        super::accessor_trace::subtree_read(self);
         opt_token(&self.tree, self.tree.first_token(self.id))
     }
 
     pub fn last_token(&self) -> Option<SyntaxToken> {
         #[cfg(feature = "accessor-trace")]
-        super::accessor_trace::children_read(self);
+        super::accessor_trace::subtree_read(self);
         opt_token(&self.tree, self.tree.last_token(self.id))
     }
 
@@ -1097,6 +1097,8 @@ impl SyntaxNode {
     }
 
     pub fn token_at_offset(&self, offset: TextSize) -> TokenAtOffset<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read(self);
         let range = self.text_range();
         assert!(
             range.start() <= offset && offset <= range.end(),
@@ -1151,6 +1153,8 @@ impl SyntaxNode {
     }
 
     pub fn covering_element(&self, range: TextRange) -> SyntaxElement {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read(self);
         let mut res: SyntaxElement = NodeOrToken::Node(self.clone());
         loop {
             assert!(
@@ -1172,6 +1176,8 @@ impl SyntaxNode {
     /// rowan's `child_at_range`, binary search included, so empty children
     /// pick the same way.
     pub fn child_or_token_at_range(&self, range: TextRange) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         let t = &self.tree;
         let ids = t.children_of(self.id);
         let idx = ids
