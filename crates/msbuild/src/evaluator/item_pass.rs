@@ -4481,6 +4481,21 @@ fn push_include_entry(
     // by MSBuild relative to `$(MSBuildProjectDirectory)`.
     // The scans above ran on escaped text; the identity is a point of use.
     let identity = fragment_identity(entry);
+    // No MSBuild computes a path for an identity holding a NUL: SDK 10.0.401
+    // throws reading its `FullPath`, and SDK 8.0.425 also while an `Update`
+    // keys the list (`item_spec::key_may_throw`). The item is captured, for
+    // an `Update` after it to see, but no Compile order holding it is
+    // certain.
+    if is_compile_item_kind(kind) && item_spec::key_may_throw(&identity) {
+        state.push(
+            DiagnosticKind::UnsupportedItemOperation {
+                operation: format!(
+                    "Compile Include=\"{entry}\" whose identity holds a NUL, for which MSBuild computes no path"
+                ),
+            },
+            node.range(),
+        );
+    }
     // A reference declared directly takes its type's definitions beneath its
     // own metadata.
     #[cfg(any(test, feature = "test-support"))]

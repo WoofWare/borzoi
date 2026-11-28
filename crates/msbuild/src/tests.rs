@@ -576,16 +576,21 @@ fn a_compile_update_keying_a_nul_may_have_the_project_rejected() {
         assert!(rejected(&p), "{items}: {:?}", p.rejection);
         assert!(p.items_uncertain, "{items}");
     }
-    // With no `Update` that may run after it, the NUL is MSBuild's to keep.
+    // With no `Update` that may run after it, MSBuild evaluates the project,
+    // but computes no path for the item (SDK 10.0.401 throws reading its
+    // `FullPath`), so no Compile order holding it is certain either; nor one
+    // holding a `CompileBefore` item spelt so.
     for items in [
         r#"<Compile Include="C.fs;Bad%00.fs" />"#,
         r#"<Compile Include="C.fs;Bad%00.fs" /><Compile Update="A.fs" Visible="false" Condition="false" />"#,
         r#"<Compile Update="A.fs" Visible="false" /><Compile Include="C.fs;Bad%00.fs" />"#,
+        r#"<CompileBefore Include="Bad%00.fs" />"#,
     ] {
         let p = parse(&format!(
             "<Project><ItemGroup>{items}</ItemGroup></Project>"
         ));
         assert!(!rejected(&p), "{items}: {:?}", p.rejection);
+        assert!(p.items_uncertain, "{items}");
     }
 }
 

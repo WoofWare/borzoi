@@ -207,8 +207,17 @@ enum Spelling {
     Backslash,
     /// `a.fs`.
     Lower,
-    /// `A.fs/`: MSBuild trims a trailing separator before comparing.
+    /// `A.fs/`: SDK 10 trims a trailing separator before comparing, SDK 8
+    /// keeps it.
     TrailingSlash,
+    /// `A.fs\`: the same, the separator a backslash.
+    TrailingBackslash,
+    /// `A%00.fs`: a NUL, which SDK 8's `GetFullPath` throws on when an
+    /// `Update` keys the list. With [`Self::TrailingSlash`] and
+    /// [`Self::TrailingBackslash`], every arm of the spellings a Compile
+    /// `Update` declines on (`item_spec`'s `key_is_version_dependent` and
+    /// `key_may_throw`).
+    Nul,
     /// `%41.fs`: the first character escaped. MSBuild stops batching an
     /// `Update` spec at an escaped fragment.
     Escaped,
@@ -225,6 +234,8 @@ impl Spelling {
             Spelling::Backslash => format!(".\\{name}"),
             Spelling::Lower => name.to_ascii_lowercase(),
             Spelling::TrailingSlash => format!("{name}/"),
+            Spelling::TrailingBackslash => format!("{name}\\"),
+            Spelling::Nul => format!("{}%00{}", &name[..1], &name[1..]),
             Spelling::Escaped => format!("%{:02x}{}", name.as_bytes()[0], &name[1..]),
         }
     }
@@ -562,14 +573,17 @@ fn include_spec_strategy() -> impl Strategy<Value = IncludeSpec> {
 
 fn spelling_strategy() -> impl Strategy<Value = Spelling> {
     prop_oneof![
-        6 => Just(Spelling::Bare),
-        1 => Just(Spelling::Rooted),
-        1 => Just(Spelling::DotSlash),
-        1 => Just(Spelling::ParentHop),
-        1 => Just(Spelling::Backslash),
-        1 => Just(Spelling::Lower),
-        1 => Just(Spelling::TrailingSlash),
-        1 => Just(Spelling::Escaped),
+        12 => Just(Spelling::Bare),
+        2 => Just(Spelling::Rooted),
+        2 => Just(Spelling::DotSlash),
+        2 => Just(Spelling::ParentHop),
+        2 => Just(Spelling::Backslash),
+        2 => Just(Spelling::Lower),
+        2 => Just(Spelling::TrailingSlash),
+        2 => Just(Spelling::Escaped),
+        // The spellings every case after them declines on, one weight
+        // between them, so they do not crowd out the certain cases.
+        1 => prop_oneof![Just(Spelling::TrailingBackslash), Just(Spelling::Nul)],
     ]
 }
 
