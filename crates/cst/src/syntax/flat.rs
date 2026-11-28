@@ -793,6 +793,8 @@ impl SyntaxNode {
     }
 
     pub fn text(&self) -> SyntaxText {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read(self);
         SyntaxText {
             tree: self.tree.clone(),
             range: self.text_range(),
@@ -824,6 +826,8 @@ impl SyntaxNode {
     /// wherever they sit: the equivalence rowan's green-node equality
     /// computed. Handle equality (`==`) is identity instead.
     pub fn structurally_eq(&self, other: &SyntaxNode) -> bool {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read(self);
         let (a, b) = (&*self.tree, &*other.tree);
         let (sa, sb) = (self.id, other.id);
         let len = a.e(sa).sub_end - sa;
@@ -845,6 +849,8 @@ impl SyntaxNode {
     /// equivalence: two snapshots are equal exactly when their subtrees are
     /// structurally equal.
     pub fn structure(&self) -> Structure {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read(self);
         let t = &*self.tree;
         let end = t.e(self.id).sub_end;
         let shape = (self.id..end)
@@ -968,6 +974,10 @@ impl SyntaxNode {
     }
 
     pub fn siblings(&self, direction: Direction) -> impl Iterator<Item = SyntaxNode> + use<> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         std::iter::successors(Some(self.clone()), move |n| match direction {
             Direction::Next => n.next_sibling(),
             Direction::Prev => n.prev_sibling(),
@@ -978,6 +988,10 @@ impl SyntaxNode {
         &self,
         direction: Direction,
     ) -> impl Iterator<Item = SyntaxElement> + use<> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         let me: SyntaxElement = NodeOrToken::Node(self.clone());
         std::iter::successors(Some(me), move |el| match direction {
             Direction::Next => el.next_sibling_or_token(),
@@ -1249,6 +1263,10 @@ impl SyntaxToken {
         &self,
         direction: Direction,
     ) -> impl Iterator<Item = SyntaxElement> + use<> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         let me: SyntaxElement = NodeOrToken::Token(self.clone());
         std::iter::successors(Some(me), move |el| match direction {
             Direction::Next => el.next_sibling_or_token(),
@@ -1384,6 +1402,8 @@ impl fmt::Debug for SyntaxNode {
 
 impl fmt::Display for SyntaxNode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read(self);
         let e = self.tree.e(self.id);
         f.write_str(&self.tree.text[e.start as usize..e.end as usize])
     }

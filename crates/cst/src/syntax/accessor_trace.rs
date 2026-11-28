@@ -24,7 +24,11 @@
 //! subtree, searches it by position or for its first or last token, or steps
 //! across the tree to a neighbouring token, reads lists the audit cannot name
 //! one by one, so it panics during an audit; none does. A view counts only
-//! when it classified every child: a refused view leaves its node unaccounted.
+//! when it classified every child, and only when the walk called it, not an
+//! accessor: a refused view, or one inside an accessor, accounts for nothing.
+//! Every navigation method of the tree's handles has its role here pinned by
+//! `crates/cst/tests/all/accessor_audit.rs`'s table, so a new one is
+//! classified before it can bypass the audit.
 //! The parser runs outside any audit. A walk is held to [`Audit::unaccounted`] being
 //! empty: a node it read through an accessor without viewing it is one whose
 //! skipped children it never saw.
@@ -202,9 +206,14 @@ pub(crate) fn outside_audit<R>(f: impl FnOnce() -> R) -> R {
 }
 
 /// `node` was classified by its exhaustive view: every child accounted for.
+/// It counts only when the walk itself called the view: one an accessor
+/// calls inside its own body hands the walk only what that accessor picked.
 pub(crate) fn classified(node: &SyntaxNode) {
     STATE.with(|s| {
-        if let Some(audit) = s.borrow_mut().audit.as_mut() {
+        let mut s = s.borrow_mut();
+        if s.depth == 0
+            && let Some(audit) = s.audit.as_mut()
+        {
             audit.classified.insert(node.clone());
         }
     });

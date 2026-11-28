@@ -831,9 +831,17 @@ type T with
                 .unwrap_or_else(|| panic!("{head:?} has a member head"));
             let path = match super::head_name(&member_head) {
                 MemberHead::Named(name) => Path::Named(Box::leak(name.into_boxed_str())),
-                _ if member_head.view().is_err() => Path::PatternRefused,
-                _ if member_head.head().is_some_and(|h| h.view().is_err()) => Path::HeadRefused,
-                _ => Path::Unnamed,
+                MemberHead::Unnamed if member_head.view().is_err() => Path::PatternRefused,
+                MemberHead::Unnamed if member_head.head().is_some_and(|h| h.view().is_err()) => {
+                    Path::HeadRefused
+                }
+                MemberHead::Unnamed => Path::Unnamed,
+                other @ (MemberHead::Constructor
+                | MemberHead::Inherit
+                | MemberHead::Local
+                | MemberHead::Interface) => {
+                    panic!("{head:?}: `head_name` gave {other:?}, which only `member_head` decides")
+                }
             };
             assert_eq!(path, expected, "{head:?}");
             for l in parsed.root.descendants_of::<LongIdentPat>() {
