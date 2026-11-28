@@ -614,7 +614,7 @@ const EXERCISES: &[Exercise] = {
         }),
         ("Display for SyntaxNode::fmt", |f| drop(f.node.to_string())),
         ("SyntaxNode::reference_green", |f| {
-            drop(f.node.tree_top().reference_green())
+            let _ = f.node.tree_top().reference_green();
         }),
         ("SyntaxToken::next_sibling_or_token", |f| {
             drop(f.token.next_sibling_or_token())
