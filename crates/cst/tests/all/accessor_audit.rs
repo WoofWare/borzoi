@@ -256,6 +256,9 @@ enum Role {
     /// A children iterator's step: reported as a read of the node whose
     /// children it walks, however long after it was built.
     Step,
+    /// A read of a subtree's text, through `SyntaxText::as_str`, which is
+    /// refused during an audit however long after the handle was made.
+    Text,
 }
 
 /// Every method of `SyntaxNode`, `SyntaxToken`, `SyntaxElement` and the
@@ -263,7 +266,7 @@ enum Role {
 /// `every_navigation_method_has_its_role` holds `flat.rs` to it both ways,
 /// and each role to the hook its body must (or must not) call.
 const NAVIGATION: &[(&str, Role)] = {
-    use Role::{Delegates, OwnList, ParentList, Pure, Refused, Step};
+    use Role::{Delegates, OwnList, ParentList, Pure, Refused, Step, Text};
     &[
         ("SyntaxNode::kind", Pure),
         ("SyntaxNode::text_range", Pure),
@@ -350,6 +353,24 @@ const NAVIGATION: &[(&str, Role)] = {
         ("TokenAtOffset::left_biased", Pure),
         // Moves a refused walk past a subtree; reads no list.
         ("Preorder::skip_subtree", Pure),
+        ("From<SyntaxNode> for SyntaxElement::from", Pure),
+        ("From<SyntaxToken> for SyntaxElement::from", Pure),
+        // The one reader of a subtree's text, which every other goes through.
+        ("SyntaxText::as_str", Refused),
+        ("SyntaxText::len", Pure),
+        ("SyntaxText::is_empty", Pure),
+        // A narrower handle; reads no text.
+        ("SyntaxText::slice", Pure),
+        ("SyntaxText::char_at", Text),
+        ("SyntaxText::contains_char", Text),
+        ("SyntaxText::find_char", Text),
+        ("SyntaxText::for_each_chunk", Text),
+        ("SyntaxText::try_for_each_chunk", Text),
+        ("Debug for SyntaxText::fmt", Text),
+        ("Display for SyntaxText::fmt", Text),
+        ("PartialEq for SyntaxText::eq", Text),
+        ("PartialEq<&str> for SyntaxText::eq", Text),
+        ("PartialEq<str> for SyntaxText::eq", Text),
         ("PreorderWithTokens::skip_subtree", Pure),
     ]
 };
@@ -362,18 +383,27 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/syntax/flat.rs");
     let src = std::fs::read_to_string(&path).expect("read flat.rs");
     let file = syn::parse_file(&src).expect("parse flat.rs");
-    let handles = ["SyntaxNode", "SyntaxToken", "SyntaxElement", "NodeOrToken"];
-    let iterators = [
-        "SyntaxNodeChildren",
-        "SyntaxElementChildren",
-        "Descendants",
-        "DescendantsWhere",
-        "TokensWhere",
-        "DescendantsWithTokens",
-        "Preorder",
-        "PreorderWithTokens",
-        "TokenAtOffset",
-    ];
+    // The handles, and every type `flat.rs` implements `Iterator` for,
+    // discovered from the source: a new iterator type cannot escape the
+    // inventory by not being listed.
+    let mut navigation: std::collections::BTreeSet<String> = [
+        "SyntaxNode",
+        "SyntaxToken",
+        "SyntaxElement",
+        "NodeOrToken",
+        "SyntaxText",
+    ]
+    .map(String::from)
+    .into();
+    for item in &file.items {
+        if let syn::Item::Impl(imp) = item
+            && let Some((_, tr, _)) = &imp.trait_
+            && tr.segments.last().is_some_and(|s| s.ident == "Iterator")
+            && let syn::Type::Path(ty) = &*imp.self_ty
+        {
+            navigation.insert(ty.path.segments.last().expect("a type").ident.to_string());
+        }
+    }
     let mut out = std::collections::BTreeMap::new();
     for item in file.items {
         let syn::Item::Impl(imp) = item else { continue };
@@ -381,30 +411,30 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
             continue;
         };
         let ty = ty.path.segments.last().expect("a type").ident.to_string();
+        if !navigation.contains(&ty) {
+            continue;
+        }
         let owner = match &imp.trait_ {
-            None if handles.contains(&ty.as_str()) || iterators.contains(&ty.as_str()) => {
-                ty.clone()
-            }
-            None => continue,
+            None => ty.clone(),
             Some((_, tr, _)) => {
-                let tr = tr.segments.last().expect("a trait").ident.to_string();
-                let navigates = (handles.contains(&ty.as_str())
-                    && matches!(tr.as_str(), "Display" | "Debug"))
-                    || iterators.contains(&ty.as_str());
-                if !navigates {
-                    continue;
-                }
+                // The trait with its arguments (`PartialEq<str>`), so two
+                // impls of one trait keep apart.
+                let tr: String = tr
+                    .segments
+                    .last()
+                    .expect("a trait")
+                    .to_token_stream()
+                    .to_string()
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
+                    .collect();
                 format!("{tr} for {ty}")
             }
         };
         for item in imp.items {
             let syn::ImplItem::Fn(f) = item else { continue };
-            // Any method another module can call: `pub`, `pub(crate)`,
-            // `pub(super)` (the typed accessors live beside `flat`).
-            let callable = !matches!(f.vis, syn::Visibility::Inherited) || imp.trait_.is_some();
-            if !callable {
-                continue;
-            }
+            // Every method, whatever its visibility: a private one is still
+            // a path a public one may read the tree through.
             let body: String = f
                 .block
                 .to_token_stream()
@@ -451,6 +481,7 @@ fn every_navigation_method_has_its_role() {
             Role::ParentList => calls(hooks[1]),
             Role::Refused => calls(hooks[2]),
             Role::Step => calls(hooks[3]),
+            Role::Text => body.contains("as_str()") && !hooks.iter().any(|h| calls(h)),
             Role::Pure => !hooks.iter().any(|h| calls(h)),
             Role::Delegates => {
                 let method = name.rsplit("::").next().expect("a method");
@@ -484,15 +515,16 @@ fn a_sibling_iterator_reports_its_parent_when_built() {
 /// No accessor calls a view, so every view that runs during an audit is the
 /// walk's own: an accessor that viewed a node and returned only some of its
 /// children would hand the walk the view's credit for children it never
-/// saw. Held at the token level: the identifier `view` appears nowhere in
-/// `union.rs`, so no method call, path (`LongIdent::view`), function value
-/// or macro argument can name one.
+/// saw. Held at the token level: neither `view` nor `view_of` (the
+/// `view-reference` check's dispatcher, which calls a view) appears anywhere
+/// in `union.rs`, so no method call, path (`LongIdent::view`), function
+/// value or macro argument can name one.
 #[test]
 fn no_accessor_calls_a_view() {
     fn views(tokens: proc_macro2::TokenStream, out: &mut Vec<String>) {
         for tt in tokens {
             match tt {
-                proc_macro2::TokenTree::Ident(id) if id == "view" => {
+                proc_macro2::TokenTree::Ident(id) if id == "view" || id == "view_of" => {
                     out.push(format!("{id:?}"));
                 }
                 proc_macro2::TokenTree::Group(g) => views(g.stream(), out),
@@ -638,6 +670,51 @@ type IteratorExercise = (&'static str, fn(&Fixture) -> Box<dyn FnMut()>);
 type Run = (&'static str, Box<dyn FnMut()>);
 
 const ITERATOR_EXERCISES: &[IteratorExercise] = &[
+    // `as_str` is private: every text reader below reaches it.
+    ("SyntaxText::as_str", |f| {
+        let t = text(f);
+        Box::new(move || drop(t.contains_char('.')))
+    }),
+    ("SyntaxText::char_at", |f| {
+        let t = text(f);
+        Box::new(move || drop(t.char_at(0.into())))
+    }),
+    ("SyntaxText::contains_char", |f| {
+        let t = text(f);
+        Box::new(move || drop(t.contains_char('.')))
+    }),
+    ("SyntaxText::find_char", |f| {
+        let t = text(f);
+        Box::new(move || drop(t.find_char('.')))
+    }),
+    ("SyntaxText::for_each_chunk", |f| {
+        let t = text(f);
+        Box::new(move || t.for_each_chunk(|_| {}))
+    }),
+    ("SyntaxText::try_for_each_chunk", |f| {
+        let t = text(f);
+        Box::new(move || drop(t.try_for_each_chunk(|_| Ok::<(), ()>(()))))
+    }),
+    ("Debug for SyntaxText::fmt", |f| {
+        let t = text(f);
+        Box::new(move || drop(format!("{t:?}")))
+    }),
+    ("Display for SyntaxText::fmt", |f| {
+        let t = text(f);
+        Box::new(move || drop(t.to_string()))
+    }),
+    ("PartialEq for SyntaxText::eq", |f| {
+        let t = text(f);
+        Box::new(move || drop(t == t.clone()))
+    }),
+    ("PartialEq<&str> for SyntaxText::eq", |f| {
+        let t = text(f);
+        Box::new(move || drop(t == "A.B"))
+    }),
+    ("PartialEq<str> for SyntaxText::eq", |f| {
+        let t = text(f);
+        Box::new(move || drop(t == *"A.B"))
+    }),
     ("Iterator for SyntaxNodeChildren::next", |f| {
         let mut it = f.node.children();
         Box::new(move || drop(it.next()))
@@ -672,6 +749,11 @@ const ITERATOR_EXERCISES: &[IteratorExercise] = &[
     }),
 ];
 
+/// A text handle on the fixture's node, made outside any audit.
+fn text(f: &Fixture) -> borzoi_cst::syntax::SyntaxText {
+    f.node.text()
+}
+
 /// Each hook a role names runs, in the build every consumer links: the
 /// method or iterator step, run under an audit, reports the node its role
 /// names, or (refused) panics, outside any accessor. A hook spelled in the
@@ -688,7 +770,7 @@ fn every_navigation_hook_runs() {
         .filter(|(_, role)| {
             matches!(
                 role,
-                Role::OwnList | Role::ParentList | Role::Refused | Role::Step
+                Role::OwnList | Role::ParentList | Role::Refused | Role::Step | Role::Text
             )
         })
         .map(|(name, _)| *name)
@@ -741,7 +823,7 @@ fn every_navigation_hook_runs() {
                     expected.kind()
                 );
             }
-            Role::Refused => {
+            Role::Refused | Role::Text => {
                 let refused = {
                     let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(&mut run)))

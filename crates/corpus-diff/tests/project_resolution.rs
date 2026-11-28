@@ -41,6 +41,8 @@ mod fcs_dump_boundary;
 mod source_reference_gen;
 #[path = "project_resolution/source_references.rs"]
 mod source_references;
+#[path = "project_resolution/walk_audit.rs"]
+mod walk_audit;
 
 fn write(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {

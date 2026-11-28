@@ -82,6 +82,8 @@ use windows::Windows;
 mod decls;
 mod exprs;
 mod extension_names;
+#[cfg(feature = "test-support")]
+pub(crate) use extension_names::head_name_verdict;
 mod indexes;
 mod labels;
 mod lexical;

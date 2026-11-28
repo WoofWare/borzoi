@@ -48,6 +48,14 @@
 //!   table, but its own API is not modelled;
 //! - reads made outside an audit's dynamic extent, before it starts or after
 //!   it ends: no backstop; a walk's test wraps the whole walk.
+//!
+//! Reading a subtree's text (`SyntaxText`) is a subtree read: refused while an
+//! audit runs, whenever the handle was made.
+//!
+//! **Walk audits live in `borzoi-corpus-diff`**
+//! (`tests/project_resolution/walk_audit.rs`), not beside their walks: this
+//! feature reaches a crate's examples through its dev-dependencies, and
+//! `borzoi-sema`'s instruction-count examples must build as the server does.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};

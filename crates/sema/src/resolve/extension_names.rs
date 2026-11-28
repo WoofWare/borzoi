@@ -643,6 +643,23 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
     }
 }
 
+/// What [`head_name`] decides for a long-identifier pattern, for
+/// `crate::test_support::member_head_name`.
+#[cfg(feature = "test-support")]
+pub(crate) fn head_name_verdict(
+    l: &borzoi_cst::syntax::LongIdentPat,
+) -> crate::test_support::MemberHeadName {
+    use crate::test_support::MemberHeadName;
+    match head_name(l) {
+        MemberHead::Named(name) => MemberHeadName::Named(name),
+        MemberHead::Unnamed => MemberHeadName::Unnamed,
+        MemberHead::Constructor => MemberHeadName::Other("Constructor"),
+        MemberHead::Inherit => MemberHeadName::Other("Inherit"),
+        MemberHead::Local => MemberHeadName::Other("Local"),
+        MemberHead::Interface => MemberHeadName::Other("Interface"),
+    }
+}
+
 enum MemberName {
     Named(String),
     Unnamed,
@@ -764,154 +781,6 @@ type T with
             assert!(instance.contains(&name.to_owned()), "{name}: {n:?}");
         }
         assert!(statics.contains(&"op_Addition".to_owned()), "{n:?}");
-    }
-
-    /// `head_name` declines on any child it does not account for, so it may
-    /// read a node only through that node's exhaustive view: every node whose
-    /// child list is read during it must be one it viewed whole (#1161). Over
-    /// member heads of every shape it decides, each pinned to the path the
-    /// audited call itself took: its result, and what the views it called
-    /// did. Recovered heads included.
-    #[test]
-    fn head_name_reads_no_node_it_did_not_view() {
-        use super::MemberHead;
-        use borzoi_cst::syntax::accessor_trace::audit;
-        use borzoi_cst::syntax::{AstNode, LongIdentPat, SyntaxKind};
-
-        /// What a view did during the audited call.
-        #[derive(Debug, Clone, Copy, PartialEq)]
-        enum View {
-            NotCalled,
-            Whole,
-            Refused,
-        }
-        /// `head_name`'s result.
-        #[derive(Debug, PartialEq)]
-        enum Result_ {
-            Named(String),
-            Unnamed,
-        }
-        use View::{NotCalled, Refused, Whole};
-        let named = |n: &str| Result_::Named(n.to_owned());
-        // (head, result, the pattern's view, the head identifier's view)
-        let heads = [
-            ("member s.A = 1", named("A"), Whole, Whole),
-            ("member s.G<'a> (x: 'a) = 1", named("G"), Whole, Whole),
-            ("member this.N(x) = x", named("N"), Whole, Whole),
-            ("member s.``Q R`` = 1", named("Q R"), Whole, Whole),
-            (
-                "static member (+) (a: string, b: int) = 0",
-                named("op_Addition"),
-                Whole,
-                Whole,
-            ),
-            ("static member B () = 2", named("B"), Whole, Whole),
-            ("member x.A.B.C y = 0", named("C"), Whole, Whole),
-            // The active-pattern name sits beside the head identifier: the
-            // pattern's view declines before the identifier's is called.
-            (
-                "member _.(|Big|_|) x = None",
-                Result_::Unnamed,
-                Whole,
-                NotCalled,
-            ),
-            (
-                "member x.(|Big|_|) with get () = None",
-                Result_::Unnamed,
-                Whole,
-                NotCalled,
-            ),
-            (
-                "member s.( |Big|_| ) (x: int) = None",
-                Result_::Unnamed,
-                Whole,
-                NotCalled,
-            ),
-            // A named-field group beside the head identifier.
-            (
-                "static member (+) (a = b) = 0",
-                Result_::Unnamed,
-                Whole,
-                NotCalled,
-            ),
-            // No head identifier at all: an active pattern's name and an
-            // argument.
-            (
-                "static member (|Big|_|) x = None",
-                Result_::Unnamed,
-                Whole,
-                NotCalled,
-            ),
-            // Recovery leaves a head identifier with no segment.
-            ("member = 0", Result_::Unnamed, Whole, Whole),
-            // Recovery leaves the `global` a token of the pattern.
-            (
-                "member x.A.global = 0",
-                Result_::Unnamed,
-                Refused,
-                NotCalled,
-            ),
-            // Recovery leaves the `)` debris inside the head identifier.
-            ("member x.A.)(+) y = 0", Result_::Unnamed, Whole, Refused),
-        ];
-        for (head, expected, pattern_view, head_view) in heads {
-            let src = format!("module M\ntype System.String with\n    {head}\n");
-            let parsed = parse(&src);
-            let member_head = parsed
-                .root
-                .descendants_of::<LongIdentPat>()
-                .find(|l| {
-                    let parent = l.syntax().parent();
-                    parent
-                        .as_ref()
-                        .is_some_and(|p| p.kind() == SyntaxKind::GET_SET_MEMBER)
-                        || parent
-                            .and_then(|b| b.parent())
-                            .is_some_and(|m| m.kind() == SyntaxKind::MEMBER_DEFN)
-                })
-                .unwrap_or_else(|| panic!("{head:?} has a member head"));
-            let (result, seen) = audit(|| super::head_name(&member_head));
-            let result = match result {
-                MemberHead::Named(name) => Result_::Named(name),
-                MemberHead::Unnamed => Result_::Unnamed,
-                other @ (MemberHead::Constructor
-                | MemberHead::Inherit
-                | MemberHead::Local
-                | MemberHead::Interface) => {
-                    panic!("{head:?}: `head_name` gave {other:?}, which only `member_head` decides")
-                }
-            };
-            let what = |node: &borzoi_cst::syntax::SyntaxNode| match (
-                seen.classified.contains(node),
-                seen.refused.contains(node),
-            ) {
-                (true, false) => Whole,
-                (false, true) => Refused,
-                (false, false) => NotCalled,
-                (true, true) => panic!("{head:?}: one view both whole and refused"),
-            };
-            let identifier_view = member_head
-                .head()
-                .map_or(NotCalled, |identifier| what(identifier.syntax()));
-            assert_eq!(
-                (result, what(member_head.syntax()), identifier_view),
-                (expected, pattern_view, head_view),
-                "{head:?}"
-            );
-            assert!(
-                seen.unaccounted().is_empty(),
-                "{head:?}: `head_name` read {:?} without viewing it",
-                seen.unaccounted()
-            );
-            for l in parsed.root.descendants_of::<LongIdentPat>() {
-                let (_, seen) = audit(|| super::head_name(&l));
-                assert!(
-                    seen.unaccounted().is_empty(),
-                    "{head:?}: `head_name` read {:?} without viewing it",
-                    seen.unaccounted()
-                );
-            }
-        }
     }
 
     #[test]

@@ -14,6 +14,29 @@
 
 use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
 
+/// What the extension-name pass reads off a member head's long-identifier
+/// pattern ([`member_head_name`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberHeadName {
+    /// The name the member joins its group under.
+    Named(String),
+    /// A member whose name the pass cannot read.
+    Unnamed,
+    /// A verdict only the member's own shape decides (a constructor, an
+    /// `inherit`, a class `let`, an interface implementation), which the head
+    /// reader never gives.
+    Other(&'static str),
+}
+
+/// The name the extension-name pass reads off the member head `l`
+/// (`extension_names::head_name`). A walk that must decline on a child it
+/// does not account for: `borzoi-corpus-diff`'s walk audit holds it to
+/// reading no node it did not view (#1161), there rather than here so that
+/// this crate's measured examples never link the audit's tracing.
+pub fn member_head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadName {
+    crate::resolve::head_name_verdict(l)
+}
+
 /// Which input of the extension-scope gate declines a call of a method named
 /// `name` in the file `resolved` (`is_static`: a type-qualified call), or
 /// `None` when the gate lets the

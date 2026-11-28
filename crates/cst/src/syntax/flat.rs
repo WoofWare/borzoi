@@ -1712,6 +1712,8 @@ pub struct SyntaxText {
 
 impl SyntaxText {
     fn as_str(&self) -> &str {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a read of a subtree's text");
         &self.tree.text[self.range]
     }
     pub fn len(&self) -> TextSize {

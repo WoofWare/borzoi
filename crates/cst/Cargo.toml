@@ -17,7 +17,8 @@ text-size.workspace = true
 # child it does not account for to reading no child list of a node it did not
 # view whole. The
 # self-reference in `[dev-dependencies]` turns it on for this crate's own
-# tests; `borzoi-sema`'s dev-dependencies turn it on for its own.
+# tests; `borzoi-corpus-diff`'s dev-dependencies turn it on for the walk
+# audits, which live there so no measured crate's examples link it.
 accessor-trace = []
 # Drives rowan's green-tree builder beside the syntax table's, asserts on
 # every parse that the two trees are the same, and keeps the green tree for
