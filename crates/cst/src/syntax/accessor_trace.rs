@@ -18,21 +18,22 @@
 //! rest, so such a walk accounts for a node by reading it through its
 //! exhaustive child view (`view()`), which classifies every child. The rule
 //! the audit holds is bounded: **every node whose child list is read while it
-//! runs must be one the walk viewed whole.** A read is any child-list or
-//! sibling read of the tree's handles, wherever it happens (in an accessor's
-//! body, in an iterator an accessor returned and the walk polls later, or in
-//! the walk's own code), except the view's own; a sibling step reads its
-//! parent's list. Such reads are [`Audit::read`]; the nodes whose view the
-//! walk called and that classified every child are [`Audit::classified`], and
-//! those whose view refused a child [`Audit::refused`]. A view an accessor
-//! calls inside its own body counts for neither. Reading a whole subtree,
-//! searching it by position or for its first or last token, or stepping
-//! across the tree to a neighbouring token, reads lists the audit cannot name
-//! one by one: inside an accessor during an audit it panics (none does); a
-//! walk may make such a scan itself, which visits everything. The parser runs
-//! outside any audit. Every navigation method of the tree's handles has its
-//! role pinned, and exercised, by `crates/cst/tests/all/accessor_audit.rs`.
-//! A walk is held to [`Audit::unaccounted`] being empty.
+//! runs must be one whose view the walk called and that classified every
+//! child.** A read is any child-list or sibling read of the tree's handles,
+//! wherever it happens (in an accessor's body, as a children iterator
+//! advances, however long after it was made, or in the walk's own code),
+//! except the view's own; a sibling step reads its parent's list. Such reads
+//! are [`Audit::read`]; the nodes whose view classified every child are
+//! [`Audit::classified`], and those whose view refused a child
+//! [`Audit::refused`]. No accessor calls a view, so every view that runs is
+//! the walk's. Reading a whole subtree, searching it by position or for its
+//! first or last token, or stepping across the tree to a neighbouring token,
+//! passes over lists the audit cannot name one by one: it panics while an
+//! audit runs, so a walk under audit makes such scans outside it. The parser
+//! runs outside any audit. Every navigation method and iterator of the tree's
+//! handles has its role pinned, and exercised, by
+//! `crates/cst/tests/all/accessor_audit.rs`. A walk is held to
+//! [`Audit::unaccounted`] being empty.
 
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashSet};
@@ -168,36 +169,25 @@ pub(crate) fn children_read(node: &SyntaxNode) {
     });
 }
 
-/// `node`'s subtree is being walked, or searched by position or for its
-/// first or last token. An audit attributes reads to the nodes whose child
-/// lists were read, which such a walk inside an accessor does not report one
-/// by one, so an accessor that makes one while an [`audit`] runs is refused,
-/// loudly. No accessor does today.
-pub(crate) fn subtree_read(node: &SyntaxNode) {
+/// Whether an [`audit`] is running on this thread and no view is
+/// classifying: whether a child-list read now is a walk's.
+pub(crate) fn auditing() -> bool {
     STATE.with(|s| {
         let s = s.borrow();
-        assert!(
-            s.depth == 0 || s.audit.is_none(),
-            "an accessor walked the subtree of the `{:?}` at {:?} during an audit, which \
-             attributes reads to child lists only",
-            node.kind(),
-            node.text_range(),
-        );
-    });
+        s.audit.is_some() && s.viewing == 0
+    })
 }
 
-/// A token's neighbour is being found across the tree (`next_token`,
-/// `prev_token`), which can leave its parent: refused inside an accessor
-/// while an [`audit`] runs, as [`subtree_read`] is.
-pub(crate) fn token_walk() {
-    STATE.with(|s| {
-        let s = s.borrow();
-        assert!(
-            s.depth == 0 || s.audit.is_none(),
-            "an accessor stepped across the tree to a neighbouring token during an audit, \
-             which attributes reads to child lists only"
-        );
-    });
+/// A subtree is being walked, or searched by position or for its first or
+/// last token, or a token's neighbour found across the tree. Such a read
+/// passes over child lists the audit cannot name one by one, and a search
+/// that stops early does not visit them all, so it is refused, loudly, while
+/// an [`audit`] runs: a walk under audit makes whole-file scans outside it.
+pub(crate) fn subtree_read(what: &str) {
+    assert!(
+        !auditing(),
+        "{what} during an audit, which holds every child list read to a whole view"
+    );
 }
 
 /// Run `f` outside any [`audit`]: what it reads and classifies counts for
@@ -227,15 +217,14 @@ impl Drop for Viewing {
     }
 }
 
-/// `node`'s view ran, classifying every child (`whole`) or refusing one. It
-/// counts only when the walk itself called the view: one an accessor calls
-/// inside its own body hands the walk only what that accessor picked.
+/// `node`'s view ran, classifying every child (`whole`) or refusing one.
+/// Only a walk calls a view: no accessor does
+/// (`accessor_audit::no_accessor_calls_a_view`), so an accessor never hands
+/// the walk a view's credit with only some of its children.
 pub(crate) fn view_ran(node: &SyntaxNode, whole: bool) {
     STATE.with(|s| {
         let mut s = s.borrow_mut();
-        if s.depth == 0
-            && let Some(audit) = s.audit.as_mut()
-        {
+        if let Some(audit) = s.audit.as_mut() {
             if whole {
                 audit.classified.insert(node.clone());
             } else {

@@ -110,36 +110,42 @@ fn a_sibling_step_inside_an_accessor_reads_the_parent() {
     assert_eq!(seen.read.len(), 1);
 }
 
-/// A subtree walk or a step across the tree, inside an accessor during an
-/// audit, reads lists the audit cannot name one by one: refused, loudly.
-/// Outside an audit, or outside an accessor, both are free.
+/// A subtree walk or a step across the tree passes over lists the audit
+/// cannot name one by one: refused, loudly, while an audit runs, inside an
+/// accessor or not. Outside an audit it is free.
 #[test]
-fn a_subtree_walk_inside_an_accessor_during_an_audit_is_refused() {
+fn a_subtree_walk_during_an_audit_is_refused() {
     let li = first::<LongIdent>("let x = A.B\n");
     let token = li.idents().next().expect("a segment");
-    let refused = |f: &dyn Fn()| {
+    let refused = |inside_an_accessor: bool, f: &dyn Fn()| {
         let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             audit(|| {
-                let _open = enter("test::subtree");
+                let _open = inside_an_accessor.then(|| enter("test::subtree"));
                 f();
             })
         }))
         .is_err()
     };
-    assert!(refused(&|| {
-        let _ = li.syntax().descendants().count();
+    for inside in [true, false] {
+        assert!(refused(inside, &|| {
+            let _ = li.syntax().descendants().count();
+        }));
+        assert!(refused(inside, &|| {
+            let _ = li.syntax().descendants_with_tokens().count();
+        }));
+        assert!(refused(inside, &|| drop(
+            li.syntax().first_token_where(|_| true)
+        )));
+        assert!(refused(inside, &|| drop(token.next_token())));
+    }
+    // Built outside the audit, advanced inside it: refused as it advances.
+    let walk = std::cell::RefCell::new(Some(li.syntax().descendants()));
+    assert!(refused(false, &|| {
+        let _ = walk.borrow_mut().take().expect("once").count();
     }));
-    assert!(refused(&|| {
-        let _ = li.syntax().descendants_with_tokens().count();
-    }));
-    assert!(refused(&|| drop(li.syntax().first_token_where(|_| true))));
-    assert!(refused(&|| drop(token.next_token())));
     let _open = enter("test::outside");
     assert_eq!(li.syntax().descendants().count(), 1);
-    drop(_open);
-    let (n, _) = audit(|| li.syntax().descendants().count());
-    assert_eq!(n, 1);
 }
 
 #[test]
@@ -182,15 +188,24 @@ fn a_refused_view_accounts_for_nothing() {
     assert!(seen.unaccounted().is_empty());
 }
 
-/// A parse made under an audit counts for nothing: the views the parse-time
-/// check calls do not account for the walk's reads.
+/// A parse made under an audit counts for nothing: neither the views the
+/// parse-time check calls nor the parse's own reads are the walk's.
 #[test]
 fn a_parse_inside_an_audit_earns_nothing() {
-    let ((), seen) = audit(|| {
-        let li = first::<LongIdent>("let x = A.B\n");
-        li.idents().for_each(drop);
-    });
+    let (parsed, seen) = audit(|| parse("let x = A.B\n"));
+    assert!(parsed.errors.is_empty());
     assert!(seen.classified.is_empty());
+    assert!(seen.read.is_empty());
+}
+
+/// A children iterator built before the audit and advanced inside it reads
+/// its node's list as it advances.
+#[test]
+fn a_children_iterator_reads_as_it_advances() {
+    let li = first::<LongIdent>("let x = A.B\n");
+    let iter = li.idents();
+    let (n, seen) = audit(|| iter.count());
+    assert_eq!(n, 2);
     assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::LONG_IDENT]);
 }
 
@@ -238,6 +253,9 @@ enum Role {
     Pure,
     /// The same-named method of a node or token, which has its own role.
     Delegates,
+    /// A children iterator's step: reported as a read of the node whose
+    /// children it walks, however long after it was built.
+    Step,
 }
 
 /// Every method of `SyntaxNode`, `SyntaxToken`, `SyntaxElement` and the
@@ -245,7 +263,7 @@ enum Role {
 /// `every_navigation_method_has_its_role` holds `flat.rs` to it both ways,
 /// and each role to the hook its body must (or must not) call.
 const NAVIGATION: &[(&str, Role)] = {
-    use Role::{Delegates, OwnList, ParentList, Pure, Refused};
+    use Role::{Delegates, OwnList, ParentList, Pure, Refused, Step};
     &[
         ("SyntaxNode::kind", Pure),
         ("SyntaxNode::text_range", Pure),
@@ -316,6 +334,17 @@ const NAVIGATION: &[(&str, Role)] = {
         ("NodeOrToken::as_node", Pure),
         ("NodeOrToken::as_token", Pure),
         ("Display for NodeOrToken::fmt", Delegates),
+        ("Iterator for SyntaxNodeChildren::next", Step),
+        ("Iterator for SyntaxElementChildren::next", Step),
+        ("Iterator for Descendants::next", Refused),
+        ("Iterator for DescendantsWhere::next", Refused),
+        ("Iterator for TokensWhere::next", Refused),
+        ("Iterator for DescendantsWithTokens::next", Refused),
+        ("Iterator for Preorder::next", Refused),
+        ("Iterator for PreorderWithTokens::next", Refused),
+        // A value the refused `token_at_offset` computed.
+        ("Iterator for TokenAtOffset::next", Pure),
+        ("Iterator for TokenAtOffset::size_hint", Pure),
     ]
 };
 
@@ -328,6 +357,17 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
     let src = std::fs::read_to_string(&path).expect("read flat.rs");
     let file = syn::parse_file(&src).expect("parse flat.rs");
     let handles = ["SyntaxNode", "SyntaxToken", "SyntaxElement", "NodeOrToken"];
+    let iterators = [
+        "SyntaxNodeChildren",
+        "SyntaxElementChildren",
+        "Descendants",
+        "DescendantsWhere",
+        "TokensWhere",
+        "DescendantsWithTokens",
+        "Preorder",
+        "PreorderWithTokens",
+        "TokenAtOffset",
+    ];
     let mut out = std::collections::BTreeMap::new();
     for item in file.items {
         let syn::Item::Impl(imp) = item else { continue };
@@ -335,14 +375,15 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
             continue;
         };
         let ty = ty.path.segments.last().expect("a type").ident.to_string();
-        if !handles.contains(&ty.as_str()) {
-            continue;
-        }
         let owner = match &imp.trait_ {
-            None => ty.clone(),
+            None if handles.contains(&ty.as_str()) => ty.clone(),
+            None => continue,
             Some((_, tr, _)) => {
                 let tr = tr.segments.last().expect("a trait").ident.to_string();
-                if !matches!(tr.as_str(), "Display" | "Debug") {
+                let navigates = (handles.contains(&ty.as_str())
+                    && matches!(tr.as_str(), "Display" | "Debug"))
+                    || (iterators.contains(&ty.as_str()) && tr == "Iterator");
+                if !navigates {
                     continue;
                 }
                 format!("{tr} for {ty}")
@@ -392,7 +433,7 @@ fn every_navigation_method_has_its_role() {
         "accessor_trace::children_read(self)",
         "accessor_trace::children_read(&parent)",
         "accessor_trace::subtree_read(",
-        "accessor_trace::token_walk(",
+        "accessor_trace::children_read(&SyntaxNode{tree:self.tree.clone(),id:self.parent,",
     ];
     for (name, role) in table {
         let body = &methods[name];
@@ -400,7 +441,8 @@ fn every_navigation_method_has_its_role() {
         let ok = match role {
             Role::OwnList => calls(hooks[0]),
             Role::ParentList => calls(hooks[1]),
-            Role::Refused => calls(hooks[2]) || calls(hooks[3]),
+            Role::Refused => calls(hooks[2]),
+            Role::Step => calls(hooks[3]),
             Role::Pure => !hooks.iter().any(|h| calls(h)),
             Role::Delegates => {
                 let method = name.rsplit("::").next().expect("a method");
@@ -431,18 +473,29 @@ fn a_sibling_iterator_reports_its_parent_when_built() {
     assert!(seen.read.contains(&parent));
 }
 
-/// A view an accessor calls inside its own body accounts for nothing: the
-/// walk sees only what the accessor picked.
+/// No accessor calls a view, so every view that runs during an audit is the
+/// walk's own: an accessor that viewed a node and returned only some of its
+/// children would hand the walk the view's credit for children it never
+/// saw. Every method body in `union.rs`, closures included, is held to it.
 #[test]
-fn a_view_inside_an_accessor_accounts_for_nothing() {
-    let li = first::<LongIdent>("let x = A.B\n");
-    let (_, seen) = audit(|| {
-        let _open = enter("test::filtering_view");
-        drop(li.view().expect("a plain path"));
-        li.syntax().children_with_tokens().count()
-    });
-    assert!(seen.classified.is_empty());
-    assert_eq!(kinds(&seen.unaccounted()), [SyntaxKind::LONG_IDENT]);
+fn no_accessor_calls_a_view() {
+    use syn::visit::Visit;
+    struct Views(Vec<String>);
+    impl<'a> Visit<'a> for Views {
+        fn visit_expr_method_call(&mut self, call: &'a syn::ExprMethodCall) {
+            if call.method == "view" {
+                self.0
+                    .push(quote::ToTokens::to_token_stream(call).to_string());
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/syntax/union.rs");
+    let file = syn::parse_file(&std::fs::read_to_string(path).expect("read union.rs"))
+        .expect("parse union.rs");
+    let mut views = Views(Vec::new());
+    views.visit_file(&file);
+    assert_eq!(views.0, Vec::<String>::new(), "accessors that call a view");
 }
 
 /// A subtree's text or shape, read inside an accessor during an audit, is a
@@ -562,10 +615,49 @@ const EXERCISES: &[Exercise] = {
     ]
 };
 
-/// Each hook a method's role names runs, in the build every consumer links:
-/// the method, called under an audit, reports the node its role names, or
-/// (refused) panics inside an accessor. A hook spelled in the source but
-/// compiled out fails here.
+/// Each iterator step with a hook: the iterator is built on [`Fixture`]
+/// before the audit, and only stepped inside it.
+type IteratorExercise = (&'static str, fn(&Fixture) -> Box<dyn FnMut()>);
+
+const ITERATOR_EXERCISES: &[IteratorExercise] = &[
+    ("Iterator for SyntaxNodeChildren::next", |f| {
+        let mut it = f.node.children();
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for SyntaxElementChildren::next", |f| {
+        let mut it = f.node.children_with_tokens();
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for Descendants::next", |f| {
+        let mut it = f.node.descendants();
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for DescendantsWhere::next", |f| {
+        let mut it = f.node.descendants_where(|_| true);
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for TokensWhere::next", |f| {
+        let mut it = f.node.tokens_where(|_| true);
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for DescendantsWithTokens::next", |f| {
+        let mut it = f.node.descendants_with_tokens();
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for Preorder::next", |f| {
+        let mut it = f.node.preorder();
+        Box::new(move || drop(it.next()))
+    }),
+    ("Iterator for PreorderWithTokens::next", |f| {
+        let mut it = f.node.preorder_with_tokens();
+        Box::new(move || drop(it.next()))
+    }),
+];
+
+/// Each hook a role names runs, in the build every consumer links: the
+/// method or iterator step, run under an audit, reports the node its role
+/// names, or (refused) panics, outside any accessor. A hook spelled in the
+/// source but compiled out fails here.
 #[test]
 fn every_navigation_hook_runs() {
     let li = first::<LongIdent>("let x = A.B\n");
@@ -575,10 +667,19 @@ fn every_navigation_hook_runs() {
     };
     let hooked: std::collections::BTreeSet<&str> = NAVIGATION
         .iter()
-        .filter(|(_, role)| matches!(role, Role::OwnList | Role::ParentList | Role::Refused))
+        .filter(|(_, role)| {
+            matches!(
+                role,
+                Role::OwnList | Role::ParentList | Role::Refused | Role::Step
+            )
+        })
         .map(|(name, _)| *name)
         .collect();
-    let exercised: std::collections::BTreeSet<&str> = EXERCISES.iter().map(|(n, _)| *n).collect();
+    let exercised: std::collections::BTreeSet<&str> = EXERCISES
+        .iter()
+        .map(|(n, _)| *n)
+        .chain(ITERATOR_EXERCISES.iter().map(|(n, _)| *n))
+        .collect();
     assert_eq!(
         hooked, exercised,
         "every hooked method is exercised, and only those"
@@ -590,15 +691,31 @@ fn every_navigation_hook_runs() {
             .expect("a role")
             .1
     };
-    for (name, call) in EXERCISES {
+    let runs: Vec<(&str, Box<dyn FnMut()>)> = EXERCISES
+        .iter()
+        .map(|(name, call)| {
+            let f = Fixture {
+                node: fixture.node.clone(),
+                token: fixture.token.clone(),
+            };
+            let call = *call;
+            (*name, Box::new(move || call(&f)) as Box<dyn FnMut()>)
+        })
+        .chain(
+            ITERATOR_EXERCISES
+                .iter()
+                .map(|(name, prepare)| (*name, prepare(&fixture))),
+        )
+        .collect();
+    for (name, mut run) in runs {
         match role(name) {
-            Role::OwnList | Role::ParentList => {
+            Role::OwnList | Role::ParentList | Role::Step => {
                 let expected = match (role(name), name.starts_with("SyntaxToken::")) {
-                    (Role::OwnList, _) => fixture.node.clone(),
+                    (Role::OwnList | Role::Step, _) => fixture.node.clone(),
                     (_, true) => fixture.token.parent().expect("a parent"),
                     (_, false) => fixture.node.parent().expect("a parent"),
                 };
-                let ((), seen) = audit(|| call(&fixture));
+                let ((), seen) = audit(|| run());
                 assert!(
                     seen.read.contains(&expected) && seen.read.len() == 1,
                     "`{name}` reported {:?}, not the `{:?}` its role names",
@@ -609,18 +726,10 @@ fn every_navigation_hook_runs() {
             Role::Refused => {
                 let refused = {
                     let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
-                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        audit(|| {
-                            let _open = enter("test::exercise");
-                            call(&fixture);
-                        })
-                    }))
-                    .is_err()
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(|| run())))
+                        .is_err()
                 };
-                assert!(
-                    refused,
-                    "`{name}` is not refused inside an accessor during an audit"
-                );
+                assert!(refused, "`{name}` is not refused during an audit");
             }
             Role::Pure | Role::Delegates => unreachable!("only hooked methods are exercised"),
         }

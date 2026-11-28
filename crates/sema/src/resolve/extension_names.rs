@@ -827,6 +827,13 @@ type T with
                 Whole,
                 NotCalled,
             ),
+            // A named-field group beside the head identifier.
+            (
+                "static member (+) (a = b) = 0",
+                Result_::Unnamed,
+                Whole,
+                NotCalled,
+            ),
             // Recovery leaves the `global` a token of the pattern.
             (
                 "member x.A.global = 0",

@@ -63,9 +63,11 @@ not declare, so the table follows the parser. Nothing stops a walk calling a
 filtering accessor on a node it never viewed, so its tests run it under
 `accessor_trace::audit` (the `accessor-trace` feature) and assert that
 `Audit::unaccounted` is empty: every node whose child list is read while the
-audit runs (by an accessor, by an iterator one returned, or by the walk
-itself) must be one whose view the walk called and that classified every
-child. Every navigation method of the tree's handles has its role pinned and
+audit runs (by an accessor, by a children iterator as it advances, or by the
+walk itself) must be one whose view classified every child. No accessor calls
+a view, so every view is the walk's; a subtree walk or positional search
+panics during an audit, so a walk makes whole-file scans outside it. Every
+navigation method and iterator of the tree's handles has its role pinned and
 exercised in `tests/all/accessor_audit.rs`, so a new one cannot bypass it.
 
 ## Working here
