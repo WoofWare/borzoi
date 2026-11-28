@@ -57,12 +57,12 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    GlobResolver, ParsedProject, ProjectFile, ResolvedItem, SdkResolution, SdkResolver, SdkVersion,
-    parse_fsproj_with_imports_reusing, target_frameworks,
+    GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
+    SdkResolution, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
-use crate::project_deferral::ProjectEvaluation;
+use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnknown};
 use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, ProjectGraph, ProjectKind, build_graph, classify,
 };
@@ -71,6 +71,7 @@ use crate::sdk_language::LangVersionSelection;
 use crate::semantic::ProjectId;
 use crate::tfm_policy::{self, caller_owns_target_framework, seed_target_framework_global};
 use borzoi_msbuild::ItemMetadataValue;
+use borzoi_verdict::Verdict;
 
 const COMPILED: &str = "COMPILED";
 const INTERACTIVE: &str = "INTERACTIVE";
@@ -269,6 +270,108 @@ struct EvaluatedProject {
     /// `WasmNativeWorkload` and `RestoreAdditionalProjectSources`), so this
     /// declines nothing anyone has been observed to write.
     not_an_inner_build: bool,
+    /// `parsed` is pass 1, served in place of an inner build the LSP did not
+    /// serve ([`ServedEvaluation::discarded`]): its `DefineConstants` and
+    /// `<ProjectReference>` list are not the served build's, though nothing in
+    /// the evaluation says so. The served verdicts fold it in
+    /// ([`served_defines`], [`served_references`]). Set wherever
+    /// [`Self::not_an_inner_build`] is, since that pass is discarded too.
+    inner_build_discarded: bool,
+}
+
+/// The served build's `DefineConstants`, formed from the evaluator's verdict
+/// (`evaluated`) and whether the evaluation served is a discarded inner
+/// build's stand-in ([`EvaluatedProject::inner_build_discarded`]): the
+/// evaluator's doubt first, then the stand-in. A pure function of that closed
+/// input, held to the raw-flag formula the decisions read before the verdicts
+/// existed by `served_verdicts_decide_as_the_flags_did`.
+fn served_defines<'a>(
+    evaluated: Verdict<&'a [String], &'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
+    inner_build_discarded: bool,
+) -> Verdict<&'a [String], DefinesUnknown<'a>> {
+    match evaluated {
+        Verdict::Unknown(causes) => Verdict::Unknown(DefinesUnknown::Evaluation(causes)),
+        Verdict::Certain(_) if inner_build_discarded => {
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+        }
+        Verdict::Certain(defines) => Verdict::Certain(defines),
+    }
+}
+
+/// The served build's `<ProjectReference>` items, formed as
+/// [`served_defines`] forms the defines. An incomplete list stays incomplete
+/// only where the evaluation served is no discarded inner build's stand-in.
+fn served_references<'a>(
+    evaluated: Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>,
+    inner_build_discarded: bool,
+) -> Verdict<&'a [ResolvedItem], ReferencesUnknown<'a>> {
+    match evaluated {
+        Verdict::Unknown(ProjectReferencesUnknown::Uncertain) => {
+            Verdict::Unknown(ReferencesUnknown::Evaluation)
+        }
+        _ if inner_build_discarded => Verdict::Unknown(ReferencesUnknown::InnerBuildDiscarded),
+        Verdict::Unknown(ProjectReferencesUnknown::Incomplete { retained }) => {
+            Verdict::Unknown(ReferencesUnknown::Incomplete { retained })
+        }
+        Verdict::Certain(references) => Verdict::Certain(references),
+    }
+}
+
+/// Everything the decline decisions read of `parsed`, served with these
+/// facts ([`EvaluatedProject::not_an_inner_build`],
+/// [`EvaluatedProject::inner_build_discarded`]). Where the served verdicts are
+/// formed from the evaluator's, and the only place the evaluator's are read
+/// (`crates/lsp/clippy.toml`).
+fn served_evaluation(
+    parsed: &ParsedProject,
+    not_an_inner_build: bool,
+    inner_build_discarded: bool,
+) -> ProjectEvaluation<'_> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "forms the served build's verdicts from the evaluator's, here and nowhere else"
+    )]
+    let (defines, references) = (parsed.define_constants(), parsed.project_references());
+    ProjectEvaluation::Evaluated {
+        parsed,
+        defines: served_defines(defines, inner_build_discarded),
+        references: served_references(references, inner_build_discarded),
+        not_an_inner_build,
+    }
+}
+
+impl EvaluatedProject {
+    /// The served build's `DefineConstants`, or why the LSP does not take the
+    /// evaluation's for the build's ([`served_defines`]). Production reads it
+    /// through [`Self::evaluation`]; the tests ask it directly.
+    #[cfg(test)]
+    fn defines(&self) -> Verdict<&[String], DefinesUnknown<'_>> {
+        let ProjectEvaluation::Evaluated { defines, .. } = self.evaluation() else {
+            unreachable!("an evaluated project is served as `Evaluated`")
+        };
+        defines
+    }
+
+    /// The served build's `<ProjectReference>` items, or why the LSP does not
+    /// take the evaluation's for the build's ([`served_references`]).
+    /// Production reads it through [`Self::evaluation`]; the tests ask it
+    /// directly.
+    #[cfg(test)]
+    fn references(&self) -> Verdict<&[ResolvedItem], ReferencesUnknown<'_>> {
+        let ProjectEvaluation::Evaluated { references, .. } = self.evaluation() else {
+            unreachable!("an evaluated project is served as `Evaluated`")
+        };
+        references
+    }
+
+    /// Everything the decline decisions read ([`ProjectEvaluation`]).
+    fn evaluation(&self) -> ProjectEvaluation<'_> {
+        served_evaluation(
+            &self.parsed,
+            self.not_an_inner_build,
+            self.inner_build_discarded,
+        )
+    }
 }
 
 /// What one generation of a [`Workspace`] observed
@@ -1739,9 +1842,9 @@ impl Workspace {
     /// `<Compile>` items are compiled `.fs`/`.fsi`, never scripts, so the base
     /// is the non-script implicit set.
     ///
-    /// Used by the project-fold path (`semantic` module), which already knows
-    /// the owning project and only needs the symbol set to parse each
-    /// `<Compile>` file under the right `#if` branches.
+    /// Used by the single-file paths, which take the walk's defines as a
+    /// best guess (#1176). The project fold parses under the served build's
+    /// verdict instead (`semantic::ParseInputs::of`).
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
         let mut symbols = implicit_symbols(false);
         self.extend_with_define_constants(project_path, &mut symbols);
@@ -1868,8 +1971,14 @@ impl Workspace {
     /// Add the project's evaluated `$(DefineConstants)` to `symbols`. A no-op if
     /// the project at `project_path` failed to evaluate (its failure is cached).
     fn extend_with_define_constants(&mut self, project_path: &Path, symbols: &mut HashSet<String>) {
-        if let Some(parsed) = self.project(project_path) {
-            for sym in &parsed.define_constants {
+        if let Some(evaluated) = self.evaluated(project_path) {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "known defect #1176: the single-file parse takes the walk's defines \
+                          whether or not the build holds them"
+            )]
+            let defines = evaluated.parsed.best_guess().define_constants;
+            for sym in defines {
                 symbols.insert(sym.clone());
             }
         }
@@ -2130,10 +2239,7 @@ impl Workspace {
             .get(project)
             .and_then(|c| c.evaluated.as_ref())
         {
-            Some(evaluated) => ProjectEvaluation::Evaluated {
-                parsed: &evaluated.parsed,
-                not_an_inner_build: evaluated.not_an_inner_build,
-            },
+            Some(evaluated) => evaluated.evaluation(),
             None => ProjectEvaluation::Failed,
         };
         (evaluation, id)
@@ -2849,7 +2955,7 @@ fn resolve_node_uncached(
 
 /// Whether the assemblies this evaluation's kept edges contribute may lack
 /// some the build references: the list may lack references the build has
-/// ([`borzoi_msbuild::ParsedProject::project_references_incomplete`]), or a
+/// ([`ReferencesUnknown::Incomplete`]), or a
 /// reference's compile contribution is inexact
 /// ([`CompileContribution::exact`]), read for an entry edge or not as
 /// `is_entry` says. Read back so the node can carry it
@@ -2864,11 +2970,7 @@ fn references_incomplete(
     is_entry: bool,
 ) -> bool {
     purpose == GraphWalkPurpose::CompileClosure
-        && ProjectEvaluation::Evaluated {
-            parsed: &evaluated.parsed,
-            not_an_inner_build: evaluated.not_an_inner_build,
-        }
-        .may_lack_reference_edges(is_entry)
+        && evaluated.evaluation().may_lack_reference_edges(is_entry)
 }
 
 /// The `<ProjectReference>` edges of an evaluated project, each target
@@ -2897,12 +2999,7 @@ fn references_suppressed(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose
     //
     // The purpose gate stays here: it is about why *this caller* is walking, not
     // about the project, so it has no place in a per-project verdict.
-    purpose == GraphWalkPurpose::CompileClosure
-        && ProjectEvaluation::Evaluated {
-            parsed: &evaluated.parsed,
-            not_an_inner_build: evaluated.not_an_inner_build,
-        }
-        .drops_reference_edges()
+    purpose == GraphWalkPurpose::CompileClosure && evaluated.evaluation().drops_reference_edges()
 }
 
 fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: bool) -> Vec<Edge> {
@@ -2918,9 +3015,24 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
     if references_suppressed(evaluated, purpose) {
         return Vec::new();
     }
-    evaluated
-        .parsed
-        .project_references
+    let items = match purpose {
+        // The kept items, as the decline decisions read them
+        // ([`ProjectEvaluation::kept_references`]).
+        GraphWalkPurpose::CompileClosure => match evaluated.evaluation().kept_references() {
+            Some(items) => items,
+            None => return Vec::new(),
+        },
+        GraphWalkPurpose::DeclaredStructure => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "known defect #1176: the declared-structure walk reads the walk's \
+                          reference list whether or not the build holds it"
+            )]
+            let items = evaluated.parsed.best_guess().project_references;
+            items
+        }
+    };
+    items
         .iter()
         .filter_map(|item| {
             let kind = match purpose {
@@ -3192,12 +3304,17 @@ fn evaluate_project(
     // The second pass read on its own account, whether or not it is served.
     let reads = reads.union(served.pass2_reads.unwrap_or_default());
     let parsed = served.parsed;
-    let chosen_tfm = served.chosen_tfm;
+    let (chosen_tfm, not_an_inner_build, tfm_unknown, inner_build_discarded) = match served.build {
+        ServedBuild::Inner { chosen_tfm } => (chosen_tfm, false, false, false),
+        ServedBuild::Discarded {
+            not_an_inner_build,
+            tfm_unknown,
+        } => (None, not_an_inner_build, tfm_unknown, true),
+    };
     // Pass 1's provenance verdict cannot see a write that only pass 2 performs,
     // so an override widens it — and the override additionally withholds every
     // other TFM-derived conclusion (see `EvaluatedProject::not_an_inner_build`).
-    let not_an_inner_build = served.not_an_inner_build;
-    let tfm_untrusted = pass1_untrusted || not_an_inner_build || served.tfm_unknown;
+    let tfm_untrusted = pass1_untrusted || not_an_inner_build || tfm_unknown;
     // The evaluator reports the `SdkPaths::root` of the entry project's own SDK
     // (`ParsedProject::resolved_sdk_root`); recover the install root from it.
     // This is the single source of truth for an entry-SDK project — see
@@ -3223,9 +3340,48 @@ fn evaluate_project(
             body_target_framework,
             tfm_untrusted,
             not_an_inner_build,
+            inner_build_discarded,
         }),
         reads,
         immutable,
+    }
+}
+
+/// The decline decisions' input as production forms it ([`served_evaluation`])
+/// for `parsed` served as `build`, for the deferral tests, which must hold the
+/// explainer to the verdicts production can form. A hand-built
+/// `ParsedProject` cannot set the evaluator's verdicts, so a test may state
+/// them: `defines_doubt` replaces the defines verdict with these causes, and
+/// `references` replaces the reference verdict. Every verdict is one the
+/// evaluator publishes.
+#[cfg(test)]
+pub(crate) fn served_evaluation_for_tests<'a>(
+    parsed: &'a ParsedProject,
+    defines_doubt: Option<&'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
+    references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
+    build: &ServedBuild,
+) -> ProjectEvaluation<'a> {
+    let (not_an_inner_build, inner_build_discarded) = match *build {
+        ServedBuild::Inner { .. } => (false, false),
+        ServedBuild::Discarded {
+            not_an_inner_build, ..
+        } => (not_an_inner_build, true),
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the evaluator's own verdicts, where a test states none in their place"
+    )]
+    let (evaluated_defines, evaluated_references) =
+        (parsed.define_constants(), parsed.project_references());
+    let defines = defines_doubt.map_or(evaluated_defines, Verdict::Unknown);
+    ProjectEvaluation::Evaluated {
+        parsed,
+        defines: served_defines(defines, inner_build_discarded),
+        references: served_references(
+            references.unwrap_or(evaluated_references),
+            inner_build_discarded,
+        ),
+        not_an_inner_build,
     }
 }
 
@@ -3239,17 +3395,15 @@ fn evaluate_project(
 /// singular, so that gate is decided cleanly under the evaluator's environment
 /// model, with no diagnostic and no `*_uncertain` flag.
 ///
-/// Setting the flags the consumers already read is deliberate, rather than
-/// giving each of them a second predicate to consult. `*_uncertain` already
+/// The defines and the references the evaluation publishes as verdicts, so the
+/// served build's verdicts fold this in instead
+/// ([`EvaluatedProject::inner_build_discarded`]). The Compile items are still a
+/// value beside a flag, so their flag is set here: `items_uncertain` already
 /// means "this list may not be what the real build sees, so do not fold from
-/// it", which is exactly the claim, and every consumer that must respect it has
-/// been audited for that meaning already — `parses_for_project` refuses the
-/// whole fold on the first two (`semantic.rs`), degrading to single-file
-/// analysis.
+/// it", and `parses_for_project` refuses the whole fold on it (`semantic.rs`),
+/// degrading to single-file analysis.
 fn discarded_inner_build(mut parsed: ParsedProject) -> ParsedProject {
-    parsed.define_constants_uncertain = true;
     parsed.items_uncertain = true;
-    parsed.project_references_uncertain = true;
     parsed
 }
 
@@ -3257,20 +3411,56 @@ fn discarded_inner_build(mut parsed: ParsedProject) -> ParsedProject {
 /// ran under. Produced by [`select_target_framework`].
 struct ServedEvaluation {
     parsed: ParsedProject,
-    /// The TFM `parsed` was evaluated under — what its defines and Compile
-    /// items came from. Published as [`EvaluatedProject::chosen_tfm`].
-    chosen_tfm: Option<String>,
-    /// A pass-2 `TreatAsLocalProperty` override fired, so no evaluation of this
-    /// document is an inner build — see
-    /// [`EvaluatedProject::not_an_inner_build`], which this becomes.
-    not_an_inner_build: bool,
-    /// The project's TFMs cannot be read ([`tfm_policy::TfmChoice::PluralUnknown`]),
-    /// so no TFM is known for it: folded into
-    /// [`EvaluatedProject::tfm_untrusted`].
-    tfm_unknown: bool,
+    /// Which build `parsed` is served as.
+    build: ServedBuild,
     /// The read set of the seeded second pass, when one ran, whether or not
     /// it is the one served: a discarded pass decided `not_an_inner_build`.
     pass2_reads: Option<ReadSet>,
+}
+
+/// Which build an evaluation is served as: the one [`select_target_framework`]
+/// chose, or pass 1 in place of an inner build it did not serve.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ServedBuild {
+    /// The evaluation is served as the build it ran as.
+    Inner {
+        /// The TFM `parsed` was evaluated under — what its defines and Compile
+        /// items came from. Published as [`EvaluatedProject::chosen_tfm`].
+        chosen_tfm: Option<String>,
+    },
+    /// `parsed` is pass 1, served in place of an inner build the LSP did not
+    /// serve, through [`discarded_inner_build`]:
+    /// [`EvaluatedProject::inner_build_discarded`], which this becomes.
+    Discarded {
+        /// The document may overwrite the `TargetFramework` global it is
+        /// evaluated under, so no evaluation of it is an inner build — see
+        /// [`EvaluatedProject::not_an_inner_build`], which this becomes. Only a
+        /// discarded pass carries it.
+        not_an_inner_build: bool,
+        /// The project's TFMs cannot be read
+        /// ([`tfm_policy::TfmChoice::PluralUnknown`]), so no TFM is known for
+        /// it: folded into [`EvaluatedProject::tfm_untrusted`].
+        tfm_unknown: bool,
+    },
+}
+
+impl ServedEvaluation {
+    /// Pass 1, served in place of an inner build ([`ServedBuild::Discarded`]).
+    fn discarded(
+        pass1: ParsedProject,
+        not_an_inner_build: bool,
+        tfm_unknown: bool,
+        pass2_reads: Option<ReadSet>,
+    ) -> Self {
+        ServedEvaluation {
+            parsed: discarded_inner_build(pass1),
+            build: ServedBuild::Discarded {
+                not_an_inner_build,
+                tfm_unknown,
+            },
+            pass2_reads,
+        }
+    }
 }
 
 /// Apply [`tfm_policy::tfm_choice`]'s decision: re-evaluate `pass1`'s project
@@ -3308,31 +3498,17 @@ fn select_target_framework(
         let caller_supplied_global =
             tfm_policy::lookup_property_ci(extras, "TargetFramework").is_some();
         if overridable && caller_supplied_global {
-            return ServedEvaluation {
-                parsed: discarded_inner_build(pass1),
-                chosen_tfm: None,
-                not_an_inner_build: true,
-                tfm_unknown: false,
-                pass2_reads: None,
-            };
+            return ServedEvaluation::discarded(pass1, true, false, None);
         }
         // Pass 1 may be the outer dispatch build: exact for itself, and for no
         // inner build.
         if !choice.pass1_is_the_build() {
-            return ServedEvaluation {
-                parsed: discarded_inner_build(pass1),
-                chosen_tfm: None,
-                not_an_inner_build: false,
-                tfm_unknown: true,
-                pass2_reads: None,
-            };
+            return ServedEvaluation::discarded(pass1, false, true, None);
         }
         let chosen_tfm = choice.served().map(str::to_string);
         return ServedEvaluation {
             parsed: pass1,
-            chosen_tfm,
-            not_an_inner_build: false,
-            tfm_unknown: false,
+            build: ServedBuild::Inner { chosen_tfm },
             pass2_reads: None,
         };
     };
@@ -3344,9 +3520,9 @@ fn select_target_framework(
             tfm_policy::ReseedOutcome::AsSeeded => ServedEvaluation {
                 pass2_reads: Some(pass2.read_set.clone()),
                 parsed: pass2,
-                chosen_tfm: Some(seed),
-                not_an_inner_build: false,
-                tfm_unknown: false,
+                build: ServedBuild::Inner {
+                    chosen_tfm: Some(seed),
+                },
             },
             // The document opts `TargetFramework` out of global protection,
             // so the seeded pass may be a chimera: values above an override
@@ -3361,13 +3537,9 @@ fn select_target_framework(
             // to decide independently whether it may trust a mixture — the
             // TFM, the output name, the node label, the reference list. A
             // discarded one is unreachable and no such decision exists.
-            tfm_policy::ReseedOutcome::Overridable => ServedEvaluation {
-                parsed: discarded_inner_build(pass1),
-                chosen_tfm: None,
-                not_an_inner_build: true,
-                tfm_unknown: false,
-                pass2_reads: Some(pass2.read_set),
-            },
+            tfm_policy::ReseedOutcome::Overridable => {
+                ServedEvaluation::discarded(pass1, true, false, Some(pass2.read_set))
+            }
         },
         // Same source, same resolver, and the seed key can't collide (a
         // caller-owned global never yields `Reseed`) — so this arm shouldn't
@@ -3375,13 +3547,7 @@ fn select_target_framework(
         // whole project, withholding what it says about a compile: pass 1 of
         // a multi-targeted project is the outer dispatch build, exact for
         // itself and for no inner build.
-        None => ServedEvaluation {
-            parsed: discarded_inner_build(pass1),
-            chosen_tfm: None,
-            not_an_inner_build: false,
-            tfm_unknown: false,
-            pass2_reads: None,
-        },
+        None => ServedEvaluation::discarded(pass1, false, false, None),
     }
 }
 
@@ -3908,12 +4074,17 @@ mod tests {
             SdkDiscoveryEnv::default(),
             HashMap::new(),
         );
-        let parsed = &ws.evaluated(&proj).expect("the project evaluates").parsed;
+        let evaluated = ws.evaluated(&proj).expect("the project evaluates");
         assert!(
-            parsed.items_uncertain && parsed.define_constants_uncertain,
+            evaluated.parsed.items_uncertain && matches!(evaluated.defines(), Verdict::Unknown(_)),
             "the outer build's Compile set {:?} and defines {:?} were served as the project's",
-            parsed.items,
-            parsed.define_constants
+            evaluated.parsed.items,
+            evaluated.defines()
+        );
+        assert_eq!(
+            evaluated.defines(),
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded),
+            "the verdict names the outer build standing in for an inner one"
         );
         assert_eq!(ws.served_tfm_for_project(&proj), ServedTfm::Untrusted);
     }
@@ -3945,12 +4116,17 @@ mod tests {
             SdkDiscoveryEnv::default(),
             HashMap::new(),
         );
-        let parsed = &ws.evaluated(&proj).expect("the project evaluates").parsed;
+        let evaluated = ws.evaluated(&proj).expect("the project evaluates");
         assert!(
-            parsed.items_uncertain && parsed.define_constants_uncertain,
+            evaluated.parsed.items_uncertain && matches!(evaluated.defines(), Verdict::Unknown(_)),
             "the outer build's Compile set {:?} and defines {:?} were served as the project's",
-            parsed.items,
-            parsed.define_constants
+            evaluated.parsed.items,
+            evaluated.defines()
+        );
+        assert_eq!(
+            evaluated.defines(),
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded),
+            "the verdict names the outer build standing in for an inner one"
         );
         assert_eq!(ws.served_tfm_for_project(&proj), ServedTfm::Untrusted);
     }
@@ -3991,11 +4167,11 @@ mod tests {
             &fsproj_multi_tfm("net8.0;net10.0", &[("net8.0", "EIGHT")]),
         );
         let mut ws = Workspace::default();
-        let parsed = ws.project(&proj).expect("evaluates");
+        let evaluated = ws.evaluated(&proj).expect("evaluates");
         assert!(
-            !parsed.define_constants_uncertain,
+            matches!(evaluated.defines(), Verdict::Certain(_)),
             "seeded TargetFramework must make the gate evaluable: {:?}",
-            parsed.diagnostics
+            evaluated.parsed.diagnostics
         );
     }
 
@@ -4231,17 +4407,18 @@ mod tests {
             </Project>"#,
         );
         let mut ws = Workspace::default();
-        let parsed = ws.project(&proj).expect("evaluates");
+        let evaluated = ws.evaluated(&proj).expect("evaluates");
         assert!(
-            parsed.define_constants_uncertain,
+            matches!(evaluated.defines(), Verdict::Unknown(_)),
             "a TFM-gated define must read the unpinned TargetFramework, not a \
              first-declared seed we declined to serve"
         );
-        assert!(
-            !parsed.define_constants.contains(&"EIGHT".to_string()),
-            "{:?}",
-            parsed.define_constants
-        );
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the test checks the walk's own list, which the verdict withholds"
+        )]
+        let walked = evaluated.parsed.best_guess().define_constants;
+        assert!(!walked.contains(&"EIGHT".to_string()), "{walked:?}");
     }
 
     /// A caller-supplied `TargetFramework` global is immune to body-write
@@ -4414,6 +4591,17 @@ mod tests {
             "the caller asked for net8.0 and the document wrote net10.0"
         );
         assert_eq!(ws.parsed_tfm_for_project(&proj), None);
+        // Pass 1 ran under the caller's net8.0, so it is no outer build: the
+        // served verdicts name the overwritten global, not an outer build.
+        let evaluated = ws.evaluated(&proj).expect("evaluates");
+        assert_eq!(
+            evaluated.defines(),
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+        );
+        assert_eq!(
+            evaluated.references(),
+            Verdict::Unknown(ReferencesUnknown::InnerBuildDiscarded)
+        );
     }
 
     /// The graph node's mirror of
@@ -4552,14 +4740,18 @@ mod tests {
         );
         let mut ws = Workspace::default();
 
-        let parsed = ws.project(&proj).expect("evaluates");
-        assert!(
-            parsed.define_constants_uncertain,
-            "outer-only defines must not be served as fact"
+        let evaluated = ws.evaluated(&proj).expect("evaluates");
+        assert_eq!(
+            evaluated.defines(),
+            Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded),
+            "outer-only defines must not be served as fact, and the verdict names the override"
         );
-        assert!(parsed.items_uncertain, "nor the outer build's Compile set");
         assert!(
-            parsed.project_references_uncertain,
+            evaluated.parsed.items_uncertain,
+            "nor the outer build's Compile set"
+        );
+        assert!(
+            matches!(evaluated.references(), Verdict::Unknown(_)),
             "nor its reference list"
         );
     }
@@ -4586,9 +4778,9 @@ mod tests {
             Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), extra);
 
         assert_eq!(ws.served_tfm_for_project(&proj), ServedTfm::Untrusted);
-        let parsed = ws.project(&proj).expect("evaluates");
-        assert!(parsed.define_constants_uncertain);
-        assert!(parsed.items_uncertain);
+        let evaluated = ws.evaluated(&proj).expect("evaluates");
+        assert!(matches!(evaluated.defines(), Verdict::Unknown(_)));
+        assert!(evaluated.parsed.items_uncertain);
     }
 
     /// `TreatAsLocalProperty` may itself be computed: MSBuild expands `$(…)` in
@@ -7385,10 +7577,10 @@ mod tests {
 
         // The first cache lookup of B must evaluate fresh — proving the walk
         // left B uncached. (A cached graph walk would pin the stale FOO.)
-        let defines = ws
-            .project(&b)
-            .map(|p| p.define_constants.clone())
-            .unwrap_or_default();
+        let defines = match ws.evaluated(&b).map(EvaluatedProject::defines) {
+            Some(Verdict::Certain(defines)) => defines.to_vec(),
+            other => panic!("B's defines are certain: {other:?}"),
+        };
         assert!(
             defines.iter().any(|d| d == "BAR") && !defines.iter().any(|d| d == "FOO"),
             "project_graph pinned B's evaluation: {defines:?}"
@@ -8335,7 +8527,7 @@ mod tests {
                 &Cell::new(0),
                 &RefCell::default(),
             );
-            let parsed = match evaluation.evaluated {
+            let mut parsed = match evaluation.evaluated {
                 Some(evaluated) => evaluated.parsed,
                 None => borzoi_msbuild::parse_fsproj(
                     &borzoi_msbuild::ProjectFile::buffer(project, "<Project />")
@@ -8345,10 +8537,8 @@ mod tests {
                 )
                 .unwrap(),
             };
-            ParsedProject {
-                read_set: evaluation.reads,
-                ..parsed
-            }
+            parsed.read_set = evaluation.reads;
+            parsed
         }
 
         /// The read-set soundness property of `docs/incremental-lsp-plan.md`
@@ -8469,7 +8659,11 @@ mod tests {
             let tmp = TempDir::new().unwrap();
             let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
             let (project, env) = workload_world(&root);
-            let defines = |parsed: &ParsedProject| parsed.define_constants.clone();
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the read set's soundness is over the walk's own values"
+            )]
+            let defines = |parsed: &ParsedProject| parsed.best_guess().define_constants.to_vec();
             let base = evaluation(&project, &env);
             assert!(
                 defines(&base).iter().any(|d| d == "W_ONE")
@@ -8541,10 +8735,9 @@ mod tests {
                         .into_iter()
                         .map(|check| check.read().clone())
                         .collect();
-                    ParsedProject {
-                        read_set,
-                        ..evaluation_of(&project, evaluation.evaluated)
-                    }
+                    let mut parsed = evaluation_of(&project, evaluation.evaluated);
+                    parsed.read_set = read_set;
+                    parsed
                 };
                 let fifo = crate::observed::host_fs::Fifo::new();
                 let tally = soundness::sweep(

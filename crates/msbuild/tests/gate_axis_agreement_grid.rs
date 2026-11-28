@@ -157,12 +157,15 @@ fn ours(
     let names = |items: &[borzoi_msbuild::ResolvedItem]| -> Vec<String> {
         items.iter().map(|item| full_path(&item.include)).collect()
     };
-    let claim = common::reference_claim(&parsed);
-    let held = names(&parsed.project_references);
+    let (claim, held) = common::reference_claim(&parsed);
+    let held = names(held);
     let committed = match axis {
         Axis::Compile => (!parsed.items_uncertain).then(|| names(&parsed.items)),
         Axis::References => (claim == common::ReferenceClaim::Exact).then(|| held.clone()),
-        Axis::Defines => (!parsed.define_constants_uncertain).then_some(parsed.define_constants),
+        Axis::Defines => match parsed.define_constants() {
+            borzoi_verdict::Verdict::Certain(defines) => Some(defines.to_vec()),
+            borzoi_verdict::Verdict::Unknown(_) => None,
+        },
     };
     (committed, claim, held)
 }

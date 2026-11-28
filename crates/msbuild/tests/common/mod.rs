@@ -39,7 +39,9 @@ use borzoi_oracle_harness::msbuild_oracle;
 use borzoi_oracle_harness::{BatchChild, BoundedCommand, default_timeout};
 
 use borzoi_msbuild::test_support::{Issue, Outcome, PropertyMap, evaluate, substitute};
-use borzoi_msbuild::{GlobResolver, ParseError, ParsedProject, SdkResolver};
+use borzoi_msbuild::{
+    GlobResolver, ParseError, ParsedProject, ProjectReferencesUnknown, ResolvedItem, SdkResolver,
+};
 
 thread_local! {
     /// Every document this test thread's evaluations have parsed, which each
@@ -1050,14 +1052,20 @@ pub enum ReferenceClaim {
     Nothing,
 }
 
-/// The claim `parsed`'s reference list makes.
-pub fn reference_claim(parsed: &ParsedProject) -> ReferenceClaim {
-    if parsed.project_references_uncertain {
-        ReferenceClaim::Nothing
-    } else if parsed.project_references_incomplete {
-        ReferenceClaim::Within
-    } else {
-        ReferenceClaim::Exact
+/// The claim `parsed`'s reference list makes, read from its verdict
+/// ([`ParsedProject::project_references`]), and the items it makes it of:
+/// `Certain`'s list for [`ReferenceClaim::Exact`], `Incomplete`'s retained
+/// items for [`ReferenceClaim::Within`], and none for
+/// [`ReferenceClaim::Nothing`], which claims no item.
+pub fn reference_claim(parsed: &ParsedProject) -> (ReferenceClaim, &[ResolvedItem]) {
+    match parsed.project_references() {
+        borzoi_verdict::Verdict::Certain(items) => (ReferenceClaim::Exact, items),
+        borzoi_verdict::Verdict::Unknown(ProjectReferencesUnknown::Incomplete { retained }) => {
+            (ReferenceClaim::Within, retained)
+        }
+        borzoi_verdict::Verdict::Unknown(ProjectReferencesUnknown::Uncertain) => {
+            (ReferenceClaim::Nothing, &[])
+        }
     }
 }
 

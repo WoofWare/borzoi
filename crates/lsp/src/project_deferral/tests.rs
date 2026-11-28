@@ -7,6 +7,8 @@
 //! user has to go and fix, rather than restating that something went wrong.
 
 use super::*;
+use crate::workspace::ServedBuild;
+use borzoi_msbuild::ProjectReferencesUnknown;
 use borzoi_msbuild::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
@@ -38,12 +40,59 @@ fn certain_project() -> ParsedProject {
 }
 
 /// The evaluated arm as the workspace builds it for an ordinary (inner-build)
-/// project. `not_an_inner_build` gets its own tests below.
+/// project whose defines and references are certain. `not_an_inner_build` gets
+/// its own tests below.
 fn evaluated(parsed: &ParsedProject) -> ProjectEvaluation<'_> {
-    ProjectEvaluation::Evaluated {
-        parsed,
-        not_an_inner_build: false,
-    }
+    evaluated_as(parsed, Served::default())
+}
+
+/// What a test sets of the served build's verdicts, which the workspace forms
+/// apart from the evaluation (`workspace::EvaluatedProject`): the define
+/// causes when the evaluator doubts the defines, the evaluator's reference
+/// verdict, and which build the evaluation is served as.
+#[derive(Debug, Clone, Copy, Default)]
+struct Served<'a> {
+    defines: Option<&'a [DefineConstantsUncertaintyCause]>,
+    /// The evaluator's reference verdict, when the test states one.
+    references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
+    /// The document may overwrite its `TargetFramework`, so its pass 1 is
+    /// served in place of an inner build (which `inner_build_discarded` then
+    /// need not say).
+    not_an_inner_build: bool,
+    /// Pass 1 is served in place of an inner build.
+    inner_build_discarded: bool,
+}
+
+/// The evaluator's verdict on a reference list it doubts.
+const UNCERTAIN: Option<Verdict<&'static [ResolvedItem], ProjectReferencesUnknown<'static>>> =
+    Some(Verdict::Unknown(ProjectReferencesUnknown::Uncertain));
+
+/// The evaluator's verdict on the baseline's empty reference list, where an
+/// `Include` it dropped may run.
+const INCOMPLETE: Option<Verdict<&'static [ResolvedItem], ProjectReferencesUnknown<'static>>> =
+    Some(Verdict::Unknown(ProjectReferencesUnknown::Incomplete {
+        retained: &[],
+    }));
+
+/// The evaluator's verdict on a reference list it commits to.
+fn certain(
+    items: &[ResolvedItem],
+) -> Option<Verdict<&[ResolvedItem], ProjectReferencesUnknown<'_>>> {
+    Some(Verdict::Certain(items))
+}
+
+/// The evaluated arm as production forms it
+/// (`workspace::served_evaluation_for_tests`).
+fn evaluated_as<'a>(parsed: &'a ParsedProject, served: Served<'a>) -> ProjectEvaluation<'a> {
+    let build = if served.not_an_inner_build || served.inner_build_discarded {
+        ServedBuild::Discarded {
+            not_an_inner_build: served.not_an_inner_build,
+            tfm_unknown: false,
+        }
+    } else {
+        ServedBuild::Inner { chosen_tfm: None }
+    };
+    crate::workspace::served_evaluation_for_tests(parsed, served.defines, served.references, &build)
 }
 
 fn compile_cause(kind: CompileItemUncertaintyCauseKind) -> CompileItemUncertaintyCause {
@@ -55,9 +104,13 @@ fn compile_cause(kind: CompileItemUncertaintyCauseKind) -> CompileItemUncertaint
 }
 
 fn message_for(parsed: &ParsedProject) -> Option<String> {
+    message_for_as(parsed, Served::default())
+}
+
+fn message_for_as(parsed: &ParsedProject, served: Served<'_>) -> Option<String> {
     deferral_message(
         Path::new("/w/Demo.fsproj"),
-        &deferrals(evaluated(parsed), FoldOutcome::Unknown),
+        &deferrals(evaluated_as(parsed, served), FoldOutcome::Unknown),
     )
 }
 
@@ -193,29 +246,73 @@ mod properties {
     /// Mutating a real evaluator output rather than synthesising a literal
     /// keeps every *other* field consistent, and means the generator does not
     /// silently stop covering a field the evaluator later starts setting.
-    fn arb_project() -> impl Strategy<Value = ParsedProject> {
+    /// An evaluation, with the evaluator's define causes (when it doubts the
+    /// defines), its reference verdict, and which build it is served as:
+    /// every verdict the evaluator publishes, crossed with every served-build
+    /// state [`crate::workspace::ServedBuild`] can represent.
+    type Arb = (
+        ParsedProject,
+        Option<Vec<DefineConstantsUncertaintyCause>>,
+        Option<Verdict<&'static [ResolvedItem], ProjectReferencesUnknown<'static>>>,
+        ArbBuild,
+    );
+
+    /// The served-build states `workspace::ServedBuild` can represent: an
+    /// inner build, pass 1 kept in place of one, and pass 1 of a document that
+    /// may overwrite its `TargetFramework` (only ever a discarded pass).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum ArbBuild {
+        Inner,
+        Discarded,
+        NotAnInnerBuild,
+    }
+
+    fn served(arb: &Arb) -> Served<'_> {
+        Served {
+            defines: arb.1.as_deref(),
+            references: arb.2,
+            not_an_inner_build: arb.3 == ArbBuild::NotAnInnerBuild,
+            inner_build_discarded: arb.3 == ArbBuild::Discarded,
+        }
+    }
+
+    fn arb_project() -> impl Strategy<Value = Arb> {
         let causes = all_compile_causes();
         let n_causes = causes.len();
         (
-            any::<bool>(),
             any::<bool>(),
             any::<bool>(),
             proptest::collection::vec(0..n_causes, 0..6),
             proptest::collection::vec(0..n_causes, 0..3),
             proptest::collection::vec(any::<bool>(), 0..3),
             any::<bool>(),
+            prop_oneof![Just(None), Just(UNCERTAIN), Just(INCOMPLETE)],
+            prop_oneof![
+                Just(ArbBuild::Inner),
+                Just(ArbBuild::Discarded),
+                Just(ArbBuild::NotAnInnerBuild),
+            ],
         )
             .prop_map(
-                move |(items, defines, projrefs, compile_idx, define_idx, cond_kinds, imported)| {
+                move |(
+                    items,
+                    defines,
+                    compile_idx,
+                    define_idx,
+                    cond_kinds,
+                    imported,
+                    references,
+                    build,
+                )| {
                     let mut parsed = certain_project();
                     let origin = if imported {
                         DiagnosticOrigin::Imported
                     } else {
                         DiagnosticOrigin::Buffer
                     };
-                    parsed.items_uncertain = items;
-                    parsed.define_constants_uncertain = defines;
-                    parsed.project_references_uncertain = projrefs;
+                    // A discarded pass's Compile items are doubted where it is
+                    // discarded (`workspace::discarded_inner_build`).
+                    parsed.items_uncertain = items || build != ArbBuild::Inner;
                     parsed.compile_item_uncertainties = compile_idx
                         .into_iter()
                         .map(|i| CompileItemUncertaintyCause {
@@ -224,7 +321,7 @@ mod properties {
                             origin: origin.clone(),
                         })
                         .collect();
-                    parsed.define_constants_uncertainties = define_idx
+                    let define_causes: Vec<DefineConstantsUncertaintyCause> = define_idx
                         .into_iter()
                         .filter_map(|i| {
                             let kind = match &causes[i] {
@@ -259,7 +356,7 @@ mod properties {
                             origin: origin.clone(),
                         })
                         .collect();
-                    parsed
+                    (parsed, defines.then_some(define_causes), references, build)
                 },
             )
     }
@@ -270,8 +367,8 @@ mod properties {
         /// something about every declined capability. This is the property the
         /// pre-existing code violated on every real project in the census.
         #[test]
-        fn a_declined_capability_always_produces_a_message(parsed in arb_project()) {
-            let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+        fn a_declined_capability_always_produces_a_message(arb in arb_project()) {
+            let ds = deferrals(evaluated_as(&arb.0, served(&arb)), FoldOutcome::Unknown);
             let message = deferral_message(Path::new("/w/Demo.fsproj"), &ds);
             prop_assert_eq!(!ds.is_empty(), message.is_some());
             if let Some(message) = message {
@@ -299,8 +396,8 @@ mod properties {
         /// so "why" is always answerable, even for the axes that record
         /// nothing.
         #[test]
-        fn every_deferral_names_at_least_one_cause(parsed in arb_project()) {
-            for d in deferrals(evaluated(&parsed), FoldOutcome::Unknown) {
+        fn every_deferral_names_at_least_one_cause(arb in arb_project()) {
+            for d in deferrals(evaluated_as(&arb.0, served(&arb)), FoldOutcome::Unknown) {
                 // Recorded means non-empty, and every phrase says something.
                 if let Causes::Recorded(causes) = d.causes() {
                     prop_assert!(!causes.is_empty());
@@ -315,18 +412,19 @@ mod properties {
         /// it could disagree with the `ProjectFold` deferral the message would go
         /// back to being decorative.
         #[test]
-        fn the_fold_predicate_agrees_with_the_reported_capability(parsed in arb_project()) {
-            let eval = evaluated(&parsed);
+        fn the_fold_predicate_agrees_with_the_reported_capability(arb in arb_project()) {
+            let eval = evaluated_as(&arb.0, served(&arb));
             prop_assert_eq!(
                 evaluation_declines_project_fold(eval),
                 deferrals(eval, FoldOutcome::Unknown)
                     .iter()
                     .any(|d| d.capability() == DeferredCapability::ProjectFold)
             );
-            // …and that predicate is exactly the pair of flags the fold reads.
+            // …and that predicate is exactly the flags the fold reads: the
+            // Compile items, the evaluator's defines, and a discarded pass.
             prop_assert_eq!(
                 evaluation_declines_project_fold(eval),
-                parsed.items_uncertain || parsed.define_constants_uncertain
+                arb.0.items_uncertain || arb.1.is_some() || arb.3 != ArbBuild::Inner
             );
         }
 
@@ -335,11 +433,11 @@ mod properties {
         /// causes are recorded without declining anything, and toasting them
         /// would make the message noise.
         #[test]
-        fn recorded_causes_without_a_raised_flag_stay_quiet(parsed in arb_project()) {
-            let mut parsed = parsed;
+        fn recorded_causes_without_a_raised_flag_stay_quiet(arb in arb_project()) {
+            // Certain defines and references carry no causes, so only the
+            // Compile axis's recorded causes are left to stay quiet about.
+            let mut parsed = arb.0;
             parsed.items_uncertain = false;
-            parsed.define_constants_uncertain = false;
-            parsed.project_references_uncertain = false;
             prop_assert!(deferrals(evaluated(&parsed), FoldOutcome::Unknown).is_empty());
             prop_assert!(message_for(&parsed).is_none());
         }
@@ -519,17 +617,22 @@ fn an_imported_cause_says_so() {
 /// does, and must explain themselves through their own cause channel.
 #[test]
 fn define_uncertainty_alone_declines_and_explains() {
-    let mut parsed = certain_project();
-    parsed.define_constants_uncertain = true;
-    parsed.define_constants_uncertainties = vec![DefineConstantsUncertaintyCause {
+    let parsed = certain_project();
+    let causes = vec![DefineConstantsUncertaintyCause {
         kind: DefineConstantsUncertaintyCauseKind::Diagnostic(DiagnosticKind::UndefinedProperty {
             name: "TargetFramework".to_string(),
         }),
         span: 0..1,
         origin: DiagnosticOrigin::Imported,
     }];
-    assert!(evaluation_declines_project_fold(evaluated(&parsed)));
-    let message = message_for(&parsed).expect("a declined fold is reported");
+    let served = Served {
+        defines: Some(&causes),
+        ..Served::default()
+    };
+    assert!(evaluation_declines_project_fold(evaluated_as(
+        &parsed, served
+    )));
+    let message = message_for_as(&parsed, served).expect("a declined fold is reported");
     assert!(message.contains("#if"), "{message}");
     assert!(message.contains("TargetFramework"), "{message}");
 }
@@ -538,16 +641,19 @@ fn define_uncertainty_alone_declines_and_explains() {
 /// message names what it could not see.
 #[test]
 fn hidden_content_explains_a_define_withdrawal() {
-    let mut parsed = certain_project();
-    parsed.define_constants_uncertain = true;
-    parsed.define_constants_uncertainties = vec![DefineConstantsUncertaintyCause {
+    let parsed = certain_project();
+    let causes = vec![DefineConstantsUncertaintyCause {
         kind: DefineConstantsUncertaintyCauseKind::HiddenContent(UntrustedCause::Unmodelled(
             "$([System.String]::IsNullOrWhiteSpace(''))".into(),
         )),
         span: 0..1,
         origin: DiagnosticOrigin::Imported,
     }];
-    let message = message_for(&parsed).expect("a declined fold is reported");
+    let served = Served {
+        defines: Some(&causes),
+        ..Served::default()
+    };
+    let message = message_for_as(&parsed, served).expect("a declined fold is reported");
     assert!(message.contains("#if"), "{message}");
     assert!(message.contains("IsNullOrWhiteSpace"), "{message}");
 }
@@ -556,15 +662,18 @@ fn hidden_content_explains_a_define_withdrawal() {
 /// must still be reported — with a stated absence rather than a blank.
 #[test]
 fn a_causeless_reference_deferral_states_the_absence() {
-    let mut parsed = certain_project();
-    parsed.project_references_uncertain = true;
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let parsed = certain_project();
+    let served = Served {
+        references: UNCERTAIN,
+        ..Served::default()
+    };
+    let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
     assert_eq!(ds.len(), 1);
     assert_eq!(
         ds[0].capability(),
         DeferredCapability::ProjectReferenceEdges
     );
-    let message = message_for(&parsed).expect("a dropped edge set is reported");
+    let message = message_for_as(&parsed, served).expect("a dropped edge set is reported");
     assert!(message.contains("<ProjectReference>"), "{message}");
     assert_eq!(ds[0].causes(), &Causes::Unrecorded);
     assert!(
@@ -578,7 +687,6 @@ fn a_causeless_reference_deferral_states_the_absence() {
 #[test]
 fn a_structural_reference_deferral_borrows_the_compile_cause() {
     let mut parsed = certain_project();
-    parsed.project_references_uncertain = true;
     parsed.compile_item_uncertainties = vec![
         compile_cause(CompileItemUncertaintyCauseKind::Diagnostic(
             DiagnosticKind::ImportFailed {
@@ -594,7 +702,16 @@ fn a_structural_reference_deferral_borrows_the_compile_cause() {
             },
         )),
     ];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let ds = deferrals(
+        evaluated_as(
+            &parsed,
+            Served {
+                references: UNCERTAIN,
+                ..Served::default()
+            },
+        ),
+        FoldOutcome::Unknown,
+    );
     let refs = ds
         .iter()
         .find(|d| d.capability() == DeferredCapability::ProjectReferenceEdges)
@@ -607,14 +724,20 @@ fn a_structural_reference_deferral_borrows_the_compile_cause() {
 fn both_capabilities_are_reported_together() {
     let mut parsed = certain_project();
     parsed.items_uncertain = true;
-    parsed.project_references_uncertain = true;
     parsed.compile_item_uncertainties =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::ImportProjectUnresolved {
                 project: "$(Nope)/a.props".to_string(),
             },
         ))];
-    let message = message_for(&parsed).expect("both are reported");
+    let message = message_for_as(
+        &parsed,
+        Served {
+            references: UNCERTAIN,
+            ..Served::default()
+        },
+    )
+    .expect("both are reported");
     assert!(message.contains("single-file analysis"), "{message}");
     assert!(message.contains("<ProjectReference>"), "{message}");
 }
@@ -629,14 +752,23 @@ fn both_capabilities_are_reported_together() {
 fn a_compile_only_choose_is_not_blamed_for_dropped_edges() {
     let mut parsed = certain_project();
     parsed.items_uncertain = true;
-    // Both flags set, but by *independent* causes: the `<Choose>` explains the
-    // Compile set only, and whatever raised the reference flag recorded nothing.
-    parsed.project_references_uncertain = true;
+    // Both axes doubted, but by *independent* causes: the `<Choose>` explains
+    // the Compile set only, and whatever doubted the references recorded
+    // nothing.
     parsed.compile_item_uncertainties =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::UnsupportedChoose,
         ))];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let ds = deferrals(
+        evaluated_as(
+            &parsed,
+            Served {
+                references: UNCERTAIN,
+                ..Served::default()
+            },
+        ),
+        FoldOutcome::Unknown,
+    );
     let refs = ds
         .iter()
         .find(|d| d.capability() == DeferredCapability::ProjectReferenceEdges)
@@ -667,19 +799,28 @@ fn a_compile_only_choose_is_not_blamed_for_dropped_edges() {
 fn the_outer_dispatch_build_reports_its_dropped_edges() {
     let parsed = certain_project();
     assert!(
-        !parsed.project_references_uncertain,
+        !evaluated(&parsed).drops_reference_edges(),
         "the point of this case is that the evaluation flags nothing"
     );
-    let eval = ProjectEvaluation::Evaluated {
-        parsed: &parsed,
-        not_an_inner_build: true,
-    };
+    let eval = evaluated_as(
+        &parsed,
+        Served {
+            not_an_inner_build: true,
+            ..Served::default()
+        },
+    );
     assert!(eval.drops_reference_edges());
+    // The served defines are withheld for the same reason, so the fold is
+    // declined beside the edges.
     let ds = deferrals(eval, FoldOutcome::Unknown);
-    assert_eq!(ds.len(), 1, "{ds:?}");
+    let capabilities: Vec<_> = ds.iter().map(Deferral::capability).collect();
     assert_eq!(
-        ds[0].capability(),
-        DeferredCapability::ProjectReferenceEdges
+        capabilities,
+        [
+            DeferredCapability::ProjectFold,
+            DeferredCapability::ProjectReferenceEdges
+        ],
+        "{ds:?}"
     );
     let message =
         deferral_message(Path::new("/w/Demo.fsproj"), &ds).expect("dropped edges are reported");
@@ -692,16 +833,25 @@ fn the_outer_dispatch_build_reports_its_dropped_edges() {
 /// dropped list says more.
 #[test]
 fn the_edge_verdict_and_the_reported_capability_are_one_fact() {
-    let mut parsed = certain_project();
+    let parsed = certain_project();
     for uncertain in [false, true] {
         for incomplete in [false, true] {
             for outer in [false, true] {
-                parsed.project_references_uncertain = uncertain;
-                parsed.project_references_incomplete = incomplete;
-                let eval = ProjectEvaluation::Evaluated {
-                    parsed: &parsed,
-                    not_an_inner_build: outer,
+                let references = if uncertain {
+                    UNCERTAIN
+                } else if incomplete {
+                    INCOMPLETE
+                } else {
+                    None
                 };
+                let eval = evaluated_as(
+                    &parsed,
+                    Served {
+                        references,
+                        not_an_inner_build: outer,
+                        ..Served::default()
+                    },
+                );
                 let reported = deferrals(eval, FoldOutcome::Unknown);
                 let case = format!("uncertain={uncertain} incomplete={incomplete} outer={outer}");
                 assert_eq!(
@@ -737,12 +887,15 @@ fn the_edge_verdict_and_the_reported_capability_are_one_fact() {
 /// not that the edges were dropped (#1181).
 #[test]
 fn an_incomplete_reference_list_is_reported_as_incomplete() {
-    let mut parsed = certain_project();
-    parsed.project_references_incomplete = true;
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let parsed = certain_project();
+    let served = Served {
+        references: INCOMPLETE,
+        ..Served::default()
+    };
+    let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].capability(), DeferredCapability::CompleteReferenceSet);
-    let message = message_for(&parsed).expect("an incomplete list is reported");
+    let message = message_for_as(&parsed, served).expect("an incomplete list is reported");
     assert!(message.contains("may lack"), "{message}");
     assert!(!message.contains("ignoring"), "{message}");
 }
@@ -876,10 +1029,17 @@ fn an_unknown_fold_still_reports_what_the_evaluation_declines() {
 #[test]
 fn an_unknown_fold_still_publishes_a_known_reference_loss() {
     let parsed = certain_project();
-    let eval = ProjectEvaluation::Evaluated {
-        parsed: &parsed,
-        not_an_inner_build: true,
-    };
+    // Only the references doubted: the defines are certain, so the fold's
+    // verdict really is unknowable, and reconciliation must not take the
+    // early return a known fold verdict takes.
+    let eval = evaluated_as(
+        &parsed,
+        Served {
+            references: UNCERTAIN,
+            ..Served::default()
+        },
+    );
+    assert!(!fold_verdict_known(eval, FoldOutcome::Unknown));
     let fresh = deferrals(eval, FoldOutcome::Unknown);
     assert_eq!(fresh.len(), 1);
     assert_eq!(
@@ -977,25 +1137,27 @@ fn an_evaluation_recovery_clears_its_record_under_an_unknown_fold() {
 fn the_outer_dispatch_build_states_its_reason() {
     let parsed = certain_project();
     let ds = deferrals(
-        ProjectEvaluation::Evaluated {
-            parsed: &parsed,
-            not_an_inner_build: true,
-        },
+        evaluated_as(
+            &parsed,
+            Served {
+                not_an_inner_build: true,
+                ..Served::default()
+            },
+        ),
         FoldOutcome::Unknown,
     );
-    assert_eq!(ds.len(), 1);
-    assert_eq!(
-        ds[0].capability(),
-        DeferredCapability::ProjectReferenceEdges
-    );
-    let causes = ds[0].causes().recorded();
-    assert_eq!(causes.len(), 1, "{causes:?}");
-    assert!(causes[0].contains("TreatAsLocalProperty"), "{}", causes[0]);
-    // Phrased around the unhonoured TFM selection, because the trigger is not
-    // multi-targeting: a single-target project opting `TargetFramework` out sets
-    // the same flag, and "this project multi-targets" would be a confidently
-    // wrong explanation there.
-    assert!(!causes[0].contains("multi-target"), "{}", causes[0]);
+    // Both capabilities, each stating the one known reason.
+    assert_eq!(ds.len(), 2, "{ds:?}");
+    for deferral in &ds {
+        let causes = deferral.causes().recorded();
+        assert_eq!(causes.len(), 1, "{causes:?}");
+        assert!(causes[0].contains("TreatAsLocalProperty"), "{}", causes[0]);
+        // Phrased around the unhonoured TFM selection, because the trigger is
+        // not multi-targeting: a single-target project opting
+        // `TargetFramework` out sets the same flag, and "this project
+        // multi-targets" would be a confidently wrong explanation there.
+        assert!(!causes[0].contains("multi-target"), "{}", causes[0]);
+    }
 }
 
 /// `evaluation_declines_project_fold` is the gate `semantic::build_parses`
@@ -1008,8 +1170,13 @@ fn the_fold_gate_agrees_with_the_deferral_it_gates() {
     for items in [false, true] {
         for defines in [false, true] {
             parsed.items_uncertain = items;
-            parsed.define_constants_uncertain = defines;
-            let eval = evaluated(&parsed);
+            let eval = evaluated_as(
+                &parsed,
+                Served {
+                    defines: defines.then_some(&[]),
+                    ..Served::default()
+                },
+            );
             assert_eq!(
                 evaluation_declines_project_fold(eval),
                 deferrals(eval, FoldOutcome::Unknown)
@@ -1028,21 +1195,18 @@ fn the_fold_gate_agrees_with_the_deferral_it_gates() {
 /// reference clause, from the same evaluation, stated it.
 #[test]
 fn a_discarded_inner_build_explains_its_fold_decline_too() {
-    // Exactly what `discarded_inner_build` produces: flags up, causes empty.
+    // Exactly what `discarded_inner_build` serves for a pass-2 override: the
+    // Compile axis's flag up with no cause, and the defines and references
+    // withheld by the served-build facts, with no evaluator cause.
     let mut parsed = certain_project();
     parsed.items_uncertain = true;
-    parsed.define_constants_uncertain = true;
-    parsed.project_references_uncertain = true;
     assert!(parsed.compile_item_uncertainties.is_empty());
-    assert!(parsed.define_constants_uncertainties.is_empty());
 
-    let ds = deferrals(
-        ProjectEvaluation::Evaluated {
-            parsed: &parsed,
-            not_an_inner_build: true,
-        },
-        FoldOutcome::Unknown,
-    );
+    let served = Served {
+        not_an_inner_build: true,
+        ..Served::default()
+    };
+    let ds = deferrals(evaluated_as(&parsed, served), FoldOutcome::Unknown);
     assert_eq!(ds.len(), 2, "{ds:?}");
     for deferral in &ds {
         let causes = deferral.causes().recorded();
@@ -1233,20 +1397,27 @@ fn reference(
 /// dropped. A reference whose metadata is known says nothing.
 #[test]
 fn an_inexact_reference_is_reported_with_its_metadatum() {
-    let mut parsed = certain_project();
-    parsed.project_references = vec![reference(borzoi_msbuild::ItemMetadataValue::Unknown, false)];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let parsed = certain_project();
+    fn served(items: &[ResolvedItem]) -> Served<'_> {
+        Served {
+            references: certain(items),
+            ..Served::default()
+        }
+    }
+    let items = vec![reference(borzoi_msbuild::ItemMetadataValue::Unknown, false)];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].capability(), DeferredCapability::CompleteReferenceSet);
     let causes = ds[0].causes().recorded();
     assert_eq!(causes.len(), 1, "{causes:?}");
     assert!(causes[0].contains("/w/Lib/Lib.fsproj"), "{causes:?}");
     assert!(causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
-    let message = message_for(&parsed).expect("an inexact reference is reported");
+    let message =
+        message_for_as(&parsed, served(&items)).expect("an inexact reference is reported");
     assert!(!message.contains("ignoring"), "{message}");
 
-    parsed.project_references = vec![reference(borzoi_msbuild::ItemMetadataValue::ABSENT, true)];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let items = vec![reference(borzoi_msbuild::ItemMetadataValue::ABSENT, true)];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert!(
         ds[0].causes().recorded()[0].contains("does not model"),
@@ -1258,8 +1429,8 @@ fn an_inexact_reference_is_reported_with_its_metadatum() {
     // an unknown `ReferenceOutputAssembly` is not named.
     let mut both = reference(borzoi_msbuild::ItemMetadataValue::Unknown, false);
     both.private_assets = borzoi_msbuild::ItemMetadataValue::Unknown;
-    parsed.project_references = vec![both];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let items = vec![both];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     let causes = ds[0].causes().recorded();
     assert!(causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
     assert!(!causes[0].contains("PrivateAssets"), "{causes:?}");
@@ -1271,8 +1442,8 @@ fn an_inexact_reference_is_reported_with_its_metadatum() {
     let mut blocked = reference(borzoi_msbuild::ItemMetadataValue::Unknown, false);
     blocked.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
     blocked.include_assets = borzoi_msbuild::ItemMetadataValue::Unknown;
-    parsed.project_references = vec![blocked];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let items = vec![blocked];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     let causes = ds[0].causes().recorded();
     assert!(causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
     assert!(!causes[0].contains("IncludeAssets"), "{causes:?}");
@@ -1284,18 +1455,18 @@ fn an_inexact_reference_is_reported_with_its_metadatum() {
     let mut csharp = reference(borzoi_msbuild::ItemMetadataValue::Unknown, false);
     csharp.include = PathBuf::from("/w/Lib/Lib.csproj");
     csharp.exclude_assets = borzoi_msbuild::ItemMetadataValue::known("compile");
-    parsed.project_references = vec![csharp];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let items = vec![csharp];
+    let ds = deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown);
     let causes = ds[0].causes().recorded();
     assert!(causes[0].contains("ReferenceOutputAssembly"), "{causes:?}");
 
     for known in ["true", "false"] {
-        parsed.project_references = vec![reference(
+        let items = vec![reference(
             borzoi_msbuild::ItemMetadataValue::known(known),
             false,
         )];
         assert!(
-            deferrals(evaluated(&parsed), FoldOutcome::Unknown).is_empty(),
+            deferrals(evaluated_as(&parsed, served(&items)), FoldOutcome::Unknown).is_empty(),
             "ReferenceOutputAssembly={known} is known"
         );
     }
@@ -1305,12 +1476,11 @@ fn an_inexact_reference_is_reported_with_its_metadatum() {
 /// fact, and never together with dropped edges, which say more.
 #[test]
 fn the_incomplete_verdict_and_the_reported_capability_are_one_fact() {
-    let mut parsed = certain_project();
+    let parsed = certain_project();
     for uncertain in [false, true] {
         for unknown in [false, true] {
             for outer in [false, true] {
-                parsed.project_references_uncertain = uncertain;
-                parsed.project_references = vec![reference(
+                let items = vec![reference(
                     if unknown {
                         borzoi_msbuild::ItemMetadataValue::Unknown
                     } else {
@@ -1318,10 +1488,18 @@ fn the_incomplete_verdict_and_the_reported_capability_are_one_fact() {
                     },
                     false,
                 )];
-                let eval = ProjectEvaluation::Evaluated {
-                    parsed: &parsed,
-                    not_an_inner_build: outer,
-                };
+                let eval = evaluated_as(
+                    &parsed,
+                    Served {
+                        references: if uncertain {
+                            UNCERTAIN
+                        } else {
+                            certain(&items)
+                        },
+                        not_an_inner_build: outer,
+                        ..Served::default()
+                    },
+                );
                 let case = format!("uncertain={uncertain} unknown={unknown} outer={outer}");
                 let reported = deferrals(eval, FoldOutcome::Unknown);
                 assert_eq!(
@@ -1339,4 +1517,97 @@ fn the_incomplete_verdict_and_the_reported_capability_are_one_fact() {
             }
         }
     }
+}
+
+/// The served verdicts are a pure function of a closed input: the evaluator's
+/// defines verdict (certain, or doubted with causes), its reference verdict
+/// (certain, incomplete, or uncertain), and the served-build state
+/// (`workspace::ServedBuild`: an inner build, a discarded pass, or a discarded
+/// pass of a document that may overwrite its `TargetFramework`). Over every
+/// point of it, each decision read from the verdicts is the one the raw flags
+/// gave before the verdicts existed, where a discarded pass raised both
+/// `*_uncertain` flags and the Compile items' (`discarded_inner_build`), and
+/// `not_an_inner_build` dropped the reference edges.
+#[test]
+fn served_verdicts_decide_as_the_flags_did() {
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Refs {
+        Certain,
+        Incomplete,
+        Uncertain,
+    }
+    let parsed = certain_project();
+    let mut discarded_parsed = certain_project();
+    discarded_parsed.items_uncertain = true;
+    let items = vec![reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false)];
+    let cause = [DefineConstantsUncertaintyCause {
+        kind: DefineConstantsUncertaintyCauseKind::Diagnostic(
+            DiagnosticKind::UnsupportedCondition {
+                condition: "x".to_string(),
+            },
+        ),
+        span: 0..1,
+        origin: DiagnosticOrigin::Buffer,
+    }];
+    let mut points = 0;
+    for defines_doubted in [false, true] {
+        for refs in [Refs::Certain, Refs::Incomplete, Refs::Uncertain] {
+            for (discarded, not_an_inner_build) in [(false, false), (true, false), (true, true)] {
+                points += 1;
+                let parsed = if discarded {
+                    &discarded_parsed
+                } else {
+                    &parsed
+                };
+                let references = match refs {
+                    Refs::Certain => certain(&items),
+                    Refs::Incomplete => {
+                        Some(Verdict::Unknown(ProjectReferencesUnknown::Incomplete {
+                            retained: &items,
+                        }))
+                    }
+                    Refs::Uncertain => UNCERTAIN,
+                };
+                let eval = evaluated_as(
+                    parsed,
+                    Served {
+                        defines: defines_doubted.then_some(&cause[..]),
+                        references,
+                        not_an_inner_build,
+                        inner_build_discarded: discarded,
+                    },
+                );
+                let case = format!(
+                    "defines doubted {defines_doubted}, references {refs:?}, discarded \
+                     {discarded}, not an inner build {not_an_inner_build}"
+                );
+                // The flags as they stood: a discarded pass raised both.
+                let references_uncertain = refs == Refs::Uncertain || discarded;
+                let defines_uncertain = defines_doubted || discarded;
+                let drops = references_uncertain || not_an_inner_build;
+                let list_may_lack = !drops && refs == Refs::Incomplete;
+                assert_eq!(eval.drops_reference_edges(), drops, "{case}");
+                assert_eq!(eval.may_lack_reference_edges(true), list_may_lack, "{case}");
+                assert_eq!(
+                    eval.kept_references(),
+                    (!drops).then_some(&items[..]),
+                    "{case}"
+                );
+                assert_eq!(
+                    evaluation_declines_project_fold(eval),
+                    parsed.items_uncertain || defines_uncertain,
+                    "{case}"
+                );
+                let ProjectEvaluation::Evaluated { defines, .. } = eval else {
+                    unreachable!("served as `Evaluated`")
+                };
+                assert_eq!(
+                    matches!(defines, Verdict::Unknown(_)),
+                    defines_uncertain,
+                    "{case}"
+                );
+            }
+        }
+    }
+    assert_eq!(points, 2 * 3 * 3, "every point of the closed input");
 }

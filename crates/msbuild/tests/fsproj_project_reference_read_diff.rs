@@ -23,6 +23,7 @@
 
 mod common;
 
+use borzoi_verdict::Verdict;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
@@ -450,9 +451,8 @@ fn grade_read_document(oracle: &mut Oracle, document: &ReadDocument) -> (ReadOut
         .match_indices("<ProjectReference ")
         .map(|(at, _)| at)
         .collect();
-    let ours_of = |i: usize| -> Vec<PathBuf> {
-        parsed
-            .project_references
+    let ours_of = |references: &[borzoi_msbuild::ResolvedItem], i: usize| -> Vec<PathBuf> {
+        references
             .iter()
             .filter(|item| starts.iter().position(|s| *s == item.span.start) == Some(i))
             .map(|item| published(&item.include))
@@ -476,10 +476,10 @@ fn grade_read_document(oracle: &mut Oracle, document: &ReadDocument) -> (ReadOut
         .any(|(i, reference)| {
             reference.reads.iter().any(|name| doubted(name)) && !theirs_of(i).is_empty()
         });
-    let claim = common::reference_claim(&parsed);
+    let (claim, held) = common::reference_claim(&parsed);
     if claim == common::ReferenceClaim::Nothing {
         return (ReadOutcome::Declined { owed }, evaluated);
-    }
+    };
     // A reference MSBuild made reading a name the walk doubts may hold
     // another path in another world, even where this one's agrees, and its
     // value withdraws the list whether the walk kept the reference or dropped
@@ -488,14 +488,9 @@ fn grade_read_document(oracle: &mut Oracle, document: &ReadDocument) -> (ReadOut
     assert!(
         !owed,
         "#1098: the list is {claim:?}, and a reference MSBuild made reads a name the walk \
-         doubts:\n{xml}\nours: {:#?}",
-        parsed.project_references
+         doubts:\n{xml}\nours: {held:#?}",
     );
-    let all_ours: Vec<PathBuf> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
+    let all_ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
     let all_theirs: Vec<PathBuf> = theirs
         .iter()
         .map(|(_, meta)| lexical(&meta["FullPath"]))
@@ -504,15 +499,15 @@ fn grade_read_document(oracle: &mut Oracle, document: &ReadDocument) -> (ReadOut
         panic!("{failure}\n{xml}");
     }
     assert_eq!(
-        parsed.project_references.len(),
+        held.len(),
         (0..document.references.len())
-            .map(|i| ours_of(i).len())
+            .map(|i| ours_of(held, i).len())
             .sum::<usize>(),
         "every item the walk captured is of one reference:\n{xml}"
     );
     for (i, reference) in document.references.iter().enumerate() {
         let reads = &reference.reads;
-        let (ours, mut unmatched) = (ours_of(i), theirs_of(i));
+        let (ours, mut unmatched) = (ours_of(held, i), theirs_of(i));
         for path in &ours {
             let Some(at) = unmatched.iter().position(|p| p == path) else {
                 panic!(
@@ -725,13 +720,13 @@ fn a_reference_reading_a_refused_name_is_no_certain_omission() {
         )
         .expect("well-formed XML parses");
         assert!(
-            theirs.len() > parsed.project_references.len(),
+            theirs.len() > parsed.best_guess().project_references.len(),
             "MSBuild's list is not longer, so the row tests nothing: {xml}\n{theirs:?}"
         );
         assert!(
-            parsed.project_references_uncertain,
+            matches!(parsed.project_references(), Verdict::Unknown(_)),
             "MSBuild holds {theirs:?}, and the walk published {:?} as certain: {xml}",
-            parsed.project_references
+            parsed.best_guess().project_references
         );
     }
 }
@@ -766,7 +761,10 @@ fn a_doubted_reference_flags_the_list_where_it_stands() {
         None,
     )
     .expect("well-formed XML parses");
-    assert!(parsed.project_references_uncertain, "{xml}");
+    assert!(
+        matches!(parsed.project_references(), Verdict::Unknown(_)),
+        "{xml}"
+    );
     assert!(
         !parsed.package_references_uncertain,
         "{xml}\n{:#?}",
@@ -886,14 +884,9 @@ fn an_implicit_read_leaves_no_certain_list_short() {
     )
     .expect("well-formed XML parses");
     assert_eq!(theirs.len(), 2, "{theirs:?}");
-    let ours: Vec<PathBuf> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
-    if let Err(failure) =
-        common::check_reference_claim(common::reference_claim(&parsed), &ours, &theirs)
-    {
+    let (claim, held) = common::reference_claim(&parsed);
+    let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
+    if let Err(failure) = common::check_reference_claim(claim, &ours, &theirs) {
         panic!("{failure}\n{xml}");
     }
 }
@@ -1061,22 +1054,16 @@ fn dead_reference_row(oracle: &mut Oracle, expected: DeadRow, row: &str) {
         None,
     )
     .expect("well-formed XML parses");
-    let ours: Vec<PathBuf> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
-    assert!(!parsed.project_references_uncertain, "{xml}");
-    let got = if parsed.project_references_incomplete {
-        DeadRow::Incomplete
-    } else {
-        DeadRow::Exact
+    let (claim, held) = common::reference_claim(&parsed);
+    let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
+    let got = match claim {
+        common::ReferenceClaim::Exact => DeadRow::Exact,
+        common::ReferenceClaim::Within => DeadRow::Incomplete,
+        common::ReferenceClaim::Nothing => panic!("a dead reference withdrew the list: {xml}"),
     };
     assert_eq!(got, expected, "{xml}\nours: {ours:?}\ntheirs: {theirs:?}");
     assert!(!ours.is_empty(), "the live reference is held: {xml}");
-    if let Err(failure) =
-        common::check_reference_claim(common::reference_claim(&parsed), &ours, &theirs)
-    {
+    if let Err(failure) = common::check_reference_claim(claim, &ours, &theirs) {
         panic!("{failure}\n{xml}");
     }
 }
@@ -1127,16 +1114,9 @@ fn a_doubted_metadatum_leaves_the_list_certain() {
                 None,
             )
             .expect("well-formed XML parses");
-            let ours: Vec<PathBuf> = parsed
-                .project_references
-                .iter()
-                .map(|item| published(&item.include))
-                .collect();
-            assert_eq!(
-                common::reference_claim(&parsed),
-                common::ReferenceClaim::Exact,
-                "{xml}"
-            );
+            let (claim, held) = common::reference_claim(&parsed);
+            let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
+            assert_eq!(claim, common::ReferenceClaim::Exact, "{xml}");
             if let Err(failure) =
                 common::check_reference_claim(common::ReferenceClaim::Exact, &ours, &theirs)
             {
@@ -1177,19 +1157,11 @@ fn a_live_reference_in_an_undecided_group_leaves_the_list_incomplete() {
         None,
     )
     .expect("well-formed XML parses");
-    assert!(
-        parsed.project_references_incomplete && !parsed.project_references_uncertain,
-        "{xml}"
-    );
-    let ours: Vec<PathBuf> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
+    let (claim, held) = common::reference_claim(&parsed);
+    assert_eq!(claim, common::ReferenceClaim::Within, "{xml}");
+    let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
     assert!(!ours.is_empty(), "A is held: {xml}");
-    if let Err(failure) =
-        common::check_reference_claim(common::reference_claim(&parsed), &ours, &theirs)
-    {
+    if let Err(failure) = common::check_reference_claim(claim, &ours, &theirs) {
         panic!("{failure}\n{xml}");
     }
 }
@@ -1228,14 +1200,10 @@ fn a_gate_decided_by_exists_keeps_no_fabricated_edge() {
             with_resolver.then_some(resolver),
         )
         .expect("well-formed XML parses");
-        let ours: Vec<PathBuf> = parsed
-            .project_references
-            .iter()
-            .map(|item| published(&item.include))
-            .collect();
+        let (claim, held) = common::reference_claim(&parsed);
+        let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
         // The gate is decided, so the list is not withdrawn and its literal
         // reference, named apart from what the expression makes, is kept.
-        let claim = common::reference_claim(&parsed);
         assert_ne!(
             claim,
             common::ReferenceClaim::Nothing,
@@ -1295,10 +1263,10 @@ fn a_metadatum_gate_the_walk_cannot_decide_leaves_the_metadatum_unknown() {
             None,
         )
         .expect("well-formed XML parses");
-        parsed
-            .project_references
-            .into_iter()
-            .next()
+        common::reference_claim(&parsed)
+            .1
+            .first()
+            .cloned()
             .unwrap_or_else(|| panic!("the reference is captured: {xml}"))
     };
     let value_of = |item: &borzoi_msbuild::ResolvedItem, name: &str| match name {
@@ -1406,7 +1374,10 @@ fn a_write_under_an_unsettled_gate_resolves_only_where_both_worlds_agree() {
                     None,
                 )
                 .expect("well-formed XML parses");
-                let ours = parsed.project_references[0]
+                let ours = common::reference_claim(&parsed)
+                    .1
+                    .first()
+                    .unwrap_or_else(|| panic!("the reference is captured: {xml}"))
                     .reference_output_assembly
                     .clone();
                 let cell = format!(
