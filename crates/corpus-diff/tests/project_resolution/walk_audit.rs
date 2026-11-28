@@ -11,7 +11,11 @@
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::accessor_trace::audit;
-use borzoi_cst::syntax::{AstNode, LongIdentPat, SyntaxKind, SyntaxNode};
+use std::collections::BTreeSet;
+
+use borzoi_cst::syntax::{
+    AstNode, LongIdentChild, LongIdentPat, LongIdentPatChild, SyntaxKind, SyntaxNode,
+};
 use borzoi_sema::test_support::{MemberHeadName, member_head_name};
 
 /// What a view did during the audited call.
@@ -25,7 +29,8 @@ enum View {
 /// The extension-name pass's member-head reader reads no node it did not
 /// view, over member heads of every shape it decides, each pinned to the path
 /// the audited call itself took: its result, and what the views it called
-/// did. Recovered heads included.
+/// did. Recovered heads included. Every variant of both views is reached by
+/// some fixture, or named as one no member head holds.
 #[test]
 fn the_member_head_reader_reads_no_node_it_did_not_view() {
     use View::{NotCalled, Refused, Whole};
@@ -45,6 +50,18 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
         ),
         ("static member B () = 2", named("B"), Whole, Whole),
         ("member x.A.B.C y = 0", named("C"), Whole, Whole),
+        // One row per argument-pattern kind the parser puts under a member
+        // head, so every arm of the reader runs (the coverage check below).
+        ("member x.F _ = 1", named("F"), Whole, Whole),
+        ("member x.F [a] = 1", named("F"), Whole, Whole),
+        ("member x.F null = 1", named("F"), Whole, Whole),
+        ("member x.F 1 = 1", named("F"), Whole, Whole),
+        ("member x.F <@ 1 @> = 1", named("F"), Whole, Whole),
+        ("member x.F {A = a} = 1", named("F"), Whole, Whole),
+        ("member x.F ?a = 1", named("F"), Whole, Whole),
+        ("member x.F A.B = 1", named("F"), Whole, Whole),
+        // Recovery leaves `new` a segment of the head identifier.
+        ("member x.new = 1", named("new"), Whole, Whole),
         // The active-pattern name sits beside the head identifier: the
         // pattern's view declines before the identifier's is called.
         (
@@ -89,6 +106,7 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
         // Recovery leaves the `)` debris inside the head identifier.
         ("member x.A.)(+) y = 0", unnamed.clone(), Whole, Refused),
     ];
+    let (mut pattern_tags, mut identifier_tags) = (BTreeSet::new(), BTreeSet::new());
     for (head, expected, pattern_view, head_view) in heads {
         let src = format!("module M\ntype System.String with\n    {head}\n");
         let parsed = parse(&src);
@@ -105,6 +123,12 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
                         .is_some_and(|m| m.kind() == SyntaxKind::MEMBER_DEFN)
             })
             .unwrap_or_else(|| panic!("{head:?} has a member head"));
+        if let Ok(children) = member_head.view() {
+            pattern_tags.extend(children.iter().map(|c| c.tag()));
+        }
+        if let Some(Ok(children)) = member_head.head().map(|h| h.view()) {
+            identifier_tags.extend(children.iter().map(|c| c.tag()));
+        }
         let (result, seen) = audit(|| member_head_name(&member_head));
         let what =
             |node: &SyntaxNode| match (seen.classified.contains(node), seen.refused.contains(node))
@@ -136,4 +160,21 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
             );
         }
     }
+    // Every variant of both views is reached by some member head, but those
+    // the parser never puts in one, each with the reason.
+    let unreached = |tags: &[&'static str], seen: &BTreeSet<&'static str>| -> Vec<&'static str> {
+        tags.iter().copied().filter(|t| !seen.contains(t)).collect()
+    };
+    assert_eq!(
+        unreached(LongIdentPatChild::TAGS, &pattern_tags),
+        // A tuple of arguments is parenthesised in a member head.
+        ["TuplePat"],
+        "member-head pattern variants no fixture reaches"
+    );
+    assert_eq!(
+        unreached(LongIdentChild::TAGS, &identifier_tags),
+        // An active pattern's name sits beside a member head's identifier.
+        ["ActivePatName"],
+        "member-head identifier variants no fixture reaches"
+    );
 }

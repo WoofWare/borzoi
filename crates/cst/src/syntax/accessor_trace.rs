@@ -48,6 +48,13 @@
 //!   table, but its own API is not modelled;
 //! - reads made outside an audit's dynamic extent, before it starts or after
 //!   it ends: no backstop; a walk's test wraps the whole walk.
+//! - navigation methods and impls that do not exist yet: the role table is
+//!   held to those that exist today, and a new one needs a row before it
+//!   passes; but an impl the table's scan does not recognise as navigation
+//!   (on a reference to a handle, say) is a new impl's to classify, not the
+//!   table's to foresee;
+//! - a method the table calls pure that came to read the tree: the audit
+//!   would refuse it, loudly, rather than miss the read.
 //!
 //! Reading a subtree's text (`SyntaxText`) is a subtree read: refused while an
 //! audit runs, whenever the handle was made.

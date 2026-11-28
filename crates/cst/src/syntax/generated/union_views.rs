@@ -82,6 +82,26 @@ impl LongIdentPatChild {
         }
     }
 
+    /// Every tag [`Self::tag`] can give, in table order.
+    pub const TAGS: &'static [&'static str] = &[
+        "LongIdent",
+        "ActivePatName",
+        "TyparDecls",
+        "NamePatPairs",
+        "NamedPat",
+        "LongIdentPat",
+        "WildcardPat",
+        "ParenPat",
+        "ConstPat",
+        "NullPat",
+        "TuplePat",
+        "ArrayOrListPat",
+        "RecordPat",
+        "QuotePat",
+        "OptionalValPat",
+        "Token(Error)",
+    ];
+
     /// The variant holding the child: its name, or `Token(<token variant>)`.
     pub fn tag(&self) -> &'static str {
         match self {
@@ -225,6 +245,16 @@ impl LongIdentChild {
             LongIdentChild::Token(_, t) => NodeOrToken::Token(t.clone()),
         }
     }
+
+    /// Every tag [`Self::tag`] can give, in table order.
+    pub const TAGS: &'static [&'static str] = &[
+        "ActivePatName",
+        "Token(Ident)",
+        "Token(Dot)",
+        "Token(New)",
+        "Token(LParen)",
+        "Token(RParen)",
+    ];
 
     /// The variant holding the child: its name, or `Token(<token variant>)`.
     pub fn tag(&self) -> &'static str {

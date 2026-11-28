@@ -354,12 +354,19 @@ fn gen_view(view: &View, out: &mut String) {
             ));
         }
     }
+    let tags: Vec<String> = declared_children(view)
+        .into_iter()
+        .map(|(_, _, tag)| format!("\"{tag}\""))
+        .collect();
+    let tags = tags.join(", ");
     out.push_str(&format!(
         "impl {child} {{\n\
          /// The child itself, as the tree holds it.\n\
          pub fn element(&self) -> SyntaxElement {{\n\
          match self {{\n{element_arms}}}\n\
          }}\n\n\
+         /// Every tag [`Self::tag`] can give, in table order.\n\
+         pub const TAGS: &'static [&'static str] = &[{tags}];\n\n\
          /// The variant holding the child: its name, or `Token(<token variant>)`.\n\
          pub fn tag(&self) -> &'static str {{\n\
          match self {{\n{tag_arms}}}\n\
