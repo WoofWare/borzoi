@@ -371,6 +371,9 @@ const NAVIGATION: &[(&str, Role)] = {
         ("PartialEq for SyntaxText::eq", Text),
         ("PartialEq<&str> for SyntaxText::eq", Text),
         ("PartialEq<str> for SyntaxText::eq", Text),
+        ("From<SyntaxText> for String::from", Text),
+        ("PartialEq<SyntaxText> for str::eq", Text),
+        ("PartialEq<SyntaxText> for &str::eq", Text),
         ("PreorderWithTokens::skip_subtree", Pure),
     ]
 };
@@ -378,6 +381,19 @@ const NAVIGATION: &[(&str, Role)] = {
 /// Every method of the tree's handles in `crates/cst/src/syntax/flat.rs`,
 /// keyed as [`NAVIGATION`] keys it, with its body's tokens, whitespace
 /// removed.
+/// Every identifier in `tokens`.
+fn idents(tokens: proc_macro2::TokenStream, out: &mut std::collections::BTreeSet<String>) {
+    for tt in tokens {
+        match tt {
+            proc_macro2::TokenTree::Ident(id) => {
+                out.insert(id.to_string());
+            }
+            proc_macro2::TokenTree::Group(g) => idents(g.stream(), out),
+            _ => {}
+        }
+    }
+}
+
 fn navigation_methods() -> std::collections::BTreeMap<String, String> {
     use quote::ToTokens;
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/syntax/flat.rs");
@@ -407,11 +423,25 @@ fn navigation_methods() -> std::collections::BTreeMap<String, String> {
     let mut out = std::collections::BTreeMap::new();
     for item in file.items {
         let syn::Item::Impl(imp) = item else { continue };
-        let syn::Type::Path(ty) = &*imp.self_ty else {
-            continue;
+        // A path type by its name (`TokenAtOffset`, not `TokenAtOffset<T>`);
+        // any other (`&str`) spelled out.
+        let ty: String = match &*imp.self_ty {
+            syn::Type::Path(p) => p.path.segments.last().expect("a type").ident.to_string(),
+            other => other
+                .to_token_stream()
+                .to_string()
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect(),
         };
-        let ty = ty.path.segments.last().expect("a type").ident.to_string();
-        if !navigation.contains(&ty) {
+        // An impl on a navigation type, or one whose trait takes one
+        // (`PartialEq<SyntaxText> for str`, `From<SyntaxText> for String`).
+        let trait_names_one = imp.trait_.as_ref().is_some_and(|(_, tr, _)| {
+            let mut names = std::collections::BTreeSet::new();
+            idents(tr.to_token_stream(), &mut names);
+            names.iter().any(|n| navigation.contains(n))
+        });
+        if !navigation.contains(&ty) && !trait_names_one {
             continue;
         }
         let owner = match &imp.trait_ {
@@ -483,11 +513,8 @@ fn every_navigation_method_has_its_role() {
             Role::Step => calls(hooks[3]),
             Role::Text => body.contains("as_str()") && !hooks.iter().any(|h| calls(h)),
             Role::Pure => !hooks.iter().any(|h| calls(h)),
-            Role::Delegates => {
-                let method = name.rsplit("::").next().expect("a method");
-                !hooks.iter().any(|h| calls(h))
-                    && (method == "fmt" || body.contains(&format!(".{method}(")))
-            }
+            // Exercised for what it does by `every_delegation_behaves_as_its_target`.
+            Role::Delegates => !hooks.iter().any(|h| calls(h)),
         };
         assert!(ok, "`{name}` is {role:?}, which its body does not keep");
     }
@@ -729,6 +756,24 @@ const ITERATOR_EXERCISES: &[IteratorExercise] = &[
             let _ = t == "A.B";
         })
     }),
+    ("From<SyntaxText> for String::from", |f| {
+        let t = text(f);
+        Box::new(move || {
+            let _ = String::from(t.clone());
+        })
+    }),
+    ("PartialEq<SyntaxText> for str::eq", |f| {
+        let t = text(f);
+        Box::new(move || {
+            let _ = *"A.B" == t;
+        })
+    }),
+    ("PartialEq<SyntaxText> for &str::eq", |f| {
+        let t = text(f);
+        Box::new(move || {
+            let _ = "A.B" == t;
+        })
+    }),
     ("PartialEq<str> for SyntaxText::eq", |f| {
         let t = text(f);
         Box::new(move || {
@@ -870,4 +915,147 @@ fn every_navigation_hook_runs() {
             Role::Pure | Role::Delegates => unreachable!("only hooked methods are exercised"),
         }
     }
+}
+
+/// What running `f` under an audit did: whether it was refused, and the
+/// kinds of the nodes it read.
+fn outcome(f: &dyn Fn()) -> (bool, Vec<SyntaxKind>) {
+    let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| audit(f))) {
+        Err(_) => (true, Vec::new()),
+        Ok(((), seen)) => {
+            let mut read: Vec<SyntaxKind> = seen.read.iter().map(|n| n.kind()).collect();
+            read.sort_by_key(|k| *k as u16);
+            (false, read)
+        }
+    }
+}
+
+/// Use a value for nothing.
+fn ignore<T>(_: T) {}
+
+/// A delegating method, called on an element, beside what it delegates to,
+/// called on the node or token directly.
+type Delegation = (
+    &'static str,
+    fn(&borzoi_cst::syntax::SyntaxElement),
+    fn(&borzoi_cst::syntax::SyntaxElement),
+);
+
+const DELEGATIONS: &[Delegation] = {
+    use borzoi_cst::syntax::NodeOrToken::{Node, Token};
+    &[
+        (
+            "SyntaxElement::kind",
+            |e| ignore(e.kind()),
+            |e| match e {
+                Node(n) => ignore(n.kind()),
+                Token(t) => ignore(t.kind()),
+            },
+        ),
+        (
+            "SyntaxElement::text_range",
+            |e| ignore(e.text_range()),
+            |e| match e {
+                Node(n) => ignore(n.text_range()),
+                Token(t) => ignore(t.text_range()),
+            },
+        ),
+        (
+            "SyntaxElement::index",
+            |e| ignore(e.index()),
+            |e| match e {
+                Node(n) => ignore(n.index()),
+                Token(t) => ignore(t.index()),
+            },
+        ),
+        (
+            "SyntaxElement::parent",
+            |e| ignore(e.parent()),
+            |e| match e {
+                Node(n) => ignore(n.parent()),
+                Token(t) => ignore(t.parent()),
+            },
+        ),
+        (
+            "SyntaxElement::first_token",
+            |e| ignore(e.first_token()),
+            |e| match e {
+                Node(n) => ignore(n.first_token()),
+                Token(t) => ignore(t.clone()),
+            },
+        ),
+        (
+            "SyntaxElement::last_token",
+            |e| ignore(e.last_token()),
+            |e| match e {
+                Node(n) => ignore(n.last_token()),
+                Token(t) => ignore(t.clone()),
+            },
+        ),
+        (
+            "SyntaxElement::next_sibling_or_token",
+            |e| ignore(e.next_sibling_or_token()),
+            |e| match e {
+                Node(n) => ignore(n.next_sibling_or_token()),
+                Token(t) => ignore(t.next_sibling_or_token()),
+            },
+        ),
+        (
+            "SyntaxElement::prev_sibling_or_token",
+            |e| ignore(e.prev_sibling_or_token()),
+            |e| match e {
+                Node(n) => ignore(n.prev_sibling_or_token()),
+                Token(t) => ignore(t.prev_sibling_or_token()),
+            },
+        ),
+        (
+            "Display for NodeOrToken::fmt",
+            |e| ignore(e.to_string()),
+            |e| match e {
+                Node(n) => ignore(n.to_string()),
+                Token(t) => ignore(t.to_string()),
+            },
+        ),
+    ]
+};
+
+/// A delegating method does under an audit exactly what its target does, on
+/// a node and on a token; `Debug` for a node is refused in its alternate form
+/// (the subtree) and reads nothing in its plain one. So a delegating body
+/// rewritten to read the tree itself fails here, whatever it calls.
+#[test]
+fn every_delegation_behaves_as_its_target() {
+    let li = first::<LongIdent>("let x = A.B\n");
+    let node = borzoi_cst::syntax::NodeOrToken::Node(li.syntax().clone());
+    let token = borzoi_cst::syntax::NodeOrToken::Token(li.idents().next().expect("a segment"));
+    let delegating: std::collections::BTreeSet<&str> = NAVIGATION
+        .iter()
+        .filter(|(_, role)| *role == Role::Delegates)
+        .map(|(name, _)| *name)
+        .collect();
+    let exercised: std::collections::BTreeSet<&str> = DELEGATIONS
+        .iter()
+        .map(|(n, _, _)| *n)
+        .chain(["Debug for SyntaxNode::fmt"])
+        .collect();
+    assert_eq!(
+        delegating, exercised,
+        "every delegating method is exercised"
+    );
+    for (name, via, direct) in DELEGATIONS {
+        for element in [&node, &token] {
+            assert_eq!(
+                outcome(&|| via(element)),
+                outcome(&|| direct(element)),
+                "`{name}` on {element:?} does not do what it delegates to"
+            );
+        }
+    }
+    let n = li.syntax().clone();
+    assert_eq!(outcome(&|| drop(format!("{n:?}"))), (false, Vec::new()));
+    assert!(
+        outcome(&|| drop(format!("{n:#?}"))).0,
+        "alternate `Debug` is refused"
+    );
 }
