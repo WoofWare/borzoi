@@ -18,14 +18,30 @@ use std::collections::BTreeSet;
 
 use borzoi_msbuild::test_support::{PropertyMap, substitute};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
-use common::{Oracle, SplitMix64};
+use common::{ExpandVerdict, Oracle, SplitMix64, check_expand_certain_implies_exact};
 
-/// The hostile values [`version_to_string_sweep`] does not draw.
-const EXCLUDED: &[(Dimension, &str)] = &[(
-    Dimension::OverwrittenLater,
-    "the sweep expands one expression against a property table, where no later write puts a \
-     value back",
-)];
+/// The hostile values [`version_to_string_sweep`] does not draw. The oracle's
+/// `expand` op writes each property as a property body, which MSBuild
+/// evaluates, so a value holding a `$(…)` reaches MSBuild expanded and the
+/// walk's property table as text: the two sides would grade different inputs
+/// (#1227).
+const EXCLUDED: &[(Dimension, &str)] = &[
+    (
+        Dimension::OverwrittenLater,
+        "the sweep expands one expression against a property table, where no later write puts \
+         a value back",
+    ),
+    (
+        Dimension::SelfSetProperty,
+        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
+         property table holds as text, so the two sides would grade different inputs (#1227)",
+    ),
+    (
+        Dimension::ReadsTheBuild,
+        "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
+         property table holds as text, so the two sides would grade different inputs (#1227)",
+    ),
+];
 
 /// The plain version the hostile values are rendered around: the SDK's own
 /// shape.
@@ -76,7 +92,9 @@ fn props(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Our expansion of `value`: the string, when it committed.
+/// Our expansion of `value`: the string, when it committed with no issue.
+/// What it claims otherwise, a throw among them, is graded by
+/// [`check_expand_certain_implies_exact`].
 fn ours(value: &str, props: &[(String, String)]) -> Option<String> {
     let mut map = PropertyMap::new();
     for (k, v) in props {
@@ -193,8 +211,9 @@ fn points() -> Vec<Point> {
 
 /// [`points`] at every spelling of [`FIELD_COUNTS`], the version as a quoted
 /// literal (where the point has one) and as `V`'s value. Graded
-/// certain-implies-exact against MSBuild, and every in-domain point must
-/// commit to its [`reference`].
+/// certain-implies-exact against MSBuild ([`check_expand_certain_implies_exact`]:
+/// a committed value must be MSBuild's, and a claimed throw must be one MSBuild
+/// makes), and every in-domain point must commit to its [`reference`].
 #[test]
 fn version_to_string_sweep() {
     let mut oracle = Oracle::spawn();
@@ -203,7 +222,7 @@ fn version_to_string_sweep() {
         "version_to_string",
         EXCLUDED,
     );
-    let (mut exact, mut must_commit) = (0usize, 0usize);
+    let (mut exact, mut throws, mut must_commit) = (0usize, 0usize, 0usize);
     let mut violations = Vec::new();
     let points = points();
     for point in &points {
@@ -243,26 +262,17 @@ fn version_to_string_sweep() {
                         ));
                     }
                 }
-                let Some(committed) = committed else {
-                    continue;
-                };
-                exact += 1;
-                let theirs = oracle.expand(&format!("|{value}|"), &props);
-                let theirs = theirs.as_deref().map(|t| {
-                    t.strip_prefix('|')
-                        .and_then(|t| t.strip_suffix('|'))
-                        .expect("sentinels survive MSBuild expansion verbatim")
-                });
-                if theirs != Some(committed.as_str()) {
-                    violations.push(format!(
-                        "{value} under {props:?}: we commit {committed:?}, MSBuild gives {theirs:?}"
-                    ));
+                match check_expand_certain_implies_exact(&mut oracle, &value, &props) {
+                    ExpandVerdict::Exact => exact += 1,
+                    ExpandVerdict::Throws => throws += 1,
+                    ExpandVerdict::Partial => {}
                 }
             }
         }
     }
     eprintln!(
-        "Version.ToString(n) sweep: {exact} committed, {must_commit} must commit, of {} versions",
+        "Version.ToString(n) sweep: {exact} committed, {throws} claimed throws, {must_commit} \
+         must commit, of {} versions",
         points.len()
     );
     assert!(
