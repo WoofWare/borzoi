@@ -354,12 +354,19 @@ fn gen_view(view: &View, out: &mut String) {
             ));
         }
     }
+    let tags: Vec<String> = declared_children(view)
+        .into_iter()
+        .map(|(_, _, tag)| format!("\"{tag}\""))
+        .collect();
+    let tags = tags.join(", ");
     out.push_str(&format!(
         "impl {child} {{\n\
          /// The child itself, as the tree holds it.\n\
          pub fn element(&self) -> SyntaxElement {{\n\
          match self {{\n{element_arms}}}\n\
          }}\n\n\
+         /// Every tag [`Self::tag`] can give, in table order.\n\
+         pub const TAGS: &'static [&'static str] = &[{tags}];\n\n\
          /// The variant holding the child: its name, or `Token(<token variant>)`.\n\
          pub fn tag(&self) -> &'static str {{\n\
          match self {{\n{tag_arms}}}\n\
@@ -383,12 +390,20 @@ fn gen_view(view: &View, out: &mut String) {
          /// [`Parse::view`](crate::parser::Parse::view), which reads a parse\n\
          /// through a facade.)\n\
          pub fn view(&self) -> Result<Vec<{child}>, UnexpectedChild> {{\n\
+         #[cfg(feature = \"accessor-trace\")]\n\
+         let viewing = crate::syntax::accessor_trace::viewing();\n\
          let parent = self.0.kind();\n\
-         self.0\n\
+         let children: Result<Vec<{child}>, UnexpectedChild> = self.0\n\
          .children_with_tokens()\n\
          .filter(|el| !el.kind().is_trivia())\n\
          .map(|el| {child}::classify(parent, el))\n\
-         .collect()\n\
+         .collect();\n\
+         #[cfg(feature = \"accessor-trace\")]\n\
+         {{\n\
+         drop(viewing);\n\
+         crate::syntax::accessor_trace::view_ran(&self.0, children.is_ok());\n\
+         }}\n\
+         children\n\
          }}\n\
          }}\n\n",
     ));

@@ -9,6 +9,7 @@
 
 mod common;
 
+mod accessor_audit;
 mod accessor_coverage;
 mod child_views;
 mod corpus;

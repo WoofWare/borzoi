@@ -793,6 +793,8 @@ impl SyntaxNode {
     }
 
     pub fn text(&self) -> SyntaxText {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         SyntaxText {
             tree: self.tree.clone(),
             range: self.text_range(),
@@ -807,6 +809,8 @@ impl SyntaxNode {
     #[cfg(feature = "rowan-reference")]
     #[doc(hidden)]
     pub fn reference_green(&self) -> Option<&rowan::GreenNodeData> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a read of the reference tree");
         (self.id == 0).then(|| &*self.tree.green)
     }
 
@@ -824,6 +828,8 @@ impl SyntaxNode {
     /// wherever they sit: the equivalence rowan's green-node equality
     /// computed. Handle equality (`==`) is identity instead.
     pub fn structurally_eq(&self, other: &SyntaxNode) -> bool {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let (a, b) = (&*self.tree, &*other.tree);
         let (sa, sb) = (self.id, other.id);
         let len = a.e(sa).sub_end - sa;
@@ -845,6 +851,8 @@ impl SyntaxNode {
     /// equivalence: two snapshots are equal exactly when their subtrees are
     /// structurally equal.
     pub fn structure(&self) -> Structure {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let t = &*self.tree;
         let end = t.e(self.id).sub_end;
         let shape = (self.id..end)
@@ -877,65 +885,105 @@ impl SyntaxNode {
 
     #[inline]
     pub fn children(&self) -> SyntaxNodeChildren {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         SyntaxNodeChildren {
             tree: self.tree.clone(),
+            #[cfg(feature = "accessor-trace")]
+            parent: self.id,
             next: self.tree.first_child_or_token(self.id),
         }
     }
 
     #[inline]
     pub fn children_with_tokens(&self) -> SyntaxElementChildren {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         SyntaxElementChildren {
             tree: self.tree.clone(),
+            #[cfg(feature = "accessor-trace")]
+            parent: self.id,
             next: self.tree.first_child_or_token(self.id),
         }
     }
 
     pub fn first_child(&self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         let c = self.tree.first_child_or_token(self.id);
         opt_node(&self.tree, self.tree.next_node_from(c))
     }
 
     pub fn last_child(&self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         let c = self.tree.last_child_or_token(self.id);
         opt_node(&self.tree, self.tree.prev_node_from(c))
     }
 
     pub fn first_child_or_token(&self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         opt_element(&self.tree, self.tree.first_child_or_token(self.id))
     }
 
     pub fn last_child_or_token(&self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         opt_element(&self.tree, self.tree.last_child_or_token(self.id))
     }
 
     pub fn next_sibling(&self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         let c = self.tree.next_sib(self.id);
         opt_node(&self.tree, self.tree.next_node_from(c))
     }
 
     pub fn prev_sibling(&self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         let c = self.tree.prev_sib(self.id);
         opt_node(&self.tree, self.tree.prev_node_from(c))
     }
 
     pub fn next_sibling_or_token(&self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         opt_element(&self.tree, self.tree.next_sib(self.id))
     }
 
     pub fn prev_sibling_or_token(&self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         opt_element(&self.tree, self.tree.prev_sib(self.id))
     }
 
     pub fn first_token(&self) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         opt_token(&self.tree, self.tree.first_token(self.id))
     }
 
     pub fn last_token(&self) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         opt_token(&self.tree, self.tree.last_token(self.id))
     }
 
     pub fn siblings(&self, direction: Direction) -> impl Iterator<Item = SyntaxNode> + use<> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         std::iter::successors(Some(self.clone()), move |n| match direction {
             Direction::Next => n.next_sibling(),
             Direction::Prev => n.prev_sibling(),
@@ -946,6 +994,10 @@ impl SyntaxNode {
         &self,
         direction: Direction,
     ) -> impl Iterator<Item = SyntaxElement> + use<> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         let me: SyntaxElement = NodeOrToken::Node(self.clone());
         std::iter::successors(Some(me), move |el| match direction {
             Direction::Next => el.next_sibling_or_token(),
@@ -955,6 +1007,8 @@ impl SyntaxNode {
 
     #[inline]
     pub fn descendants(&self) -> Descendants {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         Descendants {
             tree: self.tree.clone(),
             next: self.id,
@@ -968,6 +1022,8 @@ impl SyntaxNode {
     /// file.
     #[inline]
     pub fn descendants_where<F: FnMut(SyntaxKind) -> bool>(&self, keep: F) -> DescendantsWhere<F> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         DescendantsWhere {
             tree: self.tree.clone(),
             next: self.id,
@@ -980,6 +1036,8 @@ impl SyntaxNode {
     /// whose kind `T` accepts (see [`SyntaxNode::descendants_where`]).
     #[inline]
     pub fn descendants_of<T: AstNode>(&self) -> impl Iterator<Item = T> + use<T> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         self.descendants_where(T::can_cast).filter_map(T::cast)
     }
 
@@ -988,6 +1046,8 @@ impl SyntaxNode {
     /// building a handle only for a token `keep` accepts.
     #[inline]
     pub fn tokens_where<F: FnMut(SyntaxKind) -> bool>(&self, keep: F) -> TokensWhere<F> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         TokensWhere {
             tree: self.tree.clone(),
             next: self.id,
@@ -1003,6 +1063,8 @@ impl SyntaxNode {
         &self,
         mut keep: impl FnMut(SyntaxKind) -> bool,
     ) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let t = &*self.tree;
         let id = (self.id..t.e(self.id).sub_end).find(|&i| {
             let e = t.e(i);
@@ -1017,6 +1079,8 @@ impl SyntaxNode {
         &self,
         mut keep: impl FnMut(SyntaxKind) -> bool,
     ) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let t = &*self.tree;
         let id = (self.id..t.e(self.id).sub_end).rev().find(|&i| {
             let e = t.e(i);
@@ -1027,6 +1091,8 @@ impl SyntaxNode {
 
     #[inline]
     pub fn descendants_with_tokens(&self) -> DescendantsWithTokens {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         DescendantsWithTokens {
             tree: self.tree.clone(),
             next: self.id,
@@ -1035,18 +1101,24 @@ impl SyntaxNode {
     }
 
     pub fn preorder(&self) -> Preorder {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         Preorder {
             inner: PreorderRaw::new(self.tree.clone(), self.id, false),
         }
     }
 
     pub fn preorder_with_tokens(&self) -> PreorderWithTokens {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         PreorderWithTokens {
             inner: PreorderRaw::new(self.tree.clone(), self.id, true),
         }
     }
 
     pub fn token_at_offset(&self, offset: TextSize) -> TokenAtOffset<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let range = self.text_range();
         assert!(
             range.start() <= offset && offset <= range.end(),
@@ -1101,6 +1173,8 @@ impl SyntaxNode {
     }
 
     pub fn covering_element(&self, range: TextRange) -> SyntaxElement {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let mut res: SyntaxElement = NodeOrToken::Node(self.clone());
         loop {
             assert!(
@@ -1122,6 +1196,8 @@ impl SyntaxNode {
     /// rowan's `child_at_range`, binary search included, so empty children
     /// pick the same way.
     pub fn child_or_token_at_range(&self, range: TextRange) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::children_read(self);
         let t = &self.tree;
         let ids = t.children_of(self.id);
         let idx = ids
@@ -1174,10 +1250,18 @@ impl SyntaxToken {
     }
 
     pub fn next_sibling_or_token(&self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         opt_element(&self.tree, self.tree.next_sib(self.id))
     }
 
     pub fn prev_sibling_or_token(&self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         opt_element(&self.tree, self.tree.prev_sib(self.id))
     }
 
@@ -1185,6 +1269,10 @@ impl SyntaxToken {
         &self,
         direction: Direction,
     ) -> impl Iterator<Item = SyntaxElement> + use<> {
+        #[cfg(feature = "accessor-trace")]
+        if let Some(parent) = self.parent() {
+            super::accessor_trace::children_read(&parent);
+        }
         let me: SyntaxElement = NodeOrToken::Token(self.clone());
         std::iter::successors(Some(me), move |el| match direction {
             Direction::Next => el.next_sibling_or_token(),
@@ -1193,6 +1281,8 @@ impl SyntaxToken {
     }
 
     pub fn next_token(&self) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a step across the tree to a neighbouring token");
         match self.next_sibling_or_token() {
             Some(element) => element.first_token(),
             None => self
@@ -1203,6 +1293,8 @@ impl SyntaxToken {
     }
 
     pub fn prev_token(&self) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a step across the tree to a neighbouring token");
         match self.prev_sibling_or_token() {
             Some(element) => element.last_token(),
             None => self
@@ -1316,6 +1408,8 @@ impl fmt::Debug for SyntaxNode {
 
 impl fmt::Display for SyntaxNode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk or search");
         let e = self.tree.e(self.id);
         f.write_str(&self.tree.text[e.start as usize..e.end as usize])
     }
@@ -1348,6 +1442,9 @@ impl fmt::Display for SyntaxToken {
 
 pub struct SyntaxNodeChildren {
     tree: Shared<Tree>,
+    /// The node whose children these are: each step reads its list.
+    #[cfg(feature = "accessor-trace")]
+    parent: u32,
     next: u32,
 }
 
@@ -1355,6 +1452,13 @@ impl Iterator for SyntaxNodeChildren {
     type Item = SyntaxNode;
     #[inline]
     fn next(&mut self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        if super::accessor_trace::auditing() {
+            super::accessor_trace::children_read(&SyntaxNode {
+                tree: self.tree.clone(),
+                id: self.parent,
+            });
+        }
         let c = self.tree.next_node_from(self.next);
         if c == NONE {
             self.next = NONE;
@@ -1370,6 +1474,9 @@ impl Iterator for SyntaxNodeChildren {
 
 pub struct SyntaxElementChildren {
     tree: Shared<Tree>,
+    /// The node whose children these are: each step reads its list.
+    #[cfg(feature = "accessor-trace")]
+    parent: u32,
     next: u32,
 }
 
@@ -1377,6 +1484,13 @@ impl Iterator for SyntaxElementChildren {
     type Item = SyntaxElement;
     #[inline]
     fn next(&mut self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        if super::accessor_trace::auditing() {
+            super::accessor_trace::children_read(&SyntaxNode {
+                tree: self.tree.clone(),
+                id: self.parent,
+            });
+        }
         let c = self.next;
         if c == NONE {
             return None;
@@ -1396,6 +1510,8 @@ impl Iterator for Descendants {
     type Item = SyntaxNode;
     #[inline]
     fn next(&mut self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk advancing");
         while self.next < self.end {
             let id = self.next;
             self.next += 1;
@@ -1422,6 +1538,8 @@ impl<F: FnMut(SyntaxKind) -> bool> Iterator for DescendantsWhere<F> {
     type Item = SyntaxNode;
     #[inline]
     fn next(&mut self) -> Option<SyntaxNode> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk advancing");
         while self.next < self.end {
             let id = self.next;
             self.next += 1;
@@ -1449,6 +1567,8 @@ impl<F: FnMut(SyntaxKind) -> bool> Iterator for TokensWhere<F> {
     type Item = SyntaxToken;
     #[inline]
     fn next(&mut self) -> Option<SyntaxToken> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk advancing");
         while self.next < self.end {
             let id = self.next;
             self.next += 1;
@@ -1474,6 +1594,8 @@ impl Iterator for DescendantsWithTokens {
     type Item = SyntaxElement;
     #[inline]
     fn next(&mut self) -> Option<SyntaxElement> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk advancing");
         if self.next < self.end {
             let id = self.next;
             self.next += 1;
@@ -1547,6 +1669,8 @@ impl Preorder {
 impl Iterator for Preorder {
     type Item = WalkEvent<SyntaxNode>;
     fn next(&mut self) -> Option<Self::Item> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk advancing");
         let t = &self.inner.tree.clone();
         self.inner.next().map(|ev| {
             ev.map(|id| SyntaxNode {
@@ -1570,6 +1694,8 @@ impl PreorderWithTokens {
 impl Iterator for PreorderWithTokens {
     type Item = WalkEvent<SyntaxElement>;
     fn next(&mut self) -> Option<Self::Item> {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a subtree walk advancing");
         let t = &self.inner.tree.clone();
         self.inner.next().map(|ev| ev.map(|id| element(t, id)))
     }
@@ -1586,6 +1712,8 @@ pub struct SyntaxText {
 
 impl SyntaxText {
     fn as_str(&self) -> &str {
+        #[cfg(feature = "accessor-trace")]
+        super::accessor_trace::subtree_read("a read of a subtree's text");
         &self.tree.text[self.range]
     }
     pub fn len(&self) -> TextSize {

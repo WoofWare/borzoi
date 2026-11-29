@@ -38,6 +38,12 @@ fold-counts = ["dep:tracing"]
 # other, so it lives below both. Off by default: nothing at runtime compares
 # against an oracle.
 test-support = []
+# The member-head reader reports the arms its loops reach
+# (`test_support::member_head_name`), for borzoi-corpus-diff's walk audit
+# (#1161). Only that crate's tests turn it on, never this crate's own
+# dev-dependencies: they reach its instruction-count examples, which must
+# build as the server does (`tests/all/measured_builds.rs` asks Cargo).
+walk-audit = ["test-support"]
 # Every `resolve_file` also runs the surface walk (`surface_file`) on the same
 # file and entering state, and panics unless the two publish the same
 # `FileSurface` (`docs/resolve-what-a-request-reads-plan.md`, D3). On in this
@@ -47,6 +53,9 @@ surface-reference = []
 
 [dev-dependencies]
 borzoi-oracle-harness.workspace = true
+# `cargo tree`, which `tests/all/measured_builds.rs` asks for the features
+# this crate's examples build with.
+borzoi-spawn.workspace = true
 # The metric-path walk the stats dashboard plots by, so a generator's
 # pinned metric namespace is read exactly as it is published.
 borzoi-stats.workspace = true

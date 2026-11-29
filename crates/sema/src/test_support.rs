@@ -14,6 +14,104 @@
 
 use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
 
+/// What the extension-name pass reads off a member head's long-identifier
+/// pattern ([`member_head_name`]).
+#[cfg(feature = "walk-audit")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemberHeadName {
+    /// The name the member joins its group under.
+    Named(String),
+    /// A member whose name the pass cannot read.
+    Unnamed,
+    /// A verdict only the member's own shape decides (a constructor, an
+    /// `inherit`, a class `let`, an interface implementation), which the head
+    /// reader never gives.
+    Other(&'static str),
+}
+
+/// Which of a member head's two views a reader's loop was matching.
+#[cfg(feature = "walk-audit")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HeadView {
+    /// The long-identifier pattern's.
+    Pattern,
+    /// Its head identifier's.
+    Identifier,
+}
+
+#[cfg(feature = "walk-audit")]
+thread_local! {
+    /// The arms the member-head reader reached while a [`record_arms`] runs.
+    static ARMS: std::cell::RefCell<Option<Vec<(HeadView, &'static str)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The member-head reader is about to match a child of `view` in the variant
+/// whose tag is `tag`: recorded while a [`record_arms`] runs.
+#[cfg(feature = "walk-audit")]
+pub(crate) fn arm_reached(view: HeadView, tag: &'static str) {
+    ARMS.with(|a| {
+        if let Some(arms) = a.borrow_mut().as_mut() {
+            arms.push((view, tag));
+        }
+    });
+}
+
+/// Restores the enclosing recording when a [`record_arms`] ends, including
+/// by unwinding.
+#[cfg(feature = "walk-audit")]
+struct Recording {
+    outer: Option<Vec<(HeadView, &'static str)>>,
+}
+
+#[cfg(feature = "walk-audit")]
+impl Drop for Recording {
+    fn drop(&mut self) {
+        let outer = self.outer.take();
+        ARMS.with(|a| *a.borrow_mut() = outer);
+    }
+}
+
+/// Run `f` and return, with its result, every arm the member-head reader
+/// reached during it on this thread. Nested calls each see only their own;
+/// a panic out of `f` leaves recording as it found it.
+#[cfg(feature = "walk-audit")]
+pub fn record_arms<R>(f: impl FnOnce() -> R) -> (R, Vec<(HeadView, &'static str)>) {
+    let outer = ARMS.with(|a| a.borrow_mut().replace(Vec::new()));
+    let guard = Recording { outer };
+    let result = f();
+    let arms = ARMS.with(|a| a.borrow_mut().take().unwrap_or_default());
+    drop(guard);
+    (result, arms)
+}
+
+/// Whether a [`record_arms`] is recording on this thread.
+#[cfg(feature = "walk-audit")]
+pub fn recording_arms() -> bool {
+    ARMS.with(|a| a.borrow().is_some())
+}
+
+/// What the member-head reader decided for `l`, and every arm it reached: the
+/// view and tag of each child its loops matched, in order, so a test knows
+/// which arms ran rather than which children the views hold.
+#[cfg(feature = "walk-audit")]
+pub struct MemberHeadReading {
+    pub name: MemberHeadName,
+    pub arms: Vec<(HeadView, &'static str)>,
+}
+
+/// The name the extension-name pass reads off the member head `l`
+/// (`extension_names::head_name`), with the arms it ran. A walk that must
+/// decline on a child it does not account for: `borzoi-corpus-diff`'s walk
+/// audit holds it to reading no node it did not view (#1161), there rather
+/// than here, under the `walk-audit` feature only that crate's tests turn on,
+/// so that this crate's measured examples never link the tracing.
+#[cfg(feature = "walk-audit")]
+pub fn member_head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadReading {
+    let (name, arms) = record_arms(|| crate::resolve::head_name_verdict(l));
+    MemberHeadReading { name, arms }
+}
+
 /// Which input of the extension-scope gate declines a call of a method named
 /// `name` in the file `resolved` (`is_static`: a type-qualified call), or
 /// `None` when the gate lets the

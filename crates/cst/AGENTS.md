@@ -59,7 +59,19 @@ walk reads that way. The walk matches the variants without a wildcard, so a
 child kind the table comes to declare is a compile error there until it is
 handled; and `view-reference` fails this crate's tests when a parse that
 recovered from nothing holds a child under a viewed node that its view does
-not declare, so the table follows the parser.
+not declare, so the table follows the parser. Nothing stops a walk calling a
+filtering accessor on a node it never viewed, so its tests run it under
+`accessor_trace::audit` (the `accessor-trace` feature) and assert that
+`Audit::unaccounted` is empty: every node whose child list is read while the
+audit runs (by an accessor, by a children iterator as it advances, or by the
+walk itself) must be one whose view classified every child. No accessor calls
+a view, so every view is the walk's; a subtree walk or positional search
+panics during an audit, so a walk makes whole-file scans outside it. Every
+navigation method and iterator of the tree's handles has its role pinned and
+exercised in `tests/all/accessor_audit.rs`, so a new one cannot bypass it.
+Walk audits live in `borzoi-corpus-diff` (`tests/project_resolution/walk_audit_grid.rs`),
+since the feature reaches a crate's examples through its dev-dependencies and
+`borzoi-sema`'s instruction-count examples must build as the server does.
 
 ## Working here
 

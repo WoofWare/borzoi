@@ -650,7 +650,27 @@ fn parse_inner(
 /// stopping given explicitly. A low stop makes the depth limit latch early, at
 /// whichever safe point comes first, which is how the parser's own tests reach
 /// every production's handling of a latch.
+///
+/// The parse runs outside any `accessor_trace::audit`: a walk under audit
+/// that parses must earn nothing from the views `view-reference` checks the
+/// tree with, nor be charged for the accessors the parse's own scans call.
 fn parse_inner_stopping_at(
+    source: &str,
+    symbols: &HashSet<String>,
+    file_kind: FileKind,
+    lang: LanguageVersion,
+    initial_stop: usize,
+) -> Parse {
+    #[cfg(feature = "accessor-trace")]
+    return crate::syntax::accessor_trace::outside_audit(|| {
+        parse_tree(source, symbols, file_kind, lang, initial_stop)
+    });
+    #[cfg(not(feature = "accessor-trace"))]
+    parse_tree(source, symbols, file_kind, lang, initial_stop)
+}
+
+/// [`parse_inner_stopping_at`]'s work.
+fn parse_tree(
     source: &str,
     symbols: &HashSet<String>,
     file_kind: FileKind,

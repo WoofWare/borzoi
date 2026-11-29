@@ -82,6 +82,26 @@ impl LongIdentPatChild {
         }
     }
 
+    /// Every tag [`Self::tag`] can give, in table order.
+    pub const TAGS: &'static [&'static str] = &[
+        "LongIdent",
+        "ActivePatName",
+        "TyparDecls",
+        "NamePatPairs",
+        "NamedPat",
+        "LongIdentPat",
+        "WildcardPat",
+        "ParenPat",
+        "ConstPat",
+        "NullPat",
+        "TuplePat",
+        "ArrayOrListPat",
+        "RecordPat",
+        "QuotePat",
+        "OptionalValPat",
+        "Token(Error)",
+    ];
+
     /// The variant holding the child: its name, or `Token(<token variant>)`.
     pub fn tag(&self) -> &'static str {
         match self {
@@ -177,12 +197,21 @@ impl LongIdentPat {
     /// [`Parse::view`](crate::parser::Parse::view), which reads a parse
     /// through a facade.)
     pub fn view(&self) -> Result<Vec<LongIdentPatChild>, UnexpectedChild> {
+        #[cfg(feature = "accessor-trace")]
+        let viewing = crate::syntax::accessor_trace::viewing();
         let parent = self.0.kind();
-        self.0
+        let children: Result<Vec<LongIdentPatChild>, UnexpectedChild> = self
+            .0
             .children_with_tokens()
             .filter(|el| !el.kind().is_trivia())
             .map(|el| LongIdentPatChild::classify(parent, el))
-            .collect()
+            .collect();
+        #[cfg(feature = "accessor-trace")]
+        {
+            drop(viewing);
+            crate::syntax::accessor_trace::view_ran(&self.0, children.is_ok());
+        }
+        children
     }
 }
 
@@ -216,6 +245,16 @@ impl LongIdentChild {
             LongIdentChild::Token(_, t) => NodeOrToken::Token(t.clone()),
         }
     }
+
+    /// Every tag [`Self::tag`] can give, in table order.
+    pub const TAGS: &'static [&'static str] = &[
+        "ActivePatName",
+        "Token(Ident)",
+        "Token(Dot)",
+        "Token(New)",
+        "Token(LParen)",
+        "Token(RParen)",
+    ];
 
     /// The variant holding the child: its name, or `Token(<token variant>)`.
     pub fn tag(&self) -> &'static str {
@@ -264,12 +303,21 @@ impl LongIdent {
     /// [`Parse::view`](crate::parser::Parse::view), which reads a parse
     /// through a facade.)
     pub fn view(&self) -> Result<Vec<LongIdentChild>, UnexpectedChild> {
+        #[cfg(feature = "accessor-trace")]
+        let viewing = crate::syntax::accessor_trace::viewing();
         let parent = self.0.kind();
-        self.0
+        let children: Result<Vec<LongIdentChild>, UnexpectedChild> = self
+            .0
             .children_with_tokens()
             .filter(|el| !el.kind().is_trivia())
             .map(|el| LongIdentChild::classify(parent, el))
-            .collect()
+            .collect();
+        #[cfg(feature = "accessor-trace")]
+        {
+            drop(viewing);
+            crate::syntax::accessor_trace::view_ran(&self.0, children.is_ok());
+        }
+        children
     }
 }
 
