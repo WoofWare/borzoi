@@ -23,7 +23,6 @@
 
 mod common;
 
-use borzoi_verdict::Verdict;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 
