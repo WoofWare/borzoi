@@ -39,8 +39,8 @@
 //! must agree on every input that contains no multi-line tokens (strings
 //! or block comments), per the property test below.
 
-use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
 use crate::directives::expr::Expr;
@@ -53,6 +53,43 @@ use crate::language_version::{LanguageFeature, LanguageVersion};
 use crate::lexer::interp::{Frame as InterpFrame, InterpDriver};
 use crate::lexer::{LexError, Token};
 use crate::syntax::SyntaxKind;
+
+use queried::QueriedSymbols;
+
+/// The preprocessor's view of a symbol set: a name at a time, each name it
+/// asks about recorded. Its own module so that nothing else in the driver can
+/// reach the set past [`QueriedSymbols::contains`], so a parse's
+/// [`Preprocessed::queried_symbols`] is every name its preprocessing could
+/// have turned on.
+mod queried {
+    use std::cell::RefCell;
+    use std::collections::{BTreeSet, HashSet};
+
+    pub(super) struct QueriedSymbols<'b> {
+        symbols: &'b HashSet<String>,
+        queried: RefCell<BTreeSet<String>>,
+    }
+
+    impl<'b> QueriedSymbols<'b> {
+        pub(super) fn new(symbols: &'b HashSet<String>) -> Self {
+            QueriedSymbols {
+                symbols,
+                queried: RefCell::new(BTreeSet::new()),
+            }
+        }
+
+        /// Whether `name` is defined, recording that it was asked.
+        pub(super) fn contains(&self, name: &str) -> bool {
+            self.queried.borrow_mut().insert(name.to_owned());
+            self.symbols.contains(name)
+        }
+
+        /// Every name asked about so far.
+        pub(super) fn queried(&self) -> BTreeSet<String> {
+            self.queried.borrow().clone()
+        }
+    }
+}
 
 /// Errors reported by the preprocessor layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,6 +320,12 @@ impl<'a, 'b> Driver<'a, 'b> {
     pub fn line_directives(&self) -> &LineDirectiveStore {
         self.0.core.line_directives()
     }
+
+    /// The symbols the preprocessor has asked about so far
+    /// ([`Preprocessed::queried_symbols`]).
+    pub fn queried_symbols(&self) -> BTreeSet<String> {
+        self.0.core.symbols.queried()
+    }
 }
 
 /// Where [`DriverCore::step`] writes the items it produces, in stream order:
@@ -337,7 +380,7 @@ impl<'a, 'b> Iterator for Queued<'a, 'b> {
 /// ([`lex_full_trivia_into`]).
 struct DriverCore<'a, 'b> {
     source: &'a str,
-    symbols: &'b HashSet<String>,
+    symbols: QueriedSymbols<'b>,
     /// Next byte to consider. Either at a line start (we may try to
     /// recognise a directive) or mid-token (we drive Logos).
     pos: usize,
@@ -460,15 +503,16 @@ pub fn lex_with_symbols_full_trivia_at<'a, 'b>(
 
 /// Run the full-trivia state machine over `source` to the end, lexing as at
 /// `lang`, writing every item into `sink` as it is produced, and return the
-/// `#elif` spans ([`FullTriviaDriver::elif_directives`]) and the active-branch
-/// `#line` directives ([`FullTriviaDriver::line_directives`]). The items are
-/// exactly those [`lex_with_symbols_full_trivia_at`] yields, in the same order.
+/// `#elif` spans ([`FullTriviaDriver::elif_directives`]), the active-branch
+/// `#line` directives ([`FullTriviaDriver::line_directives`]) and the symbols
+/// asked about ([`FullTriviaDriver::queried_symbols`]). The items are exactly
+/// those [`lex_with_symbols_full_trivia_at`] yields, in the same order.
 pub(crate) fn lex_full_trivia_into<'a>(
     source: &'a str,
     symbols: &HashSet<String>,
     lang: LanguageVersion,
     sink: &mut impl Sink<'a>,
-) -> (Vec<Range<usize>>, LineDirectiveStore) {
+) -> (Vec<Range<usize>>, LineDirectiveStore, BTreeSet<String>) {
     let mut core = DriverCore::new(
         source,
         symbols,
@@ -476,7 +520,8 @@ pub(crate) fn lex_full_trivia_into<'a>(
         lang.supports(LanguageFeature::ExtendedStringInterpolation),
     );
     while core.step(sink) {}
-    (core.elif_directives, core.line_directives)
+    let queried = core.symbols.queried();
+    (core.elif_directives, core.line_directives, queried)
 }
 
 /// What the preprocessor reports about a source under a symbol set, beside
@@ -495,6 +540,12 @@ pub struct Preprocessed {
     /// The active-branch `#line` directives, in source order: what
     /// [`Driver::line_directives`] holds once the driver is drained.
     pub line_directives: LineDirectiveStore,
+    /// Every symbol the preprocessor asked about: what
+    /// [`Driver::queried_symbols`] holds once the driver is drained. The
+    /// preprocessing reads its symbol set through these names alone, so any
+    /// set that agrees with this one on them preprocesses the source the
+    /// same way: the same tokens, errors and `#line` directives.
+    pub queried_symbols: BTreeSet<String>,
 }
 
 /// [`Preprocessed`] for `source` under `symbols`, by draining the
@@ -526,6 +577,7 @@ pub fn preprocess_at(
     Preprocessed {
         errors,
         line_directives: driver.line_directives().clone(),
+        queried_symbols: driver.queried_symbols(),
     }
 }
 
@@ -547,6 +599,12 @@ impl<'a, 'b> FullTriviaDriver<'a, 'b> {
     /// Delegates to the inner core's `line_directives`.
     pub fn line_directives(&self) -> &LineDirectiveStore {
         self.0.core.line_directives()
+    }
+
+    /// The symbols the preprocessor has asked about so far
+    /// ([`Preprocessed::queried_symbols`]).
+    pub fn queried_symbols(&self) -> BTreeSet<String> {
+        self.0.core.symbols.queried()
     }
 
     /// Spans of the `#elif` directives FCS feature-checks for
@@ -647,7 +705,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
     ) -> Self {
         DriverCore {
             source,
-            symbols,
+            symbols: QueriedSymbols::new(symbols),
             pos: 0,
             stack: Vec::new(),
             eof_done: false,
@@ -2790,5 +2848,235 @@ mod tests {
             sorted.sort_unstable();
             prop_assert_eq!(lines, sorted);
         }
+    }
+
+    // ---- the symbols a preprocessing queried --------------------------------
+
+    /// A source for the queried-symbols property: content, conditional blocks
+    /// whose conditions are compound expressions (with `#elif` arms and an
+    /// optional `#else`), and directive-like lines the preprocessor must not
+    /// take as directives (inside a triple-quoted string or a block comment),
+    /// or must take as out of balance (a stray `#else`, `#elif` or `#endif`,
+    /// or an `#if` whose expression does not parse). Names `A`–`F`, so a name
+    /// may appear only in a branch some sets leave dead.
+    #[derive(Clone, Debug)]
+    enum CondBlock {
+        Content(String),
+        If {
+            cond: String,
+            then_blocks: Vec<CondBlock>,
+            elifs: Vec<(String, Vec<CondBlock>)>,
+            else_blocks: Option<Vec<CondBlock>>,
+        },
+        Stray(String),
+        InString(String),
+        InComment(String),
+    }
+
+    fn arb_cond_name() -> impl Strategy<Value = String> {
+        prop_oneof![
+            Just("A"),
+            Just("B"),
+            Just("C"),
+            Just("D"),
+            Just("E"),
+            Just("F")
+        ]
+        .prop_map(str::to_string)
+    }
+
+    /// A conditional expression: names, `!`, `&&` and `||`, with and without
+    /// parentheses, so precedence and short-circuiting both matter.
+    fn arb_cond() -> impl Strategy<Value = String> {
+        arb_cond_name().prop_recursive(3, 12, 2, |inner| {
+            prop_oneof![
+                inner.clone().prop_map(|e| format!("!{e}")),
+                inner.clone().prop_map(|e| format!("({e})")),
+                (inner.clone(), inner.clone()).prop_map(|(a, b)| format!("{a} && {b}")),
+                (inner.clone(), inner.clone()).prop_map(|(a, b)| format!("{a} || {b}")),
+                (inner.clone(), inner).prop_map(|(a, b)| format!("!({a} || {b})")),
+            ]
+        })
+    }
+
+    fn arb_cond_block() -> impl Strategy<Value = CondBlock> {
+        let leaf = arb_content().prop_map(CondBlock::Content);
+        leaf.prop_recursive(3, 24, 3, |inner| {
+            prop_oneof![
+                arb_content().prop_map(CondBlock::Content),
+                (
+                    arb_cond(),
+                    prop::collection::vec(inner.clone(), 0..3),
+                    prop::collection::vec(
+                        (arb_cond(), prop::collection::vec(inner.clone(), 0..2)),
+                        0..2
+                    ),
+                    prop::option::of(prop::collection::vec(inner, 0..3)),
+                )
+                    .prop_map(|(cond, then_blocks, elifs, else_blocks)| {
+                        CondBlock::If {
+                            cond,
+                            then_blocks,
+                            elifs,
+                            else_blocks,
+                        }
+                    }),
+                prop_oneof![
+                    Just("#else".to_string()),
+                    Just("#endif".to_string()),
+                    arb_cond().prop_map(|e| format!("#elif {e}")),
+                    arb_cond().prop_map(|e| format!("#if {e} &&")),
+                    Just("#if".to_string()),
+                ]
+                .prop_map(CondBlock::Stray),
+                arb_cond().prop_map(CondBlock::InString),
+                arb_cond().prop_map(CondBlock::InComment),
+            ]
+        })
+    }
+
+    fn render_cond(blocks: &[CondBlock], out: &mut String) {
+        for b in blocks {
+            match b {
+                CondBlock::Content(s) => {
+                    out.push_str(s);
+                    out.push('\n');
+                }
+                CondBlock::If {
+                    cond,
+                    then_blocks,
+                    elifs,
+                    else_blocks,
+                } => {
+                    out.push_str(&format!("#if {cond}\n"));
+                    render_cond(then_blocks, out);
+                    for (cond, blocks) in elifs {
+                        out.push_str(&format!("#elif {cond}\n"));
+                        render_cond(blocks, out);
+                    }
+                    if let Some(blocks) = else_blocks {
+                        out.push_str("#else\n");
+                        render_cond(blocks, out);
+                    }
+                    out.push_str("#endif\n");
+                }
+                CondBlock::Stray(line) => {
+                    out.push_str(line);
+                    out.push('\n');
+                }
+                CondBlock::InString(cond) => {
+                    out.push_str(&format!("let s = \"\"\"\n#if {cond}\n\"\"\"\n"));
+                }
+                CondBlock::InComment(cond) => {
+                    out.push_str(&format!("(*\n#if {cond}\n*)\n"));
+                }
+            }
+        }
+    }
+
+    fn arb_cond_program() -> impl Strategy<Value = String> {
+        prop::collection::vec(arb_cond_block(), 0..5).prop_map(|blocks| {
+            let mut s = String::new();
+            render_cond(&blocks, &mut s);
+            s
+        })
+    }
+
+    fn arb_cond_symbols() -> impl Strategy<Value = HashSet<String>> {
+        prop::collection::hash_set(arb_cond_name(), 0..6)
+    }
+
+    /// Everything the preprocessing of `source` under `symbols` reports, by
+    /// both drivers and through a parse: the swallow-mode stream and record,
+    /// the full-trivia stream, and the parse's record and tree.
+    #[derive(Debug, PartialEq)]
+    struct Preprocessing<'a> {
+        swallow: Vec<DriverItem<'a>>,
+        swallow_record: Preprocessed,
+        full_trivia: Vec<(Result<TriviaToken<'a>, PreprocError>, Range<usize>)>,
+        full_trivia_queried: BTreeSet<String>,
+        parse_record: Preprocessed,
+        parse_tree: String,
+    }
+
+    fn preprocessing<'a>(source: &'a str, symbols: &HashSet<String>) -> Preprocessing<'a> {
+        let mut full = lex_with_symbols_full_trivia(source, symbols);
+        let full_trivia = full.by_ref().collect();
+        let parse = crate::parser::parse_with_symbols(source, symbols);
+        Preprocessing {
+            swallow: lex_with_symbols(source, symbols).collect(),
+            swallow_record: preprocess(source, symbols),
+            full_trivia,
+            full_trivia_queried: full.queried_symbols(),
+            parse_record: parse.preprocessor.clone(),
+            parse_tree: format!("{:#?}", parse.root),
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// A symbol set that agrees with another on every name the
+        /// preprocessing under it queried preprocesses the source the same
+        /// way, by both drivers and through a parse, querying the same names.
+        /// `other` decides every name the first preprocessing did not ask
+        /// about.
+        #[test]
+        fn a_set_agreeing_on_the_queried_names_preprocesses_alike(
+            source in arb_cond_program(),
+            symbols in arb_cond_symbols(),
+            other in arb_cond_symbols(),
+        ) {
+            let first = preprocessing(&source, &symbols);
+            let queried = &first.swallow_record.queried_symbols;
+            prop_assert_eq!(queried, &first.full_trivia_queried);
+            prop_assert_eq!(queried, &first.parse_record.queried_symbols);
+            let agreeing: HashSet<String> = ["A", "B", "C", "D", "E", "F"]
+                .into_iter()
+                .map(str::to_string)
+                .filter(|name| {
+                    if queried.contains(name) {
+                        symbols.contains(name)
+                    } else {
+                        other.contains(name)
+                    }
+                })
+                .collect();
+            let second = preprocessing(&source, &agreeing);
+            prop_assert_eq!(first, second, "under {:?} and {:?}", symbols, agreeing);
+        }
+    }
+
+    /// The property's witnesses. A short-circuited operand and a
+    /// directive-like line in a string are never asked about. A later arm
+    /// after a taken one, and a condition nested in a dead branch, are, since
+    /// the driver evaluates every directive it recognises before it applies
+    /// the state around it.
+    #[test]
+    fn queried_symbols_are_the_names_the_preprocessor_asked_about() {
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            ("#if A || B\n#endif\n", &["A"], &["A"]),
+            ("#if A || B\n#endif\n", &[], &["A", "B"]),
+            ("#if A && B\n#endif\n", &[], &["A"]),
+            ("#if A\n#if B\n#endif\n#endif\n", &[], &["A", "B"]),
+            ("#if A\n#elif B\n#endif\n", &["A"], &["A", "B"]),
+            ("#if A\n#elif B\n#endif\n", &[], &["A", "B"]),
+            ("let s = \"\"\"\n#if A\n\"\"\"\n", &[], &[]),
+            ("#if !(A || B) && C\n#endif\n", &[], &["A", "B", "C"]),
+        ];
+        let mut failures = Vec::new();
+        for (source, defined, expected) in cases {
+            let symbols: HashSet<String> = defined.iter().map(|s| s.to_string()).collect();
+            let queried: Vec<String> = preprocess(source, &symbols)
+                .queried_symbols
+                .into_iter()
+                .collect();
+            if queried != *expected {
+                failures.push(format!(
+                    "{source:?} under {defined:?}: {queried:?}, not {expected:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

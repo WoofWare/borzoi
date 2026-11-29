@@ -389,9 +389,9 @@ pub fn lex_full_trivia_at<'src>(
     lang: LanguageVersion,
 ) -> LexedSource<'src> {
     let mut writer = TableWriter::new(source);
-    let (elif_directives, line_directives) =
+    let (elif_directives, line_directives, queried_symbols) =
         crate::directives::driver::lex_full_trivia_into(source, symbols, lang, &mut writer);
-    let lexed = writer.finish(elif_directives, line_directives);
+    let lexed = writer.finish(elif_directives, line_directives, queried_symbols);
     #[cfg(feature = "token-reference")]
     {
         let mut driver = lex_with_symbols_full_trivia_at(source, symbols, lang);
@@ -449,6 +449,7 @@ impl<'src> TableWriter<'src> {
         mut self,
         elif_directives: Vec<Range<usize>>,
         line_directives: LineDirectiveStore,
+        queried_symbols: std::collections::BTreeSet<String>,
     ) -> LexedSource<'src> {
         assert_eq!(
             self.covered,
@@ -467,6 +468,7 @@ impl<'src> TableWriter<'src> {
             preprocessed: Preprocessed {
                 errors: self.errors,
                 line_directives,
+                queried_symbols,
             },
         }
     }
