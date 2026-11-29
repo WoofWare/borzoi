@@ -347,6 +347,22 @@ fn form_evaluation<'a>(
     }
 }
 
+/// Everything the `.fsproj` buffer's diagnostics read of its evaluation,
+/// formed as [`served_evaluation`] forms a workspace project's. The buffer
+/// path picks its evaluation through its own TFM selection
+/// (`fsproj_diagnostics::serve_chosen_tfm`), which records no served-build
+/// fact, so it is served with none: pass 1 kept in place of an inner build is
+/// read as the evaluator's verdict on it (#1233).
+pub(crate) fn buffer_evaluation(parsed: &ParsedProject) -> ProjectEvaluation<'_> {
+    served_evaluation(
+        parsed,
+        ServedFacts {
+            not_an_inner_build: false,
+            inner_build_discarded: false,
+        },
+    )
+}
+
 /// Everything the decline decisions read of `parsed`, served with these
 /// facts ([`form_evaluation`]), and the only place the evaluator's verdicts
 /// are read for it (`crates/lsp/clippy.toml`).
@@ -2512,11 +2528,13 @@ struct NodeContext<'a> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GraphWalkPurpose {
     /// The `.fsproj` diagnostics walk: report on the project's declared
-    /// structure. Every `<ProjectReference>` is followed (a
-    /// `ReferenceOutputAssembly="false"` ref is still a build dependency —
-    /// its target must exist and cycles through it are still build cycles),
-    /// and a multi-targeted node with no pinned TFM keeps its historical
-    /// first-declared evaluation.
+    /// structure. Every `<ProjectReference>` the served verdict holds as the
+    /// build's is followed (a `ReferenceOutputAssembly="false"` ref is still a
+    /// build dependency — its target must exist and cycles through it are
+    /// still build cycles), and none it does not: a node whose list the
+    /// verdict withholds has no edges, so no cycle closes through a reference
+    /// the build may lack (#1176). A multi-targeted node with no pinned TFM
+    /// keeps its historical first-declared evaluation.
     DeclaredStructure,
     /// The assembly-env fold's walk: reconstruct the **compile-reference
     /// closure**, where fabricating an edge folds DLLs the compiler never
@@ -2719,7 +2737,7 @@ fn resolve_node_uncached(
         return NodeResult::resolved(Vec::new());
     };
     let outer_edges = edges_of(outer, purpose, is_entry);
-    let outer_suppressed = references_suppressed(outer, purpose);
+    let outer_suppressed = references_suppressed(outer);
     let outer_incomplete = references_incomplete(outer, purpose, is_entry);
     if outer.not_an_inner_build {
         // Ahead of the caller-owned fast path below, for the reason
@@ -2843,7 +2861,7 @@ fn resolve_node_uncached(
                     edges: edges_of(&inner, purpose, is_entry),
                     tfm: NodeTfm::Unresolved,
                     output_name: None,
-                    references_uncertain: references_suppressed(&inner, purpose),
+                    references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
                 Some(inner) => NodeResult::Resolved {
@@ -2854,7 +2872,7 @@ fn resolve_node_uncached(
                     output_name: evaluated_output_name(path, &inner),
                     // The inner evaluation is where these edges came from,
                     // so it is the one whose suppression applies.
-                    references_uncertain: references_suppressed(&inner, purpose),
+                    references_uncertain: references_suppressed(&inner),
                     references_incomplete: references_incomplete(&inner, purpose, is_entry),
                 },
                 None => NodeResult::resolved(Vec::new()),
@@ -2939,7 +2957,7 @@ fn resolve_node_uncached(
                         references_incomplete: false,
                     };
                 };
-                any_suppressed |= references_suppressed(&branch, purpose);
+                any_suppressed |= references_suppressed(&branch);
                 any_incomplete |= references_incomplete(&branch, purpose, is_entry);
                 let branch_kinds = by_target(
                     &mut edges_of(&branch, purpose, is_entry)
@@ -3008,7 +3026,7 @@ fn references_incomplete(
 /// Kept beside `edges_of` because it must stay the same condition: a walk that
 /// drops edges without marking them leaves the env fold counting a set those
 /// references were already filtered out of, so it sees no shortfall to report.
-fn references_suppressed(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose) -> bool {
+fn references_suppressed(evaluated: &EvaluatedProject) -> bool {
     // The project-side half of the condition is
     // [`ProjectEvaluation::drops_reference_edges`], shared with the code that
     // *explains* the dropped edges to the user rather than restated here: a walk
@@ -3018,9 +3036,10 @@ fn references_suppressed(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose
     // document never writes the singular `TargetFramework` and so decides
     // `'$(TargetFramework)' == ''` perfectly cleanly.)
     //
-    // The purpose gate stays here: it is about why *this caller* is walking, not
-    // about the project, so it has no place in a per-project verdict.
-    purpose == GraphWalkPurpose::CompileClosure && evaluated.evaluation().drops_reference_edges()
+    // Either walk drops them: the compile closure would fold DLLs the compiler
+    // never sees, and the declared-structure walk would report cycles through
+    // references the build may lack (#1176).
+    evaluated.evaluation().drops_reference_edges()
 }
 
 fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: bool) -> Vec<Edge> {
@@ -3031,27 +3050,16 @@ fn edges_of(evaluated: &EvaluatedProject, purpose: GraphWalkPurpose, is_entry: b
     // metadata default, or an Include kept only by an untrusted gate; see
     // `ParsedProject::project_references_uncertain` for the probed
     // catalogue. Folding from it would fabricate. The node becomes one we
-    // can't see past (E4; D5: under-resolve, never wrong). The
-    // declared-structure walk keeps reporting on the declared elements.
-    if references_suppressed(evaluated, purpose) {
+    // can't see past (E4; D5: under-resolve, never wrong), and is marked so
+    // ([`references_suppressed`], the same verdict).
+    //
+    // Either walk follows only the items the served verdict holds as the
+    // build's ([`ProjectEvaluation::kept_references`]): the compile closure
+    // folds them, and the declared-structure walk reports build cycles
+    // through them, which a reference the build may lack cannot close
+    // (#1176).
+    let Some(items) = evaluated.evaluation().kept_references() else {
         return Vec::new();
-    }
-    let items = match purpose {
-        // The kept items, as the decline decisions read them
-        // ([`ProjectEvaluation::kept_references`]).
-        GraphWalkPurpose::CompileClosure => match evaluated.evaluation().kept_references() {
-            Some(items) => items,
-            None => return Vec::new(),
-        },
-        GraphWalkPurpose::DeclaredStructure => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "known defect #1176: the declared-structure walk reads the walk's \
-                          reference list whether or not the build holds it"
-            )]
-            let items = evaluated.parsed.best_guess().project_references;
-            items
-        }
     };
     items
         .iter()
@@ -7024,11 +7032,15 @@ mod tests {
         );
         assert_eq!(node_paths(&compile_closure), vec![lexically_normalize(&a)]);
 
+        // Nor does the declared-structure walk follow it: an edge the build
+        // may lack closes no build cycle (#1176). The node says its list was
+        // withheld, not that the project references nothing.
         let declared = ws.project_graph(&a, &Observer::new());
-        assert_eq!(
-            node_paths(&declared),
-            vec![lexically_normalize(&a), lexically_normalize(&b)],
-            "the declared-structure walk keeps reporting on declared refs"
+        assert_eq!(node_paths(&declared), vec![lexically_normalize(&a)]);
+        assert!(
+            declared.nodes[0].references_uncertain,
+            "{:?}",
+            declared.nodes[0]
         );
     }
 

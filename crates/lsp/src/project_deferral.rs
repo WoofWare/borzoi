@@ -135,9 +135,8 @@ pub enum ReferencesUnknown<'a> {
 
 impl<'a> ProjectEvaluation<'a> {
     /// Whether the inter-project reference edge set is dropped for this project
-    /// — the predicate `workspace::references_suppressed` applies (modulo its
-    /// walk-purpose gate, which is about *why the caller is walking*, not about
-    /// the project).
+    /// — the predicate `workspace::references_suppressed` applies, for either
+    /// graph walk.
     ///
     /// Shared rather than restated, because a walk that drops edges on a
     /// condition the message doesn't know about is exactly the silence this

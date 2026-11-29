@@ -171,12 +171,11 @@ fn buffer_diagnostics_observed(
                 })
                 .map(|d| to_lsp_diagnostic(text, &d.kind, &d.span, discovery_failure))
                 .collect();
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "known defect #1176: a missing referenced project is reported from the \
-                          walk's reference list whether or not the build holds it"
-            )]
-            let references = parsed.best_guess().project_references;
+            // Only a reference the verdict holds as the build's: MSBuild warns
+            // for an item its build has (#1176).
+            let references = crate::workspace::buffer_evaluation(&parsed)
+                .kept_references()
+                .unwrap_or_default();
             diags.extend(reference_diagnostics(text, references, observer));
             // RestoreStale (consumer #3 stage 3.2): a real, SDK-resolved project
             // whose `obj/project.assets.json` is absent — the file the semantic
@@ -372,7 +371,8 @@ fn serve_chosen_tfm(
 /// stage 3.2, `docs/completed/fsproj-project-graph-plan.md`): a reference whose target
 /// file is missing, or whose target is a project kind we don't model.
 ///
-/// `references` is the **with-imports** evaluation's `project_references`, so
+/// `references` is the items the **with-imports** evaluation's reference
+/// verdict holds as the build's ([`crate::project_deferral::ProjectEvaluation::kept_references`]), so
 /// `Condition`s are evaluated against the same properties (`Directory.Build.*`,
 /// SDK, `global.json`) MSBuild would use — a reference gated out by an imported
 /// property simply isn't in the list, and we don't warn on it.
@@ -2623,23 +2623,24 @@ mod tests {
     }
 
     #[test]
-    fn prefixed_project_reference_is_diagnosed() {
-        // A namespace-prefixed `<msb:ProjectReference>` is recorded by the
-        // parser (by local name) and is a buffer-authored reference, so a
-        // missing target must still warn — end-to-end check of the guard's
-        // local-name matching.
+    fn prefixed_project_reference_is_not_diagnosed() {
+        // MSBuild rejects a namespace-prefixed `<msb:ProjectReference>`
+        // outright, so the reference list is not the build's and its missing
+        // target is not warned on (#1176); the rejection is reported instead.
+        // The guard's local-name matching is held by
+        // `span_guard_matches_local_name_with_optional_prefix`.
         let tmp = TempDir::new().unwrap();
         let project = tmp.path().join("App.fsproj");
         let text = "<Project xmlns:msb=\"http://schemas.microsoft.com/developer/msbuild/2003\">\n  <ItemGroup>\n    <msb:ProjectReference Include=\"Gone/Gone.fsproj\" />\n  </ItemGroup>\n</Project>";
         let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
 
         let diags = diagnostics_for(text, &project, &env, &default_extras());
-        assert_eq!(
-            diags
-                .iter()
-                .filter(|d| d.message.contains("does not exist"))
-                .count(),
-            1,
+        assert!(
+            !diags.iter().any(|d| d.message.contains("does not exist")),
+            "{diags:#?}"
+        );
+        assert!(
+            diags.iter().any(|d| d.message.contains("MSBuild rejects")),
             "{diags:#?}"
         );
     }
