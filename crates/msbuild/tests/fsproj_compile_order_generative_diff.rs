@@ -981,18 +981,35 @@ enum Graded {
 /// under every SDK's MSBuild ([`sdk_dirs`]). Every SDK is asked, and every
 /// one's failure reported, before the case fails.
 fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
+    // Every SDK's layout is evaluated before any is graded. They differ only
+    // in the order target's text, which our evaluator does not read, so its
+    // verdict must be one across them: a layout it declines hides no other
+    // it commits on.
+    let evaluated: Vec<_> = shared()
+        .sdks
+        .iter()
+        .map(|sdk| {
+            let (laid, parsed) = write_and_parse(fixture, sdk);
+            (sdk, laid, parsed)
+        })
+        .collect();
+    let declined: Vec<&str> = evaluated
+        .iter()
+        .filter(|(_, _, parsed)| parsed.items_uncertain)
+        .map(|(sdk, _, _)| sdk.version.as_str())
+        .collect();
+    if declined.len() == evaluated.len() {
+        return Ok(Graded::Uncertain);
+    }
     let mut graded = Vec::new();
     let mut failures = Vec::new();
-    for sdk in &shared().sdks {
-        let (laid, parsed) = write_and_parse(fixture, sdk);
+    if !declined.is_empty() {
+        failures.push(format!(
+            "our evaluator declined under the layouts of SDKs {declined:?} and committed under the others'"
+        ));
+    }
+    for (sdk, laid, parsed) in &evaluated {
         if parsed.items_uncertain {
-            if graded.is_empty() && failures.is_empty() {
-                return Ok(Graded::Uncertain);
-            }
-            failures.push(format!(
-                "our evaluator declined under SDK {}'s layout but not an earlier one's",
-                sdk.version
-            ));
             continue;
         }
         // A project MSBuild rejects has no compile order, so a certain one
