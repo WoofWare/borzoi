@@ -8,7 +8,9 @@
 //! than the version's field count. Every such point must commit, to the first
 //! `n` fields with their leading zeros dropped, computed here independently,
 //! and MSBuild must give the same; every other point may decline, and any it
-//! commits on MSBuild must agree with. Every .NET SDK's
+//! commits on MSBuild must agree with. The evaluator claims nothing else of
+//! this family: no throw, and no value or boolean it does not compute. Every
+//! .NET SDK's
 //! `Microsoft.NETCoreSdk.BundledMSBuildInformation.props` derives
 //! `_MSBuildVersionMajorMinor` this way.
 
@@ -16,9 +18,9 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use borzoi_msbuild::test_support::{PropertyMap, substitute};
+use borzoi_msbuild::test_support::{Issue, PropertyMap, substitute};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
-use common::{ExpandVerdict, Oracle, SplitMix64, check_expand_certain_implies_exact};
+use common::{Oracle, SplitMix64};
 
 /// The hostile values [`version_to_string_sweep`] does not draw. The oracle's
 /// `expand` op writes each property as a property body, which MSBuild
@@ -92,16 +94,35 @@ fn props(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Our expansion of `value`: the string, when it committed with no issue.
-/// What it claims otherwise, a throw among them, is graded by
-/// [`check_expand_certain_implies_exact`].
-fn ours(value: &str, props: &[(String, String)]) -> Option<String> {
+/// What the evaluator claims of an expansion.
+#[derive(Debug)]
+enum Claim {
+    /// It commits to this string.
+    Commit(String),
+    /// It declines: every issue is one it does not model.
+    Decline,
+    /// It claims something else (a throw, a value or boolean it does not
+    /// compute, an undefined read), which this family has no use for.
+    Other(Vec<Issue>),
+}
+
+/// Our expansion of `value`, as a [`Claim`].
+fn ours(value: &str, props: &[(String, String)]) -> Claim {
     let mut map = PropertyMap::new();
     for (k, v) in props {
         map.insert(k.clone(), v.clone());
     }
     let (expanded, issues) = substitute(value, &map);
-    issues.is_empty().then_some(expanded)
+    if issues.is_empty() {
+        Claim::Commit(expanded)
+    } else if issues
+        .iter()
+        .all(|issue| matches!(issue, Issue::Unsupported { .. }))
+    {
+        Claim::Decline
+    } else {
+        Claim::Other(issues)
+    }
 }
 
 /// The version's fields as `[System.Version]::Parse` reads them, where it
@@ -210,10 +231,10 @@ fn points() -> Vec<Point> {
 }
 
 /// [`points`] at every spelling of [`FIELD_COUNTS`], the version as a quoted
-/// literal (where the point has one) and as `V`'s value. Graded
-/// certain-implies-exact against MSBuild ([`check_expand_certain_implies_exact`]:
-/// a committed value must be MSBuild's, and a claimed throw must be one MSBuild
-/// makes), and every in-domain point must commit to its [`reference`].
+/// literal (where the point has one), as `V`'s value, and as `V` spliced into a
+/// quoted argument, the SDK's own spelling. Each claim is a commit, which must
+/// be MSBuild's value, or a decline; any other is a violation. Every in-domain
+/// point must commit to its [`reference`].
 #[test]
 fn version_to_string_sweep() {
     let mut oracle = Oracle::spawn();
@@ -222,18 +243,25 @@ fn version_to_string_sweep() {
         "version_to_string",
         EXCLUDED,
     );
-    let (mut exact, mut throws, mut must_commit) = (0usize, 0usize, 0usize);
+    let (mut exact, mut must_commit) = (0usize, 0usize);
     let mut violations = Vec::new();
     let points = points();
     for point in &points {
         let version = point.version.as_str();
         let member = point.member;
         for count in FIELD_COUNTS {
-            let mut calls = vec![(
-                format!("$([System.Version]::Parse($(V)).{member}({count}))"),
-                props(&[("V", version), ("N", "2")]),
-                true,
-            )];
+            let mut calls = vec![
+                (
+                    format!("$([System.Version]::Parse($(V)).{member}({count}))"),
+                    props(&[("V", version), ("N", "2")]),
+                    true,
+                ),
+                (
+                    format!("$([System.Version]::Parse('$(V)').{member}({count}))"),
+                    props(&[("V", version), ("N", "2")]),
+                    true,
+                ),
+            ];
             if point.literal {
                 calls.push((
                     format!("$([System.Version]::Parse('{version}').{member}({count}))"),
@@ -243,36 +271,52 @@ fn version_to_string_sweep() {
             }
             let reference = reference(version, member, count);
             for (value, props, through_v) in calls {
-                let committed = ours(&value, &props);
+                let claim = ours(&value, &props);
                 if through_v {
                     census.reached(
                         &point.hostile,
-                        if committed.is_some() {
-                            "commit"
-                        } else {
-                            "decline"
+                        match claim {
+                            Claim::Commit(_) => "commit",
+                            Claim::Decline => "decline",
+                            Claim::Other(_) => "other",
                         },
                     );
                 }
                 if let Some(reference) = &reference {
                     must_commit += 1;
-                    if committed.as_deref() != Some(reference.as_str()) {
+                    if !matches!(&claim, Claim::Commit(committed) if committed == reference) {
                         violations.push(format!(
-                            "{value} under {props:?}: must commit {reference:?}, we give {committed:?}"
+                            "{value} under {props:?}: must commit {reference:?}, we claim {claim:?}"
                         ));
                     }
                 }
-                match check_expand_certain_implies_exact(&mut oracle, &value, &props) {
-                    ExpandVerdict::Exact => exact += 1,
-                    ExpandVerdict::Throws => throws += 1,
-                    ExpandVerdict::Partial => {}
+                let committed = match claim {
+                    Claim::Commit(committed) => committed,
+                    Claim::Decline => continue,
+                    Claim::Other(issues) => {
+                        violations.push(format!(
+                            "{value} under {props:?}: claims neither a value nor a decline: {issues:?}"
+                        ));
+                        continue;
+                    }
+                };
+                exact += 1;
+                let theirs = oracle.expand(&format!("|{value}|"), &props);
+                let theirs = theirs.as_deref().map(|t| {
+                    t.strip_prefix('|')
+                        .and_then(|t| t.strip_suffix('|'))
+                        .expect("sentinels survive MSBuild expansion verbatim")
+                });
+                if theirs != Some(committed.as_str()) {
+                    violations.push(format!(
+                        "{value} under {props:?}: we commit {committed:?}, MSBuild gives {theirs:?}"
+                    ));
                 }
             }
         }
     }
     eprintln!(
-        "Version.ToString(n) sweep: {exact} committed, {throws} claimed throws, {must_commit} \
-         must commit, of {} versions",
+        "Version.ToString(n) sweep: {exact} committed, {must_commit} must commit, of {} versions",
         points.len()
     );
     assert!(
