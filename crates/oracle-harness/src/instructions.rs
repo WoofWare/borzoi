@@ -20,29 +20,24 @@
 /// does).
 #[cfg(target_os = "macos")]
 pub fn process_instructions() -> Option<u64> {
-    unsafe extern "C" {
-        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
-    }
-    /// `RUSAGE_INFO_V4`, whose struct is a 16-byte UUID followed by `u64`s.
-    const RUSAGE_INFO_V4: i32 = 4;
-    let mut buffer = [0u64; 64];
+    let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::zeroed();
     let pid = i32::try_from(std::process::id()).expect("a pid fits an i32");
-    // SAFETY: `buffer` is writable and larger than `rusage_info_v4` (37
-    // words), which is all the call writes.
-    let rc = unsafe { proc_pid_rusage(pid, RUSAGE_INFO_V4, buffer.as_mut_ptr()) };
-    instructions_of(rc, &buffer)
+    // SAFETY: `info` is a writable `rusage_info_v4`, which is what
+    // `RUSAGE_INFO_V4` asks the call to write, and all it writes.
+    let rc = unsafe { libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V4, info.as_mut_ptr().cast()) };
+    // SAFETY: every field is an integer or an array of them, for which all
+    // zero bits (or what the call wrote) are a valid value.
+    let info = unsafe { info.assume_init() };
+    instructions_of(rc, info.ri_instructions)
 }
 
-/// The instruction count in a `proc_pid_rusage` result: `rc` its return code,
-/// `buffer` the `rusage_info_v4` it wrote. A running process has retired
-/// instructions, so a count of zero says the kernel did not count them (a
-/// machine without the hardware counters, such as some virtual machines),
-/// and is `None`.
+/// The instruction count a `proc_pid_rusage` call returned with code `rc`.
+/// A running process has retired instructions, so a count of zero says the
+/// kernel did not count them (a machine without the hardware counters, such
+/// as some virtual machines), and is `None`.
 #[cfg(target_os = "macos")]
-fn instructions_of(rc: i32, buffer: &[u64; 64]) -> Option<u64> {
-    /// `ri_instructions`'s index among the `u64`s after the UUID.
-    const RI_INSTRUCTIONS: usize = 29;
-    Some(buffer[2 + RI_INSTRUCTIONS]).filter(|&count| rc == 0 && count > 0)
+fn instructions_of(rc: i32, count: u64) -> Option<u64> {
+    Some(count).filter(|&count| rc == 0 && count > 0)
 }
 
 /// The instructions this process has retired since it began; `None` where
@@ -76,11 +71,9 @@ mod tests {
     /// pass any bound.
     #[test]
     fn a_zero_or_failed_count_is_no_count() {
-        let mut buffer = [0u64; 64];
-        assert_eq!(instructions_of(0, &buffer), None);
-        buffer[2 + 29] = 7;
-        assert_eq!(instructions_of(0, &buffer), Some(7));
-        assert_eq!(instructions_of(-1, &buffer), None);
+        assert_eq!(instructions_of(0, 0), None);
+        assert_eq!(instructions_of(0, 7), Some(7));
+        assert_eq!(instructions_of(-1, 7), None);
     }
 
     const VAR: &str = "BORZOI_INSTRUCTIONS_SELF_TEST";
