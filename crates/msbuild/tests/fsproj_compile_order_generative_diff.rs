@@ -701,10 +701,6 @@ struct SdkOracle {
     dir: PathBuf,
     oracle: Mutex<Oracle>,
     order_target: String,
-    /// The certain cases this SDK's MSBuild has graded
-    /// ([`check_certain_implies_exact`]), so a test can see that every SDK
-    /// graded each one.
-    graded: AtomicUsize,
 }
 
 impl SdkOracle {
@@ -768,7 +764,6 @@ fn shared() -> &'static Shared {
                     version,
                     dir,
                     oracle: Mutex::new(oracle),
-                    graded: AtomicUsize::new(0),
                     order_target,
                 }
             })
@@ -816,8 +811,10 @@ fn every_sdk_oracle_runs_that_sdks_msbuild() {
         );
         let reported = values.remove("MSBuildVersion").expect("MSBuildVersion");
         let installed = product_version(&sdk.dir.join("Microsoft.Build.dll"));
-        assert!(
-            installed.starts_with(&reported),
+        // `ProductVersion` is the version and `+` the build's commit.
+        let installed_version = installed.split('+').next().unwrap_or_default();
+        assert_eq!(
+            reported, installed_version,
             "the oracle pinned to SDK {} reports MSBuild {reported}, but its Microsoft.Build.dll is {installed}",
             sdk.version
         );
@@ -972,14 +969,31 @@ fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProje
     )
 }
 
+/// What grading a fixture under every SDK's MSBuild found ([`grade`]).
+enum Graded {
+    /// Our evaluator declined it, so no oracle ran.
+    Uncertain,
+    /// Our order is each of these SDKs' MSBuild's, by version.
+    Certain(Vec<String>),
+}
+
 /// The property body: certain ⇒ our compile order is MSBuild's, exactly,
-/// under every SDK's MSBuild ([`sdk_dirs`]). Returns whether the case was
-/// certain (i.e. the oracles ran).
-fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
+/// under every SDK's MSBuild ([`sdk_dirs`]). Every SDK is asked, and every
+/// one's failure reported, before the case fails.
+fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
+    let mut graded = Vec::new();
+    let mut failures = Vec::new();
     for sdk in &shared().sdks {
         let (laid, parsed) = write_and_parse(fixture, sdk);
         if parsed.items_uncertain {
-            return Ok(false);
+            if graded.is_empty() && failures.is_empty() {
+                return Ok(Graded::Uncertain);
+            }
+            failures.push(format!(
+                "our evaluator declined under SDK {}'s layout but not an earlier one's",
+                sdk.version
+            ));
+            continue;
         }
         // A project MSBuild rejects has no compile order, so a certain one
         // is wrong.
@@ -987,30 +1001,40 @@ fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError>
             sdk.oracle()
                 .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
         else {
-            return Err(TestCaseError::fail(format!(
-                "claimed certain, but SDK {}'s MSBuild rejects the project (synthetic SDK {}).\n{}\nour diagnostics: {:#?}",
-                sdk.version,
-                laid.sdk,
-                fixture.describe(),
-                parsed.diagnostics
-            )));
+            failures.push(format!(
+                "claimed certain, but SDK {}'s MSBuild rejects the project (synthetic SDK {})",
+                sdk.version, laid.sdk
+            ));
+            continue;
         };
-        sdk.graded.fetch_add(1, Ordering::Relaxed);
         let ours: Vec<String> = parsed
             .items
             .iter()
             .map(|item| full_path(&item.include))
             .collect();
-        prop_assert_eq!(
-            &ours,
-            &theirs,
-            "claimed certain, but the compile order diverges from SDK {}'s MSBuild.\n{}\nour diagnostics: {:#?}",
-            sdk.version,
-            fixture.describe(),
-            parsed.diagnostics
-        );
+        if ours == theirs {
+            graded.push(sdk.version.clone());
+        } else {
+            failures.push(format!(
+                "claimed certain, but the compile order diverges from SDK {}'s MSBuild:\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
+                sdk.version, parsed.diagnostics
+            ));
+        }
     }
-    Ok(true)
+    if failures.is_empty() {
+        Ok(Graded::Certain(graded))
+    } else {
+        Err(TestCaseError::fail(format!(
+            "{}\n{}",
+            failures.join("\n"),
+            fixture.describe()
+        )))
+    }
+}
+
+/// [`grade`], answering whether the case was certain (i.e. the oracles ran).
+fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
+    Ok(matches!(grade(fixture)?, Graded::Certain(_)))
 }
 
 /// Driven through a manual [`TestRunner`] (rather than the `proptest!` macro)
@@ -1660,13 +1684,13 @@ fn trailing_separators_decline_an_order_update() {
 #[test]
 fn corners_decline_or_match_msbuild() {
     // Every corner is graded, and every failure reported, before the test
-    // fails: one SDK's departure hides no other.
-    let graded_before: Vec<usize> = shared()
+    // fails: one SDK's departure hides no other. A certain corner must be
+    // graded by every SDK, none skipped for another.
+    let every_sdk: Vec<String> = shared()
         .sdks
         .iter()
-        .map(|sdk| sdk.graded.load(Ordering::Relaxed))
+        .map(|sdk| sdk.version.clone())
         .collect();
-    let certain = CORNERS.iter().filter(|(_, certain)| *certain).count();
     let mut failures = Vec::new();
     for (index, &(body, certain)) in CORNERS.iter().enumerate() {
         let fixture = Fixture {
@@ -1674,23 +1698,19 @@ fn corners_decline_or_match_msbuild() {
             project: vec![Group::Flip, Group::Raw(body)],
             sdk_targets: Vec::new(),
         };
-        match check_certain_implies_exact(&fixture) {
+        match grade(&fixture) {
             Err(e) => failures.push(format!("corner {index}: {e}")),
-            Ok(reached) if reached != certain => failures.push(format!(
-                "corner {index} certain={reached}, recorded {certain}:\n{body}"
+            Ok(Graded::Certain(graded)) if graded != every_sdk => failures.push(format!(
+                "corner {index} graded by {graded:?} of {every_sdk:?}:\n{body}"
             )),
-            Ok(_) => {}
-        }
-    }
-    // Every SDK graded every certain corner: none was skipped for another.
-    // (Tests run concurrently, so the count is at least this test's own.)
-    for (sdk, before) in shared().sdks.iter().zip(graded_before) {
-        let graded = sdk.graded.load(Ordering::Relaxed) - before;
-        if graded < certain {
-            failures.push(format!(
-                "SDK {} graded {graded} of the {certain} certain corners",
-                sdk.version
-            ));
+            Ok(graded) => {
+                let reached = matches!(graded, Graded::Certain(_));
+                if reached != certain {
+                    failures.push(format!(
+                        "corner {index} certain={reached}, recorded {certain}:\n{body}"
+                    ));
+                }
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
