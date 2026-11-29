@@ -55,23 +55,54 @@ mod tests {
         x
     }
 
-    fn instructions_in(n: u64) -> u64 {
+    fn instructions_in<T>(f: impl FnOnce() -> T) -> u64 {
         let before = process_instructions().expect("macOS counts instructions");
-        std::hint::black_box(spin(n));
+        std::hint::black_box(f());
         process_instructions().expect("macOS counts instructions") - before
     }
 
-    /// The counter reads retired instructions: ten times the loop retires
-    /// about ten times as many, and a million steps retire at least a million.
+    const VAR: &str = "BORZOI_INSTRUCTIONS_SELF_TEST";
+    const CHILD: &str = "instructions::tests::child";
+
+    /// Child entry: count a million steps of the loop, ten million, and a
+    /// sleep, alone in this process, so no other test's work is counted.
     #[test]
-    fn the_count_grows_with_the_work() {
-        let short = instructions_in(1_000_000);
-        let long = instructions_in(10_000_000);
+    #[ignore = "child-process entry for the instructions self-test"]
+    fn child() {
+        if crate::stack_probe::requested_case(VAR).is_none() {
+            return;
+        }
+        let short = instructions_in(|| spin(1_000_000));
+        let long = instructions_in(|| spin(10_000_000));
+        let asleep = instructions_in(|| std::thread::sleep(std::time::Duration::from_millis(200)));
+        crate::stack_probe::report(&format!("{short} {long} {asleep}"));
+    }
+
+    /// The counter reads retired instructions, not time: ten times the loop
+    /// retires about ten times as many, a million steps retire at least a
+    /// million, and a fifth of a second asleep retires next to nothing.
+    #[test]
+    fn the_count_grows_with_the_work_and_not_with_time() {
+        let facts = match crate::stack_probe::run_case(CHILD, VAR, "count") {
+            crate::stack_probe::Outcome::Survived(facts) => facts,
+            crate::stack_probe::Outcome::Overflowed => panic!("the self-test overflowed"),
+        };
+        let counts: Vec<u64> = facts
+            .split(' ')
+            .map(|count| count.parse().expect("an instruction count"))
+            .collect();
+        let [short, long, asleep] = counts[..] else {
+            panic!("three counts: {facts:?}");
+        };
         assert!(short >= 1_000_000, "a million steps retired {short}");
         let ratio = long as f64 / short as f64;
         assert!(
             (8.0..12.0).contains(&ratio),
             "ten times the steps retired {ratio:.2}x the instructions ({short} -> {long})"
+        );
+        assert!(
+            asleep < short / 10,
+            "200 ms asleep retired {asleep} instructions, a million steps {short}"
         );
     }
 }

@@ -385,6 +385,10 @@ fn cost_probe_child() {
 /// Measure `case`'s pairs in a [`cost_probe_child`], print each, and fail
 /// naming every walk whose work grew past the bound.
 fn assert_linear(case: &str, what: &str) {
+    assert!(
+        process_instructions().is_some(),
+        "only macOS counts retired instructions, so this test runs nowhere else (#1220)"
+    );
     let facts = match stack_probe::run_case(COST_CHILD, COST_CASE_VAR, case) {
         stack_probe::Outcome::Survived(facts) => facts,
         stack_probe::Outcome::Overflowed => panic!("the {case} cost probe overflowed"),
@@ -404,7 +408,19 @@ fn assert_linear(case: &str, what: &str) {
         failures.extend(measured.over());
         entries += 1;
     }
-    assert!(entries > 0, "the {case} cost probe measured nothing");
+    // A filter may name only shapes the other test measures; each name it
+    // gives must be a shape.
+    match std::env::var("BORZOI_SCALING_ONLY") {
+        Ok(only) => {
+            for name in only.split(',') {
+                assert!(
+                    SHAPES.iter().chain(FLAT_FORMS).any(|s| s.name == name),
+                    "BORZOI_SCALING_ONLY names {name:?}, which is not a shape"
+                );
+            }
+        }
+        Err(_) => assert!(entries > 0, "the {case} cost probe measured nothing"),
+    }
     assert!(
         failures.is_empty(),
         "walks grew faster than {MAX_RATIO}x over {what}:\n{}",
