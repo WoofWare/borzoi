@@ -544,29 +544,20 @@ fn run_diff(rel_fsproj: &str, extras: &[(&str, &str)]) {
         compare_kind(rel_fsproj, kind, &ours, theirs, &project.diagnostics);
     }
 
+    // Not claimed: that a certain list is held to MSBuild's exactly here.
+    // The walk's own values are graded under `compare_define_constants`'
+    // substitution rule, whatever the verdict (#1230).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the fixture differential grades the walk's own defines, whatever the verdict (#1230)"
+    )]
+    let defines = project.best_guess().define_constants;
     compare_define_constants(
         rel_fsproj,
-        graded_defines(&project),
+        defines,
         &msbuild.properties.define_constants,
         &project.diagnostics,
     );
-}
-
-/// The defines a fixture is graded on: a certain verdict's payload, or, for a
-/// list the walk doubts, its own values, which [`compare_define_constants`]
-/// still holds to MSBuild's under its substitution rule.
-fn graded_defines(project: &borzoi_msbuild::ParsedProject) -> &[String] {
-    match project.define_constants() {
-        borzoi_verdict::Verdict::Certain(defines) => defines,
-        borzoi_verdict::Verdict::Unknown(_) => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a doubted list's own values are still held to MSBuild's"
-            )]
-            let defines = project.best_guess().define_constants;
-            defines
-        }
-    }
 }
 
 fn item_file_names<'a>(items: impl IntoIterator<Item = &'a ResolvedItem>) -> Vec<String> {

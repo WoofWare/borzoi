@@ -300,8 +300,15 @@ fn literal_fragments_beside_a_spanning_expression_are_declined_with_it() {
         None,
     )
     .expect("a well-formed document");
-    let (_, ours) = ours(Kind::ProjectReference, &parsed);
-    assert!(ours.is_empty(), "the whole spec is declined: {ours:?}");
+    // The whole spec is declined: the walk keeps none of its fragments, and
+    // the list it publishes says it may lack them, rather than withholding
+    // a list that might hold one.
+    let (claim, held) = common::reference_claim(&parsed);
+    assert_eq!(
+        (claim, held.len()),
+        (common::ReferenceClaim::Within, 0),
+        "the whole spec is declined: {held:?}"
+    );
 }
 
 /// An item expression ends, as MSBuild's tokenizer ends it, at its first `)`
