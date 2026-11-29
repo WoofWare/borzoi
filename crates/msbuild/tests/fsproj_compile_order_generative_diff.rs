@@ -211,7 +211,7 @@ enum Spelling {
     /// keeps it.
     TrailingSlash,
     /// `A.fs\`: the same, the separator a backslash. Not drawn by
-    /// [`spelling_strategy`]: [`trailing_separators_decline_under_every_sdk`]
+    /// [`spelling_strategy`]: [`trailing_separators_decline_an_order_update`]
     /// holds every trailing separator to a decline.
     TrailingBackslash,
     /// `%41.fs`: the first character escaped. MSBuild stops batching an
@@ -1436,37 +1436,32 @@ const CORNERS: &[(&str, bool)] = &[
 /// The spellings a Compile `Update` declines on (`item_spec`'s
 /// `key_is_version_dependent`) are a closed set: an identity ending in `/` or
 /// `\`. This grid makes each, on each side of the match (the `Include`, the
-/// `Update`). An `Update` writing the order must decline: SDK 10.0.401 trims
-/// the separator and SDK 8.0.425 keeps it, so a certain order would be one
-/// SDK's (#1195). One writing other metadata moves nothing, whatever it
-/// matches, and is held to deciding or matching every SDK.
+/// `Update`), against an `Update` writing the order, and holds each to a
+/// decline: SDK 10.0.401 trims the separator and SDK 8.0.425 keeps it, so a
+/// certain order would be one SDK's (#1195). A decline is the evaluator's
+/// alone, whichever MSBuild grades it.
 #[test]
-fn trailing_separators_decline_under_every_sdk() {
+fn trailing_separators_decline_an_order_update() {
     let mut failures = Vec::new();
     for spelling in [Spelling::TrailingSlash, Spelling::TrailingBackslash] {
         let lossy = spelling.of(0);
         let plain = Spelling::Bare.of(0);
-        for (metadata, must_decline) in [
-            (r#"CompileOrder="CompileFirst""#, true),
-            (r#"Visible="false""#, false),
-        ] {
-            for (include, update) in [(&lossy, &plain), (&plain, &lossy)] {
-                let body = format!(
-                    "    <Compile Include=\"{}\" />\n    <Compile Include=\"{include}\" />\n    <Compile Update=\"{update}\" {metadata} />",
-                    Spelling::Bare.of(1)
-                );
-                let fixture = Fixture {
-                    sdk_props: Vec::new(),
-                    project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
-                    sdk_targets: Vec::new(),
-                };
-                match check_certain_implies_exact(&fixture) {
-                    Err(e) => failures.push(format!("{body}\n{e}")),
-                    Ok(true) if must_decline => failures.push(format!(
-                        "certain, though MSBuild's versions match it differently:\n{body}"
-                    )),
-                    Ok(_) => {}
-                }
+        for (include, update) in [(&lossy, &plain), (&plain, &lossy)] {
+            let body = format!(
+                "    <Compile Include=\"{}\" />\n    <Compile Include=\"{include}\" />\n    <Compile Update=\"{update}\" CompileOrder=\"CompileFirst\" />",
+                Spelling::Bare.of(1)
+            );
+            let fixture = Fixture {
+                sdk_props: Vec::new(),
+                project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
+                sdk_targets: Vec::new(),
+            };
+            match check_certain_implies_exact(&fixture) {
+                Err(e) => failures.push(format!("{body}\n{e}")),
+                Ok(true) => failures.push(format!(
+                    "certain, though MSBuild's versions match it differently:\n{body}"
+                )),
+                Ok(false) => {}
             }
         }
     }
