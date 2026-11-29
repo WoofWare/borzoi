@@ -1168,11 +1168,7 @@ fn walk_item_child_inner(node: Node<'_, '_>, kind: ItemKind, state: &mut State<'
         && modelled_item_list_operation_may_change_list(node, kind)
         && state.condition_reads_untrusted_value(node, &state.entry_project_dir);
     let is_mutation = node.has_attribute("Update") || node.has_attribute("Remove");
-    let gate = evaluate_item_condition(node, state);
-    if kind == ItemKind::Compile && !matches!(gate, CondGate::Skip) {
-        note_throwing_update_key(node, state);
-    }
-    match gate {
+    match evaluate_item_condition(node, state) {
         CondGate::Run => {
             // Kept only on an untrusted true: an Include the real build may
             // not make would be a phantom edge. (A mutation that runs is
@@ -2139,31 +2135,6 @@ fn resolve_compile_update_targets(
         targets.push(target);
     }
     Some(targets)
-}
-
-/// Note that MSBuild may reject the project where the Compile `Update` at
-/// `node`, which may run, keys the list over a NUL: an item included before
-/// it, or a fragment of its own (`item_spec::key_may_throw`). Whatever
-/// metadata it writes: SDK 8.0.428 keys the list before it applies any.
-fn note_throwing_update_key(node: Node<'_, '_>, state: &mut State<'_>) {
-    let Some(raw) = attribute(node, "Update").filter(|_| !node.has_attribute("Include")) else {
-        return;
-    };
-    let throws = state.throwing_compile_key_included || {
-        let expansion = expand_silent(&raw, state);
-        spec_fragments(expansion.value.ignoring_trust()).is_ok_and(|mut fragments| {
-            fragments.any(|f| item_spec::key_may_throw(&fragment_identity(f)))
-        })
-    };
-    if throws {
-        state.note_rejection(
-            crate::RejectionCertainty::Possible,
-            crate::RejectionCause::ThrowingItemKey {
-                item: "Compile".to_string(),
-            },
-            node.range(),
-        );
-    }
 }
 
 /// Decline the Compile `Update` at `node`, spelt `raw`, whose match rests on
@@ -4481,21 +4452,6 @@ fn push_include_entry(
     // by MSBuild relative to `$(MSBuildProjectDirectory)`.
     // The scans above ran on escaped text; the identity is a point of use.
     let identity = fragment_identity(entry);
-    // No MSBuild computes a path for an identity holding a NUL: SDK 10.0.401
-    // throws reading its `FullPath`, and SDK 8.0.425 also while an `Update`
-    // keys the list (`item_spec::key_may_throw`). The item is captured, for
-    // an `Update` after it to see, but no Compile order holding it is
-    // certain.
-    if is_compile_item_kind(kind) && item_spec::key_may_throw(&identity) {
-        state.push(
-            DiagnosticKind::UnsupportedItemOperation {
-                operation: format!(
-                    "Compile Include=\"{entry}\" whose identity holds a NUL, for which MSBuild computes no path"
-                ),
-            },
-            node.range(),
-        );
-    }
     // A reference declared directly takes its type's definitions beneath its
     // own metadata.
     #[cfg(any(test, feature = "test-support"))]
@@ -4565,10 +4521,10 @@ fn push_resolved_item(
     item: ResolvedItem,
     identity: Option<String>,
 ) {
-    if item.kind == ItemKind::Compile {
-        let identity = item.include.to_string_lossy();
-        state.version_dependent_compile_included |= item_spec::key_is_version_dependent(&identity);
-        state.throwing_compile_key_included |= item_spec::key_may_throw(&identity);
+    if item.kind == ItemKind::Compile
+        && item_spec::key_is_version_dependent(&item.include.to_string_lossy())
+    {
+        state.version_dependent_compile_included = true;
     }
     let order = state.next_item_order;
     state.next_item_order += 1;

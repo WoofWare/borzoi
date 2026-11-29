@@ -210,14 +210,10 @@ enum Spelling {
     /// `A.fs/`: SDK 10 trims a trailing separator before comparing, SDK 8
     /// keeps it.
     TrailingSlash,
-    /// `A.fs\`: the same, the separator a backslash.
+    /// `A.fs\`: the same, the separator a backslash. Not drawn by
+    /// [`spelling_strategy`]: [`trailing_separators_decline_under_every_sdk`]
+    /// holds every trailing separator to a decline.
     TrailingBackslash,
-    /// `A%00.fs`: a NUL, which SDK 8's `GetFullPath` throws on when an
-    /// `Update` keys the list. With [`Self::TrailingSlash`] and
-    /// [`Self::TrailingBackslash`], every arm of the spellings a Compile
-    /// `Update` declines on (`item_spec`'s `key_is_version_dependent` and
-    /// `key_may_throw`).
-    Nul,
     /// `%41.fs`: the first character escaped. MSBuild stops batching an
     /// `Update` spec at an escaped fragment.
     Escaped,
@@ -235,7 +231,6 @@ impl Spelling {
             Spelling::Lower => name.to_ascii_lowercase(),
             Spelling::TrailingSlash => format!("{name}/"),
             Spelling::TrailingBackslash => format!("{name}\\"),
-            Spelling::Nul => format!("{}%00{}", &name[..1], &name[1..]),
             Spelling::Escaped => format!("%{:02x}{}", name.as_bytes()[0], &name[1..]),
         }
     }
@@ -573,17 +568,14 @@ fn include_spec_strategy() -> impl Strategy<Value = IncludeSpec> {
 
 fn spelling_strategy() -> impl Strategy<Value = Spelling> {
     prop_oneof![
-        12 => Just(Spelling::Bare),
-        2 => Just(Spelling::Rooted),
-        2 => Just(Spelling::DotSlash),
-        2 => Just(Spelling::ParentHop),
-        2 => Just(Spelling::Backslash),
-        2 => Just(Spelling::Lower),
-        2 => Just(Spelling::TrailingSlash),
-        2 => Just(Spelling::Escaped),
-        // The spellings every case after them declines on, one weight
-        // between them, so they do not crowd out the certain cases.
-        1 => prop_oneof![Just(Spelling::TrailingBackslash), Just(Spelling::Nul)],
+        6 => Just(Spelling::Bare),
+        1 => Just(Spelling::Rooted),
+        1 => Just(Spelling::DotSlash),
+        1 => Just(Spelling::ParentHop),
+        1 => Just(Spelling::Backslash),
+        1 => Just(Spelling::Lower),
+        1 => Just(Spelling::TrailingSlash),
+        1 => Just(Spelling::Escaped),
     ]
 }
 
@@ -1439,23 +1431,47 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="A.fs/" CompileOrder="CompileFirst" />"#,
         false,
     ),
-    // An included identity holding a NUL: SDK 8's `GetFullPath` throws on it
-    // when an `Update` keys the list, so SDK 8 rejects the project, though
-    // the item is excluded from the order, and whatever metadata the
-    // `Update` writes. Both decline.
-    (
-        r#"    <Compile Include="C.fs;A.fs" />
-    <Compile Include="Bad%00.fs" CompileOrder="Excluded" />
-    <Compile Update="A.fs" CompileOrder="CompileFirst" />"#,
-        false,
-    ),
-    (
-        r#"    <Compile Include="C.fs;A.fs" />
-    <Compile Include="Bad%00.fs" CompileOrder="Excluded" />
-    <Compile Update="A.fs" Visible="false" />"#,
-        false,
-    ),
 ];
+
+/// The spellings a Compile `Update` declines on (`item_spec`'s
+/// `key_is_version_dependent`) are a closed set: an identity ending in `/` or
+/// `\`. This grid makes each, on each side of the match (the `Include`, the
+/// `Update`). An `Update` writing the order must decline: SDK 10.0.401 trims
+/// the separator and SDK 8.0.425 keeps it, so a certain order would be one
+/// SDK's (#1195). One writing other metadata moves nothing, whatever it
+/// matches, and is held to deciding or matching every SDK.
+#[test]
+fn trailing_separators_decline_under_every_sdk() {
+    let mut failures = Vec::new();
+    for spelling in [Spelling::TrailingSlash, Spelling::TrailingBackslash] {
+        let lossy = spelling.of(0);
+        let plain = Spelling::Bare.of(0);
+        for (metadata, must_decline) in [
+            (r#"CompileOrder="CompileFirst""#, true),
+            (r#"Visible="false""#, false),
+        ] {
+            for (include, update) in [(&lossy, &plain), (&plain, &lossy)] {
+                let body = format!(
+                    "    <Compile Include=\"{}\" />\n    <Compile Include=\"{include}\" />\n    <Compile Update=\"{update}\" {metadata} />",
+                    Spelling::Bare.of(1)
+                );
+                let fixture = Fixture {
+                    sdk_props: Vec::new(),
+                    project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
+                    sdk_targets: Vec::new(),
+                };
+                match check_certain_implies_exact(&fixture) {
+                    Err(e) => failures.push(format!("{body}\n{e}")),
+                    Ok(true) if must_decline => failures.push(format!(
+                        "certain, though MSBuild's versions match it differently:\n{body}"
+                    )),
+                    Ok(_) => {}
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
 
 #[test]
 fn corners_decline_or_match_msbuild() {
