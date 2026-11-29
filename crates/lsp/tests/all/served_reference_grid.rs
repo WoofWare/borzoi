@@ -161,7 +161,7 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
             continue;
         }
         let ws = World::workspace();
-        let warned = buffer_diagnostics(
+        let reported: Vec<String> = buffer_diagnostics(
             &text,
             &world.path("A/A.fsproj"),
             ws.env(),
@@ -169,11 +169,24 @@ fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
         )
         .diagnostics
         .iter()
-        .any(|d| d.message.contains("referenced project does not exist"));
-        if warned != state.holds() {
+        .filter(|d| d.message.contains("referenced project does not exist"))
+        .map(|d| d.message.clone())
+        .collect();
+        // Exactly the witness's own reference: the `Incomplete` witness's
+        // gated `Other.fsproj` is missing too, and the verdict does not hold it.
+        let expected: &[&str] = if state.holds() {
+            &["Missing.fsproj"]
+        } else {
+            &[]
+        };
+        let matches = reported.len() == expected.len()
+            && reported
+                .iter()
+                .zip(expected)
+                .all(|(message, name)| message.ends_with(name));
+        if !matches {
             failures.push(format!(
-                "{state:?}: the missing project was {}:\n{text}",
-                if warned { "reported" } else { "not reported" }
+                "{state:?}: reported {reported:?}, not {expected:?}:\n{text}"
             ));
         }
     }
