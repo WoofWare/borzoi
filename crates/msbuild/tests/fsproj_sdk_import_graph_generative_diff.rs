@@ -99,6 +99,7 @@
 
 mod common;
 
+use borzoi_verdict::Verdict;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1830,12 +1831,8 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
         // A rejected project has no reference list: a certain one, even empty,
         // is one no build holds, and an incomplete one holding an edge claims
         // that edge.
-        let claim = common::reference_claim(&parsed);
-        let held: Vec<&std::path::Path> = parsed
-            .project_references
-            .iter()
-            .map(|item| item.include.as_path())
-            .collect();
+        let (claim, held) = common::reference_claim(&parsed);
+        let held: Vec<&std::path::Path> = held.iter().map(|item| item.include.as_path()).collect();
         if claim == common::ReferenceClaim::Exact
             || (claim == common::ReferenceClaim::Within && !held.is_empty())
         {
@@ -1846,7 +1843,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
                 kind: FindingKind::References,
             });
         }
-        if !parsed.define_constants_uncertain {
+        if !matches!(parsed.define_constants(), Verdict::Unknown(_)) {
             outcome.findings.push(Finding {
                 what: "define_constants".to_owned(),
                 ours: "a certain define set".to_owned(),
@@ -1951,15 +1948,11 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
     // So must a reference list the walk calls certain: the LSP's project graph
     // reads it as the edges MSBuild builds. Identities are relative to the
     // project's directory, as the Compile items' are.
-    let claim = common::reference_claim(&parsed);
+    let (claim, references) = common::reference_claim(&parsed);
     if claim != common::ReferenceClaim::Nothing {
         outcome.certain_references = claim == common::ReferenceClaim::Exact;
         let project_dir = project_path.parent().expect("a project has a directory");
-        let ours: Vec<PathBuf> = parsed
-            .project_references
-            .iter()
-            .map(|item| item.include.clone())
-            .collect();
+        let ours: Vec<PathBuf> = references.iter().map(|item| item.include.clone()).collect();
         let theirs: Vec<PathBuf> = theirs["items"]["ProjectReference"]
             .as_array()
             .expect("the ProjectReference items")
@@ -1981,7 +1974,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
     // So must a define set the walk calls certain: the LSP parses every file
     // under it. MSBuild's list is its `DefineConstants` split on semicolons,
     // empty entries dropped; no marker needs escaping.
-    if !parsed.define_constants_uncertain {
+    if let Verdict::Certain(defines) = parsed.define_constants() {
         outcome.certain_defines = true;
         let theirs: Vec<String> = theirs["properties"]["DefineConstants"]
             .as_str()
@@ -1996,10 +1989,10 @@ fn evaluate(shared: &mut Shared, case: &Case) -> (Outcome, String) {
                 .strip_prefix("D_")
                 .is_some_and(|marker| marker != "body" && !SDK_MARKERS.contains(&marker))
         });
-        if parsed.define_constants != theirs {
+        if defines != theirs {
             outcome.findings.push(Finding {
                 what: "define_constants".to_owned(),
-                ours: format!("{:?}", parsed.define_constants),
+                ours: format!("{defines:?}"),
                 theirs: format!("{theirs:?}"),
                 kind: FindingKind::Defines,
             });

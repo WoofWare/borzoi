@@ -60,6 +60,7 @@
 //! been accounted for.
 
 use borzoi_msbuild::observed::host_fs;
+use borzoi_verdict::Verdict;
 use host_fs::HostPath;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
@@ -692,7 +693,7 @@ fn compare_compile(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetRepo
 }
 
 fn compare_project_references(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    let claim = common::reference_claim(parsed);
+    let (claim, held) = common::reference_claim(parsed);
     if claim == common::ReferenceClaim::Nothing {
         return FacetReport::skipped(
             "project_references",
@@ -704,11 +705,7 @@ fn compare_project_references(parsed: &ParsedProject, msbuild: &MsbuildOutput) -
     // path: a symlink resolved or a backslash turned into a separator would
     // let an edge the LSP follows elsewhere pass as MSBuild's.
     let published = |path: &Path| normalize_lexical(path).to_string_lossy().into_owned();
-    let ours: Vec<String> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
+    let ours: Vec<String> = held.iter().map(|item| published(&item.include)).collect();
     let theirs: Vec<String> = msbuild
         .items
         .project_reference
@@ -802,7 +799,7 @@ fn compare_target_frameworks(parsed: &ParsedProject, msbuild: &MsbuildOutput) ->
 }
 
 fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    if parsed.define_constants_uncertain {
+    let Verdict::Certain(defines) = parsed.define_constants() else {
         return FacetReport::skipped(
             "define_constants",
             format!(
@@ -810,8 +807,8 @@ fn compare_define_constants(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> 
                 diagnostics_summary(parsed)
             ),
         );
-    }
-    let ours = parsed.define_constants.clone();
+    };
+    let ours = defines.to_vec();
     let theirs = split_msbuild_list(&msbuild.properties.define_constants);
     if ours == theirs {
         return FacetReport::matched("define_constants", format!("{} symbol(s)", ours.len()));
@@ -1829,7 +1826,7 @@ mod tests {
             &HashMap::new(),
         )
         .expect("well-formed XML parses");
-        assert!(parsed.project_references_uncertain);
+        assert!(common::reference_claim(&parsed).0 == common::ReferenceClaim::Nothing);
 
         let report = compare_project_references(
             &parsed,

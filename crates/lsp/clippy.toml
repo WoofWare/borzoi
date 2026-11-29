@@ -51,6 +51,16 @@ disallowed-methods = [
     # `borzoi_sema::FcsRange`). A site that needs the raw range carries
     # `#[allow(clippy::disallowed_methods)]` saying why.
     { path = "borzoi_cst::syntax::SyntaxToken::text_range", reason = "read a token's range as FCS reports it, through borzoi_sema::FcsRange::fcs_range — see crates/sema/src/fcs_range.rs" },
+    # A project's defines and `<ProjectReference>` items are the served
+    # build's: `workspace::served_evaluation` folds what the evaluator cannot
+    # see (pass 1 kept in place of an inner build the LSP did not serve) into
+    # the evaluator's verdicts, and every other reader takes them from the
+    # `ProjectEvaluation` it forms. The evaluator's own verdicts, and the
+    # walk's raw values (`best_guess`), are read only under
+    # `#[expect(clippy::disallowed_methods, reason = "…")]` saying why (#1112).
+    { path = "borzoi_msbuild::ParsedProject::define_constants", reason = "read the served build's defines from the ProjectEvaluation workspace::served_evaluation forms — see crates/lsp/clippy.toml" },
+    { path = "borzoi_msbuild::ParsedProject::project_references", reason = "read the served build's references from the ProjectEvaluation workspace::served_evaluation forms — see crates/lsp/clippy.toml" },
+    { path = "borzoi_msbuild::ParsedProject::best_guess", reason = "the walk's values whether or not the build holds them; say why with #[expect] — see crates/lsp/clippy.toml" },
 ]
 
 # `lsp_types::Uri` wraps a `fluent_uri::Uri`, which caches its parsed

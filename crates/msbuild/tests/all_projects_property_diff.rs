@@ -124,16 +124,14 @@ fn all_projects_after_the_property_pass_is_exact_or_declined() {
                     ));
                 }
             }
-            let our_references: Vec<String> = ours
-                .project_references
+            let (claim, held) = common::reference_claim(&ours);
+            let our_references: Vec<String> = held
                 .iter()
                 .map(|item| item.include.to_string_lossy().into_owned())
                 .collect();
-            if let Err(failure) = common::check_reference_claim(
-                common::reference_claim(&ours),
-                &our_references,
-                &their_references,
-            ) {
+            if let Err(failure) =
+                common::check_reference_claim(claim, &our_references, &their_references)
+            {
                 violations.push(format!("{label}: ProjectReference: {failure}"));
             }
             let probe = ReadProbe {

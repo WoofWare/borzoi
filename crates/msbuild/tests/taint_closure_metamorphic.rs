@@ -36,6 +36,7 @@
 
 mod common;
 
+use borzoi_verdict::Verdict;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -347,27 +348,26 @@ fn facts(project: &ParsedProject, names: &[&'static str]) -> Facts {
         Fact::CompileItems,
         (!project.items_uncertain).then(|| paths(&project.items)),
     );
+    let (claim, held) = common::reference_claim(project);
     let references = || -> Vec<String> {
-        project
-            .project_references
-            .iter()
+        held.iter()
             .map(|i| i.include.display().to_string())
             .collect()
     };
     out.insert(
         Fact::ProjectReferences,
-        (!project.project_references_uncertain && !project.project_references_incomplete)
-            .then(references),
+        (claim == common::ReferenceClaim::Exact).then(references),
     );
     out.insert(
         Fact::ProjectReferencesRetained,
-        (!project.project_references_uncertain && project.project_references_incomplete)
-            .then(references),
+        (claim == common::ReferenceClaim::Within).then(references),
     );
     out.insert(
         Fact::DefineConstants,
-        (!project.define_constants_uncertain)
-            .then(|| vec![format!("{:?}", project.define_constants)]),
+        match project.define_constants() {
+            Verdict::Certain(defines) => Some(vec![format!("{defines:?}")]),
+            Verdict::Unknown(_) => None,
+        },
     );
     out.insert(
         Fact::TargetName,
@@ -1230,11 +1230,11 @@ fn a_project_reference_gated_on_a_refused_name_is_not_certain() {
                     ),
                 };
                 let project = pure_evaluate(&text);
+                let (claim, held) = common::reference_claim(&project);
                 assert!(
-                    project.project_references_uncertain || project.project_references_incomplete,
-                    "the gate reads a refused name, and the walk published {:?} as the build's \
-                     whole list:\n{text}",
-                    project.project_references
+                    claim != common::ReferenceClaim::Exact,
+                    "the gate reads a refused name, and the walk published {held:?} as the build's \
+                     whole list:\n{text}"
                 );
             }
         }
@@ -1269,9 +1269,9 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
 </Project>"#,
     );
     assert!(
-        project.project_references_uncertain,
-        "MSBuild references `$(TargetFramework.Length).fsproj`; we captured {:?} as certain",
-        project.project_references
+        common::reference_claim(&project).0 == common::ReferenceClaim::Nothing,
+        "MSBuild references `$(TargetFramework.Length).fsproj`; we published {:?}",
+        common::reference_claim(&project)
     );
     // The same read of a name the walk holds no value of, or holds one it
     // doubts, by each route: dropped or kept, the list is not certain.
@@ -1324,9 +1324,9 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
     ] {
         let project = pure_evaluate(text);
         assert!(
-            project.project_references_uncertain,
-            "{label}: MSBuild references `$(TF.Length).fsproj`; we captured {:?} as certain",
-            project.project_references
+            common::reference_claim(&project).0 == common::ReferenceClaim::Nothing,
+            "{label}: MSBuild references `$(TF.Length).fsproj`; we published {:?}",
+            common::reference_claim(&project)
         );
     }
 }
@@ -1342,8 +1342,9 @@ fn a_project_reference_gated_on_a_rewritten_refused_name_is_certain() {
   <ItemGroup Condition="'$(Bar)' == 'x'"><ProjectReference Include="x.fsproj" /></ItemGroup>
 </Project>"#,
     );
-    assert!(!project.project_references_uncertain && !project.project_references_incomplete);
-    assert_eq!(project.project_references.len(), 1);
+    let (claim, held) = common::reference_claim(&project);
+    assert_eq!(claim, common::ReferenceClaim::Exact);
+    assert_eq!(held.len(), 1);
     assert_eq!(
         project.property("Bar"),
         PropertyRead::Value("x".to_string())
@@ -1435,9 +1436,9 @@ fn a_copied_define_constants_root_does_not_hide_a_gate() {
 </Project>"#,
     );
     assert!(
-        project.define_constants_uncertain,
+        matches!(project.define_constants(), Verdict::Unknown(_)),
         "MSBuild skips `P1`'s write, so `DefineConstants` is `xFalse`; we published {:?}",
-        project.define_constants
+        project.define_constants()
     );
 }
 
@@ -1456,8 +1457,8 @@ fn the_self_append_read_does_not_stand_for_a_copied_root() {
 </Project>"#,
     );
     assert!(
-        project.define_constants_uncertain,
+        matches!(project.define_constants(), Verdict::Unknown(_)),
         "MSBuild skips `P1`'s write, so `DefineConstants` is `;xFalse`; we published {:?}",
-        project.define_constants
+        project.define_constants()
     );
 }

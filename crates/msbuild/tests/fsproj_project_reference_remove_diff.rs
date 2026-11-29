@@ -501,12 +501,8 @@ fn check(oracle: &mut Oracle, blocks: &[Block], with_resolver: bool) -> Outcome 
         .map(|p| lexical(p))
         .collect();
 
-    let ours: Vec<PathBuf> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
-    let claim = common::reference_claim(&parsed);
+    let (claim, held) = common::reference_claim(&parsed);
+    let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
     if let Err(failure) = common::check_reference_claim(claim, &ours, &theirs) {
         panic!(
             "{failure}\nproject:\n{xml}\ndiags: {:#?}",
@@ -923,16 +919,13 @@ fn the_non_existent_idiom_commits_on_the_real_sdk() {
         vec![root.join("A/A.fsproj")],
         "MSBuild drops the missing reference"
     );
+    let (claim, held) = common::reference_claim(&parsed);
     assert!(
-        !parsed.project_references_uncertain && !parsed.project_references_incomplete,
+        claim == common::ReferenceClaim::Exact,
         "the idiom must commit on the real SDK; diagnostics: {:#?}",
         parsed.diagnostics
     );
-    let ours: Vec<PathBuf> = parsed
-        .project_references
-        .iter()
-        .map(|item| published(&item.include))
-        .collect();
+    let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
     assert_eq!(ours, theirs);
 }
 

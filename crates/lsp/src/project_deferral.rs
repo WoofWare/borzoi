@@ -39,9 +39,10 @@ use borzoi_msbuild::{
     CompileConditionReason, CompileConditionUncertainty, CompileItemUncertaintyCause,
     CompileItemUncertaintyCauseKind, DefineConstantsUncertaintyCause,
     DefineConstantsUncertaintyCauseKind, DiagnosticKind, DiagnosticOrigin, ImplicitImportKind,
-    ImportFailReason, ParsedProject, RejectionCause, RejectionCertainty,
+    ImportFailReason, ParsedProject, RejectionCause, RejectionCertainty, ResolvedItem,
     StructuralCompileItemUncertainty, UnloadableImport, UntrustedCause,
 };
+use borzoi_verdict::Verdict;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -74,8 +75,17 @@ const MAX_RENDERED_CAUSES: usize = 3;
 pub enum ProjectEvaluation<'a> {
     /// The `.fsproj` evaluated.
     Evaluated {
-        /// What the evaluator produced.
+        /// What the evaluator produced. Its defines and reference list are read
+        /// through [`Self::Evaluated::defines`] and
+        /// [`Self::Evaluated::references`], never off it: those fold in what
+        /// the evaluator cannot see.
         parsed: &'a ParsedProject,
+        /// The served build's `DefineConstants`, or why the LSP does not take
+        /// them for the build's (`workspace::served_defines`).
+        defines: Verdict<&'a [String], DefinesUnknown<'a>>,
+        /// The served build's `<ProjectReference>` items, or why the LSP does
+        /// not take them for the build's (`workspace::served_references`).
+        references: Verdict<&'a [ResolvedItem], ReferencesUnknown<'a>>,
         /// We are serving the **outer dispatch** build of a multi-targeted
         /// project, whose `<ProjectReference>` list is not the real build's
         /// under any TFM. Nothing in `parsed` flags this: a multi-targeted
@@ -90,7 +100,40 @@ pub enum ProjectEvaluation<'a> {
     Failed,
 }
 
-impl ProjectEvaluation<'_> {
+/// Why the LSP does not take the served evaluation's `DefineConstants` for the
+/// build's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DefinesUnknown<'a> {
+    /// The evaluator does not commit to them, for these causes (never none).
+    Evaluation(&'a [DefineConstantsUncertaintyCause]),
+    /// The evaluation served is pass 1, kept in place of an inner build the
+    /// LSP did not serve (`workspace::ServedBuild::Discarded`): its defines
+    /// are not the served build's.
+    InnerBuildDiscarded,
+}
+
+/// Why the LSP does not take the served evaluation's `<ProjectReference>`
+/// items for the build's whole list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferencesUnknown<'a> {
+    /// The evaluator does not commit to them
+    /// ([`borzoi_msbuild::ProjectReferencesUnknown::Uncertain`]: it records no
+    /// cause).
+    Evaluation,
+    /// Every item in `retained` is the build's, but the build may have more
+    /// ([`borzoi_msbuild::ProjectReferencesUnknown::Incomplete`]). The edges
+    /// are kept and followed; the env built from them is incomplete.
+    Incomplete {
+        /// The items the evaluator kept, each the build's.
+        retained: &'a [ResolvedItem],
+    },
+    /// The evaluation served is pass 1, kept in place of an inner build, as
+    /// for [`DefinesUnknown::InnerBuildDiscarded`]: its reference list is not
+    /// the served build's.
+    InnerBuildDiscarded,
+}
+
+impl<'a> ProjectEvaluation<'a> {
     /// Whether the inter-project reference edge set is dropped for this project
     /// — the predicate `workspace::references_suppressed` applies (modulo its
     /// walk-purpose gate, which is about *why the caller is walking*, not about
@@ -104,10 +147,25 @@ impl ProjectEvaluation<'_> {
             // A failed evaluation has no reference list to drop; its whole-project
             // deferral covers it.
             ProjectEvaluation::Failed => false,
-            ProjectEvaluation::Evaluated {
-                parsed,
-                not_an_inner_build,
-            } => parsed.project_references_uncertain || *not_an_inner_build,
+            ProjectEvaluation::Evaluated { .. } => self.kept_references().is_none(),
+        }
+    }
+
+    /// The reference items whose edges are kept: the served list when it is
+    /// the build's, or the items an incomplete one retains; `None` when the
+    /// edges are dropped or the project did not evaluate.
+    pub fn kept_references(&self) -> Option<&'a [ResolvedItem]> {
+        match self {
+            ProjectEvaluation::Failed => None,
+            ProjectEvaluation::Evaluated { references, .. } => match *references {
+                Verdict::Certain(items)
+                | Verdict::Unknown(ReferencesUnknown::Incomplete { retained: items }) => {
+                    Some(items)
+                }
+                Verdict::Unknown(
+                    ReferencesUnknown::Evaluation | ReferencesUnknown::InnerBuildDiscarded,
+                ) => None,
+            },
         }
     }
 
@@ -115,7 +173,7 @@ impl ProjectEvaluation<'_> {
     /// but the assemblies they contribute may lack some the build references,
     /// so the assembly env built from them is incomplete: the list may lack
     /// references the build has
-    /// ([`ParsedProject::project_references_incomplete`]), or a kept
+    /// ([`ReferencesUnknown::Incomplete`]), or a kept
     /// reference's compile contribution turns on metadata the evaluator could
     /// not resolve, or on significant P2P metadata the walk does not model
     /// (`workspace::CompileContribution::exact`), read for an entry edge or
@@ -135,30 +193,27 @@ impl ProjectEvaluation<'_> {
     }
 
     /// Whether the kept list may lack references the build has
-    /// ([`ParsedProject::project_references_incomplete`]): never when the
-    /// edges are dropped.
+    /// ([`ReferencesUnknown::Incomplete`]): never when the edges are dropped,
+    /// which the served verdict's other causes say.
     fn list_may_lack_references(&self) -> bool {
-        match self {
-            ProjectEvaluation::Failed => false,
-            ProjectEvaluation::Evaluated { parsed, .. } => {
-                !self.drops_reference_edges() && parsed.project_references_incomplete
+        matches!(
+            self,
+            ProjectEvaluation::Evaluated {
+                references: Verdict::Unknown(ReferencesUnknown::Incomplete { .. }),
+                ..
             }
-        }
+        )
     }
 
     /// The kept references whose compile contribution is inexact, as
     /// [`Self::may_lack_reference_edges`] reads them: none when the edges are
     /// dropped.
-    fn inexact_references(&self, is_entry: bool) -> Vec<&borzoi_msbuild::ResolvedItem> {
-        match self {
-            ProjectEvaluation::Failed => Vec::new(),
-            ProjectEvaluation::Evaluated { parsed, .. } if !self.drops_reference_edges() => parsed
-                .project_references
-                .iter()
-                .filter(|item| !crate::workspace::compile_edge_kind(item, is_entry).exact)
-                .collect(),
-            ProjectEvaluation::Evaluated { .. } => Vec::new(),
-        }
+    fn inexact_references(&self, is_entry: bool) -> Vec<&ResolvedItem> {
+        self.kept_references()
+            .unwrap_or_default()
+            .iter()
+            .filter(|item| !crate::workspace::compile_edge_kind(item, is_entry).exact)
+            .collect()
     }
 }
 
@@ -563,7 +618,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     let mut out = Vec::new();
 
     let fold_declined_on_evaluation = evaluation_declines_project_fold(eval);
-    let parsed = match eval {
+    let (parsed, defines) = match eval {
         ProjectEvaluation::Failed => {
             return vec![Deferral::new(
                 DeferredCapability::ProjectFold,
@@ -574,7 +629,22 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
                 ],
             )];
         }
-        ProjectEvaluation::Evaluated { parsed, .. } => parsed,
+        ProjectEvaluation::Evaluated {
+            parsed, defines, ..
+        } => (parsed, defines),
+    };
+    // The evaluator's own define causes; the outer-build cause, which it does
+    // not record, is `outer_build_cause`'s.
+    //
+    // Not claimed: that a discarded inner build is explained. Where the pass
+    // is discarded without `not_an_inner_build` (the TFMs could not be read),
+    // `DefinesUnknown::InnerBuildDiscarded` and
+    // `ReferencesUnknown::InnerBuildDiscarded` carry the reason but nothing
+    // renders it, so both capabilities say no specific cause was recorded.
+    // Rendering it changes the message: #1180.
+    let define_causes: &[DefineConstantsUncertaintyCause] = match defines {
+        Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => causes,
+        Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => &[],
     };
 
     if fold_declined_on_evaluation {
@@ -597,12 +667,7 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
                         .iter()
                         .map(render_compile_cause),
                 )
-                .chain(
-                    parsed
-                        .define_constants_uncertainties
-                        .iter()
-                        .map(render_define_cause),
-                ),
+                .chain(define_causes.iter().map(render_define_cause)),
         );
         out.push(Deferral::new(
             DeferredCapability::ProjectFold,
@@ -882,9 +947,9 @@ pub fn fold_verdict_known_for(record: &[Deferral], stated: &[Deferral]) -> bool 
 pub fn evaluation_declines_project_fold(eval: ProjectEvaluation<'_>) -> bool {
     match eval {
         ProjectEvaluation::Failed => true,
-        ProjectEvaluation::Evaluated { parsed, .. } => {
-            parsed.items_uncertain || parsed.define_constants_uncertain
-        }
+        ProjectEvaluation::Evaluated {
+            parsed, defines, ..
+        } => parsed.items_uncertain || matches!(defines, Verdict::Unknown(_)),
     }
 }
 

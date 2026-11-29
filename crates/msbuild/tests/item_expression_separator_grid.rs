@@ -138,14 +138,13 @@ fn ours(kind: Kind, parsed: &borzoi_msbuild::ParsedProject) -> (bool, Vec<String
         ),
         // Any claim but uncertain is a commitment (#1181): an incomplete
         // list's edges are still followed.
-        Kind::ProjectReference => (
-            common::reference_claim(parsed) != common::ReferenceClaim::Nothing,
-            parsed
-                .project_references
-                .iter()
-                .map(|item| normalised(&item.include))
-                .collect(),
-        ),
+        Kind::ProjectReference => {
+            let (claim, held) = common::reference_claim(parsed);
+            (
+                claim != common::ReferenceClaim::Nothing,
+                held.iter().map(|item| normalised(&item.include)).collect(),
+            )
+        }
         Kind::PackageReference => (
             !parsed.package_references_uncertain,
             parsed
@@ -224,7 +223,7 @@ fn an_item_expression_holding_a_separator_makes_no_item_msbuild_lacks() {
                         let holds = match kind {
                             Kind::Compile | Kind::PackageReference => ours == theirs,
                             Kind::ProjectReference => {
-                                let claim = common::reference_claim(&parsed);
+                                let (claim, _) = common::reference_claim(&parsed);
                                 (!control || claim == common::ReferenceClaim::Exact)
                                     && common::check_reference_claim(claim, &ours, &theirs).is_ok()
                             }
@@ -301,8 +300,15 @@ fn literal_fragments_beside_a_spanning_expression_are_declined_with_it() {
         None,
     )
     .expect("a well-formed document");
-    let (_, ours) = ours(Kind::ProjectReference, &parsed);
-    assert!(ours.is_empty(), "the whole spec is declined: {ours:?}");
+    // The whole spec is declined: the walk keeps none of its fragments, and
+    // the list it publishes says it may lack them, rather than withholding
+    // a list that might hold one.
+    let (claim, held) = common::reference_claim(&parsed);
+    assert_eq!(
+        (claim, held.len()),
+        (common::ReferenceClaim::Within, 0),
+        "the whole spec is declined: {held:?}"
+    );
 }
 
 /// An item expression ends, as MSBuild's tokenizer ends it, at its first `)`
@@ -338,7 +344,7 @@ fn a_literal_after_an_expression_with_a_double_quoted_parenthesis_is_kept() {
             parsed.diagnostics
         );
         if let Err(failure) =
-            common::check_reference_claim(common::reference_claim(&parsed), &ours, &theirs)
+            common::check_reference_claim(common::reference_claim(&parsed).0, &ours, &theirs)
         {
             panic!("resolver: {with_resolver}: {failure}");
         }

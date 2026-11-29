@@ -461,16 +461,24 @@ fn multi_tfm_seeded_target_framework_matches_msbuild() {
             &project.diagnostics,
         );
     }
+    // The seeded TFM decides the gate, so the defines are certain, and the
+    // payload the fold consumes is what is graded.
+    let borzoi_verdict::Verdict::Certain(defines) = project.define_constants() else {
+        panic!(
+            "the seeded TFM decides every gate: {:#?}",
+            project.diagnostics
+        );
+    };
     compare_define_constants(
         "Multi.fsproj (TargetFramework=net8.0)",
-        &project.define_constants,
+        defines,
         &msbuild.properties.define_constants,
         &project.diagnostics,
     );
 
     // Belt and braces: the *gated* branch really fired on both sides (the
     // comparisons above would also pass if both sides dropped it).
-    assert_eq!(project.define_constants, vec!["EIGHT".to_string()]);
+    assert_eq!(defines, vec!["EIGHT".to_string()]);
     assert_eq!(
         item_file_names(project.items.iter()),
         vec!["Shared.fs".to_string(), "Eight.fs".to_string()]
@@ -536,9 +544,17 @@ fn run_diff(rel_fsproj: &str, extras: &[(&str, &str)]) {
         compare_kind(rel_fsproj, kind, &ours, theirs, &project.diagnostics);
     }
 
+    // Not claimed: that a certain list is held to MSBuild's exactly here.
+    // The walk's own values are graded under `compare_define_constants`'
+    // substitution rule, whatever the verdict (#1230).
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the fixture differential grades the walk's own defines, whatever the verdict (#1230)"
+    )]
+    let defines = project.best_guess().define_constants;
     compare_define_constants(
         rel_fsproj,
-        &project.define_constants,
+        defines,
         &msbuild.properties.define_constants,
         &project.diagnostics,
     );
