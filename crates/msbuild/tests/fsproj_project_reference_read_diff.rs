@@ -718,14 +718,19 @@ fn a_reference_reading_a_refused_name_is_no_certain_omission() {
             None,
         )
         .expect("well-formed XML parses");
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the row's precondition is on what the walk held, whatever it published"
+        )]
+        let walked = parsed.best_guess().project_references.len();
         assert!(
-            theirs.len() > parsed.best_guess().project_references.len(),
+            theirs.len() > walked,
             "MSBuild's list is not longer, so the row tests nothing: {xml}\n{theirs:?}"
         );
         assert!(
             common::reference_claim(&parsed).0 == common::ReferenceClaim::Nothing,
-            "MSBuild holds {theirs:?}, and the walk published {:?} as certain: {xml}",
-            parsed.best_guess().project_references
+            "MSBuild holds {theirs:?}, and the walk published {:?}: {xml}",
+            common::reference_claim(&parsed)
         );
     }
 }

@@ -461,19 +461,24 @@ fn multi_tfm_seeded_target_framework_matches_msbuild() {
             &project.diagnostics,
         );
     }
+    // The seeded TFM decides the gate, so the defines are certain, and the
+    // payload the fold consumes is what is graded.
+    let borzoi_verdict::Verdict::Certain(defines) = project.define_constants() else {
+        panic!(
+            "the seeded TFM decides every gate: {:#?}",
+            project.diagnostics
+        );
+    };
     compare_define_constants(
         "Multi.fsproj (TargetFramework=net8.0)",
-        project.best_guess().define_constants,
+        defines,
         &msbuild.properties.define_constants,
         &project.diagnostics,
     );
 
     // Belt and braces: the *gated* branch really fired on both sides (the
     // comparisons above would also pass if both sides dropped it).
-    assert_eq!(
-        project.best_guess().define_constants,
-        vec!["EIGHT".to_string()]
-    );
+    assert_eq!(defines, vec!["EIGHT".to_string()]);
     assert_eq!(
         item_file_names(project.items.iter()),
         vec!["Shared.fs".to_string(), "Eight.fs".to_string()]
@@ -541,10 +546,27 @@ fn run_diff(rel_fsproj: &str, extras: &[(&str, &str)]) {
 
     compare_define_constants(
         rel_fsproj,
-        project.best_guess().define_constants,
+        graded_defines(&project),
         &msbuild.properties.define_constants,
         &project.diagnostics,
     );
+}
+
+/// The defines a fixture is graded on: a certain verdict's payload, or, for a
+/// list the walk doubts, its own values, which [`compare_define_constants`]
+/// still holds to MSBuild's under its substitution rule.
+fn graded_defines(project: &borzoi_msbuild::ParsedProject) -> &[String] {
+    match project.define_constants() {
+        borzoi_verdict::Verdict::Certain(defines) => defines,
+        borzoi_verdict::Verdict::Unknown(_) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "a doubted list's own values are still held to MSBuild's"
+            )]
+            let defines = project.best_guess().define_constants;
+            defines
+        }
+    }
 }
 
 fn item_file_names<'a>(items: impl IntoIterator<Item = &'a ResolvedItem>) -> Vec<String> {

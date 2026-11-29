@@ -447,11 +447,13 @@ fn a_nul_bearing_item_path_names_no_real_file() {
             glob,
         )
         .expect("well-formed XML parses");
-        let items: Vec<&borzoi_msbuild::ResolvedItem> = parsed
-            .items
-            .iter()
-            .chain(parsed.best_guess().project_references)
-            .collect();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "the identity check is on every item the walk captured, whatever its list's verdict"
+        )]
+        let references = parsed.best_guess().project_references;
+        let items: Vec<&borzoi_msbuild::ResolvedItem> =
+            parsed.items.iter().chain(references).collect();
         // Without a resolver the globs decline, and nothing names a real
         // file; with one, each glob's own match does, once.
         let want = usize::from(glob.is_some());

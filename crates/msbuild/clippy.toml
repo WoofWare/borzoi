@@ -24,6 +24,11 @@ disallowed-methods = [
     # (`docs/incremental-lsp-plan.md`, D3). Test code reaches the `std` calls
     # through a `host_fs` helper. Writes are not observations, so they are not
     # banned.
+    # The walk's own values for what `ParsedProject` publishes as verdicts
+    # (#1112): a differential grades the verdict's payload, so a raw read
+    # carries `#[expect(clippy::disallowed_methods, reason = "…")]` saying why
+    # the walk's own values are what it means.
+    { path = "borzoi_msbuild::ParsedProject::best_guess", reason = "grade the verdict (define_constants / project_references, or common::reference_claim); say why with #[expect] — see crates/msbuild/clippy.toml" },
     { path = "std::fs::read", reason = "observe the file system through borzoi_msbuild::observed — see crates/msbuild/clippy.toml" },
     { path = "std::fs::read_to_string", reason = "observe the file system through borzoi_msbuild::observed — see crates/msbuild/clippy.toml" },
     { path = "std::fs::read_dir", reason = "observe the file system through borzoi_msbuild::observed — see crates/msbuild/clippy.toml" },

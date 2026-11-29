@@ -1270,8 +1270,8 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
     );
     assert!(
         common::reference_claim(&project).0 == common::ReferenceClaim::Nothing,
-        "MSBuild references `$(TargetFramework.Length).fsproj`; we captured {:?} as certain",
-        project.best_guess().project_references
+        "MSBuild references `$(TargetFramework.Length).fsproj`; we published {:?}",
+        common::reference_claim(&project)
     );
     // The same read of a name the walk holds no value of, or holds one it
     // doubts, by each route: dropped or kept, the list is not certain.
@@ -1325,8 +1325,8 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
         let project = pure_evaluate(text);
         assert!(
             common::reference_claim(&project).0 == common::ReferenceClaim::Nothing,
-            "{label}: MSBuild references `$(TF.Length).fsproj`; we captured {:?} as certain",
-            project.best_guess().project_references
+            "{label}: MSBuild references `$(TF.Length).fsproj`; we published {:?}",
+            common::reference_claim(&project)
         );
     }
 }
@@ -1438,7 +1438,7 @@ fn a_copied_define_constants_root_does_not_hide_a_gate() {
     assert!(
         matches!(project.define_constants(), Verdict::Unknown(_)),
         "MSBuild skips `P1`'s write, so `DefineConstants` is `xFalse`; we published {:?}",
-        project.best_guess().define_constants
+        project.define_constants()
     );
 }
 
@@ -1459,6 +1459,6 @@ fn the_self_append_read_does_not_stand_for_a_copied_root() {
     assert!(
         matches!(project.define_constants(), Verdict::Unknown(_)),
         "MSBuild skips `P1`'s write, so `DefineConstants` is `;xFalse`; we published {:?}",
-        project.best_guess().define_constants
+        project.define_constants()
     );
 }

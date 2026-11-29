@@ -635,6 +635,13 @@ pub fn deferrals(eval: ProjectEvaluation<'_>, fold: FoldOutcome<'_>) -> Vec<Defe
     };
     // The evaluator's own define causes; the outer-build cause, which it does
     // not record, is `outer_build_cause`'s.
+    //
+    // Not claimed: that a discarded inner build is explained. Where the pass
+    // is discarded without `not_an_inner_build` (the TFMs could not be read),
+    // `DefinesUnknown::InnerBuildDiscarded` and
+    // `ReferencesUnknown::InnerBuildDiscarded` carry the reason but nothing
+    // renders it, so both capabilities say no specific cause was recorded.
+    // Rendering it changes the message: #1180.
     let define_causes: &[DefineConstantsUncertaintyCause] = match defines {
         Verdict::Unknown(DefinesUnknown::Evaluation(causes)) => causes,
         Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded) | Verdict::Certain(_) => &[],
