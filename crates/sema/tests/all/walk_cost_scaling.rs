@@ -387,7 +387,8 @@ fn cost_probe_child() {
 fn assert_linear(case: &str, what: &str) {
     assert!(
         process_instructions().is_some(),
-        "only macOS counts retired instructions, so this test runs nowhere else (#1220)"
+        "this machine does not count retired instructions (only macOS on hardware with \
+         the counters does), so this test cannot run here (#1220)"
     );
     let facts = match stack_probe::run_case(COST_CHILD, COST_CASE_VAR, case) {
         stack_probe::Outcome::Survived(facts) => facts,

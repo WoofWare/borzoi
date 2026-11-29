@@ -25,14 +25,24 @@ pub fn process_instructions() -> Option<u64> {
     }
     /// `RUSAGE_INFO_V4`, whose struct is a 16-byte UUID followed by `u64`s.
     const RUSAGE_INFO_V4: i32 = 4;
-    /// `ri_instructions`'s index among the `u64`s after the UUID.
-    const RI_INSTRUCTIONS: usize = 29;
     let mut buffer = [0u64; 64];
     let pid = i32::try_from(std::process::id()).expect("a pid fits an i32");
     // SAFETY: `buffer` is writable and larger than `rusage_info_v4` (37
     // words), which is all the call writes.
     let rc = unsafe { proc_pid_rusage(pid, RUSAGE_INFO_V4, buffer.as_mut_ptr()) };
-    (rc == 0).then(|| buffer[2 + RI_INSTRUCTIONS])
+    instructions_of(rc, &buffer)
+}
+
+/// The instruction count in a `proc_pid_rusage` result: `rc` its return code,
+/// `buffer` the `rusage_info_v4` it wrote. A running process has retired
+/// instructions, so a count of zero says the kernel did not count them (a
+/// machine without the hardware counters, such as some virtual machines),
+/// and is `None`.
+#[cfg(target_os = "macos")]
+fn instructions_of(rc: i32, buffer: &[u64; 64]) -> Option<u64> {
+    /// `ri_instructions`'s index among the `u64`s after the UUID.
+    const RI_INSTRUCTIONS: usize = 29;
+    Some(buffer[2 + RI_INSTRUCTIONS]).filter(|&count| rc == 0 && count > 0)
 }
 
 /// The instructions this process has retired since it began; `None` where
@@ -59,6 +69,18 @@ mod tests {
         let before = process_instructions().expect("macOS counts instructions");
         std::hint::black_box(f());
         process_instructions().expect("macOS counts instructions") - before
+    }
+
+    /// A result whose instruction count is zero, or whose call failed, is no
+    /// count: a walk measured by it would retire nothing at every length and
+    /// pass any bound.
+    #[test]
+    fn a_zero_or_failed_count_is_no_count() {
+        let mut buffer = [0u64; 64];
+        assert_eq!(instructions_of(0, &buffer), None);
+        buffer[2 + 29] = 7;
+        assert_eq!(instructions_of(0, &buffer), Some(7));
+        assert_eq!(instructions_of(-1, &buffer), None);
     }
 
     const VAR: &str = "BORZOI_INSTRUCTIONS_SELF_TEST";
