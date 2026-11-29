@@ -248,6 +248,22 @@ pub fn walk_with_imports<'r>(
     observer: &'r Observer,
     #[cfg(any(test, feature = "test-support"))] probe: Option<&ReadProbe>,
 ) -> Walked {
+    // The toolset reader is asked once per evaluation, whichever walks it
+    // makes: its answer, a decline included, for the directory asked.
+    let toolset_answer: std::cell::RefCell<Option<(PathBuf, Option<super::MsbuildVersion>)>> =
+        std::cell::RefCell::new(None);
+    let toolset_once = |dir: &Path, observer: &Observer| {
+        if let Some((asked, answer)) = &*toolset_answer.borrow()
+            && asked == dir
+        {
+            return *answer;
+        }
+        let answer = toolset_resolver.and_then(|read| read(dir, observer));
+        *toolset_answer.borrow_mut() = Some((dir.to_path_buf(), answer));
+        answer
+    };
+    let toolset_once: Option<&ToolsetResolver<'_>> =
+        toolset_resolver.map(|_| &toolset_once as &ToolsetResolver<'_>);
     let first = |second_walk: bool| {
         walk_imported(
             doc,
@@ -259,7 +275,7 @@ pub fn walk_with_imports<'r>(
             detected_packages_props,
             sdk_resolver,
             glob_resolver,
-            toolset_resolver,
+            toolset_once,
             startup_directory,
             observer,
             second_walk,

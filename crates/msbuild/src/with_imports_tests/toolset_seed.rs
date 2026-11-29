@@ -661,3 +661,42 @@ fn the_probe_walks_with_the_toolset_reader() {
     );
     assert_eq!(probed.properties, unprobed.properties);
 }
+
+/// The reader is asked once per evaluation, though the evaluation walks twice:
+/// the project below rewrites `P` after a refusal, and `K`'s text names its
+/// throws apart in the two walks, so the second walk runs (as
+/// [`another_names_rewrite_leaves_a_seed_doubted`] shows).
+#[test]
+fn the_reader_is_asked_once_however_many_walks() {
+    let tmp = TempDir::new().unwrap();
+    let resolver = canonical_sdk(tmp.path(), "10.0.401");
+    toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        "<Project>\
+         <PropertyGroup><MSBuildExtensionsPath32>1.0</MSBuildExtensionsPath32>\
+         <MSBuildExtensionsPath32>$([System.String]::Copy('1.0'))</MSBuildExtensionsPath32>\
+         <P>@(J)</P><P>z</P><S>a</S></PropertyGroup>\
+         <Import Project=\"Sdk.props\" Sdk=\"MySdk\" />\
+         <ItemGroup><I Include=\"$([MSBuild]::VersionEquals('$(MSBuildExtensionsPath32)', '1.0'))$(S[9])\" />\
+         <K Include=\"$(P[9])$(S[9])\" /></ItemGroup>\
+         <PropertyGroup><Seen>$(MSBuildVersion)</Seen></PropertyGroup></Project>",
+    );
+    let asked = RefCell::new(Vec::new());
+    let reader = text_reader(&asked);
+    let source = host_fs::read_to_string(&project_path).unwrap();
+    let canon_project = canon(&project_path);
+    let resolver = |name: &str, _observer: &crate::observed::Observer| resolver(name);
+    crate::parse_fsproj_with_imports(
+        &crate::ProjectFile::buffer(&canon_project, &source)
+            .expect("a project path spelt as its full path"),
+        &HashMap::new(),
+        &HashMap::new(),
+        Some(&resolver),
+        None,
+        Some(&reader),
+    )
+    .expect("well-formed XML parses");
+    assert_eq!(asked.borrow().len(), 1, "asked {:?}", asked.borrow());
+}

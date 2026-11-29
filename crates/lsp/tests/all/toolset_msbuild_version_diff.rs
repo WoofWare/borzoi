@@ -152,26 +152,57 @@ fn every_census_sdk_reads_its_msbuild_version() {
     assert!(!graded.is_empty(), "no SDK graded");
 }
 
+/// Two installed SDKs of the devshell's corpus root, the one to run and
+/// another, and what the one to run's MSBuild says `MSBuildVersion` is.
+fn two_sdks() -> (PathBuf, PathBuf, PathBuf, String) {
+    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
+    let sdks = sdks_of(&root);
+    let [other, .., running] = sdks.as_slice() else {
+        panic!("the corpus root holds fewer than two SDKs: {sdks:?}");
+    };
+    let canonical = |path: &Path| host_fs::canonicalize(path).expect("canonicalise");
+    let says = msbuild_says(&root, running).expect("the SDK to run runs");
+    (root.clone(), canonical(running), canonical(other), says)
+}
+
+/// A `global.json` in `dir` pinning the SDK whose version directory is
+/// `sdk`, with `paths` as its `sdk.paths` when given, and a project beside it.
+fn pinned_project(dir: &Path, sdk: &Path, paths: Option<&str>) -> PathBuf {
+    let version = sdk.file_name().unwrap().to_str().unwrap();
+    let paths = paths.map_or(String::new(), |paths| format!(r#","paths":{paths}"#));
+    std::fs::write(
+        dir.join("global.json"),
+        format!(
+            r#"{{"sdk":{{"version":"{version}","rollForward":"disable","allowPrerelease":true{paths}}}}}"#
+        ),
+    )
+    .unwrap();
+    let project = dir.join("Demo.fsproj");
+    std::fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />").unwrap();
+    project
+}
+
+/// The discovery for `project` under the devshell's corpus root `root`.
+fn discovery(root: &Path, project: &Path) -> SdkDiscovery {
+    let env = SdkDiscoveryEnv {
+        dotnet_root: Some(root.to_path_buf()),
+        ..SdkDiscoveryEnv::from_process_env()
+    };
+    SdkDiscovery::for_project(project, &env, &Observer::default())
+        .expect("discovery under the devshell's root")
+}
+
 /// The discovery's reader reads only the SDK hostfxr runs for the project:
 /// another installed SDK, and a directory merely shaped like a toolset (a
 /// NuGet package under `…/sdk/<version>/Sdks/…`) holding an MSBuild, read
 /// none, though their assemblies read.
 #[test]
 fn only_the_running_sdk_is_read() {
-    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
-        .map(PathBuf::from)
-        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
-    let canonical = |path: &Path| host_fs::canonicalize(path).expect("canonicalise");
-    let running = canonical(&root.join("sdk").join("10.0.401"));
-    let other = canonical(&root.join("sdk").join("10.0.112"));
+    let (root, running, other, says) = two_sdks();
     let tmp = tempfile::TempDir::new().unwrap();
-    std::fs::write(
-        tmp.path().join("global.json"),
-        r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
-    )
-    .unwrap();
-    let project = tmp.path().join("Demo.fsproj");
-    std::fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />").unwrap();
+    let project = pinned_project(tmp.path(), &running, None);
     let shaped = tmp.path().join("packages").join("sdk").join("10.0.100");
     std::fs::create_dir_all(&shaped).unwrap();
     std::fs::copy(
@@ -179,19 +210,14 @@ fn only_the_running_sdk_is_read() {
         shaped.join("Microsoft.Build.dll"),
     )
     .unwrap();
-    let shaped = canonical(&shaped);
-    let env = SdkDiscoveryEnv {
-        dotnet_root: Some(root.clone()),
-        ..SdkDiscoveryEnv::from_process_env()
-    };
-    let discovery = SdkDiscovery::for_project(&project, &env, &Observer::default())
-        .expect("discovery under the devshell's root");
+    let shaped = host_fs::canonicalize(&shaped).expect("canonicalise");
+    let discovery = discovery(&root, &project);
     let read = |dir: &Path| {
         discovery
             .toolset_msbuild_version(dir, &Observer::default())
             .map(|v| v.to_string())
     };
-    assert_eq!(read(&running).as_deref(), Some("18.9.11"));
+    assert_eq!(read(&running), Some(says));
     for dir in [&other, &shaped] {
         assert!(
             read_toolset_msbuild_version(dir, &Observer::default()).is_some(),
@@ -207,39 +233,25 @@ fn only_the_running_sdk_is_read() {
 /// root, picked first, reads.
 #[test]
 fn an_sdk_paths_root_other_than_the_host_reads_none() {
-    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
-        .map(PathBuf::from)
-        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
-    let host_sdk = host_fs::canonicalize(root.join("sdk").join("10.0.401")).expect("canonicalise");
+    let (root, running, _, says) = two_sdks();
     for (paths, expected) in [
         (r#"["alt", "$host$"]"#, None),
-        (r#"["$host$", "alt"]"#, Some("18.9.11")),
+        (r#"["$host$", "alt"]"#, Some(says.clone())),
     ] {
         let tmp = tempfile::TempDir::new().unwrap();
-        std::fs::write(
-            tmp.path().join("global.json"),
-            format!(
-                r#"{{"sdk":{{"version":"10.0.401","rollForward":"disable","paths":{paths}}}}}"#
-            ),
-        )
-        .unwrap();
-        let project = tmp.path().join("Demo.fsproj");
-        std::fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />").unwrap();
+        let project = pinned_project(tmp.path(), &running, Some(paths));
         std::fs::create_dir_all(tmp.path().join("alt").join("sdk")).unwrap();
         std::os::unix::fs::symlink(
-            &host_sdk,
-            tmp.path().join("alt").join("sdk").join("10.0.401"),
+            &running,
+            tmp.path()
+                .join("alt")
+                .join("sdk")
+                .join(running.file_name().unwrap()),
         )
         .unwrap();
-        let env = SdkDiscoveryEnv {
-            dotnet_root: Some(root.clone()),
-            ..SdkDiscoveryEnv::from_process_env()
-        };
-        let discovery = SdkDiscovery::for_project(&project, &env, &Observer::default())
-            .expect("discovery under the devshell's root");
-        let read = discovery
-            .toolset_msbuild_version(&host_sdk, &Observer::default())
+        let read = discovery(&root, &project)
+            .toolset_msbuild_version(&running, &Observer::default())
             .map(|v| v.to_string());
-        assert_eq!(read.as_deref(), expected, "sdk.paths {paths}");
+        assert_eq!(read, expected, "sdk.paths {paths}");
     }
 }
