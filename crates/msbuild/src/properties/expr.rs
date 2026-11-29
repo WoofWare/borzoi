@@ -919,7 +919,7 @@ fn eval_string_member(
 /// `ToString(fieldCount)` is the first `fieldCount` components joined with
 /// `.`, for a count spelled as one ASCII digit no larger than the number of
 /// components (.NET throws past it). Every other spelling of the count
-/// declines. `version_to_string_sweep` holds it to MSBuild (#1219): every
+/// declines. `tests/version_to_string_diff.rs` holds it to MSBuild (#1219): every
 /// .NET SDK derives `_MSBuildVersionMajorMinor` as
 /// `[System.Version]::Parse('$(MSBuildVersion)').ToString(2)`.
 fn eval_version_member(components: &[i64], member: &Member<'_>) -> Result<Value, Failure> {
