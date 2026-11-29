@@ -317,27 +317,46 @@ fn served_references<'a>(
     }
 }
 
-/// Everything the decline decisions read of `parsed`, served with these
-/// facts ([`EvaluatedProject::not_an_inner_build`],
-/// [`EvaluatedProject::inner_build_discarded`]). Where the served verdicts are
-/// formed from the evaluator's, and the only place the evaluator's are read
-/// (`crates/lsp/clippy.toml`).
-fn served_evaluation(
-    parsed: &ParsedProject,
+/// What the LSP knows of the build an evaluation is served as, beyond the
+/// evaluation itself ([`ServedBuild::facts`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ServedFacts {
+    /// [`EvaluatedProject::not_an_inner_build`].
     not_an_inner_build: bool,
+    /// [`EvaluatedProject::inner_build_discarded`].
     inner_build_discarded: bool,
-) -> ProjectEvaluation<'_> {
+}
+
+/// Everything the decline decisions read of `parsed`, given the evaluator's
+/// verdicts on it and what the LSP knows of the build it is served as. The
+/// one place the served verdicts are formed: production reaches it through
+/// [`served_evaluation`], and the deferral tests through
+/// `served_evaluation_for_tests`, which differs only in the verdicts it hands
+/// in.
+fn form_evaluation<'a>(
+    parsed: &'a ParsedProject,
+    defines: Verdict<&'a [String], &'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
+    references: Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>,
+    facts: ServedFacts,
+) -> ProjectEvaluation<'a> {
+    ProjectEvaluation::Evaluated {
+        parsed,
+        defines: served_defines(defines, facts.inner_build_discarded),
+        references: served_references(references, facts.inner_build_discarded),
+        not_an_inner_build: facts.not_an_inner_build,
+    }
+}
+
+/// Everything the decline decisions read of `parsed`, served with these
+/// facts ([`form_evaluation`]), and the only place the evaluator's verdicts
+/// are read for it (`crates/lsp/clippy.toml`).
+fn served_evaluation(parsed: &ParsedProject, facts: ServedFacts) -> ProjectEvaluation<'_> {
     #[expect(
         clippy::disallowed_methods,
         reason = "forms the served build's verdicts from the evaluator's, here and nowhere else"
     )]
     let (defines, references) = (parsed.define_constants(), parsed.project_references());
-    ProjectEvaluation::Evaluated {
-        parsed,
-        defines: served_defines(defines, inner_build_discarded),
-        references: served_references(references, inner_build_discarded),
-        not_an_inner_build,
-    }
+    form_evaluation(parsed, defines, references, facts)
 }
 
 impl EvaluatedProject {
@@ -368,8 +387,10 @@ impl EvaluatedProject {
     fn evaluation(&self) -> ProjectEvaluation<'_> {
         served_evaluation(
             &self.parsed,
-            self.not_an_inner_build,
-            self.inner_build_discarded,
+            ServedFacts {
+                not_an_inner_build: self.not_an_inner_build,
+                inner_build_discarded: self.inner_build_discarded,
+            },
         )
     }
 }
@@ -3304,12 +3325,13 @@ fn evaluate_project(
     // The second pass read on its own account, whether or not it is served.
     let reads = reads.union(served.pass2_reads.unwrap_or_default());
     let parsed = served.parsed;
-    let (chosen_tfm, not_an_inner_build, tfm_unknown, inner_build_discarded) = match served.build {
-        ServedBuild::Inner { chosen_tfm } => (chosen_tfm, false, false, false),
-        ServedBuild::Discarded {
-            not_an_inner_build,
-            tfm_unknown,
-        } => (None, not_an_inner_build, tfm_unknown, true),
+    let ServedFacts {
+        not_an_inner_build,
+        inner_build_discarded,
+    } = served.build.facts();
+    let (chosen_tfm, tfm_unknown) = match served.build {
+        ServedBuild::Inner { chosen_tfm } => (chosen_tfm, false),
+        ServedBuild::Discarded { tfm_unknown, .. } => (None, tfm_unknown),
     };
     // Pass 1's provenance verdict cannot see a write that only pass 2 performs,
     // so an override widens it — and the override additionally withholds every
@@ -3347,7 +3369,7 @@ fn evaluate_project(
     }
 }
 
-/// The decline decisions' input as production forms it ([`served_evaluation`])
+/// The decline decisions' input as production forms it ([`form_evaluation`])
 /// for `parsed` served as `build`, for the deferral tests, which must hold the
 /// explainer to the verdicts production can form. A hand-built
 /// `ParsedProject` cannot set the evaluator's verdicts, so a test may state
@@ -3361,28 +3383,18 @@ pub(crate) fn served_evaluation_for_tests<'a>(
     references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
     build: &ServedBuild,
 ) -> ProjectEvaluation<'a> {
-    let (not_an_inner_build, inner_build_discarded) = match *build {
-        ServedBuild::Inner { .. } => (false, false),
-        ServedBuild::Discarded {
-            not_an_inner_build, ..
-        } => (not_an_inner_build, true),
-    };
     #[expect(
         clippy::disallowed_methods,
         reason = "the evaluator's own verdicts, where a test states none in their place"
     )]
     let (evaluated_defines, evaluated_references) =
         (parsed.define_constants(), parsed.project_references());
-    let defines = defines_doubt.map_or(evaluated_defines, Verdict::Unknown);
-    ProjectEvaluation::Evaluated {
+    form_evaluation(
         parsed,
-        defines: served_defines(defines, inner_build_discarded),
-        references: served_references(
-            references.unwrap_or(evaluated_references),
-            inner_build_discarded,
-        ),
-        not_an_inner_build,
-    }
+        defines_doubt.map_or(evaluated_defines, Verdict::Unknown),
+        references.unwrap_or(evaluated_references),
+        build.facts(),
+    )
 }
 
 /// Mark an outer dispatch build served in place of a discarded inner one as
@@ -3442,6 +3454,26 @@ pub(crate) enum ServedBuild {
         /// it: folded into [`EvaluatedProject::tfm_untrusted`].
         tfm_unknown: bool,
     },
+}
+
+impl ServedBuild {
+    /// What the LSP knows of this build beyond its evaluation: only a
+    /// discarded pass is a discarded inner build's stand-in, and only it can
+    /// be no inner build.
+    fn facts(&self) -> ServedFacts {
+        match *self {
+            ServedBuild::Inner { .. } => ServedFacts {
+                not_an_inner_build: false,
+                inner_build_discarded: false,
+            },
+            ServedBuild::Discarded {
+                not_an_inner_build, ..
+            } => ServedFacts {
+                not_an_inner_build,
+                inner_build_discarded: true,
+            },
+        }
+    }
 }
 
 impl ServedEvaluation {
@@ -4750,9 +4782,10 @@ mod tests {
             evaluated.parsed.items_uncertain,
             "nor the outer build's Compile set"
         );
-        assert!(
-            matches!(evaluated.references(), Verdict::Unknown(_)),
-            "nor its reference list"
+        assert_eq!(
+            evaluated.references(),
+            Verdict::Unknown(ReferencesUnknown::InnerBuildDiscarded),
+            "nor its reference list, whose edges are dropped rather than kept as incomplete"
         );
     }
 

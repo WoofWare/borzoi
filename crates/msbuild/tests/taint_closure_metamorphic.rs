@@ -1269,7 +1269,7 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
 </Project>"#,
     );
     assert!(
-        matches!(project.project_references(), Verdict::Unknown(_)),
+        common::reference_claim(&project).0 == common::ReferenceClaim::Nothing,
         "MSBuild references `$(TargetFramework.Length).fsproj`; we captured {:?} as certain",
         project.best_guess().project_references
     );
@@ -1324,7 +1324,7 @@ fn a_project_reference_reading_a_twice_refused_name_is_not_dropped() {
     ] {
         let project = pure_evaluate(text);
         assert!(
-            matches!(project.project_references(), Verdict::Unknown(_)),
+            common::reference_claim(&project).0 == common::ReferenceClaim::Nothing,
             "{label}: MSBuild references `$(TF.Length).fsproj`; we captured {:?} as certain",
             project.best_guess().project_references
         );

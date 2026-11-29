@@ -1826,7 +1826,7 @@ mod tests {
             &HashMap::new(),
         )
         .expect("well-formed XML parses");
-        assert!(matches!(parsed.project_references(), Verdict::Unknown(_)));
+        assert!(common::reference_claim(&parsed).0 == common::ReferenceClaim::Nothing);
 
         let report = compare_project_references(
             &parsed,

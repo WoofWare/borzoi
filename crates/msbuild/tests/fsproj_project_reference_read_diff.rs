@@ -724,7 +724,7 @@ fn a_reference_reading_a_refused_name_is_no_certain_omission() {
             "MSBuild's list is not longer, so the row tests nothing: {xml}\n{theirs:?}"
         );
         assert!(
-            matches!(parsed.project_references(), Verdict::Unknown(_)),
+            common::reference_claim(&parsed).0 == common::ReferenceClaim::Nothing,
             "MSBuild holds {theirs:?}, and the walk published {:?} as certain: {xml}",
             parsed.best_guess().project_references
         );
@@ -762,7 +762,7 @@ fn a_doubted_reference_flags_the_list_where_it_stands() {
     )
     .expect("well-formed XML parses");
     assert!(
-        matches!(parsed.project_references(), Verdict::Unknown(_)),
+        common::reference_claim(&parsed).0 == common::ReferenceClaim::Nothing,
         "{xml}"
     );
     assert!(
