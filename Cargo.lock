@@ -295,6 +295,7 @@ dependencies = [
  "borzoi-cst",
  "borzoi-oracle-harness",
  "borzoi-sema",
+ "borzoi-spawn",
  "borzoi-stats",
  "ena",
  "foldhash",
