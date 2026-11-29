@@ -190,6 +190,71 @@ impl From<SdkPaths> for SdkResolution {
 pub type SdkResolver<'r> =
     dyn Fn(&str, &observed::Observer) -> Result<SdkResolution, SdkResolveError> + 'r;
 
+/// MSBuild's own version, as it defines the reserved `MSBuildVersion`:
+/// `major.minor.build` of `Microsoft.Build.dll`'s `[AssemblyFileVersion]`
+/// (`MSBuildAssemblyFileVersion.MajorMinorBuild` in MSBuild's source).
+///
+/// Only [`Self::from_file_version`] makes one, and only from a version
+/// spelled as three or four fields of ASCII decimal digits, each at most
+/// `Int32.MaxValue`: a spelling .NET's `Version.TryParse` reads field by
+/// field as those numbers, so MSBuild's text is the first three of them in
+/// decimal (`18.09.011.0` is `18.9.11`). Any other spelling, which MSBuild
+/// may read otherwise or fall back from, is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MsbuildVersion {
+    major: u32,
+    minor: u32,
+    build: u32,
+}
+
+impl MsbuildVersion {
+    /// The version MSBuild defines from an `[AssemblyFileVersion]` of
+    /// `text`, where `text` is in the closed spelling the type describes.
+    pub fn from_file_version(text: &str) -> Option<Self> {
+        let fields: Vec<&str> = text.split('.').collect();
+        if !(3..=4).contains(&fields.len()) {
+            return None;
+        }
+        let mut parsed = [0u32; 4];
+        for (slot, field) in parsed.iter_mut().zip(&fields) {
+            let plain = !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
+            if !plain {
+                return None;
+            }
+            *slot = field
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n <= i32::MAX as u32)?;
+        }
+        Some(Self {
+            major: parsed[0],
+            minor: parsed[1],
+            build: parsed[2],
+        })
+    }
+}
+
+impl std::fmt::Display for MsbuildVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}.{}.{}", self.major, self.minor, self.build)
+    }
+}
+
+/// Reader the caller hands [`parse_fsproj_with_imports`] for the version of
+/// the MSBuild a toolset runs: given the canonical version directory of the
+/// first SDK the walk resolves in the canonical .NET layout
+/// (`…/sdk/<version>`, the MSBuild that evaluates the project), the
+/// [`MsbuildVersion`] of the `Microsoft.Build.dll` there, or `None` where the
+/// caller cannot say. The walk seeds `MSBuildVersion` from it, a reserved name
+/// nothing displaces; with no reader, or `None`, the name stays undefined and
+/// its reads decline.
+///
+/// Reading the assembly is the caller's: this crate reads no assembly
+/// metadata. The reader is handed the evaluation's [`observed::Observer`] and
+/// must make every file-system query through it, as an [`SdkResolver`] must,
+/// so that the read lands in [`ParsedProject::read_set`].
+pub type ToolsetResolver<'r> = dyn Fn(&Path, &observed::Observer) -> Option<MsbuildVersion> + 'r;
+
 /// A request to expand one `<Compile>` / `<ProjectReference>` element's
 /// file set, handed to a caller-supplied [`GlobResolver`].
 ///
@@ -1783,6 +1848,7 @@ pub fn parse_fsproj_with_imports(
     environment: &HashMap<String, String>,
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
+    toolset_resolver: Option<&ToolsetResolver<'_>>,
 ) -> Result<ParsedProject, ParseError> {
     parse_fsproj_probed(
         project,
@@ -1790,6 +1856,7 @@ pub fn parse_fsproj_with_imports(
         environment,
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         None,
         #[cfg(any(test, feature = "test-support"))]
         None,
@@ -1811,6 +1878,7 @@ pub fn parse_fsproj_with_imports_reusing(
     environment: &HashMap<String, String>,
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
+    toolset_resolver: Option<&ToolsetResolver<'_>>,
     documents: &mut observed::ImportDocuments,
 ) -> Result<ParsedProject, ParseError> {
     let observer = observed::Observer::with_documents(std::mem::take(documents));
@@ -1820,6 +1888,7 @@ pub fn parse_fsproj_with_imports_reusing(
         environment,
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         None,
         observer,
         #[cfg(any(test, feature = "test-support"))]
@@ -1840,6 +1909,7 @@ pub fn parse_fsproj_with_imports_asking_every_time(
     environment: &HashMap<String, String>,
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
+    toolset_resolver: Option<&ToolsetResolver<'_>>,
 ) -> Result<ParsedProject, ParseError> {
     parse_fsproj_observed(
         project,
@@ -1847,6 +1917,7 @@ pub fn parse_fsproj_with_imports_asking_every_time(
         environment,
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         None,
         observed::Observer::asking_every_time(),
         None,
@@ -1875,6 +1946,7 @@ pub(crate) fn parse_fsproj_probed(
     environment: &HashMap<String, String>,
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
+    toolset_resolver: Option<&ToolsetResolver<'_>>,
     startup_directory: Option<&Path>,
     #[cfg(any(test, feature = "test-support"))] probe: Option<&evaluator::reads::ReadProbe>,
 ) -> Result<evaluator::Walked, ParseError> {
@@ -1884,6 +1956,7 @@ pub(crate) fn parse_fsproj_probed(
         environment,
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         startup_directory,
         observed::Observer::new(),
         #[cfg(any(test, feature = "test-support"))]
@@ -1901,6 +1974,7 @@ fn parse_fsproj_observed(
     environment: &HashMap<String, String>,
     sdk_resolver: Option<&SdkResolver<'_>>,
     glob_resolver: Option<&GlobResolver<'_>>,
+    toolset_resolver: Option<&ToolsetResolver<'_>>,
     startup_directory: Option<&Path>,
     observer: observed::Observer,
     #[cfg(any(test, feature = "test-support"))] probe: Option<&evaluator::reads::ReadProbe>,
@@ -1950,6 +2024,7 @@ fn parse_fsproj_observed(
         cpm_props_path.as_deref(),
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         startup_directory,
         &observer,
         #[cfg(any(test, feature = "test-support"))]

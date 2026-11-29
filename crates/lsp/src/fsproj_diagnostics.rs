@@ -293,6 +293,8 @@ fn parse_buffer(
     // filesystem-backed resolver. It borrows nothing, so it lives for the
     // whole function.
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
+    let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+        &crate::sdk_discovery::toolset_msbuild_version;
     match disc {
         Some(d) => {
             let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
@@ -302,9 +304,17 @@ fn parse_buffer(
                 environment,
                 Some(resolver),
                 Some(glob_resolver),
+                Some(toolset_resolver),
             )
         }
-        None => parse_fsproj_with_imports(project, extras, environment, None, Some(glob_resolver)),
+        None => parse_fsproj_with_imports(
+            project,
+            extras,
+            environment,
+            None,
+            Some(glob_resolver),
+            Some(toolset_resolver),
+        ),
     }
     .inspect(crate::observed::report_evaluation)
     .inspect(|parsed| observer.absorb((parsed.read_set.clone(), parsed.read_counts)))

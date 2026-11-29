@@ -248,6 +248,7 @@ fn evaluate_once(
         &env.build_environment,
         Some(resolver),
         Some(glob_resolver),
+        None,
     )
     .expect("the project evaluates")
 }
@@ -270,6 +271,7 @@ fn evaluate_reusing(
         &env.build_environment,
         Some(resolver),
         Some(glob_resolver),
+        None,
         documents,
     )
     .expect("the project evaluates")

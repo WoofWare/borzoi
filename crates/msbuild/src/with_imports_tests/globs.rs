@@ -69,6 +69,7 @@ fn parse_capturing_glob(
         &HashMap::new(),
         None,
         Some(&resolver),
+        None,
     )
     .expect("well-formed XML parses");
     (result, captured.into_inner())

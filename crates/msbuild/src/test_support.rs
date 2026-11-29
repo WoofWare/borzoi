@@ -338,6 +338,7 @@ pub fn parse_fsproj_reads(
         environment,
         sdk_resolver,
         glob_resolver,
+        None,
         startup_directory,
         Some(probe),
     )?;

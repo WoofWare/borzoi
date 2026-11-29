@@ -921,6 +921,7 @@ fn e2e_parse_fsproj_with_imports_via_discovery() {
         &HashMap::new(),
         Some(resolver),
         None,
+        None,
     )
     .expect("parse");
 

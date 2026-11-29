@@ -716,6 +716,22 @@ impl Ecma335Assembly {
     /// one whose blob is not one string: either way the image does not say
     /// one thing, and the reflection reading of it is not what this models.
     pub fn informational_version(&self) -> Result<Option<String>, ImportError> {
+        self.single_string_attribute("AssemblyInformationalVersionAttribute")
+    }
+
+    /// The assembly-level `System.Reflection.AssemblyFileVersionAttribute`
+    /// string, as [`Self::informational_version`] reads its attribute: what
+    /// .NET's `Assembly.GetCustomAttribute` reads, `None` when the attribute
+    /// is absent, and an error for a second occurrence or a blob that is not
+    /// one string. MSBuild defines its reserved `MSBuildVersion` from
+    /// `Microsoft.Build.dll`'s (`MSBuildAssemblyFileVersion`).
+    pub fn file_version(&self) -> Result<Option<String>, ImportError> {
+        self.single_string_attribute("AssemblyFileVersionAttribute")
+    }
+
+    /// The one string of the single-use assembly-level attribute
+    /// `System.Reflection.<name>`, `None` when it is absent.
+    fn single_string_attribute(&self, name: &str) -> Result<Option<String>, ImportError> {
         let widths = EnumWidths::new();
         let mut found: Option<String> = None;
         for raw in &self.image.assembly_attributes {
@@ -724,27 +740,22 @@ impl Ecma335Assembly {
             let Ok(owning) = self.image.attribute_owning_type(raw) else {
                 continue;
             };
-            if owning.namespace != "System.Reflection"
-                || owning.name != "AssemblyInformationalVersionAttribute"
-            {
+            if owning.namespace != "System.Reflection" || owning.name != name {
                 continue;
             }
             let decoded = self.image.decode_attribute(raw, &widths).map_err(|e| {
                 ImportError::UnsupportedEcmaLayout {
-                    detail: format!("AssemblyInformationalVersionAttribute decode: {e:?}"),
+                    detail: format!("{name} decode: {e:?}"),
                 }
             })?;
             let [FixedArg::String(Some(value))] = decoded.fixed_args.as_slice() else {
                 return Err(ImportError::UnsupportedEcmaLayout {
-                    detail: format!(
-                        "AssemblyInformationalVersionAttribute expected one string, got: {:?}",
-                        decoded.fixed_args
-                    ),
+                    detail: format!("{name} expected one string, got: {:?}", decoded.fixed_args),
                 });
             };
             if found.replace(value.clone()).is_some() {
                 return Err(ImportError::UnsupportedEcmaLayout {
-                    detail: "AssemblyInformationalVersionAttribute occurs twice".into(),
+                    detail: format!("{name} occurs twice"),
                 });
             }
         }

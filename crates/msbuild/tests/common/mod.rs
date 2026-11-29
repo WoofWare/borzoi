@@ -100,6 +100,7 @@ pub fn parse_fsproj_with_imports_costed(
             environment,
             sdk_resolver,
             glob_resolver,
+            None,
         )
     });
     let (reused, costs) = borzoi_msbuild::test_support::count_walk_costs(|| {
@@ -110,6 +111,7 @@ pub fn parse_fsproj_with_imports_costed(
                 environment,
                 sdk_resolver,
                 glob_resolver,
+                None,
                 &mut documents.borrow_mut(),
             )
         })

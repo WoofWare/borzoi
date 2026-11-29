@@ -134,6 +134,7 @@ fn evaluate_as_import(dir: PathBuf, text: String) -> Option<String> {
         &HashMap::new(),
         None,
         None,
+        None,
     )
     .ok()?
     .properties

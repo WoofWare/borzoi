@@ -1,0 +1,152 @@
+//! `borzoi::sdk_discovery::toolset_msbuild_version`, the reader the LSP hands
+//! the evaluator for the reserved `MSBuildVersion`, held to what each SDK's
+//! MSBuild defines (#1201).
+//!
+//! MSBuild defines the name as `major.minor.build` of its own
+//! `Microsoft.Build.dll`'s `[AssemblyFileVersion]`
+//! (`MSBuildAssemblyFileVersion.MajorMinorBuild`). The reader reads that
+//! attribute. This test asks `dotnet msbuild -getProperty:MSBuildVersion`
+//! under each SDK and requires the reader to give exactly that value: one
+//! that differs is a wrong commit, and a missing one leaves every read of the
+//! name declining. So an SDK whose assembly the reader cannot read fails here.
+//!
+//! [`every_devshell_sdk_reads_its_msbuild_version`] grades every SDK of the
+//! devshell's corpus root (`BORZOI_DOTNET_ROOT_SDK11`).
+//! [`every_census_sdk_reads_its_msbuild_version`] (ignored) grades every SDK
+//! of every dotnet root named in `BORZOI_MSBUILD_VERSION_CENSUS_ROOTS`
+//! (separated as `PATH` is). An SDK whose MSBuild prints nothing for the name
+//! there (it does not run on this host) is reported, not graded.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use borzoi::sdk_discovery::toolset_msbuild_version;
+use borzoi_msbuild::observed::Observer;
+use borzoi_spawn::BoundedCommand;
+
+use crate::common::host_fs;
+
+/// The SDK version directories under the dotnet root `root` that hold an
+/// MSBuild.
+fn sdks_of(root: &Path) -> Vec<PathBuf> {
+    let mut sdks: Vec<PathBuf> = host_fs::read_dir(root.join("sdk"))
+        .unwrap_or_else(|e| panic!("list {}: {e}", root.join("sdk").display()))
+        .map(|entry| entry.expect("sdk directory entry").path())
+        .filter(|path| host_fs::metadata(path.join("MSBuild.dll")).is_ok_and(|meta| meta.is_file()))
+        .collect();
+    sdks.sort();
+    sdks
+}
+
+/// What `dotnet msbuild -getProperty:MSBuildVersion` prints under the SDK
+/// `sdk` of the dotnet root `root`, trimmed, or `None` where it prints
+/// nothing or fails.
+fn msbuild_says(root: &Path, sdk: &Path) -> Option<String> {
+    let version = sdk.file_name()?.to_str()?;
+    let dir = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        dir.path().join("global.json"),
+        format!(
+            r#"{{"sdk":{{"version":"{version}","rollForward":"disable","allowPrerelease":true}}}}"#
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("p.proj"),
+        r#"<Project><Target Name="Nothing" /></Project>"#,
+    )
+    .unwrap();
+    let mut cmd = Command::new(root.join("dotnet"));
+    cmd.current_dir(dir.path()).env_clear();
+    for var in ["PATH", "HOME", "TMPDIR"] {
+        if let Some(value) = std::env::var_os(var) {
+            cmd.env(var, value);
+        }
+    }
+    cmd.env("DOTNET_ROOT", root)
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+        .args([
+            "msbuild",
+            "-nologo",
+            "-getProperty:MSBuildVersion",
+            "p.proj",
+        ]);
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(600))
+        .run()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let said = String::from_utf8(out.stdout).ok()?;
+    let said = said.trim();
+    (!said.is_empty()).then(|| said.to_owned())
+}
+
+/// Grade every SDK of `roots`; panic on a disagreement. Returns the SDKs
+/// graded and those not run.
+fn grade(roots: &[PathBuf]) -> (Vec<String>, Vec<String>) {
+    let (mut graded, mut not_run, mut wrong) = (Vec::new(), Vec::new(), Vec::new());
+    for root in roots {
+        for sdk in sdks_of(root) {
+            let label = sdk.display().to_string();
+            let Some(theirs) = msbuild_says(root, &sdk) else {
+                not_run.push(label);
+                continue;
+            };
+            let observer = Observer::default();
+            let ours = toolset_msbuild_version(&sdk, &observer).map(|v| v.to_string());
+            if ours.as_deref() != Some(theirs.as_str()) {
+                wrong.push(format!("{label}: we read {ours:?}, MSBuild says {theirs}"));
+            }
+            // The read is the evaluation's: its observer records the
+            // assembly, and nothing else.
+            let (reads, _) = observer.finish();
+            let read: Vec<&Path> = reads
+                .reads()
+                .iter()
+                .map(|read| read.path.as_path())
+                .collect();
+            if read != [sdk.join("Microsoft.Build.dll").as_path()] {
+                wrong.push(format!("{label}: the reader's observer recorded {read:?}"));
+            }
+            graded.push(format!("{label}: {theirs}"));
+        }
+    }
+    eprintln!(
+        "MSBuildVersion: {} SDKs graded, {} not run\n  {}\nnot run:\n  {}",
+        graded.len(),
+        not_run.len(),
+        graded.join("\n  "),
+        not_run.join("\n  ")
+    );
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    (graded, not_run)
+}
+
+#[test]
+fn every_devshell_sdk_reads_its_msbuild_version() {
+    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
+    let (graded, not_run) = grade(&[root]);
+    // The devshell's SDKs all run here: one that does not is a broken
+    // devshell, not an SDK to skip.
+    assert!(not_run.is_empty(), "SDKs that did not run: {not_run:?}");
+    assert!(!graded.is_empty(), "no SDK graded");
+}
+
+#[test]
+#[ignore = "grades every SDK of the dotnet roots in BORZOI_MSBUILD_VERSION_CENSUS_ROOTS"]
+fn every_census_sdk_reads_its_msbuild_version() {
+    let roots: Vec<PathBuf> = std::env::split_paths(
+        &std::env::var_os("BORZOI_MSBUILD_VERSION_CENSUS_ROOTS")
+            .expect("BORZOI_MSBUILD_VERSION_CENSUS_ROOTS names the dotnet roots to grade"),
+    )
+    .collect();
+    let (graded, _) = grade(&roots);
+    assert!(!graded.is_empty(), "no SDK graded");
+}
