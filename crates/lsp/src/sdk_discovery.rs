@@ -749,6 +749,41 @@ impl SdkDiscovery {
         workloads::ProcessArchitecture::of_executable(&header)
     }
 
+    /// The evaluation's [`borzoi_msbuild::ToolsetResolver`]: the MSBuild
+    /// version of `version_dir` ([`read_toolset_msbuild_version`]), where it is
+    /// the SDK hostfxr runs, as [`Self::resolve`] picks it (the first root's
+    /// [`running_sdk_dir`] that is not `NotFound` or `VersionNotSatisfied`),
+    /// canonical, and `None` for any other directory. The walk names the
+    /// toolset by an import path's shape, which a directory other than the
+    /// running SDK can share (a NuGet package under `…/sdk/<version>/Sdks/…`,
+    /// say): that one's assembly is not the MSBuild evaluating the project.
+    /// Every query goes through `observer`.
+    pub fn toolset_msbuild_version(
+        &self,
+        version_dir: &Path,
+        observer: &Observer,
+    ) -> Option<MsbuildVersion> {
+        if self.unmodelled_sdks_path_override.is_some() {
+            return None;
+        }
+        let mut running = None;
+        for root in &self.roots {
+            match running_sdk_dir(root, Some(&self.spec), observer) {
+                Ok(dir) => {
+                    running = Some(dir);
+                    break;
+                }
+                Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {}
+                Err(SdkResolveError::UnsupportedLayout { .. }) => return None,
+            }
+        }
+        let running = borzoi_msbuild::observed::canonicalize(observer, &running?).ok()?;
+        if running != version_dir {
+            return None;
+        }
+        read_toolset_msbuild_version(version_dir, observer)
+    }
+
     /// The ordered list of SDK install roots [`Self::resolve`] consults.
     /// Empty when an explicit `paths: []` (or all-`$host$` with host
     /// resolution failed) leaves no usable root; queries on an
@@ -998,25 +1033,29 @@ fn build_env_sdks_path_override(build_environment: &HashMap<String, String>) -> 
 #[cfg(test)]
 mod tests;
 
-/// The most of a toolset's `Microsoft.Build.dll` [`toolset_msbuild_version`]
-/// reads: SDKs 8 to 11 ship one of 6–8 MB. One that reaches it may be cut
+/// The most of a toolset's `Microsoft.Build.dll`
+/// [`read_toolset_msbuild_version`] reads: SDKs 8 to 11 ship one of 6–8 MB. One that reaches it may be cut
 /// short, and declines.
 const MICROSOFT_BUILD_DLL_LIMIT: u64 = 64 << 20;
 
 /// The [`MsbuildVersion`] of the MSBuild a canonical .NET SDK version
 /// directory runs, as MSBuild defines its reserved `MSBuildVersion`: the
 /// `[AssemblyFileVersion]` of the `Microsoft.Build.dll` there, read by
-/// [`borzoi_assembly::Ecma335Assembly::file_version`] and taken to
+/// [`borzoi_assembly::assembly_file_version`] and taken to
 /// `major.minor.build` by [`MsbuildVersion::from_file_version`]. `None` (the
 /// name stays undefined, and its reads decline) where the assembly does not
 /// read, carries no such attribute, or spells it outside that closed domain.
 /// MSBuild replaces an unparsable one with a constant, which is not modelled.
 ///
-/// The evaluation's [`borzoi_msbuild::ToolsetResolver`]: the assembly is read
-/// through `observer`, so it lands in the evaluation's read set.
-/// `tests/all/toolset_msbuild_version_diff.rs` holds it to
+/// The assembly is read through `observer`, so it lands in the evaluation's
+/// read set. `tests/all/toolset_msbuild_version_diff.rs` holds it to
 /// `dotnet msbuild -getProperty:MSBuildVersion` under every SDK it can run.
-pub fn toolset_msbuild_version(version_dir: &Path, observer: &Observer) -> Option<MsbuildVersion> {
+/// An evaluation asks it through [`SdkDiscovery::toolset_msbuild_version`],
+/// which reads only the running SDK's.
+pub fn read_toolset_msbuild_version(
+    version_dir: &Path,
+    observer: &Observer,
+) -> Option<MsbuildVersion> {
     let bytes = borzoi_msbuild::observed::read_prefix(
         observer,
         &version_dir.join("Microsoft.Build.dll"),
@@ -1026,6 +1065,5 @@ pub fn toolset_msbuild_version(version_dir: &Path, observer: &Observer) -> Optio
     if bytes.len() as u64 >= MICROSOFT_BUILD_DLL_LIMIT {
         return None;
     }
-    let assembly = borzoi_assembly::Ecma335Assembly::parse(&bytes).ok()?;
-    MsbuildVersion::from_file_version(&assembly.file_version().ok()??)
+    MsbuildVersion::from_file_version(&borzoi_assembly::assembly_file_version(&bytes).ok()??)
 }

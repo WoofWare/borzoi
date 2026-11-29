@@ -211,25 +211,29 @@ impl MsbuildVersion {
     /// The version MSBuild defines from an `[AssemblyFileVersion]` of
     /// `text`, where `text` is in the closed spelling the type describes.
     pub fn from_file_version(text: &str) -> Option<Self> {
-        let fields: Vec<&str> = text.split('.').collect();
-        if !(3..=4).contains(&fields.len()) {
-            return None;
-        }
-        let mut parsed = [0u32; 4];
-        for (slot, field) in parsed.iter_mut().zip(&fields) {
-            let plain = !field.is_empty() && field.bytes().all(|b| b.is_ascii_digit());
-            if !plain {
+        // Field by field, so a string of many separators is refused at its
+        // fifth field without holding the rest.
+        let field = |text: &str| {
+            let plain = !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+            plain
+                .then(|| text.parse::<u32>().ok())
+                .flatten()
+                .filter(|n| *n <= i32::MAX as u32)
+        };
+        let mut fields = text.split('.');
+        let major = field(fields.next()?)?;
+        let minor = field(fields.next()?)?;
+        let build = field(fields.next()?)?;
+        if let Some(revision) = fields.next() {
+            field(revision)?;
+            if fields.next().is_some() {
                 return None;
             }
-            *slot = field
-                .parse::<u32>()
-                .ok()
-                .filter(|n| *n <= i32::MAX as u32)?;
         }
         Some(Self {
-            major: parsed[0],
-            minor: parsed[1],
-            build: parsed[2],
+            major,
+            minor,
+            build,
         })
     }
 }
@@ -243,9 +247,11 @@ impl std::fmt::Display for MsbuildVersion {
 /// Reader the caller hands [`parse_fsproj_with_imports`] for the version of
 /// the MSBuild a toolset runs: given the canonical version directory of the
 /// first SDK the walk resolves in the canonical .NET layout
-/// (`…/sdk/<version>`, the MSBuild that evaluates the project), the
-/// [`MsbuildVersion`] of the `Microsoft.Build.dll` there, or `None` where the
-/// caller cannot say. The walk seeds `MSBuildVersion` from it, a reserved name
+/// (`…/sdk/<version>`), the [`MsbuildVersion`] of the `Microsoft.Build.dll`
+/// there, or `None` where the caller cannot say. The walk names that
+/// directory by its import path's shape, which a directory other than the
+/// SDK running the build can share (#1235), so a reader must read only where
+/// it knows the directory to be the running SDK's. The walk seeds `MSBuildVersion` from it, a reserved name
 /// nothing displaces; with no reader, or `None`, the name stays undefined and
 /// its reads decline.
 ///

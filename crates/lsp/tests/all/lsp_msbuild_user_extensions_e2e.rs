@@ -127,6 +127,8 @@ fn plain_net10_reaches_certainty_through_the_server_environment() {
     let disc = SdkDiscovery::for_project(&fsproj, &env, &borzoi_msbuild::observed::Observer::new())
         .expect("SDK discovery");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
+    let toolset: &borzoi_msbuild::ToolsetResolver<'_> =
+        &|dir, observer| disc.toolset_msbuild_version(dir, observer);
     let glob: &GlobResolver<'_> = &glob_resolver::resolve;
     let parsed = parse_fsproj_with_imports(
         &borzoi_msbuild::ProjectFile::buffer(&fsproj, PLAIN_NET10)
@@ -135,7 +137,7 @@ fn plain_net10_reaches_certainty_through_the_server_environment() {
         &env.build_environment,
         Some(resolver),
         Some(glob),
-        None,
+        Some(toolset),
     )
     .expect("parse");
 

@@ -1,5 +1,6 @@
-//! `Ecma335Assembly::informational_version` and `file_version`, held to the
-//! Win32 version resource over every managed assembly of every installed SDK.
+//! `Ecma335Assembly::informational_version` and `assembly_file_version`, held
+//! to the Win32 version resource over every managed assembly of every
+//! installed SDK.
 //!
 //! The .NET build stamps the `ProductVersion` entry of an assembly's version
 //! resource with the same string as its `AssemblyInformationalVersion`
@@ -15,7 +16,7 @@
 
 use std::path::{Path, PathBuf};
 
-use borzoi_assembly::{Ecma335Assembly, ImportError};
+use borzoi_assembly::{Ecma335Assembly, ImportError, assembly_file_version};
 
 /// The value of the one `key` string (`ProductVersion`, `FileVersion`) in a PE
 /// file's version resource, or `None` when the key does not occur exactly
@@ -130,15 +131,12 @@ fn the_file_version_is_the_version_resources_file_version() {
         let mut microsoft_build = None;
         for dll in dlls_in(&sdk) {
             let bytes = std::fs::read(&dll).unwrap_or_else(|e| panic!("read {dll:?}: {e}"));
-            let assembly = match Ecma335Assembly::parse(&bytes) {
-                Ok(assembly) => assembly,
+            let ours = match assembly_file_version(&bytes) {
+                Ok(ours) => ours,
                 // A native library beside the managed ones.
                 Err(ImportError::NotAManagedAssembly) => continue,
                 Err(e) => panic!("{dll:?}: {e:?}"),
             };
-            let ours = assembly
-                .file_version()
-                .unwrap_or_else(|e| panic!("{dll:?}: {e:?}"));
             let Some(resource) = version_string(&bytes, "FileVersion") else {
                 continue;
             };
@@ -167,4 +165,56 @@ fn the_file_version_is_the_version_resources_file_version() {
             "{sdk:?}: Microsoft.Build's file version is not four fields: {microsoft_build}"
         );
     }
+}
+
+/// `bytes` with the one occurrence of `from` replaced by `to`, of its length.
+fn patched(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
+    assert_eq!(from.len(), to.len());
+    let hits: Vec<usize> = bytes
+        .windows(from.len())
+        .enumerate()
+        .filter(|(_, window)| *window == from)
+        .map(|(offset, _)| offset)
+        .collect();
+    let [hit] = hits.as_slice() else {
+        panic!("{} occurrences of {from:?}", hits.len());
+    };
+    let mut out = bytes.to_vec();
+    out[*hit..*hit + to.len()].copy_from_slice(to);
+    out
+}
+
+/// The attribute counted is the runtime's own type, which a `TypeRef` names
+/// through a reference to a core library by name and public-key token: a
+/// `Microsoft.Build.dll` whose `System.Runtime` reference is renamed, or
+/// whose reference token is changed, names a namesake whose identity with it
+/// is not established, and reads no file version.
+#[test]
+fn a_file_version_attribute_of_another_assembly_is_not_read() {
+    let sdk = sdk_dirs()
+        .into_iter()
+        .next_back()
+        .expect("an SDK under DOTNET_ROOT");
+    let bytes = std::fs::read(sdk.join("Microsoft.Build.dll")).expect("read Microsoft.Build.dll");
+    assert!(
+        matches!(assembly_file_version(&bytes), Ok(Some(_))),
+        "the unpatched assembly reads"
+    );
+    let renamed = patched(&bytes, b"\0System.Runtime\0", b"\0System.Runtimf\0");
+    assert!(
+        assembly_file_version(&renamed).is_err(),
+        "a reference renamed away from System.Runtime"
+    );
+    let token = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a];
+    let mut other = token;
+    other[7] ^= 1;
+    let mut blob = vec![8u8];
+    blob.extend(token);
+    let mut other_blob = vec![8u8];
+    other_blob.extend(other);
+    let retokened = patched(&bytes, &blob, &other_blob);
+    assert!(
+        assembly_file_version(&retokened).is_err(),
+        "a System.Runtime reference with another public-key token"
+    );
 }

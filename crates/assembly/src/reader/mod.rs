@@ -43,7 +43,12 @@ pub(crate) use manifest::AssemblyIdentity;
 pub(crate) use manifest::ManifestResource;
 // The custom-attribute value model `Image::decode_attribute` produces, which the
 // projector classifies into `Entity`-level facts.
-pub(crate) use attributes::{DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth};
+pub(crate) use attributes::{
+    DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth,
+    decode_member_ref_attribute,
+};
+// What an image says at assembly scope, without the type and member walk.
+pub(crate) use typedefs::read_assembly_scope;
 // The raw type/member model the projector reads to build the `Entity` tree.
 pub(crate) use ids::{AssemblyRefId, MethodId, TypeDefId, TypeRefId};
 pub(crate) use model::{

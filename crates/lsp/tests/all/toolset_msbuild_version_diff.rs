@@ -1,6 +1,7 @@
-//! `borzoi::sdk_discovery::toolset_msbuild_version`, the reader the LSP hands
-//! the evaluator for the reserved `MSBuildVersion`, held to what each SDK's
-//! MSBuild defines (#1201).
+//! `borzoi::sdk_discovery::read_toolset_msbuild_version`, the reader behind
+//! the one the LSP hands the evaluator for the reserved `MSBuildVersion`, held
+//! to what each SDK's MSBuild defines (#1201), and the discovery's gate on it
+//! ([`only_the_running_sdk_is_read`]).
 //!
 //! MSBuild defines the name as `major.minor.build` of its own
 //! `Microsoft.Build.dll`'s `[AssemblyFileVersion]`
@@ -21,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use borzoi::sdk_discovery::toolset_msbuild_version;
+use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv, read_toolset_msbuild_version};
 use borzoi_msbuild::observed::Observer;
 use borzoi_spawn::BoundedCommand;
 
@@ -98,7 +99,7 @@ fn grade(roots: &[PathBuf]) -> (Vec<String>, Vec<String>) {
                 continue;
             };
             let observer = Observer::default();
-            let ours = toolset_msbuild_version(&sdk, &observer).map(|v| v.to_string());
+            let ours = read_toolset_msbuild_version(&sdk, &observer).map(|v| v.to_string());
             if ours.as_deref() != Some(theirs.as_str()) {
                 wrong.push(format!("{label}: we read {ours:?}, MSBuild says {theirs}"));
             }
@@ -149,4 +150,53 @@ fn every_census_sdk_reads_its_msbuild_version() {
     .collect();
     let (graded, _) = grade(&roots);
     assert!(!graded.is_empty(), "no SDK graded");
+}
+
+/// The discovery's reader reads only the SDK hostfxr runs for the project:
+/// another installed SDK, and a directory merely shaped like a toolset (a
+/// NuGet package under `…/sdk/<version>/Sdks/…`) holding an MSBuild, read
+/// none, though their assemblies read.
+#[test]
+fn only_the_running_sdk_is_read() {
+    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
+    let canonical = |path: &Path| host_fs::canonicalize(path).expect("canonicalise");
+    let running = canonical(&root.join("sdk").join("10.0.401"));
+    let other = canonical(&root.join("sdk").join("10.0.112"));
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        tmp.path().join("global.json"),
+        r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
+    )
+    .unwrap();
+    let project = tmp.path().join("Demo.fsproj");
+    std::fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />").unwrap();
+    let shaped = tmp.path().join("packages").join("sdk").join("10.0.100");
+    std::fs::create_dir_all(&shaped).unwrap();
+    std::fs::copy(
+        other.join("Microsoft.Build.dll"),
+        shaped.join("Microsoft.Build.dll"),
+    )
+    .unwrap();
+    let shaped = canonical(&shaped);
+    let env = SdkDiscoveryEnv {
+        dotnet_root: Some(root.clone()),
+        ..SdkDiscoveryEnv::from_process_env()
+    };
+    let discovery = SdkDiscovery::for_project(&project, &env, &Observer::default())
+        .expect("discovery under the devshell's root");
+    let read = |dir: &Path| {
+        discovery
+            .toolset_msbuild_version(dir, &Observer::default())
+            .map(|v| v.to_string())
+    };
+    assert_eq!(read(&running).as_deref(), Some("18.9.11"));
+    for dir in [&other, &shaped] {
+        assert!(
+            read_toolset_msbuild_version(dir, &Observer::default()).is_some(),
+            "{dir:?}'s assembly reads"
+        );
+        assert_eq!(read(dir), None, "{dir:?} is not the running SDK");
+    }
 }

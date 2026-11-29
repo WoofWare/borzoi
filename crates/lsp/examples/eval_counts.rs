@@ -241,6 +241,8 @@ fn evaluate_once(
     let disc = SdkDiscovery::for_project(project.path(), env, &Observer::new())
         .expect("SDK discovery succeeds under nix develop");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
+    let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+        &|dir, observer| disc.toolset_msbuild_version(dir, observer);
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     parse_fsproj_with_imports(
         project,
@@ -248,7 +250,7 @@ fn evaluate_once(
         &env.build_environment,
         Some(resolver),
         Some(glob_resolver),
-        None,
+        Some(toolset_resolver),
     )
     .expect("the project evaluates")
 }
@@ -264,6 +266,8 @@ fn evaluate_reusing(
     let disc = SdkDiscovery::for_project(project.path(), env, &Observer::new())
         .expect("SDK discovery succeeds under nix develop");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
+    let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+        &|dir, observer| disc.toolset_msbuild_version(dir, observer);
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     parse_fsproj_with_imports_reusing(
         project,
@@ -271,7 +275,7 @@ fn evaluate_reusing(
         &env.build_environment,
         Some(resolver),
         Some(glob_resolver),
-        None,
+        Some(toolset_resolver),
         documents,
     )
     .expect("the project evaluates")

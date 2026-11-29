@@ -3741,12 +3741,12 @@ fn parse_with_optional_sdk(
     // filesystem-backed resolver. It borrows nothing, so it lives for the
     // whole function.
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
-    let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
-        &crate::sdk_discovery::toolset_msbuild_version;
     let documents = &mut documents.borrow_mut();
     match disc {
         Some(d) => {
             let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
+            let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+                &|dir, observer| d.toolset_msbuild_version(dir, observer);
             parse_fsproj_with_imports_reusing(
                 project,
                 extras,
@@ -3764,7 +3764,7 @@ fn parse_with_optional_sdk(
             environment,
             None,
             Some(glob_resolver),
-            Some(toolset_resolver),
+            None,
             documents,
         )
         .ok(),

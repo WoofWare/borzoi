@@ -150,13 +150,15 @@ fn file_version_sweep() {
     for (text, hostile) in &strings {
         let ours = MsbuildVersion::from_file_version(text).map(|v| v.to_string());
         census.reached(hostile, if ours.is_some() { "commit" } else { "decline" });
-        if let Some(reference) = reference(text) {
-            must_commit += 1;
-            if ours.as_deref() != Some(reference.as_str()) {
-                violations.push(format!(
-                    "{text:?}: must commit {reference:?}, we give {ours:?}"
-                ));
-            }
+        // Inside the domain the reference's value, outside it a decline:
+        // accepting a spelling the grammar does not admit is a violation even
+        // where .NET reads it the same.
+        let reference = reference(text);
+        must_commit += usize::from(reference.is_some());
+        if ours != reference {
+            violations.push(format!(
+                "{text:?}: the domain says {reference:?}, we give {ours:?}"
+            ));
         }
         let Some(ours) = ours else {
             continue;

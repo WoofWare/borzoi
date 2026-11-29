@@ -30,7 +30,7 @@ use crate::reader::{
     FixedArg, GenericParam, Image, IntegralParam, IntegralWidth, MemberAccess, Method, MethodSig,
     ModifiedType, NamedKind, Param, Primitive as SigPrimitive, Property as RawProperty,
     RawAttribute, RefScope, RetType, SigError, TypeDef, TypeDefId, TypeName, TypeRefId, TypeScope,
-    TypeSig, Variance as RawVariance, parse,
+    TypeSig, Variance as RawVariance, decode_member_ref_attribute, parse, read_assembly_scope,
 };
 use crate::view::{EcmaView, FSharpResource};
 use std::collections::HashSet;
@@ -716,22 +716,6 @@ impl Ecma335Assembly {
     /// one whose blob is not one string: either way the image does not say
     /// one thing, and the reflection reading of it is not what this models.
     pub fn informational_version(&self) -> Result<Option<String>, ImportError> {
-        self.single_string_attribute("AssemblyInformationalVersionAttribute")
-    }
-
-    /// The assembly-level `System.Reflection.AssemblyFileVersionAttribute`
-    /// string, as [`Self::informational_version`] reads its attribute: what
-    /// .NET's `Assembly.GetCustomAttribute` reads, `None` when the attribute
-    /// is absent, and an error for a second occurrence or a blob that is not
-    /// one string. MSBuild defines its reserved `MSBuildVersion` from
-    /// `Microsoft.Build.dll`'s (`MSBuildAssemblyFileVersion`).
-    pub fn file_version(&self) -> Result<Option<String>, ImportError> {
-        self.single_string_attribute("AssemblyFileVersionAttribute")
-    }
-
-    /// The one string of the single-use assembly-level attribute
-    /// `System.Reflection.<name>`, `None` when it is absent.
-    fn single_string_attribute(&self, name: &str) -> Result<Option<String>, ImportError> {
         let widths = EnumWidths::new();
         let mut found: Option<String> = None;
         for raw in &self.image.assembly_attributes {
@@ -740,22 +724,27 @@ impl Ecma335Assembly {
             let Ok(owning) = self.image.attribute_owning_type(raw) else {
                 continue;
             };
-            if owning.namespace != "System.Reflection" || owning.name != name {
+            if owning.namespace != "System.Reflection"
+                || owning.name != "AssemblyInformationalVersionAttribute"
+            {
                 continue;
             }
             let decoded = self.image.decode_attribute(raw, &widths).map_err(|e| {
                 ImportError::UnsupportedEcmaLayout {
-                    detail: format!("{name} decode: {e:?}"),
+                    detail: format!("AssemblyInformationalVersionAttribute decode: {e:?}"),
                 }
             })?;
             let [FixedArg::String(Some(value))] = decoded.fixed_args.as_slice() else {
                 return Err(ImportError::UnsupportedEcmaLayout {
-                    detail: format!("{name} expected one string, got: {:?}", decoded.fixed_args),
+                    detail: format!(
+                        "AssemblyInformationalVersionAttribute expected one string, got: {:?}",
+                        decoded.fixed_args
+                    ),
                 });
             };
             if found.replace(value.clone()).is_some() {
                 return Err(ImportError::UnsupportedEcmaLayout {
-                    detail: format!("{name} occurs twice"),
+                    detail: "AssemblyInformationalVersionAttribute occurs twice".into(),
                 });
             }
         }
@@ -5185,6 +5174,97 @@ fn project_identity(raw: &RawAssemblyIdentity) -> AssemblyIdentity {
         },
         public_key_token: public_key_token(raw),
     }
+}
+
+/// The assemblies whose `System.Reflection.AssemblyFileVersionAttribute` is
+/// the runtime's own, by name and public-key token: the reference assembly
+/// `System.Runtime` and the facades a reference to which the runtime resolves
+/// to `System.Private.CoreLib`'s type, and that implementation itself.
+const CORE_LIBRARIES: [(&str, [u8; 8]); 4] = [
+    (
+        "System.Runtime",
+        [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a],
+    ),
+    (
+        "System.Private.CoreLib",
+        [0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e],
+    ),
+    ("mscorlib", [0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89]),
+    (
+        "netstandard",
+        [0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51],
+    ),
+];
+
+/// The `[AssemblyFileVersion]` string of the assembly in `bytes`: what .NET's
+/// `Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()` reads, and
+/// what MSBuild defines its reserved `MSBuildVersion` from, for its own
+/// `Microsoft.Build.dll` (`MSBuildAssemblyFileVersion`). Read from the
+/// assembly's manifest, references and attributes alone, without the type and
+/// member walk [`Ecma335Assembly::parse`] makes.
+///
+/// The attribute counted is the runtime's own type: a constructor `MemberRef`
+/// of a `TypeRef` named `System.Reflection.AssemblyFileVersionAttribute`
+/// whose scope is a reference to one of [`CORE_LIBRARIES`], culture-neutral,
+/// with its public-key token. `Ok(None)` when no attribute names that type
+/// with any scope: a type of that name the assembly defines itself is
+/// another type, which reflection does not match. A reference to that name in
+/// any other assembly, whose identity with the runtime's type cannot be
+/// established here, is an error, as are a second occurrence and a blob that
+/// is not one string.
+pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError> {
+    const NAMESPACE: &str = "System.Reflection";
+    const NAME: &str = "AssemblyFileVersionAttribute";
+    let scope = read_assembly_scope(bytes).map_err(|e| match e {
+        ReaderError::NoCliHeader => ImportError::NotAManagedAssembly,
+        e => ImportError::UnsupportedEcmaLayout {
+            detail: format!("assembly reader: {e}"),
+        },
+    })?;
+    let unsupported = |detail: String| ImportError::UnsupportedEcmaLayout { detail };
+    let widths = EnumWidths::new();
+    let mut found: Option<String> = None;
+    for raw in &scope.assembly_attributes {
+        let Some(attribute) =
+            decode_member_ref_attribute(raw, &scope.type_refs, &scope.member_refs, &widths)
+        else {
+            continue;
+        };
+        if attribute.owner.namespace != NAMESPACE || attribute.owner.name != NAME {
+            continue;
+        }
+        let core = match attribute.owner_scope {
+            Some(RefScope::AssemblyRef(AssemblyRefId(a))) => {
+                scope.references.get(a as usize).is_some_and(|reference| {
+                    reference.culture.is_empty()
+                        && CORE_LIBRARIES.iter().any(|(name, token)| {
+                            reference.name.eq_ignore_ascii_case(name)
+                                && public_key_token(reference) == Some(*token)
+                        })
+                })
+            }
+            _ => false,
+        };
+        if !core {
+            return Err(unsupported(format!(
+                "{NAMESPACE}.{NAME} referenced from {:?}, not a core library",
+                attribute.owner_scope
+            )));
+        }
+        let decoded = attribute
+            .decoded
+            .map_err(|e| unsupported(format!("{NAME} decode: {e:?}")))?;
+        let [FixedArg::String(Some(value))] = decoded.fixed_args.as_slice() else {
+            return Err(unsupported(format!(
+                "{NAME} expected one string, got: {:?}",
+                decoded.fixed_args
+            )));
+        };
+        if found.replace(value.clone()).is_some() {
+            return Err(unsupported(format!("{NAME} occurs twice")));
+        }
+    }
+    Ok(found)
 }
 
 /// The 8-byte `PublicKeyToken` for an identity, or `None` when unsigned.

@@ -247,6 +247,66 @@ impl Image {
     }
 }
 
+/// An attribute whose constructor is a `MemberRef` of a type another image
+/// defines: the type, the scope its `TypeRef` names (`None` for one outside
+/// the modelled subset), and the decoded blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberRefAttribute {
+    pub(crate) owner: TypeName,
+    pub(crate) owner_scope: Option<super::model::RefScope>,
+    pub(crate) decoded: Result<DecodedAttribute, AttrError>,
+}
+
+/// `raw` as a [`MemberRefAttribute`], against the arenas of an
+/// [`AssemblyScope`](super::typedefs::AssemblyScope): `None` for a
+/// constructor that is no `MemberRef` of a `TypeRef` parent, which those
+/// arenas cannot name. An enum-typed parameter's type is named through
+/// `type_refs`; one defined in this image has no name there, and its width is
+/// not known.
+pub(crate) fn decode_member_ref_attribute(
+    raw: &RawAttribute,
+    type_refs: &[super::model::TypeRef],
+    member_refs: &[super::model::MemberRef],
+    widths: &EnumWidths,
+) -> Option<MemberRefAttribute> {
+    let MemberHandle::MemberRef(MemberRefId(id)) = raw.ctor else {
+        return None;
+    };
+    let member_ref = member_refs.get(id as usize)?;
+    let MemberRefParent::TypeRef(TypeRefId(r)) = member_ref.parent else {
+        return None;
+    };
+    let owner_row = type_refs.get(r as usize)?;
+    let owner = owner_row.name.clone();
+    let owner_scope = owner_row.scope.as_ref().ok().copied();
+    let sig = match member_ref.signature.as_ref() {
+        Ok(sig) => sig,
+        Err(e) => {
+            return Some(MemberRefAttribute {
+                owner,
+                owner_scope,
+                decoded: Err(AttrError::BadCtorSignature(*e)),
+            });
+        }
+    };
+    let unnamed = TypeName {
+        namespace: String::new(),
+        name: String::new(),
+    };
+    let resolve = |scope: &TypeScope| match *scope {
+        TypeScope::Reference(TypeRefId(r)) => type_refs
+            .get(r as usize)
+            .map_or_else(|| unnamed.clone(), |t| t.name.clone()),
+        TypeScope::Definition(_) => unnamed.clone(),
+    };
+    let decoded = decode_blob(&raw.blob, &sig.param_types, owner.clone(), &resolve, widths);
+    Some(MemberRefAttribute {
+        owner,
+        owner_scope,
+        decoded,
+    })
+}
+
 /// Decode a custom-attribute blob given the constructor's parameter types. The
 /// `resolve` callback maps an enum-typed parameter's scope to its type name (for
 /// the [`EnumWidths`] lookup). Pure and total over arbitrary bytes.
