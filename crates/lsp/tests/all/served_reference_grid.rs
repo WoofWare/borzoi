@@ -14,7 +14,6 @@
 //! reaching its state fails here rather than passing vacuously. A state that
 //! holds the reference must fire, and any other state must not.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use borzoi::fsproj_diagnostics::{buffer_diagnostics, graph_diagnostics};
@@ -124,7 +123,7 @@ impl World {
     }
 
     fn workspace() -> Workspace {
-        Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), HashMap::new())
+        crate::common::workspace::workspace(SdkDiscoveryEnv::default())
     }
 
     /// Whether the served verdict on `name`'s references is in `state`, and
