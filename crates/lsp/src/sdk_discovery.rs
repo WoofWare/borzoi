@@ -758,7 +758,7 @@ impl SdkDiscovery {
     /// running SDK can share (a NuGet package under `…/sdk/<version>/Sdks/…`,
     /// say): that one's assembly is not the MSBuild evaluating the project.
     ///
-    /// The root picked must also be the host root ([`Self::host_root`]): a
+    /// The root picked must also be the host root, the install the host runs: a
     /// host older than .NET 10 ignores `global.json`'s `sdk.paths` and runs
     /// from its own root, so an SDK `sdk.paths` routes to elsewhere may not be
     /// the one running, and reads none (#1238). Every query goes through
