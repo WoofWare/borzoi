@@ -589,7 +589,7 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
     };
     let (mut heads, mut typar_lists) = (Vec::new(), 0);
     for child in children {
-        #[cfg(feature = "test-support")]
+        #[cfg(feature = "walk-audit")]
         crate::test_support::arm_reached(crate::test_support::HeadView::Pattern, child.tag());
         match child {
             LongIdentPatChild::LongIdent(head) => heads.push(head),
@@ -627,7 +627,7 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
         return MemberHead::Unnamed;
     };
     for segment in segments {
-        #[cfg(feature = "test-support")]
+        #[cfg(feature = "walk-audit")]
         crate::test_support::arm_reached(crate::test_support::HeadView::Identifier, segment.tag());
         match segment {
             LongIdentChild::Token(
@@ -649,7 +649,7 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
 
 /// What [`head_name`] decides for a long-identifier pattern, for
 /// `crate::test_support::member_head_name`.
-#[cfg(feature = "test-support")]
+#[cfg(feature = "walk-audit")]
 pub(crate) fn head_name_verdict(
     l: &borzoi_cst::syntax::LongIdentPat,
 ) -> crate::test_support::MemberHeadName {

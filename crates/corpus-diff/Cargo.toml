@@ -36,11 +36,13 @@ serde_json.workspace = true
 tempfile.workspace = true
 
 [dev-dependencies]
-# `accessor-trace`, for the walk audits (`tests/project_resolution/walk_audit.rs`):
+# `accessor-trace`, for the walk audits (`tests/project_resolution/walk_audit_grid.rs`):
 # they live here, not beside their walks, because dev-dependency features
 # reach a crate's examples, and `borzoi-sema`'s instruction-count examples
 # must build as the server does.
 borzoi-cst = { workspace = true, features = ["unstable-union", "accessor-trace"] }
+# And `walk-audit`, so the member-head reader reports the arms it ran.
+borzoi-sema = { workspace = true, features = ["test-support", "walk-audit"] }
 borzoi-assembly.workspace = true
 # The recorder that publishes this crate's generator summary. A dev-dependency
 # so the contract is checked by the real validator rather than by a second copy

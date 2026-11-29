@@ -16,7 +16,9 @@ use std::collections::BTreeSet;
 use borzoi_cst::syntax::{
     AstNode, LongIdentChild, LongIdentPat, LongIdentPatChild, SyntaxKind, SyntaxNode,
 };
-use borzoi_sema::test_support::{HeadView, MemberHeadName, member_head_name};
+use borzoi_sema::test_support::{
+    HeadView, MemberHeadName, member_head_name, record_arms, recording_arms,
+};
 
 /// What a view did during the audited call.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -306,5 +308,35 @@ fn the_member_head_reader_s_arms_are_all_audited() {
         (vec![], vec!["ActivePatName"]),
         "arms of the member-head reader no generated head reaches ({} heads)",
         heads.len()
+    );
+}
+
+/// A panic out of the reader's recording (as a refused read during an audit
+/// raises) leaves recording off, and the next reading sees only its own arms.
+#[test]
+fn a_panic_through_the_reader_s_recording_leaves_it_off() {
+    let panicked = {
+        let _silence = borzoi_oracle_harness::panic_silence::silence_panics_here();
+        std::panic::catch_unwind(|| record_arms(|| panic!("a refused read"))).is_err()
+    };
+    assert!(panicked);
+    assert!(!recording_arms(), "recording outlived the panic");
+    let parsed = parse("module M\ntype System.String with\n    member s.A = 1\n");
+    let head = parsed
+        .root
+        .descendants_of::<LongIdentPat>()
+        .next()
+        .expect("a member head");
+    let reading = member_head_name(&head);
+    assert_eq!(reading.name, MemberHeadName::Named("A".to_owned()));
+    assert!(!recording_arms());
+    assert_eq!(
+        reading.arms,
+        [
+            (HeadView::Pattern, "LongIdent"),
+            (HeadView::Identifier, "Token(Ident)"),
+            (HeadView::Identifier, "Token(Dot)"),
+            (HeadView::Identifier, "Token(Ident)"),
+        ]
     );
 }

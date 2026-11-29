@@ -60,7 +60,7 @@
 //! audit runs, whenever the handle was made.
 //!
 //! **Walk audits live in `borzoi-corpus-diff`**
-//! (`tests/project_resolution/walk_audit.rs`), not beside their walks: this
+//! (`tests/project_resolution/walk_audit_grid.rs`), not beside their walks: this
 //! feature reaches a crate's examples through its dev-dependencies, and
 //! `borzoi-sema`'s instruction-count examples must build as the server does.
 

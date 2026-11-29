@@ -69,7 +69,7 @@ a view, so every view is the walk's; a subtree walk or positional search
 panics during an audit, so a walk makes whole-file scans outside it. Every
 navigation method and iterator of the tree's handles has its role pinned and
 exercised in `tests/all/accessor_audit.rs`, so a new one cannot bypass it.
-Walk audits live in `borzoi-corpus-diff` (`tests/project_resolution/walk_audit.rs`),
+Walk audits live in `borzoi-corpus-diff` (`tests/project_resolution/walk_audit_grid.rs`),
 since the feature reaches a crate's examples through its dev-dependencies and
 `borzoi-sema`'s instruction-count examples must build as the server does.
 
