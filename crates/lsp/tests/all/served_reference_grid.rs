@@ -1,0 +1,232 @@
+//! The reference-list diagnostics, held to the verdict they read (#1176).
+//!
+//! Two diagnostics name `<ProjectReference>`s: a missing referenced project,
+//! from the buffer's evaluation, and a build cycle, from the declared-structure
+//! walk over every node's served evaluation. Each names only references its
+//! verdict holds as the build's: a `Certain` list's items, or the items an
+//! `Incomplete` list retains.
+//!
+//! The grid crosses each diagnostic with every state of the verdict it reads,
+//! a closed enum: the evaluator's `Certain`, `Incomplete` and `Uncertain`, and
+//! for the served verdict, `InnerBuildDiscarded`. The cycle walk puts each
+//! state at the entry and at a transitive node. Each state is reached through
+//! one witness project. Its verdict is asserted first, so a witness that stops
+//! reaching its state fails here rather than passing vacuously. A state that
+//! holds the reference must fire, and any other state must not.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use borzoi::fsproj_diagnostics::{buffer_diagnostics, graph_diagnostics};
+use borzoi::project_deferral::{ProjectEvaluation, ReferencesUnknown};
+use borzoi::sdk_discovery::SdkDiscoveryEnv;
+use borzoi::workspace::Workspace;
+use borzoi_msbuild::observed::Observer;
+use borzoi_verdict::Verdict;
+
+use crate::common::host_fs;
+
+/// The state of a reference verdict a witness reaches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    /// MSBuild's list exactly.
+    Certain,
+    /// Every item the build's, the build possibly having more: an `Include`
+    /// behind a gate on a write the walk refuses to compute.
+    Incomplete,
+    /// An item the build may lack: an unmodelled `Update` that may run.
+    Uncertain,
+    /// Pass 1, kept in place of an inner build: a document that may overwrite
+    /// its `TargetFramework`, with the reference reached only where it is
+    /// empty.
+    InnerBuildDiscarded,
+}
+
+impl State {
+    /// Whether a verdict in this state holds the witness's reference as the
+    /// build's.
+    fn holds(self) -> bool {
+        matches!(self, State::Certain | State::Incomplete)
+    }
+
+    /// A project whose reference to `target` reaches its verdict in this
+    /// state.
+    fn project(self, target: &str) -> String {
+        let reference = format!("<ProjectReference Include=\"{target}\" />");
+        match self {
+            State::Certain => {
+                format!("<Project>\n  <ItemGroup>\n    {reference}\n  </ItemGroup>\n</Project>")
+            }
+            State::Incomplete => format!(
+                "<Project>\n  <PropertyGroup>\n    <Refused>$([System.String]::Copy('x'))</Refused>\n  </PropertyGroup>\n  <ItemGroup>\n    <ProjectReference Include=\"../Other/Other.fsproj\" Condition=\"'$(Refused)' == 'x'\" />\n    {reference}\n  </ItemGroup>\n</Project>"
+            ),
+            State::Uncertain => format!(
+                "<Project>\n  <ItemGroup>\n    {reference}\n    <ProjectReference Update=\"{target}\" Private=\"false\" />\n  </ItemGroup>\n</Project>"
+            ),
+            State::InnerBuildDiscarded => format!(
+                "<Project TreatAsLocalProperty=\"TargetFramework\">\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;net10.0</TargetFrameworks>\n  </PropertyGroup>\n  <ItemGroup Condition=\"'$(TargetFramework)' == ''\">\n    {reference}\n  </ItemGroup>\n  <PropertyGroup>\n    <TargetFramework Condition=\"'$(TargetFramework)' != ''\">net10.0</TargetFramework>\n  </PropertyGroup>\n</Project>"
+            ),
+        }
+    }
+
+    /// Whether `verdict` is in this state.
+    fn reached_by(
+        self,
+        verdict: &Verdict<&[borzoi_msbuild::ResolvedItem], ReferencesUnknown<'_>>,
+    ) -> bool {
+        matches!(
+            (self, verdict),
+            (State::Certain, Verdict::Certain(_))
+                | (
+                    State::Incomplete,
+                    Verdict::Unknown(ReferencesUnknown::Incomplete { .. })
+                )
+                | (
+                    State::Uncertain,
+                    Verdict::Unknown(ReferencesUnknown::Evaluation)
+                )
+                | (
+                    State::InnerBuildDiscarded,
+                    Verdict::Unknown(ReferencesUnknown::InnerBuildDiscarded)
+                )
+        )
+    }
+}
+
+const STATES: [State; 4] = [
+    State::Certain,
+    State::Incomplete,
+    State::Uncertain,
+    State::InnerBuildDiscarded,
+];
+
+/// Projects written into a temporary directory, keyed by their directory and
+/// file name (`"A/A.fsproj"`).
+struct World {
+    _dir: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl World {
+    fn new(projects: &[(&str, &str)]) -> Self {
+        let dir = tempfile::TempDir::new().expect("a temporary directory");
+        let root = host_fs::canonicalize(dir.path()).expect("a canonical temporary directory");
+        for (name, text) in projects {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().expect("a parent")).expect("a directory");
+            std::fs::write(&path, text).expect("a project file");
+        }
+        World { _dir: dir, root }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.root.join(name)
+    }
+
+    fn workspace() -> Workspace {
+        Workspace::with_env_and_extra_build_properties(SdkDiscoveryEnv::default(), HashMap::new())
+    }
+
+    /// Whether the served verdict on `name`'s references is in `state`, and
+    /// what it is.
+    fn verdict_is(&self, name: &str, state: State) -> Result<(), String> {
+        let mut ws = Self::workspace();
+        match ws.project_evaluation(&self.path(name)) {
+            ProjectEvaluation::Evaluated { references, .. } if state.reached_by(&references) => {
+                Ok(())
+            }
+            ProjectEvaluation::Evaluated { references, .. } => {
+                Err(format!("{name}'s verdict is {references:?}, not {state:?}"))
+            }
+            ProjectEvaluation::Failed => Err(format!("{name} does not evaluate")),
+        }
+    }
+}
+
+/// The missing-project diagnostic follows the buffer evaluation's verdict: it
+/// warns on a missing project the verdict holds, and on none it does not.
+/// `InnerBuildDiscarded` is a served-build fact the buffer path does not
+/// carry (#1233), so it has no row here. Each witness is a single-target
+/// project, which both paths serve as the evaluation they ran, so the
+/// workspace's served verdict on it is the buffer evaluation's.
+#[test]
+fn a_missing_project_is_reported_only_where_the_verdict_holds_it() {
+    let mut failures = Vec::new();
+    for state in [State::Certain, State::Incomplete, State::Uncertain] {
+        let text = state.project("../Missing/Missing.fsproj");
+        let world = World::new(&[("A/A.fsproj", &text)]);
+        if let Err(why) = world.verdict_is("A/A.fsproj", state) {
+            failures.push(format!(
+                "{state:?}: the witness no longer reaches it: {why}\n{text}"
+            ));
+            continue;
+        }
+        let ws = World::workspace();
+        let warned = buffer_diagnostics(
+            &text,
+            &world.path("A/A.fsproj"),
+            ws.env(),
+            &ws.build_properties(),
+        )
+        .diagnostics
+        .iter()
+        .any(|d| d.message.contains("referenced project does not exist"));
+        if warned != state.holds() {
+            failures.push(format!(
+                "{state:?}: the missing project was {}:\n{text}",
+                if warned { "reported" } else { "not reported" }
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Where the state sits in the cycle `A → B → A`.
+#[derive(Debug, Clone, Copy)]
+enum Position {
+    /// `A`, the project whose buffer is diagnosed.
+    Entry,
+    /// `B`, reached from it.
+    Transitive,
+}
+
+/// The cycle diagnostic follows every node's served verdict: it reports the
+/// cycle exactly when both edges are ones their verdicts hold.
+#[test]
+fn a_cycle_is_reported_only_along_edges_the_verdicts_hold() {
+    let mut failures = Vec::new();
+    for state in STATES {
+        for position in [Position::Entry, Position::Transitive] {
+            let (a_text, b_text, witness) = match position {
+                Position::Entry => (
+                    state.project("../B/B.fsproj"),
+                    State::Certain.project("../A/A.fsproj"),
+                    "A/A.fsproj",
+                ),
+                Position::Transitive => (
+                    State::Certain.project("../B/B.fsproj"),
+                    state.project("../A/A.fsproj"),
+                    "B/B.fsproj",
+                ),
+            };
+            let world = World::new(&[("A/A.fsproj", &a_text), ("B/B.fsproj", &b_text)]);
+            let case = format!("{state:?} at the {position:?} node");
+            if let Err(why) = world.verdict_is(witness, state) {
+                failures.push(format!("{case}: the witness no longer reaches it: {why}"));
+                continue;
+            }
+            let a = world.path("A/A.fsproj");
+            let graph = World::workspace().project_graph(&a, &Observer::new());
+            let reported = graph_diagnostics(&a_text, &a, &graph)
+                .iter()
+                .any(|d| d.message.contains("project reference cycle"));
+            if reported != state.holds() {
+                failures.push(format!(
+                    "{case}: the cycle was {}:\nA: {a_text}\nB: {b_text}",
+                    if reported { "reported" } else { "not reported" }
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
