@@ -19,8 +19,12 @@ mod common;
 use std::collections::BTreeSet;
 
 use borzoi_msbuild::MsbuildVersion;
+use borzoi_oracle_harness::alloc_limit::{self, LimitedAlloc};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 use common::{Oracle, SplitMix64};
+
+#[global_allocator]
+static ALLOC: LimitedAlloc = LimitedAlloc;
 
 /// The hostile values [`file_version_sweep`] does not draw. The oracle's
 /// `expand` op writes `V` as a property body, which MSBuild evaluates, so a
@@ -196,4 +200,28 @@ fn file_version_sweep() {
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
          msbuild_version_parse_diff",
     );
+}
+
+/// `from_file_version` allocates nothing, whatever it is handed: it reads a
+/// string of many separators field by field, and refuses it at its fifth, so
+/// an attribute of a megabyte of dots costs no memory to decline.
+#[test]
+fn reading_a_file_version_allocates_nothing() {
+    let inputs = [
+        "18.9.11.42413".to_owned(),
+        ".".repeat(1 << 20),
+        "1.".repeat(1 << 19),
+        format!("18.9.11{}", ".0".repeat(1 << 18)),
+        "9".repeat(1 << 20),
+        String::new(),
+    ];
+    for input in &inputs {
+        let before = alloc_limit::thread_allocations();
+        let read = std::hint::black_box(MsbuildVersion::from_file_version(std::hint::black_box(
+            input,
+        )));
+        let made = alloc_limit::thread_allocations() - before;
+        assert_eq!(made, 0, "{} bytes: {made} allocations", input.len());
+        assert_eq!(read.is_some(), input == "18.9.11.42413");
+    }
 }

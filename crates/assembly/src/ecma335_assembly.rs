@@ -5205,7 +5205,8 @@ const CORE_LIBRARIES: [(&str, [u8; 8]); 4] = [
 ///
 /// The attribute counted is the runtime's own type: a constructor `MemberRef`
 /// of a `TypeRef` named `System.Reflection.AssemblyFileVersionAttribute`
-/// whose scope is a reference to one of [`CORE_LIBRARIES`], culture-neutral,
+/// whose scope is a reference to a core library (`System.Runtime`,
+/// `System.Private.CoreLib`, `mscorlib` or `netstandard`), culture-neutral,
 /// with its public-key token. `Ok(None)` when no attribute names that type
 /// with any scope: a type of that name the assembly defines itself is
 /// another type, which reflection does not match. A reference to that name in

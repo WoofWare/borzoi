@@ -500,14 +500,6 @@ const TABLE: &[(Dimension, Value, &str)] = &[
         },
         "a list of twenty thousand elements",
     ),
-    (
-        Dimension::LongValue,
-        Value {
-            text: Text::Repeat(".1", 20_001),
-            write: Write::Final,
-        },
-        "a version of twenty thousand fields",
-    ),
 ];
 
 /// The alphabet of hostile property values.
