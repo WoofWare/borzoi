@@ -188,7 +188,7 @@ fn patched(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
 /// through a reference to a core library by name and public-key token: a
 /// `Microsoft.Build.dll` whose `System.Runtime` reference is renamed, or
 /// whose reference token is changed, names a namesake whose identity with it
-/// is not established, and reads no file version.
+/// is not established, and establishes no file version.
 #[test]
 fn a_file_version_attribute_of_another_assembly_is_not_read() {
     let sdk = sdk_dirs()
@@ -202,7 +202,7 @@ fn a_file_version_attribute_of_another_assembly_is_not_read() {
     );
     let renamed = patched(&bytes, b"\0System.Runtime\0", b"\0System.Runtimf\0");
     assert!(
-        assembly_file_version(&renamed).is_err(),
+        matches!(assembly_file_version(&renamed), Ok(None)),
         "a reference renamed away from System.Runtime"
     );
     let token = [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a];
@@ -214,7 +214,62 @@ fn a_file_version_attribute_of_another_assembly_is_not_read() {
     other_blob.extend(other);
     let retokened = patched(&bytes, &blob, &other_blob);
     assert!(
-        assembly_file_version(&retokened).is_err(),
+        matches!(assembly_file_version(&retokened), Ok(None)),
         "a System.Runtime reference with another public-key token"
     );
+}
+
+/// The attribute counts only as reflection instantiates it: an instance
+/// `.ctor(string)`. A `Microsoft.Build.dll` whose constructor reference is
+/// renamed, or whose `(string)` constructor signature is made static,
+/// establishes no file version.
+#[test]
+fn only_an_instance_string_constructor_is_read() {
+    let sdk = sdk_dirs()
+        .into_iter()
+        .next_back()
+        .expect("an SDK under DOTNET_ROOT");
+    let bytes = std::fs::read(sdk.join("Microsoft.Build.dll")).expect("read Microsoft.Build.dll");
+    let renamed = patched(&bytes, b"\0.ctor\0", b"\0.ctos\0");
+    assert!(
+        matches!(assembly_file_version(&renamed), Ok(None)),
+        "a constructor reference named otherwise"
+    );
+    // The blob of `instance void (string)`: its length, `HASTHIS`, one
+    // parameter, `void`, `string`.
+    let made_static = patched(&bytes, &[4, 0x20, 1, 1, 0x0e], &[4, 0x00, 1, 1, 0x0e]);
+    assert!(
+        matches!(assembly_file_version(&made_static), Ok(None)),
+        "a static constructor signature"
+    );
+}
+
+/// `System.Private.CoreLib` defines `AssemblyFileVersionAttribute` itself, and
+/// its own assembly attribute is of that local type: whether it is the type
+/// reflection looks for is not established here, so it reads none, though the
+/// version resource carries a file version.
+#[test]
+fn the_core_library_establishes_no_file_version() {
+    let root = std::env::var_os("DOTNET_ROOT")
+        .map(PathBuf::from)
+        .expect("DOTNET_ROOT unset — run under `nix develop`");
+    let runtimes: Vec<PathBuf> =
+        std::fs::read_dir(root.join("shared").join("Microsoft.NETCore.App"))
+            .expect("DOTNET_ROOT has a shared runtime")
+            .map(|entry| entry.expect("list the runtimes").path())
+            .collect();
+    assert!(!runtimes.is_empty(), "no runtime under DOTNET_ROOT");
+    for runtime in runtimes {
+        let dll = runtime.join("System.Private.CoreLib.dll");
+        let bytes = std::fs::read(&dll).unwrap_or_else(|e| panic!("read {dll:?}: {e}"));
+        assert!(
+            version_string(&bytes, "FileVersion").is_some(),
+            "{dll:?} carries a file version"
+        );
+        assert!(
+            matches!(assembly_file_version(&bytes), Ok(None)),
+            "{dll:?}: {:?}",
+            assembly_file_version(&bytes)
+        );
+    }
 }

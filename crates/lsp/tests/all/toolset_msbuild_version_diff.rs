@@ -200,3 +200,46 @@ fn only_the_running_sdk_is_read() {
         assert_eq!(read(dir), None, "{dir:?} is not the running SDK");
     }
 }
+
+/// A root `global.json`'s `sdk.paths` routes to ahead of the host's is one a
+/// host older than .NET 10 does not run from, so the discovery's reader reads
+/// none there, though the SDK is the very one the host holds; the host's
+/// root, picked first, reads.
+#[test]
+fn an_sdk_paths_root_other_than_the_host_reads_none() {
+    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
+    let host_sdk = host_fs::canonicalize(root.join("sdk").join("10.0.401")).expect("canonicalise");
+    for (paths, expected) in [
+        (r#"["alt", "$host$"]"#, None),
+        (r#"["$host$", "alt"]"#, Some("18.9.11")),
+    ] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            tmp.path().join("global.json"),
+            format!(
+                r#"{{"sdk":{{"version":"10.0.401","rollForward":"disable","paths":{paths}}}}}"#
+            ),
+        )
+        .unwrap();
+        let project = tmp.path().join("Demo.fsproj");
+        std::fs::write(&project, "<Project Sdk=\"Microsoft.NET.Sdk\" />").unwrap();
+        std::fs::create_dir_all(tmp.path().join("alt").join("sdk")).unwrap();
+        std::os::unix::fs::symlink(
+            &host_sdk,
+            tmp.path().join("alt").join("sdk").join("10.0.401"),
+        )
+        .unwrap();
+        let env = SdkDiscoveryEnv {
+            dotnet_root: Some(root.clone()),
+            ..SdkDiscoveryEnv::from_process_env()
+        };
+        let discovery = SdkDiscovery::for_project(&project, &env, &Observer::default())
+            .expect("discovery under the devshell's root");
+        let read = discovery
+            .toolset_msbuild_version(&host_sdk, &Observer::default())
+            .map(|v| v.to_string());
+        assert_eq!(read.as_deref(), expected, "sdk.paths {paths}");
+    }
+}

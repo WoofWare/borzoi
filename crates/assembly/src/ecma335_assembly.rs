@@ -5196,23 +5196,29 @@ const CORE_LIBRARIES: [(&str, [u8; 8]); 4] = [
     ),
 ];
 
-/// The `[AssemblyFileVersion]` string of the assembly in `bytes`: what .NET's
+/// The `[AssemblyFileVersion]` string of the assembly in `bytes`, where it
+/// can be established: what .NET's
 /// `Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()` reads, and
 /// what MSBuild defines its reserved `MSBuildVersion` from, for its own
 /// `Microsoft.Build.dll` (`MSBuildAssemblyFileVersion`). Read from the
 /// assembly's manifest, references and attributes alone, without the type and
 /// member walk [`Ecma335Assembly::parse`] makes.
 ///
-/// The attribute counted is the runtime's own type: a constructor `MemberRef`
-/// of a `TypeRef` named `System.Reflection.AssemblyFileVersionAttribute`
-/// whose scope is a reference to a core library (`System.Runtime`,
-/// `System.Private.CoreLib`, `mscorlib` or `netstandard`), culture-neutral,
-/// with its public-key token. `Ok(None)` when no attribute names that type
-/// with any scope: a type of that name the assembly defines itself is
-/// another type, which reflection does not match. A reference to that name in
-/// any other assembly, whose identity with the runtime's type cannot be
-/// established here, is an error, as are a second occurrence and a blob that
-/// is not one string.
+/// `Ok(Some)` only for exactly one assembly attribute of the runtime's own
+/// type, instantiated as reflection instantiates it:
+/// - its constructor is a `MemberRef` named `.ctor` of a `TypeRef` named
+///   `System.Reflection.AssemblyFileVersionAttribute`, whose scope is a
+///   reference to a core library (`System.Runtime`, `System.Private.CoreLib`,
+///   `mscorlib` or `netstandard`), culture-neutral, with its public-key token;
+/// - the constructor's signature is an instance method of the default calling
+///   convention returning `void`, of one unmodified `string` parameter;
+/// - the blob holds that one string, not null, and no named argument.
+///
+/// An attribute of a type this image defines, under that name or another, is
+/// not counted: a namesake is another type, and the runtime's own type, which
+/// `System.Private.CoreLib` defines, is not established here. `Ok(None)` makes
+/// no claim: the attribute may be absent, or present in a form this does not
+/// read. `Err` only for an image the reader cannot read.
 pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError> {
     const NAMESPACE: &str = "System.Reflection";
     const NAME: &str = "AssemblyFileVersionAttribute";
@@ -5222,7 +5228,21 @@ pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError
             detail: format!("assembly reader: {e}"),
         },
     })?;
-    let unsupported = |detail: String| ImportError::UnsupportedEcmaLayout { detail };
+    let named = |name: &TypeName| name.namespace == NAMESPACE && name.name == NAME;
+    let string_ctor = |name: &str, sig: Option<&DecodedMethodSig>| {
+        name == ".ctor"
+            && sig.is_some_and(|sig| {
+                sig.has_this
+                    && !sig.explicit_this
+                    && sig.calling_convention == CallConv::Default
+                    && matches!(&sig.return_type, RetType::Void(mods) if mods.is_empty())
+                    && matches!(
+                        sig.param_types.as_slice(),
+                        [ModifiedType { mods, ty: TypeSig::Primitive(SigPrimitive::String) }]
+                            if mods.is_empty()
+                    )
+            })
+    };
     let widths = EnumWidths::new();
     let mut found: Option<String> = None;
     for raw in &scope.assembly_attributes {
@@ -5231,7 +5251,7 @@ pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError
         else {
             continue;
         };
-        if attribute.owner.namespace != NAMESPACE || attribute.owner.name != NAME {
+        if !named(&attribute.owner) {
             continue;
         }
         let core = match attribute.owner_scope {
@@ -5246,23 +5266,19 @@ pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError
             }
             _ => false,
         };
-        if !core {
-            return Err(unsupported(format!(
-                "{NAMESPACE}.{NAME} referenced from {:?}, not a core library",
-                attribute.owner_scope
-            )));
+        if !core || !string_ctor(&attribute.ctor_name, attribute.ctor_signature.as_ref()) {
+            return Ok(None);
         }
-        let decoded = attribute
-            .decoded
-            .map_err(|e| unsupported(format!("{NAME} decode: {e:?}")))?;
-        let [FixedArg::String(Some(value))] = decoded.fixed_args.as_slice() else {
-            return Err(unsupported(format!(
-                "{NAME} expected one string, got: {:?}",
-                decoded.fixed_args
-            )));
+        let Ok(decoded) = attribute.decoded else {
+            return Ok(None);
+        };
+        let ([FixedArg::String(Some(value))], []) =
+            (decoded.fixed_args.as_slice(), decoded.named_args.as_slice())
+        else {
+            return Ok(None);
         };
         if found.replace(value.clone()).is_some() {
-            return Err(unsupported(format!("{NAME} occurs twice")));
+            return Ok(None);
         }
     }
     Ok(found)

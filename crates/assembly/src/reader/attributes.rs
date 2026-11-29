@@ -249,11 +249,14 @@ impl Image {
 
 /// An attribute whose constructor is a `MemberRef` of a type another image
 /// defines: the type, the scope its `TypeRef` names (`None` for one outside
-/// the modelled subset), and the decoded blob.
+/// the modelled subset), the constructor's name and signature, and the
+/// decoded blob.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MemberRefAttribute {
     pub(crate) owner: TypeName,
     pub(crate) owner_scope: Option<super::model::RefScope>,
+    pub(crate) ctor_name: String,
+    pub(crate) ctor_signature: Option<super::signature::DecodedMethodSig>,
     pub(crate) decoded: Result<DecodedAttribute, AttrError>,
 }
 
@@ -279,12 +282,15 @@ pub(crate) fn decode_member_ref_attribute(
     let owner_row = type_refs.get(r as usize)?;
     let owner = owner_row.name.clone();
     let owner_scope = owner_row.scope.as_ref().ok().copied();
+    let ctor_name = member_ref.name.clone();
     let sig = match member_ref.signature.as_ref() {
         Ok(sig) => sig,
         Err(e) => {
             return Some(MemberRefAttribute {
                 owner,
                 owner_scope,
+                ctor_name,
+                ctor_signature: None,
                 decoded: Err(AttrError::BadCtorSignature(*e)),
             });
         }
@@ -303,6 +309,8 @@ pub(crate) fn decode_member_ref_attribute(
     Some(MemberRefAttribute {
         owner,
         owner_scope,
+        ctor_name,
+        ctor_signature: Some(sig.clone()),
         decoded,
     })
 }

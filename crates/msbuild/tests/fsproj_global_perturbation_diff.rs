@@ -657,6 +657,7 @@ fn evaluate_both(
             &common::oracle_environment(),
             sdk_resolver,
             None,
+            None,
             Some(&startup.dir),
             &ReadProbe::default(),
         )
@@ -1280,6 +1281,7 @@ fn compile_items_are_exact_or_declined_under_every_global_set() {
                         .expect("a project path spelt as its full path"),
                     &extra,
                     &common::oracle_environment(),
+                    None,
                     None,
                     None,
                     Some(&startup.dir),

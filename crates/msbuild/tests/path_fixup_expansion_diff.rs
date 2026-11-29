@@ -1183,7 +1183,8 @@ fn grade(world: &mut World, point: &Point) -> Seen {
         ..ReadProbe::default()
     };
     let with_imports = parse_fsproj_with_imports(&file, &extra, &env, None, globs).ok();
-    let served_reads = parse_fsproj_reads(&file, &extra, &env, None, globs, None, &probe).ok();
+    let served_reads =
+        parse_fsproj_reads(&file, &extra, &env, None, globs, None, None, &probe).ok();
     let pure = parse_fsproj(&file, &extra, &env).ok();
     let moved = theirs.iter().any(|answer| answer != &theirs[0]);
     let own_backslash = point.xml.contains('\\');
@@ -1286,6 +1287,7 @@ fn grade(world: &mut World, point: &Point) -> Seen {
             &env,
             None,
             globs,
+            None,
             Some(&world.starts[start].dir),
             &probe,
         )
@@ -2236,6 +2238,7 @@ fn sdk_output_paths_moved_by_the_startup_directory_are_pinned() {
             &HashMap::new(),
             &env,
             Some(sdk_resolver),
+            None,
             None,
             Some(dir),
             &ReadProbe::default(),

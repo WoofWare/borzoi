@@ -609,3 +609,55 @@ fn nothing_displaces_the_msbuild_version_and_an_earlier_read_declines() {
         result.property("Early")
     );
 }
+
+/// The evaluation probe walks with the toolset reader too
+/// (`test_support::parse_fsproj_reads`): with one present it reads the seeded
+/// `MSBuildVersion`, and leaves the project the unprobed walk publishes.
+#[test]
+fn the_probe_walks_with_the_toolset_reader() {
+    let tmp = TempDir::new().unwrap();
+    toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        &format!(r#"<Project Sdk="MySdk">{COPY_MSBUILD_VERSION}</Project>"#),
+    );
+    let asked = RefCell::new(Vec::new());
+    let reader = text_reader(&asked);
+    let unprobed = parse_with_toolset(
+        &project_path,
+        canonical_sdk(tmp.path(), "10.0.401"),
+        HashMap::new(),
+        Some(&reader),
+    );
+    let canon_project = canon(&project_path);
+    let source = host_fs::read_to_string(&project_path).unwrap();
+    let sdk = canonical_sdk(tmp.path(), "10.0.401");
+    let resolver = |name: &str, _observer: &crate::observed::Observer| sdk(name);
+    let probe = crate::evaluator::reads::ReadProbe {
+        properties: vec!["MSBuildVersion".to_owned()],
+        item_types: Vec::new(),
+        targets: Vec::new(),
+        execute: None,
+    };
+    let (probed, reads) = crate::test_support::parse_fsproj_reads(
+        &crate::ProjectFile::buffer(&canon_project, &source)
+            .expect("a project path spelt as its full path"),
+        &HashMap::new(),
+        &HashMap::new(),
+        Some(&resolver),
+        None,
+        Some(&reader),
+        None,
+        &probe,
+    )
+    .expect("well-formed XML parses");
+    assert_eq!(committed_seen(&probed), Some("18.9.11"));
+    assert_eq!(
+        reads.properties["MSBuildVersion"].value(),
+        Some("18.9.11"),
+        "{:?}",
+        reads.properties["MSBuildVersion"]
+    );
+    assert_eq!(probed.properties, unprobed.properties);
+}

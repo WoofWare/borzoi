@@ -757,7 +757,12 @@ impl SdkDiscovery {
     /// toolset by an import path's shape, which a directory other than the
     /// running SDK can share (a NuGet package under `…/sdk/<version>/Sdks/…`,
     /// say): that one's assembly is not the MSBuild evaluating the project.
-    /// Every query goes through `observer`.
+    ///
+    /// The root picked must also be the host root ([`Self::host_root`]): a
+    /// host older than .NET 10 ignores `global.json`'s `sdk.paths` and runs
+    /// from its own root, so an SDK `sdk.paths` routes to elsewhere may not be
+    /// the one running, and reads none (#1238). Every query goes through
+    /// `observer`.
     pub fn toolset_msbuild_version(
         &self,
         version_dir: &Path,
@@ -770,6 +775,9 @@ impl SdkDiscovery {
         for root in &self.roots {
             match running_sdk_dir(root, Some(&self.spec), observer) {
                 Ok(dir) => {
+                    if self.host_root.as_ref() != Some(root) {
+                        return None;
+                    }
                     running = Some(dir);
                     break;
                 }
