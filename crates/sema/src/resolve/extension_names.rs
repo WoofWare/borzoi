@@ -589,6 +589,8 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
     };
     let (mut heads, mut typar_lists) = (Vec::new(), 0);
     for child in children {
+        #[cfg(feature = "test-support")]
+        crate::test_support::arm_reached(crate::test_support::HeadView::Pattern, child.tag());
         match child {
             LongIdentPatChild::LongIdent(head) => heads.push(head),
             LongIdentPatChild::TyparDecls(_) => typar_lists += 1,
@@ -625,6 +627,8 @@ fn head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHead {
         return MemberHead::Unnamed;
     };
     for segment in segments {
+        #[cfg(feature = "test-support")]
+        crate::test_support::arm_reached(crate::test_support::HeadView::Identifier, segment.tag());
         match segment {
             LongIdentChild::Token(
                 LongIdentToken::Ident

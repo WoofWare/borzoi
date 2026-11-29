@@ -28,13 +28,49 @@ pub enum MemberHeadName {
     Other(&'static str),
 }
 
+/// Which of a member head's two views a reader's loop was matching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum HeadView {
+    /// The long-identifier pattern's.
+    Pattern,
+    /// Its head identifier's.
+    Identifier,
+}
+
+thread_local! {
+    /// The arms the member-head reader reached during a [`member_head_name`].
+    static ARMS: std::cell::RefCell<Option<Vec<(HeadView, &'static str)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The member-head reader is about to match a child of `view` in the variant
+/// whose tag is `tag`: recorded while a [`member_head_name`] runs.
+pub(crate) fn arm_reached(view: HeadView, tag: &'static str) {
+    ARMS.with(|a| {
+        if let Some(arms) = a.borrow_mut().as_mut() {
+            arms.push((view, tag));
+        }
+    });
+}
+
+/// What the member-head reader decided for `l`, and every arm it reached: the
+/// view and tag of each child its loops matched, in order, so a test knows
+/// which arms ran rather than which children the views hold.
+pub struct MemberHeadReading {
+    pub name: MemberHeadName,
+    pub arms: Vec<(HeadView, &'static str)>,
+}
+
 /// The name the extension-name pass reads off the member head `l`
 /// (`extension_names::head_name`). A walk that must decline on a child it
 /// does not account for: `borzoi-corpus-diff`'s walk audit holds it to
 /// reading no node it did not view (#1161), there rather than here so that
 /// this crate's measured examples never link the audit's tracing.
-pub fn member_head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadName {
-    crate::resolve::head_name_verdict(l)
+pub fn member_head_name(l: &borzoi_cst::syntax::LongIdentPat) -> MemberHeadReading {
+    let outer = ARMS.with(|a| a.borrow_mut().replace(Vec::new()));
+    let name = crate::resolve::head_name_verdict(l);
+    let arms = ARMS.with(|a| std::mem::replace(&mut *a.borrow_mut(), outer).unwrap_or_default());
+    MemberHeadReading { name, arms }
 }
 
 /// Which input of the extension-scope gate declines a call of a method named

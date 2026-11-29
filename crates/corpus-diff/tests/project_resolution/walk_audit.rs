@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use borzoi_cst::syntax::{
     AstNode, LongIdentChild, LongIdentPat, LongIdentPatChild, SyntaxKind, SyntaxNode,
 };
-use borzoi_sema::test_support::{MemberHeadName, member_head_name};
+use borzoi_sema::test_support::{HeadView, MemberHeadName, member_head_name};
 
 /// What a view did during the audited call.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -29,8 +29,8 @@ enum View {
 /// The extension-name pass's member-head reader reads no node it did not
 /// view, over member heads of every shape it decides, each pinned to the path
 /// the audited call itself took: its result, and what the views it called
-/// did. Recovered heads included. Every variant of both views is reached by
-/// some fixture, or named as one no member head holds.
+/// did. Recovered heads included. Which variants the reader's arms reach is
+/// [`the_member_head_reader_s_arms_are_all_audited`]'s.
 #[test]
 fn the_member_head_reader_reads_no_node_it_did_not_view() {
     use View::{NotCalled, Refused, Whole};
@@ -50,8 +50,7 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
         ),
         ("static member B () = 2", named("B"), Whole, Whole),
         ("member x.A.B.C y = 0", named("C"), Whole, Whole),
-        // One row per argument-pattern kind the parser puts under a member
-        // head, so every arm of the reader runs (the coverage check below).
+        // An argument of each common kind.
         ("member x.F _ = 1", named("F"), Whole, Whole),
         ("member x.F [a] = 1", named("F"), Whole, Whole),
         ("member x.F null = 1", named("F"), Whole, Whole),
@@ -106,7 +105,6 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
         // Recovery leaves the `)` debris inside the head identifier.
         ("member x.A.)(+) y = 0", unnamed.clone(), Whole, Refused),
     ];
-    let (mut pattern_tags, mut identifier_tags) = (BTreeSet::new(), BTreeSet::new());
     for (head, expected, pattern_view, head_view) in heads {
         let src = format!("module M\ntype System.String with\n    {head}\n");
         let parsed = parse(&src);
@@ -123,13 +121,8 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
                         .is_some_and(|m| m.kind() == SyntaxKind::MEMBER_DEFN)
             })
             .unwrap_or_else(|| panic!("{head:?} has a member head"));
-        if let Ok(children) = member_head.view() {
-            pattern_tags.extend(children.iter().map(|c| c.tag()));
-        }
-        if let Some(Ok(children)) = member_head.head().map(|h| h.view()) {
-            identifier_tags.extend(children.iter().map(|c| c.tag()));
-        }
-        let (result, seen) = audit(|| member_head_name(&member_head));
+        let (reading, seen) = audit(|| member_head_name(&member_head));
+        let result = reading.name;
         let what =
             |node: &SyntaxNode| match (seen.classified.contains(node), seen.refused.contains(node))
             {
@@ -160,21 +153,158 @@ fn the_member_head_reader_reads_no_node_it_did_not_view() {
             );
         }
     }
-    // Every variant of both views is reached by some member head, but those
-    // the parser never puts in one, each with the reason.
-    let unreached = |tags: &[&'static str], seen: &BTreeSet<&'static str>| -> Vec<&'static str> {
-        tags.iter().copied().filter(|t| !seen.contains(t)).collect()
+}
+
+/// Where a fragment goes in a generated member head.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    /// The head identifier (after `member`).
+    Head,
+    /// Straight after the head, with no space (type parameters, an adjacent
+    /// argument).
+    Adjacent,
+    /// An argument, after a space.
+    Arg,
+}
+
+/// Spellings that may place each child variant of the two views under a
+/// member head, keyed by the variant's tag. Held to the views' `TAGS`, so a
+/// variant the views come to declare needs spellings before this passes.
+const PATTERN_FRAGMENTS: &[(&str, &[(Place, &str)])] = {
+    use Place::{Adjacent, Arg, Head};
+    &[
+        (
+            "LongIdent",
+            &[(Head, "x.F"), (Head, "F"), (Head, "x.A.B"), (Head, "(+)")],
+        ),
+        ("ActivePatName", &[(Head, "x.(|A|_|)"), (Head, "(|A|_|)")]),
+        ("TyparDecls", &[(Adjacent, "<'a>")]),
+        ("NamePatPairs", &[(Arg, "(a = 1)"), (Adjacent, "(a = 1)")]),
+        ("NamedPat", &[(Arg, "a")]),
+        ("LongIdentPat", &[(Arg, "A.B")]),
+        ("WildcardPat", &[(Arg, "_")]),
+        ("ParenPat", &[(Arg, "(a)")]),
+        ("ConstPat", &[(Arg, "1")]),
+        ("NullPat", &[(Arg, "null")]),
+        ("TuplePat", &[(Arg, "struct (a, b)"), (Arg, "a, b")]),
+        ("ArrayOrListPat", &[(Arg, "[a]")]),
+        ("RecordPat", &[(Arg, "{A = a}")]),
+        ("QuotePat", &[(Arg, "<@ 1 @>")]),
+        ("OptionalValPat", &[(Arg, "?a")]),
+        // The lex filter's zero-width virtual before an adjacent argument,
+        // and debris with text.
+        ("Token(Error)", &[(Adjacent, "(a)"), (Arg, ")")]),
+    ]
+};
+
+const IDENTIFIER_FRAGMENTS: &[(&str, &[(Place, &str)])] = {
+    use Place::Head;
+    &[
+        (
+            "ActivePatName",
+            &[(Head, "x.A.(|B|_|)"), (Head, "A.(|B|_|)")],
+        ),
+        ("Token(Ident)", &[(Head, "x.F")]),
+        ("Token(Dot)", &[(Head, "x.F")]),
+        ("Token(New)", &[(Head, "x.new")]),
+        ("Token(LParen)", &[(Head, "x.(+)")]),
+        ("Token(RParen)", &[(Head, "x.(+)")]),
+    ]
+};
+
+/// Every member head the fragments compose: each head spelling, with or
+/// without each adjacent fragment, then up to two arguments.
+fn generated_heads() -> Vec<String> {
+    let all = || {
+        PATTERN_FRAGMENTS
+            .iter()
+            .chain(IDENTIFIER_FRAGMENTS)
+            .flat_map(|(_, f)| f.iter())
+    };
+    let of = |place: Place| -> BTreeSet<&'static str> {
+        all()
+            .filter(|(p, _)| *p == place)
+            .map(|(_, s)| *s)
+            .collect()
+    };
+    let (heads, adjacent, args) = (of(Place::Head), of(Place::Adjacent), of(Place::Arg));
+    let mut arg_runs: Vec<String> = vec![String::new()];
+    for a in &args {
+        arg_runs.push(format!(" {a}"));
+        for b in &args {
+            arg_runs.push(format!(" {a} {b}"));
+        }
+    }
+    let mut out = Vec::new();
+    for head in &heads {
+        for adj in std::iter::once("").chain(adjacent.iter().copied()) {
+            for run in &arg_runs {
+                out.push(format!("member {head}{adj}{run} = 1"));
+            }
+        }
+    }
+    out
+}
+
+/// Every arm of the member-head reader that some generated member head
+/// reaches runs under the audit, and reads no node it did not view. The
+/// heads are composed from a spelling of each variant of both views (the
+/// fragment tables, held to the views' `TAGS`); the arms reached are those
+/// the reader's own loops report, not the views' children, so an arm is
+/// credited only where it ran. The variants no generated head reaches are
+/// the generator's to find, and are pinned here so a change either way shows.
+#[test]
+fn the_member_head_reader_s_arms_are_all_audited() {
+    let keys = |t: &'static [(&'static str, &'static [(Place, &'static str)])]| {
+        t.iter().map(|(k, _)| *k).collect::<Vec<&'static str>>()
     };
     assert_eq!(
-        unreached(LongIdentPatChild::TAGS, &pattern_tags),
-        // A tuple of arguments is parenthesised in a member head.
-        ["TuplePat"],
-        "member-head pattern variants no fixture reaches"
+        keys(PATTERN_FRAGMENTS),
+        LongIdentPatChild::TAGS,
+        "a spelling per pattern variant"
     );
     assert_eq!(
-        unreached(LongIdentChild::TAGS, &identifier_tags),
-        // An active pattern's name sits beside a member head's identifier.
-        ["ActivePatName"],
-        "member-head identifier variants no fixture reaches"
+        keys(IDENTIFIER_FRAGMENTS),
+        LongIdentChild::TAGS,
+        "a spelling per identifier variant"
+    );
+    let mut reached: BTreeSet<(HeadView, &'static str)> = BTreeSet::new();
+    let heads = generated_heads();
+    for head in &heads {
+        let src = format!("module M\ntype System.String with\n    {head}\n");
+        let parsed = parse(&src);
+        let member_heads = parsed.root.descendants_of::<LongIdentPat>().filter(|l| {
+            let parent = l.syntax().parent();
+            parent
+                .as_ref()
+                .is_some_and(|p| p.kind() == SyntaxKind::GET_SET_MEMBER)
+                || parent
+                    .and_then(|b| b.parent())
+                    .is_some_and(|m| m.kind() == SyntaxKind::MEMBER_DEFN)
+        });
+        for l in member_heads {
+            let (reading, seen) = audit(|| member_head_name(&l));
+            assert!(
+                seen.unaccounted().is_empty(),
+                "{head:?}: the reader read {:?} without viewing it",
+                seen.unaccounted()
+            );
+            reached.extend(reading.arms);
+        }
+    }
+    let unreached = |view: HeadView, tags: &[&'static str]| -> Vec<&'static str> {
+        tags.iter()
+            .copied()
+            .filter(|t| !reached.contains(&(view, *t)))
+            .collect()
+    };
+    assert_eq!(
+        (
+            unreached(HeadView::Pattern, LongIdentPatChild::TAGS),
+            unreached(HeadView::Identifier, LongIdentChild::TAGS),
+        ),
+        (vec![], vec!["ActivePatName"]),
+        "arms of the member-head reader no generated head reaches ({} heads)",
+        heads.len()
     );
 }
