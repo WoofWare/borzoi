@@ -81,6 +81,10 @@ fn json_string(text: &str) -> String {
     out
 }
 
+/// What hostfxr's trace says, from the start of a line, where it resolves an
+/// SDK: the directory follows, in brackets.
+const RESOLVED: &str = "SDK path resolved to [";
+
 /// What hostfxr's trace says where it resolves no SDK (for `"paths": []`, or
 /// a pin no root holds).
 const NO_SDK: &str = "The command could not be loaded, possibly because:";
@@ -126,34 +130,36 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
         .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
-    let resolved = text.lines().find_map(|line| {
-        line.strip_prefix("SDK path resolved to [")
-            .and_then(|rest| rest.strip_suffix(']'))
-    });
-    let accepted = !text.lines().any(|line| line.contains(DISCARDED));
-    if let Some(dir) = resolved {
-        return HostAnswer {
-            pick: Some(
-                Path::new(dir)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .expect("a resolved SDK directory has a name")
-                    .to_owned(),
-            ),
-            accepted,
-        };
-    }
-    // None only on the host's own word that it found no SDK: a trace that
-    // says neither is no answer, and fails the oracle.
-    assert!(
-        text.lines().any(|line| line.contains(NO_SDK)),
-        "an inconclusive hostfxr trace in {}:\n{text}",
-        dir.display()
-    );
-    HostAnswer {
-        pick: None,
-        accepted,
-    }
+    // The outcome is the first line, from its start, that names an SDK
+    // resolved or none; a trace that says neither is no answer, and fails the
+    // oracle. Whether the settings were taken is read from the resolution
+    // before it alone: where no SDK resolves, the host prints the file's
+    // `errorMessage` after the outcome (indented), and that text is the
+    // file's, not the host's.
+    let lines: Vec<&str> = text.lines().collect();
+    let outcome = lines
+        .iter()
+        .position(|line| line.starts_with(RESOLVED) || line.starts_with(NO_SDK))
+        .unwrap_or_else(|| {
+            panic!(
+                "an inconclusive hostfxr trace in {}:\n{text}",
+                dir.display()
+            )
+        });
+    let accepted = !lines[..outcome]
+        .iter()
+        .any(|line| line.starts_with(DISCARDED));
+    let pick = lines[outcome]
+        .strip_prefix(RESOLVED)
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(|resolved| {
+            Path::new(resolved)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a resolved SDK directory has a name")
+                .to_owned()
+        });
+    HostAnswer { pick, accepted }
 }
 
 /// What we make of `text` as the `global.json` in `dir` of an install at
@@ -333,6 +339,23 @@ fn cases(
             ),
             BTreeSet::new(),
         ));
+    }
+    // An `errorMessage` that spells each of the trace lines the oracle reads,
+    // where no SDK resolves, so that the host prints it, and where the pin
+    // resolves.
+    for marker in [
+        RESOLVED.to_owned() + "/elsewhere/sdk/1.0.100]",
+        NO_SDK.to_owned(),
+        DISCARDED.to_owned()
+            + ": the latest installed .NET SDK (including prereleases) will be used",
+    ] {
+        let message = json_string(&marker);
+        for companions in [r#""paths":[]"#.to_owned(), format!(r#""version":"{pin}""#)] {
+            out.push((
+                format!(r#"{companions},"errorMessage":{message}"#),
+                BTreeSet::new(),
+            ));
+        }
     }
     if hostile {
         let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
