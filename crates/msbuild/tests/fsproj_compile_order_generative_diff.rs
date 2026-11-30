@@ -803,6 +803,8 @@ fn shared() -> &'static Shared {
 /// SDK 8 and an SDK 10, so a devshell that loses one fails here.
 #[test]
 fn every_sdk_oracle_runs_that_sdks_msbuild() {
+    // Every SDK, read here directly: this is the oracles' identity, not a
+    // count a check could meet for another SDK ([`per_sdk`]).
     let sdks = &shared().sdks;
     let versions: Vec<&str> = sdks.iter().map(|sdk| sdk.version.as_str()).collect();
     for major in ["8", "10"] {
@@ -857,6 +859,8 @@ fn every_sdk_layout_reaches_our_evaluator_as_that_sdks() {
         sdk_targets: Vec::new(),
     };
     let mut failures = Vec::new();
+    // Every SDK, each held to the same assertion: a per-SDK check outside
+    // [`per_sdk`] because it asserts on each, and counts nothing.
     for sdk in &shared().sdks {
         let (_laid, parsed) = write_and_parse(&fixture, sdk);
         let expected = borzoi_msbuild::observed::host_fs::canonicalize(
@@ -915,10 +919,56 @@ fn product_version(dll: &Path) -> String {
     String::from_utf16(&value).expect("ProductVersion is UTF-16")
 }
 
-/// The SDK our side's verdict is laid out under where no oracle runs: the
-/// first, since our evaluator reads none of the order target's text.
-fn first_sdk() -> &'static SdkOracle {
-    shared().sdks.first().expect("the devshell provides an SDK")
+/// Each SDK's result of an anti-vacuity check ([`per_sdk`]), in version order.
+type PerSdk<T> = Vec<(&'static SdkOracle, T)>;
+
+/// Run `check` under every SDK the harness grades, and give each SDK's result.
+///
+/// Every anti-vacuity check (a fixed sample's floor, a sweep's oracle hits) is
+/// a function of one SDK run through here and held per SDK
+/// ([`assert_floor_per_sdk`]), so no SDK's count can stand in for another's.
+/// Nothing else picks an SDK for a check: [`grade`] grades every SDK, and the
+/// only other readers of [`Shared::sdks`] are tests that loop over every SDK
+/// themselves (the identity tests and the canaries), each saying so.
+fn per_sdk<T>(mut check: impl FnMut(&'static SdkOracle) -> T) -> PerSdk<T> {
+    shared().sdks.iter().map(|sdk| (sdk, check(sdk))).collect()
+}
+
+/// Hold each SDK's count in `counts`, of `total`, to `holds`, printing every
+/// SDK's count, and fail naming every SDK below it.
+fn assert_floor_per_sdk(what: &str, counts: &PerSdk<u32>, total: u32, holds: impl Fn(u32) -> bool) {
+    for (sdk, count) in counts {
+        eprintln!("{what}: SDK {}: {count}/{total}", sdk.version);
+    }
+    let low: Vec<String> = counts
+        .iter()
+        .filter(|(_, count)| !holds(*count))
+        .map(|(sdk, count)| format!("SDK {}: {count}/{total}", sdk.version))
+        .collect();
+    assert!(low.is_empty(), "{what}, below the floor under {low:?}");
+}
+
+/// Counts, per SDK version, the cases each SDK's oracle graded in a sweep.
+#[derive(Default)]
+struct OracleHits(std::cell::RefCell<HashMap<String, u32>>);
+
+impl OracleHits {
+    /// Count every SDK that committed exactly in `graded`.
+    fn note(&self, graded: &Graded) {
+        let mut hits = self.0.borrow_mut();
+        for (version, _, verdict) in &graded.0 {
+            if *verdict == Verdict::Exact {
+                *hits.entry(version.clone()).or_default() += 1;
+            }
+        }
+    }
+
+    /// Hold every SDK to at least one graded case of `cases` ([`per_sdk`]).
+    fn assert_every_sdk_graded(&self, what: &str, cases: u32) {
+        let hits = self.0.borrow();
+        let counts = per_sdk(|sdk| hits.get(&sdk.version).copied().unwrap_or(0));
+        assert_floor_per_sdk(what, &counts, cases, |count| count > 0);
+    }
 }
 
 /// The `FSharpSourceCodeCompileOrder` target's text, verbatim, from the
@@ -1043,14 +1093,6 @@ enum Verdict {
 struct Graded(Vec<(String, u32, Verdict)>);
 
 impl Graded {
-    /// Whether our evaluator committed under any SDK's layout, so that an
-    /// oracle ran.
-    fn any_certain(&self) -> bool {
-        self.0
-            .iter()
-            .any(|(_, _, verdict)| *verdict != Verdict::Declined)
-    }
-
     /// Whether it holds a verdict of every SDK the harness provides, each
     /// once, in version order, checked apart from what the verdicts are: an
     /// SDK left ungraded must not pass for one that agreed.
@@ -1190,9 +1232,8 @@ fn grade(fixture: &Fixture) -> Graded {
 }
 
 /// [`grade`], for a fixture that pins no SDK's verdict
-/// ([`Expect::AnyVerdict`]). Answers whether the case was certain under any
-/// SDK (i.e. an oracle ran).
-fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
+/// ([`Expect::AnyVerdict`]), each SDK that committed counted in `hits`.
+fn check_certain_implies_exact(fixture: &Fixture, hits: &OracleHits) -> Result<(), TestCaseError> {
     let graded = grade(fixture);
     let failures = graded.failures(Expect::AnyVerdict);
     if !failures.is_empty() {
@@ -1202,7 +1243,8 @@ fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError>
             fixture.describe()
         )));
     }
-    Ok(graded.any_certain())
+    hits.note(&graded);
+    Ok(())
 }
 
 /// Driven through a manual [`TestRunner`] (rather than the `proptest!` macro)
@@ -1221,19 +1263,14 @@ fn certain_compile_order_matches_msbuild() {
         source_file: Some(file!()),
         ..ProptestConfig::default()
     });
-    let oracle_hits = std::cell::Cell::new(0u32);
+    let cases = runner.config().cases;
+    let hits = OracleHits::default();
     runner
         .run(&fixture_strategy(), |fixture| {
-            if check_certain_implies_exact(&fixture)? {
-                oracle_hits.set(oracle_hits.get() + 1);
-            }
-            Ok(())
+            check_certain_implies_exact(&fixture, &hits)
         })
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(
-        oracle_hits.get() > 0,
-        "no generated case reached the MSBuild oracle — the property tested nothing"
-    );
+    hits.assert_every_sdk_graded("generated cases reaching the oracle", cases);
 }
 
 /// An `Update` spec over three files only, so fragments repeat within a spec
@@ -1360,23 +1397,13 @@ fn update_batches_match_msbuild() {
         source_file: Some(file!()),
         ..ProptestConfig::default()
     });
-    let oracle_hits = std::cell::Cell::new(0u32);
+    let hits = OracleHits::default();
     runner
         .run(&batch_fixture_strategy(), |fixture| {
-            if check_certain_implies_exact(&fixture)? {
-                oracle_hits.set(oracle_hits.get() + 1);
-            }
-            Ok(())
+            check_certain_implies_exact(&fixture, &hits)
         })
         .unwrap_or_else(|e| panic!("{e}"));
-    eprintln!(
-        "{} of {cases} batch cases reached the oracle",
-        oracle_hits.get()
-    );
-    assert!(
-        oracle_hits.get() > 0,
-        "no batch case reached the MSBuild oracle"
-    );
+    hits.assert_every_sdk_graded("batch cases reaching the oracle", cases);
 }
 
 /// [`update_batches_match_msbuild`] skips the cases the walk declines, so on
@@ -1385,65 +1412,72 @@ fn update_batches_match_msbuild() {
 /// an order of two or more distinct files, one a wrong batch could get
 /// wrong (18 of the 400 do: an `Update` of two or more fragments, or the
 /// unset `$(Src)`, declines the rest). The sample is fixed, so the count moves only with the
-/// walk or the generator.
+/// walk or the generator. Each SDK's layout is held to the floor on its own
+/// ([`per_sdk`]).
 #[test]
 fn batch_cases_often_commit() {
-    let mut runner = TestRunner::deterministic();
-    let strategy = batch_fixture_strategy();
     let total = 400;
-    let mut observable = 0;
-    for _ in 0..total {
-        let fixture = strategy
-            .new_tree(&mut runner)
-            .expect("generate fixture")
-            .current();
-        let (_laid, parsed) = write_and_parse(&fixture, first_sdk());
-        let distinct: std::collections::HashSet<String> = parsed
-            .items
-            .iter()
-            .map(|item| full_path(&item.include))
-            .collect();
-        if !parsed.items_uncertain && distinct.len() >= 2 {
-            observable += 1;
+    let counts = per_sdk(|sdk| {
+        let mut runner = TestRunner::deterministic();
+        let strategy = batch_fixture_strategy();
+        let mut observable = 0;
+        for _ in 0..total {
+            let fixture = strategy
+                .new_tree(&mut runner)
+                .expect("generate fixture")
+                .current();
+            let (_laid, parsed) = write_and_parse(&fixture, sdk);
+            let distinct: std::collections::HashSet<String> = parsed
+                .items
+                .iter()
+                .map(|item| full_path(&item.include))
+                .collect();
+            if !parsed.items_uncertain && distinct.len() >= 2 {
+                observable += 1;
+            }
         }
-    }
-    eprintln!("{observable}/{total} batch cases committed to an order of distinct files");
-    assert!(
-        observable * 40 >= total,
-        "only {observable}/{total} batch cases committed to an order of distinct files"
+        observable
+    });
+    assert_floor_per_sdk(
+        "batch cases committed to an order of distinct files",
+        &counts,
+        total,
+        |observable| observable * 40 >= total,
     );
 }
 
 /// The property above skips uncertain cases, so on its own it could rot into
 /// testing (almost) nothing if the generator, or a regression, made
 /// uncertainty the norm. Sample the strategy deterministically — our parser
-/// only, no oracle — and require a healthy certain fraction.
+/// only, no oracle — and require a healthy certain fraction under each SDK's
+/// layout ([`per_sdk`]).
 #[test]
 fn most_generated_cases_are_certain() {
-    let mut runner = TestRunner::deterministic();
-    let strategy = fixture_strategy();
     let total = 200;
-    let mut certain = 0;
-    for _ in 0..total {
-        let fixture = strategy
-            .new_tree(&mut runner)
-            .expect("generate fixture")
-            .current();
-        let (_laid, parsed) = write_and_parse(&fixture, first_sdk());
-        if !parsed.items_uncertain {
-            certain += 1;
+    let counts = per_sdk(|sdk| {
+        let mut runner = TestRunner::deterministic();
+        let strategy = fixture_strategy();
+        let mut certain = 0;
+        for _ in 0..total {
+            let fixture = strategy
+                .new_tree(&mut runner)
+                .expect("generate fixture")
+                .current();
+            let (_laid, parsed) = write_and_parse(&fixture, sdk);
+            if !parsed.items_uncertain {
+                certain += 1;
+            }
         }
-    }
-    eprintln!("{certain}/{total} generated cases were certain");
+        certain
+    });
     // Every `Update` of two or more fragments declines (`update_may_strand`
-    // in the evaluator), which costs this sample 23 cases: 97 of the 200 are
-    // certain.
-    assert!(
-        certain * 20 >= total * 9,
-        "only {certain}/{total} generated cases were certain; the differential \
-         property is barely exercising the oracle — rebalance the generator \
-         weights or investigate an over-degrading evaluator"
-    );
+    // in the evaluator), which costs this sample 23 cases: 91 of the 200 are
+    // certain under every SDK. A floor that fails means the differential
+    // property is barely exercising that SDK's oracle: rebalance the
+    // generator weights or investigate an over-degrading evaluator.
+    assert_floor_per_sdk("generated cases certain", &counts, total, |certain| {
+        certain * 20 >= total * 9
+    });
 }
 
 /// Deterministic end-to-end pin of the harness: a fixture certain by
@@ -1504,6 +1538,8 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
             }],
         }],
     };
+    // Every SDK, each held to the same assertion: a per-SDK check outside
+    // [`per_sdk`] because it asserts on each, and counts nothing.
     for sdk in &shared().sdks {
         let (laid, parsed) = write_and_parse(&fixture, sdk);
         let names = |paths: &[String]| -> Vec<String> {
@@ -1899,6 +1935,8 @@ fn stranded_update_prefix_reaches_a_later_include() {
         project: vec![Group::Raw(body)],
         sdk_targets: Vec::new(),
     };
+    // Every SDK, each held to the same assertion: a per-SDK check outside
+    // [`per_sdk`] because it asserts on each, and counts nothing.
     for sdk in &shared().sdks {
         let (laid, parsed) = write_and_parse(&fixture, sdk);
         let theirs = sdk
