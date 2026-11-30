@@ -119,14 +119,17 @@ pub enum DecidedSymbols {
 }
 
 impl DecidedSymbols {
-    /// Whether a preprocessing that asked about exactly `queried`
+    /// Whether a parse that asked about exactly `queried`
     /// (`borzoi_cst::directives::Preprocessed::queried_symbols`) is the same
     /// under every symbol set this admits: every name it asked about is one
-    /// this decides.
-    pub fn decides(&self, queried: &BTreeSet<String>) -> bool {
+    /// this decides. A parse with no record (the parser panicked) is decided
+    /// only where every name is.
+    pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::Only(decided) => queried.iter().all(|name| decided.contains(name)),
+            DecidedSymbols::Only(decided) => {
+                queried.is_some_and(|queried| queried.iter().all(|name| decided.contains(name)))
+            }
         }
     }
 }

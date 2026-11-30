@@ -2297,10 +2297,13 @@ pub(crate) fn grouped_for_uri_linked(
             // diagnostics would describe the branches of a guess (#1176), so
             // the file's are withheld, a previous publish cleared, and the
             // client told, so an empty report is not read as a clean file.
-            // The parse's own record of its lex, or a lex made now if the
-            // parser panicked, whose diagnostics are published the same way.
-            let preprocessed = source.preprocessed();
-            let queried = &preprocessed.queried_symbols;
+            // The parse's own record of what its lex asked. A parse the
+            // parser panicked on has none, and is withheld where any name is
+            // undecided: parser panics are not expected (`parser_panic_sweep`),
+            // so that decline costs nothing a second lex would recover.
+            let queried = source
+                .parse()
+                .map(|parse| &parse.preprocessor.queried_symbols);
             if file_symbols.decided.decides(queried) {
                 Some(Diagnosed::of(diagnostics::syntactic_diagnostics(&source)))
             } else {
@@ -2381,17 +2384,19 @@ pub(crate) fn grouped_for_uri_linked(
 /// project's defines verdict leaves undecided.
 fn withheld_notice(
     decided: &crate::workspace::DecidedSymbols,
-    queried: &std::collections::BTreeSet<String>,
+    queried: Option<&std::collections::BTreeSet<String>>,
 ) -> lsp_types::Diagnostic {
-    let undecided: Vec<&str> = match decided {
-        crate::workspace::DecidedSymbols::Only(names) => queried
-            .iter()
-            .filter(|name| !names.contains(*name))
-            .map(String::as_str)
-            .collect(),
-        crate::workspace::DecidedSymbols::Every => Vec::new(),
+    let reads = match (decided, queried) {
+        (crate::workspace::DecidedSymbols::Only(names), Some(queried)) => {
+            let undecided: Vec<&str> = queried
+                .iter()
+                .filter(|name| !names.contains(*name))
+                .map(String::as_str)
+                .collect();
+            format!("its `#if` directives read {}", undecided.join(", "))
+        }
+        _ => "the parser failed, so which `#if` symbols it read is not known".to_string(),
     };
-    let reads = format!("its `#if` directives read {}", undecided.join(", "));
     lsp_types::Diagnostic {
         range: lsp_types::Range::default(),
         severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
