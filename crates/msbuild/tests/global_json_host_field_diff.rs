@@ -85,10 +85,24 @@ fn json_string(text: &str) -> String {
 /// a pin no root holds).
 const NO_SDK: &str = "The command could not be loaded, possibly because:";
 
-/// The version of the SDK hostfxr resolves running `dotnet --version` from
-/// `dir`, read from its trace, or `None` where the trace says it resolved
-/// none ([`NO_SDK`]).
-fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
+/// What hostfxr's trace says where it discards a `global.json`'s SDK settings
+/// (after "Invalid global.json"), and runs its default.
+const DISCARDED: &str = "Ignoring SDK settings in global.json";
+
+/// What hostfxr made of a `global.json`.
+#[derive(Debug)]
+struct HostAnswer {
+    /// The SDK it resolved, or `None` where it says it resolved none.
+    pick: Option<String>,
+    /// Whether it took the file's SDK settings, rather than discarding them.
+    accepted: bool,
+}
+
+/// What hostfxr makes of the `global.json` in `dir` running `dotnet --version`
+/// there, read from its trace: the SDK it resolves, or none where the trace
+/// says so ([`NO_SDK`]), and whether it took the file's settings
+/// ([`DISCARDED`]).
+fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
     let mut cmd = Command::new(root.join("dotnet"));
     cmd.current_dir(dir).env_clear();
     for var in ["PATH", "HOME", "TMPDIR"] {
@@ -116,14 +130,18 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
         line.strip_prefix("SDK path resolved to [")
             .and_then(|rest| rest.strip_suffix(']'))
     });
+    let accepted = !text.lines().any(|line| line.contains(DISCARDED));
     if let Some(dir) = resolved {
-        return Some(
-            Path::new(dir)
-                .file_name()
-                .and_then(|name| name.to_str())
-                .expect("a resolved SDK directory has a name")
-                .to_owned(),
-        );
+        return HostAnswer {
+            pick: Some(
+                Path::new(dir)
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .expect("a resolved SDK directory has a name")
+                    .to_owned(),
+            ),
+            accepted,
+        };
     }
     // None only on the host's own word that it found no SDK: a trace that
     // says neither is no answer, and fails the oracle.
@@ -132,7 +150,10 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
         "an inconclusive hostfxr trace in {}:\n{text}",
         dir.display()
     );
-    None
+    HostAnswer {
+        pick: None,
+        accepted,
+    }
 }
 
 /// What we make of `text` as the `global.json` in `dir` of an install at
@@ -191,7 +212,9 @@ fn setup() -> (PathBuf, String, String) {
     let trace_dir = tempfile::TempDir::new().unwrap();
     let trace = trace_dir.path().join("host.trace");
     std::fs::write(tmp.path().join("global.json"), "{}").unwrap();
-    let default = host_runs(&root, tmp.path(), &trace).expect("the host runs an SDK by default");
+    let default = host_runs(&root, tmp.path(), &trace)
+        .pick
+        .expect("the host runs an SDK by default");
     let mut installed: Vec<String> = host_fs::read_dir(root.join("sdk"))
         .expect("the corpus root has an sdk directory")
         .map(|entry| {
@@ -325,15 +348,14 @@ fn cases(
     out
 }
 
-/// Each case's host pick and our reading, the host asked on a bounded pool,
+/// Each case's host answer and our reading, the host asked on a bounded pool,
 /// each worker in a directory of its own; we decide in that same directory,
-/// which a relative `paths` entry is joined to. Every case is graded:
-/// where we select (an SDK or none), the host must; where the host runs the
-/// pin, we must select it. Returns how many the host honoured and we
-/// committed, with the outcome of each case.
+/// which a relative `paths` entry is joined to. Every case is graded: where
+/// we select (an SDK or none), the host must have picked the same; where the
+/// host took the file's settings, we must select. Returns how many the host
+/// took and we committed, with the outcome of each case.
 fn grade(
     root: &Path,
-    pin: &str,
     cases: &[(String, BTreeSet<Dimension>)],
 ) -> (usize, usize, Vec<&'static str>) {
     const WORKERS: usize = 8;
@@ -341,7 +363,7 @@ fn grade(
         .iter()
         .map(|(block, _)| format!(r#"{{"sdk":{{{block}}}}}"#))
         .collect();
-    let answers: Vec<(Option<String>, Ours)> = std::thread::scope(|scope| {
+    let answers: Vec<(HostAnswer, Ours)> = std::thread::scope(|scope| {
         let workers: Vec<_> = texts
             .chunks(texts.len().div_ceil(WORKERS))
             .map(|chunk| {
@@ -376,25 +398,27 @@ fn grade(
         } else {
             "decline"
         });
-        if theirs.as_deref() == Some(pin) {
+        if theirs.accepted {
             honoured += 1;
-            if *ours != Ours::Selected(Some(pin.to_owned())) {
+            if !matches!(ours, Ours::Selected(_)) {
                 violations.push(format!(
-                    "{text}: the host honours the pin, we make {ours:?}"
+                    "{text}: the host takes the file's settings and runs {:?}, we decline",
+                    theirs.pick
                 ));
             }
         }
         if let Ours::Selected(selected) = ours {
             committed += 1;
-            if selected != theirs {
+            if *selected != theirs.pick {
                 violations.push(format!(
-                    "{text}: we select {selected:?}, the host runs {theirs:?}"
+                    "{text}: we select {selected:?}, the host runs {:?}",
+                    theirs.pick
                 ));
             }
         }
     }
     eprintln!(
-        "global.json sdk fields: {} cases, the host honours {honoured}, we commit {committed}",
+        "global.json sdk fields: {} cases, the host takes {honoured}, we commit {committed}",
         cases.len()
     );
     assert!(
@@ -417,7 +441,7 @@ fn grade(
 #[test]
 fn each_sdk_field_is_honoured_exactly_when_the_host_honours_it() {
     let (root, _, pin) = setup();
-    grade(&root, &pin, &cases(&pin, false, false, false));
+    grade(&root, &cases(&pin, false, false, false));
 }
 
 /// [`each_sdk_field_is_honoured_exactly_when_the_host_honours_it`] over every
@@ -435,7 +459,7 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         "global_json_fields",
         EXCLUDED,
     );
-    let (_, _, outcomes) = grade(&root, &pin, &cases);
+    let (_, _, outcomes) = grade(&root, &cases);
     for ((_, hostile), outcome) in cases.iter().zip(outcomes) {
         census.reached(hostile, outcome);
     }
