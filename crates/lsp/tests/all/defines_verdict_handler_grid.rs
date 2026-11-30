@@ -147,10 +147,12 @@ fn at(uri: &Uri, position: Position) -> TextDocumentPositionParams {
 }
 
 impl Handler {
-    /// Whether the handler answers for `uri`, whose `text` uses `value` at
-    /// `usage` and defines it at `definition`. Semantic tokens answer when
-    /// their stream holds more than the lexical layer's, which lexes the raw
-    /// text and reads no parse, so it is the same whatever the symbols.
+    /// Whether the handler answers for `uri` (`Ok(true)`) or declines
+    /// (`Ok(false)`), whose `text` uses `value` at `usage` and defines it at
+    /// `definition`. Semantic tokens always return a stream: they answer when
+    /// it holds a semantic token at `usage`, and decline when it is exactly the
+    /// lexical layer's, which lexes the raw text and reads no parse, so it is
+    /// the same whatever the symbols. Any other stream is `Err`.
     fn answers(
         self,
         state: &mut State,
@@ -158,8 +160,8 @@ impl Handler {
         text: &str,
         definition: Position,
         usage: Position,
-    ) -> bool {
-        match self {
+    ) -> Result<bool, String> {
+        Ok(match self {
             Handler::Definition => {
                 let outcome = definition::handle(
                     state,
@@ -219,24 +221,47 @@ impl Handler {
                     None => false,
                 }
             }
-            Handler::SemanticTokens => match semantic_tokens::handle(
-                state,
-                SemanticTokensParams {
-                    text_document: TextDocumentIdentifier { uri: uri.clone() },
-                    work_done_progress_params: WorkDoneProgressParams::default(),
-                    partial_result_params: PartialResultParams::default(),
-                },
-            ) {
-                Some(SemanticTokensResult::Tokens(tokens)) => {
-                    tokens.data != semantic_tokens::semantic_tokens(text)
+            Handler::SemanticTokens => {
+                let data = match semantic_tokens::handle(
+                    state,
+                    SemanticTokensParams {
+                        text_document: TextDocumentIdentifier { uri: uri.clone() },
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                    },
+                ) {
+                    Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
+                    Some(SemanticTokensResult::Partial(partial)) => partial.data,
+                    None => return Err("no token stream at all".to_string()),
+                };
+                if data == semantic_tokens::semantic_tokens(text) {
+                    false
+                } else if token_at(&data, usage) {
+                    true
+                } else {
+                    return Err(format!(
+                        "a stream neither lexical nor holding a token at `value`: {data:?}"
+                    ));
                 }
-                Some(SemanticTokensResult::Partial(partial)) => {
-                    partial.data != semantic_tokens::semantic_tokens(text)
-                }
-                None => false,
-            },
-        }
+            }
+        })
     }
+}
+
+/// Whether the delta-encoded `data` holds a token starting at `position`.
+/// The lexical layer colours no identifier, so a token at `value` is the
+/// semantic layer's.
+fn token_at(data: &[lsp_types::SemanticToken], position: Position) -> bool {
+    let (mut line, mut start) = (0u32, 0u32);
+    data.iter().any(|token| {
+        if token.delta_line == 0 {
+            start += token.delta_start;
+        } else {
+            line += token.delta_line;
+            start = token.delta_start;
+        }
+        line == position.line && start == position.character
+    })
 }
 
 /// Each handler answers in a file exactly where the defines verdict decides
@@ -275,8 +300,16 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
                 }
                 let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
                 state.docs.insert(uri.clone(), text.to_string());
-                let answered = handler.answers(&mut state, &uri, text, definition, usage);
                 let expected = state_kind.decides_every_symbol() || only_implicit;
+                let answered = match handler.answers(&mut state, &uri, text, definition, usage) {
+                    Ok(answered) => answered,
+                    Err(why) => {
+                        failures.push(format!(
+                            "{state_kind:?}, a file that {label}, {handler:?}: {why}"
+                        ));
+                        continue;
+                    }
+                };
                 if answered != expected {
                     failures.push(format!(
                         "{state_kind:?}, a file that {label}, {handler:?}: {}",
