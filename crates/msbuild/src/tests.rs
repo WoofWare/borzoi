@@ -681,7 +681,7 @@ fn updates_that_cannot_leave_past_their_first_fragment_commit() {
     <Compile Include="A.fs;B.fs" />
     <Compile Update="A.fs" CompileOrder="CompileLast" />
     <Compile Update="A.fs" Link="a" Condition="'$(F)' == 'on'" />
-    <Compile Update="@(Compile)" Link="%(Filename)" />
+    <Compile Update="@(Compile)" Link="%(Identity)" />
     <Compile Update="%41.fs;B.fs" Link="e" />
   </ItemGroup>
   <ItemGroup Condition="'$(F)' == 'off'"><Compile Update="B.fs" Link="b" /></ItemGroup></Project>"#
@@ -931,13 +931,30 @@ fn unresolved_compile_order_metadata_marks_items_uncertain_and_skips_item() {
     assert_eq!(file_names(&p.items), ["B.fs"]);
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [&DiagnosticKind::UndefinedProperty {
-            name: "RoslynTargetsPath".to_string()
-        }]
+        [
+            &DiagnosticKind::MayBeRejected {
+                cause: crate::RejectionCause::UnjudgedMetadata {
+                    text: "$(RoslynTargetsPath)".to_string()
+                }
+            },
+            &DiagnosticKind::UndefinedProperty {
+                name: "RoslynTargetsPath".to_string()
+            }
+        ]
     );
     assert!(p.is_partial);
     assert!(p.items_uncertain);
-    assert_eq!(p.compile_item_uncertainties.len(), 1);
+    // The unresolvable value, and the possible rejection.
+    assert_eq!(
+        p.compile_item_uncertainties.len(),
+        2,
+        "{:?}",
+        p.compile_item_uncertainties
+    );
+    assert!(p.compile_item_uncertainties.iter().any(|u| matches!(
+        &u.kind,
+        crate::CompileItemUncertaintyCauseKind::Diagnostic(DiagnosticKind::MayBeRejected { .. })
+    )));
 }
 
 #[test]
@@ -3016,11 +3033,20 @@ fn metadata_with_inexact_property_declines_but_keeps_the_item() {
         p.project_references[0].exclude_assets,
         ItemMetadataValue::Unknown
     );
+    // A metadatum reading a property the walk does not hold is outside the
+    // grammar of metadata that cannot throw: the project may be rejected.
     assert_eq!(
         diag_kinds(&p.diagnostics),
-        [&DiagnosticKind::UndefinedProperty {
-            name: "RoslynTargetsPath".to_string()
-        }]
+        [
+            &DiagnosticKind::MayBeRejected {
+                cause: crate::RejectionCause::UnjudgedMetadata {
+                    text: "$(RoslynTargetsPath)".to_string()
+                }
+            },
+            &DiagnosticKind::UndefinedProperty {
+                name: "RoslynTargetsPath".to_string()
+            }
+        ]
     );
 }
 
@@ -6482,7 +6508,7 @@ fn compile_update_metadata_does_not_make_items_uncertain() {
   </ItemGroup>
   <ItemGroup Condition="'$(RoslynTargetsPath)' != 'false'">
     <Compile Update="@(Compile)">
-      <Link>%(Filename)%(Extension)</Link>
+      <Link>%(Identity)</Link>
     </Compile>
   </ItemGroup>
 </Project>"#;
