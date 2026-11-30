@@ -107,9 +107,13 @@ pub struct FileSymbols {
 /// project's served defines verdict (#1176).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DecidedSymbols {
-    /// Every name: the file has no project, so its set is its kind's implicit
-    /// one, or the project's served defines are `Certain`, the set the project
-    /// fold parses under too (`semantic::ParseInputs::of`).
+    /// Every name the evaluation decides: the file has no project, so its set
+    /// is its kind's implicit one, or the project's served defines are
+    /// `Certain`, read as the project fold reads them
+    /// (`semantic::ParseInputs::of`). Not claimed: the symbols the SDK's
+    /// targets add at build time (`DEBUG`, `TRACE`, `NET8_0_OR_GREATER`),
+    /// which a `Certain` list does not cover and neither reader models
+    /// (#1250).
     Every,
     /// Only these names, the file kind's implicit symbols, which the build
     /// defines whatever its `DefineConstants` hold: the served defines are
