@@ -2348,7 +2348,9 @@ fn judge_metadata_text(
         judge_throwing_expression(state, expressions, reached, span, at);
     } else if !state.in_sdk_subtree && !metadata_cannot_throw(text) {
         // A metadatum the project writes may throw where the walk does not
-        // know it does not. One the SDK writes keeps #1094's assumption.
+        // know it does not: one outside the grammar declines whether or not
+        // MSBuild throws on it, an over-decline to lift a production at a
+        // time (#1253). One the SDK writes keeps #1094's assumption.
         state.note_possible_rejection(
             RejectionCause::UnjudgedMetadata {
                 text: preview(text).into_owned(),
@@ -2360,11 +2362,14 @@ fn judge_metadata_text(
 
 /// Whether `text`, a metadatum's value, lies in the closed grammar of
 /// metadata text MSBuild evaluates without throwing: literal text, property
-/// references `$(Name)` and unqualified metadata references `%(Name)` (a
-/// name of ASCII letters, digits, `_` and `-`, not starting with a digit or
-/// `-`), concatenated. An item list (`@(`), a transform or an item function,
-/// a property or item function, a qualified `%(Type.Name)`, and a `$(`, `%(`
-/// or `@(` the grammar does not close are outside it.
+/// references `$(Name)`, unqualified metadata references `%(Name)`, and plain
+/// item-list references `@(Type)` and `@(Type, 'sep')` (a name of ASCII
+/// letters, digits, `_` and `-`, not starting with a digit or `-`; a
+/// separator of literal text, quoted with `'`, holding no `$`, `%`, `@` or
+/// quote, after a comma and at most one space), concatenated. A transform or
+/// an item function, a property function, a qualified `%(Type.Name)`, any
+/// other spacing or separator, and a `$(`, `%(` or `@(` the grammar does not
+/// close are outside it.
 /// `the_metadata_grid_declines_exactly_outside_the_no_throw_grammar` grades
 /// every production and every form outside it against each SDK's MSBuild.
 fn metadata_cannot_throw(text: &str) -> bool {
@@ -2373,25 +2378,50 @@ fn metadata_cannot_throw(text: &str) -> bool {
     while let Some(&byte) = bytes.get(at) {
         let opens = bytes.get(at + 1) == Some(&b'(');
         match byte {
-            b'@' if opens => return false,
-            b'$' | b'%' if opens => {
-                let name = &bytes[at + 2..];
-                let len = name
+            b'$' | b'%' | b'@' if opens => {
+                let rest = &bytes[at + 2..];
+                let len = rest
                     .iter()
                     .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
                     .count();
-                let starts_well = name
+                let starts_well = rest
                     .first()
                     .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
-                if !starts_well || name.get(len) != Some(&b')') {
+                if !starts_well {
                     return false;
                 }
-                at += 2 + len + 1;
+                let close = match (byte, rest.get(len)) {
+                    (_, Some(b')')) => len,
+                    (b'@', Some(b',')) => match list_separator(&rest[len + 1..]) {
+                        Some(sep) => len + 1 + sep,
+                        None => return false,
+                    },
+                    _ => return false,
+                };
+                at += 2 + close + 1;
             }
             _ => at += 1,
         }
     }
     true
+}
+
+/// The length of a plain item list's separator and its closing quote, after
+/// the comma ([`metadata_cannot_throw`]), up to the `)` that closes the list:
+/// at most one space, then `'`, literal text holding no `$`, `%`, `@` or
+/// quote, and `'`. `None` for anything else.
+fn list_separator(rest: &[u8]) -> Option<usize> {
+    let space = usize::from(rest.first() == Some(&b' '));
+    let quoted = &rest[space..];
+    if quoted.first() != Some(&b'\'') {
+        return None;
+    }
+    let text = quoted[1..]
+        .iter()
+        .take_while(|b| !matches!(b, b'\'' | b'"' | b'$' | b'%' | b'@'))
+        .count();
+    (quoted.get(1 + text) == Some(&b'\'') && quoted.get(2 + text) == Some(&b')'))
+        .then_some(space + 2 + text)
 }
 
 /// Judge the `<ItemGroup>` at `node`, which MSBuild reaches as `reached` says.

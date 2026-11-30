@@ -1072,9 +1072,49 @@ fn dead_reference_row(oracle: &mut Oracle, expected: DeadRow, row: &str) {
     }
 }
 
+/// A documented over-decline (#1253): a function the walk does not
+/// compute, written in a reference's metadatum, is outside the grammar of
+/// metadata text that cannot throw (`rejection::metadata_cannot_throw`), so
+/// the project may be rejected and no reference list is claimed, though
+/// MSBuild evaluates this one without throwing.
+#[test]
+fn a_function_in_a_reference_metadatum_withdraws_the_list() {
+    for element in [false, true] {
+        let reference = if element {
+            format!(
+                "<ProjectReference Include=\"B.fsproj\"><PrivateAssets>{REFUSED_BODY}</PrivateAssets></ProjectReference>"
+            )
+        } else {
+            format!("<ProjectReference Include=\"B.fsproj\" PrivateAssets=\"{REFUSED_BODY}\" />")
+        };
+        let xml = format!(
+            "<Project><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
+        );
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let root =
+            borzoi_msbuild::observed::host_fs::canonicalize(dir.path()).expect("canonicalize");
+        let proj = layout(&root);
+        let parsed = parse_fsproj_with_imports(
+            &borzoi_msbuild::ProjectFile::buffer(&proj, &xml)
+                .expect("a project path spelt as its full path"),
+            &HashMap::new(),
+            &common::oracle_environment(),
+            None,
+            None,
+        )
+        .expect("well-formed XML parses");
+        let (claim, _) = common::reference_claim(&parsed);
+        assert_eq!(claim, common::ReferenceClaim::Nothing, "{xml}");
+    }
+}
+
 /// A reference the walk captured, whose only doubt is in a metadatum it
-/// resolves (a refused write, as an attribute or a child element), is in the
-/// list: the list is certain and MSBuild's. What the metadatum does to the
+/// resolves (a refused write it reads, as an attribute or a child element),
+/// is in the list: the list is certain and MSBuild's. The refused body sits
+/// in a property the metadatum reads: written in the metadatum itself, a
+/// function the walk does not compute is outside the grammar of metadata
+/// text that cannot throw, and the project may be rejected
+/// ([`a_function_in_a_reference_metadatum_withdraws_the_list`]). What the metadatum does to the
 /// edge is the metadatum's own verdict (`ItemMetadataValue::Unknown`), not a
 /// missing reference.
 #[test]
@@ -1089,13 +1129,13 @@ fn a_doubted_metadatum_leaves_the_list_certain() {
         for element in [false, true] {
             let reference = if element {
                 format!(
-                    "<ProjectReference Include=\"B.fsproj\"><{name}>{REFUSED_BODY}</{name}></ProjectReference>"
+                    "<ProjectReference Include=\"B.fsproj\"><{name}>$(Refused)</{name}></ProjectReference>"
                 )
             } else {
-                format!("<ProjectReference Include=\"B.fsproj\" {name}=\"{REFUSED_BODY}\" />")
+                format!("<ProjectReference Include=\"B.fsproj\" {name}=\"$(Refused)\" />")
             };
             let xml = format!(
-                "<Project><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
+                "<Project><PropertyGroup><Refused>{REFUSED_BODY}</Refused></PropertyGroup><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
             );
             let dir = tempfile::TempDir::new().expect("tempdir");
             let root =

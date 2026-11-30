@@ -1927,6 +1927,56 @@ const METADATA_TEXTS: &[MetadataText] = &[
     },
     MetadataText {
         text: "@(Compile)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile, ',')",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile,'x y')",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "a@(Other, ';')b",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Missing, ',')",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile, '$(Flip)')",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile, '%(Filename)')",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile, '@(Other)')",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile, 'a&quot;b')",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@( Compile , ',' )",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile,  ',')",
         in_grammar: false,
         may_throw: false,
     },
@@ -2019,7 +2069,13 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                 if in_sdk && meta.may_throw {
                     continue;
                 }
-                for placement in metadata_placements(item, meta.text) {
+                for (index, placement) in
+                    metadata_placements(item, meta.text).into_iter().enumerate()
+                {
+                    // The last placement is an item definition's: one reading
+                    // an item list the walk declines on its own account, not
+                    // this claim's.
+                    let definition_reads_a_list = index == 3 && meta.text.contains("@(");
                     let placed: &'static str = Box::leak(placement.into_boxed_str());
                     let base = "    <Compile Include=\"B.fs;A.fs\" />";
                     let fixture = if in_sdk {
@@ -2038,6 +2094,7 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                         }
                     };
                     let expect = match (in_sdk, meta.in_grammar) {
+                        _ if definition_reads_a_list => Expect::AnyVerdict,
                         (_, true) => Expect::Commits(Commits::EVERY_SDK),
                         (false, false) => Expect::Commits(Commits::NO_SDK),
                         // An item list read in SDK metadata is the walk's
