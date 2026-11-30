@@ -11,12 +11,12 @@
 //! than the host's default, with one more field added: each of the five
 //! names, in four casings, and an unknown one, each of every JSON value kind,
 //! and each hostile property value of `value::alphabet()` as the text of an
-//! `errorMessage`. The pin's own fields (`version`, `rollForward` and
-//! `allowPrerelease`) are each present or not, and the field under test goes
-//! before them, which the host reads first of a repeated key, or after them:
-//! so each field's own kinds are read, a case variant is read before the
-//! exact name it shadows, and no field's check stands behind another's. The
-//! host's pick is read from hostfxr's trace ("SDK path resolved
+//! `errorMessage`. The pin's own fields (`version`, `rollForward`,
+//! `allowPrerelease` and `paths`) are each present or not, for every name, and
+//! the field under test goes before them, which the host reads first of a
+//! repeated key, or after them: so each field's own kinds are read, a case
+//! variant is read with and without the exact name it might shadow, and no
+//! field's check stands behind another's presence or order. The host's pick is read from hostfxr's trace ("SDK path resolved
 //! to [...]"), so a CLI that fails after the host resolved an SDK still
 //! counts as that SDK, and none resolved is none.
 //!
@@ -209,14 +209,18 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         .cloned()
         .expect("an installed release SDK other than the host's default");
 
-    // The field under test, beside the pin's own fields, each present or not
-    // (every subset for one of the five names by its exact case, all of them
-    // for any other name), and before them, where the host and the parser
-    // read it first of a repeated key, or after them.
+    // The field under test, beside every subset of the pin's own fields (each
+    // of the four the host reads other than `errorMessage`, at a value it
+    // takes; `paths` at the host's own root, which selects as no `paths`
+    // does), and before them, where the host and the parser read it first of
+    // a repeated key, or after them. Every name, by its exact case or not,
+    // meets every subset, so no field's reading stands behind another's
+    // presence or order.
     let pin_fields = [
         format!(r#""version":"{pin}""#),
         r#""rollForward":"disable""#.to_owned(),
         r#""allowPrerelease":false"#.to_owned(),
+        r#""paths":["$host$"]"#.to_owned(),
     ];
     let mut cases: Vec<(String, BTreeSet<Dimension>)> = Vec::new();
     for field in FIELDS.iter().chain(&["foo"]) {
@@ -235,11 +239,9 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         names.sort();
         names.dedup();
         for name in names {
-            let exact = FIELDS.contains(&name.as_str());
-            let subsets: Vec<u32> = if exact { (0..8).collect() } else { vec![7] };
             for kind in KINDS {
                 let tested = format!(r#""{name}":{kind}"#);
-                for &subset in &subsets {
+                for subset in 0..(1u32 << pin_fields.len()) {
                     let base: Vec<String> = pin_fields
                         .iter()
                         .enumerate()
