@@ -435,7 +435,10 @@ fn single_file_references(
         project_files: 1,
         scan: ReferenceScan::empty(),
     };
-    let source = state.parse_buffer(uri, text, FileKind::Impl);
+    // A parse the defines verdict does not decide declines (#1246).
+    let Some(source) = state.parse_buffer(uri, text, FileKind::Impl) else {
+        return empty("undecided_defines");
+    };
     let Some(parse) = source.parse() else {
         return empty("parse_error");
     };

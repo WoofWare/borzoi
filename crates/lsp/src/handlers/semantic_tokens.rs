@@ -483,7 +483,8 @@ fn single_file_tokens(state: &mut State, uri: &Uri) -> Option<Vec<SemanticToken>
         return None;
     }
     let text = state.docs.get(uri)?.clone();
-    let source = state.parse_buffer(uri, &text, FileKind::Impl);
+    // A parse the defines verdict does not decide declines (#1246).
+    let source = state.parse_buffer(uri, &text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
     let file = ImplFile::cast(source.parse()?.root.clone())?;
     let resolved = resolve_file(

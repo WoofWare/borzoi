@@ -278,7 +278,8 @@ fn single_file_unavailable(
     byte: usize,
     analysis: Analysis,
 ) -> Option<Hover> {
-    let source = state.parse_buffer(uri, text, FileKind::Impl);
+    // A parse the defines verdict does not decide declines (#1246).
+    let source = state.parse_buffer(uri, text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
     let file = ImplFile::cast(source.parse()?.root.clone())?;
     let resolved = resolve_file(
@@ -298,7 +299,7 @@ fn single_file_unavailable(
     // abbreviation's target) is explained the same way. Where that grammar
     // loses the name (`val f : …`, whose `val` it reads as a stray token), the
     // signature grammar still finds the identifier; nothing resolved it.
-    let source = state.parse_buffer(uri, text, FileKind::Sig);
+    let source = state.parse_buffer(uri, text, FileKind::Sig)?;
     let (unavailable, range) = classify_signature(&source.parse()?.root, byte, analysis)?;
     Some(make_hover(unavailable.explain(), text, range))
 }
@@ -415,7 +416,7 @@ fn single_file_hover(
     text: &Arc<str>,
     byte: usize,
 ) -> Option<Hover> {
-    let source = state.parse_buffer(uri, text, FileKind::Impl);
+    let source = state.parse_buffer(uri, text, FileKind::Impl)?;
     let parse = source.parse()?;
     // The whole ladder: no compiler is known to check this buffer. An orphan
     // `.fs` file belongs to no build, and `dotnet fsi` runs a script with the

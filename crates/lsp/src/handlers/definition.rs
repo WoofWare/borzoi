@@ -726,7 +726,8 @@ fn single_file_definition(
     text: &Arc<str>,
     byte: usize,
 ) -> Option<Location> {
-    let source = state.parse_buffer(uri, text, FileKind::Impl);
+    // A parse the defines verdict does not decide declines (#1246).
+    let source = state.parse_buffer(uri, text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
     let file = ImplFile::cast(source.parse()?.root.clone())?;
     let resolved = resolve_file(
