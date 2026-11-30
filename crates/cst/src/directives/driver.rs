@@ -62,31 +62,37 @@ use queried::QueriedSymbols;
 /// [`Preprocessed::queried_symbols`] is every name its preprocessing could
 /// have turned on.
 mod queried {
-    use std::cell::RefCell;
     use std::collections::{BTreeSet, HashSet};
 
     pub(super) struct QueriedSymbols<'b> {
         symbols: &'b HashSet<String>,
-        queried: RefCell<BTreeSet<String>>,
+        queried: BTreeSet<String>,
     }
 
     impl<'b> QueriedSymbols<'b> {
         pub(super) fn new(symbols: &'b HashSet<String>) -> Self {
             QueriedSymbols {
                 symbols,
-                queried: RefCell::new(BTreeSet::new()),
+                queried: BTreeSet::new(),
             }
         }
 
         /// Whether `name` is defined, recording that it was asked.
-        pub(super) fn contains(&self, name: &str) -> bool {
-            self.queried.borrow_mut().insert(name.to_owned());
+        pub(super) fn contains(&mut self, name: &str) -> bool {
+            if !self.queried.contains(name) {
+                self.queried.insert(name.to_owned());
+            }
             self.symbols.contains(name)
         }
 
         /// Every name asked about so far.
-        pub(super) fn queried(&self) -> BTreeSet<String> {
-            self.queried.borrow().clone()
+        pub(super) fn queried(&self) -> &BTreeSet<String> {
+            &self.queried
+        }
+
+        /// Every name asked about, once no more will be.
+        pub(super) fn into_queried(self) -> BTreeSet<String> {
+            self.queried
         }
     }
 }
@@ -323,7 +329,7 @@ impl<'a, 'b> Driver<'a, 'b> {
 
     /// The symbols the preprocessor has asked about so far
     /// ([`Preprocessed::queried_symbols`]).
-    pub fn queried_symbols(&self) -> BTreeSet<String> {
+    pub fn queried_symbols(&self) -> &BTreeSet<String> {
         self.0.core.symbols.queried()
     }
 }
@@ -520,8 +526,11 @@ pub(crate) fn lex_full_trivia_into<'a>(
         lang.supports(LanguageFeature::ExtendedStringInterpolation),
     );
     while core.step(sink) {}
-    let queried = core.symbols.queried();
-    (core.elif_directives, core.line_directives, queried)
+    (
+        core.elif_directives,
+        core.line_directives,
+        core.symbols.into_queried(),
+    )
 }
 
 /// What the preprocessor reports about a source under a symbol set, beside
@@ -574,10 +583,11 @@ pub fn preprocess_at(
         .by_ref()
         .filter_map(|(res, span)| res.err().map(|err| (err, span)))
         .collect();
+    let Driver(Queued { core, .. }) = driver;
     Preprocessed {
         errors,
-        line_directives: driver.line_directives().clone(),
-        queried_symbols: driver.queried_symbols(),
+        line_directives: core.line_directives,
+        queried_symbols: core.symbols.into_queried(),
     }
 }
 
@@ -603,7 +613,7 @@ impl<'a, 'b> FullTriviaDriver<'a, 'b> {
 
     /// The symbols the preprocessor has asked about so far
     /// ([`Preprocessed::queried_symbols`]).
-    pub fn queried_symbols(&self) -> BTreeSet<String> {
+    pub fn queried_symbols(&self) -> &BTreeSet<String> {
         self.0.core.symbols.queried()
     }
 
@@ -920,7 +930,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         self.invalidate_lexer();
     }
 
-    fn eval_expr(&self, e: &Expr) -> bool {
+    fn eval_expr(&mut self, e: &Expr) -> bool {
         e.eval(|name| self.symbols.contains(name))
     }
 
@@ -2871,6 +2881,9 @@ mod tests {
         Stray(String),
         InString(String),
         InComment(String),
+        /// A `#line` directive, which an active branch records and a dead
+        /// one does not.
+        Line(u32),
     }
 
     fn arb_cond_name() -> impl Strategy<Value = String> {
@@ -2931,6 +2944,7 @@ mod tests {
                 .prop_map(CondBlock::Stray),
                 arb_cond().prop_map(CondBlock::InString),
                 arb_cond().prop_map(CondBlock::InComment),
+                (1u32..500).prop_map(CondBlock::Line),
             ]
         })
     }
@@ -2970,6 +2984,9 @@ mod tests {
                 CondBlock::InComment(cond) => {
                     out.push_str(&format!("(*\n#if {cond}\n*)\n"));
                 }
+                CondBlock::Line(number) => {
+                    out.push_str(&format!("#line {number} \"f.fs\"\n"));
+                }
             }
         }
     }
@@ -3007,7 +3024,7 @@ mod tests {
             swallow: lex_with_symbols(source, symbols).collect(),
             swallow_record: preprocess(source, symbols),
             full_trivia,
-            full_trivia_queried: full.queried_symbols(),
+            full_trivia_queried: full.queried_symbols().clone(),
             parse_record: parse.preprocessor.clone(),
             parse_tree: format!("{:#?}", parse.root),
         }
@@ -3045,6 +3062,35 @@ mod tests {
             let second = preprocessing(&source, &agreeing);
             prop_assert_eq!(first, second, "under {:?} and {:?}", symbols, agreeing);
         }
+    }
+
+    /// Recording what the preprocessor asks leaves both drivers shareable
+    /// across threads, as they were.
+    #[test]
+    fn the_drivers_stay_sync() {
+        fn sync<T: Sync>() {}
+        sync::<Driver<'static, 'static>>();
+        sync::<FullTriviaDriver<'static, 'static>>();
+    }
+
+    /// Generated sources record `#line` directives under some sets, so the
+    /// property's comparison of the `#line` records is not between two empty
+    /// stores.
+    #[test]
+    fn generated_sources_reach_line_directives() {
+        use proptest::strategy::ValueTree;
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let strategy = (arb_cond_program(), arb_cond_symbols());
+        let recorded = (0..512)
+            .filter(|_| {
+                let (source, symbols) = strategy
+                    .new_tree(&mut runner)
+                    .expect("a generated case")
+                    .current();
+                !preprocess(&source, &symbols).line_directives.is_empty()
+            })
+            .count();
+        assert!(recorded > 0, "no generated case recorded a #line directive");
     }
 
     /// The property's witnesses. A short-circuited operand and a
