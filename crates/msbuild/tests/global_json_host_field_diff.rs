@@ -240,10 +240,11 @@ fn setup() -> (PathBuf, String, String) {
 /// The field under test is each of the five names and an unknown one, by its
 /// exact case and (when `every_name`) every other casing, holding each value
 /// of [`KINDS`] and each field's own valid values (the pin, `latestMajor`).
-/// It stands beside a subset of the pin's own fields (each of the four the
-/// host reads other than `errorMessage`, at a value it takes; `paths` at the
-/// host's own root, which selects as no `paths` does): every subset when
-/// `every_subset`, else all of them or none. It goes before them, where the
+/// It stands beside a subset of the companion fields (each of the five the
+/// host reads, at a value it takes: the pin, `disable`, `false`, `paths` at
+/// the host's own root, which selects as no `paths` does, and an
+/// `errorMessage`): every subset when `every_subset`, else all of them or
+/// none. It goes before them, where the
 /// host and the parser read it first of a repeated key, or after them. With
 /// every name and every subset, no field's reading stands behind another's
 /// presence or order. Two occurrences of `errorMessage` follow, and, when
@@ -259,6 +260,7 @@ fn cases(
         r#""rollForward":"disable""#.to_owned(),
         r#""allowPrerelease":false"#.to_owned(),
         r#""paths":["$host$"]"#.to_owned(),
+        r#""errorMessage":"Install the pinned SDK""#.to_owned(),
     ];
     let all = (1u32 << pin_fields.len()) - 1;
     let subsets: Vec<u32> = if every_subset {
@@ -350,9 +352,9 @@ fn cases(
 
 /// Each case's host answer and our reading, the host asked on a bounded pool,
 /// each worker in a directory of its own; we decide in that same directory,
-/// which a relative `paths` entry is joined to. Every case is graded: where
-/// we select (an SDK or none), the host must have picked the same; where the
-/// host took the file's settings, we must select. Returns how many the host
+/// which a relative `paths` entry is joined to. Every case is graded: we
+/// select (an SDK or none) exactly where the host took the file's settings,
+/// and what we select is what it picked. Returns how many the host
 /// took and we committed, with the outcome of each case.
 fn grade(
     root: &Path,
@@ -398,14 +400,16 @@ fn grade(
         } else {
             "decline"
         });
-        if theirs.accepted {
-            honoured += 1;
-            if !matches!(ours, Ours::Selected(_)) {
-                violations.push(format!(
-                    "{text}: the host takes the file's settings and runs {:?}, we decline",
-                    theirs.pick
-                ));
-            }
+        // We select exactly where the host takes the file's settings: a
+        // selection where it discards them agrees with its default only by
+        // coincidence.
+        honoured += usize::from(theirs.accepted);
+        if theirs.accepted != matches!(ours, Ours::Selected(_)) {
+            violations.push(format!(
+                "{text}: the host {} the file's settings (and runs {:?}), we make {ours:?}",
+                if theirs.accepted { "takes" } else { "discards" },
+                theirs.pick
+            ));
         }
         if let Ours::Selected(selected) = ours {
             committed += 1;
