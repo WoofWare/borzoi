@@ -82,6 +82,7 @@ crates/cst/tests/all/parser_diff_unfinished.rs	pending	3
 crates/cst/tests/all/parser_ifdef.rs	pending	3
 crates/cst/tests/all/parser_panic_sweep.rs	pending	3
 crates/cst/tests/all/parser_tree_height.rs	pending	3
+crates/cst/tests/all/preprocessor_queried_symbols.rs	draws	queried_symbols=source
 crates/cst/tests/all/print_roundtrip/generate.rs	pending	3
 crates/cst/tests/all/print_roundtrip/mod.rs	pending	3
 crates/cst/tests/all/print_roundtrip/names.rs	pending	3
