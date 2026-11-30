@@ -4658,13 +4658,21 @@ mod tests {
     /// so a published set is never empty.
     #[test]
     fn parse_diagnostics_are_published_only_where_the_verdict_decides_the_parse() {
+        // Every class of what a file's directives read: nothing, only the
+        // implicit `COMPILED`, only the undecided `FOO`, and both.
         let files = [
+            ("reads nothing", "let a = 1\nlet = \n", true),
             (
                 "reads only COMPILED",
                 "#if COMPILED\nlet a = 1\n#endif\nlet = \n",
                 true,
             ),
             ("reads FOO", "#if FOO\nlet a = 1\n#endif\nlet = \n", false),
+            (
+                "reads COMPILED and FOO",
+                "#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet = \n",
+                false,
+            ),
         ];
         let mut failures = Vec::new();
         for state in [
