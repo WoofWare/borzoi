@@ -1019,9 +1019,30 @@ impl Graded {
         self.0.windows(2).any(|pair| pair[0].2 != pair[1].2)
     }
 
-    /// Where the verdicts depart from `commits`: each SDK's version, verdict
-    /// and expected verdict.
-    fn departures(&self, commits: Commits) -> Vec<(String, Verdict, Verdict)> {
+    /// Whether it holds a verdict of every SDK the harness provides, each
+    /// once, in version order, checked apart from what the verdicts are: an
+    /// SDK left ungraded must not pass for one that agreed.
+    fn missing_sdks(&self) -> Option<String> {
+        let graded: Vec<&str> = self
+            .0
+            .iter()
+            .map(|(version, ..)| version.as_str())
+            .collect();
+        let every: Vec<&str> = shared()
+            .sdks
+            .iter()
+            .map(|sdk| sdk.version.as_str())
+            .collect();
+        (graded != every).then(|| format!("graded SDKs {graded:?}, not every SDK {every:?}"))
+    }
+
+    /// Where the verdicts depart from `commits`: every SDK missing from them
+    /// ([`Self::missing_sdks`]), else each SDK whose verdict is not the
+    /// expected one, with both.
+    fn departures(&self, commits: Commits) -> Vec<String> {
+        if let Some(missing) = self.missing_sdks() {
+            return vec![missing];
+        }
         self.0
             .iter()
             .filter_map(|(version, major, verdict)| {
@@ -1030,7 +1051,8 @@ impl Graded {
                 } else {
                     Verdict::Declined
                 };
-                (*verdict != expected).then(|| (version.clone(), *verdict, expected))
+                (*verdict != expected)
+                    .then(|| format!("SDK {version}: {verdict:?}, recorded {expected:?}"))
             })
             .collect()
     }
@@ -1050,6 +1072,13 @@ impl Commits {
     };
     /// Under none.
     const NO_SDK: Commits = Commits { from_major: None };
+
+    /// Under every SDK of `major` or later, and none before.
+    const fn from_major(major: u32) -> Commits {
+        Commits {
+            from_major: Some(major),
+        }
+    }
 
     fn under(self, major: u32) -> bool {
         self.from_major.is_some_and(|from| major >= from)
@@ -1122,6 +1151,12 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
 /// the case was certain (i.e. the oracles ran).
 fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
     let graded = grade(fixture)?;
+    if let Some(missing) = graded.missing_sdks() {
+        return Err(TestCaseError::fail(format!(
+            "{missing}\n{}",
+            fixture.describe()
+        )));
+    }
     if graded.split() {
         return Err(TestCaseError::fail(format!(
             "our evaluator's verdict splits across SDKs: {:?}\n{}",
@@ -1739,6 +1774,16 @@ const CORNERS: &[(&str, Commits)] = &[
     <Compile Include="C.fs;B.fs" />"#,
         Commits::NO_SDK,
     ),
+    // A corner our evaluator answers SDKs apart on, which is what shows the
+    // synthetic layout reaches it as each SDK's and that a split verdict is
+    // graded: `MSBuildAssemblyVersion` is `17.0` under SDK 8 and `18.0` under
+    // SDK 10, so only SDK 8 takes the glob, which the harness resolves none
+    // of, and declines; SDK 10 commits.
+    (
+        r#"    <Compile Include="A.fs;B.fs" />
+    <Compile Include="*.fs" Condition="'$(MSBuildAssemblyVersion)' == '17.0'" />"#,
+        Commits::from_major(10),
+    ),
 ];
 
 /// The spellings a Compile `Update` declines on (`item_spec`'s
@@ -1770,7 +1815,7 @@ fn trailing_separators_decline_an_order_update() {
                     let departures = graded.departures(Commits::NO_SDK);
                     if !departures.is_empty() {
                         failures.push(format!(
-                            "certain under {departures:?}, though MSBuild's versions match it differently:\n{body}"
+                            "{departures:?}, though MSBuild's versions match it differently:\n{body}"
                         ));
                     }
                 }
@@ -1797,9 +1842,7 @@ fn corners_decline_or_match_msbuild() {
             Ok(graded) => {
                 let departures = graded.departures(commits);
                 if !departures.is_empty() {
-                    failures.push(format!(
-                        "corner {index} (SDK, verdict, recorded): {departures:?}\n{body}"
-                    ));
+                    failures.push(format!("corner {index}: {departures:?}\n{body}"));
                 }
             }
         }
