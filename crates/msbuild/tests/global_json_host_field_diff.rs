@@ -1,0 +1,244 @@
+//! Differential: which SDK a `global.json`'s `sdk` block makes the .NET host
+//! run, against [`parse_global_json`] and [`running_sdk_dir`], for every
+//! field the block can carry.
+//!
+//! The host reads five `sdk` fields, by their exact case: `version`,
+//! `rollForward`, `allowPrerelease`, `paths` and `errorMessage`. A value of a
+//! kind it does not take for one of them makes it discard the whole file and
+//! run its default SDK; a field of any other name, a case variant included,
+//! it ignores; of two occurrences of a key it reads the first. So this asks
+//! `dotnet --version` from a directory whose `global.json` pins an SDK other
+//! than the host's default, with one more field added: each of the five
+//! names, in four casings, and an unknown one, each of every JSON value kind,
+//! and each hostile property value of `value::alphabet()` as the text of an
+//! `errorMessage`.
+//!
+//! Certain-implies-exact: where we parse the file and select an SDK, the host
+//! must run that SDK. Where the host runs the pinned SDK, we must select it:
+//! it honoured the file, and declining a file the host honours is no claim
+//! we make here. Where the host discards the file, a parse error is the
+//! decline (#1241's `errorMessage` case).
+
+mod common;
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use borzoi_msbuild::observed::{Observer, host_fs};
+use borzoi_msbuild::{SdkPathEntry, parse_global_json, running_sdk_dir};
+use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
+
+/// The hostile values the sweep does not draw.
+const EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "an `errorMessage` is one string, which no later write puts back",
+)];
+
+/// The `sdk` field names the host reads, by their exact case.
+const FIELDS: &[&str] = &[
+    "version",
+    "rollForward",
+    "allowPrerelease",
+    "paths",
+    "errorMessage",
+];
+
+/// A JSON value of every kind, and a `paths` array the host takes.
+const KINDS: &[&str] = &[
+    r#""x""#,
+    r#""""#,
+    "null",
+    "true",
+    "false",
+    "1",
+    "[]",
+    "{}",
+    r#"["$host$"]"#,
+];
+
+/// `text` as a JSON string literal.
+fn json_string(text: &str) -> String {
+    let mut out = String::from('"');
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The SDK the host runs from `dir`, as `dotnet --version` names it, or what
+/// it printed instead.
+fn host_runs(root: &Path, dir: &Path) -> String {
+    let mut cmd = Command::new(root.join("dotnet"));
+    cmd.current_dir(dir).env_clear();
+    for var in ["PATH", "HOME", "TMPDIR"] {
+        if let Some(value) = std::env::var_os(var) {
+            cmd.env(var, value);
+        }
+    }
+    cmd.env("DOTNET_ROOT", root)
+        .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
+        .env("DOTNET_NOLOGO", "1")
+        .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+        .arg("--version");
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(120))
+        .run()
+        .expect("dotnet --version runs");
+    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+}
+
+/// The SDK we select under `text` as the `global.json` in `dir` of an install
+/// at `root`, or `None` where we decline: the first of its roots an SDK the
+/// spec admits is installed in, as the LSP's discovery walks them (`$host$` is
+/// `root`, a relative entry is joined to `dir`).
+fn we_select(root: &Path, dir: &Path, text: &str) -> Option<String> {
+    let mut settings = parse_global_json(text).ok()?.sdk?;
+    let roots: Vec<PathBuf> = match settings.paths.take() {
+        None => vec![root.to_path_buf()],
+        Some(entries) => entries
+            .into_iter()
+            .map(|entry| match entry {
+                SdkPathEntry::Host => root.to_path_buf(),
+                SdkPathEntry::Relative(relative) => dir.join(relative),
+            })
+            .collect(),
+    };
+    let spec = settings.into_spec(true);
+    let selected = roots
+        .iter()
+        .find_map(|root| running_sdk_dir(root, Some(&spec), &Observer::default()).ok())?;
+    Some(selected.file_name()?.to_str()?.to_owned())
+}
+
+#[test]
+fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
+    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
+    let tmp = tempfile::TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("global.json"), "{}").unwrap();
+    let default = host_runs(&root, tmp.path());
+    // The pin: an installed SDK other than the host's default, so that
+    // honouring the file and discarding it run different SDKs.
+    let mut installed: Vec<String> = host_fs::read_dir(root.join("sdk"))
+        .expect("the corpus root has an sdk directory")
+        .map(|entry| {
+            entry
+                .expect("sdk entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .filter(|name| name != &default && !name.contains('-'))
+        .collect();
+    installed.sort();
+    let pin = installed
+        .first()
+        .cloned()
+        .expect("an installed release SDK other than the host's default");
+
+    let mut cases: Vec<(String, BTreeSet<Dimension>)> = Vec::new();
+    for field in FIELDS.iter().chain(&["foo"]) {
+        let capitalised = {
+            let mut c = field.chars();
+            c.next()
+                .map(|first| first.to_ascii_uppercase().to_string() + c.as_str())
+                .unwrap_or_default()
+        };
+        for name in [
+            field.to_string(),
+            capitalised,
+            field.to_ascii_lowercase(),
+            field.to_ascii_uppercase(),
+        ] {
+            for kind in KINDS {
+                cases.push((
+                    format!(r#""version":"{pin}","rollForward":"disable","{name}":{kind}"#),
+                    BTreeSet::new(),
+                ));
+            }
+        }
+    }
+    // Two occurrences of `errorMessage`, each order of a taken kind and a
+    // refused one.
+    for (first, second) in [
+        (r#""x""#, "true"),
+        ("true", r#""x""#),
+        ("null", "1"),
+        ("1", "null"),
+    ] {
+        cases.push((
+            format!(
+                r#""version":"{pin}","rollForward":"disable","errorMessage":{first},"errorMessage":{second}"#
+            ),
+            BTreeSet::new(),
+        ));
+    }
+    let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
+    for entry in value::alphabet().entries() {
+        if excluded.contains(&entry.dimension) {
+            continue;
+        }
+        let message = json_string(&entry.value.render("x"));
+        cases.push((
+            format!(r#""version":"{pin}","rollForward":"disable","errorMessage":{message}"#),
+            BTreeSet::from([entry.dimension]),
+        ));
+    }
+
+    let census = coverage::open(
+        "crates/msbuild/tests/global_json_host_field_diff.rs",
+        "global_json_fields",
+        EXCLUDED,
+    );
+    let (mut honoured, mut committed) = (0usize, 0usize);
+    let mut violations = Vec::new();
+    for (block, hostile) in &cases {
+        let text = format!(r#"{{"sdk":{{{block}}}}}"#);
+        std::fs::write(tmp.path().join("global.json"), &text).unwrap();
+        let theirs = host_runs(&root, tmp.path());
+        let ours = we_select(&root, tmp.path(), &text);
+        census.reached(hostile, if ours.is_some() { "commit" } else { "decline" });
+        if theirs == pin {
+            honoured += 1;
+            if ours.as_deref() != Some(pin.as_str()) {
+                violations.push(format!(
+                    "{text}: the host honours the pin, we select {ours:?}"
+                ));
+            }
+        }
+        if let Some(ours) = ours {
+            committed += 1;
+            if ours != theirs {
+                violations.push(format!("{text}: we select {ours}, the host runs {theirs}"));
+            }
+        }
+    }
+    eprintln!(
+        "global.json sdk fields: {} cases, the host honours {honoured}, we commit {committed}",
+        cases.len()
+    );
+    assert!(
+        violations.is_empty(),
+        "{} violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+    assert!(
+        honoured > 0 && honoured < cases.len(),
+        "the sweep separates nothing"
+    );
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
+         global_json_host_field_diff",
+    );
+}

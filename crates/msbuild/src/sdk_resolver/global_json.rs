@@ -17,9 +17,13 @@
 //! comments and `/* … */` block comments. Real-world files routinely
 //! carry comments. The parser here strips comments first, then walks
 //! a minimal AST big enough to extract the keys we care about:
-//! `sdk.version`, `sdk.rollForward`, `sdk.allowPrerelease`, and the
-//! `msbuild-sdks` object of `Name → Version` pins. Other fields
-//! (`tools`, `projects`, …) are tolerated and ignored.
+//! `sdk.version`, `sdk.rollForward`, `sdk.allowPrerelease`, `sdk.paths`, and the
+//! `msbuild-sdks` object of `Name → Version` pins. `sdk.errorMessage` is
+//! read only for its kind, which the .NET host validates: a value that is
+//! neither a string nor `null` refuses the file, as the host discards it.
+//! The host reads those `sdk` fields by their exact case and ignores every
+//! other name, as does this (`tests/global_json_host_field_diff.rs`). Other
+//! fields (`tools`, `projects`, …) are tolerated and ignored.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -507,6 +511,21 @@ fn parse_sdk_block(
         }
     }
     out.paths = parse_sdk_paths(sdk)?;
+    // `errorMessage` decides nothing we model, but the host validates it: a
+    // value that is neither a string nor `null` makes it discard the whole
+    // file and run its default SDK (probed against the .NET 10 host; its
+    // other `sdk` fields it reads by their exact case, ignoring every other
+    // name). Honouring the pin then would select an SDK the host does not
+    // run, so the file is refused here, which declines (#1241).
+    match find_field(sdk, "errorMessage") {
+        None | Some(JsonValue::Null | JsonValue::String(_)) => {}
+        Some(_) => {
+            return Err(GlobalJsonError::InvalidType {
+                field: "sdk.errorMessage",
+                expected: "string",
+            });
+        }
+    }
     // Cross-field validation: every roll-forward policy other than
     // `latestMajor` is meaningless without a `version` to anchor the
     // comparison. .NET treats this shape as invalid `global.json`;
