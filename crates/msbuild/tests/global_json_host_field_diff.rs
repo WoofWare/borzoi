@@ -11,10 +11,12 @@
 //! than the host's default, with one more field added: each of the five
 //! names, in four casings, and an unknown one, each of every JSON value kind,
 //! and each hostile property value of `value::alphabet()` as the text of an
-//! `errorMessage`. Where the field is `version` or `rollForward`, by its exact
-//! name, the pin's own occurrence of it is left out, so that the value under
-//! test is the one the host reads; two occurrences of a key are their own
-//! cases. The host's pick is read from hostfxr's trace ("SDK path resolved
+//! `errorMessage`. The pin's own fields (`version`, `rollForward` and
+//! `allowPrerelease`) are each present or not, and the field under test goes
+//! before them, which the host reads first of a repeated key, or after them:
+//! so each field's own kinds are read, a case variant is read before the
+//! exact name it shadows, and no field's check stands behind another's. The
+//! host's pick is read from hostfxr's trace ("SDK path resolved
 //! to [...]"), so a CLI that fails after the host resolved an SDK still
 //! counts as that SDK, and none resolved is none.
 //!
@@ -96,10 +98,13 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
         .env("COREHOST_TRACE", "1")
         .env("COREHOST_TRACEFILE", trace)
         .arg("--version");
-    // The CLI may fail after the host resolved; only the trace counts.
-    let _ = BoundedCommand::new(cmd)
+    // The CLI may fail after the host resolved, so its exit status counts for
+    // nothing, and only the trace counts; but a child killed at its deadline
+    // may not have traced its pick, so it fails the oracle.
+    BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(120))
-        .run();
+        .run()
+        .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
     text.lines().find_map(|line| {
@@ -115,7 +120,9 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
 /// spec admits is installed in, as the LSP's discovery walks them (`$host$` is
 /// `root`, a relative entry is joined to `dir`).
 fn we_select(root: &Path, dir: &Path, text: &str) -> Option<String> {
-    let mut settings = parse_global_json(text).ok()?.sdk?;
+    // A file with no `sdk` block pins nothing: the host's default, as the
+    // LSP's discovery reads it.
+    let mut settings = parse_global_json(text).ok()?.sdk.unwrap_or_default();
     let roots: Vec<PathBuf> = match settings.paths.take() {
         None => vec![root.to_path_buf()],
         Some(entries) => entries
@@ -162,6 +169,15 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         .cloned()
         .expect("an installed release SDK other than the host's default");
 
+    // The field under test, beside the pin's own fields, each present or not
+    // (every subset for one of the five names by its exact case, all of them
+    // for any other name), and before them, where the host and the parser
+    // read it first of a repeated key, or after them.
+    let pin_fields = [
+        format!(r#""version":"{pin}""#),
+        r#""rollForward":"disable""#.to_owned(),
+        r#""allowPrerelease":false"#.to_owned(),
+    ];
     let mut cases: Vec<(String, BTreeSet<Dimension>)> = Vec::new();
     for field in FIELDS.iter().chain(&["foo"]) {
         let capitalised = {
@@ -170,30 +186,45 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
                 .map(|first| first.to_ascii_uppercase().to_string() + c.as_str())
                 .unwrap_or_default()
         };
-        for name in [
+        let mut names = vec![
             field.to_string(),
             capitalised,
             field.to_ascii_lowercase(),
             field.to_ascii_uppercase(),
-        ] {
-            // The pin's own fields, less the one under test.
-            let base: Vec<String> = [
-                ("version", format!(r#""version":"{pin}""#)),
-                ("rollForward", r#""rollForward":"disable""#.to_owned()),
-            ]
-            .into_iter()
-            .filter(|(key, _)| *key != name)
-            .map(|(_, field)| field)
-            .collect();
+        ];
+        names.dedup();
+        for name in names {
+            let exact = FIELDS.contains(&name.as_str());
+            let subsets: Vec<u32> = if exact { (0..8).collect() } else { vec![7] };
             for kind in KINDS {
-                let mut fields = base.clone();
-                fields.push(format!(r#""{name}":{kind}"#));
-                cases.push((fields.join(","), BTreeSet::new()));
+                let tested = format!(r#""{name}":{kind}"#);
+                for &subset in &subsets {
+                    let base: Vec<String> = pin_fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| subset & (1 << i) != 0)
+                        .map(|(_, f)| f.clone())
+                        .collect();
+                    let positions: &[bool] = if base.is_empty() {
+                        &[true]
+                    } else {
+                        &[true, false]
+                    };
+                    for &before in positions {
+                        let mut fields = base.clone();
+                        if before {
+                            fields.insert(0, tested.clone());
+                        } else {
+                            fields.push(tested.clone());
+                        }
+                        cases.push((fields.join(","), BTreeSet::new()));
+                    }
+                }
             }
         }
     }
-    // Two occurrences of a key, each order of a value the host takes and one
-    // it refuses, or of two it takes.
+    // Two occurrences of `errorMessage`, each order of a kind the host takes
+    // and one it refuses, or of two it takes.
     for (first, second) in [
         (r#""x""#, "true"),
         ("true", r#""x""#),
@@ -204,26 +235,6 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
             format!(
                 r#""version":"{pin}","rollForward":"disable","errorMessage":{first},"errorMessage":{second}"#
             ),
-            BTreeSet::new(),
-        ));
-    }
-    for (first, second) in [
-        (format!(r#""{pin}""#), "1".to_owned()),
-        ("1".to_owned(), format!(r#""{pin}""#)),
-        (format!(r#""{pin}""#), format!(r#""{default}""#)),
-    ] {
-        cases.push((
-            format!(r#""version":{first},"version":{second},"rollForward":"disable""#),
-            BTreeSet::new(),
-        ));
-    }
-    for (first, second) in [
-        (r#""disable""#, "1"),
-        ("1", r#""disable""#),
-        (r#""disable""#, r#""x""#),
-    ] {
-        cases.push((
-            format!(r#""version":"{pin}","rollForward":{first},"rollForward":{second}"#),
             BTreeSet::new(),
         ));
     }
