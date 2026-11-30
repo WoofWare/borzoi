@@ -44,7 +44,10 @@
 //! ([`judge_throwing_expression`]). One the walk does not model in such text
 //! is no site yet (#1094): the SDK's own bodies call several on certain
 //! values; nor is one reading item metadata in a metadatum, which MSBuild
-//! hands the metadatum's value ([`judge_metadata_text`]). Nor is a throw on a
+//! hands the metadatum's value ([`judge_metadata_text`]). An item metadatum
+//! the project writes is the exception: outside a closed grammar of text
+//! that cannot throw ([`metadata_cannot_throw`]) it is a Possible site,
+//! whatever the walk models of it. Nor is a throw on a
 //! value the walk holds none of (a write it refused to compute, a reserved
 //! name it does not seed), in a condition or a text, unless it throws
 //! whatever values are tried for that name: whether MSBuild's own value
@@ -2343,7 +2346,52 @@ fn judge_metadata_text(
     let reached = reached && !text.contains("%(");
     if !expressions.is_empty() {
         judge_throwing_expression(state, expressions, reached, span, at);
+    } else if !state.in_sdk_subtree && !metadata_cannot_throw(text) {
+        // A metadatum the project writes may throw where the walk does not
+        // know it does not. One the SDK writes keeps #1094's assumption.
+        state.note_possible_rejection(
+            RejectionCause::UnjudgedMetadata {
+                text: preview(text).into_owned(),
+            },
+            span,
+        );
     }
+}
+
+/// Whether `text`, a metadatum's value, lies in the closed grammar of
+/// metadata text MSBuild evaluates without throwing: literal text, property
+/// references `$(Name)` and unqualified metadata references `%(Name)` (a
+/// name of ASCII letters, digits, `_` and `-`, not starting with a digit or
+/// `-`), concatenated. An item list (`@(`), a transform or an item function,
+/// a property or item function, a qualified `%(Type.Name)`, and a `$(`, `%(`
+/// or `@(` the grammar does not close are outside it.
+/// `the_metadata_grid_declines_exactly_outside_the_no_throw_grammar` grades
+/// every production and every form outside it against each SDK's MSBuild.
+fn metadata_cannot_throw(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let opens = bytes.get(at + 1) == Some(&b'(');
+        match byte {
+            b'@' if opens => return false,
+            b'$' | b'%' if opens => {
+                let name = &bytes[at + 2..];
+                let len = name
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    .count();
+                let starts_well = name
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+                if !starts_well || name.get(len) != Some(&b')') {
+                    return false;
+                }
+                at += 2 + len + 1;
+            }
+            _ => at += 1,
+        }
+    }
+    true
 }
 
 /// Judge the `<ItemGroup>` at `node`, which MSBuild reaches as `reached` says.

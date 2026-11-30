@@ -1860,6 +1860,206 @@ const CORNERS: &[(&str, Commits)] = &[
     ),
 ];
 
+/// A metadatum's text in [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]:
+/// its spelling, whether it lies in the no-throw grammar (literal text,
+/// `$(Name)`, unqualified `%(Name)`, concatenated), and whether MSBuild may
+/// throw evaluating it on the grid's items (whose identities are four
+/// characters long).
+struct MetadataText {
+    text: &'static str,
+    in_grammar: bool,
+    may_throw: bool,
+}
+
+/// Every production of the no-throw grammar, and the forms outside it: item
+/// lists, transforms, item functions and property functions that throw and
+/// that do not, a qualified metadata reference, and the malformed openers.
+const METADATA_TEXTS: &[MetadataText] = &[
+    MetadataText {
+        text: "x y",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "$(Flip)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "$(Unset)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "%(Filename)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "%(Extension)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "%(Identity)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "%(FullPath)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "%(RecursiveDir)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "%(Custom)",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "a%(Filename)$(Flip)b",
+        in_grammar: true,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile)",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile->'%(Filename)')",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "@(Compile->Substring(0,5))",
+        in_grammar: false,
+        may_throw: true,
+    },
+    MetadataText {
+        text: "@(Compile->Substring(0,1))",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "$([System.String]::new('ab').Substring(0,5))",
+        in_grammar: false,
+        may_throw: true,
+    },
+    MetadataText {
+        text: "$([System.String]::Copy('ab'))",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "$(Flip.Substring(0,9))",
+        in_grammar: false,
+        may_throw: true,
+    },
+    MetadataText {
+        text: "%(Compile.Filename)",
+        in_grammar: false,
+        may_throw: false,
+    },
+    MetadataText {
+        text: "a%(b",
+        in_grammar: false,
+        may_throw: true,
+    },
+    MetadataText {
+        text: "a$(b",
+        in_grammar: false,
+        may_throw: true,
+    },
+    MetadataText {
+        text: "a@(b",
+        in_grammar: false,
+        may_throw: true,
+    },
+];
+
+/// Where [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]
+/// writes a metadatum `Meta` holding `text` on an item of `item`: an
+/// `Include`'s attribute or element, an `Update`'s attribute, or an item
+/// definition's element.
+fn metadata_placements(item: &str, text: &str) -> [String; 4] {
+    [
+        format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
+        format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
+        format!("    <{item} Update=\"B.fs\" Meta=\"{text}\" />"),
+        format!(
+            "  </ItemGroup>\n  <ItemDefinitionGroup><{item}><Meta>{text}</Meta></{item}></ItemDefinitionGroup>\n  <ItemGroup>"
+        ),
+    ]
+}
+
+/// The item metadata the walk passes without knowing its value is a closed
+/// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
+/// MSBuild throw declines (`rejection::judge_metadata_text`). Every text, at
+/// every place ([`metadata_placements`]), on a Compile item and on an item of
+/// another type, in the project and in its SDK:
+///
+/// - in the project, one in the grammar commits under every SDK, its order
+///   graded against each; one outside it declines under every SDK;
+/// - in the SDK, the walk keeps the assumption that SDK content does not
+///   throw on the values it is given (#1094): one that may throw is out of
+///   the claim and not drawn there, and the rest commit under every SDK,
+///   their order graded against each, but for an item list read, which the
+///   walk's item-list reading judges, held only to certain-implies-exact.
+#[test]
+fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
+    let mut failures = Vec::new();
+    for meta in METADATA_TEXTS {
+        for item in ["Compile", "Other"] {
+            for in_sdk in [false, true] {
+                if in_sdk && meta.may_throw {
+                    continue;
+                }
+                for placement in metadata_placements(item, meta.text) {
+                    let placed: &'static str = Box::leak(placement.into_boxed_str());
+                    let base = "    <Compile Include=\"B.fs;A.fs\" />";
+                    let fixture = if in_sdk {
+                        Fixture {
+                            sdk_props: vec![Group::Raw(placed)],
+                            project: vec![Group::Flip, Group::Raw(base)],
+                            sdk_targets: Vec::new(),
+                        }
+                    } else {
+                        let body: &'static str =
+                            Box::leak(format!("{base}\n{placed}").into_boxed_str());
+                        Fixture {
+                            sdk_props: Vec::new(),
+                            project: vec![Group::Flip, Group::Raw(body)],
+                            sdk_targets: Vec::new(),
+                        }
+                    };
+                    let expect = match (in_sdk, meta.in_grammar) {
+                        (_, true) => Expect::Commits(Commits::EVERY_SDK),
+                        (false, false) => Expect::Commits(Commits::NO_SDK),
+                        // An item list read in SDK metadata is the walk's
+                        // item-list reading's to judge, not this claim's.
+                        (true, false) if meta.text.contains("@(") => Expect::AnyVerdict,
+                        (true, false) => Expect::Commits(Commits::EVERY_SDK),
+                    };
+                    let failed = grade(&fixture).failures(expect);
+                    if !failed.is_empty() {
+                        let side = if in_sdk { "SDK" } else { "project" };
+                        failures.push(format!(
+                            "{:?} in the {side}, on {item}: {failed:?}\n{placed}",
+                            meta.text
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 /// The spellings a Compile `Update` declines on (`item_spec`'s
 /// `key_is_version_dependent`) are a closed set: an identity ending in `/` or
 /// `\`. This grid makes each, on each side of the match (the `Include`, the

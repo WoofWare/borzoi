@@ -1049,6 +1049,10 @@ fn rejection_message(cause: &RejectionCause, certain: bool) -> String {
             "MSBuild may reject this project: it may be unable to evaluate the property \
              function `{expression}` — no evaluated value is trusted"
         ),
+        RejectionCause::UnjudgedMetadata { text } => format!(
+            "MSBuild may reject this project: it may be unable to evaluate the item \
+             metadatum `{text}` — no evaluated value is trusted"
+        ),
         RejectionCause::UsingTaskRegistration {
             task,
             attribute,

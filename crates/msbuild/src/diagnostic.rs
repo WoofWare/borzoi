@@ -306,6 +306,16 @@ pub enum RejectionCause {
     /// indexer out of range, a malformed `[MSBuild]::Version*` operand.
     /// `expression` is the `$(…)` text.
     ThrowingExpression { expression: String },
+    /// An item metadatum the project writes, outside the closed grammar of
+    /// metadata text whose evaluation cannot throw (literal text, `$(Name)`,
+    /// unqualified `%(Name)`, concatenated): an item list or transform, an
+    /// item or property function, a qualified metadata reference, or text the
+    /// grammar does not parse, any of which MSBuild may throw evaluating
+    /// (MSB4184). `text` is the metadatum's text, a bounded preview. Always
+    /// [`RejectionCertainty::Possible`]. A metadatum the SDK writes is not
+    /// judged so: the SDK's own bodies call such functions on the values
+    /// they are given, which the walk takes not to throw (#1094).
+    UnjudgedMetadata { text: String },
     /// A `<UsingTask>` MSBuild refuses as it registers the task, without an
     /// expression throwing: `attribute` (`TaskName`, `TaskFactory`,
     /// `AssemblyFile`, `AssemblyName`, a body's `Evaluate`, a parameter's
