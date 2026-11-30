@@ -1051,15 +1051,6 @@ impl Graded {
             .any(|(_, _, verdict)| *verdict != Verdict::Declined)
     }
 
-    /// Whether our evaluator declined under some SDK's layout and committed
-    /// under another's.
-    fn split(&self) -> bool {
-        let declined = |verdict: &Verdict| *verdict == Verdict::Declined;
-        self.0
-            .windows(2)
-            .any(|pair| declined(&pair[0].2) != declined(&pair[1].2))
-    }
-
     /// Whether it holds a verdict of every SDK the harness provides, each
     /// once, in version order, checked apart from what the verdicts are: an
     /// SDK left ungraded must not pass for one that agreed.
@@ -1079,13 +1070,13 @@ impl Graded {
 
     /// Everything wrong with the verdicts, against `expect`, at once: every
     /// SDK missing from them ([`Self::missing_sdks`]), and otherwise every
-    /// wrong commit, every SDK whose verdict departs from the expected one,
-    /// and a split where the verdicts must be uniform.
+    /// wrong commit and every SDK whose verdict departs from the expected
+    /// one.
     fn failures(&self, expect: Expect) -> Vec<String> {
         if let Some(missing) = self.missing_sdks() {
             return vec![missing];
         }
-        let mut failures: Vec<String> = self
+        let failures: Vec<String> = self
             .0
             .iter()
             .filter_map(|(version, major, verdict)| match (verdict, expect) {
@@ -1099,27 +1090,22 @@ impl Graded {
                     (*verdict != expected)
                         .then(|| format!("SDK {version}: {verdict:?}, recorded {expected:?}"))
                 }
-                (_, Expect::Uniform) => None,
+                (_, Expect::AnyVerdict) => None,
             })
             .collect();
-        if matches!(expect, Expect::Uniform) && self.split() {
-            failures.push(format!(
-                "our evaluator's verdict splits across SDKs: {:?}",
-                self.0
-                    .iter()
-                    .map(|(version, _, verdict)| (version, verdict == &Verdict::Declined))
-                    .collect::<Vec<_>>()
-            ));
-        }
         failures
     }
 }
 
-/// What a caller holds a fixture's verdicts to ([`Graded::failures`]): one
-/// verdict under every SDK, whichever it is, or the SDKs a [`Commits`] names.
+/// What a caller holds a fixture's verdicts to ([`Graded::failures`]): any
+/// verdict under each SDK, so long as every SDK's is graded and none commits
+/// wrongly, or the SDKs a [`Commits`] names. A fixture's meaning may turn on
+/// the SDK without naming one (SDK 10 matches `A.fs/` against `A.fs`, SDK 8
+/// does not), so a verdict that is exact under one SDK and declines under
+/// another is no failure unless the fixture pins otherwise.
 #[derive(Debug, Clone, Copy)]
 enum Expect {
-    Uniform,
+    AnyVerdict,
     Commits(Commits),
 }
 
@@ -1203,13 +1189,12 @@ fn grade(fixture: &Fixture) -> Graded {
     Graded(graded)
 }
 
-/// [`grade`], for a fixture that names no SDK it commits under alone: our
-/// evaluator's verdict must be one across the SDKs, since nothing in the
-/// fixture is the evaluator's reason to answer SDKs apart. Answers whether
-/// the case was certain (i.e. the oracles ran).
+/// [`grade`], for a fixture that pins no SDK's verdict
+/// ([`Expect::AnyVerdict`]). Answers whether the case was certain under any
+/// SDK (i.e. an oracle ran).
 fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
     let graded = grade(fixture);
-    let failures = graded.failures(Expect::Uniform);
+    let failures = graded.failures(Expect::AnyVerdict);
     if !failures.is_empty() {
         return Err(TestCaseError::fail(format!(
             "{}\n{}",
