@@ -40,18 +40,21 @@ use crate::publish::resolve_target;
 
 /// A 128-bit, deterministic `result_id` for a pulled F# source document: a hash
 /// of the *exact inputs* its diagnostics are computed from — the file's
-/// `source`, the active preprocessor `symbols` (its resolved
-/// `DefineConstants`), and the resolved language version `lang` (the
-/// feature-gate input, e.g. the `#elif` FS3350 check).
+/// `source`, the active preprocessor symbols (its resolved `DefineConstants`)
+/// with which names they decide of the build's (`file_symbols`: whether the
+/// diagnostics are published at all), and the resolved language version
+/// `lang` (the feature-gate input, e.g. the `#elif` FS3350 check).
 ///
 /// Hashing the inputs is what lets the handlers answer `Unchanged` (when this id
 /// matches what the client last received) **without** lexing or parsing the
 /// file. The diagnostics of a `.fs`/`.fsi`/`.fsx` file are a deterministic
-/// function of exactly `(source, symbols, lang)` — the lexer and the
-/// conditional-compilation-aware parser read nothing else — so identical inputs
-/// guarantee identical diagnostics. Crucially, `symbols` and `lang` are the
-/// values `crate::server::grouped_for_uri` itself would resolve (via
-/// `Workspace::symbols_for` / `lang_version_for`), so the fast path keys on the
+/// function of exactly `(source, file_symbols, lang)` — the lexer and the
+/// conditional-compilation-aware parser read nothing else, and which names the
+/// set decides chooses whether the parse's diagnostics are published — so
+/// identical inputs guarantee identical diagnostics. Crucially, `file_symbols`
+/// and `lang` are the values `crate::server::grouped_for_uri` itself would
+/// resolve (via `Workspace::file_symbols` / `lang_version_for`), so the fast
+/// path keys on the
 /// same project context the full recompute would discover from disk — including
 /// a `.fsproj` that has only just appeared, without waiting for a
 /// `didChangeWatchedFiles`, or one whose `<LangVersion>` alone changed.
@@ -61,15 +64,27 @@ use crate::publish::resolve_target;
 /// bits, so a false `Unchanged` from a collision is ~1/2^128.
 pub fn diagnostic_result_id(
     source: &str,
-    symbols: &HashSet<String>,
+    file_symbols: &crate::workspace::FileSymbols,
     lang: LanguageVersion,
 ) -> String {
-    let mut sorted: Vec<&str> = symbols.iter().map(String::as_str).collect();
-    sorted.sort_unstable();
+    fn sorted(set: &HashSet<String>) -> Vec<&str> {
+        let mut sorted: Vec<&str> = set.iter().map(String::as_str).collect();
+        sorted.sort_unstable();
+        sorted
+    }
+    let symbols = sorted(&file_symbols.symbols);
+    // Which names the set decides is a key too: it decides whether the
+    // parse's diagnostics are published at all (#1176), so a verdict that
+    // moves with the set unchanged must not read as an unchanged result.
+    let decided = match &file_symbols.decided {
+        crate::workspace::DecidedSymbols::Every => None,
+        crate::workspace::DecidedSymbols::Only(names) => Some(sorted(names)),
+    };
     let hash_with = |salt: u8| {
         let mut hasher = DefaultHasher::new();
         salt.hash(&mut hasher);
-        sorted.hash(&mut hasher);
+        symbols.hash(&mut hasher);
+        decided.hash(&mut hasher);
         source.hash(&mut hasher);
         lang.hash(&mut hasher);
         hasher.finish()
@@ -395,8 +410,28 @@ mod tests {
 
     // --- diagnostic_result_id ----------------------------------------------
 
-    fn syms(names: &[&str]) -> HashSet<String> {
-        names.iter().map(|s| s.to_string()).collect()
+    fn syms(names: &[&str]) -> crate::workspace::FileSymbols {
+        crate::workspace::FileSymbols {
+            symbols: names.iter().map(|s| s.to_string()).collect(),
+            decided: crate::workspace::DecidedSymbols::Every,
+        }
+    }
+
+    /// Which names the set decides is a key of its own: it decides whether the
+    /// diagnostics are published, so a verdict that moves while the set does
+    /// not changes the id (#1176).
+    #[test]
+    fn result_id_changes_with_what_the_symbols_decide() {
+        let only = crate::workspace::FileSymbols {
+            decided: crate::workspace::DecidedSymbols::Only(
+                ["COMPILED".to_string()].into_iter().collect(),
+            ),
+            ..syms(&["COMPILED", "FOO"])
+        };
+        assert_ne!(
+            diagnostic_result_id("let x = 1\n", &syms(&["COMPILED", "FOO"]), LANG),
+            diagnostic_result_id("let x = 1\n", &only, LANG),
+        );
     }
 
     const LANG: LanguageVersion = LanguageVersion::DEFAULT;
