@@ -992,12 +992,14 @@ fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProje
 }
 
 /// What grading a fixture found under one SDK: our evaluator declined it
-/// under that SDK's layout, or committed to the order that SDK's MSBuild
-/// gives.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// under that SDK's layout, committed to the order that SDK's MSBuild gives,
+/// or committed wrongly (an order MSBuild does not give, or one for a project
+/// MSBuild rejects), said how.
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Verdict {
     Declined,
     Exact,
+    Wrong(String),
 }
 
 /// What grading a fixture found under every SDK ([`grade`]): each SDK's
@@ -1011,12 +1013,16 @@ impl Graded {
     fn any_certain(&self) -> bool {
         self.0
             .iter()
-            .any(|(_, _, verdict)| *verdict == Verdict::Exact)
+            .any(|(_, _, verdict)| *verdict != Verdict::Declined)
     }
 
-    /// Whether our evaluator's verdict is not one across the SDKs.
+    /// Whether our evaluator declined under some SDK's layout and committed
+    /// under another's.
     fn split(&self) -> bool {
-        self.0.windows(2).any(|pair| pair[0].2 != pair[1].2)
+        let declined = |verdict: &Verdict| *verdict == Verdict::Declined;
+        self.0
+            .windows(2)
+            .any(|pair| declined(&pair[0].2) != declined(&pair[1].2))
     }
 
     /// Whether it holds a verdict of every SDK the harness provides, each
@@ -1036,9 +1042,20 @@ impl Graded {
         (graded != every).then(|| format!("graded SDKs {graded:?}, not every SDK {every:?}"))
     }
 
-    /// Where the verdicts depart from `commits`: every SDK missing from them
-    /// ([`Self::missing_sdks`]), else each SDK whose verdict is not the
-    /// expected one, with both.
+    /// Every wrong commit, under any SDK.
+    fn wrong(&self) -> Vec<String> {
+        self.0
+            .iter()
+            .filter_map(|(version, _, verdict)| match verdict {
+                Verdict::Wrong(how) => Some(format!("SDK {version}: {how}")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Where the verdicts depart from `commits`, all of it at once: every
+    /// SDK missing from them ([`Self::missing_sdks`]), every wrong commit,
+    /// and each SDK whose verdict is not the expected one.
     fn departures(&self, commits: Commits) -> Vec<String> {
         if let Some(missing) = self.missing_sdks() {
             return vec![missing];
@@ -1051,8 +1068,13 @@ impl Graded {
                 } else {
                     Verdict::Declined
                 };
-                (*verdict != expected)
-                    .then(|| format!("SDK {version}: {verdict:?}, recorded {expected:?}"))
+                match verdict {
+                    Verdict::Wrong(how) => Some(format!("SDK {version}: {how}")),
+                    _ if *verdict != expected => {
+                        Some(format!("SDK {version}: {verdict:?}, recorded {expected:?}"))
+                    }
+                    _ => None,
+                }
             })
             .collect()
     }
@@ -1087,11 +1109,11 @@ impl Commits {
 
 /// The property body: under every SDK ([`sdk_dirs`]), each laid out as that
 /// SDK's, our evaluator either declines or commits to that SDK's MSBuild's
-/// compile order, exactly. Every SDK is asked, and every one's failure
-/// reported, before the case fails. A verdict that splits across SDKs is
-/// reported, not failed: the caller holds it to what the fixture expects
-/// ([`Graded::departures`], [`check_certain_implies_exact`]).
-fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
+/// compile order, exactly. Every SDK is asked, and each one's verdict
+/// reported, wrong ones included: the caller holds them to what the fixture
+/// expects ([`Graded::departures`], [`check_certain_implies_exact`]), so one
+/// SDK's failure hides no other's.
+fn grade(fixture: &Fixture) -> Graded {
     // Every SDK's layout is evaluated before any is graded.
     let evaluated: Vec<_> = shared()
         .sdks
@@ -1102,7 +1124,6 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
         })
         .collect();
     let mut graded = Vec::new();
-    let mut failures = Vec::new();
     for (sdk, laid, parsed) in &evaluated {
         if parsed.items_uncertain {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
@@ -1114,10 +1135,11 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
             sdk.oracle()
                 .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
         else {
-            failures.push(format!(
-                "claimed certain, but SDK {}'s MSBuild rejects the project (synthetic SDK {})",
-                sdk.version, laid.sdk
-            ));
+            let how = format!(
+                "claimed certain, but its MSBuild rejects the project (synthetic SDK {})",
+                laid.sdk
+            );
+            graded.push((sdk.version.clone(), sdk.major, Verdict::Wrong(how)));
             continue;
         };
         let ours: Vec<String> = parsed
@@ -1125,24 +1147,17 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
             .iter()
             .map(|item| full_path(&item.include))
             .collect();
-        if ours == theirs {
-            graded.push((sdk.version.clone(), sdk.major, Verdict::Exact));
+        let verdict = if ours == theirs {
+            Verdict::Exact
         } else {
-            failures.push(format!(
-                "claimed certain, but the compile order diverges from SDK {}'s MSBuild:\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
-                sdk.version, parsed.diagnostics
-            ));
-        }
+            Verdict::Wrong(format!(
+                "claimed certain, but the compile order diverges from its MSBuild's:\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
+                parsed.diagnostics
+            ))
+        };
+        graded.push((sdk.version.clone(), sdk.major, verdict));
     }
-    if failures.is_empty() {
-        Ok(Graded(graded))
-    } else {
-        Err(TestCaseError::fail(format!(
-            "{}\n{}",
-            failures.join("\n"),
-            fixture.describe()
-        )))
-    }
+    Graded(graded)
 }
 
 /// [`grade`], for a fixture that names no SDK it commits under alone: our
@@ -1150,10 +1165,18 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
 /// fixture is the evaluator's reason to answer SDKs apart. Answers whether
 /// the case was certain (i.e. the oracles ran).
 fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
-    let graded = grade(fixture)?;
+    let graded = grade(fixture);
     if let Some(missing) = graded.missing_sdks() {
         return Err(TestCaseError::fail(format!(
             "{missing}\n{}",
+            fixture.describe()
+        )));
+    }
+    let wrong = graded.wrong();
+    if !wrong.is_empty() {
+        return Err(TestCaseError::fail(format!(
+            "{}\n{}",
+            wrong.join("\n"),
             fixture.describe()
         )));
     }
@@ -1774,6 +1797,15 @@ const CORNERS: &[(&str, Commits)] = &[
     <Compile Include="C.fs;B.fs" />"#,
         Commits::NO_SDK,
     ),
+    // The toolset version our evaluator reads from each SDK's layout, as a
+    // file name every SDK's MSBuild reports back: a layout our evaluator does
+    // not read as that SDK's leaves it unknown, so the corner declines there,
+    // and a wrong version is a wrong order. It is what shows every SDK's
+    // layout reaches our evaluator as that SDK's.
+    (
+        r#"    <Compile Include="$(MSBuildAssemblyVersion).fs" />"#,
+        Commits::EVERY_SDK,
+    ),
     // A corner our evaluator answers SDKs apart on, which is what shows the
     // synthetic layout reaches it as each SDK's and that a split verdict is
     // graded: `MSBuildAssemblyVersion` is `17.0` under SDK 8 and `18.0` under
@@ -1809,16 +1841,11 @@ fn trailing_separators_decline_an_order_update() {
                 project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
                 sdk_targets: Vec::new(),
             };
-            match grade(&fixture) {
-                Err(e) => failures.push(format!("{body}\n{e}")),
-                Ok(graded) => {
-                    let departures = graded.departures(Commits::NO_SDK);
-                    if !departures.is_empty() {
-                        failures.push(format!(
-                            "{departures:?}, though MSBuild's versions match it differently:\n{body}"
-                        ));
-                    }
-                }
+            let departures = grade(&fixture).departures(Commits::NO_SDK);
+            if !departures.is_empty() {
+                failures.push(format!(
+                    "{departures:?}, though MSBuild's versions match it differently:\n{body}"
+                ));
             }
         }
     }
@@ -1837,14 +1864,9 @@ fn corners_decline_or_match_msbuild() {
             project: vec![Group::Flip, Group::Raw(body)],
             sdk_targets: Vec::new(),
         };
-        match grade(&fixture) {
-            Err(e) => failures.push(format!("corner {index}: {e}")),
-            Ok(graded) => {
-                let departures = graded.departures(commits);
-                if !departures.is_empty() {
-                    failures.push(format!("corner {index}: {departures:?}\n{body}"));
-                }
-            }
+        let departures = grade(&fixture).departures(commits);
+        if !departures.is_empty() {
+            failures.push(format!("corner {index}: {departures:?}\n{body}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
