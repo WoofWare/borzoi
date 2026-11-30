@@ -34,7 +34,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi_msbuild::observed::{Observer, host_fs};
-use borzoi_msbuild::{SdkPathEntry, parse_global_json, running_sdk_dir};
+use borzoi_msbuild::{SdkPathEntry, SdkResolveError, parse_global_json, running_sdk_dir};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 
@@ -115,14 +115,25 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
     })
 }
 
-/// The SDK we select under `text` as the `global.json` in `dir` of an install
-/// at `root`, or `None` where we decline: the first of its roots an SDK the
-/// spec admits is installed in, as the LSP's discovery walks them (`$host$` is
-/// `root`, a relative entry is joined to `dir`).
-fn we_select(root: &Path, dir: &Path, text: &str) -> Option<String> {
+/// What we make of `text` as the `global.json` in `dir` of an install at
+/// `root`.
+#[derive(Debug, PartialEq, Eq)]
+enum Ours {
+    /// We refuse the file: no claim.
+    Decline,
+    /// We select this SDK, or find none: the first of the file's roots an SDK
+    /// the spec admits is installed in, as the LSP's discovery walks them
+    /// (`$host$` is `root`, a relative entry is joined to `dir`).
+    Selected(Option<String>),
+}
+
+fn we_select(root: &Path, dir: &Path, text: &str) -> Ours {
+    let Ok(parsed) = parse_global_json(text) else {
+        return Ours::Decline;
+    };
     // A file with no `sdk` block pins nothing: the host's default, as the
     // LSP's discovery reads it.
-    let mut settings = parse_global_json(text).ok()?.sdk.unwrap_or_default();
+    let mut settings = parsed.sdk.unwrap_or_default();
     let roots: Vec<PathBuf> = match settings.paths.take() {
         None => vec![root.to_path_buf()],
         Some(entries) => entries
@@ -134,10 +145,19 @@ fn we_select(root: &Path, dir: &Path, text: &str) -> Option<String> {
             .collect(),
     };
     let spec = settings.into_spec(true);
-    let selected = roots
-        .iter()
-        .find_map(|root| running_sdk_dir(root, Some(&spec), &Observer::default()).ok())?;
-    Some(selected.file_name()?.to_str()?.to_owned())
+    for root in &roots {
+        match running_sdk_dir(root, Some(&spec), &Observer::default()) {
+            Ok(selected) => {
+                let Some(name) = selected.file_name().and_then(|n| n.to_str()) else {
+                    return Ours::Decline;
+                };
+                return Ours::Selected(Some(name.to_owned()));
+            }
+            Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {}
+            Err(SdkResolveError::UnsupportedLayout { .. }) => return Ours::Decline,
+        }
+    }
+    Ours::Selected(None)
 }
 
 #[test]
@@ -192,6 +212,7 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
             field.to_ascii_lowercase(),
             field.to_ascii_uppercase(),
         ];
+        names.sort();
         names.dedup();
         for name in names {
             let exact = FIELDS.contains(&name.as_str());
@@ -255,27 +276,65 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         "global_json_fields",
         EXCLUDED,
     );
+    // Each case's text, and what the host and we make of it. The host is asked
+    // on a bounded pool, each worker in a directory of its own; we decide in
+    // that same directory, which a relative `paths` entry is joined to.
+    const WORKERS: usize = 8;
+    let texts: Vec<String> = cases
+        .iter()
+        .map(|(block, _)| format!(r#"{{"sdk":{{{block}}}}}"#))
+        .collect();
+    let answers: Vec<(Option<String>, Ours)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = texts
+            .chunks(texts.len().div_ceil(WORKERS))
+            .map(|chunk| {
+                let root = &root;
+                scope.spawn(move || {
+                    let dir = tempfile::TempDir::new().unwrap();
+                    let trace_dir = tempfile::TempDir::new().unwrap();
+                    let trace = trace_dir.path().join("host.trace");
+                    chunk
+                        .iter()
+                        .map(|text| {
+                            std::fs::write(dir.path().join("global.json"), text).unwrap();
+                            (
+                                host_runs(root, dir.path(), &trace),
+                                we_select(root, dir.path(), text),
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a sweep worker panicked"))
+            .collect()
+    });
     let (mut honoured, mut committed) = (0usize, 0usize);
     let mut violations = Vec::new();
-    for (block, hostile) in &cases {
-        let text = format!(r#"{{"sdk":{{{block}}}}}"#);
-        std::fs::write(tmp.path().join("global.json"), &text).unwrap();
-        let theirs = host_runs(&root, tmp.path(), &trace);
-        let ours = we_select(&root, tmp.path(), &text);
-        census.reached(hostile, if ours.is_some() { "commit" } else { "decline" });
+    for (((_, hostile), text), (theirs, ours)) in cases.iter().zip(&texts).zip(&answers) {
+        census.reached(
+            hostile,
+            if matches!(ours, Ours::Selected(_)) {
+                "commit"
+            } else {
+                "decline"
+            },
+        );
         if theirs.as_deref() == Some(pin.as_str()) {
             honoured += 1;
-            if ours.as_deref() != Some(pin.as_str()) {
+            if *ours != Ours::Selected(Some(pin.clone())) {
                 violations.push(format!(
-                    "{text}: the host honours the pin, we select {ours:?}"
+                    "{text}: the host honours the pin, we make {ours:?}"
                 ));
             }
         }
-        if let Some(ours) = ours {
+        if let Ours::Selected(selected) = ours {
             committed += 1;
-            if Some(&ours) != theirs.as_ref() {
+            if selected != theirs {
                 violations.push(format!(
-                    "{text}: we select {ours}, the host runs {theirs:?}"
+                    "{text}: we select {selected:?}, the host runs {theirs:?}"
                 ));
             }
         }
