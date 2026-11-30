@@ -361,16 +361,20 @@ impl State {
     }
 
     /// The active preprocessor symbol set for a buffer. Mirrors
-    /// `symbols_for_uri` in the diagnostic path — `.fs`/`.fsi`/`.fsx`
+    /// `file_symbols_for_uri` in the diagnostic path — `.fs`/`.fsi`/`.fsx`
     /// buffers under an evaluable `.fsproj` pick up its `DefineConstants`;
     /// orphan or non-`file:` buffers fall back to the implicit set for their
     /// kind. Mutating because [`Workspace::symbols_for`] populates its project
     /// cache on first lookup.
     pub fn symbols_for_uri(&mut self, uri: &Uri) -> HashSet<String> {
-        match uri.to_file_path() {
-            Ok(path) => self.workspace.symbols_for(&path),
-            Err(()) => implicit_symbols_for_uri(uri),
-        }
+        self.file_symbols_for_uri(uri).symbols
+    }
+
+    /// [`Self::symbols_for_uri`], with which names it decides of the build's
+    /// ([`crate::workspace::FileSymbols`]). A non-`file:` buffer has no project,
+    /// so its implicit set decides every name.
+    pub fn file_symbols_for_uri(&mut self, uri: &Uri) -> crate::workspace::FileSymbols {
+        file_symbols_for_uri(uri, &mut self.workspace, None)
     }
 
     /// The F# language version for a buffer — the companion to
@@ -2267,9 +2271,9 @@ pub(crate) fn grouped_for_uri_linked(
 ) -> Option<Diagnosed> {
     match path_extension(uri).as_deref() {
         Some(ext @ ("fs" | "fsi" | "fsx")) => {
-            let symbols = {
+            let file_symbols = {
                 let _s = tracing::info_span!("symbols_for_uri").entered();
-                symbols_for_uri(uri, workspace, linking_project)
+                file_symbols_for_uri(uri, workspace, linking_project)
             };
             let lang = lang_version_for_uri(uri, workspace, linking_project);
             // `.fsi` is a signature file (specifications, no bodies); `.fs` /
@@ -2281,8 +2285,28 @@ pub(crate) fn grouped_for_uri_linked(
                 diagnostics::SourceKind::Implementation
             };
             let path = uri.to_file_path().ok();
-            let source = parses.parse(path.as_deref(), text, kind.file_kind(), &symbols, lang);
-            Some(Diagnosed::of(diagnostics::syntactic_diagnostics(&source)))
+            let source = parses.parse(
+                path.as_deref(),
+                text,
+                kind.file_kind(),
+                &file_symbols.symbols,
+                lang,
+            );
+            // Only a parse the defines verdict decides: one that asked about
+            // no `#if` symbol the build may define or not. Otherwise the
+            // diagnostics would describe the branches of a guess (#1176), so
+            // the file's are withheld and a previous publish cleared.
+            let queried = source
+                .parse()
+                .map(|parse| &parse.preprocessor.queried_symbols);
+            if file_symbols.decided.decides(queried) {
+                Some(Diagnosed::of(diagnostics::syntactic_diagnostics(&source)))
+            } else {
+                Some(Diagnosed::of(vec![FileDiagnostics {
+                    file: None,
+                    diagnostics: Vec::new(),
+                }]))
+            }
         }
         Some("fsproj") => {
             let path: PathBuf = uri.to_file_path().ok()?;
@@ -2349,26 +2373,30 @@ pub(crate) fn grouped_for_uri_linked(
     }
 }
 
-/// Resolve the active preprocessor symbol set for a buffer. Thin wrapper
-/// over the workspace-only inputs the diagnostic dispatch happens to have on
-/// hand; identical to [`State::symbols_for_uri`] otherwise, except that a
+/// Resolve the active preprocessor symbol set for a buffer, with which names
+/// it decides ([`crate::workspace::FileSymbols`]). Thin wrapper over the
+/// workspace-only inputs the diagnostic dispatch happens to have on hand; a
 /// caller-supplied `linking_project` refines the resolution
-/// ([`Workspace::symbols_for_linked`]).
-fn symbols_for_uri(
+/// ([`Workspace::file_symbols_linked`]). A non-`file:` buffer has no project,
+/// so its implicit set decides every name.
+fn file_symbols_for_uri(
     uri: &Uri,
     workspace: &mut Workspace,
     linking_project: Option<&Path>,
-) -> HashSet<String> {
+) -> crate::workspace::FileSymbols {
     match uri.to_file_path() {
         Ok(path) => match linking_project {
-            Some(project) => workspace.symbols_for_linked(&path, project),
-            None => workspace.symbols_for(&path),
+            Some(project) => workspace.file_symbols_linked(&path, project),
+            None => workspace.file_symbols(&path),
         },
-        Err(()) => implicit_symbols_for_uri(uri),
+        Err(()) => crate::workspace::FileSymbols {
+            symbols: implicit_symbols_for_uri(uri),
+            decided: crate::workspace::DecidedSymbols::Every,
+        },
     }
 }
 
-/// Resolve the F# language version for a buffer, mirroring [`symbols_for_uri`]
+/// Resolve the F# language version for a buffer, mirroring [`file_symbols_for_uri`]
 /// (including the `linking_project` refinement): a `file:` buffer takes its
 /// owning project's version ([`Workspace::lang_version_for`]); a non-`file:`
 /// buffer (`untitled:`, virtual FS) has no project context, so it gets
@@ -4523,5 +4551,124 @@ mod tests {
             resp.response_result.as_ref().ok(),
             Some(&serde_json::Value::Null)
         );
+    }
+
+    /// The defines verdict a source file's project serves, as the
+    /// single-file diagnostics read it (#1176).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum DefinesState {
+        /// No owning project: the file's set is its kind's implicit one.
+        NoProject,
+        /// The served defines are `Certain`.
+        Certain,
+        /// The evaluator doubts them.
+        Evaluation,
+        /// Pass 1 kept in place of an inner build.
+        InnerBuildDiscarded,
+        /// The project does not evaluate.
+        Failed,
+    }
+
+    impl DefinesState {
+        /// The project file reaching this state, if any.
+        fn project(self) -> Option<&'static str> {
+            match self {
+                DefinesState::NoProject => None,
+                DefinesState::Certain => Some(
+                    "<Project><PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup></Project>",
+                ),
+                DefinesState::Evaluation => Some(
+                    "<Project><PropertyGroup><Refused>$([System.String]::Copy('x'))</Refused><DefineConstants Condition=\"'$(Refused)' == 'x'\">FOO</DefineConstants></PropertyGroup></Project>",
+                ),
+                DefinesState::InnerBuildDiscarded => Some(
+                    "<Project TreatAsLocalProperty=\"TargetFramework\"><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition=\"'$(TargetFramework)' == ''\"><DefineConstants>FOO</DefineConstants></PropertyGroup><PropertyGroup><TargetFramework Condition=\"'$(TargetFramework)' != ''\">net10.0</TargetFramework></PropertyGroup></Project>",
+                ),
+                DefinesState::Failed => Some("<Project>"),
+            }
+        }
+
+        /// Whether the served verdict decides every symbol.
+        fn decides_every_symbol(self) -> bool {
+            matches!(self, DefinesState::NoProject | DefinesState::Certain)
+        }
+
+        /// Whether `evaluation` is in this state.
+        fn reached_by(self, evaluation: crate::project_deferral::ProjectEvaluation<'_>) -> bool {
+            use crate::project_deferral::{DefinesUnknown, ProjectEvaluation};
+            use borzoi_verdict::Verdict;
+            match (self, evaluation) {
+                (DefinesState::Failed, ProjectEvaluation::Failed) => true,
+                (_, ProjectEvaluation::Failed) => false,
+                (DefinesState::Certain, ProjectEvaluation::Evaluated { defines, .. }) => {
+                    matches!(defines, Verdict::Certain(_))
+                }
+                (DefinesState::Evaluation, ProjectEvaluation::Evaluated { defines, .. }) => {
+                    matches!(defines, Verdict::Unknown(DefinesUnknown::Evaluation(_)))
+                }
+                (
+                    DefinesState::InnerBuildDiscarded,
+                    ProjectEvaluation::Evaluated { defines, .. },
+                ) => {
+                    matches!(
+                        defines,
+                        Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+                    )
+                }
+                _ => false,
+            }
+        }
+    }
+
+    /// A source file's parse diagnostics are published only where its parse
+    /// read no `#if` symbol its project's defines verdict leaves undecided:
+    /// under a verdict that decides every symbol (no project, `Certain`)
+    /// always, and under any other only for a file whose directives read the
+    /// implicit symbols alone. Every file holds a syntax error in active code,
+    /// so a published set is never empty.
+    #[test]
+    fn parse_diagnostics_are_published_only_where_the_verdict_decides_the_parse() {
+        let files = [
+            (
+                "reads only COMPILED",
+                "#if COMPILED\nlet a = 1\n#endif\nlet = \n",
+                true,
+            ),
+            ("reads FOO", "#if FOO\nlet a = 1\n#endif\nlet = \n", false),
+        ];
+        let mut failures = Vec::new();
+        for state in [
+            DefinesState::NoProject,
+            DefinesState::Certain,
+            DefinesState::Evaluation,
+            DefinesState::InnerBuildDiscarded,
+            DefinesState::Failed,
+        ] {
+            for (label, text, only_implicit) in files {
+                let tmp = TempDir::new().unwrap();
+                let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+                let project = dir.join("App.fsproj");
+                if let Some(xml) = state.project() {
+                    fs::write(&project, xml).unwrap();
+                }
+                let file = dir.join("Lib.fs");
+                fs::write(&file, text).unwrap();
+                let mut ws = Workspace::default().with_ownership_ceiling(&dir);
+                if state.project().is_some() && !state.reached_by(ws.project_evaluation(&project)) {
+                    failures.push(format!("{state:?}: the project no longer reaches it"));
+                    continue;
+                }
+                let groups = grouped(&Uri::from_file_path(&file).unwrap(), text, &mut ws)
+                    .expect("a source file is diagnosed");
+                let published = groups.iter().any(|g| !g.diagnostics.is_empty());
+                let expected = state.decides_every_symbol() || only_implicit;
+                if published != expected {
+                    failures.push(format!(
+                        "{state:?}, a file that {label}: diagnostics {}",
+                        if published { "published" } else { "withheld" }
+                    ));
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

@@ -52,7 +52,7 @@ use borzoi_msbuild::observed::{
     ReadSet,
 };
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
@@ -90,6 +90,48 @@ const INTERACTIVE: &str = "INTERACTIVE";
 /// differentials share it rather than hand-building their own set.
 pub fn implicit_symbols(is_script: bool) -> HashSet<String> {
     HashSet::from([if is_script { INTERACTIVE } else { COMPILED }.to_string()])
+}
+
+/// The `#if` symbols a file is parsed under, and which names that set decides
+/// of the build's ([`Workspace::file_symbols`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileSymbols {
+    /// The set the single-file paths parse under: the implicit symbols, and
+    /// the walk's `DefineConstants` (#1246 where the verdict is unknown).
+    pub symbols: HashSet<String>,
+    /// Which names [`Self::symbols`] holds as the build holds them.
+    pub decided: DecidedSymbols,
+}
+
+/// Which `#if` symbol names a file's set decides of the build's, from its
+/// project's served defines verdict (#1176).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecidedSymbols {
+    /// Every name: the file has no project, so its set is its kind's implicit
+    /// one, or the project's served defines are `Certain`, the set the project
+    /// fold parses under too (`semantic::ParseInputs::of`).
+    Every,
+    /// Only these names, the file kind's implicit symbols, which the build
+    /// defines whatever its `DefineConstants` hold: the served defines are
+    /// unknown, or the project does not evaluate, so the build may define any
+    /// other name or not.
+    Only(HashSet<String>),
+}
+
+impl DecidedSymbols {
+    /// Whether a parse that asked about exactly `queried`
+    /// (`borzoi_cst::directives::Preprocessed::queried_symbols`) is the same
+    /// under every symbol set this admits: every name it asked about is one
+    /// this decides. A parse that recorded nothing (the parser panicked) is
+    /// decided only where every name is.
+    pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
+        match self {
+            DecidedSymbols::Every => true,
+            DecidedSymbols::Only(decided) => {
+                queried.is_some_and(|queried| queried.iter().all(|name| decided.contains(name)))
+            }
+        }
+    }
 }
 
 /// Whether `file` is an F# script (`.fsx`), which FCS parses with
@@ -1752,15 +1794,28 @@ impl Workspace {
     ///   picks up the nearest project's defines). An orphan compiled file, or
     ///   one whose owning `.fsproj` failed to evaluate, gets the compiled base.
     pub fn symbols_for(&mut self, file: &Path) -> HashSet<String> {
+        self.file_symbols(file).symbols
+    }
+
+    /// [`Self::symbols_for`], with which names it decides of the build's
+    /// ([`FileSymbols`]): one resolution, so the set and its decision come
+    /// from the same project. A file served standalone decides every name.
+    pub fn file_symbols(&mut self, file: &Path) -> FileSymbols {
         if is_script_path(file) {
             if let Some(project_path) = self.compiling_project(file) {
-                return self.symbols_for_project(&project_path);
+                return self.file_symbols_for_project(&project_path);
             }
-            return implicit_symbols(true);
+            return FileSymbols {
+                symbols: implicit_symbols(true),
+                decided: DecidedSymbols::Every,
+            };
         }
         match self.owning_project(file) {
-            Some(project_path) => self.symbols_for_project(&project_path),
-            None => implicit_symbols(false),
+            Some(project_path) => self.file_symbols_for_project(&project_path),
+            None => FileSymbols {
+                symbols: implicit_symbols(false),
+                decided: DecidedSymbols::Every,
+            },
         }
     }
 
@@ -1833,9 +1888,15 @@ impl Workspace {
     ///    under an unapplied `<Compile Remove>`) and donates nothing.
     /// 3. Otherwise, fall back to [`Self::symbols_for`]'s heuristic exactly.
     pub fn symbols_for_linked(&mut self, file: &Path, linking_project: &Path) -> HashSet<String> {
+        self.file_symbols_linked(file, linking_project).symbols
+    }
+
+    /// [`Self::symbols_for_linked`], with which names it decides
+    /// ([`FileSymbols`]).
+    pub fn file_symbols_linked(&mut self, file: &Path, linking_project: &Path) -> FileSymbols {
         match self.linked_owner(file, linking_project) {
-            Some(project_path) => self.symbols_for_project(&project_path),
-            None => self.symbols_for(file),
+            Some(project_path) => self.file_symbols_for_project(&project_path),
+            None => self.file_symbols(file),
         }
     }
 
@@ -1880,12 +1941,30 @@ impl Workspace {
     /// is the non-script implicit set.
     ///
     /// Used by the single-file paths, which take the walk's defines as a
-    /// best guess (#1176). The project fold parses under the served build's
-    /// verdict instead (`semantic::ParseInputs::of`).
+    /// best guess where the verdict is unknown (#1246), and publish parse
+    /// diagnostics only where that guess decides nothing
+    /// ([`Self::file_symbols_for_project`]). The project fold parses under the
+    /// served build's verdict instead (`semantic::ParseInputs::of`).
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
+        self.file_symbols_for_project(project_path).symbols
+    }
+
+    /// [`Self::symbols_for_project`], with which names it decides: every name
+    /// where the served defines are `Certain`, and otherwise only the implicit
+    /// ones ([`DecidedSymbols`]).
+    pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
+        let decided = match self.project_evaluation(project_path) {
+            ProjectEvaluation::Evaluated {
+                defines: Verdict::Certain(_),
+                ..
+            } => DecidedSymbols::Every,
+            ProjectEvaluation::Evaluated { .. } | ProjectEvaluation::Failed => {
+                DecidedSymbols::Only(implicit_symbols(false))
+            }
+        };
         let mut symbols = implicit_symbols(false);
         self.extend_with_define_constants(project_path, &mut symbols);
-        symbols
+        FileSymbols { symbols, decided }
     }
 
     /// The F# language version for `file`, mirroring [`Self::symbols_for`]: a
@@ -2011,8 +2090,9 @@ impl Workspace {
         if let Some(evaluated) = self.evaluated(project_path) {
             #[expect(
                 clippy::disallowed_methods,
-                reason = "known defect #1176: the single-file parse takes the walk's defines \
-                          whether or not the build holds them"
+                reason = "known defect #1246: the handlers' single-file parse takes the walk's \
+                          defines where the verdict is unknown; the parse diagnostics publish only \
+                          where the parse read no name the verdict leaves undecided (#1176)"
             )]
             let defines = evaluated.parsed.best_guess().define_constants;
             for sym in defines {

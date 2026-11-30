@@ -93,24 +93,27 @@ pub(crate) fn diagnose_file(
         };
     };
     if is_cacheable(uri) {
-        let (symbols, lang) = match (linking_project, uri.to_file_path()) {
+        let (file_symbols, lang) = match (linking_project, uri.to_file_path()) {
             // Resolve the linked owner once and reuse it for both queries:
             // `linked_owner` walks the (uncached) ancestor project chain, so
-            // calling `symbols_for_linked`/`lang_version_for_linked`
+            // calling `file_symbols_linked`/`lang_version_for_linked`
             // separately would repeat that filesystem work.
             (Some(project), Ok(path)) => match state.workspace.linked_owner(&path, project) {
                 Some(owner) => (
-                    state.workspace.symbols_for_project(&owner),
+                    state.workspace.file_symbols_for_project(&owner),
                     state.workspace.lang_version_for_project(&owner),
                 ),
                 None => (
-                    state.workspace.symbols_for(&path),
+                    state.workspace.file_symbols(&path),
                     state.workspace.lang_version_for(&path),
                 ),
             },
-            _ => (state.symbols_for_uri(uri), state.lang_version_for_uri(uri)),
+            _ => (
+                state.file_symbols_for_uri(uri),
+                state.lang_version_for_uri(uri),
+            ),
         };
-        let result_id = diagnostic_result_id(&text, &symbols, lang);
+        let result_id = diagnostic_result_id(&text, &file_symbols, lang);
         if previous_result_id == Some(result_id.as_str()) {
             return FileOutcome::Unchanged(result_id);
         }
