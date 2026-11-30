@@ -67,11 +67,11 @@ pub fn diagnostic_result_id(
     file_symbols: &crate::workspace::FileSymbols,
     lang: LanguageVersion,
 ) -> String {
-    let sorted = |set: &HashSet<String>| {
-        let mut sorted: Vec<String> = set.iter().cloned().collect();
+    fn sorted(set: &HashSet<String>) -> Vec<&str> {
+        let mut sorted: Vec<&str> = set.iter().map(String::as_str).collect();
         sorted.sort_unstable();
         sorted
-    };
+    }
     let symbols = sorted(&file_symbols.symbols);
     // Which names the set decides is a key too: it decides whether the
     // parse's diagnostics are published at all (#1176), so a verdict that

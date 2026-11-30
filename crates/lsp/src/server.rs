@@ -2295,7 +2295,8 @@ pub(crate) fn grouped_for_uri_linked(
             // Only a parse the defines verdict decides: one that asked about
             // no `#if` symbol the build may define or not. Otherwise the
             // diagnostics would describe the branches of a guess (#1176), so
-            // the file's are withheld and a previous publish cleared.
+            // the file's are withheld, a previous publish cleared, and the
+            // client told, so an empty report is not read as a clean file.
             let queried = source
                 .parse()
                 .map(|parse| &parse.preprocessor.queried_symbols);
@@ -2304,7 +2305,7 @@ pub(crate) fn grouped_for_uri_linked(
             } else {
                 Some(Diagnosed::of(vec![FileDiagnostics {
                     file: None,
-                    diagnostics: Vec::new(),
+                    diagnostics: vec![withheld_notice(&file_symbols.decided, queried)],
                 }]))
             }
         }
@@ -2370,6 +2371,39 @@ pub(crate) fn grouped_for_uri_linked(
             file: None,
             diagnostics: Vec::new(),
         }])),
+    }
+}
+
+/// The one diagnostic a source file gets when its parse diagnostics are
+/// withheld ([`crate::workspace::DecidedSymbols::decides`]): information at
+/// the file's start, naming the `#if` symbols the parse read that its
+/// project's defines verdict leaves undecided.
+fn withheld_notice(
+    decided: &crate::workspace::DecidedSymbols,
+    queried: Option<&std::collections::BTreeSet<String>>,
+) -> lsp_types::Diagnostic {
+    let undecided: Vec<&str> = match (decided, queried) {
+        (crate::workspace::DecidedSymbols::Only(names), Some(queried)) => queried
+            .iter()
+            .filter(|name| !names.contains(*name))
+            .map(String::as_str)
+            .collect(),
+        _ => Vec::new(),
+    };
+    let reads = if undecided.is_empty() {
+        "its parse recorded no symbols".to_string()
+    } else {
+        format!("its `#if` directives read {}", undecided.join(", "))
+    };
+    lsp_types::Diagnostic {
+        range: lsp_types::Range::default(),
+        severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
+        source: Some("borzoi".to_string()),
+        message: format!(
+            "syntax diagnostics withheld: {reads}, which the build may define or not, because \
+             the project's DefineConstants are not known exactly"
+        ),
+        ..Default::default()
     }
 }
 
@@ -4659,14 +4693,76 @@ mod tests {
                 }
                 let groups = grouped(&Uri::from_file_path(&file).unwrap(), text, &mut ws)
                     .expect("a source file is diagnosed");
-                let published = groups.iter().any(|g| !g.diagnostics.is_empty());
                 let expected = state.decides_every_symbol() || only_implicit;
-                if published != expected {
-                    failures.push(format!(
-                        "{state:?}, a file that {label}: diagnostics {}",
-                        if published { "published" } else { "withheld" }
-                    ));
+                if let Err(why) = published_as_expected(&groups, expected, &["FOO"]) {
+                    failures.push(format!("{state:?}, a file that {label}: {why}"));
                 }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// `Err` saying how `groups` differ from a publish of the file's syntax
+    /// diagnostics (`published`), or else from the withheld notice naming
+    /// exactly `undecided`.
+    fn published_as_expected(
+        groups: &[FileDiagnostics],
+        published: bool,
+        undecided: &[&str],
+    ) -> Result<(), String> {
+        let diagnostics: Vec<&lsp_types::Diagnostic> =
+            groups.iter().flat_map(|g| &g.diagnostics).collect();
+        let notices = diagnostics
+            .iter()
+            .filter(|d| d.message.starts_with("syntax diagnostics withheld"))
+            .count();
+        if published {
+            if notices != 0 || diagnostics.is_empty() {
+                return Err(format!("not published: {diagnostics:?}"));
+            }
+        } else {
+            let names = format!("read {}, which", undecided.join(", "));
+            if diagnostics.len() != 1 || notices != 1 || !diagnostics[0].message.contains(&names) {
+                return Err(format!(
+                    "not withheld with a notice naming {undecided:?}: {diagnostics:?}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// A script a project may compile (its Compile list is uncertain) may be
+    /// built with `COMPILED` and the project's defines in place of
+    /// `INTERACTIVE`, so its `#if INTERACTIVE` decides nothing; a script no
+    /// project compiles (a project whose certain list omits it) is standalone,
+    /// and its parse is decided.
+    #[test]
+    fn a_script_a_project_may_compile_decides_no_symbol() {
+        let text = "#if INTERACTIVE\nlet a = 1\n#endif\nlet = \n";
+        let cases = [
+            (
+                "a Compile list the walk cannot decide",
+                "<Project><PropertyGroup><Refused>$([System.String]::Copy('x'))</Refused></PropertyGroup><ItemGroup><Compile Include=\"Other.fs\" Condition=\"'$(Refused)' == 'x'\" /></ItemGroup></Project>",
+                false,
+            ),
+            (
+                "a certain Compile list without the script",
+                "<Project><ItemGroup><Compile Include=\"Other.fs\" /></ItemGroup></Project>",
+                true,
+            ),
+        ];
+        let mut failures = Vec::new();
+        for (label, project, published) in cases {
+            let tmp = TempDir::new().unwrap();
+            let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+            fs::write(dir.join("App.fsproj"), project).unwrap();
+            let script = dir.join("Script.fsx");
+            fs::write(&script, text).unwrap();
+            let mut ws = Workspace::default().with_ownership_ceiling(&dir);
+            let groups = grouped(&Uri::from_file_path(&script).unwrap(), text, &mut ws)
+                .expect("a script is diagnosed");
+            if let Err(why) = published_as_expected(&groups, published, &["INTERACTIVE"]) {
+                failures.push(format!("{label}: {why}"));
             }
         }
         assert!(failures.is_empty(), "{}", failures.join("\n"));

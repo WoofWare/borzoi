@@ -1799,15 +1799,28 @@ impl Workspace {
 
     /// [`Self::symbols_for`], with which names it decides of the build's
     /// ([`FileSymbols`]): one resolution, so the set and its decision come
-    /// from the same project. A file served standalone decides every name.
+    /// from the same project. A file served standalone decides every name,
+    /// except a script whose enclosing project may compile it
+    /// ([`Membership::Unknown`]): the build may then define `COMPILED` and the
+    /// project's defines in place of `INTERACTIVE`, so it decides none.
     pub fn file_symbols(&mut self, file: &Path) -> FileSymbols {
         if is_script_path(file) {
-            if let Some(project_path) = self.compiling_project(file) {
-                return self.file_symbols_for_project(&project_path);
-            }
-            return FileSymbols {
-                symbols: implicit_symbols(true),
-                decided: DecidedSymbols::Every,
+            let owner = self.owning_project(file);
+            let membership = owner
+                .as_deref()
+                .map(|project_path| self.membership(project_path, file));
+            return match (owner, membership) {
+                (Some(project_path), Some(Membership::Member)) => {
+                    self.file_symbols_for_project(&project_path)
+                }
+                (Some(_), Some(Membership::Unknown)) => FileSymbols {
+                    symbols: implicit_symbols(true),
+                    decided: DecidedSymbols::Only(HashSet::new()),
+                },
+                _ => FileSymbols {
+                    symbols: implicit_symbols(true),
+                    decided: DecidedSymbols::Every,
+                },
             };
         }
         match self.owning_project(file) {
@@ -1953,17 +1966,32 @@ impl Workspace {
     /// where the served defines are `Certain`, and otherwise only the implicit
     /// ones ([`DecidedSymbols`]).
     pub fn file_symbols_for_project(&mut self, project_path: &Path) -> FileSymbols {
+        let mut symbols = implicit_symbols(false);
         let decided = match self.project_evaluation(project_path) {
             ProjectEvaluation::Evaluated {
-                defines: Verdict::Certain(_),
+                defines: Verdict::Certain(defines),
                 ..
-            } => DecidedSymbols::Every,
-            ProjectEvaluation::Evaluated { .. } | ProjectEvaluation::Failed => {
+            } => {
+                symbols.extend(defines.iter().cloned());
+                DecidedSymbols::Every
+            }
+            ProjectEvaluation::Evaluated {
+                parsed,
+                defines: Verdict::Unknown(_),
+                ..
+            } => {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "known defect #1246: the handlers' single-file parse takes the walk's \
+                              defines where the verdict is unknown; the parse diagnostics publish \
+                              only where the parse read no name the verdict leaves undecided (#1176)"
+                )]
+                let defines = parsed.best_guess().define_constants;
+                symbols.extend(defines.iter().cloned());
                 DecidedSymbols::Only(implicit_symbols(false))
             }
+            ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
         };
-        let mut symbols = implicit_symbols(false);
-        self.extend_with_define_constants(project_path, &mut symbols);
         FileSymbols { symbols, decided }
     }
 
@@ -2082,23 +2110,6 @@ impl Workspace {
             );
         }
         selection
-    }
-
-    /// Add the project's evaluated `$(DefineConstants)` to `symbols`. A no-op if
-    /// the project at `project_path` failed to evaluate (its failure is cached).
-    fn extend_with_define_constants(&mut self, project_path: &Path, symbols: &mut HashSet<String>) {
-        if let Some(evaluated) = self.evaluated(project_path) {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "known defect #1246: the handlers' single-file parse takes the walk's \
-                          defines where the verdict is unknown; the parse diagnostics publish only \
-                          where the parse read no name the verdict leaves undecided (#1176)"
-            )]
-            let defines = evaluated.parsed.best_guess().define_constants;
-            for sym in defines {
-                symbols.insert(sym.clone());
-            }
-        }
     }
 
     /// The `.fsproj` that owns `file`, preferring **membership over
