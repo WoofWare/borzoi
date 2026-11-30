@@ -6,8 +6,10 @@
 //! queried must preprocess the source the same way: the same streams from
 //! both drivers, the same errors, `#line` record and feature-checked `#elif`
 //! spans, the same parse tree, and the same queried names. This file holds the
-//! recording to that, over generated directive sources, each one also run
-//! through the hostile source mutations (`borzoi_oracle_harness::hostile::source`).
+//! recording to that over every source its generator draws, a closed language
+//! of directive sources. It draws no hostile source text: that is the lexer's
+//! and parser's input, graded by their own harnesses, where this property
+//! relates two runs of one text (`boundaries.tsv`).
 
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
@@ -17,13 +19,9 @@ use borzoi_cst::directives::{
     preprocess,
 };
 use borzoi_cst::lexer::Token;
-use borzoi_oracle_harness::hostile::{Dimension, coverage, source};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
-
-const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --test all \
-                          preprocessor_queried_symbols::";
 
 /// The names conditions read: enough that some appear only where a branch is
 /// dead under a given set.
@@ -228,43 +226,21 @@ fn check(source: &str, symbols: &HashSet<String>, other: &HashSet<String>) -> Re
     Ok(())
 }
 
-/// The property over 512 generated sources, each run plainly or through one
-/// hostile source mutation drawn from the alphabet. A mutation whose bytes are
-/// not text has no `&str` to preprocess; the other values of its dimension
-/// reach the subject.
+/// The property over 512 generated sources.
 #[test]
 fn a_set_agreeing_on_the_queried_names_preprocesses_alike() {
-    let census = coverage::open(file!(), "queried_symbols", &[]);
-    let entries = source::alphabet().entries();
-    let strategy = (
-        arb_program(),
-        arb_symbols(),
-        arb_symbols(),
-        0..=entries.len(),
-    );
+    let strategy = (arb_program(), arb_symbols(), arb_symbols());
     let mut runner = TestRunner::deterministic();
     let mut failures = Vec::new();
     let mut recorded_line = false;
-    for case in 0..512usize {
-        let (program, symbols, other, pick) = strategy
+    for _ in 0..512usize {
+        let (text, symbols, other) = strategy
             .new_tree(&mut runner)
             .expect("a generated case")
             .current();
-        // Every entry at least once, then drawn.
-        let pick = if case < entries.len() { case } else { pick };
-        let (text, hostile) = match entries.get(pick) {
-            Some(entry) if entry.value.varies(&program) => {
-                match String::from_utf8(entry.value.apply(&program)) {
-                    Ok(text) => (text, BTreeSet::from([entry.dimension])),
-                    Err(_) => continue,
-                }
-            }
-            _ => (program, BTreeSet::new()),
-        };
         recorded_line |= !preprocess(&text, &symbols).line_directives.is_empty();
-        match check(&text, &symbols, &other) {
-            Ok(()) => census.reached(&hostile, "agree"),
-            Err(why) => failures.push(format!("{why}\nsource {text:?}")),
+        if let Err(why) = check(&text, &symbols, &other) {
+            failures.push(format!("{why}\nsource {text:?}"));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
@@ -272,23 +248,4 @@ fn a_set_agreeing_on_the_queried_names_preprocesses_alike() {
         recorded_line,
         "no case recorded a #line directive, so the #line records compared were all empty"
     );
-    census.finish(REGENERATE);
-}
-
-/// Every source dimension has a value that is text, so the property's
-/// census can reach each one though it skips the values that are not.
-#[test]
-fn every_source_dimension_has_a_textual_value() {
-    let textual: BTreeSet<Dimension> = source::alphabet()
-        .entries()
-        .iter()
-        .filter(|entry| String::from_utf8(entry.value.apply("a\n")).is_ok())
-        .map(|entry| entry.dimension)
-        .collect();
-    let every: BTreeSet<Dimension> = source::alphabet()
-        .entries()
-        .iter()
-        .map(|entry| entry.dimension)
-        .collect();
-    assert_eq!(textual, every);
 }
