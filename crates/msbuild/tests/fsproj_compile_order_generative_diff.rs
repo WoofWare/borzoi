@@ -684,21 +684,29 @@ fn fixture_strategy() -> impl Strategy<Value = Fixture> {
 // Both-ways evaluation.
 // ---------------------------------------------------------------------------
 
-/// The `Sdks` directory every oracle's SDK resolver reads, under the shared
-/// root, and one oracle per SDK the devshell provides, shared by every test in
-/// the binary.
+/// The root the cases and each SDK's synthetic layout lie under, and one oracle
+/// per SDK the devshell provides, shared by every test in the binary.
 struct Shared {
     root: PathBuf,
     sdks: Vec<SdkOracle>,
 }
 
-/// One SDK's resident oracle, running that SDK's MSBuild, and the ordering
-/// target lifted from that SDK's `Microsoft.FSharp.Targets`.
+/// One SDK's resident oracle, running that SDK's MSBuild, the ordering target
+/// lifted from that SDK's `Microsoft.FSharp.Targets`, and the `Sdks` directory
+/// its cases' synthetic SDKs lie in.
 struct SdkOracle {
     /// The SDK's version, its directory's name (`8.0.425`).
     version: String,
+    /// The version's major number (`8`).
+    major: u32,
     /// `<dotnet root>/sdk/<version>`, as the oracle was pinned to it.
     dir: PathBuf,
+    /// `<shared root>/dotnet-<version>/sdk/<version>/Sdks`: the canonical
+    /// layout of a .NET SDK, so that our evaluator reads each synthetic SDK as
+    /// this SDK's, as it reads an installed one
+    /// (`evaluator::dotnet_sdk_version_dir`), and its verdict may depend on the
+    /// SDK as MSBuild's does. The oracle's SDK resolver reads it too.
+    sdks: PathBuf,
     oracle: Mutex<Oracle>,
     order_target: String,
 }
@@ -752,17 +760,30 @@ fn shared() -> &'static Shared {
     SHARED.get_or_init(|| {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("compile-order-generative-{}", std::process::id()));
-        std::fs::create_dir_all(root.join("Sdks")).expect("mkdir Sdks");
+        std::fs::create_dir_all(&root).expect("mkdir root");
         let root =
             borzoi_msbuild::observed::host_fs::canonicalize(root).expect("canonicalize root");
         let sdks = sdk_dirs()
             .into_iter()
             .map(|(version, dir)| {
-                let mut oracle = Oracle::spawn_for_sdk_with_sdks_path(&dir, &root.join("Sdks"));
+                let sdks = root
+                    .join(format!("dotnet-{version}"))
+                    .join("sdk")
+                    .join(&version)
+                    .join("Sdks");
+                std::fs::create_dir_all(&sdks).expect("mkdir Sdks");
+                let mut oracle = Oracle::spawn_for_sdk_with_sdks_path(&dir, &sdks);
                 let order_target = lift_order_target(&mut oracle);
+                let major = version
+                    .split('.')
+                    .next()
+                    .and_then(|major| major.parse().ok())
+                    .unwrap_or_else(|| panic!("SDK version {version} has no major number"));
                 SdkOracle {
                     version,
+                    major,
                     dir,
+                    sdks,
                     oracle: Mutex::new(oracle),
                     order_target,
                 }
@@ -890,8 +911,9 @@ fn lift_order_target(oracle: &mut Oracle) -> String {
     text[target.range()].to_string()
 }
 
-/// One case laid out on disk: `Sdks/<sdk>/Sdk/Sdk.{props,targets}` under the
-/// shared root, and the project in a directory of its own, removed on drop.
+/// One case laid out on disk: `<sdk>/Sdk/Sdk.{props,targets}` in its SDK's
+/// `Sdks` directory ([`SdkOracle::sdks`]), and the project in a directory of
+/// its own, removed on drop.
 struct Laid {
     case_dir: PathBuf,
     sdk_dir: PathBuf,
@@ -912,7 +934,7 @@ fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProje
     let shared = shared();
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let sdk = format!("Sdk{n}");
-    let sdks = shared.root.join("Sdks");
+    let sdks = &msbuild.sdks;
     let sdk_root = sdks.join(&sdk);
     let sdk_dir = sdk_root.join("Sdk");
     std::fs::create_dir_all(&sdk_dir).expect("mkdir sdk");
@@ -969,22 +991,79 @@ fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProje
     )
 }
 
-/// What grading a fixture under every SDK's MSBuild found ([`grade`]).
-enum Graded {
-    /// Our evaluator declined it, so no oracle ran.
-    Uncertain,
-    /// Our order is each of these SDKs' MSBuild's, by version.
-    Certain(Vec<String>),
+/// What grading a fixture found under one SDK: our evaluator declined it
+/// under that SDK's layout, or committed to the order that SDK's MSBuild
+/// gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    Declined,
+    Exact,
 }
 
-/// The property body: certain ⇒ our compile order is MSBuild's, exactly,
-/// under every SDK's MSBuild ([`sdk_dirs`]). Every SDK is asked, and every
-/// one's failure reported, before the case fails.
+/// What grading a fixture found under every SDK ([`grade`]): each SDK's
+/// version and [`Verdict`], in version order.
+#[derive(Debug)]
+struct Graded(Vec<(String, u32, Verdict)>);
+
+impl Graded {
+    /// Whether our evaluator committed under any SDK's layout, so that an
+    /// oracle ran.
+    fn any_certain(&self) -> bool {
+        self.0
+            .iter()
+            .any(|(_, _, verdict)| *verdict == Verdict::Exact)
+    }
+
+    /// Whether our evaluator's verdict is not one across the SDKs.
+    fn split(&self) -> bool {
+        self.0.windows(2).any(|pair| pair[0].2 != pair[1].2)
+    }
+
+    /// Where the verdicts depart from `commits`: each SDK's version, verdict
+    /// and expected verdict.
+    fn departures(&self, commits: Commits) -> Vec<(String, Verdict, Verdict)> {
+        self.0
+            .iter()
+            .filter_map(|(version, major, verdict)| {
+                let expected = if commits.under(*major) {
+                    Verdict::Exact
+                } else {
+                    Verdict::Declined
+                };
+                (*verdict != expected).then(|| (version.clone(), *verdict, expected))
+            })
+            .collect()
+    }
+}
+
+/// Which SDKs a fixture's order commits under, named by major version: every
+/// SDK of `from_major` or later, or none.
+#[derive(Debug, Clone, Copy)]
+struct Commits {
+    from_major: Option<u32>,
+}
+
+impl Commits {
+    /// Under every SDK the harness grades.
+    const EVERY_SDK: Commits = Commits {
+        from_major: Some(0),
+    };
+    /// Under none.
+    const NO_SDK: Commits = Commits { from_major: None };
+
+    fn under(self, major: u32) -> bool {
+        self.from_major.is_some_and(|from| major >= from)
+    }
+}
+
+/// The property body: under every SDK ([`sdk_dirs`]), each laid out as that
+/// SDK's, our evaluator either declines or commits to that SDK's MSBuild's
+/// compile order, exactly. Every SDK is asked, and every one's failure
+/// reported, before the case fails. A verdict that splits across SDKs is
+/// reported, not failed: the caller holds it to what the fixture expects
+/// ([`Graded::departures`], [`check_certain_implies_exact`]).
 fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
-    // Every SDK's layout is evaluated before any is graded. They differ only
-    // in the order target's text, which our evaluator does not read, so its
-    // verdict must be one across them: a layout it declines hides no other
-    // it commits on.
+    // Every SDK's layout is evaluated before any is graded.
     let evaluated: Vec<_> = shared()
         .sdks
         .iter()
@@ -993,23 +1072,11 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
             (sdk, laid, parsed)
         })
         .collect();
-    let declined: Vec<&str> = evaluated
-        .iter()
-        .filter(|(_, _, parsed)| parsed.items_uncertain)
-        .map(|(sdk, _, _)| sdk.version.as_str())
-        .collect();
-    if declined.len() == evaluated.len() {
-        return Ok(Graded::Uncertain);
-    }
     let mut graded = Vec::new();
     let mut failures = Vec::new();
-    if !declined.is_empty() {
-        failures.push(format!(
-            "our evaluator declined under the layouts of SDKs {declined:?} and committed under the others'"
-        ));
-    }
     for (sdk, laid, parsed) in &evaluated {
         if parsed.items_uncertain {
+            graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
             continue;
         }
         // A project MSBuild rejects has no compile order, so a certain one
@@ -1030,7 +1097,7 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
             .map(|item| full_path(&item.include))
             .collect();
         if ours == theirs {
-            graded.push(sdk.version.clone());
+            graded.push((sdk.version.clone(), sdk.major, Verdict::Exact));
         } else {
             failures.push(format!(
                 "claimed certain, but the compile order diverges from SDK {}'s MSBuild:\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
@@ -1039,7 +1106,7 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
         }
     }
     if failures.is_empty() {
-        Ok(Graded::Certain(graded))
+        Ok(Graded(graded))
     } else {
         Err(TestCaseError::fail(format!(
             "{}\n{}",
@@ -1049,9 +1116,20 @@ fn grade(fixture: &Fixture) -> Result<Graded, TestCaseError> {
     }
 }
 
-/// [`grade`], answering whether the case was certain (i.e. the oracles ran).
+/// [`grade`], for a fixture that names no SDK it commits under alone: our
+/// evaluator's verdict must be one across the SDKs, since nothing in the
+/// fixture is the evaluator's reason to answer SDKs apart. Answers whether
+/// the case was certain (i.e. the oracles ran).
 fn check_certain_implies_exact(fixture: &Fixture) -> Result<bool, TestCaseError> {
-    Ok(matches!(grade(fixture)?, Graded::Certain(_)))
+    let graded = grade(fixture)?;
+    if graded.split() {
+        return Err(TestCaseError::fail(format!(
+            "our evaluator's verdict splits across SDKs: {:?}\n{}",
+            graded.0,
+            fixture.describe()
+        )));
+    }
+    Ok(graded.any_certain())
 }
 
 /// Driven through a manual [`TestRunner`] (rather than the `proptest!` macro)
@@ -1416,31 +1494,31 @@ fn full_path(include: &Path) -> String {
 }
 
 /// Spellings the generator does not reach, held to the same property: each
-/// corner either declines or matches MSBuild exactly. `certain` records which
-/// way it goes today, so a corner that starts declining is seen rather than
-/// skipped. The project directory is `case<n>/proj`, and the body follows
-/// [`Group::Flip`]'s property group.
-const CORNERS: &[(&str, bool)] = &[
+/// corner either declines or matches MSBuild exactly. Its [`Commits`] records
+/// which SDKs it commits under today, so a corner that starts declining is
+/// seen rather than skipped. The project directory is `case<n>/proj`, and the
+/// body follows [`Group::Flip`]'s property group.
+const CORNERS: &[(&str, Commits)] = &[
     // Every case variant of the folded name moves.
     (
         r#"    <Compile Include="a.fs" />
     <Compile Include="B.fs" />
     <Compile Include="A.fs" />
     <Compile Update="A.FS" CompileOrder="CompileLast" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // Up out of the project directory and back in.
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="B.fs" />
     <Compile Update="../proj/B.fs" CompileOrder="CompileFirst" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="./B.fs" />
     <Compile Update="$(MSBuildProjectDirectory)/../proj/./b.fs" CompileOrder="CompileFirst" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // MSBuild trims a spelling's trailing separators before combining it with
     // the project directory, so `/` names the project directory and `/..`
@@ -1452,7 +1530,7 @@ const CORNERS: &[(&str, bool)] = &[
         r#"    <Compile Include="A.fs" />
     <Compile Include="/" CompileOrder="Middle" />
     <Compile Update="/.." CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // These three match through a trailing separator, which SDK 10.0.401
     // trims and SDK 8.0.425 keeps, so the two compile them in different
@@ -1462,19 +1540,19 @@ const CORNERS: &[(&str, bool)] = &[
         r#"    <Compile Include="A.fs" />
     <Compile Include="$(MSBuildProjectDirectory)" />
     <Compile Update="//" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="/" />
     <Compile Update="$(MSBuildProjectDirectory)/" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="sub/" />
     <Compile Update="sub" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // Batching (F3). A repeated fragment strands the one before it, which
     // then reaches the `A.fs` included after the `Update`: declined.
@@ -1483,7 +1561,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="A.fs;a.fs" CompileOrder="CompileLast" />
     <Compile Include="A.fs" />
     <Compile Include="B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // An escape stops batching too: declined after a literal fragment...
     (
@@ -1491,7 +1569,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="B.fs;%41.fs" CompileOrder="CompileLast" />
     <Compile Include="B.fs" />
     <Compile Include="C.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // ...but first in the spec it strands nothing, and the spec applies
     // unbatched, in document order.
@@ -1500,7 +1578,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="%41.fs;B.fs" CompileOrder="CompileLast" />
     <Compile Include="A.fs" />
     <Compile Include="B.fs" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // A fragment written as its own full path is removed by that text, so
     // repeating it strands nothing; but only its key says so, and the walk
@@ -1510,14 +1588,14 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="$(MSBuildProjectDirectory)/A.fs;$(MSBuildProjectDirectory)/A.fs" CompileOrder="CompileLast" />
     <Compile Include="A.fs" />
     <Compile Include="B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // `..` at the root stays at the root.
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="B.fs" />
     <Compile Update="/../../$(MSBuildProjectDirectory)/B.fs" CompileOrder="CompileFirst" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // .NET folds `é` and `É`, which the evaluator declines to decide; `ı` never
     // matches the ASCII `I`, which it commits to.
@@ -1525,13 +1603,13 @@ const CORNERS: &[(&str, bool)] = &[
         r#"    <Compile Include="A.fs" />
     <Compile Include="é.fs" />
     <Compile Update="É.fs" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="I.fs" />
     <Compile Update="ı.fs" CompileOrder="CompileFirst" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // Non-ASCII names that differ by an ASCII character need no folding.
     (
@@ -1539,7 +1617,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Include="é1.fs" />
     <Compile Update="É2.fs" CompileOrder="CompileFirst" />
     <Compile Update="é.fs" CompileOrder="CompileLast" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // `a:b.fs` is compared as written: its rooted spelling is another item to
     // an `Update`, and the evaluator, which keeps only the joined path,
@@ -1548,13 +1626,13 @@ const CORNERS: &[(&str, bool)] = &[
         r#"    <Compile Include="A.fs" />
     <Compile Include="a:b.fs" />
     <Compile Update="$(MSBuildProjectDirectory)/a:b.fs" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     (
         r#"    <Compile Include="A.fs" />
     <Compile Include="a:b.fs" />
     <Compile Update="./a:b.fs" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // MSBuild's batch of `Update`s takes only operations that run. Each of
     // these four skips `Z.fs` (or runs `A.fs;A.fs`), so `A.fs;A.fs` strands
@@ -1566,7 +1644,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="A.fs;A.fs" Visible="false" />
     <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // a group the walk takes on an untrusted read ([`Group::Flip`]):
     (
@@ -1576,7 +1654,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="A.fs;A.fs" Visible="false" />
     <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // a group the walk takes on an inexact read of a toolset property:
     (
@@ -1586,7 +1664,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="A.fs;A.fs" Visible="false" />
     <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // a group the walk skips on an untrusted read, which MSBuild runs:
     (
@@ -1595,7 +1673,7 @@ const CORNERS: &[(&str, bool)] = &[
   <ItemGroup>
     <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // An undecided group whose only `Update` is certainly skipped changes
     // nothing, whichever way MSBuild takes it; but `B.fs;A.fs` may leave the
@@ -1606,7 +1684,7 @@ const CORNERS: &[(&str, bool)] = &[
   <ItemGroup>
     <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // MSBuild removes the rooted `A.fs` from the batch by its spelling, so
     // `A.fs;B.fs;B.fs` joins afresh and strands `B.fs`, and `C.fs;B.fs`
@@ -1617,7 +1695,7 @@ const CORNERS: &[(&str, bool)] = &[
     <Compile Update="A.fs;B.fs;B.fs" Visible="false" />
     <Compile Update="C.fs;B.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;C.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // No `Update` here can leave the batch past its first fragment, however
     // its gate goes: one fragment each, or an item reference first. Certain.
@@ -1629,19 +1707,19 @@ const CORNERS: &[(&str, bool)] = &[
   </ItemGroup>
   <ItemGroup Condition="'$(Flip)' == 'off'">
     <Compile Update="B.fs" Visible="false" />"#,
-        true,
+        Commits::EVERY_SDK,
     ),
     // A trailing separator on the `Include`, then on the `Update`: SDK 10
     // matches, SDK 8 does not (#1195). Both decline.
     (
         r#"    <Compile Include="C.fs;A.fs/" />
     <Compile Update="A.fs" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     (
         r#"    <Compile Include="C.fs;A.fs" />
     <Compile Update="A.fs/" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // Spellings MSBuild's versions key differently, found by codex on #1157,
     // which every SDK this differential grades holds to a decline. (Those
@@ -1651,7 +1729,7 @@ const CORNERS: &[(&str, bool)] = &[
     (
         r#"    <Compile Include="B.fs;a:b.fs" />
     <Compile Update="./a:b.fs" CompileOrder="CompileFirst" />"#,
-        false,
+        Commits::NO_SDK,
     ),
     // A rooted fragment holding a `(`, which SDK 8 escapes, so removing it by
     // its text strands it there.
@@ -1659,7 +1737,7 @@ const CORNERS: &[(&str, bool)] = &[
         r#"    <Compile Update="/tmp/A(x).fs;/tmp/A(x).fs" Link="a" />
     <Compile Update="B.fs;/tmp/A(x).fs" CompileOrder="CompileFirst" />
     <Compile Include="C.fs;B.fs" />"#,
-        false,
+        Commits::NO_SDK,
     ),
 ];
 
@@ -1686,12 +1764,16 @@ fn trailing_separators_decline_an_order_update() {
                 project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
                 sdk_targets: Vec::new(),
             };
-            match check_certain_implies_exact(&fixture) {
+            match grade(&fixture) {
                 Err(e) => failures.push(format!("{body}\n{e}")),
-                Ok(true) => failures.push(format!(
-                    "certain, though MSBuild's versions match it differently:\n{body}"
-                )),
-                Ok(false) => {}
+                Ok(graded) => {
+                    let departures = graded.departures(Commits::NO_SDK);
+                    if !departures.is_empty() {
+                        failures.push(format!(
+                            "certain under {departures:?}, though MSBuild's versions match it differently:\n{body}"
+                        ));
+                    }
+                }
             }
         }
     }
@@ -1701,15 +1783,10 @@ fn trailing_separators_decline_an_order_update() {
 #[test]
 fn corners_decline_or_match_msbuild() {
     // Every corner is graded, and every failure reported, before the test
-    // fails: one SDK's departure hides no other. A certain corner must be
-    // graded by every SDK, none skipped for another.
-    let every_sdk: Vec<String> = shared()
-        .sdks
-        .iter()
-        .map(|sdk| sdk.version.clone())
-        .collect();
+    // fails: one SDK's departure hides no other. Each SDK's verdict is held to
+    // the corner's [`Commits`], so one SDK's commit stands for no other's.
     let mut failures = Vec::new();
-    for (index, &(body, certain)) in CORNERS.iter().enumerate() {
+    for (index, &(body, commits)) in CORNERS.iter().enumerate() {
         let fixture = Fixture {
             sdk_props: Vec::new(),
             project: vec![Group::Flip, Group::Raw(body)],
@@ -1717,14 +1794,11 @@ fn corners_decline_or_match_msbuild() {
         };
         match grade(&fixture) {
             Err(e) => failures.push(format!("corner {index}: {e}")),
-            Ok(Graded::Certain(graded)) if graded != every_sdk => failures.push(format!(
-                "corner {index} graded by {graded:?} of {every_sdk:?}:\n{body}"
-            )),
             Ok(graded) => {
-                let reached = matches!(graded, Graded::Certain(_));
-                if reached != certain {
+                let departures = graded.departures(commits);
+                if !departures.is_empty() {
                     failures.push(format!(
-                        "corner {index} certain={reached}, recorded {certain}:\n{body}"
+                        "corner {index} (SDK, verdict, recorded): {departures:?}\n{body}"
                     ));
                 }
             }
