@@ -81,8 +81,13 @@ fn json_string(text: &str) -> String {
     out
 }
 
+/// What hostfxr's trace says where it resolves no SDK (for `"paths": []`, or
+/// a pin no root holds).
+const NO_SDK: &str = "The command could not be loaded, possibly because:";
+
 /// The version of the SDK hostfxr resolves running `dotnet --version` from
-/// `dir`, read from its trace, or `None` where it resolves none.
+/// `dir`, read from its trace, or `None` where the trace says it resolved
+/// none ([`NO_SDK`]).
 fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
     let mut cmd = Command::new(root.join("dotnet"));
     cmd.current_dir(dir).env_clear();
@@ -107,12 +112,27 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
         .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
-    text.lines().find_map(|line| {
-        let dir = line
-            .strip_prefix("SDK path resolved to [")
-            .and_then(|rest| rest.strip_suffix(']'))?;
-        Some(Path::new(dir).file_name()?.to_str()?.to_owned())
-    })
+    let resolved = text.lines().find_map(|line| {
+        line.strip_prefix("SDK path resolved to [")
+            .and_then(|rest| rest.strip_suffix(']'))
+    });
+    if let Some(dir) = resolved {
+        return Some(
+            Path::new(dir)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a resolved SDK directory has a name")
+                .to_owned(),
+        );
+    }
+    // None only on the host's own word that it found no SDK: a trace that
+    // says neither is no answer, and fails the oracle.
+    assert!(
+        text.lines().any(|line| line.contains(NO_SDK)),
+        "an inconclusive hostfxr trace in {}:\n{text}",
+        dir.display()
+    );
+    None
 }
 
 /// What we make of `text` as the `global.json` in `dir` of an install at
