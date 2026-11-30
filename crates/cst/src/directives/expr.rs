@@ -52,15 +52,18 @@ impl Expr {
     ///
     /// `lookup` is a closure rather than a `HashSet` so callers can plug
     /// in any source of truth (a set, a Vec, an env-var probe) without
-    /// allocating. Typical use: `expr.eval(|n| symbols.contains(n))`.
-    pub fn eval(&self, lookup: impl Fn(&str) -> bool) -> bool {
-        // Indirection through a `&` shim lets the recursive helper take
-        // `&impl Fn` without needing the bound to be `Copy`. The public
-        // signature stays clean (no `&`-on-`Fn` at the call site).
-        self.eval_inner(&lookup)
+    /// allocating. Typical use: `expr.eval(|n| symbols.contains(n))`. It may
+    /// record what it is asked (`FnMut`); it is asked about each name in
+    /// evaluation order, the right operand of `&&` and `||` only when the
+    /// left does not decide.
+    pub fn eval(&self, mut lookup: impl FnMut(&str) -> bool) -> bool {
+        // Indirection through a `&mut` shim lets the recursive helper take
+        // `&mut impl FnMut` without needing the bound to be `Copy`. The
+        // public signature stays clean (no `&mut` at the call site).
+        self.eval_inner(&mut lookup)
     }
 
-    fn eval_inner(&self, lookup: &impl Fn(&str) -> bool) -> bool {
+    fn eval_inner(&self, lookup: &mut impl FnMut(&str) -> bool) -> bool {
         match self {
             Self::Ident(name) => lookup(name),
             Self::Not(e) => !e.eval_inner(lookup),

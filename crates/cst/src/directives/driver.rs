@@ -39,8 +39,8 @@
 //! must agree on every input that contains no multi-line tokens (strings
 //! or block comments), per the property test below.
 
-use std::collections::HashSet;
 use std::collections::VecDeque;
+use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 
 use crate::directives::expr::Expr;
@@ -53,6 +53,49 @@ use crate::language_version::{LanguageFeature, LanguageVersion};
 use crate::lexer::interp::{Frame as InterpFrame, InterpDriver};
 use crate::lexer::{LexError, Token};
 use crate::syntax::SyntaxKind;
+
+use queried::QueriedSymbols;
+
+/// The preprocessor's view of a symbol set: a name at a time, each name it
+/// asks about recorded. Its own module so that nothing else in the driver can
+/// reach the set past [`QueriedSymbols::contains`], so a parse's
+/// [`Preprocessed::queried_symbols`] is every name its preprocessing could
+/// have turned on.
+mod queried {
+    use std::collections::{BTreeSet, HashSet};
+
+    pub(super) struct QueriedSymbols<'b> {
+        symbols: &'b HashSet<String>,
+        queried: BTreeSet<String>,
+    }
+
+    impl<'b> QueriedSymbols<'b> {
+        pub(super) fn new(symbols: &'b HashSet<String>) -> Self {
+            QueriedSymbols {
+                symbols,
+                queried: BTreeSet::new(),
+            }
+        }
+
+        /// Whether `name` is defined, recording that it was asked.
+        pub(super) fn contains(&mut self, name: &str) -> bool {
+            if !self.queried.contains(name) {
+                self.queried.insert(name.to_owned());
+            }
+            self.symbols.contains(name)
+        }
+
+        /// Every name asked about so far.
+        pub(super) fn queried(&self) -> &BTreeSet<String> {
+            &self.queried
+        }
+
+        /// Every name asked about, once no more will be.
+        pub(super) fn into_queried(self) -> BTreeSet<String> {
+            self.queried
+        }
+    }
+}
 
 /// Errors reported by the preprocessor layer.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -283,6 +326,12 @@ impl<'a, 'b> Driver<'a, 'b> {
     pub fn line_directives(&self) -> &LineDirectiveStore {
         self.0.core.line_directives()
     }
+
+    /// The symbols the preprocessor has asked about so far
+    /// ([`Preprocessed::queried_symbols`]).
+    pub fn queried_symbols(&self) -> &BTreeSet<String> {
+        self.0.core.symbols.queried()
+    }
 }
 
 /// Where [`DriverCore::step`] writes the items it produces, in stream order:
@@ -337,7 +386,7 @@ impl<'a, 'b> Iterator for Queued<'a, 'b> {
 /// ([`lex_full_trivia_into`]).
 struct DriverCore<'a, 'b> {
     source: &'a str,
-    symbols: &'b HashSet<String>,
+    symbols: QueriedSymbols<'b>,
     /// Next byte to consider. Either at a line start (we may try to
     /// recognise a directive) or mid-token (we drive Logos).
     pos: usize,
@@ -460,15 +509,16 @@ pub fn lex_with_symbols_full_trivia_at<'a, 'b>(
 
 /// Run the full-trivia state machine over `source` to the end, lexing as at
 /// `lang`, writing every item into `sink` as it is produced, and return the
-/// `#elif` spans ([`FullTriviaDriver::elif_directives`]) and the active-branch
-/// `#line` directives ([`FullTriviaDriver::line_directives`]). The items are
-/// exactly those [`lex_with_symbols_full_trivia_at`] yields, in the same order.
+/// `#elif` spans ([`FullTriviaDriver::elif_directives`]), the active-branch
+/// `#line` directives ([`FullTriviaDriver::line_directives`]) and the symbols
+/// asked about ([`FullTriviaDriver::queried_symbols`]). The items are exactly
+/// those [`lex_with_symbols_full_trivia_at`] yields, in the same order.
 pub(crate) fn lex_full_trivia_into<'a>(
     source: &'a str,
     symbols: &HashSet<String>,
     lang: LanguageVersion,
     sink: &mut impl Sink<'a>,
-) -> (Vec<Range<usize>>, LineDirectiveStore) {
+) -> (Vec<Range<usize>>, LineDirectiveStore, BTreeSet<String>) {
     let mut core = DriverCore::new(
         source,
         symbols,
@@ -476,7 +526,11 @@ pub(crate) fn lex_full_trivia_into<'a>(
         lang.supports(LanguageFeature::ExtendedStringInterpolation),
     );
     while core.step(sink) {}
-    (core.elif_directives, core.line_directives)
+    (
+        core.elif_directives,
+        core.line_directives,
+        core.symbols.into_queried(),
+    )
 }
 
 /// What the preprocessor reports about a source under a symbol set, beside
@@ -495,6 +549,12 @@ pub struct Preprocessed {
     /// The active-branch `#line` directives, in source order: what
     /// [`Driver::line_directives`] holds once the driver is drained.
     pub line_directives: LineDirectiveStore,
+    /// Every symbol the preprocessor asked about: what
+    /// [`Driver::queried_symbols`] holds once the driver is drained. The
+    /// preprocessing reads its symbol set through these names alone, so any
+    /// set that agrees with this one on them preprocesses the source the
+    /// same way: the same tokens, errors and `#line` directives.
+    pub queried_symbols: BTreeSet<String>,
 }
 
 /// [`Preprocessed`] for `source` under `symbols`, by draining the
@@ -523,9 +583,11 @@ pub fn preprocess_at(
         .by_ref()
         .filter_map(|(res, span)| res.err().map(|err| (err, span)))
         .collect();
+    let Driver(Queued { core, .. }) = driver;
     Preprocessed {
         errors,
-        line_directives: driver.line_directives().clone(),
+        line_directives: core.line_directives,
+        queried_symbols: core.symbols.into_queried(),
     }
 }
 
@@ -547,6 +609,12 @@ impl<'a, 'b> FullTriviaDriver<'a, 'b> {
     /// Delegates to the inner core's `line_directives`.
     pub fn line_directives(&self) -> &LineDirectiveStore {
         self.0.core.line_directives()
+    }
+
+    /// The symbols the preprocessor has asked about so far
+    /// ([`Preprocessed::queried_symbols`]).
+    pub fn queried_symbols(&self) -> &BTreeSet<String> {
+        self.0.core.symbols.queried()
     }
 
     /// Spans of the `#elif` directives FCS feature-checks for
@@ -647,7 +715,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
     ) -> Self {
         DriverCore {
             source,
-            symbols,
+            symbols: QueriedSymbols::new(symbols),
             pos: 0,
             stack: Vec::new(),
             eof_done: false,
@@ -862,7 +930,7 @@ impl<'a, 'b> DriverCore<'a, 'b> {
         self.invalidate_lexer();
     }
 
-    fn eval_expr(&self, e: &Expr) -> bool {
+    fn eval_expr(&mut self, e: &Expr) -> bool {
         e.eval(|name| self.symbols.contains(name))
     }
 
@@ -2790,5 +2858,52 @@ mod tests {
             sorted.sort_unstable();
             prop_assert_eq!(lines, sorted);
         }
+    }
+
+    // ---- the symbols a preprocessing queried --------------------------------
+    //
+    // The property itself, over generated sources and hostile source text, is
+    // `tests/all/preprocessor_queried_symbols.rs`.
+
+    /// Recording what the preprocessor asks leaves both drivers shareable
+    /// across threads, as they were.
+    #[test]
+    fn the_drivers_stay_sync() {
+        fn sync<T: Sync>() {}
+        sync::<Driver<'static, 'static>>();
+        sync::<FullTriviaDriver<'static, 'static>>();
+    }
+
+    /// The property's witnesses. A short-circuited operand and a
+    /// directive-like line in a string are never asked about. A later arm
+    /// after a taken one, and a condition nested in a dead branch, are, since
+    /// the driver evaluates every directive it recognises before it applies
+    /// the state around it.
+    #[test]
+    fn queried_symbols_are_the_names_the_preprocessor_asked_about() {
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            ("#if A || B\n#endif\n", &["A"], &["A"]),
+            ("#if A || B\n#endif\n", &[], &["A", "B"]),
+            ("#if A && B\n#endif\n", &[], &["A"]),
+            ("#if A\n#if B\n#endif\n#endif\n", &[], &["A", "B"]),
+            ("#if A\n#elif B\n#endif\n", &["A"], &["A", "B"]),
+            ("#if A\n#elif B\n#endif\n", &[], &["A", "B"]),
+            ("let s = \"\"\"\n#if A\n\"\"\"\n", &[], &[]),
+            ("#if !(A || B) && C\n#endif\n", &[], &["A", "B", "C"]),
+        ];
+        let mut failures = Vec::new();
+        for (source, defined, expected) in cases {
+            let symbols: HashSet<String> = defined.iter().map(|s| s.to_string()).collect();
+            let queried: Vec<String> = preprocess(source, &symbols)
+                .queried_symbols
+                .into_iter()
+                .collect();
+            if queried != *expected {
+                failures.push(format!(
+                    "{source:?} under {defined:?}: {queried:?}, not {expected:?}"
+                ));
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
