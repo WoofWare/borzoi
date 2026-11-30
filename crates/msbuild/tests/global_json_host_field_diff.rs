@@ -180,8 +180,10 @@ fn we_select(root: &Path, dir: &Path, text: &str) -> Ours {
     Ours::Selected(None)
 }
 
-#[test]
-fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
+/// The devshell's corpus root, the SDK its host runs by default, and the pin:
+/// an installed release SDK other than the default, so that honouring a file
+/// and discarding it run different SDKs.
+fn setup() -> (PathBuf, String, String) {
     let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK11")
         .map(PathBuf::from)
         .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
@@ -190,8 +192,6 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
     let trace = trace_dir.path().join("host.trace");
     std::fs::write(tmp.path().join("global.json"), "{}").unwrap();
     let default = host_runs(&root, tmp.path(), &trace).expect("the host runs an SDK by default");
-    // The pin: an installed SDK other than the host's default, so that
-    // honouring the file and discarding it run different SDKs.
     let mut installed: Vec<String> = host_fs::read_dir(root.join("sdk"))
         .expect("the corpus root has an sdk directory")
         .map(|entry| {
@@ -208,21 +208,47 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         .first()
         .cloned()
         .expect("an installed release SDK other than the host's default");
+    (root, default, pin)
+}
 
-    // The field under test, beside every subset of the pin's own fields (each
-    // of the four the host reads other than `errorMessage`, at a value it
-    // takes; `paths` at the host's own root, which selects as no `paths`
-    // does), and before them, where the host and the parser read it first of
-    // a repeated key, or after them. Every name, by its exact case or not,
-    // meets every subset, so no field's reading stands behind another's
-    // presence or order.
+/// The `sdk` blocks of the sweep, each with the hostile dimensions of what it
+/// draws.
+///
+/// The field under test is each of the five names and an unknown one, by its
+/// exact case and (when `every_name`) every other casing, holding each value
+/// of [`KINDS`] and each field's own valid values (the pin, `latestMajor`).
+/// It stands beside a subset of the pin's own fields (each of the four the
+/// host reads other than `errorMessage`, at a value it takes; `paths` at the
+/// host's own root, which selects as no `paths` does): every subset when
+/// `every_subset`, else all of them or none. It goes before them, where the
+/// host and the parser read it first of a repeated key, or after them. With
+/// every name and every subset, no field's reading stands behind another's
+/// presence or order. Two occurrences of `errorMessage` follow, and, when
+/// `hostile`, each hostile property value as an `errorMessage`'s text.
+fn cases(
+    pin: &str,
+    every_name: bool,
+    every_subset: bool,
+    hostile: bool,
+) -> Vec<(String, BTreeSet<Dimension>)> {
     let pin_fields = [
         format!(r#""version":"{pin}""#),
         r#""rollForward":"disable""#.to_owned(),
         r#""allowPrerelease":false"#.to_owned(),
         r#""paths":["$host$"]"#.to_owned(),
     ];
-    let mut cases: Vec<(String, BTreeSet<Dimension>)> = Vec::new();
+    let all = (1u32 << pin_fields.len()) - 1;
+    let subsets: Vec<u32> = if every_subset {
+        (0..=all).collect()
+    } else {
+        vec![0, all]
+    };
+    let kinds: Vec<String> = KINDS
+        .iter()
+        .map(|kind| (*kind).to_owned())
+        .chain([format!(r#""{pin}""#), r#""latestMajor""#.to_owned()])
+        .collect();
+    let mut out: Vec<(String, BTreeSet<Dimension>)> = Vec::new();
     for field in FIELDS.iter().chain(&["foo"]) {
         let capitalised = {
             let mut c = field.chars();
@@ -230,18 +256,20 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
                 .map(|first| first.to_ascii_uppercase().to_string() + c.as_str())
                 .unwrap_or_default()
         };
-        let mut names = vec![
-            field.to_string(),
-            capitalised,
-            field.to_ascii_lowercase(),
-            field.to_ascii_uppercase(),
-        ];
+        let mut names = vec![field.to_string()];
+        if every_name {
+            names.extend([
+                capitalised,
+                field.to_ascii_lowercase(),
+                field.to_ascii_uppercase(),
+            ]);
+        }
         names.sort();
         names.dedup();
         for name in names {
-            for kind in KINDS {
+            for kind in &kinds {
                 let tested = format!(r#""{name}":{kind}"#);
-                for subset in 0..(1u32 << pin_fields.len()) {
+                for &subset in &subsets {
                     let base: Vec<String> = pin_fields
                         .iter()
                         .enumerate()
@@ -260,7 +288,7 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
                         } else {
                             fields.push(tested.clone());
                         }
-                        cases.push((fields.join(","), BTreeSet::new()));
+                        out.push((fields.join(","), BTreeSet::new()));
                     }
                 }
             }
@@ -274,33 +302,40 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         ("null", "1"),
         ("1", "null"),
     ] {
-        cases.push((
+        out.push((
             format!(
                 r#""version":"{pin}","rollForward":"disable","errorMessage":{first},"errorMessage":{second}"#
             ),
             BTreeSet::new(),
         ));
     }
-    let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
-    for entry in value::alphabet().entries() {
-        if excluded.contains(&entry.dimension) {
-            continue;
+    if hostile {
+        let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
+        for entry in value::alphabet().entries() {
+            if excluded.contains(&entry.dimension) {
+                continue;
+            }
+            let message = json_string(&entry.value.render("x"));
+            out.push((
+                format!(r#""version":"{pin}","rollForward":"disable","errorMessage":{message}"#),
+                BTreeSet::from([entry.dimension]),
+            ));
         }
-        let message = json_string(&entry.value.render("x"));
-        cases.push((
-            format!(r#""version":"{pin}","rollForward":"disable","errorMessage":{message}"#),
-            BTreeSet::from([entry.dimension]),
-        ));
     }
+    out
+}
 
-    let census = coverage::open(
-        "crates/msbuild/tests/global_json_host_field_diff.rs",
-        "global_json_fields",
-        EXCLUDED,
-    );
-    // Each case's text, and what the host and we make of it. The host is asked
-    // on a bounded pool, each worker in a directory of its own; we decide in
-    // that same directory, which a relative `paths` entry is joined to.
+/// Each case's host pick and our reading, the host asked on a bounded pool,
+/// each worker in a directory of its own; we decide in that same directory,
+/// which a relative `paths` entry is joined to. Every case is graded:
+/// where we select (an SDK or none), the host must; where the host runs the
+/// pin, we must select it. Returns how many the host honoured and we
+/// committed, with the outcome of each case.
+fn grade(
+    root: &Path,
+    pin: &str,
+    cases: &[(String, BTreeSet<Dimension>)],
+) -> (usize, usize, Vec<&'static str>) {
     const WORKERS: usize = 8;
     let texts: Vec<String> = cases
         .iter()
@@ -310,7 +345,6 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         let workers: Vec<_> = texts
             .chunks(texts.len().div_ceil(WORKERS))
             .map(|chunk| {
-                let root = &root;
                 scope.spawn(move || {
                     let dir = tempfile::TempDir::new().unwrap();
                     let trace_dir = tempfile::TempDir::new().unwrap();
@@ -334,19 +368,17 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
             .collect()
     });
     let (mut honoured, mut committed) = (0usize, 0usize);
+    let mut outcomes = Vec::with_capacity(cases.len());
     let mut violations = Vec::new();
-    for (((_, hostile), text), (theirs, ours)) in cases.iter().zip(&texts).zip(&answers) {
-        census.reached(
-            hostile,
-            if matches!(ours, Ours::Selected(_)) {
-                "commit"
-            } else {
-                "decline"
-            },
-        );
-        if theirs.as_deref() == Some(pin.as_str()) {
+    for (text, (theirs, ours)) in texts.iter().zip(&answers) {
+        outcomes.push(if matches!(ours, Ours::Selected(_)) {
+            "commit"
+        } else {
+            "decline"
+        });
+        if theirs.as_deref() == Some(pin) {
             honoured += 1;
-            if *ours != Ours::Selected(Some(pin.clone())) {
+            if *ours != Ours::Selected(Some(pin.to_owned())) {
                 violations.push(format!(
                     "{text}: the host honours the pin, we make {ours:?}"
                 ));
@@ -375,8 +407,40 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         honoured > 0 && honoured < cases.len(),
         "the sweep separates nothing"
     );
+    (honoured, committed, outcomes)
+}
+
+/// The five names by their exact case and an unknown one, each value kind
+/// and valid value, beside all of the pin's own fields or none of them,
+/// before and after: the regression for #1241's `errorMessage` and its
+/// neighbours, in the crate's ordinary test run.
+#[test]
+fn each_sdk_field_is_honoured_exactly_when_the_host_honours_it() {
+    let (root, _, pin) = setup();
+    grade(&root, &pin, &cases(&pin, false, false, false));
+}
+
+/// [`each_sdk_field_is_honoured_exactly_when_the_host_honours_it`] over every
+/// casing of every name and every subset of the pin's own fields, with the
+/// hostile property values as an `errorMessage`'s text: thousands of host
+/// launches, so ignored by `cargo test` and run by the crate's CI sweep
+/// (`tools/ci/corpus-sweeps.sh msbuild-corpus`).
+#[test]
+#[ignore = "launches the host thousands of times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
+    let (root, _, pin) = setup();
+    let cases = cases(&pin, true, true, true);
+    let census = coverage::open(
+        "crates/msbuild/tests/global_json_host_field_diff.rs",
+        "global_json_fields",
+        EXCLUDED,
+    );
+    let (_, _, outcomes) = grade(&root, &pin, &cases);
+    for ((_, hostile), outcome) in cases.iter().zip(outcomes) {
+        census.reached(hostile, outcome);
+    }
     census.finish(
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
-         global_json_host_field_diff",
+         global_json_host_field_diff -- --ignored",
     );
 }
