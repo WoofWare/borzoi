@@ -2297,9 +2297,10 @@ pub(crate) fn grouped_for_uri_linked(
             // diagnostics would describe the branches of a guess (#1176), so
             // the file's are withheld, a previous publish cleared, and the
             // client told, so an empty report is not read as a clean file.
-            let queried = source
-                .parse()
-                .map(|parse| &parse.preprocessor.queried_symbols);
+            // The parse's own record of its lex, or a lex made now if the
+            // parser panicked, whose diagnostics are published the same way.
+            let preprocessed = source.preprocessed();
+            let queried = &preprocessed.queried_symbols;
             if file_symbols.decided.decides(queried) {
                 Some(Diagnosed::of(diagnostics::syntactic_diagnostics(&source)))
             } else {
@@ -2380,21 +2381,17 @@ pub(crate) fn grouped_for_uri_linked(
 /// project's defines verdict leaves undecided.
 fn withheld_notice(
     decided: &crate::workspace::DecidedSymbols,
-    queried: Option<&std::collections::BTreeSet<String>>,
+    queried: &std::collections::BTreeSet<String>,
 ) -> lsp_types::Diagnostic {
-    let undecided: Vec<&str> = match (decided, queried) {
-        (crate::workspace::DecidedSymbols::Only(names), Some(queried)) => queried
+    let undecided: Vec<&str> = match decided {
+        crate::workspace::DecidedSymbols::Only(names) => queried
             .iter()
             .filter(|name| !names.contains(*name))
             .map(String::as_str)
             .collect(),
-        _ => Vec::new(),
+        crate::workspace::DecidedSymbols::Every => Vec::new(),
     };
-    let reads = if undecided.is_empty() {
-        "its parse recorded no symbols".to_string()
-    } else {
-        format!("its `#if` directives read {}", undecided.join(", "))
-    };
+    let reads = format!("its `#if` directives read {}", undecided.join(", "));
     lsp_types::Diagnostic {
         range: lsp_types::Range::default(),
         severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
@@ -4729,42 +4726,5 @@ mod tests {
             }
         }
         Ok(())
-    }
-
-    /// A script a project may compile (its Compile list is uncertain) may be
-    /// built with `COMPILED` and the project's defines in place of
-    /// `INTERACTIVE`, so its `#if INTERACTIVE` decides nothing; a script no
-    /// project compiles (a project whose certain list omits it) is standalone,
-    /// and its parse is decided.
-    #[test]
-    fn a_script_a_project_may_compile_decides_no_symbol() {
-        let text = "#if INTERACTIVE\nlet a = 1\n#endif\nlet = \n";
-        let cases = [
-            (
-                "a Compile list the walk cannot decide",
-                "<Project><PropertyGroup><Refused>$([System.String]::Copy('x'))</Refused></PropertyGroup><ItemGroup><Compile Include=\"Other.fs\" Condition=\"'$(Refused)' == 'x'\" /></ItemGroup></Project>",
-                false,
-            ),
-            (
-                "a certain Compile list without the script",
-                "<Project><ItemGroup><Compile Include=\"Other.fs\" /></ItemGroup></Project>",
-                true,
-            ),
-        ];
-        let mut failures = Vec::new();
-        for (label, project, published) in cases {
-            let tmp = TempDir::new().unwrap();
-            let dir = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-            fs::write(dir.join("App.fsproj"), project).unwrap();
-            let script = dir.join("Script.fsx");
-            fs::write(&script, text).unwrap();
-            let mut ws = Workspace::default().with_ownership_ceiling(&dir);
-            let groups = grouped(&Uri::from_file_path(&script).unwrap(), text, &mut ws)
-                .expect("a script is diagnosed");
-            if let Err(why) = published_as_expected(&groups, published, &["INTERACTIVE"]) {
-                failures.push(format!("{label}: {why}"));
-            }
-        }
-        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

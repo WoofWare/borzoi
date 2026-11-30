@@ -119,17 +119,14 @@ pub enum DecidedSymbols {
 }
 
 impl DecidedSymbols {
-    /// Whether a parse that asked about exactly `queried`
+    /// Whether a preprocessing that asked about exactly `queried`
     /// (`borzoi_cst::directives::Preprocessed::queried_symbols`) is the same
     /// under every symbol set this admits: every name it asked about is one
-    /// this decides. A parse that recorded nothing (the parser panicked) is
-    /// decided only where every name is.
-    pub fn decides(&self, queried: Option<&BTreeSet<String>>) -> bool {
+    /// this decides.
+    pub fn decides(&self, queried: &BTreeSet<String>) -> bool {
         match self {
             DecidedSymbols::Every => true,
-            DecidedSymbols::Only(decided) => {
-                queried.is_some_and(|queried| queried.iter().all(|name| decided.contains(name)))
-            }
+            DecidedSymbols::Only(decided) => queried.iter().all(|name| decided.contains(name)),
         }
     }
 }
@@ -1799,28 +1796,18 @@ impl Workspace {
 
     /// [`Self::symbols_for`], with which names it decides of the build's
     /// ([`FileSymbols`]): one resolution, so the set and its decision come
-    /// from the same project. A file served standalone decides every name,
-    /// except a script whose enclosing project may compile it
-    /// (an uncertain Compile list): the build may then define `COMPILED` and the
-    /// project's defines in place of `INTERACTIVE`, so it decides none.
+    /// from the same project. A file served standalone decides every name.
+    /// Which project a file is served under is this resolution's guess where
+    /// the ownership walk cannot conclude (#1248); the decision is that
+    /// project's defines verdict.
     pub fn file_symbols(&mut self, file: &Path) -> FileSymbols {
         if is_script_path(file) {
-            let owner = self.owning_project(file);
-            let membership = owner
-                .as_deref()
-                .map(|project_path| self.membership(project_path, file));
-            return match (owner, membership) {
-                (Some(project_path), Some(Membership::Member)) => {
-                    self.file_symbols_for_project(&project_path)
-                }
-                (Some(_), Some(Membership::Unknown)) => FileSymbols {
-                    symbols: implicit_symbols(true),
-                    decided: DecidedSymbols::Only(HashSet::new()),
-                },
-                _ => FileSymbols {
-                    symbols: implicit_symbols(true),
-                    decided: DecidedSymbols::Every,
-                },
+            if let Some(project_path) = self.compiling_project(file) {
+                return self.file_symbols_for_project(&project_path);
+            }
+            return FileSymbols {
+                symbols: implicit_symbols(true),
+                decided: DecidedSymbols::Every,
             };
         }
         match self.owning_project(file) {
