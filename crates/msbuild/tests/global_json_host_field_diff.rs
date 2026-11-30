@@ -6,12 +6,17 @@
 //! `rollForward`, `allowPrerelease`, `paths` and `errorMessage`. A value of a
 //! kind it does not take for one of them makes it discard the whole file and
 //! run its default SDK; a field of any other name, a case variant included,
-//! it ignores; of two occurrences of a key it reads the first. So this asks
+//! it ignores; of two occurrences of a key it reads the first. So this runs
 //! `dotnet --version` from a directory whose `global.json` pins an SDK other
 //! than the host's default, with one more field added: each of the five
 //! names, in four casings, and an unknown one, each of every JSON value kind,
 //! and each hostile property value of `value::alphabet()` as the text of an
-//! `errorMessage`.
+//! `errorMessage`. Where the field is `version` or `rollForward`, by its exact
+//! name, the pin's own occurrence of it is left out, so that the value under
+//! test is the one the host reads; two occurrences of a key are their own
+//! cases. The host's pick is read from hostfxr's trace ("SDK path resolved
+//! to [...]"), so a CLI that fails after the host resolved an SDK still
+//! counts as that SDK, and none resolved is none.
 //!
 //! Certain-implies-exact: where we parse the file and select an SDK, the host
 //! must run that SDK. Where the host runs the pinned SDK, we must select it:
@@ -74,9 +79,9 @@ fn json_string(text: &str) -> String {
     out
 }
 
-/// The SDK the host runs from `dir`, as `dotnet --version` names it, or what
-/// it printed instead.
-fn host_runs(root: &Path, dir: &Path) -> String {
+/// The version of the SDK hostfxr resolves running `dotnet --version` from
+/// `dir`, read from its trace, or `None` where it resolves none.
+fn host_runs(root: &Path, dir: &Path, trace: &Path) -> Option<String> {
     let mut cmd = Command::new(root.join("dotnet"));
     cmd.current_dir(dir).env_clear();
     for var in ["PATH", "HOME", "TMPDIR"] {
@@ -88,12 +93,21 @@ fn host_runs(root: &Path, dir: &Path) -> String {
         .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         .env("DOTNET_NOLOGO", "1")
         .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+        .env("COREHOST_TRACE", "1")
+        .env("COREHOST_TRACEFILE", trace)
         .arg("--version");
-    let out = BoundedCommand::new(cmd)
+    // The CLI may fail after the host resolved; only the trace counts.
+    let _ = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(120))
-        .run()
-        .expect("dotnet --version runs");
-    String::from_utf8_lossy(&out.stdout).trim().to_owned()
+        .run();
+    let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
+    std::fs::remove_file(trace).unwrap();
+    text.lines().find_map(|line| {
+        let dir = line
+            .strip_prefix("SDK path resolved to [")
+            .and_then(|rest| rest.strip_suffix(']'))?;
+        Some(Path::new(dir).file_name()?.to_str()?.to_owned())
+    })
 }
 
 /// The SDK we select under `text` as the `global.json` in `dir` of an install
@@ -125,8 +139,10 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         .map(PathBuf::from)
         .expect("BORZOI_DOTNET_ROOT_SDK11 is not set; run under nix develop");
     let tmp = tempfile::TempDir::new().unwrap();
+    let trace_dir = tempfile::TempDir::new().unwrap();
+    let trace = trace_dir.path().join("host.trace");
     std::fs::write(tmp.path().join("global.json"), "{}").unwrap();
-    let default = host_runs(&root, tmp.path());
+    let default = host_runs(&root, tmp.path(), &trace).expect("the host runs an SDK by default");
     // The pin: an installed SDK other than the host's default, so that
     // honouring the file and discarding it run different SDKs.
     let mut installed: Vec<String> = host_fs::read_dir(root.join("sdk"))
@@ -160,16 +176,24 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
             field.to_ascii_lowercase(),
             field.to_ascii_uppercase(),
         ] {
+            // The pin's own fields, less the one under test.
+            let base: Vec<String> = [
+                ("version", format!(r#""version":"{pin}""#)),
+                ("rollForward", r#""rollForward":"disable""#.to_owned()),
+            ]
+            .into_iter()
+            .filter(|(key, _)| *key != name)
+            .map(|(_, field)| field)
+            .collect();
             for kind in KINDS {
-                cases.push((
-                    format!(r#""version":"{pin}","rollForward":"disable","{name}":{kind}"#),
-                    BTreeSet::new(),
-                ));
+                let mut fields = base.clone();
+                fields.push(format!(r#""{name}":{kind}"#));
+                cases.push((fields.join(","), BTreeSet::new()));
             }
         }
     }
-    // Two occurrences of `errorMessage`, each order of a taken kind and a
-    // refused one.
+    // Two occurrences of a key, each order of a value the host takes and one
+    // it refuses, or of two it takes.
     for (first, second) in [
         (r#""x""#, "true"),
         ("true", r#""x""#),
@@ -180,6 +204,26 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
             format!(
                 r#""version":"{pin}","rollForward":"disable","errorMessage":{first},"errorMessage":{second}"#
             ),
+            BTreeSet::new(),
+        ));
+    }
+    for (first, second) in [
+        (format!(r#""{pin}""#), "1".to_owned()),
+        ("1".to_owned(), format!(r#""{pin}""#)),
+        (format!(r#""{pin}""#), format!(r#""{default}""#)),
+    ] {
+        cases.push((
+            format!(r#""version":{first},"version":{second},"rollForward":"disable""#),
+            BTreeSet::new(),
+        ));
+    }
+    for (first, second) in [
+        (r#""disable""#, "1"),
+        ("1", r#""disable""#),
+        (r#""disable""#, r#""x""#),
+    ] {
+        cases.push((
+            format!(r#""version":"{pin}","rollForward":{first},"rollForward":{second}"#),
             BTreeSet::new(),
         ));
     }
@@ -205,10 +249,10 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
     for (block, hostile) in &cases {
         let text = format!(r#"{{"sdk":{{{block}}}}}"#);
         std::fs::write(tmp.path().join("global.json"), &text).unwrap();
-        let theirs = host_runs(&root, tmp.path());
+        let theirs = host_runs(&root, tmp.path(), &trace);
         let ours = we_select(&root, tmp.path(), &text);
         census.reached(hostile, if ours.is_some() { "commit" } else { "decline" });
-        if theirs == pin {
+        if theirs.as_deref() == Some(pin.as_str()) {
             honoured += 1;
             if ours.as_deref() != Some(pin.as_str()) {
                 violations.push(format!(
@@ -218,8 +262,10 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         }
         if let Some(ours) = ours {
             committed += 1;
-            if ours != theirs {
-                violations.push(format!("{text}: we select {ours}, the host runs {theirs}"));
+            if Some(&ours) != theirs.as_ref() {
+                violations.push(format!(
+                    "{text}: we select {ours}, the host runs {theirs:?}"
+                ));
             }
         }
     }
