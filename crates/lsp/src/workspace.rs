@@ -1801,7 +1801,7 @@ impl Workspace {
     /// ([`FileSymbols`]): one resolution, so the set and its decision come
     /// from the same project. A file served standalone decides every name,
     /// except a script whose enclosing project may compile it
-    /// ([`Membership::Unknown`]): the build may then define `COMPILED` and the
+    /// (an uncertain Compile list): the build may then define `COMPILED` and the
     /// project's defines in place of `INTERACTIVE`, so it decides none.
     pub fn file_symbols(&mut self, file: &Path) -> FileSymbols {
         if is_script_path(file) {
