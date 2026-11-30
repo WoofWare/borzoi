@@ -2417,8 +2417,10 @@ fn withheld_notice(
         severity: Some(lsp_types::DiagnosticSeverity::INFORMATION),
         source: Some("borzoi".to_string()),
         message: format!(
-            "syntax diagnostics withheld: {reads}, which the build may define or not, because \
-             the project's DefineConstants are not known exactly"
+            "analysis of this file withheld (syntax diagnostics, go-to-definition, references, \
+             hover, symbols and semantic highlighting): {reads}, which the build may define or \
+             not, because the project's DefineConstants are not known exactly; files that read \
+             no such symbol are still analysed"
         ),
         ..Default::default()
     }
@@ -4739,7 +4741,7 @@ mod tests {
             groups.iter().flat_map(|g| &g.diagnostics).collect();
         let notices = diagnostics
             .iter()
-            .filter(|d| d.message.starts_with("syntax diagnostics withheld"))
+            .filter(|d| d.message.starts_with("analysis of this file withheld"))
             .count();
         if published {
             if notices != 0 || diagnostics.is_empty() {

@@ -321,3 +321,48 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
+
+/// Workspace symbols decline per file: in a project whose defines are
+/// unknown, a file whose parse reads an undecided name contributes nothing,
+/// and a file beside it that reads none still contributes its symbols, though
+/// the undecided file is searched first.
+#[test]
+fn workspace_symbols_skip_only_the_undecided_file() {
+    let tmp = TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+    let project = dir.join("App.fsproj");
+    fs::write(&project, DefinesState::Evaluation.project().unwrap()).unwrap();
+    let files = [
+        (
+            "A_Undecided.fs",
+            "let undecidedValue = 1\n#if FOO\nlet b = 1\n#endif\n",
+        ),
+        ("B_Decided.fs", "let decidedValue = 1\n"),
+    ];
+    let mut state = State::default().with_ownership_ceiling(&dir);
+    assert!(DefinesState::Evaluation.reached_by(state.workspace.project_evaluation(&project)));
+    for (name, text) in files {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap();
+        state.docs.insert(uri, text.to_string());
+    }
+    let names: Vec<String> = match workspace_symbol::handle(
+        &mut state,
+        WorkspaceSymbolParams {
+            query: "Value".to_string(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        },
+    ) {
+        Some(WorkspaceSymbolResponse::Flat(symbols)) => {
+            symbols.into_iter().map(|s| s.name).collect()
+        }
+        Some(WorkspaceSymbolResponse::Nested(symbols)) => {
+            symbols.into_iter().map(|s| s.name).collect()
+        }
+        None => Vec::new(),
+    };
+    assert!(names.iter().any(|n| n == "decidedValue"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "undecidedValue"), "{names:?}");
+}
