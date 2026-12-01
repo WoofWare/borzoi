@@ -260,33 +260,50 @@ pub(crate) struct MemberRefAttribute {
     pub(crate) decoded: Result<DecodedAttribute, AttrError>,
 }
 
+/// Why an attribute is no [`MemberRefAttribute`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoMemberRefAttribute {
+    /// Its constructor is of a type this image defines: a `MethodDef`, or a
+    /// `MemberRef` whose parent is a `TypeDef`.
+    Defined,
+    /// Its constructor is a `MemberRef` whose parent names no one type in the
+    /// arenas ([`MemberRefParent::Other`]: a `TypeSpec`, which may instantiate
+    /// any type, a `ModuleRef`, a vararg `MethodDef`), or a row outside them:
+    /// which type it constructs is not read.
+    Unread,
+}
+
 /// `raw` as a [`MemberRefAttribute`], against the arenas of an
-/// [`AssemblyScope`](super::typedefs::AssemblyScope): `None` for a
-/// constructor that is no `MemberRef` of a `TypeRef` parent, which those
-/// arenas cannot name. An enum-typed parameter's type is named through
-/// `type_refs`; one defined in this image has no name there, and its width is
-/// not known.
+/// [`AssemblyScope`](super::typedefs::AssemblyScope), or why it is none. An
+/// enum-typed parameter's type is named through `type_refs`; one defined in
+/// this image has no name there, and its width is not known.
 pub(crate) fn decode_member_ref_attribute(
     raw: &RawAttribute,
     type_refs: &[super::model::TypeRef],
     member_refs: &[super::model::MemberRef],
     widths: &EnumWidths,
-) -> Option<MemberRefAttribute> {
+) -> Result<MemberRefAttribute, NoMemberRefAttribute> {
     let MemberHandle::MemberRef(MemberRefId(id)) = raw.ctor else {
-        return None;
+        return Err(NoMemberRefAttribute::Defined);
     };
-    let member_ref = member_refs.get(id as usize)?;
-    let MemberRefParent::TypeRef(TypeRefId(r)) = member_ref.parent else {
-        return None;
+    let member_ref = member_refs
+        .get(id as usize)
+        .ok_or(NoMemberRefAttribute::Unread)?;
+    let r = match member_ref.parent {
+        MemberRefParent::TypeRef(TypeRefId(r)) => r,
+        MemberRefParent::TypeDef(_) => return Err(NoMemberRefAttribute::Defined),
+        MemberRefParent::Other => return Err(NoMemberRefAttribute::Unread),
     };
-    let owner_row = type_refs.get(r as usize)?;
+    let owner_row = type_refs
+        .get(r as usize)
+        .ok_or(NoMemberRefAttribute::Unread)?;
     let owner = owner_row.name.clone();
     let owner_scope = owner_row.scope.as_ref().ok().copied();
     let ctor_name = member_ref.name.clone();
     let sig = match member_ref.signature.as_ref() {
         Ok(sig) => sig,
         Err(e) => {
-            return Some(MemberRefAttribute {
+            return Ok(MemberRefAttribute {
                 owner,
                 owner_scope,
                 ctor_name,
@@ -306,7 +323,7 @@ pub(crate) fn decode_member_ref_attribute(
         TypeScope::Definition(_) => unnamed.clone(),
     };
     let decoded = decode_blob(&raw.blob, &sig.param_types, owner.clone(), &resolve, widths);
-    Some(MemberRefAttribute {
+    Ok(MemberRefAttribute {
         owner,
         owner_scope,
         ctor_name,

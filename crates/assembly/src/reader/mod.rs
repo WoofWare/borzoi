@@ -44,7 +44,7 @@ pub(crate) use manifest::ManifestResource;
 // The custom-attribute value model `Image::decode_attribute` produces, which the
 // projector classifies into `Entity`-level facts.
 pub(crate) use attributes::{
-    DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth,
+    DecodedAttribute, EnumWidths, FixedArg, IntegralParam, IntegralWidth, NoMemberRefAttribute,
     decode_member_ref_attribute,
 };
 // What an image says at assembly scope, without the type and member walk.

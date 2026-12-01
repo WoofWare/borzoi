@@ -28,9 +28,10 @@ use crate::reader::{
     AssemblyRefId, CallConv, Constant, CustomMod, DeclSemantics, DecodedAttribute,
     DecodedMethodSig, EnumWidths, Error as ReaderError, Event as RawEvent, Field as RawField,
     FixedArg, GenericParam, Image, IntegralParam, IntegralWidth, MemberAccess, Method, MethodSig,
-    ModifiedType, NamedKind, Param, Primitive as SigPrimitive, Property as RawProperty,
-    RawAttribute, RefScope, RetType, SigError, TypeDef, TypeDefId, TypeName, TypeRefId, TypeScope,
-    TypeSig, Variance as RawVariance, decode_member_ref_attribute, parse, read_assembly_scope,
+    ModifiedType, NamedKind, NoMemberRefAttribute, Param, Primitive as SigPrimitive,
+    Property as RawProperty, RawAttribute, RefScope, RetType, SigError, TypeDef, TypeDefId,
+    TypeName, TypeRefId, TypeScope, TypeSig, Variance as RawVariance, decode_member_ref_attribute,
+    parse, read_assembly_scope,
 };
 use crate::view::{EcmaView, FSharpResource};
 use std::collections::HashSet;
@@ -5209,14 +5210,18 @@ const CORE_LIBRARIES: [(&str, [u8; 8]); 4] = [
 /// - its constructor is a `MemberRef` named `.ctor` of a `TypeRef` named
 ///   `System.Reflection.AssemblyFileVersionAttribute`, whose scope is a
 ///   reference to a core library (`System.Runtime`, `System.Private.CoreLib`,
-///   `mscorlib` or `netstandard`), culture-neutral, with its public-key token;
+///   `mscorlib` or `netstandard`), culture-neutral, with its public-key token,
+///   and with no flag that may change what it binds to (`Retargetable`, a
+///   content type);
 /// - the constructor's signature is an instance method of the default calling
 ///   convention returning `void`, of one unmodified `string` parameter;
 /// - the blob holds that one string, not null, and no named argument.
 ///
 /// An attribute of a type this image defines, under that name or another, is
 /// not counted: a namesake is another type, and the runtime's own type, which
-/// `System.Private.CoreLib` defines, is not established here. `Ok(None)` makes
+/// `System.Private.CoreLib` defines, is not established here. An attribute
+/// whose constructor's type is not read (a `MemberRef` of a `TypeSpec`, which
+/// may instantiate the runtime's type) makes it `Ok(None)`. `Ok(None)` makes
 /// no claim: the attribute may be absent, or present in a form this does not
 /// read. `Err` only for an image the reader cannot read.
 pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError> {
@@ -5246,11 +5251,12 @@ pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError
     let widths = EnumWidths::new();
     let mut found: Option<String> = None;
     for raw in &scope.assembly_attributes {
-        let Some(attribute) =
-            decode_member_ref_attribute(raw, &scope.type_refs, &scope.member_refs, &widths)
-        else {
-            continue;
-        };
+        let attribute =
+            match decode_member_ref_attribute(raw, &scope.type_refs, &scope.member_refs, &widths) {
+                Ok(attribute) => attribute,
+                Err(NoMemberRefAttribute::Defined) => continue,
+                Err(NoMemberRefAttribute::Unread) => return Ok(None),
+            };
         if !named(&attribute.owner) {
             continue;
         }
@@ -5258,6 +5264,7 @@ pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError
             Some(RefScope::AssemblyRef(AssemblyRefId(a))) => {
                 scope.references.get(a as usize).is_some_and(|reference| {
                     reference.culture.is_empty()
+                        && !reference.flagged
                         && CORE_LIBRARIES.iter().any(|(name, token)| {
                             reference.name.eq_ignore_ascii_case(name)
                                 && public_key_token(reference) == Some(*token)
