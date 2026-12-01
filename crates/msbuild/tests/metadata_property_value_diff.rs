@@ -103,7 +103,8 @@ fn property_values_never_make_the_grammar_throw() {
             // A decline of the order alone would still publish the rest of a
             // project MSBuild rejects: where it rejects, the walk withdraws
             // the project; where it accepts, it claims no certain rejection.
-            for (version, rejects, ours) in msbuild_rejects(&fixture) {
+            for (version, code, ours) in msbuild_rejects(&fixture) {
+                let rejects = code.is_some();
                 if rejects && ours.is_none() {
                     wrong.push(format!(
                         "SDK {version}: MSBuild rejects it, and the walk does not withdraw the project"

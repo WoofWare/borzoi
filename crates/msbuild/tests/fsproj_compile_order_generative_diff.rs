@@ -1413,6 +1413,10 @@ const NAMESPACE_PLACEMENT: usize = 4;
 /// attribute's value: the rest write it as an element's.
 const ATTRIBUTE_PLACEMENTS: [usize; 8] = [0, 2, NAMESPACE_PLACEMENT, 6, 7, 8, 9, 10];
 
+/// The error MSBuild rejects a project with where it cannot evaluate an
+/// expression: the code a throwing metadatum's rejection carries.
+const EVALUATION_ERROR: &str = "MSB4184";
+
 /// The index of [`metadata_placements`]' false-gated metadatum.
 const FALSE_GATED_PLACEMENT: usize = 5;
 
@@ -1529,7 +1533,8 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     // Every cell, the SDK's included, is held to design-time
                     // MSBuild: a decline of the order may stand, a certain
                     // rejection it does not make may not.
-                    for (version, rejects, ours) in msbuild_rejects(&fixture) {
+                    for (version, code, ours) in msbuild_rejects(&fixture) {
+                        let rejects = code.is_some();
                         // Where design-time MSBuild rejects the project,
                         // a commit is wrong however the build grades its
                         // order.
@@ -1541,10 +1546,15 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                                 meta.text
                             ));
                         }
-                        if witnesses && !rejects {
+                        // A witness's rejection is an expression MSBuild
+                        // could not evaluate (MSB4184), not one of the
+                        // loader's, which refuses a document whatever its
+                        // metadata hold.
+                        if witnesses && code.as_deref() != Some(EVALUATION_ERROR) {
                             failures.push(format!(
-                                "{:?} in the {side}, on {item}: MSBuild {version} accepts \
-                                 it, so the place does not evaluate it\n{placed}",
+                                "{:?} in the {side}, on {item}: MSBuild {version} gives \
+                                 {code:?}, no evaluation error, so the place does not \
+                                 evaluate it\n{placed}",
                                 meta.text
                             ));
                         }
@@ -1585,8 +1595,16 @@ fn a_metadata_read_may_complete_a_property_expression() {
     ));
     let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
     assert!(failed.is_empty(), "{failed:?}");
-    for (version, rejects, _) in msbuild_rejects(&fixture) {
-        assert!(rejects, "SDK {version}'s MSBuild accepts the project");
+    for (version, code, ours) in msbuild_rejects(&fixture) {
+        assert_eq!(
+            code.as_deref(),
+            Some(EVALUATION_ERROR),
+            "SDK {version}'s MSBuild"
+        );
+        assert!(
+            ours.is_some(),
+            "SDK {version}'s walk does not withdraw the project"
+        );
     }
 }
 
