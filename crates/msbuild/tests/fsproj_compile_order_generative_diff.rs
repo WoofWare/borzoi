@@ -1373,10 +1373,12 @@ const METADATA_TEXTS: &[MetadataText] = &[
 /// collects the item's metadata references; an `Include` under a false
 /// condition of its own or of its group, which design-time evaluation
 /// evaluates; and an `Update` under either, whose metadata references
-/// design-time evaluation collects ([`PARSE_ONLY_PLACEMENTS`]). Remove items,
+/// design-time evaluation collects ([`PARSE_ONLY_PLACEMENTS`]), as a
+/// metadatum, as a namespace declaration (outside the grammar whatever it
+/// holds, as on an `Include`) and in a metadatum's condition. Remove items,
 /// definitions under false gates, untaken `Choose` arms and targets throw on
 /// none of the grid's texts in design-time evaluation (probed).
-fn metadata_placements(item: &str, text: &str) -> [String; 10] {
+fn metadata_placements(item: &str, text: &str) -> [String; 12] {
     [
         format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
         format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
@@ -1396,6 +1398,12 @@ fn metadata_placements(item: &str, text: &str) -> [String; 10] {
         format!(
             "    <{item} Include=\"D.fs\" />\n  </ItemGroup>\n  <ItemGroup Condition=\"false\"><{item} Update=\"D.fs\" Meta=\"{text}\" /></ItemGroup>\n  <ItemGroup>"
         ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\" xmlns=\"{text}\" />"
+        ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\"><Meta Condition=\"'{text}' == 'a'\">m</Meta></{item}>"
+        ),
     ]
 }
 
@@ -1406,7 +1414,7 @@ const NAMESPACE_PLACEMENT: usize = 4;
 
 /// The indices of [`metadata_placements`]' places that write the text as an
 /// attribute's value: the rest write it as an element's.
-const ATTRIBUTE_PLACEMENTS: [usize; 7] = [0, 2, NAMESPACE_PLACEMENT, 6, 7, 8, 9];
+const ATTRIBUTE_PLACEMENTS: [usize; 8] = [0, 2, NAMESPACE_PLACEMENT, 6, 7, 8, 9, 10];
 
 /// The index of [`metadata_placements`]' false-gated metadatum.
 const FALSE_GATED_PLACEMENT: usize = 5;
@@ -1415,7 +1423,7 @@ const FALSE_GATED_PLACEMENT: usize = 5;
 /// properties of, as it collects metadata references, but evaluates nothing
 /// at: a false-gated metadatum and a false-gated `Update`. A malformed text
 /// throws there; no other.
-const PARSE_ONLY_PLACEMENTS: [usize; 3] = [FALSE_GATED_PLACEMENT, 8, 9];
+const PARSE_ONLY_PLACEMENTS: [usize; 5] = [FALSE_GATED_PLACEMENT, 8, 9, 10, 11];
 
 /// The item metadata the walk passes without knowing its value is a closed
 /// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
@@ -1488,7 +1496,8 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     let in_grammar = meta.in_grammar
                         && (meta.read_in_attributes || !ATTRIBUTE_PLACEMENTS.contains(&index))
                         && !definition_reads_a_list
-                        && index != NAMESPACE_PLACEMENT;
+                        && index != NAMESPACE_PLACEMENT
+                        && index != 10;
                     let expect = match (in_sdk, in_grammar) {
                         (true, _) if definition_reads_a_list => Expect::AnyVerdict,
                         (_, true) => Expect::Commits(Commits::EVERY_SDK),
@@ -1520,8 +1529,19 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     let witnesses = meta.throws
                         && !definition_reads_a_list
                         && (!PARSE_ONLY_PLACEMENTS.contains(&index) || meta.malformed);
-                    if witnesses || (!in_sdk && !in_grammar) {
+                    if witnesses || !in_sdk {
                         for (version, rejects, ours) in msbuild_rejects(&fixture) {
+                            // Where design-time MSBuild rejects the project,
+                            // a commit is wrong however the build grades its
+                            // order.
+                            if !in_sdk && rejects && ours.is_none() {
+                                failures.push(format!(
+                                    "{:?} in the project, on {item}: MSBuild {version} rejects \
+                                     it in design-time evaluation, and the walk does not \
+                                     withdraw the project\n{placed}",
+                                    meta.text
+                                ));
+                            }
                             if witnesses && !rejects {
                                 failures.push(format!(
                                     "{:?} in the {side}, on {item}: MSBuild {version} accepts \

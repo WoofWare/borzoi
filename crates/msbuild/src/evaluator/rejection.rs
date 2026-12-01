@@ -2292,10 +2292,15 @@ fn judge_metadata_attributes(
             }
         }
     }
-    // A namespace declaration the element writes is an attribute to MSBuild,
-    // and a metadatum it expands (`xmlns="@(I->Substring(0,5))"` throws), but
-    // `roxmltree` keeps it out of the attributes, the only ones it keeps out:
-    // the walk does not read it, so it is outside the grammar.
+    note_namespace_declaration(node, state, of);
+}
+
+/// Note the namespace declaration the item or item definition at `node`
+/// (`of`) writes, if any, as outside the no-throw grammar. It is an attribute
+/// to MSBuild, and a metadatum it expands (`xmlns="@(I->Substring(0,5))"`
+/// throws), but `roxmltree` keeps it out of the attributes, the only ones it
+/// keeps out: the walk does not read it.
+fn note_namespace_declaration(node: Node<'_, '_>, state: &mut State<'_>, of: MetadataOf) {
     if let Some(declaration) = super::loader::attribute_names(node)
         .into_iter()
         .find(|name| *name == "xmlns" || name.starts_with("xmlns:"))
@@ -2598,8 +2603,8 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
         };
         if attribute(item, "Include").is_none() && (ruled_out(node) || ruled_out(item)) {
             // Design-time evaluation still collects the `Update`'s metadata
-            // references, expanding their properties (`$(P[1)` throws).
-            note_unevaluated_metadata_outside_grammar(item, state);
+            // references, parsing them (`$(P[1)` throws).
+            note_unevaluated_update(item, state);
             continue;
         }
         judge_metadata_attributes(item, metadata_reached, state, MetadataOf::Item);
@@ -2620,16 +2625,15 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
     }
 }
 
-/// Note each metadatum of the item at `node` outside the no-throw grammar,
-/// attribute or child, for an item MSBuild does not evaluate but whose
-/// metadata references design-time evaluation collects, expanding their
-/// properties: an `Update` under a false condition. Design-time evaluation
-/// throws there on a malformed text (`$(P[1)`), never on a function it would
-/// have to run, which the grammar does not tell apart (over-declined, #1253).
-/// `fsproj_compile_order_generative_diff`'s metadata grid holds every gate
-/// an item, its group or its metadatum can sit behind to design-time
-/// MSBuild; an `Update`'s is the one besides the metadatum's own.
-fn note_unevaluated_metadata_outside_grammar(node: Node<'_, '_>, state: &mut State<'_>) {
+/// Note each text design-time evaluation parses on an `Update` under a false
+/// condition (`node`) that lies outside the no-throw grammar. MSBuild applies
+/// the `Update` nowhere, but collects its metadata references, parsing them:
+/// a malformed text (`$(P[1)`) throws, a function it would have to run does
+/// not, which the grammar does not tell apart (over-declined, #1253). The
+/// texts are the loader's schema of an item element, a closed set: its
+/// metadata attributes, its namespace declaration, and each metadatum
+/// child's text and condition, the one attribute a metadatum takes.
+fn note_unevaluated_update(node: Node<'_, '_>, state: &mut State<'_>) {
     for (place, attr) in node.attributes().enumerate() {
         if attr.namespace().is_none()
             && item_attribute(node, attr.name()) == ItemAttribute::Metadata
@@ -2648,8 +2652,22 @@ fn note_unevaluated_metadata_outside_grammar(node: Node<'_, '_>, state: &mut Sta
             );
         }
     }
+    note_namespace_declaration(node, state, MetadataOf::Item);
     for metadata in node.children().filter(Node::is_element) {
         note_element_outside_grammar(metadata, state);
+        for (place, attr) in metadata.attributes().enumerate() {
+            if attr.name() == "Condition" {
+                let condition = attribute(metadata, "Condition").unwrap_or_default();
+                note_metadata_outside_grammar(
+                    state,
+                    Some(&condition),
+                    &condition,
+                    metadata.range(),
+                    text_place(place),
+                    MetadataOf::Item,
+                );
+            }
+        }
     }
 }
 
