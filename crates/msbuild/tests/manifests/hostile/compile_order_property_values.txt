@@ -11,7 +11,7 @@ value.long-value	owed
 value.number-spelling	owed
 value.option	owed
 value.option-after-line-break	owed
-value.overwritten-later	owed
+value.overwritten-later	excluded: a metadatum reads a property's final value: an overwritten one reaches it only through another property's final value, which the final writes draw
 value.padded	owed
 value.padded-option	owed
 value.path-separator	owed

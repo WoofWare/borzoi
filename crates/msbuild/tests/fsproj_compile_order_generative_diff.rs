@@ -75,7 +75,7 @@ use std::sync::{Mutex, OnceLock};
 mod common;
 
 use crate::common::parse_fsproj_with_imports;
-use borzoi_msbuild::{ParsedProject, SdkPaths, SdkResolution, SdkResolveError};
+use borzoi_msbuild::{ParsedProject, RejectionCertainty, SdkPaths, SdkResolution, SdkResolveError};
 use borzoi_oracle_harness::hostile;
 use common::Oracle;
 use proptest::prelude::*;
@@ -2150,18 +2150,20 @@ fn metadata_placements(item: &str, text: &str) -> [String; 4] {
     ]
 }
 
-/// Whether each SDK's MSBuild rejects `fixture`, in version order.
-fn msbuild_rejects(fixture: &Fixture) -> Vec<(String, bool)> {
+/// Under each SDK, in version order: the SDK's version, whether its MSBuild
+/// rejects `fixture`, and how certain the walk is that it does.
+fn msbuild_rejects(fixture: &Fixture) -> Vec<(String, bool, Option<RejectionCertainty>)> {
     shared()
         .sdks
         .iter()
         .map(|sdk| {
-            let (laid, _) = write_and_parse(fixture, sdk);
+            let (laid, parsed) = write_and_parse(fixture, sdk);
             let rejects = sdk
                 .oracle()
                 .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
                 .is_none();
-            (sdk.version.clone(), rejects)
+            let ours = parsed.rejection.as_ref().map(|r| r.certainty);
+            (sdk.version.clone(), rejects, ours)
         })
         .collect()
 }
@@ -2185,8 +2187,9 @@ fn project_fixture(body: &str) -> Fixture {
 /// another type, in the project and in its SDK:
 ///
 /// - in the project, one in the grammar commits under every SDK, its order
-///   graded against each; one outside it declines under every SDK, and one
-///   that throws is rejected by every SDK's MSBuild, which shows the place
+///   graded against each; one outside it declines under every SDK, claiming
+///   no certain rejection where the SDK's MSBuild accepts it; and one that
+///   throws is rejected by every SDK's MSBuild, which shows the place
 ///   evaluates the text it holds;
 /// - in the SDK, the walk keeps the assumption that SDK content does not
 ///   throw on the values it is given (#1094): one that throws is out of the
@@ -2257,18 +2260,25 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             meta.text
                         ));
                     }
-                    if meta.throws {
-                        let accepted: Vec<String> = msbuild_rejects(&fixture)
-                            .into_iter()
-                            .filter(|(_, rejects)| !rejects)
-                            .map(|(version, _)| version)
-                            .collect();
-                        if !accepted.is_empty() {
-                            failures.push(format!(
-                                "{:?} in the {side}, on {item}: MSBuild {accepted:?} accepts it, \
-                                 so the place does not evaluate it\n{placed}",
-                                meta.text
-                            ));
+                    // A decline says nothing of how sure the walk is that
+                    // MSBuild rejects: where MSBuild accepts the project, the
+                    // walk must not claim it is rejected.
+                    if meta.throws || (!in_sdk && !in_grammar) {
+                        for (version, rejects, ours) in msbuild_rejects(&fixture) {
+                            if meta.throws && !rejects {
+                                failures.push(format!(
+                                    "{:?} in the {side}, on {item}: MSBuild {version} accepts \
+                                     it, so the place does not evaluate it\n{placed}",
+                                    meta.text
+                                ));
+                            }
+                            if !rejects && ours == Some(RejectionCertainty::Certain) {
+                                failures.push(format!(
+                                    "{:?} in the {side}, on {item}: MSBuild {version} accepts \
+                                     it, and the walk claims it rejects it\n{placed}",
+                                    meta.text
+                                ));
+                            }
                         }
                     }
                 }
@@ -2310,7 +2320,7 @@ fn a_metadata_read_may_complete_a_property_expression() {
     ));
     let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
     assert!(failed.is_empty(), "{failed:?}");
-    for (version, rejects) in msbuild_rejects(&fixture) {
+    for (version, rejects, _) in msbuild_rejects(&fixture) {
         assert!(rejects, "SDK {version}'s MSBuild accepts the project");
     }
 }
@@ -2330,7 +2340,11 @@ fn property_values_never_make_the_grammar_throw() {
     let census = hostile::coverage::open(
         "crates/msbuild/tests/fsproj_compile_order_generative_diff.rs",
         "compile_order_property_values",
-        &[],
+        &[(
+            hostile::Dimension::OverwrittenLater,
+            "a metadatum reads a property's final value: an overwritten one reaches it only \
+             through another property's final value, which the final writes draw",
+        )],
     );
     let plain = hostile::value::Value {
         text: hostile::value::Text::Template("{}"),
@@ -2357,6 +2371,7 @@ fn property_values_never_make_the_grammar_throw() {
             .chain(
                 values
                     .iter()
+                    .filter(|e| e.dimension != hostile::Dimension::OverwrittenLater)
                     .map(|e| (&e.value, e.why, BTreeSet::from([e.dimension]))),
             )
             .enumerate()
