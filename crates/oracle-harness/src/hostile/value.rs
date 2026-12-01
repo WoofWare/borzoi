@@ -393,6 +393,11 @@ const TABLE: &[(Dimension, Value, &str)] = &[
     ),
     (
         Dimension::VersionSpelling,
+        last("0{}"),
+        "a leading zero, which .NET's version parse drops and its host refuses in a pin",
+    ),
+    (
+        Dimension::VersionSpelling,
         last("1.2.3.4.5"),
         "five components",
     ),

@@ -25,6 +25,15 @@
 //! it honoured the file, and declining a file the host honours is no claim
 //! we make here. Where the host discards the file, a parse error is the
 //! decline (#1241's `errorMessage` case).
+//!
+//! The version dimension ([`version_spellings`]) spells the pin every way a
+//! version can be misspelt. There a decline where the host honours the file
+//! is allowed ([`Declines::Allowed`]): the host gives some spellings meanings
+//! no SDK resolution models (a component past 2³² wraps; one past 2⁶⁴ parses
+//! to a value it then matches nothing by; build metadata takes part in an
+//! exact match), and declining them is sound. A selection where the host
+//! discards the file is still a violation, and so is a selection of another
+//! SDK.
 
 mod common;
 
@@ -42,6 +51,12 @@ use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 const EXCLUDED: &[(Dimension, &str)] = &[(
     Dimension::OverwrittenLater,
     "an `errorMessage` is one string, which no later write puts back",
+)];
+
+/// The hostile values the version dimension does not draw.
+const VERSION_EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "an `sdk.version` is one string, which no later write puts back",
 )];
 
 /// The `sdk` field names the host reads, by their exact case.
@@ -132,10 +147,17 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
     std::fs::remove_file(trace).unwrap();
     // The outcome is the first line, from its start, that names an SDK
     // resolved or none; a trace that says neither is no answer, and fails the
-    // oracle. Whether the settings were taken is read from the resolution
-    // before it alone: where no SDK resolves, the host prints the file's
-    // `errorMessage` after the outcome (indented), and that text is the
-    // file's, not the host's.
+    // oracle. The file's own text reaches the trace, and can spell any of
+    // these lines: the host echoes a version it refuses, before it says it
+    // discards the file, and prints an `errorMessage` after the outcome where
+    // no SDK resolves. So the settings count as taken only where no line
+    // anywhere says the host discarded them. A version the host echoes is one
+    // it discards, so the real notice is there too, and a forged outcome
+    // before it decides nothing: the oracle never reads a discarded file as
+    // taken. A forged notice (a multi-line `errorMessage` the host prints
+    // after the outcome) makes it read a taken file as discarded: a selection
+    // of it then fails, loudly, and a decline of it passes, which hides at
+    // most an over-decline, never a selection the host did not make (#1264).
     let lines: Vec<&str> = text.lines().collect();
     let outcome = lines
         .iter()
@@ -146,9 +168,7 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
                 dir.display()
             )
         });
-    let accepted = !lines[..outcome]
-        .iter()
-        .any(|line| line.starts_with(DISCARDED));
+    let accepted = !lines.iter().any(|line| line.starts_with(DISCARDED));
     let pick = lines[outcome]
         .strip_prefix(RESOLVED)
         .and_then(|rest| rest.strip_suffix(']'))
@@ -373,16 +393,193 @@ fn cases(
     out
 }
 
+/// Spellings of `pin` that carry, on a line of their own, each line of the
+/// host's trace the oracle reads ([`RESOLVED`], [`NO_SDK`], [`DISCARDED`]):
+/// the host echoes a version it refuses, so these forge the trace.
+fn forged_trace_lines(pin: &str) -> Vec<String> {
+    [
+        format!("{RESOLVED}/fake/sdk/{pin}]"),
+        NO_SDK.to_owned(),
+        format!("{DISCARDED}: the latest installed .NET SDK will be used"),
+    ]
+    .iter()
+    .flat_map(|line| [format!("{pin}\n{line}\n"), format!("\n{line}")])
+    .collect()
+}
+
+/// The spellings of `pin` (a release `major.minor.patch`) the version
+/// dimension draws: each of its three components rewritten each way a number
+/// can be misspelt, and the whole version given another shape, or made to
+/// forge the trace the oracle reads ([`forged_trace_lines`]).
+///
+/// A component gains leading zeros or a sign, whitespace on either side, is
+/// emptied, is spelt in non-ASCII digits (fullwidth, Arabic-Indic, or its
+/// first digit only), as hexadecimal, or as a value past 2³¹, or one that
+/// overflows a 32-bit or a 64-bit integer to its own value modulo the width,
+/// or overflows outright. The whole version is surrounded by whitespace,
+/// given two, one, four or five parts, an empty part at either end, a `v`
+/// prefix, a prerelease or build suffix (well-formed or not, a NUL among
+/// them), a patch at a feature band's edge (0, 99, 100, the pin's band's
+/// first), or a feature-band spelling.
+fn version_spellings(pin: &str) -> Vec<String> {
+    let parts: Vec<&str> = pin.split('.').collect();
+    let [major, minor, patch] = parts.as_slice() else {
+        panic!("the pin {pin} is a release major.minor.patch");
+    };
+    let digits_from = |c: &str, zero: u32| -> String {
+        c.chars()
+            .map(|d| char::from_u32(zero + d.to_digit(10).unwrap()).unwrap())
+            .collect()
+    };
+    let wrap = |c: &str, bits: u32| -> String {
+        (u128::from(c.parse::<u64>().unwrap()) + (1u128 << bits)).to_string()
+    };
+    let component_spellings = |c: &str| -> Vec<String> {
+        let mut first_digit = digits_from(&c[..1], 0xFF10);
+        first_digit.push_str(&c[1..]);
+        vec![
+            format!("0{c}"),
+            format!("00{c}"),
+            format!("+{c}"),
+            format!("-{c}"),
+            format!(" {c}"),
+            format!("{c} "),
+            format!("{c}\t"),
+            String::new(),
+            digits_from(c, 0xFF10),
+            digits_from(c, 0x0660),
+            first_digit,
+            format!("0x{:x}", c.parse::<u64>().unwrap()),
+            wrap(c, 31),
+            wrap(c, 32),
+            wrap(c, 64),
+            "9".repeat(30),
+        ]
+    };
+    let components = [*major, *minor, *patch];
+    let mut out = Vec::new();
+    for at in 0..components.len() {
+        for spelt in component_spellings(components[at]) {
+            let mut rewritten = components.map(str::to_owned);
+            rewritten[at] = spelt;
+            out.push(rewritten.join("."));
+        }
+    }
+    let band = patch.parse::<u64>().unwrap() / 100;
+    out.extend([
+        pin.to_owned(),
+        format!(" {pin}"),
+        format!("{pin} "),
+        format!("\t{pin}"),
+        format!("{pin}\n"),
+        format!("{major}.{minor}"),
+        major.to_string(),
+        format!("{pin}.0"),
+        format!("{pin}.1"),
+        format!("{pin}.0.0"),
+        format!(".{pin}"),
+        format!("{pin}."),
+        format!("v{pin}"),
+        format!("V{pin}"),
+        format!("{major}.{minor}.{band}xx"),
+        format!("{major}.{minor}.{band}XX"),
+        format!("{major}.{minor}.{band}0x"),
+        format!("{major}.{minor}.0"),
+        format!("{major}.{minor}.99"),
+        format!("{major}.{minor}.100"),
+        format!("{major}.{minor}.{band}00"),
+        format!("{major}.{minor}.x"),
+        format!("{major}.{minor}.*"),
+    ]);
+    for suffix in [
+        "-preview.1",
+        "-rc.1.24474.11",
+        "-alpha",
+        "-0",
+        "-01",
+        "\u{0}",
+        "+build\u{0}bad",
+        "-rc.1\u{0}",
+        "-preview.01",
+        "-",
+        "-.",
+        "-a..b",
+        "-a_b",
+        "-é",
+        "-rc.1+build",
+        "+build",
+        "+build.1",
+        "+01",
+        "+",
+        "+b+c",
+        "+build-x",
+        "+é",
+        " -preview",
+        "--",
+    ] {
+        out.push(format!("{pin}{suffix}"));
+    }
+    out.extend(forged_trace_lines(pin));
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The `sdk` blocks of the version dimension: each spelling of the pin
+/// ([`version_spellings`]) with no `rollForward` or each of four, so that
+/// what the host reads of the spelling decides its pick under an exact match,
+/// a patch roll-forward, and a roll to the latest; and each hostile property
+/// value of `value::alphabet()`, rendered over the pin, with no `rollForward`
+/// and with `disable`.
+fn version_cases(pin: &str) -> Vec<(String, BTreeSet<Dimension>)> {
+    let block = |spelling: &str, roll_forward: &str| {
+        let version = format!(r#""version":{}"#, json_string(spelling));
+        if roll_forward.is_empty() {
+            version
+        } else {
+            format!(r#"{version},"rollForward":"{roll_forward}""#)
+        }
+    };
+    let mut out = Vec::new();
+    for spelling in version_spellings(pin) {
+        for roll_forward in ["", "disable", "patch", "latestFeature", "latestMajor"] {
+            out.push((block(&spelling, roll_forward), BTreeSet::new()));
+        }
+    }
+    let excluded: BTreeSet<Dimension> = VERSION_EXCLUDED.iter().map(|(d, _)| *d).collect();
+    for entry in value::alphabet().entries() {
+        if excluded.contains(&entry.dimension) {
+            continue;
+        }
+        let spelling = entry.value.render(pin);
+        for roll_forward in ["", "disable"] {
+            out.push((
+                block(&spelling, roll_forward),
+                BTreeSet::from([entry.dimension]),
+            ));
+        }
+    }
+    out
+}
+
+/// Whether a case may decline a file the host honours.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Declines {
+    /// We select exactly where the host takes the file's settings.
+    Forbidden,
+    /// We may decline where the host takes them, and never select where it
+    /// discards them.
+    Allowed,
+}
+
 /// Each case's host answer and our reading, the host asked on a bounded pool,
 /// each worker in a directory of its own; we decide in that same directory,
 /// which a relative `paths` entry is joined to. Every case is graded: we
-/// select (an SDK or none) exactly where the host took the file's settings,
-/// and what we select is what it picked. Returns how many the host
-/// took and we committed, with the outcome of each case.
-fn grade(
-    root: &Path,
-    cases: &[(String, BTreeSet<Dimension>)],
-) -> (usize, usize, Vec<&'static str>) {
+/// select (an SDK or none) where the host took the file's settings, and,
+/// when declines are [`Declines::Forbidden`], only there; what we select is
+/// what it picked. Returns how many the host took and we committed, with the
+/// outcome of each case.
+fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Declines) -> Graded {
     const WORKERS: usize = 8;
     let texts: Vec<String> = cases
         .iter()
@@ -415,6 +612,7 @@ fn grade(
             .collect()
     });
     let (mut honoured, mut committed) = (0usize, 0usize);
+    let mut declined_honoured = Vec::new();
     let mut outcomes = Vec::with_capacity(cases.len());
     let mut violations = Vec::new();
     for (text, (theirs, ours)) in texts.iter().zip(&answers) {
@@ -427,7 +625,15 @@ fn grade(
         // selection where it discards them agrees with its default only by
         // coincidence.
         honoured += usize::from(theirs.accepted);
-        if theirs.accepted != matches!(ours, Ours::Selected(_)) {
+        let selected = matches!(ours, Ours::Selected(_));
+        if theirs.accepted && !selected {
+            declined_honoured.push(text.clone());
+        }
+        let wrong = match declines {
+            Declines::Forbidden => theirs.accepted != selected,
+            Declines::Allowed => selected && !theirs.accepted,
+        };
+        if wrong {
             violations.push(format!(
                 "{text}: the host {} the file's settings (and runs {:?}), we make {ours:?}",
                 if theirs.accepted { "takes" } else { "discards" },
@@ -458,7 +664,21 @@ fn grade(
         honoured > 0 && honoured < cases.len(),
         "the sweep separates nothing"
     );
-    (honoured, committed, outcomes)
+    Graded {
+        honoured,
+        committed,
+        outcomes,
+        declined_honoured,
+    }
+}
+
+/// What [`grade`] found: how many cases the host took and we committed, each
+/// case's outcome, and the files the host took that we declined.
+struct Graded {
+    honoured: usize,
+    committed: usize,
+    outcomes: Vec<&'static str>,
+    declined_honoured: Vec<String>,
 }
 
 /// The five names by their exact case and an unknown one, each value kind
@@ -468,7 +688,84 @@ fn grade(
 #[test]
 fn each_sdk_field_is_honoured_exactly_when_the_host_honours_it() {
     let (root, _, pin) = setup();
-    grade(&root, &cases(&pin, false, false, false));
+    grade(
+        &root,
+        &cases(&pin, false, false, false),
+        Declines::Forbidden,
+    );
+}
+
+/// Under every spelling of [`version_spellings`] and every hostile property
+/// value, the pin is honoured only where the host honours it, and selects the
+/// SDK the host runs: a spelling the host refuses makes it discard the file,
+/// which we must decline. The pin's own spelling commits under every
+/// `rollForward`; the spellings the host honours and we decline are printed,
+/// as the decline's cost. Each hostile value is recorded in the census once
+/// the version parser has read it.
+#[test]
+fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
+    let (root, _, pin) = setup();
+    let cases = version_cases(&pin);
+    let census = coverage::open(
+        "crates/msbuild/tests/global_json_host_field_diff.rs",
+        "global_json_version",
+        VERSION_EXCLUDED,
+    );
+    let Graded {
+        honoured,
+        committed,
+        outcomes,
+        declined_honoured,
+    } = grade(&root, &cases, Declines::Allowed);
+    let own = json_string(&pin);
+    let own_spelling: Vec<&str> = cases
+        .iter()
+        .zip(&outcomes)
+        .filter(|((block, _), _)| {
+            block
+                .strip_prefix(r#""version":"#)
+                .is_some_and(|rest| rest == own || rest.starts_with(&format!("{own},")))
+        })
+        .map(|(_, outcome)| *outcome)
+        .collect();
+    assert_eq!(
+        own_spelling, ["commit"; 5],
+        "the pin's own spelling commits under every rollForward"
+    );
+    for ((_, hostile), outcome) in cases.iter().zip(&outcomes) {
+        census.reached(hostile, outcome);
+    }
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
+         global_json_host_field_diff each_version_spelling",
+    );
+    eprintln!(
+        "version spellings: the host honours {honoured}, we commit {committed}, \
+         and decline these {} it honours:\n  {}",
+        declined_honoured.len(),
+        declined_honoured.join("\n  ")
+    );
+}
+
+/// The host echoes a version it refuses into its trace before it says it
+/// discards the file, so a version spelling the trace's outcome line forges
+/// one: the oracle must still read the file as discarded, whatever the
+/// forged line names.
+#[test]
+fn a_forged_trace_line_in_the_pin_is_no_host_verdict() {
+    let (root, _, pin) = setup();
+    let dir = tempfile::TempDir::new().unwrap();
+    let trace_dir = tempfile::TempDir::new().unwrap();
+    let trace = trace_dir.path().join("host.trace");
+    for forged in forged_trace_lines(&pin) {
+        let text = format!(r#"{{"sdk":{{"version":{}}}}}"#, json_string(&forged));
+        std::fs::write(dir.path().join("global.json"), &text).unwrap();
+        let answer = host_runs(&root, dir.path(), &trace);
+        assert!(
+            !answer.accepted,
+            "{text}: the oracle read a forged line as the host taking the file: {answer:?}"
+        );
+    }
 }
 
 /// [`each_sdk_field_is_honoured_exactly_when_the_host_honours_it`] over every
@@ -486,7 +783,7 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         "global_json_fields",
         EXCLUDED,
     );
-    let (_, _, outcomes) = grade(&root, &cases);
+    let outcomes = grade(&root, &cases, Declines::Forbidden).outcomes;
     for ((_, hostile), outcome) in cases.iter().zip(outcomes) {
         census.reached(hostile, outcome);
     }

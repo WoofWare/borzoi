@@ -253,7 +253,7 @@ fn rejects_allow_prerelease_not_bool() {
 #[test]
 fn rejects_invalid_version_string() {
     let err = parse_global_json(r#"{"sdk": {"version": "not-a-version"}}"#).unwrap_err();
-    assert!(matches!(err, GlobalJsonError::InvalidVersion(_)));
+    assert!(matches!(err, GlobalJsonError::UnmodelledVersion(_)));
 }
 
 #[test]
@@ -265,8 +265,8 @@ fn rejects_sdk_version_with_invalid_feature_band() {
         let text = format!(r#"{{"sdk": {{"version": "{bad}"}}}}"#);
         let err = parse_global_json(&text).unwrap_err();
         assert!(
-            matches!(&err, GlobalJsonError::InvalidVersion(s) if s == bad),
-            "expected InvalidVersion({bad:?}), got {err:?}"
+            matches!(&err, GlobalJsonError::UnmodelledVersion(s) if s == bad),
+            "expected UnmodelledVersion({bad:?}), got {err:?}"
         );
     }
 }
@@ -281,8 +281,8 @@ fn rejects_sdk_version_with_extra_numeric_components() {
         let text = format!(r#"{{"sdk": {{"version": "{bad}"}}}}"#);
         let err = parse_global_json(&text).unwrap_err();
         assert!(
-            matches!(&err, GlobalJsonError::InvalidVersion(s) if s == bad),
-            "expected InvalidVersion({bad:?}), got {err:?}"
+            matches!(&err, GlobalJsonError::UnmodelledVersion(s) if s == bad),
+            "expected UnmodelledVersion({bad:?}), got {err:?}"
         );
     }
 }
@@ -297,8 +297,8 @@ fn rejects_sdk_version_with_too_few_components() {
         let text = format!(r#"{{"sdk": {{"version": "{bad}"}}}}"#);
         let err = parse_global_json(&text).unwrap_err();
         assert!(
-            matches!(&err, GlobalJsonError::InvalidVersion(s) if s == bad),
-            "expected InvalidVersion({bad:?}), got {err:?}"
+            matches!(&err, GlobalJsonError::UnmodelledVersion(s) if s == bad),
+            "expected UnmodelledVersion({bad:?}), got {err:?}"
         );
     }
 }
@@ -393,13 +393,13 @@ fn rejects_trailing_input_after_top_level_value() {
 fn unicode_escape_in_string_is_decoded() {
     // Not used by global.json's schema, but we want to make sure a
     // version field that happens to contain `\uXXXX` doesn't crash —
-    // it'll either decode to a non-version string and `InvalidVersion`,
+    // it'll either decode to a non-version string and `UnmodelledVersion`,
     // or (here) be rejected by SdkVersion::parse.
     let err = parse_global_json(r#"{"sdk": {"version": "9.0.0_bogus"}}"#).unwrap_err();
     // After unicode-escape decoding: "9.0.0_bogus" which `SdkVersion`
     // refuses because `_` is not a legal SemVer prerelease alphabet
     // (no leading `-` separator either).
-    assert!(matches!(err, GlobalJsonError::InvalidVersion(s) if s == "9.0.0_bogus"));
+    assert!(matches!(err, GlobalJsonError::UnmodelledVersion(s) if s == "9.0.0_bogus"));
 }
 
 // ============================================================
