@@ -76,7 +76,7 @@ mod common;
 
 use crate::common::parse_fsproj_with_imports;
 use borzoi_msbuild::{ParsedProject, SdkPaths, SdkResolution, SdkResolveError};
-use borzoi_oracle_harness::hostile::{self, Dimension};
+use borzoi_oracle_harness::hostile;
 use common::Oracle;
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -1882,7 +1882,7 @@ struct MetadataText {
 const METADATA_PROPERTIES: &str = "  </ItemGroup>\n  <PropertyGroup>\n    <Plain>x y</Plain>\n    <Refused>$([System.String]::Copy('x'))</Refused>\n  </PropertyGroup>\n  <ItemGroup>";
 
 /// Every production of the no-throw grammar, and the forms outside it: reads
-/// of properties the walk is not certain of, path modifiers, a literal `@`,
+/// of properties the walk is not certain of, metadata reads, a literal `@`,
 /// text the walk does not read, an item list's neighbours, transforms, item
 /// functions and property functions that throw and that do not, a qualified
 /// metadata reference, and the malformed openers.
@@ -1907,31 +1907,31 @@ const METADATA_TEXTS: &[MetadataText] = &[
     },
     MetadataText {
         text: "%(Identity)",
-        in_grammar: true,
+        in_grammar: false,
         throws: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(RecursiveDir)",
-        in_grammar: true,
+        in_grammar: false,
         throws: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(DefiningProjectName)",
-        in_grammar: true,
+        in_grammar: false,
         throws: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(Custom)",
-        in_grammar: true,
+        in_grammar: false,
         throws: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a%(RecursiveDir)$(Plain)b",
-        in_grammar: true,
+        in_grammar: false,
         throws: false,
         read_in_attributes: true,
     },
@@ -1955,6 +1955,12 @@ const METADATA_TEXTS: &[MetadataText] = &[
     },
     MetadataText {
         text: "a@(Other, ';')b",
+        in_grammar: true,
+        throws: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "&#64;(Compile, ',')",
         in_grammar: true,
         throws: false,
         read_in_attributes: true,
@@ -2129,6 +2135,12 @@ const METADATA_TEXTS: &[MetadataText] = &[
     },
 ];
 
+/// An item list spelt with a character reference in an item definition's
+/// metadatum, which MSBuild refuses and the loader, checking the raw source,
+/// misses (#1256). In the project the grammar declines it; in the SDK the
+/// walk commits, and the grid pins that as wrong until the loader closes it.
+const LOADER_DEFINITION_LIST_GAP: &str = "&#64;(Compile, ',')";
+
 /// Where [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]
 /// writes a metadatum `Meta` holding `text` on an item of `item`: an
 /// `Include`'s attribute or element, the attribute of an `Update` of an item
@@ -2190,6 +2202,7 @@ fn project_fixture(body: &str) -> Fixture {
 #[test]
 fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
     let mut failures = Vec::new();
+    let mut loader_gap_cells = 0;
     for meta in METADATA_TEXTS {
         for item in ["Compile", "Other"] {
             for in_sdk in [false, true] {
@@ -2199,10 +2212,12 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                 for (index, placement) in
                     metadata_placements(item, meta.text).into_iter().enumerate()
                 {
-                    // The last placement is an item definition's: one reading
-                    // an item list the walk declines on its own account, not
-                    // this claim's.
-                    let definition_reads_a_list = index == 3 && meta.text.contains("@(");
+                    // The last placement is an item definition's, whose
+                    // metadata MSBuild refuses an item list in, however
+                    // spelt: outside the grammar in the project, and the
+                    // loader's to judge in the SDK.
+                    let reads_a_list = meta.text.contains("@(") || meta.text.contains("&#64;(");
+                    let definition_reads_a_list = index == 3 && reads_a_list;
                     let placed: &'static str = Box::leak(placement.into_boxed_str());
                     let base: &'static str = Box::leak(
                         format!("{METADATA_PROPERTIES}\n    <Compile Include=\"B.fs;A.fs\" />")
@@ -2223,19 +2238,33 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             sdk_targets: Vec::new(),
                         }
                     };
-                    let in_grammar =
-                        meta.in_grammar && (meta.read_in_attributes || !matches!(index, 0 | 2));
+                    let in_grammar = meta.in_grammar
+                        && (meta.read_in_attributes || !matches!(index, 0 | 2))
+                        && !definition_reads_a_list;
                     let expect = match (in_sdk, in_grammar) {
-                        _ if definition_reads_a_list => Expect::AnyVerdict,
+                        (true, _) if definition_reads_a_list => Expect::AnyVerdict,
                         (_, true) => Expect::Commits(Commits::EVERY_SDK),
                         (false, false) => Expect::Commits(Commits::NO_SDK),
                         // An item list read in SDK metadata is the walk's
                         // item-list reading's to judge, not this claim's.
-                        (true, false) if meta.text.contains("@(") => Expect::AnyVerdict,
+                        (true, false) if reads_a_list => Expect::AnyVerdict,
                         (true, false) => Expect::Commits(Commits::EVERY_SDK),
                     };
                     let side = if in_sdk { "SDK" } else { "project" };
                     let failed = grade(&fixture).failures(expect);
+                    if in_sdk && definition_reads_a_list && LOADER_DEFINITION_LIST_GAP == meta.text
+                    {
+                        // The loader's gap (#1256), pinned until it closes.
+                        if failed.is_empty() {
+                            failures.push(format!(
+                                "{:?} in the SDK, on {item}: the loader gap #1256 closed; \
+                                 remove its pin\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        loader_gap_cells += 1;
+                        continue;
+                    }
                     if !failed.is_empty() {
                         failures.push(format!(
                             "{:?} in the {side}, on {item}: {failed:?}\n{placed}",
@@ -2260,6 +2289,10 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
             }
         }
     }
+    assert_eq!(
+        loader_gap_cells, 2,
+        "the loader gap's cells, on each item type"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -2283,145 +2316,33 @@ fn xml_escaped(text: &str) -> String {
     out
 }
 
-/// Whether XML 1.0 can hold `text`: no control character but a tab and the
-/// line breaks.
-fn xml_holds(text: &str) -> bool {
-    text.chars()
-        .all(|c| !c.is_control() || matches!(c, '\t' | '\n' | '\r') || u32::from(c) >= 0x7f)
-}
-
-/// The well-known metadata the grammar reads (`rejection::PATH_MODIFIERS`'s
-/// complement in MSBuild's modifiers), and a custom one.
-const INERT_READS: [&str; 7] = [
-    "Identity",
-    "RecursiveDir",
-    "DefiningProjectFullPath",
-    "DefiningProjectDirectory",
-    "DefiningProjectName",
-    "DefiningProjectExtension",
-    "Custom",
-];
-
-/// The modifiers MSBuild computes from an item's path, which the grammar
-/// leaves out (`rejection::PATH_MODIFIERS`).
-const PATH_READS: [&str; 9] = [
-    "FullPath",
-    "RootDir",
-    "Filename",
-    "Extension",
-    "RelativeDir",
-    "Directory",
-    "ModifiedTime",
-    "CreatedTime",
-    "AccessedTime",
-];
-
-/// The grammar's metadata reads ([`INERT_READS`]) throw on no item, whatever
-/// its name: on an item of every hostile name (`hostile::name`), metadata
-/// reading each of them leave the walk's verdict on the project as it is
-/// without them, and a certain one exact; a path modifier ([`PATH_READS`]),
-/// which MSBuild throws on for some names (`%(FullPath)` of `abc%00def.fs`),
-/// declines. The plain name commits, so the comparison is not between two
-/// declines.
+/// MSBuild expands a metadatum's metadata before its properties, in the text
+/// the metadata expanded to, so a metadata read may complete a property
+/// expression with the text after it: with `Dollar="$"`, `%(Dollar)(Plain[9])`
+/// is `$(Plain[9])`, which throws. No metadata read is in the grammar, so the
+/// project declines, and every SDK's MSBuild rejects it.
 #[test]
-fn item_paths_never_make_the_grammar_throw() {
-    let census = hostile::coverage::open(
-        "crates/msbuild/tests/fsproj_compile_order_generative_diff.rs",
-        "compile_order_item_paths",
-        &[(
-            Dimension::NonUtf8,
-            "an XML document is text: a name that is not UTF-8 cannot be written into one",
-        )],
-    );
-    let names = hostile::name::as_text("abc", ".fs");
-    let cases = std::iter::once(("abc.fs", "the plain name", BTreeSet::new())).chain(
-        names
-            .iter()
-            .map(|e| (e.value.as_str(), e.why, BTreeSet::from([e.dimension]))),
-    );
-    let mut failures = Vec::new();
-    let mut rejected_alone = Vec::new();
-    for (index, (value, why, hostile_dims)) in cases.enumerate() {
-        if !xml_holds(value) {
-            census.reached(&hostile_dims, "not written: XML holds no such character");
-            continue;
-        }
-        let name = xml_escaped(value);
-        let alone = grade(&project_fixture(&format!(
-            "    <Other Include=\"{name}\" />"
-        )));
-        // A name MSBuild rejects on its own is the item spec's to judge, not
-        // this claim's (#1251).
-        if !alone.failures(Expect::AnyVerdict).is_empty() {
-            rejected_alone.push(value);
-            census.reached(&hostile_dims, "the name alone is wrong");
-            continue;
-        }
-        let reads: String = INERT_READS
-            .iter()
-            .enumerate()
-            .map(|(n, read)| format!(" R{n}=\"%({read})\""))
-            .collect();
-        let read = grade(&project_fixture(&format!(
-            "    <Other Include=\"{name}\" Custom=\"v\"{reads} />"
-        )));
-        let mut wrong = read.failures(Expect::AnyVerdict);
-        for ((version, _, before), (_, _, after)) in alone.0.iter().zip(&read.0) {
-            if (*before == Verdict::Exact) != (*after == Verdict::Exact) {
-                wrong.push(format!(
-                    "SDK {version}: {after:?} with the reads, {before:?} without"
-                ));
-            }
-        }
-        if index == 0
-            && read
-                .0
-                .iter()
-                .any(|(_, _, verdict)| *verdict != Verdict::Exact)
-        {
-            wrong.push(format!("the plain name declines: {:?}", read.0));
-        }
-        for path in PATH_READS {
-            let graded = grade(&project_fixture(&format!(
-                "    <Other Include=\"{name}\" Meta=\"%({path})\" />"
-            )));
-            wrong.extend(
-                graded
-                    .failures(Expect::Commits(Commits::NO_SDK))
-                    .into_iter()
-                    .map(|failure| format!("%({path}): {failure}")),
-            );
-        }
-        let outcome = if read
-            .0
-            .iter()
-            .all(|(_, _, verdict)| *verdict == Verdict::Exact)
-        {
-            "commits"
-        } else {
-            "declines"
-        };
-        census.reached(&hostile_dims, outcome);
-        if !wrong.is_empty() {
-            failures.push(format!("{value:?} ({why}): {wrong:?}"));
-        }
+fn a_metadata_read_may_complete_a_property_expression() {
+    let fixture = project_fixture(&format!(
+        "{METADATA_PROPERTIES}\n    <Other Include=\"C.fs\" Dollar=\"$\" Meta=\"%(Dollar)(Plain[9])\" />"
+    ));
+    let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
+    assert!(failed.is_empty(), "{failed:?}");
+    for (version, rejects) in msbuild_rejects(&fixture) {
+        assert!(rejects, "SDK {version}'s MSBuild accepts the project");
     }
-    census.finish(
-        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
-         fsproj_compile_order_generative_diff item_paths_never_make_the_grammar_throw",
-    );
-    assert_eq!(rejected_alone, ["abc@(X).fs"], "the names wrong alone");
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A property's value is expanded into a metadatum before its item lists
 /// (`<P>@(Compile->Substring(0,5))</P>` and `M="$(P)"` throw), so the
 /// grammar reads a property only where it is certain of a value holding no
-/// `@`. On every hostile value (`hostile::value`) of a property `P`, a
-/// metadatum reading `$(P)`, alone, before the rest of a throwing transform
-/// and after an `@`, is held to certain-implies-exact against each SDK's
-/// MSBuild. On the plain value the first two commit, and the last, whose `@`
-/// is outside the grammar, declines.
+/// `@`. On every hostile value (`hostile::value`) of a property `P`, and on
+/// the generator's own values that start a property expression (`$`, `$(`),
+/// a metadatum reading `$(P)`, alone, before the rest of a throwing
+/// transform, before the rest of a throwing property read, and after an `@`,
+/// is held to certain-implies-exact against each SDK's MSBuild. On the plain
+/// value the first three commit, and the last, whose `@` is outside the
+/// grammar, declines.
 #[test]
 fn property_values_never_make_the_grammar_throw() {
     let census = hostile::coverage::open(
@@ -2433,10 +2354,24 @@ fn property_values_never_make_the_grammar_throw() {
         text: hostile::value::Text::Template("{}"),
         write: hostile::value::Write::Final,
     };
+    let own = [
+        hostile::value::Value {
+            text: hostile::value::Text::Template("$"),
+            write: hostile::value::Write::Final,
+        },
+        hostile::value::Value {
+            text: hostile::value::Text::Template("$("),
+            write: hostile::value::Write::Final,
+        },
+    ];
     let values = hostile::value::alphabet().entries();
     let mut failures = Vec::new();
     for (index, (value, why, hostile_dims)) in
         std::iter::once((&plain, "the plain value", BTreeSet::new()))
+            .chain(
+                own.iter()
+                    .map(|v| (v, "the start of a property expression", BTreeSet::new())),
+            )
             .chain(
                 values
                     .iter()
@@ -2455,6 +2390,7 @@ fn property_values_never_make_the_grammar_throw() {
         for (read, plain_commits) in [
             ("$(P)", true),
             ("$(P)(Compile->Substring(0,5))", true),
+            ("$(P)(P[9])", true),
             ("@$(P)", false),
         ] {
             // `I` is the item the alphabet's item expressions name.

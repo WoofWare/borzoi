@@ -2422,11 +2422,11 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
         ),
         // Metadata evaluated item by item, for no item and for one.
         (
-            "<ItemGroup><I Include=\"$(Missing)\"><O>%(Identity)</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
+            "<ItemGroup><I Include=\"$(Missing)\"><O>@(I)</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
             false,
         ),
         (
-            "<ItemGroup><I Include=\"x\"><O>%(Identity)</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
+            "<ItemGroup><I Include=\"x\"><O>@(I)</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
             false,
         ),
         ("<ItemDefinitionGroup Condition=\"{c}\" />", false),

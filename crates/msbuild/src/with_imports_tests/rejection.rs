@@ -640,6 +640,31 @@ fn assert_may_reject_unjudged_metadata(parsed: &crate::ParsedProject, body: &str
     );
 }
 
+/// Two metadata attributes of one item outside the no-throw grammar are two
+/// sites, one diagnostic each: the attribute's place in the item tells them
+/// apart, as it does for a throw.
+#[test]
+fn each_metadatum_outside_the_grammar_is_its_own_site() {
+    let body =
+        "<ItemGroup><I Include=\"x\" Link=\"%(Filename)\" Display=\"%(Filename)\" /></ItemGroup>";
+    for parsed in both_walkers(&format!("  {body}")) {
+        assert_may_reject_unjudged_metadata(&parsed, body);
+        let sites = parsed
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    crate::DiagnosticKind::MayBeRejected {
+                        cause: crate::RejectionCause::UnjudgedMetadata { .. }
+                    }
+                )
+            })
+            .count();
+        assert_eq!(sites, 2, "{body}: {:#?}", parsed.diagnostics);
+    }
+}
+
 /// What the walk reads a property function's inputs as must be MSBuild's
 /// before a throw on them is a claim, and the text must be one MSBuild
 /// expands: each of these evaluates in MSBuild (`tests/condition_diff.rs`'s

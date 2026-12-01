@@ -681,7 +681,7 @@ fn updates_that_cannot_leave_past_their_first_fragment_commit() {
     <Compile Include="A.fs;B.fs" />
     <Compile Update="A.fs" CompileOrder="CompileLast" />
     <Compile Update="A.fs" Link="a" Condition="'$(F)' == 'on'" />
-    <Compile Update="@(Compile)" Link="%(Identity)" />
+    <Compile Update="@(Compile)" Link="c" />
     <Compile Update="%41.fs;B.fs" Link="e" />
   </ItemGroup>
   <ItemGroup Condition="'$(F)' == 'off'"><Compile Update="B.fs" Link="b" /></ItemGroup></Project>"#
@@ -6508,7 +6508,7 @@ fn compile_update_metadata_does_not_make_items_uncertain() {
   </ItemGroup>
   <ItemGroup Condition="'$(RoslynTargetsPath)' != 'false'">
     <Compile Update="@(Compile)">
-      <Link>%(Identity)</Link>
+      <Link>linked</Link>
     </Compile>
   </ItemGroup>
 </Project>"#;
