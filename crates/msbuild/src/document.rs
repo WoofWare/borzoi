@@ -70,6 +70,52 @@ pub(crate) fn attribute_source<'input>(
     &full[open + 1..full.len() - 1]
 }
 
+/// The names of `node`'s attributes as its start tag spells them in the
+/// source, in order: namespace declarations (`xmlns`, `xmlns:*`) among them,
+/// which `roxmltree` keeps out of `Node::attributes`. A lexical reading of a
+/// start tag the parse admitted: the element's name, then each name up to its
+/// `=`, each value skipped between its quotes, until `>` or `/>`.
+pub(crate) fn start_tag_attribute_names<'input>(
+    node: Node<'_, 'input>,
+) -> impl Iterator<Item = &'input str> {
+    let text = node.document().input_text();
+    let tag = &text[node.range().start..];
+    let bytes = tag.as_bytes();
+    let space = |b: u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    let mut at = 1;
+    while at < bytes.len() && !space(bytes[at]) && !matches!(bytes[at], b'>' | b'/') {
+        at += 1;
+    }
+    std::iter::from_fn(move || {
+        while at < bytes.len() && space(bytes[at]) {
+            at += 1;
+        }
+        if at >= bytes.len() || matches!(bytes[at], b'>' | b'/') {
+            return None;
+        }
+        let start = at;
+        while at < bytes.len() && !space(bytes[at]) && bytes[at] != b'=' {
+            at += 1;
+        }
+        let name = &tag[start..at];
+        while at < bytes.len() && !matches!(bytes[at], b'"' | b'\'') {
+            at += 1;
+        }
+        let quote = *bytes.get(at)?;
+        at += 1;
+        while at < bytes.len() && bytes[at] != quote {
+            at += 1;
+        }
+        at += 1;
+        Some(name)
+    })
+}
+
+/// Whether a name [`start_tag_attribute_names`] gives declares a namespace.
+pub(crate) fn is_namespace_declaration(name: &str) -> bool {
+    name == "xmlns" || name.starts_with("xmlns:")
+}
+
 /// `node`'s attribute `name` (in no namespace) as MSBuild reads it: the source
 /// text with its entity and character references decoded, and nothing
 /// normalised.
@@ -87,7 +133,13 @@ pub fn attribute<'a>(node: Node<'a, '_>, name: &str) -> Option<Cow<'a, str>> {
     let attr = node
         .attributes()
         .find(|a| a.namespace().is_none() && a.name() == name)?;
-    Some(read_attribute(attribute_source(node, &attr), attr.value()))
+    Some(attribute_value(node, &attr))
+}
+
+/// [`attribute`] for `attr`, an attribute of `node` already in hand: no
+/// search of `node`'s attributes by name.
+pub(crate) fn attribute_value<'a>(node: Node<'a, '_>, attr: &Attribute<'a, '_>) -> Cow<'a, str> {
+    read_attribute(attribute_source(node, attr), attr.value())
 }
 
 /// MSBuild's reading of an attribute whose source text is `raw` and whose
@@ -558,6 +610,39 @@ mod tests {
     use proptest::strategy::Strategy;
 
     use super::*;
+
+    /// The lexical reading of a start tag gives every attribute name, a
+    /// namespace declaration among them, past values holding `>`, `/`, the
+    /// other quote and references, and whitespace around `=`; and, for the
+    /// names that declare no namespace, exactly `roxmltree`'s attributes.
+    #[test]
+    fn a_start_tag_spells_its_attributes_and_namespace_declarations() {
+        let text = "<Project xmlns=\"urn:p\"><Other Include = 'a>b/c\"' xmlns=\"@(Compile)\"\n\tx:Meta=\"&#64;(Compile)\" xmlns:x=\"urn:x\" Last='' /><Plain/></Project>";
+        let doc = parse(text).expect("well-formed");
+        let names = |tag: &str| -> Vec<&str> {
+            let node = doc
+                .descendants()
+                .find(|node| node.has_tag_name(tag))
+                .expect("the element");
+            start_tag_attribute_names(node).collect()
+        };
+        assert_eq!(names("Project"), ["xmlns"]);
+        assert_eq!(
+            names("Other"),
+            ["Include", "xmlns", "x:Meta", "xmlns:x", "Last"]
+        );
+        assert!(names("Plain").is_empty());
+        let other = doc
+            .descendants()
+            .find(|node| node.has_tag_name("Other"))
+            .expect("Other");
+        let parsed: Vec<&str> = other.attributes().map(|attr| attr.name()).collect();
+        assert_eq!(parsed, ["Include", "Meta", "Last"]);
+        let declarations: Vec<&str> = start_tag_attribute_names(other)
+            .filter(|name| is_namespace_declaration(name))
+            .collect();
+        assert_eq!(declarations, ["xmlns", "xmlns:x"]);
+    }
 
     #[test]
     fn a_parsed_document_outlives_the_string_it_was_made_from() {

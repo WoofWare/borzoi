@@ -54,9 +54,13 @@
 //! - in a sweep of its own (`update_batches_match_msbuild`), runs of
 //!   consecutive `Update`s whose fragments repeat across specs, each
 //!   `Update` and each group perhaps under a gate MSBuild skips, the walk
-//!   cannot decide, or the walk takes on an untrusted or inexact read: the
-//!   batch of `Update`s the walk follows across elements, and which
-//!   operations join it.
+//!   cannot decide, or the walk takes on an untrusted or inexact read, in
+//!   spellings that are and are not their own key (`:`-bearing ones, which
+//!   MSBuild keys as written, among them), under an ASCII and a non-ASCII
+//!   project directory: the batch of `Update`s the walk follows across
+//!   elements, by its keys and its operations. A commit there is held to the
+//!   design-time evaluation's order too, which batches a condition-false
+//!   `Update` a build skips.
 //!
 //! Two of the files carry characters MSBuild escapes (a space and a `;`), so
 //! escapes meet every other dimension at once (stage F4). Escape spellings in
@@ -97,7 +101,7 @@ const PROP_NAMES: [&str; 3] = ["Src", "Pair", "Order"];
 /// `CompileOrder` values: the five buckets, two in another case
 /// (`WithMetadataValue` compares ignoring case), and one naming no bucket,
 /// which the target drops from the compile list altogether.
-const ORDERS: [&str; 8] = [
+const ORDERS: [&str; 10] = [
     "CompileFirst",
     "CompileBefore",
     "",
@@ -106,6 +110,10 @@ const ORDERS: [&str; 8] = [
     "compilelast",
     "COMPILEBEFORE",
     "Middle",
+    // The SDK's order target compares the escaped value as written, so
+    // neither of these is in any bucket.
+    " CompileFirst ",
+    "Compile%46irst",
 ];
 
 /// A property value.
@@ -217,6 +225,53 @@ enum Spelling {
     /// `%41.fs`: the first character escaped. MSBuild stops batching an
     /// `Update` spec at an escaped fragment.
     Escaped,
+    /// `A.fs:v`: another item, never included, whose `:` SDK 10.0.401's
+    /// `NormalizePathForComparisonNoThrow` refuses, so it keys the spelling
+    /// as written, where SDK 8.0.428 normalises it. The walk keys none of
+    /// the three `Verbatim` spellings, and must decline past them; only
+    /// `Update` batches meet them.
+    Verbatim,
+    /// `$(MSBuildProjectDirectory)/A.fs:v`: keyed as written, which is a
+    /// full path, so it is its own key and an `Update` leaving the batch
+    /// removes it.
+    VerbatimRooted,
+    /// `A.fs:v/.`: its file name is `.`, so MSBuild normalises it, to the
+    /// key [`Spelling::VerbatimRooted`] is written as.
+    VerbatimDotted,
+    /// `ÉA.fs`: another item, never included, outside the ASCII domain the
+    /// walk keys, so the batch holds a key the walk does not know.
+    Unkeyed,
+    /// The file name with one printable ASCII byte added at a place
+    /// ([`At`]), written into the attribute as XML. The domain grid
+    /// ([`the_batch_commits_over_exactly_its_domain`]) puts every printable
+    /// byte at every place, so the spellings MSBuild's versions key alike
+    /// and those they key apart are tabulated, not listed by hand.
+    Hostile(u8, At),
+}
+
+/// Where [`Spelling::Hostile`] puts its byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// Before the name: `?A.fs`.
+    Prefix,
+    /// After the name's first character: `A?.fs`.
+    Interior,
+    /// After the name: `A.fs?`, a trailing separator among them.
+    Suffix,
+    /// After the first character of a rooted name:
+    /// `$(MSBuildProjectDirectory)/A?.fs`.
+    Rooted,
+}
+
+/// `byte` as it is written into an attribute: XML's specials as entities.
+fn xml_byte(byte: u8) -> String {
+    match byte {
+        b'&' => "&amp;".to_string(),
+        b'<' => "&lt;".to_string(),
+        b'>' => "&gt;".to_string(),
+        b'"' => "&quot;".to_string(),
+        _ => char::from(byte).to_string(),
+    }
 }
 
 impl Spelling {
@@ -232,6 +287,20 @@ impl Spelling {
             Spelling::TrailingSlash => format!("{name}/"),
             Spelling::TrailingBackslash => format!("{name}\\"),
             Spelling::Escaped => format!("%{:02x}{}", name.as_bytes()[0], &name[1..]),
+            Spelling::Verbatim => format!("{name}:v"),
+            Spelling::VerbatimRooted => format!("$(MSBuildProjectDirectory)/{name}:v"),
+            Spelling::VerbatimDotted => format!("{name}:v/."),
+            Spelling::Unkeyed => format!("\u{c9}{name}"),
+            Spelling::Hostile(byte, at) => {
+                let byte = xml_byte(byte);
+                let (first, rest) = name.split_at(1);
+                match at {
+                    At::Prefix => format!("{byte}{name}"),
+                    At::Interior => format!("{first}{byte}{rest}"),
+                    At::Suffix => format!("{name}{byte}"),
+                    At::Rooted => format!("$(MSBuildProjectDirectory)/{first}{byte}{rest}"),
+                }
+            }
         }
     }
 }
@@ -267,6 +336,8 @@ enum UpdateSpec {
 impl UpdateSpec {
     fn render(&self) -> String {
         match self {
+            // `;`, not an empty attribute, which MSBuild refuses.
+            UpdateSpec::Files(files) if files.is_empty() => ";".to_string(),
             UpdateSpec::Files(files) => files
                 .iter()
                 .map(|&(i, spelling)| spelling.of(i))
@@ -348,7 +419,22 @@ enum Boundary {
     Exclude(IncludeSpec, usize),
     /// `<Compile Include="@(Compile)">`: duplicates every item so far.
     SelfReference,
+    /// An item of another type that reads `@(Compile)`, written out verbatim,
+    /// between two `Update`s of one run ([`IN_RUN_READS`]).
+    Read(&'static str),
 }
+
+/// The item-list reads [`batch_runs_strategy`] places inside a run, between
+/// its `Update`s: each a single item, in the spellings the reviews found.
+const IN_RUN_READS: [&str; 7] = [
+    r#"<Other Include="x" Condition="'@(Compile)' != ''" />"#,
+    r#"<Other Include="x" Condition="'@( Compile )' != ''" />"#,
+    r#"<Other Include="x"><Meta>@<!-- -->(Compile)</Meta></Other>"#,
+    r#"<Other Include="x" Meta="&lt;![CDATA[@]]&gt;(Compile)" />"#,
+    r#"<Other Include="x"><Meta><Inner />@(Compile)</Meta></Other>"#,
+    r#"<Other Include="x"><ItemDefinitionGroup>@<!-- -->(Compile)</ItemDefinitionGroup></Other>"#,
+    r#"<Project Include="x"><ItemDefinitionGroup>@<!-- -->(Compile)</ItemDefinitionGroup></Project>"#,
+];
 
 impl ItemDecl {
     fn render(&self, out: &mut String) {
@@ -370,6 +456,7 @@ impl ItemDecl {
                         FILES[*file]
                     ),
                     Boundary::SelfReference => "<Compile Include=\"@(Compile)\" />".to_string(),
+                    Boundary::Read(read) => (*read).to_string(),
                 };
                 let _ = writeln!(out, "    {line}");
                 return;
@@ -407,6 +494,32 @@ impl ItemDecl {
     }
 }
 
+/// Where [`Group::ReadsCompile`] reads `@(Compile)`.
+#[derive(Debug, Clone, Copy)]
+enum CompileRead {
+    ItemCondition,
+    GroupCondition,
+    Spaced,
+    ThroughProperty,
+    UntakenChooseArm,
+    /// `$(At)(Compile)`, `At` holding `@`: a reference only the expansion
+    /// spells.
+    SplicedProperty,
+    /// Through a property whose body is a CDATA section.
+    CdataProperty,
+    /// A metadatum body a comment splits.
+    CommentSplitMetadatum,
+    /// A metadatum attribute MSBuild reads again as XML.
+    MetadatumAttributeAsXml,
+    /// A metadatum body of mixed content: an element, then the reference.
+    MixedContentMetadatum,
+    /// `$(AtF)(Compile)`, `AtF` written as a property function spelled with
+    /// whitespace after `$(` that returns `@`.
+    SpacedFunctionProperty,
+    /// A metadatum named `ItemDefinitionGroup`, its body split by a comment.
+    MetadatumNamedAsGroup,
+}
+
 #[derive(Debug, Clone)]
 enum Group {
     Props {
@@ -425,6 +538,9 @@ enum Group {
     /// `off`: what [`Cond::Flipped`] reads. And `Src`, written `A.fs;A.fs`
     /// under the same gate: unset to the walk.
     Flip,
+    /// An element that reads `@(Compile)`, in one of the places a read can
+    /// sit ([`CompileRead`]): MSBuild computes the list there, once.
+    ReadsCompile(CompileRead),
 }
 
 impl Group {
@@ -432,6 +548,47 @@ impl Group {
         match self {
             Group::Raw(body) => {
                 let _ = writeln!(out, "  <ItemGroup>\n{body}\n  </ItemGroup>");
+            }
+            Group::ReadsCompile(read) => {
+                let body = match read {
+                    CompileRead::ItemCondition => {
+                        r#"  <ItemGroup><Other Include="x" Condition="'@(Compile)' != ''" /></ItemGroup>"#
+                    }
+                    CompileRead::GroupCondition => {
+                        r#"  <ItemGroup Condition="'@(Compile)' != ''"><Other Include="x" /></ItemGroup>"#
+                    }
+                    CompileRead::Spaced => {
+                        r#"  <ItemGroup><Other Include="x" Condition="'@( Compile )' != ''" /></ItemGroup>"#
+                    }
+                    CompileRead::ThroughProperty => {
+                        r#"  <PropertyGroup><Read>@(Compile)</Read></PropertyGroup><ItemGroup><Other Include="x" Condition="'$(Read)' != ''" /></ItemGroup>"#
+                    }
+                    CompileRead::SplicedProperty => {
+                        r#"  <PropertyGroup><At>@</At></PropertyGroup><ItemGroup><Other Include="x" Condition="'$(At)(Compile)' != ''" /></ItemGroup>"#
+                    }
+                    CompileRead::CdataProperty => {
+                        r#"  <PropertyGroup><ReadC><![CDATA[@(Compile)]]></ReadC></PropertyGroup><ItemGroup><Other Include="x" Condition="'$(ReadC)' != ''" /></ItemGroup>"#
+                    }
+                    CompileRead::CommentSplitMetadatum => {
+                        r#"  <ItemGroup><Other Include="x"><Meta>@<!-- -->(Compile)</Meta></Other></ItemGroup>"#
+                    }
+                    CompileRead::MetadatumAttributeAsXml => {
+                        r#"  <ItemGroup><Other Include="x" Meta="&lt;![CDATA[@]]&gt;(Compile)" /></ItemGroup>"#
+                    }
+                    CompileRead::MixedContentMetadatum => {
+                        r#"  <ItemGroup><Other Include="x"><Meta><Inner />@(Compile)</Meta></Other></ItemGroup>"#
+                    }
+                    CompileRead::SpacedFunctionProperty => {
+                        r#"  <PropertyGroup><AtF>$( [MSBuild]::ConvertFromBase64(QA==))</AtF></PropertyGroup><ItemGroup><Other Include="x" Condition="'$(AtF)(Compile)' != ''" /></ItemGroup>"#
+                    }
+                    CompileRead::MetadatumNamedAsGroup => {
+                        r#"  <ItemGroup><Other Include="x"><ItemDefinitionGroup>@<!-- -->(Compile)</ItemDefinitionGroup></Other></ItemGroup>"#
+                    }
+                    CompileRead::UntakenChooseArm => {
+                        r#"  <Choose><When Condition="'É' == 'é'"><ItemGroup><Other Include="x" Condition="'@(Compile)' != ''" /></ItemGroup></When></Choose>"#
+                    }
+                };
+                let _ = writeln!(out, "{body}");
             }
             Group::Flip => {
                 let _ = writeln!(
@@ -593,9 +750,11 @@ fn update_spec_strategy() -> impl Strategy<Value = UpdateSpec> {
 fn order_value_strategy() -> impl Strategy<Value = OrderValue> {
     prop_oneof![
         // Weighted towards the buckets: the case variants and the bucketless
-        // value are single, sharp probes.
+        // value are single, sharp probes. The spellings the walk declines
+        // (padded, escaped) are the batch sweep's ([`batch_runs_strategy`]):
+        // here, with a dozen order values a case, they would decline most.
         8 => (0..5usize).prop_map(OrderValue::Lit),
-        2 => (5..ORDERS.len()).prop_map(OrderValue::Lit),
+        2 => (5..8usize).prop_map(OrderValue::Lit),
         1 => (0..PROP_NAMES.len()).prop_map(OrderValue::Prop),
     ]
 }
@@ -936,13 +1095,18 @@ fn per_sdk<T>(mut check: impl FnMut(&'static SdkOracle) -> T) -> PerSdk<T> {
 
 /// Hold each SDK's count in `counts`, of `total`, to `holds`, printing every
 /// SDK's count, and fail naming every SDK below it.
-fn assert_floor_per_sdk(what: &str, counts: &PerSdk<u32>, total: u32, holds: impl Fn(u32) -> bool) {
+fn assert_floor_per_sdk(
+    what: &str,
+    counts: &PerSdk<u32>,
+    total: u32,
+    holds: impl Fn(&SdkOracle, u32) -> bool,
+) {
     for (sdk, count) in counts {
         eprintln!("{what}: SDK {}: {count}/{total}", sdk.version);
     }
     let low: Vec<String> = counts
         .iter()
-        .filter(|(_, count)| !holds(*count))
+        .filter(|(sdk, count)| !holds(sdk, *count))
         .map(|(sdk, count)| format!("SDK {}: {count}/{total}", sdk.version))
         .collect();
     assert!(low.is_empty(), "{what}, below the floor under {low:?}");
@@ -967,7 +1131,7 @@ impl OracleHits {
     fn assert_every_sdk_graded(&self, what: &str, cases: u32) {
         let hits = self.0.borrow();
         let counts = per_sdk(|sdk| hits.get(&sdk.version).copied().unwrap_or(0));
-        assert_floor_per_sdk(what, &counts, cases, |count| count > 0);
+        assert_floor_per_sdk(what, &counts, cases, |_, count| count > 0);
     }
 }
 
@@ -1013,10 +1177,83 @@ impl Drop for Laid {
     }
 }
 
-/// `fixture` laid out with `msbuild`'s ordering target, and our evaluation of it.
+/// Where a case's project directory lies: `case<n>/proj`, or `caseÖ<n>/proj`,
+/// whose path .NET compares by its own case-folding table, not ASCII's.
+#[derive(Debug, Clone, Copy)]
+enum CaseDir {
+    Ascii,
+    NonAscii,
+}
+
+/// `fixture` laid out under an ASCII directory with `msbuild`'s ordering
+/// target, and our evaluation of it.
 fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProject) {
+    write_and_parse_under(fixture, CaseDir::Ascii, msbuild)
+}
+
+/// Whether the walk keys every fragment spelled under `path`, as the
+/// fixtures' rooted `$(MSBuildProjectDirectory)/…` fragments are: ASCII
+/// letters, digits and `/._-` only, so no character the walk declines to key
+/// (a `|`, a `:`, a `%`, …).
+fn keyable(path: &Path) -> bool {
+    path.to_string_lossy()
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "/._-".contains(c))
+}
+
+/// Where the cases lie: beside the shared SDKs where that path is keyable
+/// ([`keyable`]), and else under a keyable temporary directory, so that
+/// [`CaseDir::Ascii`] names a project path the walk keys whatever the
+/// checkout's path.
+fn case_root() -> &'static Path {
+    static ROOT: OnceLock<PathBuf> = OnceLock::new();
+    ROOT.get_or_init(|| {
+        let shared = &shared().root;
+        // Off Unix the walk computes no batch key, so the shared root serves
+        // whatever its path.
+        if cfg!(windows) || keyable(shared) {
+            return shared.clone();
+        }
+        // A fresh directory of this run's own, kept for the run, under a
+        // keyable parent: the system's temporary directory where that is one,
+        // else `/tmp`. Each case's directory is removed with it ([`Laid`]);
+        // the empty root outlives the run (#1185).
+        static FALLBACK: OnceLock<tempfile::TempDir> = OnceLock::new();
+        let fresh = FALLBACK.get_or_init(|| {
+            let system = std::env::temp_dir();
+            // Judged as it resolves: a keyable link to an unkeyable directory
+            // is no keyable parent.
+            let resolved = borzoi_msbuild::observed::host_fs::canonicalize(&system)
+                .unwrap_or_else(|_| system.clone());
+            let parent = if keyable(&resolved) {
+                resolved
+            } else {
+                PathBuf::from("/tmp")
+            };
+            tempfile::Builder::new()
+                .prefix("compile-order-cases-")
+                .tempdir_in(parent)
+                .expect("a fresh temporary directory")
+        });
+        let root =
+            borzoi_msbuild::observed::host_fs::canonicalize(fresh.path()).expect("canonicalize");
+        assert!(
+            keyable(&root),
+            "neither {} nor {} is keyable",
+            shared.display(),
+            root.display()
+        );
+        root
+    })
+}
+
+/// [`write_and_parse`] with the project laid out under `dir`.
+fn write_and_parse_under(
+    fixture: &Fixture,
+    dir: CaseDir,
+    msbuild: &SdkOracle,
+) -> (Laid, ParsedProject) {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let shared = shared();
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
     let sdk = format!("Sdk{n}");
     let sdks = &msbuild.sdks;
@@ -1028,7 +1265,10 @@ fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProje
     std::fs::write(&props, fixture.sdk_props_xml()).expect("write Sdk.props");
     std::fs::write(&targets, fixture.sdk_targets_xml(&msbuild.order_target))
         .expect("write Sdk.targets");
-    let case_dir = shared.root.join(format!("case{n}"));
+    let case_dir = case_root().join(match dir {
+        CaseDir::Ascii => format!("case{n}"),
+        CaseDir::NonAscii => format!("case\u{d6}{n}"),
+    });
     std::fs::create_dir_all(case_dir.join("proj")).expect("mkdir proj");
     let proj = case_dir.join("proj/Demo.fsproj");
     let project_xml = fixture.project_xml(&sdk);
@@ -1151,6 +1391,11 @@ enum Expect {
     Commits(Commits),
 }
 
+/// The SDKs the order a batch of `Update`s adds may commit under: from SDK
+/// 10 (`item_pass::batch_sdk_may_commit`). A fixture whose order rests on the
+/// batch commits under these and declines under the rest.
+const BATCH_COMMITS: Commits = Commits::from_major(10);
+
 /// Which SDKs a fixture's order commits under, named by major version: every
 /// SDK of `from_major` or later, or none.
 #[derive(Debug, Clone, Copy)]
@@ -1183,14 +1428,16 @@ impl Commits {
 /// compile order, exactly. Every SDK is asked, and each one's verdict
 /// reported, wrong ones included: the caller holds them to what the fixture
 /// expects ([`Graded::failures`], [`check_certain_implies_exact`]), so one
-/// SDK's failure hides no other's.
-fn grade(fixture: &Fixture) -> Graded {
+/// SDK's failure hides no other's. The project is laid out under `dir`, and
+/// with `design_time`, each SDK's commit is also held to the order that SDK's
+/// design-time evaluation gives ([`design_time_compile_order`]).
+fn grade(fixture: &Fixture, dir: CaseDir, design_time: bool) -> Graded {
     // Every SDK's layout is evaluated before any is graded.
     let evaluated: Vec<_> = shared()
         .sdks
         .iter()
         .map(|sdk| {
-            let (laid, parsed) = write_and_parse(fixture, sdk);
+            let (laid, parsed) = write_and_parse_under(fixture, dir, sdk);
             (sdk, laid, parsed)
         })
         .collect();
@@ -1218,13 +1465,21 @@ fn grade(fixture: &Fixture) -> Graded {
             .iter()
             .map(|item| full_path(&item.include))
             .collect();
-        let verdict = if ours == theirs {
-            Verdict::Exact
-        } else {
+        let verdict = if ours != theirs {
             Verdict::Wrong(format!(
-                "claimed certain, but the compile order diverges from its MSBuild's:\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
+                "claimed certain, but the compile order diverges from its MSBuild's ({dir:?} directory):\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
                 parsed.diagnostics
             ))
+        } else if design_time
+            && let theirs = design_time_compile_order(laid, &fixture.project_xml(&laid.sdk), sdk)
+            && ours != theirs
+        {
+            Verdict::Wrong(format!(
+                "claimed certain, but the order diverges from its design-time evaluation's ({dir:?} directory):\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
+                parsed.diagnostics
+            ))
+        } else {
+            Verdict::Exact
         };
         graded.push((sdk.version.clone(), sdk.major, verdict));
     }
@@ -1234,7 +1489,18 @@ fn grade(fixture: &Fixture) -> Graded {
 /// [`grade`], for a fixture that pins no SDK's verdict
 /// ([`Expect::AnyVerdict`]), each SDK that committed counted in `hits`.
 fn check_certain_implies_exact(fixture: &Fixture, hits: &OracleHits) -> Result<(), TestCaseError> {
-    let graded = grade(fixture);
+    check_certain_implies_exact_under(fixture, CaseDir::Ascii, false, hits)
+}
+
+/// [`check_certain_implies_exact`] with the project laid out under `dir`, and
+/// with `design_time`, held to each SDK's design-time order too ([`grade`]).
+fn check_certain_implies_exact_under(
+    fixture: &Fixture,
+    dir: CaseDir,
+    design_time: bool,
+    hits: &OracleHits,
+) -> Result<(), TestCaseError> {
+    let graded = grade(fixture, dir, design_time);
     let failures = graded.failures(Expect::AnyVerdict);
     if !failures.is_empty() {
         return Err(TestCaseError::fail(format!(
@@ -1245,6 +1511,68 @@ fn check_certain_implies_exact(fixture: &Fixture, hits: &OracleHits) -> Result<(
     }
     hits.note(&graded);
     Ok(())
+}
+
+/// MSBuild's unescaping of `escaped`, once: each `%` and two hex digits is
+/// the byte they name.
+fn unescape_once(escaped: &str) -> String {
+    let bytes = escaped.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let pair = bytes.get(i + 1..i + 3);
+        match pair.and_then(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()) {
+            Some(byte) if bytes[i] == b'%' => {
+                out.push(byte);
+                i += 3;
+            }
+            _ => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).expect("an unescaped path is UTF-8")
+}
+
+/// The order `FSharpSourceCodeCompileOrder` gives the items of the
+/// design-time evaluation (`dotnet msbuild -getItem:` with no target): its
+/// buckets, each by `WithMetadataValue`, which ignores case. A design-time
+/// evaluation batches an `Update` its build skips, so the two can differ.
+/// Evaluated by `msbuild`'s MSBuild.
+fn design_time_compile_order(laid: &Laid, xml: &str, msbuild: &SdkOracle) -> Vec<String> {
+    let mut oracle = msbuild.oracle();
+    let mut items = |item_type: &str| {
+        oracle
+            .items_meta_design_time(xml, &laid.proj, item_type, &["CompileOrder", "FullPath"])
+            .unwrap_or_else(|| {
+                panic!(
+                    "SDK {}'s MSBuild rejected a generated project (synthetic SDK {})",
+                    msbuild.version, laid.sdk
+                )
+            })
+    };
+    let compile = items("Compile");
+    let before = items("CompileBefore");
+    let after = items("CompileAfter");
+    // Escaped like every metadatum the design-time op returns: a path is
+    // unescaped once, as the build's own `FullPath` is.
+    let full = |item: &(String, HashMap<String, String>)| unescape_once(&item.1["FullPath"]);
+    let bucket = |value: &str| {
+        compile
+            .iter()
+            .filter(|item| item.1["CompileOrder"].eq_ignore_ascii_case(value))
+            .map(full)
+            .collect::<Vec<_>>()
+    };
+    let mut order = bucket("CompileFirst");
+    order.extend(before.iter().map(full));
+    order.extend(bucket("CompileBefore"));
+    order.extend(bucket(""));
+    order.extend(bucket("CompileAfter"));
+    order.extend(after.iter().map(full));
+    order.extend(bucket("CompileLast"));
+    order
 }
 
 /// Driven through a manual [`TestRunner`] (rather than the `proptest!` macro)
@@ -1277,13 +1605,21 @@ fn certain_compile_order_matches_msbuild() {
 /// and across consecutive specs, in spellings that are and are not their own
 /// key (`Rooted` is the full path; the rest are not), with an escaped
 /// fragment where the batch is left for certain.
-fn batch_update_spec_strategy() -> impl Strategy<Value = UpdateSpec> {
+fn batch_update_spec_strategy(dir: CaseDir) -> impl Strategy<Value = UpdateSpec> {
+    let (common, rooted) = match dir {
+        CaseDir::Ascii => (1, 3),
+        CaseDir::NonAscii => (8, 1),
+    };
     let spelling = prop_oneof![
-        4 => Just(Spelling::Bare),
-        3 => Just(Spelling::Rooted),
-        1 => Just(Spelling::DotSlash),
-        1 => Just(Spelling::Lower),
-        1 => Just(Spelling::Escaped),
+        4 * common => Just(Spelling::Bare),
+        rooted => Just(Spelling::Rooted),
+        common => Just(Spelling::DotSlash),
+        common => Just(Spelling::Lower),
+        common => Just(Spelling::Escaped),
+        common => Just(Spelling::Verbatim),
+        1 => Just(Spelling::VerbatimRooted),
+        common => Just(Spelling::VerbatimDotted),
+        1 => Just(Spelling::Unkeyed),
     ];
     prop_oneof![
         // One fragment, which cannot leave the batch past its first.
@@ -1292,6 +1628,8 @@ fn batch_update_spec_strategy() -> impl Strategy<Value = UpdateSpec> {
         // `$(Src)`: `A.fs;A.fs` to MSBuild, and unset to the walk
         // ([`Group::Flip`]).
         1 => Just(UpdateSpec::Prop(0)),
+        // No fragment: it joins the batch all the same.
+        1 => Just(UpdateSpec::Files(Vec::new())),
     ]
 }
 
@@ -1328,9 +1666,19 @@ fn batch_group_cond_strategy() -> impl Strategy<Value = Cond> {
 /// with each `Update`, and each run's group, perhaps under a gate
 /// ([`batch_cond_strategy`]): an operation that does not run, or may not,
 /// takes part in the batch otherwise.
-fn batch_fixture_strategy() -> impl Strategy<Value = Fixture> {
+fn batch_fixture_strategy() -> impl Strategy<Value = (Fixture, CaseDir)> {
+    prop_oneof![Just(CaseDir::Ascii), Just(CaseDir::NonAscii)]
+        .prop_flat_map(|dir| (batch_runs_strategy(dir), Just(dir)))
+}
+
+/// [`batch_fixture_strategy`]'s project under `dir`.
+fn batch_runs_strategy(dir: CaseDir) -> impl Strategy<Value = Fixture> {
     let update = prop_oneof![
-        1 => (batch_update_spec_strategy(), (0..5usize), batch_cond_strategy())
+        1 => (
+            batch_update_spec_strategy(dir),
+            prop_oneof![9 => 0..5usize, 1 => 5..ORDERS.len()],
+            batch_cond_strategy(),
+        )
             .prop_map(|(spec, order, cond)| ItemDecl::OrderUpdate {
                 spec,
                 order: OrderMeta {
@@ -1339,7 +1687,7 @@ fn batch_fixture_strategy() -> impl Strategy<Value = Fixture> {
                 },
                 cond,
             }),
-        1 => (batch_update_spec_strategy(), batch_cond_strategy())
+        1 => (batch_update_spec_strategy(dir), batch_cond_strategy())
             .prop_map(|(spec, cond)| ItemDecl::Boundary(Boundary::GatedMetadataUpdate(spec, cond))),
     ];
     let include = (0..3usize).prop_map(|file| ItemDecl::Include {
@@ -1358,27 +1706,57 @@ fn batch_fixture_strategy() -> impl Strategy<Value = Fixture> {
             cond: Cond::None,
         })
     });
+    // A read between two `Update`s of the run, where a restart can move the
+    // order the run's last `Include`s show.
+    let in_run_read = proptest::option::weighted(
+        0.25,
+        (proptest::sample::select(IN_RUN_READS.to_vec()), 1..5usize),
+    );
     let run = (
         proptest::collection::vec(include, 0..2),
         proptest::collection::vec(update, 2..6),
+        in_run_read,
         after,
     )
-        .prop_map(|(before, updates, after)| {
+        .prop_map(|(before, mut updates, read, after)| {
+            if let Some((read, at)) = read {
+                let at = at.min(updates.len() - 1);
+                updates.insert(at, ItemDecl::Boundary(Boundary::Read(read)));
+            }
             before
                 .into_iter()
                 .chain(updates)
                 .chain(after)
                 .collect::<Vec<_>>()
         });
-    proptest::collection::vec((run, batch_group_cond_strategy()), 1..4).prop_map(|runs| Fixture {
-        sdk_props: Vec::new(),
-        project: std::iter::once(Group::Flip)
-            .chain(
-                runs.into_iter()
-                    .map(|(items, cond)| Group::Items { cond, items }),
-            )
-            .collect(),
-        sdk_targets: Vec::new(),
+    let read = proptest::option::weighted(
+        0.2,
+        prop_oneof![
+            Just(CompileRead::ItemCondition),
+            Just(CompileRead::GroupCondition),
+            Just(CompileRead::Spaced),
+            Just(CompileRead::ThroughProperty),
+            Just(CompileRead::UntakenChooseArm),
+            Just(CompileRead::SplicedProperty),
+            Just(CompileRead::CdataProperty),
+            Just(CompileRead::CommentSplitMetadatum),
+            Just(CompileRead::MetadatumAttributeAsXml),
+            Just(CompileRead::MixedContentMetadatum),
+            Just(CompileRead::SpacedFunctionProperty),
+            Just(CompileRead::MetadatumNamedAsGroup),
+        ],
+    );
+    proptest::collection::vec((run, batch_group_cond_strategy(), read), 1..4).prop_map(|runs| {
+        let mut project = vec![Group::Flip];
+        for (items, cond, read) in runs {
+            project.push(Group::Items { cond, items });
+            project.extend(read.map(Group::ReadsCompile));
+        }
+        Fixture {
+            sdk_props: Vec::new(),
+            project,
+            sdk_targets: Vec::new(),
+        }
     })
 }
 
@@ -1399,51 +1777,91 @@ fn update_batches_match_msbuild() {
     });
     let hits = OracleHits::default();
     runner
-        .run(&batch_fixture_strategy(), |fixture| {
-            check_certain_implies_exact(&fixture, &hits)
+        .run(&batch_fixture_strategy(), |(fixture, dir)| {
+            check_certain_implies_exact_under(&fixture, dir, true, &hits)
         })
         .unwrap_or_else(|e| panic!("{e}"));
     hits.assert_every_sdk_graded("batch cases reaching the oracle", cases);
 }
 
+/// One over the commit rate [`batch_cases_often_commit`] holds its fixed
+/// sample to, under each kind of directory: 3 of 202 commit under an ASCII
+/// directory and 12 of 198 under the other, which the floor sits at. The
+/// spelling `A.fs:v/.` ([`Spelling::VerbatimDotted`]) costs the sample 2 and
+/// 3 of those: its `:` lies outside the domain the batch commits over
+/// (`item_spec::key_in_invariant_domain`), though its file name `.`
+/// normalises alike under every SDK, an over-decline widening the domain
+/// would recover (#1237). This floor only guards the sample from rotting;
+/// what checks that the batch commits where it should is the grid's
+/// per-point must-commit ([`the_batch_commits_over_exactly_its_domain`]),
+/// with the corners ([`corners_decline_or_match_msbuild`]).
+const FLOOR_DENOMINATOR: u32 = 68;
+
 /// [`update_batches_match_msbuild`] skips the cases the walk declines, so on
 /// its own it could rot into grading (almost) nothing. Sample the strategy
-/// deterministically, our walk only, and require that a fortieth commit to
-/// an order of two or more distinct files, one a wrong batch could get
-/// wrong (18 of the 400 do: an `Update` of two or more fragments, or the
-/// unset `$(Src)`, declines the rest). The sample is fixed, so the count moves only with the
-/// walk or the generator. Each SDK's layout is held to the floor on its own
-/// ([`per_sdk`]).
+/// deterministically, our walk only, and require that one in
+/// [`FLOOR_DENOMINATOR`] commit to an order of two or more distinct files, one a wrong batch could get
+/// wrong, under each kind of directory (strands, gated operations whose
+/// outcomes differ, item-list reads that may restart the batch, keys the walk
+/// does not compute and the unset `$(Src)` decline the rest). The sample is
+/// fixed, so the count moves only with the walk or the generator. The floor
+/// is Unix's: off Unix a multi-fragment `Update` declines
+/// (`item_spec::in_domain`).
+/// Each SDK's layout is held to the floor on its own ([`per_sdk`]).
 #[test]
+#[cfg(not(windows))]
 fn batch_cases_often_commit() {
     let total = 400;
     let counts = per_sdk(|sdk| {
         let mut runner = TestRunner::deterministic();
         let strategy = batch_fixture_strategy();
-        let mut observable = 0;
+        // (seen, committed) under the ASCII directory, then the other.
+        let mut observable = [(0u32, 0u32); 2];
         for _ in 0..total {
-            let fixture = strategy
+            let (fixture, dir) = strategy
                 .new_tree(&mut runner)
                 .expect("generate fixture")
                 .current();
-            let (_laid, parsed) = write_and_parse(&fixture, sdk);
+            let (_laid, parsed) = write_and_parse_under(&fixture, dir, sdk);
             let distinct: std::collections::HashSet<String> = parsed
                 .items
                 .iter()
                 .map(|item| full_path(&item.include))
                 .collect();
-            if !parsed.items_uncertain && distinct.len() >= 2 {
-                observable += 1;
-            }
+            let (seen, committed) = &mut observable[usize::from(matches!(dir, CaseDir::NonAscii))];
+            *seen += 1;
+            *committed += u32::from(!parsed.items_uncertain && distinct.len() >= 2);
         }
         observable
     });
-    assert_floor_per_sdk(
-        "batch cases committed to an order of distinct files",
-        &counts,
-        total,
-        |observable| observable * 40 >= total,
-    );
+    for (index, name) in ["ascii", "non-ascii"].into_iter().enumerate() {
+        // The sample is the same under every SDK; only the verdicts differ.
+        let seen = counts[0].1[index].0;
+        assert!(
+            seen > 0
+                && counts
+                    .iter()
+                    .all(|(_, observable)| observable[index].0 == seen),
+            "the sample laid out no case, or not the same cases, under the {name} directory"
+        );
+        let committed: PerSdk<u32> = counts
+            .iter()
+            .map(|(sdk, observable)| (*sdk, observable[index].1))
+            .collect();
+        assert_floor_per_sdk(
+            &format!(
+                "batch cases under the {name} directory committed to an order of distinct files"
+            ),
+            &committed,
+            seen,
+            // The sample is the batch's: under an SDK it may not commit on
+            // ([`BATCH_COMMITS`]) it commits nothing, by design, and that
+            // SDK's oracle is held to the batch sweep's hits instead.
+            |sdk, committed| {
+                !BATCH_COMMITS.under(sdk.major) || committed * FLOOR_DENOMINATOR >= seen
+            },
+        );
+    }
 }
 
 /// The property above skips uncertain cases, so on its own it could rot into
@@ -1470,13 +1888,23 @@ fn most_generated_cases_are_certain() {
         }
         certain
     });
-    // Every `Update` of two or more fragments declines (`update_may_strand`
-    // in the evaluator), which costs this sample 23 cases: 91 of the 200 are
-    // certain under every SDK. A floor that fails means the differential
-    // property is barely exercising that SDK's oracle: rebalance the
-    // generator weights or investigate an over-degrading evaluator.
-    assert_floor_per_sdk("generated cases certain", &counts, total, |certain| {
-        certain * 20 >= total * 9
+    // On Unix, under an SDK the batch commits on ([`BATCH_COMMITS`]), 103 of
+    // the 200 are certain: 110 without the declines of a trailing separator
+    // on either side of a Compile `Update` (#1195), which cost 6, and of the
+    // domain the batch commits over (#1237), which costs 1. Under an earlier
+    // SDK, and off Unix, where a multi-fragment `Update` declines
+    // (`item_spec::in_domain`), the floor is the one the walk held before it
+    // followed the batch: 91 of the 200 are certain under SDK 8. A floor that
+    // fails means the differential property is barely exercising that SDK's
+    // oracle: rebalance the generator weights or investigate an
+    // over-degrading evaluator.
+    assert_floor_per_sdk("generated cases certain", &counts, total, |sdk, certain| {
+        let floor = if cfg!(windows) || !BATCH_COMMITS.under(sdk.major) {
+            9
+        } else {
+            10
+        };
+        certain * 20 >= total * floor
     });
 }
 
@@ -1608,6 +2036,59 @@ fn full_path(include: &Path) -> String {
 /// seen rather than skipped. The project directory is `case<n>/proj`, and the
 /// body follows [`Group::Flip`]'s property group.
 const CORNERS: &[(&str, Commits)] = &[
+    // A batch holding a key the walk does not compute is pending; an
+    // `Update` with an expansion character anywhere leaves it, at that
+    // fragment or before, and flushes it: the order after is followed.
+    (
+        r#"    <Compile Update="Ü.fs" Visible="false" />
+    <Compile Update="A.fs;*.fs" Visible="false" />
+    <Compile Include="C.fs;A.fs;B.fs" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    // A condition-false `Update` with no fragment joins the design-time batch
+    // and leaves it pending, so `A.fs` that follows flushes the stranded
+    // `A.fs;A.fs`, and `A.fs;B.fs` strands `A.fs` after `B.fs;B.fs`: the
+    // walk declines (codex found MSBuild puts `A.fs` first).
+    (
+        r#"    <Compile Update="A.fs;A.fs" Link="a" Condition="false" />
+    <Compile Update=";" Link="x" Condition="false" />
+    <Compile Update="A.fs" Link="b" />
+    <Compile Update="B.fs;B.fs" Link="c" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />
+    <Compile Include="C.fs;A.fs;B.fs" />"#,
+        Commits::NO_SDK,
+    ),
+    // An `Update` whose spec holds no fragment joins nothing; the `Include`
+    // after it leaves the batch empty, and the next `Update` is followed.
+    (
+        r#"    <Compile Update=";" Link="x" />
+    <Compile Include="C.fs;A.fs;B.fs" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    // An `Update` with no fragment joins the batch all the same, leaving it
+    // pending: here the pending `A.fs` batch stays pending through it.
+    (
+        r#"    <Compile Update="A.fs" Link="a" />
+    <Compile Update=";" Link="x" />
+    <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
+    <Compile Include="A.fs;B.fs" />"#,
+        BATCH_COMMITS,
+    ),
+    // The SDK's order target buckets the escaped `CompileOrder` as written:
+    // a padded or an escaped `CompileFirst` is in no bucket, and its items
+    // are not compiled. The walk declines both.
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+    <Compile Update="A.fs;B.fs" CompileOrder=" CompileFirst " />"#,
+        Commits::NO_SDK,
+    ),
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+    <Compile Update="A.fs;B.fs" CompileOrder="Compile%46irst" />"#,
+        Commits::NO_SDK,
+    ),
     // Every case variant of the folded name moves.
     (
         r#"    <Compile Include="a.fs" />
@@ -1690,14 +2171,13 @@ const CORNERS: &[(&str, Commits)] = &[
         Commits::EVERY_SDK,
     ),
     // A fragment written as its own full path is removed by that text, so
-    // repeating it strands nothing; but only its key says so, and the walk
-    // follows no batch keys: declined.
+    // repeating it strands nothing.
     (
         r#"    <Compile Include="A.fs" />
     <Compile Update="$(MSBuildProjectDirectory)/A.fs;$(MSBuildProjectDirectory)/A.fs" CompileOrder="CompileLast" />
     <Compile Include="A.fs" />
     <Compile Include="B.fs" />"#,
-        Commits::NO_SDK,
+        BATCH_COMMITS,
     ),
     // `..` at the root stays at the root.
     (
@@ -1785,15 +2265,16 @@ const CORNERS: &[(&str, Commits)] = &[
         Commits::NO_SDK,
     ),
     // An undecided group whose only `Update` is certainly skipped changes
-    // nothing, whichever way MSBuild takes it; but `B.fs;A.fs` may leave the
-    // batch past its first fragment, which the walk does not follow.
+    // nothing, whichever way MSBuild takes it: a build skips `Z.fs`, a
+    // design-time evaluation batches it, and `B.fs;A.fs` strands nothing
+    // either way.
     (
         r#"  </ItemGroup>
   <ItemGroup Condition="'$(Flip)' == 'off'"><Compile Update="Z.fs" Visible="false" Condition="'$(Switch)' == 'false'" /></ItemGroup>
   <ItemGroup>
     <Compile Update="B.fs;A.fs" CompileOrder="CompileFirst" />
     <Compile Include="A.fs;B.fs" />"#,
-        Commits::NO_SDK,
+        BATCH_COMMITS,
     ),
     // MSBuild removes the rooted `A.fs` from the batch by its spelling, so
     // `A.fs;B.fs;B.fs` joins afresh and strands `B.fs`, and `C.fs;B.fs`
@@ -1858,7 +2339,173 @@ const CORNERS: &[(&str, Commits)] = &[
     <Compile Include="*.fs" Condition="'$(MSBuildAssemblyVersion)' == '17.0'" />"#,
         Commits::from_major(10),
     ),
+    // An `Include` the walk does not take, whose spec holds a NUL: SDK
+    // 8.0.425's design-time evaluation keys it for the multi-fragment
+    // `Update` after it and throws, where SDK 10 does not (codex, round 42).
+    // The order the batch adds commits from SDK 10 only
+    // (`item_pass::batch_sdk_may_commit`; NUL identities are #1224), on each
+    // route a NUL takes there: the `Include`'s own gate,
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+    <Compile Include="bad%00.fs" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    // its group's,
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+  </ItemGroup>
+  <ItemGroup Condition="false">
+    <Compile Include="bad%00.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    // and a property it expands.
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+  </ItemGroup>
+  <PropertyGroup><P>bad%00.fs</P></PropertyGroup>
+  <ItemGroup>
+    <Compile Include="$(P)" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    // A namespace declaration on an item, which MSBuild reads as a metadatum
+    // and so may read an item list, but which `roxmltree` keeps out of the
+    // attributes the read scan reads (codex, round 43): here it restarts the
+    // batch, and MSBuild puts `A.fs` first. No batch is followed in a
+    // document that declares a namespace off its root
+    // (`State::namespace_declared_off_root`), unprefixed or prefixed. The
+    // prefixed one declines without the guard too, as one MSBuild's loader
+    // may reject (`UnrecognizedAttribute`), so only the first exercises it.
+    (
+        r#"    <Compile Update="A.fs;A.fs" Link="a" Condition="false" />
+    <Compile Update="A.fs" Link="b" />
+    <Other Include="x" xmlns="@(Compile)" />
+    <Compile Update="B.fs;B.fs" Link="c" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />
+    <Compile Include="C.fs;A.fs;B.fs" />
+    <Forced Include="y" Condition="'@(Other)' != ''" />"#,
+        Commits::NO_SDK,
+    ),
+    (
+        r#"    <Compile Update="A.fs;A.fs" Link="a" Condition="false" />
+    <Compile Update="A.fs" Link="b" />
+    <Other Include="x" xmlns:x="@(Compile)" />
+    <Compile Update="B.fs;B.fs" Link="c" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />
+    <Compile Include="C.fs;A.fs;B.fs" />
+    <Forced Include="y" Condition="'@(Other)' != ''" />"#,
+        Commits::NO_SDK,
+    ),
+    // The same without a NUL, and a NUL in a `<Choose>` arm decided against,
+    // which MSBuild does not evaluate, commit from SDK 10 alike.
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+    <Compile Include="bad.fs" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    (
+        r#"    <Compile Include="C.fs;A.fs;B.fs" />
+  </ItemGroup>
+  <Choose><When Condition="false"><ItemGroup><Compile Include="bad%00.fs" /></ItemGroup></When></Choose>
+  <ItemGroup>
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />"#,
+        BATCH_COMMITS,
+    ),
+    // A NUL that reaches another item type through a transform of Compile
+    // metadata: SDK 8.0.425 throws while the `Update` of `Other` keys its
+    // list, so it rejects the project; SDK 10 does not (codex, round 44). No
+    // route to a NUL is listed: the order commits from SDK 10 only.
+    (
+        r#"    <Compile Include="A.fs;B.fs" />
+    <Compile Update="A.fs;B.fs" Link="bad%00.fs" />
+    <Other Include="@(Compile->'%(Link)')" />
+    <Other Update="x" M="x" />"#,
+        BATCH_COMMITS,
+    ),
 ];
+
+/// Whether [`Spelling::Hostile`]`(byte, at)` of a bare file name lies in the
+/// domain the batch commits over (`item_spec::key_in_invariant_domain`): a
+/// letter, a digit, a space, `.`, `_` or `-` anywhere, and `/` anywhere but
+/// last. Under [`CaseDir::Ascii`], whose path holds none of the others.
+fn in_invariant_domain(byte: u8, at: At) -> bool {
+    byte.is_ascii_alphanumeric() || b" ._-".contains(&byte) || (byte == b'/' && at != At::Suffix)
+}
+
+/// The bytes [`hostile_grid`] draws: a letter of each case and a digit for
+/// their classes, and every other printable byte but `;`, which separates
+/// fragments, and so spells no identity.
+fn grid_bytes() -> impl Iterator<Item = u8> {
+    (0x20u8..=0x7e)
+        .filter(|byte| (!byte.is_ascii_alphanumeric() || b"aZ0".contains(byte)) && *byte != b';')
+}
+
+/// The three shapes [`hostile_grid`] puts a spelling `h` of `A.fs` in, each
+/// an `Update` of two fragments, which only the batch lets the walk commit
+/// on: `h` in the `Update` only, in the `Include` and the `Update`, and in the
+/// `Include` only. `h` is the `Update`'s second fragment, so that one which
+/// leaves the batch (a `%`, say) strands `B.fs` before it rather than leaving
+/// at the first fragment, where PR A's rule commits without the batch.
+fn grid_shapes(h: &str) -> [String; 3] {
+    let a = Spelling::Bare.of(0);
+    [(a.as_str(), h), (h, h), (h, a.as_str())].map(|(include, update)| {
+        format!(
+            "    <Compile Include=\"C.fs;{include};B.fs\" />\n    <Compile Update=\"B.fs;{update}\" CompileOrder=\"CompileFirst\" />"
+        )
+    })
+}
+
+/// Every printable byte ([`grid_bytes`]) at every place ([`At`]) in a
+/// fragment and an identity of the batch, each in every shape
+/// ([`grid_shapes`]): the fixture, and whether it lies in the domain.
+fn hostile_grid() -> Vec<(String, bool)> {
+    let mut grid = Vec::new();
+    for byte in grid_bytes() {
+        for at in [At::Prefix, At::Interior, At::Suffix, At::Rooted] {
+            let h = Spelling::Hostile(byte, at).of(0);
+            for body in grid_shapes(&h) {
+                grid.push((body, in_invariant_domain(byte, at)));
+            }
+        }
+    }
+    grid
+}
+
+/// The domain the batch commits over is a closed set, and this grid draws
+/// all of it and the rest of the printable bytes beside it ([`hostile_grid`]).
+/// Every point inside it must commit and be every SDK's order, at build and at
+/// design time; every point outside it must decline. A point inside that
+/// declines fails here, as does one outside that commits.
+#[test]
+#[cfg(not(windows))]
+fn the_batch_commits_over_exactly_its_domain() {
+    let mut failures = Vec::new();
+    for (body, inside) in hostile_grid() {
+        let fixture = Fixture {
+            sdk_props: Vec::new(),
+            project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
+            sdk_targets: Vec::new(),
+        };
+        // Inside the domain the batch commits under every SDK its order may
+        // rest on ([`BATCH_COMMITS`]); outside it, under none.
+        let commits = if inside {
+            BATCH_COMMITS
+        } else {
+            Commits::NO_SDK
+        };
+        let departures = grade(&fixture, CaseDir::Ascii, true).failures(Expect::Commits(commits));
+        if !departures.is_empty() {
+            let side = if inside { "inside" } else { "outside" };
+            failures.push(format!("{side} the domain: {departures:?}\n{body}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
 
 /// The spellings a Compile `Update` declines on (`item_spec`'s
 /// `key_is_version_dependent`) are a closed set: an identity ending in `/` or
@@ -1883,7 +2530,8 @@ fn trailing_separators_decline_an_order_update() {
                 project: vec![Group::Raw(Box::leak(body.clone().into_boxed_str()))],
                 sdk_targets: Vec::new(),
             };
-            let departures = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
+            let departures =
+                grade(&fixture, CaseDir::Ascii, false).failures(Expect::Commits(Commits::NO_SDK));
             if !departures.is_empty() {
                 failures.push(format!(
                     "{departures:?}, though MSBuild's versions match it differently:\n{body}"
@@ -1892,6 +2540,16 @@ fn trailing_separators_decline_an_order_update() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Whether a corner holds an `Update` whose spec may have several fragments:
+/// a `;`, or a value the walk expands. Only those turn on the batch keys the
+/// walk computes on Unix alone.
+fn needs_batch_keys(body: &str) -> bool {
+    body.split("Update=\"")
+        .skip(1)
+        .filter_map(|rest| rest.split('"').next())
+        .any(|spec| spec.contains(';') || spec.contains("$("))
 }
 
 #[test]
@@ -1906,9 +2564,128 @@ fn corners_decline_or_match_msbuild() {
             project: vec![Group::Flip, Group::Raw(body)],
             sdk_targets: Vec::new(),
         };
-        let departures = grade(&fixture).failures(Expect::Commits(commits));
+        // Held to design-time evaluation too: its batch takes in a
+        // condition-false `Update`, where a build skips it. Off Unix a
+        // multi-fragment `Update` declines (`item_spec::in_domain`), so a
+        // corner holding one is held there only to commit nothing wrongly.
+        let expect = if cfg!(windows) && needs_batch_keys(body) {
+            Expect::AnyVerdict
+        } else {
+            Expect::Commits(commits)
+        };
+        let departures = grade(&fixture, CaseDir::Ascii, true).failures(expect);
         if !departures.is_empty() {
             failures.push(format!("corner {index}: {departures:?}\n{body}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The domain check reads the identities of the `Include`s the walk takes
+/// (`item_pass::note_included_key`), and no other: an `Include` under a gate
+/// false from certain inputs, its own or its group's, adds no item under
+/// any SDK, at design time as at build time (where a condition-false
+/// `Update` is batched at design time all the same). Pinned per SDK, so
+/// that an MSBuild that starts adding one is seen here.
+#[test]
+fn a_condition_false_include_adds_no_item() {
+    let body = r#"    <Compile Include="C.fs;A.fs" />
+    <Compile Include="Z(x).fs" Condition="false" />
+  </ItemGroup>
+  <ItemGroup Condition="false">
+    <Compile Include="Y(x).fs" />"#;
+    let fixture = Fixture {
+        sdk_props: Vec::new(),
+        project: vec![Group::Raw(body)],
+        sdk_targets: Vec::new(),
+    };
+    let mut failures = Vec::new();
+    for sdk in &shared().sdks {
+        let (laid, _parsed) = write_and_parse(&fixture, sdk);
+        let name = |path: &String| {
+            Path::new(path)
+                .file_name()
+                .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned())
+        };
+        let build: Vec<String> = sdk
+            .oracle()
+            .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
+            .expect("MSBuild evaluates the project")
+            .iter()
+            .map(name)
+            .collect();
+        let design: Vec<String> =
+            design_time_compile_order(&laid, &fixture.project_xml(&laid.sdk), sdk)
+                .iter()
+                .map(name)
+                .collect();
+        for (mode, order) in [("build", build), ("design-time", design)] {
+            if order != ["C.fs", "A.fs"] {
+                failures.push(format!("SDK {}'s {mode} order: {order:?}", sdk.version));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// An item-list read between two `Update`s, in each spelling the batch sweep
+/// places there ([`IN_RUN_READS`]), restarts the batch in design-time
+/// evaluation under every SDK (all but one), and then `A.fs;B.fs` strands
+/// `A.fs` with `CompileFirst`. A
+/// read in another item's metadata happens only when that item's list is
+/// computed, so a later item reads both lists to force it. Design-time
+/// MSBuild's order is pinned per spelling, apart from the walk, which must
+/// decline every one.
+#[test]
+fn an_item_list_read_between_updates_restarts_the_batch() {
+    let mut failures = Vec::new();
+    for read in IN_RUN_READS {
+        let body: &'static str = Box::leak(
+            format!(
+                r#"    <Compile Update="A.fs;A.fs" Link="a" Condition="false" />
+    <Compile Update="A.fs" Link="b" />
+    {read}
+    <Compile Update="B.fs;B.fs" Link="c" Condition="false" />
+    <Compile Update="A.fs;B.fs" CompileOrder="CompileFirst" />
+    <Compile Include="C.fs;A.fs;B.fs" />
+    <Forced Include="y" Condition="'@(Other);@(Project)' != ''" />"#
+            )
+            .into_boxed_str(),
+        );
+        let fixture = Fixture {
+            sdk_props: Vec::new(),
+            project: vec![Group::Flip, Group::Raw(body)],
+            sdk_targets: Vec::new(),
+        };
+        // MSBuild does not restart the batch through a metadatum of an item
+        // named `Project` here; the walk declines it all the same.
+        let restarts = !read.starts_with("<Project ");
+        let expected = if restarts {
+            ["A.fs", "C.fs", "B.fs"]
+        } else {
+            ["C.fs", "A.fs", "B.fs"]
+        };
+        for sdk in &shared().sdks {
+            let (laid, parsed) = write_and_parse(&fixture, sdk);
+            let theirs: Vec<String> =
+                design_time_compile_order(&laid, &fixture.project_xml(&laid.sdk), sdk)
+                    .iter()
+                    .map(|path| {
+                        Path::new(path).file_name().map_or_else(
+                            || path.clone(),
+                            |name| name.to_string_lossy().into_owned(),
+                        )
+                    })
+                    .collect();
+            if theirs != expected {
+                failures.push(format!(
+                    "SDK {}'s MSBuild, read {read}: {theirs:?}, pinned {expected:?}",
+                    sdk.version
+                ));
+            }
+            if !parsed.items_uncertain {
+                failures.push(format!("read {read} committed:\n{body}"));
+            }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));

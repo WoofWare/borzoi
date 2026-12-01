@@ -187,6 +187,7 @@ fn pure_walk<'r>(
         .record_document(root, project_path);
     // MSBuild loads the project before it evaluates any of it.
     rejection::judge_load_time(root, &mut state);
+    state.note_namespace_declarations(root);
     // SDK resolution requires IO, which the pure walker doesn't do.
     // Surface the attribute so the caller knows the result may be
     // incomplete (Compile defaults, etc.). Mirrors what
@@ -331,6 +332,7 @@ fn walk_imported<'r>(
     // MSBuild loads the project before it evaluates any of it, or
     // resolves its SDK.
     rejection::judge_load_time(root, &mut state);
+    state.note_namespace_declarations(root);
     // Seed `imports_seen` with the entry project so an import that names
     // the entry — directly or through a chain — is skipped the way
     // MSBuild skips it (warning MSB4210, "attempting to import itself";
@@ -983,6 +985,27 @@ struct State<'r> {
     /// differently (`item_spec::key_is_version_dependent`) has been included:
     /// a Compile `Update` after it declines.
     version_dependent_compile_included: bool,
+    /// The item types (`Compile`, `PackageReference`) an item has been
+    /// included in whose identity lies outside the domain MSBuild's versions
+    /// key alike (`item_spec::key_in_invariant_domain`): an `Update` of one
+    /// may match it as one version of MSBuild does and another does not
+    /// ([`item_pass`]'s `batch_commit_in_domain`).
+    out_of_domain_keys_included: HashSet<&'static str>,
+    /// Whether the environment sets MSBuild's `MSBUILDUSECASESENSITIVEITEMNAMES`
+    /// escape hatch to `1`, under which `compile` and `Compile` are separate
+    /// item types with separate batches. The walk keys item types without
+    /// case (#1162), so no batch is followed then, and each `Update` is
+    /// judged as `update_may_strand` judges it ([`item_pass`]'s
+    /// `feed_update_batch`).
+    case_sensitive_item_names: bool,
+    /// Whether an element other than a document's root, in a file the walk
+    /// read, declares a namespace (`xmlns`, `xmlns:*`): MSBuild reads such a
+    /// declaration on an item as a metadatum, which may read an item list,
+    /// and `roxmltree` keeps it out of the attributes the read scan reads
+    /// (codex, #1157 round 43). No batch is followed then
+    /// ([`item_pass`]'s `feed_update_batch`; [`Self::note_namespace_declarations`]),
+    /// a decline to lift by reading the declarations (#1242).
+    namespace_declared_off_root: bool,
     /// `<PackageReference>` / `<FrameworkReference>` items — the NuGet
     /// dependency set. Separate buckets from Compile/ProjectReference: a
     /// package reference is neither a source input nor an inter-project
@@ -1027,6 +1050,10 @@ struct State<'r> {
     /// set from a root's `DefaultTargets`, or left unset because a root's
     /// could not be decided.
     default_targets_decided: bool,
+    /// MSBuild's batch of `Update`s for each item type whose `Update`s the walk
+    /// follows (`Compile`, `PackageReference`), keyed by lowercased item type
+    /// ([`item_pass`]'s `feed_update_batch`).
+    update_batches: HashMap<String, item_pass::BatchState>,
     package_versions: Vec<PackageVersion>,
     package_versions_untracked: bool,
     global_package_references: Vec<GlobalPackageReference>,
@@ -1398,9 +1425,10 @@ struct State<'r> {
     /// The two walks take one course, so they open each file at one path.
     site_file: Option<std::rc::Rc<Path>>,
     /// How many constructs the walk is inside whose gate it did not decide
-    /// from certain inputs and took: a `<PropertyGroup>`, a `<Choose>` past a
-    /// `<When>` so decided, or an import whose path it did not compute from
-    /// certain values. Import gates count in
+    /// from certain inputs and took: a `<PropertyGroup>` or `<ItemGroup>`, a
+    /// `<Choose>` past a `<When>` so decided, or an import whose path it did
+    /// not compute from certain values; in the item pass, also a replayed
+    /// group the property pass did not reach for certain. Import gates count in
     /// [`directory_build::Bookkeeping`] instead. A construct reached inside
     /// one is not reached for certain ([`rejection::reach_is_certain`]).
     reach_doubted: usize,
@@ -1897,6 +1925,11 @@ impl<'r> State<'r> {
             project_references: Vec::new(),
             captured_package_references: Vec::new(),
             version_dependent_compile_included: false,
+            out_of_domain_keys_included: HashSet::new(),
+            namespace_declared_off_root: false,
+            case_sensitive_item_names: environment
+                .get("MSBUILDUSECASESENSITIVEITEMNAMES")
+                .is_some_and(|value| value == "1"),
             package_references: Vec::new(),
             #[cfg(any(test, feature = "test-support"))]
             package_reference_rows: Vec::new(),
@@ -1916,6 +1949,7 @@ impl<'r> State<'r> {
             package_versions: Vec::new(),
             package_versions_untracked: false,
             default_targets_decided: false,
+            update_batches: HashMap::new(),
             global_package_references: Vec::new(),
             framework_references: Vec::new(),
             evaluated_items: HashMap::new(),
@@ -2392,6 +2426,9 @@ impl<'r> State<'r> {
             // `finalize_package_references`.
             captured_package_references: _,
             version_dependent_compile_included: _,
+            out_of_domain_keys_included: _,
+            case_sensitive_item_names: _,
+            namespace_declared_off_root: _,
             package_references,
             #[cfg(any(test, feature = "test-support"))]
                 package_reference_rows: _,
@@ -2408,6 +2445,7 @@ impl<'r> State<'r> {
             #[cfg(any(test, feature = "test-support"))]
                 package_cause_owners: _,
             default_targets_decided: _,
+            update_batches: _,
             package_versions,
             package_versions_untracked,
             global_package_references,
@@ -2970,6 +3008,46 @@ impl<'r> State<'r> {
         let span = self.effective_span(span);
         self.compile_item_uncertainties
             .push(CompileItemUncertaintyCause { kind, span, origin });
+    }
+
+    /// Note whether an element below `root`, a file's root element the walk
+    /// is entering, declares a namespace ([`Self::namespace_declared_off_root`]).
+    /// The root's own declaration (`<Project xmlns="…/msbuild/2003">`) is
+    /// MSBuild's schema, not a metadatum. Every element's start tag is read
+    /// lexically ([`crate::document::start_tag_attribute_names`]), and in a
+    /// debug build held to `roxmltree`'s attributes: every name it spells but
+    /// a namespace declaration is one of them, in order, so the declarations
+    /// are the only attributes the read scan does not see.
+    fn note_namespace_declarations(&mut self, root: Node<'_, '_>) {
+        for node in root.descendants().filter(Node::is_element) {
+            let mut declares = false;
+            #[cfg(debug_assertions)]
+            let mut spelled = Vec::new();
+            for name in crate::document::start_tag_attribute_names(node) {
+                if crate::document::is_namespace_declaration(name) {
+                    declares = true;
+                } else {
+                    #[cfg(debug_assertions)]
+                    spelled.push(name.rsplit(':').next().unwrap_or(name));
+                }
+            }
+            #[cfg(debug_assertions)]
+            {
+                let parsed: Vec<&str> = node.attributes().map(|attr| attr.name()).collect();
+                debug_assert_eq!(
+                    spelled,
+                    parsed,
+                    "a start tag spells attributes roxmltree does not give: {:?}",
+                    node.document().input_text()[node.range().start..]
+                        .chars()
+                        .take(80)
+                        .collect::<String>()
+                );
+            }
+            if declares && node != root {
+                self.namespace_declared_off_root = true;
+            }
+        }
     }
 
     /// Attribute every package-set cause recorded since index `from` to the
@@ -7703,6 +7781,7 @@ fn walk_import_file(path: &Path, span: Range<usize>, collapse: bool, state: &mut
     // for any descent beyond the first) all just work.
     // MSBuild loads the file before it evaluates any of it.
     rejection::judge_load_time(doc.root_element(), state);
+    state.note_namespace_declarations(doc.root_element());
     latch_default_targets(doc.root_element(), state);
     // The file's own imports say for themselves how they name their paths;
     // its implicit SDK imports are not explicit imports.
