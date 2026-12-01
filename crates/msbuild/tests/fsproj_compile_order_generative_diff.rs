@@ -1047,6 +1047,10 @@ struct MetadataText {
     text: &'static str,
     in_grammar: bool,
     throws: bool,
+    /// Whether it is malformed, which MSBuild refuses as it collects an
+    /// item's metadata references, before any condition: so the one throw a
+    /// false-gated metadatum makes ([`FALSE_GATED_PLACEMENT`]).
+    malformed: bool,
     /// Whether the walk reads it as MSBuild does in an attribute: one it
     /// does not is outside the grammar there, wherever its text lies.
     read_in_attributes: bool,
@@ -1067,246 +1071,294 @@ const METADATA_TEXTS: &[MetadataText] = &[
         text: "x y",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$(Plain)",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$(Unset)",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(Identity)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(RecursiveDir)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(DefiningProjectName)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(Custom)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a%(RecursiveDir)$(Plain)b",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile)",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile, ',')",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile,'x y')",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a@(Other, ';')b",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "&#64;(Compile, ',')",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Missing, ',')",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$(Flip)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$(Refused)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$(Refused[9])",
         in_grammar: false,
         throws: true,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(Filename)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(Extension)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(FullPath)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a%(Filename)$(Plain)b",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "x@y",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@$(Plain)",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a&lt;b",
         in_grammar: true,
         throws: false,
+        malformed: false,
         read_in_attributes: false,
     },
     MetadataText {
         text: "&lt;@(Compile->Substring(0,5))",
         in_grammar: false,
         throws: true,
+        malformed: false,
         read_in_attributes: false,
     },
     MetadataText {
         text: "@(Compile, '$(Plain)')",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile, '%(Filename)')",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile, '@(Other)')",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile, 'a&quot;b')",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@( Compile , ',' )",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile,  ',')",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile->'%(Filename)')",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile->Substring(0,5))",
         in_grammar: false,
         throws: true,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "@(Compile->Substring(0,1))",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$([System.String]::new('ab').Substring(0,5))",
         in_grammar: false,
         throws: true,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$([System.String]::Copy('ab'))",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "$(Flip.Substring(0,9))",
         in_grammar: false,
         throws: true,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "%(Compile.Filename)",
         in_grammar: false,
         throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Plain[1)",
+        in_grammar: false,
+        throws: true,
+        malformed: true,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a%(b",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a$(b",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
     MetadataText {
         text: "a@(b",
         in_grammar: false,
         throws: false,
+        malformed: false,
         read_in_attributes: true,
     },
 ];
@@ -1314,10 +1366,12 @@ const METADATA_TEXTS: &[MetadataText] = &[
 /// Where [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]
 /// writes a metadatum holding `text` on an item of `item`: `Meta` as an
 /// `Include`'s attribute or element, the attribute of an `Update` of an item
-/// written just before it, or an item definition's element; and the
+/// written just before it, or an item definition's element; the
 /// `Include`'s namespace declaration, which MSBuild expands as a metadatum
-/// and the walk does not read ([`NAMESPACE_PLACEMENT`]).
-fn metadata_placements(item: &str, text: &str) -> [String; 5] {
+/// and the walk does not read ([`NAMESPACE_PLACEMENT`]); and an `Include`'s
+/// element under a false condition, whose properties MSBuild expands as it
+/// collects the item's metadata references.
+fn metadata_placements(item: &str, text: &str) -> [String; 6] {
     [
         format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
         format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
@@ -1326,6 +1380,7 @@ fn metadata_placements(item: &str, text: &str) -> [String; 5] {
             "  </ItemGroup>\n  <ItemDefinitionGroup><{item}><Meta>{text}</Meta></{item}></ItemDefinitionGroup>\n  <ItemGroup>"
         ),
         format!("    <{item} Include=\"C.fs\" xmlns=\"{text}\" />"),
+        format!("    <{item} Include=\"C.fs\"><Meta Condition=\"false\">{text}</Meta></{item}>"),
     ]
 }
 
@@ -1333,6 +1388,11 @@ fn metadata_placements(item: &str, text: &str) -> [String; 5] {
 /// grammar in the project whatever it holds, and not drawn in the SDK, where
 /// a declaration the walk does not read is outside this claim.
 const NAMESPACE_PLACEMENT: usize = 4;
+
+/// The index of [`metadata_placements`]' false-gated metadatum: MSBuild
+/// expands its properties, so a malformed one throws there, but evaluates
+/// nothing, so no other throws.
+const FALSE_GATED_PLACEMENT: usize = 5;
 
 /// The item metadata the walk passes without knowing its value is a closed
 /// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
@@ -1427,8 +1487,12 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     // evaluates it, but for an item list in a definition's
                     // metadatum, which MSBuild's loader refuses before any
                     // evaluation (MSB4164), whatever the list: the loader's
-                    // one rule on metadata text (`loader`).
-                    let witnesses = meta.throws && !definition_reads_a_list;
+                    // one rule on metadata text (`loader`); and but for a
+                    // false-gated metadatum, where only a malformed text
+                    // throws.
+                    let witnesses = meta.throws
+                        && !definition_reads_a_list
+                        && (index != FALSE_GATED_PLACEMENT || meta.malformed);
                     if witnesses || (!in_sdk && !in_grammar) {
                         for (version, rejects, ours) in msbuild_rejects(&fixture) {
                             if witnesses && !rejects {

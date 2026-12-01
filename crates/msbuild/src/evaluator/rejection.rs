@@ -2601,11 +2601,30 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
         }
         judge_metadata_attributes(item, metadata_reached, state, MetadataOf::Item);
         for metadata in item.children().filter(Node::is_element) {
-            if let Some(value_reached) =
-                judge_gate(metadata, &entry_dir, metadata_reached, state).inner(metadata_reached)
+            match judge_gate(metadata, &entry_dir, metadata_reached, state).inner(metadata_reached)
             {
-                let contents = Contents::Metadata(MetadataOf::Item);
-                judge_element_contents(state, metadata, value_reached, contents);
+                Some(value_reached) => {
+                    let contents = Contents::Metadata(MetadataOf::Item);
+                    judge_element_contents(state, metadata, value_reached, contents);
+                }
+                // MSBuild expands a metadatum's properties as it collects the
+                // item's metadata references, whatever the metadatum's own
+                // condition holds (`<M Condition="false">$(P[1)</M>` throws),
+                // so one outside the grammar may make it reject there too.
+                None => {
+                    let at = text_at(metadata, None);
+                    let source = element_content_source(metadata);
+                    let text = element_inner_contents(metadata);
+                    let shown = text.as_deref().unwrap_or(source);
+                    note_metadata_outside_grammar(
+                        state,
+                        text.as_deref(),
+                        shown,
+                        metadata.range(),
+                        at,
+                        MetadataOf::Item,
+                    );
+                }
             }
         }
     }
