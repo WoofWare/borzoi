@@ -43,9 +43,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi_msbuild::observed::{Observer, host_fs};
-use borzoi_msbuild::{
-    GlobalJsonError, SdkPathEntry, SdkResolveError, parse_global_json, running_sdk_dir,
-};
+use borzoi_msbuild::{SdkPathEntry, SdkResolveError, parse_global_json, running_sdk_dir};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 
@@ -185,9 +183,6 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
 enum Ours {
     /// We refuse the file: no claim.
     Decline,
-    /// We refuse the file, saying its pin is one we do not model, which the
-    /// host may take ([`GlobalJsonError::UnsupportedVersion`]).
-    Unsupported,
     /// We select this SDK, or find none: the first of the file's roots an SDK
     /// the spec admits is installed in, as the LSP's discovery walks them
     /// (`$host$` is `root`, a relative entry is joined to `dir`).
@@ -195,10 +190,8 @@ enum Ours {
 }
 
 fn we_select(root: &Path, dir: &Path, text: &str) -> Ours {
-    let parsed = match parse_global_json(text) {
-        Ok(parsed) => parsed,
-        Err(GlobalJsonError::UnsupportedVersion(_)) => return Ours::Unsupported,
-        Err(_) => return Ours::Decline,
+    let Ok(parsed) = parse_global_json(text) else {
+        return Ours::Decline;
     };
     // A file with no `sdk` block pins nothing: the host's default, as the
     // LSP's discovery reads it.
@@ -401,11 +394,13 @@ fn cases(
 ///
 /// A component gains leading zeros or a sign, whitespace on either side, is
 /// emptied, is spelt in non-ASCII digits (fullwidth, Arabic-Indic, or its
-/// first digit only), as hexadecimal, or as a value that overflows a 32-bit or
-/// a 64-bit integer to its own value modulo the width, or overflows outright.
-/// The whole version is surrounded by whitespace, given two, one, four or
-/// five parts, an empty part at either end, a `v` prefix, a prerelease or
-/// build suffix (well-formed or not), or a feature-band spelling.
+/// first digit only), as hexadecimal, or as a value past 2³¹, or one that
+/// overflows a 32-bit or a 64-bit integer to its own value modulo the width,
+/// or overflows outright. The whole version is surrounded by whitespace,
+/// given two, one, four or five parts, an empty part at either end, a `v`
+/// prefix, a prerelease or build suffix (well-formed or not, a NUL among
+/// them), a patch at a feature band's edge (0, 99, 100, the pin's band's
+/// first), or a feature-band spelling.
 fn version_spellings(pin: &str) -> Vec<String> {
     let parts: Vec<&str> = pin.split('.').collect();
     let [major, minor, patch] = parts.as_slice() else {
@@ -469,6 +464,10 @@ fn version_spellings(pin: &str) -> Vec<String> {
         format!("{major}.{minor}.{band}xx"),
         format!("{major}.{minor}.{band}XX"),
         format!("{major}.{minor}.{band}0x"),
+        format!("{major}.{minor}.0"),
+        format!("{major}.{minor}.99"),
+        format!("{major}.{minor}.100"),
+        format!("{major}.{minor}.{band}00"),
         format!("{major}.{minor}.x"),
         format!("{major}.{minor}.*"),
     ]);
@@ -478,6 +477,9 @@ fn version_spellings(pin: &str) -> Vec<String> {
         "-alpha",
         "-0",
         "-01",
+        "\u{0}",
+        "+build\u{0}bad",
+        "-rc.1\u{0}",
         "-preview.01",
         "-",
         "-.",
@@ -544,10 +546,8 @@ fn version_cases(pin: &str) -> Vec<(String, BTreeSet<Dimension>)> {
 enum Declines {
     /// We select exactly where the host takes the file's settings.
     Forbidden,
-    /// We may decline where the host takes them, saying the pin is one we do
-    /// not model ([`Ours::Unsupported`]), and never select where it discards
-    /// them. Any other refusal says the file is invalid, and must be one the
-    /// host discards.
+    /// We may decline where the host takes them, and never select where it
+    /// discards them.
     Allowed,
 }
 
@@ -610,11 +610,7 @@ fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Decline
         }
         let wrong = match declines {
             Declines::Forbidden => theirs.accepted != selected,
-            Declines::Allowed => match ours {
-                Ours::Selected(_) => !theirs.accepted,
-                Ours::Decline => theirs.accepted,
-                Ours::Unsupported => false,
-            },
+            Declines::Allowed => selected && !theirs.accepted,
         };
         if wrong {
             violations.push(format!(
