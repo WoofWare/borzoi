@@ -70,9 +70,12 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 mod common;
+#[path = "common/compile_order.rs"]
+#[allow(dead_code)] // each importer uses a different subset.
+mod compile_order;
 
 use borzoi_msbuild::RejectionCertainty;
-use common::compile_order::{
+use compile_order::{
     Boundary, Commits, Cond, Expect, FILES, Fixture, Graded, Group, IncludeSpec, ItemDecl,
     ItemType, ORDERS, OrderMeta, OrderValue, PROP_NAMES, PropValue, PropWrite, SdkOracle, Spelling,
     UpdateSpec, Verdict, full_path, grade, project_fixture, shared, write_and_parse,

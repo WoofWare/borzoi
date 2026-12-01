@@ -4,6 +4,9 @@
 //! property values read by item metadata): a fixture of property and item
 //! groups in a project and a synthetic SDK, laid out under every installed
 //! SDK, evaluated by the walk and graded against that SDK's MSBuild.
+//!
+//! Only those two targets compile it, each by path (`#[path]`), so a change
+//! here rebuilds no other test binary. Each uses a different subset.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -11,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-use super::{Oracle, parse_fsproj_with_imports};
+use crate::common::{Oracle, oracle_environment, parse_fsproj_with_imports};
 use borzoi_msbuild::{ParsedProject, SdkPaths, SdkResolution, SdkResolveError};
 
 /// Source files, as MSBuild text spells them (escaped): the last two name
@@ -638,7 +641,7 @@ pub fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedP
     };
     // The oracle sets `MSBuildSDKsPath` in its own environment, which MSBuild
     // folds in as an initial property; our side sees the same snapshot.
-    let mut environment = super::oracle_environment();
+    let mut environment = oracle_environment();
     environment.insert(
         "MSBuildSDKsPath".to_string(),
         sdks.to_string_lossy().into_owned(),

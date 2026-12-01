@@ -665,6 +665,23 @@ fn each_metadatum_outside_the_grammar_is_its_own_site() {
     }
 }
 
+/// An item's namespace declaration is a metadatum the walk does not read,
+/// and the possible rejection names it with the value it declares.
+#[test]
+fn a_namespace_declaration_is_named_with_its_value() {
+    let body = "<ItemGroup><I Include=\"x\" xmlns=\"@(I-&gt;Substring(0,5))\" /></ItemGroup>";
+    for parsed in both_walkers(&format!("  {body}")) {
+        assert_may_reject_unjudged_metadata(&parsed, body);
+        assert_eq!(
+            parsed.rejection.as_ref().map(|r| &r.cause),
+            Some(&crate::RejectionCause::UnjudgedMetadata {
+                text: "xmlns=\"@(I->Substring(0,5))\"".to_owned()
+            }),
+            "{body}"
+        );
+    }
+}
+
 /// What the walk reads a property function's inputs as must be MSBuild's
 /// before a throw on them is a claim, and the text must be one MSBuild
 /// expands: each of these evaluates in MSBuild (`tests/condition_diff.rs`'s

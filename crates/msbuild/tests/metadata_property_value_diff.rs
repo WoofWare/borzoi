@@ -8,15 +8,18 @@
 //! around its read. This sweep draws every hostile property value
 //! (`hostile::value`, census `compile_order_property_values`) into a property
 //! a metadatum reads, and grades each project with the compile-order harness
-//! (`common::compile_order`): under every installed SDK, the walk either
+//! (`common/compile_order.rs`): under every installed SDK, the walk either
 //! declines or commits to that SDK's MSBuild's compile order, exactly.
 
 use std::collections::BTreeSet;
 
 mod common;
+#[path = "common/compile_order.rs"]
+#[allow(dead_code)] // each importer uses a different subset.
+mod compile_order;
 
 use borzoi_oracle_harness::hostile;
-use common::compile_order::{Commits, Expect, Verdict, grade, project_fixture, xml_escaped};
+use compile_order::{Commits, Expect, Verdict, grade, project_fixture, xml_escaped};
 
 /// A property's value is expanded into a metadatum before its item lists
 /// (`<P>@(Compile->Substring(0,5))</P>` and `M="$(P)"` throw), so the

@@ -2300,8 +2300,16 @@ fn judge_metadata_attributes(
         .into_iter()
         .find(|name| *name == "xmlns" || name.starts_with("xmlns:"))
     {
+        // Shown as written, with the value it declares (the element's own
+        // binding of that prefix), so a diagnostic names the expression.
+        let prefix = declaration.strip_prefix("xmlns:");
+        let value = node
+            .namespaces()
+            .find(|ns| ns.name() == prefix)
+            .map_or("", |ns| ns.uri());
+        let shown = format!("{declaration}=\"{value}\"");
         let at = text_place(node.attributes().len());
-        note_metadata_outside_grammar(state, None, declaration, node.range(), at, of);
+        note_metadata_outside_grammar(state, None, &shown, node.range(), at, of);
     }
 }
 
