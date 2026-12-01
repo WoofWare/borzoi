@@ -43,7 +43,9 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi_msbuild::observed::{Observer, host_fs};
-use borzoi_msbuild::{SdkPathEntry, SdkResolveError, parse_global_json, running_sdk_dir};
+use borzoi_msbuild::{
+    GlobalJsonError, SdkPathEntry, SdkResolveError, parse_global_json, running_sdk_dir,
+};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 
@@ -51,6 +53,12 @@ use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
 const EXCLUDED: &[(Dimension, &str)] = &[(
     Dimension::OverwrittenLater,
     "an `errorMessage` is one string, which no later write puts back",
+)];
+
+/// The hostile values the version dimension does not draw.
+const VERSION_EXCLUDED: &[(Dimension, &str)] = &[(
+    Dimension::OverwrittenLater,
+    "an `sdk.version` is one string, which no later write puts back",
 )];
 
 /// The `sdk` field names the host reads, by their exact case.
@@ -177,6 +185,9 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
 enum Ours {
     /// We refuse the file: no claim.
     Decline,
+    /// We refuse the file, saying its pin is one we do not model, which the
+    /// host may take ([`GlobalJsonError::UnsupportedVersion`]).
+    Unsupported,
     /// We select this SDK, or find none: the first of the file's roots an SDK
     /// the spec admits is installed in, as the LSP's discovery walks them
     /// (`$host$` is `root`, a relative entry is joined to `dir`).
@@ -184,8 +195,10 @@ enum Ours {
 }
 
 fn we_select(root: &Path, dir: &Path, text: &str) -> Ours {
-    let Ok(parsed) = parse_global_json(text) else {
-        return Ours::Decline;
+    let parsed = match parse_global_json(text) {
+        Ok(parsed) => parsed,
+        Err(GlobalJsonError::UnsupportedVersion(_)) => return Ours::Unsupported,
+        Err(_) => return Ours::Decline,
     };
     // A file with no `sdk` block pins nothing: the host's default, as the
     // LSP's discovery reads it.
@@ -492,18 +505,35 @@ fn version_spellings(pin: &str) -> Vec<String> {
 /// The `sdk` blocks of the version dimension: each spelling of the pin
 /// ([`version_spellings`]) with no `rollForward` or each of four, so that
 /// what the host reads of the spelling decides its pick under an exact match,
-/// a patch roll-forward, and a roll to the latest.
+/// a patch roll-forward, and a roll to the latest; and each hostile property
+/// value of `value::alphabet()`, rendered over the pin, with no `rollForward`
+/// and with `disable`.
 fn version_cases(pin: &str) -> Vec<(String, BTreeSet<Dimension>)> {
+    let block = |spelling: &str, roll_forward: &str| {
+        let version = format!(r#""version":{}"#, json_string(spelling));
+        if roll_forward.is_empty() {
+            version
+        } else {
+            format!(r#"{version},"rollForward":"{roll_forward}""#)
+        }
+    };
     let mut out = Vec::new();
     for spelling in version_spellings(pin) {
-        let version = format!(r#""version":{}"#, json_string(&spelling));
         for roll_forward in ["", "disable", "patch", "latestFeature", "latestMajor"] {
-            let block = if roll_forward.is_empty() {
-                version.clone()
-            } else {
-                format!(r#"{version},"rollForward":"{roll_forward}""#)
-            };
-            out.push((block, BTreeSet::new()));
+            out.push((block(&spelling, roll_forward), BTreeSet::new()));
+        }
+    }
+    let excluded: BTreeSet<Dimension> = VERSION_EXCLUDED.iter().map(|(d, _)| *d).collect();
+    for entry in value::alphabet().entries() {
+        if excluded.contains(&entry.dimension) {
+            continue;
+        }
+        let spelling = entry.value.render(pin);
+        for roll_forward in ["", "disable"] {
+            out.push((
+                block(&spelling, roll_forward),
+                BTreeSet::from([entry.dimension]),
+            ));
         }
     }
     out
@@ -514,8 +544,10 @@ fn version_cases(pin: &str) -> Vec<(String, BTreeSet<Dimension>)> {
 enum Declines {
     /// We select exactly where the host takes the file's settings.
     Forbidden,
-    /// We may decline where the host takes them, never select where it
-    /// discards them.
+    /// We may decline where the host takes them, saying the pin is one we do
+    /// not model ([`Ours::Unsupported`]), and never select where it discards
+    /// them. Any other refusal says the file is invalid, and must be one the
+    /// host discards.
     Allowed,
 }
 
@@ -578,7 +610,11 @@ fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Decline
         }
         let wrong = match declines {
             Declines::Forbidden => theirs.accepted != selected,
-            Declines::Allowed => selected && !theirs.accepted,
+            Declines::Allowed => match ours {
+                Ours::Selected(_) => !theirs.accepted,
+                Ours::Decline => theirs.accepted,
+                Ours::Unsupported => false,
+            },
         };
         if wrong {
             violations.push(format!(
@@ -642,15 +678,22 @@ fn each_sdk_field_is_honoured_exactly_when_the_host_honours_it() {
     );
 }
 
-/// Under every spelling of [`version_spellings`], the pin is honoured only
-/// where the host honours it, and selects the SDK the host runs: a spelling
-/// the host refuses makes it discard the file, which we must decline. The
-/// pin's own spelling commits under every `rollForward`; the spellings the
-/// host honours and we decline are printed, as the decline's cost.
+/// Under every spelling of [`version_spellings`] and every hostile property
+/// value, the pin is honoured only where the host honours it, and selects the
+/// SDK the host runs: a spelling the host refuses makes it discard the file,
+/// which we must decline. The pin's own spelling commits under every
+/// `rollForward`; the spellings the host honours and we decline are printed,
+/// as the decline's cost. Each hostile value is recorded in the census once
+/// the version parser has read it.
 #[test]
 fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
     let (root, _, pin) = setup();
     let cases = version_cases(&pin);
+    let census = coverage::open(
+        "crates/msbuild/tests/global_json_host_field_diff.rs",
+        "global_json_version",
+        VERSION_EXCLUDED,
+    );
     let Graded {
         honoured,
         committed,
@@ -671,6 +714,13 @@ fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
     assert_eq!(
         own_spelling, ["commit"; 5],
         "the pin's own spelling commits under every rollForward"
+    );
+    for ((_, hostile), outcome) in cases.iter().zip(&outcomes) {
+        census.reached(hostile, outcome);
+    }
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
+         global_json_host_field_diff each_version_spelling",
     );
     eprintln!(
         "version spellings: the host honours {honoured}, we commit {committed}, \

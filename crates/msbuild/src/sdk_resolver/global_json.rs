@@ -159,10 +159,16 @@ pub enum GlobalJsonError {
     /// `8.0`, `8.0.0.0`, `8.0.99`, etc. are all rejected even though
     /// `SdkVersion::parse` (which is looser, since it doubles as the
     /// directory-name reader) would accept them. A numeric part with a
-    /// sign or a leading zero, which the host also rejects, lands here,
-    /// and so does one above `i32::MAX` or a build-metadata suffix, which
-    /// the host takes in ways not modelled.
+    /// sign or a leading zero, which the host also rejects, lands here.
     InvalidVersion(String),
+    /// `sdk.version` is a pin discovery does not model, which the .NET host
+    /// may take: a numeric part above `i32::MAX` (the host wraps one past
+    /// 2³², and takes one past 2⁶⁴ or refuses it by the part and the
+    /// `rollForward`), or a well-formed build-metadata suffix (which the host
+    /// takes, and which takes part in its exact match; [`SdkVersion`] holds
+    /// none). The file declines rather than select an SDK the host may not
+    /// run, and without calling a pin the host may honour invalid.
+    UnsupportedVersion(String),
     /// `sdk.rollForward` was present but didn't name a policy. .NET's
     /// nine documented values are matched case-insensitively
     /// (`latestPatch`, `latestMajor`, …); anything else lands here.
@@ -207,6 +213,11 @@ impl std::fmt::Display for GlobalJsonError {
             GlobalJsonError::InvalidVersion(v) => {
                 write!(f, "sdk.version is not a valid version: {v:?}")
             }
+            GlobalJsonError::UnsupportedVersion(v) => write!(
+                f,
+                "sdk.version {v:?} is a pin borzoi does not model (a build-metadata suffix, or \
+                 a number above 2147483647), though the .NET host may accept it"
+            ),
             GlobalJsonError::InvalidRollForward(v) => {
                 write!(f, "sdk.rollForward is not a known policy: {v:?}")
             }
@@ -462,14 +473,31 @@ fn parse_sdk_block(
             // form that tolerates 1+ components. Without this check,
             // `8.0.100.0` would normalise to `8.0.100` and silently
             // resolve a different SDK from what the user wrote.
-            let numeric_part = s.split_once('-').map(|(head, _)| head).unwrap_or(s);
+            let (core, build) = match s.split_once('+') {
+                Some((core, build)) => (core, Some(build)),
+                None => (s.as_str(), None),
+            };
+            let numeric_part = core.split_once('-').map(|(head, _)| head).unwrap_or(core);
             if numeric_part.split('.').count() != 3
                 || !numeric_part.split('.').all(host_pin_component)
             {
                 return Err(GlobalJsonError::InvalidVersion(s.clone()));
             }
-            let parsed =
-                SdkVersion::parse(s).ok_or_else(|| GlobalJsonError::InvalidVersion(s.clone()))?;
+            if !numeric_part
+                .split('.')
+                .all(|part| part.parse::<i32>().is_ok())
+            {
+                return Err(GlobalJsonError::UnsupportedVersion(s.clone()));
+            }
+            let parsed = SdkVersion::parse(core)
+                .ok_or_else(|| GlobalJsonError::InvalidVersion(s.clone()))?;
+            match build {
+                None => {}
+                Some(build) if build_metadata(build) => {
+                    return Err(GlobalJsonError::UnsupportedVersion(s.clone()));
+                }
+                Some(_) => return Err(GlobalJsonError::InvalidVersion(s.clone())),
+            }
             // .NET SDK feature bands start at `x.y.100`. Versions like
             // `8.0`, `8.0.0`, or `8.0.99` are syntactically parseable but
             // can't refer to any real installed SDK, so the .NET host
@@ -717,17 +745,26 @@ pub fn find_global_json(
 }
 
 /// Whether `component`, one numeric part of `sdk.version`, is spelt as the
-/// .NET host reads one, as a value it means by it: ASCII digits, with no
-/// sign and no leading zero (the host discards a file whose pin has either),
-/// and at most `i32::MAX`. The host takes larger values in ways no
-/// resolution here models (one past 2³² wraps to its value modulo 2³²; one
-/// past 2⁶⁴ matches nothing exactly yet rolls forward), so a pin holding one
-/// is refused, which declines. Probed against the .NET 11 host by
-/// `global_json_host_field_diff`'s version dimension.
+/// .NET host takes one: ASCII digits, with no sign and no leading zero (the
+/// host discards a file whose pin has either). Probed against the .NET 11
+/// host by `global_json_host_field_diff`'s version dimension. Whether the
+/// value is one discovery models is the caller's question
+/// ([`GlobalJsonError::UnsupportedVersion`]).
 fn host_pin_component(component: &str) -> bool {
     let digits = !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit());
-    let no_leading_zero = component == "0" || !component.starts_with('0');
-    digits && no_leading_zero && component.parse::<i32>().is_ok()
+    digits && (component == "0" || !component.starts_with('0'))
+}
+
+/// Whether `build`, what follows a pin's `+`, is SemVer build metadata as the
+/// .NET host takes it: dot-separated identifiers of ASCII alphanumerics and
+/// `-`, none empty (leading zeros allowed).
+fn build_metadata(build: &str) -> bool {
+    build.split('.').all(|identifier| {
+        !identifier.is_empty()
+            && identifier
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 /// Map the documented `rollForward` values to [`RollForward`].
