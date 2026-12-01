@@ -1361,7 +1361,8 @@ fn msbuild_rejects(fixture: &Fixture) -> Vec<(String, bool, Option<RejectionCert
 ///   graded against each; one outside it declines under every SDK, claiming
 ///   no certain rejection where the SDK's MSBuild accepts it; and one that
 ///   throws is rejected by every SDK's MSBuild, which shows the place
-///   evaluates the text it holds;
+///   evaluates the text it holds (but for an item list in a definition's
+///   metadatum, which the loader refuses before any evaluation);
 /// - in the SDK, the walk keeps the assumption that SDK content does not
 ///   throw on the values it is given (#1094): one that throws is out of the
 ///   claim and not drawn there, and the rest commit under every SDK, their
@@ -1438,9 +1439,15 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     // A decline says nothing of how sure the walk is that
                     // MSBuild rejects: where MSBuild accepts the project, the
                     // walk must not claim it is rejected.
-                    if meta.throws || (!in_sdk && !in_grammar) {
+                    // A throwing text's rejection witnesses that the place
+                    // evaluates it, but for an item list in a definition's
+                    // metadatum, which MSBuild's loader refuses before any
+                    // evaluation (MSB4164), whatever the list: the loader's
+                    // one rule on metadata text (`loader`).
+                    let witnesses = meta.throws && !definition_reads_a_list;
+                    if witnesses || (!in_sdk && !in_grammar) {
                         for (version, rejects, ours) in msbuild_rejects(&fixture) {
-                            if meta.throws && !rejects {
+                            if witnesses && !rejects {
                                 failures.push(format!(
                                     "{:?} in the {side}, on {item}: MSBuild {version} accepts \
                                      it, so the place does not evaluate it\n{placed}",
