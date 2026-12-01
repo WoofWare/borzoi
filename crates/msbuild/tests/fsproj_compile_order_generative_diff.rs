@@ -1526,43 +1526,44 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     let witnesses = meta.throws
                         && !definition_reads_a_list
                         && (!PARSE_ONLY_PLACEMENTS.contains(&index) || meta.malformed);
-                    if witnesses || !in_sdk {
-                        for (version, rejects, ours) in msbuild_rejects(&fixture) {
-                            // Where design-time MSBuild rejects the project,
-                            // a commit is wrong however the build grades its
-                            // order.
-                            if !in_sdk && rejects && ours.is_none() {
-                                failures.push(format!(
-                                    "{:?} in the project, on {item}: MSBuild {version} rejects \
-                                     it in design-time evaluation, and the walk does not \
-                                     withdraw the project\n{placed}",
-                                    meta.text
-                                ));
-                            }
-                            if witnesses && !rejects {
-                                failures.push(format!(
-                                    "{:?} in the {side}, on {item}: MSBuild {version} accepts \
-                                     it, so the place does not evaluate it\n{placed}",
-                                    meta.text
-                                ));
-                            }
-                            if !rejects && ours == Some(RejectionCertainty::Certain) {
-                                failures.push(format!(
-                                    "{:?} in the {side}, on {item}: MSBuild {version} accepts \
-                                     it, and the walk claims it rejects it\n{placed}",
-                                    meta.text
-                                ));
-                            }
-                            // Outside the grammar the walk withdraws the
-                            // project, not the compile order alone.
-                            if !in_sdk && !in_grammar && ours.is_none() {
-                                failures.push(format!(
-                                    "{:?} in the project, on {item}: SDK {version}'s walk \
-                                     declines the order and does not withdraw the \
-                                     project\n{placed}",
-                                    meta.text
-                                ));
-                            }
+                    // Every cell, the SDK's included, is held to design-time
+                    // MSBuild: a decline of the order may stand, a certain
+                    // rejection it does not make may not.
+                    for (version, rejects, ours) in msbuild_rejects(&fixture) {
+                        // Where design-time MSBuild rejects the project,
+                        // a commit is wrong however the build grades its
+                        // order.
+                        if !in_sdk && rejects && ours.is_none() {
+                            failures.push(format!(
+                                "{:?} in the project, on {item}: MSBuild {version} rejects \
+                                 it in design-time evaluation, and the walk does not \
+                                 withdraw the project\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        if witnesses && !rejects {
+                            failures.push(format!(
+                                "{:?} in the {side}, on {item}: MSBuild {version} accepts \
+                                 it, so the place does not evaluate it\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        if !rejects && ours == Some(RejectionCertainty::Certain) {
+                            failures.push(format!(
+                                "{:?} in the {side}, on {item}: MSBuild {version} accepts \
+                                 it, and the walk claims it rejects it\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        // Outside the grammar the walk withdraws the
+                        // project, not the compile order alone.
+                        if !in_sdk && !in_grammar && ours.is_none() {
+                            failures.push(format!(
+                                "{:?} in the project, on {item}: SDK {version}'s walk \
+                                 declines the order and does not withdraw the \
+                                 project\n{placed}",
+                                meta.text
+                            ));
                         }
                     }
                 }
