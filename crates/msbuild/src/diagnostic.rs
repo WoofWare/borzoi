@@ -307,11 +307,15 @@ pub enum RejectionCause {
     /// `expression` is the `$(…)` text.
     ThrowingExpression { expression: String },
     /// An item metadatum the project writes, outside the closed grammar of
-    /// metadata text whose evaluation cannot throw (literal text, `$(Name)`,
-    /// unqualified `%(Name)`, concatenated): an item list or transform, an
-    /// item or property function, a qualified metadata reference, or text the
-    /// grammar does not parse, any of which MSBuild may throw evaluating
-    /// (MSB4184). `text` is the metadatum's text, a bounded preview. Always
+    /// metadata text whose evaluation cannot throw: literal text holding no
+    /// `@`, a `$(Name)` read of a property the walk is certain of whose value
+    /// holds no `@`, and, in an item's metadatum but not an item definition's,
+    /// a plain item list `@(Type)` or `@(Type, 'sep')`, concatenated. Outside
+    /// it are any metadata reference, a transform, an item or property
+    /// function, a read of a property the walk is not certain of, text the
+    /// walk does not read as MSBuild does, and text the grammar does not
+    /// parse, any of which MSBuild may throw evaluating (MSB4184). `text` is
+    /// the metadatum's text, a bounded preview. Always
     /// [`RejectionCertainty::Possible`]. A metadatum the SDK writes is not
     /// judged so: the SDK's own bodies call such functions on the values
     /// they are given, which the walk takes not to throw (#1094).

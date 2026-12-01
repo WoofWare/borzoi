@@ -2135,12 +2135,6 @@ const METADATA_TEXTS: &[MetadataText] = &[
     },
 ];
 
-/// An item list spelt with a character reference in an item definition's
-/// metadatum, which MSBuild refuses and the loader, checking the raw source,
-/// misses (#1256). In the project the grammar declines it; in the SDK the
-/// walk commits, and the grid pins that as wrong until the loader closes it.
-const LOADER_DEFINITION_LIST_GAP: &str = "&#64;(Compile, ',')";
-
 /// Where [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]
 /// writes a metadatum `Meta` holding `text` on an item of `item`: an
 /// `Include`'s attribute or element, the attribute of an `Update` of an item
@@ -2202,7 +2196,6 @@ fn project_fixture(body: &str) -> Fixture {
 #[test]
 fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
     let mut failures = Vec::new();
-    let mut loader_gap_cells = 0;
     for meta in METADATA_TEXTS {
         for item in ["Compile", "Other"] {
             for in_sdk in [false, true] {
@@ -2218,6 +2211,12 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     // loader's to judge in the SDK.
                     let reads_a_list = meta.text.contains("@(") || meta.text.contains("&#64;(");
                     let definition_reads_a_list = index == 3 && reads_a_list;
+                    // One spelt with a reference, in the SDK, is the loader's
+                    // gap (#1256), which checks the raw source: out of this
+                    // claim, and not drawn.
+                    if in_sdk && definition_reads_a_list && meta.text.contains("&#64;(") {
+                        continue;
+                    }
                     let placed: &'static str = Box::leak(placement.into_boxed_str());
                     let base: &'static str = Box::leak(
                         format!("{METADATA_PROPERTIES}\n    <Compile Include=\"B.fs;A.fs\" />")
@@ -2252,19 +2251,6 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     };
                     let side = if in_sdk { "SDK" } else { "project" };
                     let failed = grade(&fixture).failures(expect);
-                    if in_sdk && definition_reads_a_list && LOADER_DEFINITION_LIST_GAP == meta.text
-                    {
-                        // The loader's gap (#1256), pinned until it closes.
-                        if failed.is_empty() {
-                            failures.push(format!(
-                                "{:?} in the SDK, on {item}: the loader gap #1256 closed; \
-                                 remove its pin\n{placed}",
-                                meta.text
-                            ));
-                        }
-                        loader_gap_cells += 1;
-                        continue;
-                    }
                     if !failed.is_empty() {
                         failures.push(format!(
                             "{:?} in the {side}, on {item}: {failed:?}\n{placed}",
@@ -2289,10 +2275,6 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
             }
         }
     }
-    assert_eq!(
-        loader_gap_cells, 2,
-        "the loader gap's cells, on each item type"
-    );
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
