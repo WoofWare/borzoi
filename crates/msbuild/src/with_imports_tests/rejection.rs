@@ -1580,10 +1580,14 @@ fn a_leaf_on_a_value_the_walk_is_not_sure_of_decides_nothing_after_it() {
     }
 }
 
-/// An `Update` under a gate certainly false applies nowhere, so MSBuild
-/// expands none of its metadata.
+/// An `Update` under a gate certainly false applies nowhere, so MSBuild runs
+/// none of its metadata's functions and no throw is claimed. Design-time
+/// evaluation still expands the metadata's properties as it collects their
+/// references (a malformed one throws), so a metadatum outside the no-throw
+/// grammar is a possible rejection there: here a documented over-decline
+/// (#1253), the indexer being one MSBuild does not run.
 #[test]
-fn an_update_under_a_false_gate_expands_no_metadata() {
+fn an_update_under_a_false_gate_runs_no_metadata() {
     for body in [
         "<ItemGroup><I Include=\"x\" /><I Update=\"x\" Condition=\"false\" M=\"$(P[9])\" /></ItemGroup>",
         "<ItemGroup><I Include=\"x\" /></ItemGroup><ItemGroup Condition=\"false\"><I Update=\"x\" M=\"$(P[9])\" /></ItemGroup>",
@@ -1591,7 +1595,7 @@ fn an_update_under_a_false_gate_expands_no_metadata() {
     ] {
         let body = format!("<PropertyGroup><P>a</P></PropertyGroup>{body}");
         for parsed in both_walkers(&format!("  {body}")) {
-            assert_eq!(parsed.rejection, None, "{body}: {:#?}", parsed.diagnostics);
+            assert_may_reject_unjudged_metadata(&parsed, &body);
         }
     }
 }
