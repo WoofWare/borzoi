@@ -366,3 +366,52 @@ fn workspace_symbols_skip_only_the_undecided_file() {
     assert!(names.iter().any(|n| n == "decidedValue"), "{names:?}");
     assert!(!names.iter().any(|n| n == "undecidedValue"), "{names:?}");
 }
+
+/// A decided parse takes the branch its verdict selects, not merely some
+/// branch: go-to-definition on a use whose definition is in a different arm
+/// under each verdict jumps to the `#if FOO` arm where the `Certain` list
+/// defines `FOO`, and to the `#else` arm where no project defines it.
+#[test]
+fn a_decided_parse_takes_the_branch_its_verdict_selects() {
+    let text = "#if FOO\nlet branchy = 1\n#else\nlet branchy = 2\n#endif\nlet usage = branchy\n";
+    for (state_kind, arm_line) in [(DefinesState::Certain, 1), (DefinesState::NoProject, 3)] {
+        let tmp = TempDir::new().unwrap();
+        let dir = host_fs::canonicalize(tmp.path()).unwrap();
+        let project = dir.join("App.fsproj");
+        if let Some(xml) = state_kind.project() {
+            fs::write(&project, xml).unwrap();
+        }
+        let file = dir.join("Lib.fs");
+        fs::write(&file, text).unwrap();
+        let mut state = State::default().with_ownership_ceiling(&dir);
+        if state_kind.project().is_some() {
+            assert!(state_kind.reached_by(state.workspace.project_evaluation(&project)));
+        }
+        let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
+        state.docs.insert(uri.clone(), text.to_string());
+        let outcome = definition::handle(
+            &mut state,
+            GotoDefinitionParams {
+                text_document_position_params: at(
+                    &uri,
+                    Position {
+                        line: 5,
+                        character: 12,
+                    },
+                ),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        );
+        let line = match outcome {
+            definition::DefinitionOutcome::Ready(Some(
+                lsp_types::GotoDefinitionResponse::Scalar(location),
+            )) => location.range.start.line,
+            definition::DefinitionOutcome::Ready(Some(
+                lsp_types::GotoDefinitionResponse::Array(locations),
+            )) if locations.len() == 1 => locations[0].range.start.line,
+            _ => panic!("{state_kind:?}: no single definition"),
+        };
+        assert_eq!(line, arm_line, "{state_kind:?}");
+    }
+}

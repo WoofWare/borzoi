@@ -8374,6 +8374,19 @@ mod tests {
                     decided: DecidedSymbols::Only(implicit_symbols(false)),
                 }
             );
+            // The body still walked: the project evaluated, the SDK's absence
+            // recorded, rather than the evaluation failing.
+            let ProjectEvaluation::Evaluated { parsed, .. } = ws.project_evaluation(&proj) else {
+                panic!("the project evaluates without its SDK");
+            };
+            assert!(
+                parsed.diagnostics.iter().any(|d| matches!(
+                    d.kind,
+                    borzoi_msbuild::DiagnosticKind::SdkResolverAbsent { .. }
+                )),
+                "{:?}",
+                parsed.diagnostics
+            );
         }
 
         #[test]
@@ -8406,6 +8419,19 @@ mod tests {
                     symbols: implicit_symbols(false),
                     decided: DecidedSymbols::Only(implicit_symbols(false)),
                 }
+            );
+            // The body still walked: the project evaluated, the missing SDK
+            // recorded, rather than the evaluation failing.
+            let ProjectEvaluation::Evaluated { parsed, .. } = ws.project_evaluation(&proj) else {
+                panic!("the project evaluates without its SDK");
+            };
+            assert!(
+                parsed
+                    .diagnostics
+                    .iter()
+                    .any(|d| matches!(d.kind, borzoi_msbuild::DiagnosticKind::SdkNotFound { .. })),
+                "{:?}",
+                parsed.diagnostics
             );
         }
 
