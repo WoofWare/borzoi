@@ -1370,8 +1370,13 @@ const METADATA_TEXTS: &[MetadataText] = &[
 /// `Include`'s namespace declaration, which MSBuild expands as a metadatum
 /// and the walk does not read ([`NAMESPACE_PLACEMENT`]); and an `Include`'s
 /// element under a false condition, whose properties MSBuild expands as it
-/// collects the item's metadata references.
-fn metadata_placements(item: &str, text: &str) -> [String; 6] {
+/// collects the item's metadata references; an `Include` under a false
+/// condition of its own or of its group, which design-time evaluation
+/// evaluates; and an `Update` under either, whose metadata references
+/// design-time evaluation collects ([`PARSE_ONLY_PLACEMENTS`]). Remove items,
+/// definitions under false gates, untaken `Choose` arms and targets throw on
+/// none of the grid's texts in design-time evaluation (probed).
+fn metadata_placements(item: &str, text: &str) -> [String; 10] {
     [
         format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
         format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
@@ -1381,6 +1386,16 @@ fn metadata_placements(item: &str, text: &str) -> [String; 6] {
         ),
         format!("    <{item} Include=\"C.fs\" xmlns=\"{text}\" />"),
         format!("    <{item} Include=\"C.fs\"><Meta Condition=\"false\">{text}</Meta></{item}>"),
+        format!("    <{item} Include=\"C.fs\" Condition=\"false\" Meta=\"{text}\" />"),
+        format!(
+            "  </ItemGroup>\n  <ItemGroup Condition=\"false\"><{item} Include=\"C.fs\" Meta=\"{text}\" /></ItemGroup>\n  <ItemGroup>"
+        ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\" Meta=\"{text}\" />"
+        ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n  </ItemGroup>\n  <ItemGroup Condition=\"false\"><{item} Update=\"D.fs\" Meta=\"{text}\" /></ItemGroup>\n  <ItemGroup>"
+        ),
     ]
 }
 
@@ -1389,10 +1404,18 @@ fn metadata_placements(item: &str, text: &str) -> [String; 6] {
 /// a declaration the walk does not read is outside this claim.
 const NAMESPACE_PLACEMENT: usize = 4;
 
-/// The index of [`metadata_placements`]' false-gated metadatum: MSBuild
-/// expands its properties, so a malformed one throws there, but evaluates
-/// nothing, so no other throws.
+/// The indices of [`metadata_placements`]' places that write the text as an
+/// attribute's value: the rest write it as an element's.
+const ATTRIBUTE_PLACEMENTS: [usize; 7] = [0, 2, NAMESPACE_PLACEMENT, 6, 7, 8, 9];
+
+/// The index of [`metadata_placements`]' false-gated metadatum.
 const FALSE_GATED_PLACEMENT: usize = 5;
+
+/// The indices of [`metadata_placements`]' places MSBuild expands the
+/// properties of, as it collects metadata references, but evaluates nothing
+/// at: a false-gated metadatum and a false-gated `Update`. A malformed text
+/// throws there; no other.
+const PARSE_ONLY_PLACEMENTS: [usize; 3] = [FALSE_GATED_PLACEMENT, 8, 9];
 
 /// The item metadata the walk passes without knowing its value is a closed
 /// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
@@ -1436,7 +1459,10 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     if in_sdk && definition_reads_a_list && meta.text.contains("&#64;(") {
                         continue;
                     }
-                    if in_sdk && index == NAMESPACE_PLACEMENT {
+                    // The SDK draws the evaluated places and the
+                    // false-gated metadatum; the namespace declaration and the
+                    // gated items are the project's.
+                    if in_sdk && index >= NAMESPACE_PLACEMENT && index != FALSE_GATED_PLACEMENT {
                         continue;
                     }
                     let placed: &'static str = Box::leak(placement.into_boxed_str());
@@ -1460,7 +1486,7 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                         }
                     };
                     let in_grammar = meta.in_grammar
-                        && (meta.read_in_attributes || !matches!(index, 0 | 2))
+                        && (meta.read_in_attributes || !ATTRIBUTE_PLACEMENTS.contains(&index))
                         && !definition_reads_a_list
                         && index != NAMESPACE_PLACEMENT;
                     let expect = match (in_sdk, in_grammar) {
@@ -1487,12 +1513,13 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     // evaluates it, but for an item list in a definition's
                     // metadatum, which MSBuild's loader refuses before any
                     // evaluation (MSB4164), whatever the list: the loader's
-                    // one rule on metadata text (`loader`); and but for a
-                    // false-gated metadatum, where only a malformed text
-                    // throws.
+                    // one rule on metadata text (`loader`); and but at a
+                    // place MSBuild only parses ([`PARSE_ONLY_PLACEMENTS`]),
+                    // where only a malformed text throws. The rejection is
+                    // design-time evaluation's ([`msbuild_rejects`]).
                     let witnesses = meta.throws
                         && !definition_reads_a_list
-                        && (index != FALSE_GATED_PLACEMENT || meta.malformed);
+                        && (!PARSE_ONLY_PLACEMENTS.contains(&index) || meta.malformed);
                     if witnesses || (!in_sdk && !in_grammar) {
                         for (version, rejects, ours) in msbuild_rejects(&fixture) {
                             if witnesses && !rejects {

@@ -2597,6 +2597,9 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
             })
         };
         if attribute(item, "Include").is_none() && (ruled_out(node) || ruled_out(item)) {
+            // Design-time evaluation still collects the `Update`'s metadata
+            // references, expanding their properties (`$(P[1)` throws).
+            note_unevaluated_metadata_outside_grammar(item, state);
             continue;
         }
         judge_metadata_attributes(item, metadata_reached, state, MetadataOf::Item);
@@ -2611,23 +2614,61 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
                 // item's metadata references, whatever the metadatum's own
                 // condition holds (`<M Condition="false">$(P[1)</M>` throws),
                 // so one outside the grammar may make it reject there too.
-                None => {
-                    let at = text_at(metadata, None);
-                    let source = element_content_source(metadata);
-                    let text = element_inner_contents(metadata);
-                    let shown = text.as_deref().unwrap_or(source);
-                    note_metadata_outside_grammar(
-                        state,
-                        text.as_deref(),
-                        shown,
-                        metadata.range(),
-                        at,
-                        MetadataOf::Item,
-                    );
-                }
+                None => note_element_outside_grammar(metadata, state),
             }
         }
     }
+}
+
+/// Note each metadatum of the item at `node` outside the no-throw grammar,
+/// attribute or child, for an item MSBuild does not evaluate but whose
+/// metadata references design-time evaluation collects, expanding their
+/// properties: an `Update` under a false condition. Design-time evaluation
+/// throws there on a malformed text (`$(P[1)`), never on a function it would
+/// have to run, which the grammar does not tell apart (over-declined, #1253).
+/// `fsproj_compile_order_generative_diff`'s metadata grid holds every gate
+/// an item, its group or its metadatum can sit behind to design-time
+/// MSBuild; an `Update`'s is the one besides the metadatum's own.
+fn note_unevaluated_metadata_outside_grammar(node: Node<'_, '_>, state: &mut State<'_>) {
+    for (place, attr) in node.attributes().enumerate() {
+        if attr.namespace().is_none()
+            && item_attribute(node, attr.name()) == ItemAttribute::Metadata
+        {
+            let raw = crate::document::attribute(node, attr.name()).unwrap_or_default();
+            let text = metadata_attribute(node, &attr);
+            let shown = text.as_deref().unwrap_or(&raw);
+            let at = text_place(place);
+            note_metadata_outside_grammar(
+                state,
+                text.as_deref(),
+                shown,
+                node.range(),
+                at,
+                MetadataOf::Item,
+            );
+        }
+    }
+    for metadata in node.children().filter(Node::is_element) {
+        note_element_outside_grammar(metadata, state);
+    }
+}
+
+/// Note the item metadatum `metadata`, a child element, outside the no-throw
+/// grammar, without judging its throws: for one MSBuild does not evaluate
+/// but whose properties it expands.
+fn note_element_outside_grammar(metadata: Node<'_, '_>, state: &mut State<'_>) {
+    let at = text_at(metadata, None);
+    let source = element_content_source(metadata);
+    let text = element_inner_contents(metadata);
+    let shown = text.as_deref().unwrap_or(source);
+    note_metadata_outside_grammar(
+        state,
+        text.as_deref(),
+        shown,
+        metadata.range(),
+        at,
+        MetadataOf::Item,
+    );
 }
 
 /// Judge the `<ItemDefinitionGroup>` at `node`, which MSBuild reaches as

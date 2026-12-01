@@ -877,16 +877,20 @@ pub fn xml_escaped(text: &str) -> String {
 }
 
 /// Under each SDK, in version order: the SDK's version, whether its MSBuild
-/// rejects `fixture`, and how certain the walk is that it does.
+/// rejects `fixture` in design-time evaluation, which the walk's rejection
+/// model is held to (a build may accept what it rejects: a false-gated
+/// `Update`'s malformed metadatum), and how certain the walk is that it does.
 pub fn msbuild_rejects(fixture: &Fixture) -> Vec<(String, bool, Option<RejectionCertainty>)> {
     shared()
         .sdks
         .iter()
         .map(|sdk| {
             let (laid, parsed) = write_and_parse(fixture, sdk);
+            let xml = borzoi_msbuild::observed::host_fs::read_to_string(&laid.proj)
+                .expect("read the laid-out project");
             let rejects = sdk
                 .oracle()
-                .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
+                .project_design_time(&xml, &[], Some(&laid.proj), &[])
                 .is_none();
             let ours = parsed.rejection.as_ref().map(|r| r.certainty);
             (sdk.version.clone(), rejects, ours)
