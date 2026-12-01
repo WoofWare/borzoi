@@ -2722,11 +2722,15 @@ fn property_functions_msbuild_throws_on_reject_where_it_evaluates_them() {
                 .to_owned(),
             Some(Certain),
         ),
+        // MSBuild does not evaluate the function under the false condition,
+        // but a metadatum outside the no-throw grammar is a possible rejection
+        // whatever its condition (a malformed one throws there): a documented
+        // over-decline (#1253).
         (
             "<PropertyGroup><P>a;b</P></PropertyGroup>\
              <ItemGroup><I Include=\"x\"><M Condition=\"false\">$(P.Split(';')[3])</M></I></ItemGroup>"
                 .to_owned(),
-            None,
+            Some(Possible),
         ),
         // A function the walk does not model, which MSBuild throws on, in a
         // condition: a Possible site.
