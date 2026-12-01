@@ -18,8 +18,11 @@ mod common;
 #[allow(dead_code)] // each importer uses a different subset.
 mod compile_order;
 
+use borzoi_msbuild::RejectionCertainty;
 use borzoi_oracle_harness::hostile;
-use compile_order::{Commits, Expect, Verdict, grade, project_fixture, xml_escaped};
+use compile_order::{
+    Commits, Expect, Verdict, grade, msbuild_rejects, project_fixture, xml_escaped,
+};
 
 /// A property's value is expanded into a metadatum before its item lists
 /// (`<P>@(Compile->Substring(0,5))</P>` and `M="$(P)"` throw), so the
@@ -87,15 +90,31 @@ fn property_values_never_make_the_grammar_throw() {
             ("@$(P)", false),
         ] {
             // `I` is the item the alphabet's item expressions name.
-            let graded = grade(&project_fixture(&format!(
+            let fixture = project_fixture(&format!(
                 "  </ItemGroup>\n  <PropertyGroup>{writes}</PropertyGroup>\n  <ItemGroup>\n    <I Include=\"i\" />\n    <Other Include=\"C.fs\" Meta=\"{read}\" />"
-            )));
+            ));
+            let graded = grade(&fixture);
             let expect = match (index, plain_commits) {
                 (0, true) => Expect::Commits(Commits::EVERY_SDK),
                 (0, false) => Expect::Commits(Commits::NO_SDK),
                 _ => Expect::AnyVerdict,
             };
-            let wrong = graded.failures(expect);
+            let mut wrong = graded.failures(expect);
+            // A decline of the order alone would still publish the rest of a
+            // project MSBuild rejects: where it rejects, the walk withdraws
+            // the project; where it accepts, it claims no certain rejection.
+            for (version, rejects, ours) in msbuild_rejects(&fixture) {
+                if rejects && ours.is_none() {
+                    wrong.push(format!(
+                        "SDK {version}: MSBuild rejects it, and the walk does not withdraw the project"
+                    ));
+                }
+                if !rejects && ours == Some(RejectionCertainty::Certain) {
+                    wrong.push(format!(
+                        "SDK {version}: MSBuild accepts it, and the walk claims it rejects it"
+                    ));
+                }
+            }
             if !wrong.is_empty() {
                 failures.push(format!("{writes} read as {read:?} ({why}): {wrong:?}"));
             }

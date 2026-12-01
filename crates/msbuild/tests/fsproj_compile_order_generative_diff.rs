@@ -78,7 +78,8 @@ use borzoi_msbuild::RejectionCertainty;
 use compile_order::{
     Boundary, Commits, Cond, Expect, FILES, Fixture, Graded, Group, IncludeSpec, ItemDecl,
     ItemType, ORDERS, OrderMeta, OrderValue, PROP_NAMES, PropValue, PropWrite, SdkOracle, Spelling,
-    UpdateSpec, Verdict, full_path, grade, project_fixture, shared, write_and_parse,
+    UpdateSpec, Verdict, full_path, grade, msbuild_rejects, project_fixture, shared,
+    write_and_parse,
 };
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
@@ -1332,24 +1333,6 @@ fn metadata_placements(item: &str, text: &str) -> [String; 5] {
 /// grammar in the project whatever it holds, and not drawn in the SDK, where
 /// a declaration the walk does not read is outside this claim.
 const NAMESPACE_PLACEMENT: usize = 4;
-
-/// Under each SDK, in version order: the SDK's version, whether its MSBuild
-/// rejects `fixture`, and how certain the walk is that it does.
-fn msbuild_rejects(fixture: &Fixture) -> Vec<(String, bool, Option<RejectionCertainty>)> {
-    shared()
-        .sdks
-        .iter()
-        .map(|sdk| {
-            let (laid, parsed) = write_and_parse(fixture, sdk);
-            let rejects = sdk
-                .oracle()
-                .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
-                .is_none();
-            let ours = parsed.rejection.as_ref().map(|r| r.certainty);
-            (sdk.version.clone(), rejects, ours)
-        })
-        .collect()
-}
 
 /// The item metadata the walk passes without knowing its value is a closed
 /// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
