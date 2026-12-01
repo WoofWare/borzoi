@@ -2136,10 +2136,12 @@ const METADATA_TEXTS: &[MetadataText] = &[
 ];
 
 /// Where [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]
-/// writes a metadatum `Meta` holding `text` on an item of `item`: an
+/// writes a metadatum holding `text` on an item of `item`: `Meta` as an
 /// `Include`'s attribute or element, the attribute of an `Update` of an item
-/// written just before it, or an item definition's element.
-fn metadata_placements(item: &str, text: &str) -> [String; 4] {
+/// written just before it, or an item definition's element; and the
+/// `Include`'s namespace declaration, which MSBuild expands as a metadatum
+/// and the walk does not read ([`NAMESPACE_PLACEMENT`]).
+fn metadata_placements(item: &str, text: &str) -> [String; 5] {
     [
         format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
         format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
@@ -2147,8 +2149,14 @@ fn metadata_placements(item: &str, text: &str) -> [String; 4] {
         format!(
             "  </ItemGroup>\n  <ItemDefinitionGroup><{item}><Meta>{text}</Meta></{item}></ItemDefinitionGroup>\n  <ItemGroup>"
         ),
+        format!("    <{item} Include=\"C.fs\" xmlns=\"{text}\" />"),
     ]
 }
+
+/// The index of [`metadata_placements`]' namespace declaration: outside the
+/// grammar in the project whatever it holds, and not drawn in the SDK, where
+/// a declaration the walk does not read is outside this claim.
+const NAMESPACE_PLACEMENT: usize = 4;
 
 /// Under each SDK, in version order: the SDK's version, whether its MSBuild
 /// rejects `fixture`, and how certain the walk is that it does.
@@ -2220,6 +2228,9 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     if in_sdk && definition_reads_a_list && meta.text.contains("&#64;(") {
                         continue;
                     }
+                    if in_sdk && index == NAMESPACE_PLACEMENT {
+                        continue;
+                    }
                     let placed: &'static str = Box::leak(placement.into_boxed_str());
                     let base: &'static str = Box::leak(
                         format!("{METADATA_PROPERTIES}\n    <Compile Include=\"B.fs;A.fs\" />")
@@ -2242,7 +2253,8 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     };
                     let in_grammar = meta.in_grammar
                         && (meta.read_in_attributes || !matches!(index, 0 | 2))
-                        && !definition_reads_a_list;
+                        && !definition_reads_a_list
+                        && index != NAMESPACE_PLACEMENT;
                     let expect = match (in_sdk, in_grammar) {
                         (true, _) if definition_reads_a_list => Expect::AnyVerdict,
                         (_, true) => Expect::Commits(Commits::EVERY_SDK),

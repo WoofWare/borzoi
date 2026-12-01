@@ -2292,6 +2292,17 @@ fn judge_metadata_attributes(
             }
         }
     }
+    // A namespace declaration the element writes is an attribute to MSBuild,
+    // and a metadatum it expands (`xmlns="@(I->Substring(0,5))"` throws), but
+    // `roxmltree` keeps it out of the attributes, the only ones it keeps out:
+    // the walk does not read it, so it is outside the grammar.
+    if let Some(declaration) = super::loader::attribute_names(node)
+        .into_iter()
+        .find(|name| *name == "xmlns" || name.starts_with("xmlns:"))
+    {
+        let at = text_place(node.attributes().len());
+        note_metadata_outside_grammar(state, None, declaration, node.range(), at, of);
+    }
 }
 
 /// What an attribute of an item is to MSBuild's evaluation
