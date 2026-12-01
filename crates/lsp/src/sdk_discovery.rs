@@ -1050,11 +1050,6 @@ fn build_env_sdks_path_override(build_environment: &HashMap<String, String>) -> 
 #[cfg(test)]
 mod tests;
 
-/// The longest toolset `Microsoft.Build.dll` [`read_toolset_msbuild_version`]
-/// reads: SDKs 8 to 11 ship one of 6–8 MB. A longer one is not read, and
-/// declines.
-const MICROSOFT_BUILD_DLL_LIMIT: u64 = 64 << 20;
-
 /// The [`MsbuildVersion`] of the MSBuild a canonical .NET SDK version
 /// directory runs, as MSBuild defines its reserved `MSBuildVersion`: the
 /// `[AssemblyFileVersion]` of the `Microsoft.Build.dll` there, read by
@@ -1064,9 +1059,11 @@ const MICROSOFT_BUILD_DLL_LIMIT: u64 = 64 << 20;
 /// read, carries no such attribute, or spells it outside that closed domain.
 /// MSBuild replaces an unparsable one with a constant, which is not modelled.
 ///
-/// The assembly is read through `observer`, so it lands in the evaluation's
-/// read set as its stamp, which a `stat` validates
-/// ([`borzoi_msbuild::observed::read_stamped_at_most`]). `tests/all/toolset_msbuild_version_diff.rs` holds it to
+/// The assembly is read whole through `observer`, as every assembly the LSP
+/// reads is ([`borzoi_msbuild::observed::read_stamped`]), so it lands in the
+/// evaluation's read set as its stamp, which a `stat` validates; its size is
+/// not bounded, as no LSP binary read's is (#1259).
+/// `tests/all/toolset_msbuild_version_diff.rs` holds it to
 /// `dotnet msbuild -getProperty:MSBuildVersion` under every SDK it can run.
 /// An evaluation asks it through [`SdkDiscovery::toolset_msbuild_version`],
 /// which reads only the running SDK's.
@@ -1074,11 +1071,8 @@ pub fn read_toolset_msbuild_version(
     version_dir: &Path,
     observer: &Observer,
 ) -> Option<MsbuildVersion> {
-    let bytes = borzoi_msbuild::observed::read_stamped_at_most(
-        observer,
-        &version_dir.join("Microsoft.Build.dll"),
-        MICROSOFT_BUILD_DLL_LIMIT,
-    )
-    .ok()?;
+    let bytes =
+        borzoi_msbuild::observed::read_stamped(observer, &version_dir.join("Microsoft.Build.dll"))
+            .ok()?;
     MsbuildVersion::from_file_version(&borzoi_assembly::assembly_file_version(&bytes).ok()??)
 }
