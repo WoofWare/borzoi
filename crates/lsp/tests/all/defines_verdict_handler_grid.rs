@@ -1,0 +1,417 @@
+//! The handlers that read a buffer's single-file parse answer only where the
+//! defines verdict of the project the file is served under decides the parse
+//! (#1246, #1112 stage 1d).
+//!
+//! A parse depends on its symbol set only through the `#if` names it asked
+//! about (`Preprocessed::queried_symbols`). Where the served defines are
+//! unknown, the build may define any name but the implicit ones, so a parse
+//! that asked about another describes a guessed branch. Each handler then
+//! declines for the whole file. The grid crosses every verdict state with
+//! every class of what a file's directives read, and every handler that reads
+//! `State::parse_buffer`: definition, references, hover, document symbols,
+//! workspace symbols and semantic tokens. Every file defines `value` and uses
+//! it outside any `#if`, so each handler has an answer wherever the parse is
+//! decided.
+
+use std::fs;
+
+use borzoi::handlers::{
+    definition, document_symbol, hover, references, semantic_tokens, workspace_symbol,
+};
+use borzoi::project_deferral::{DefinesUnknown, ProjectEvaluation};
+use borzoi::server::State;
+use borzoi_verdict::Verdict;
+use lsp_types::{
+    DocumentSymbolParams, DocumentSymbolResponse, GotoDefinitionParams, HoverParams,
+    PartialResultParams, Position, ReferenceContext, ReferenceParams, SemanticTokensParams,
+    SemanticTokensResult, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+    WorkDoneProgressParams, WorkspaceSymbolParams, WorkspaceSymbolResponse,
+};
+use tempfile::TempDir;
+
+use crate::common::host_fs;
+
+/// The served defines verdict a file's project gives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefinesState {
+    /// No owning project: the file's set is its kind's implicit one.
+    NoProject,
+    /// The served defines are `Certain`.
+    Certain,
+    /// The evaluator doubts them.
+    Evaluation,
+    /// Pass 1 kept in place of an inner build.
+    InnerBuildDiscarded,
+    /// The project does not evaluate.
+    Failed,
+}
+
+const STATES: [DefinesState; 5] = [
+    DefinesState::NoProject,
+    DefinesState::Certain,
+    DefinesState::Evaluation,
+    DefinesState::InnerBuildDiscarded,
+    DefinesState::Failed,
+];
+
+impl DefinesState {
+    fn project(self) -> Option<&'static str> {
+        match self {
+            DefinesState::NoProject => None,
+            DefinesState::Certain => Some(
+                "<Project><PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup></Project>",
+            ),
+            DefinesState::Evaluation => Some(
+                "<Project><PropertyGroup><Refused>$([System.String]::Copy('x'))</Refused><DefineConstants Condition=\"'$(Refused)' == 'x'\">FOO</DefineConstants></PropertyGroup></Project>",
+            ),
+            DefinesState::InnerBuildDiscarded => Some(
+                "<Project TreatAsLocalProperty=\"TargetFramework\"><PropertyGroup><TargetFrameworks>net8.0;net10.0</TargetFrameworks></PropertyGroup><PropertyGroup Condition=\"'$(TargetFramework)' == ''\"><DefineConstants>FOO</DefineConstants></PropertyGroup><PropertyGroup><TargetFramework Condition=\"'$(TargetFramework)' != ''\">net10.0</TargetFramework></PropertyGroup></Project>",
+            ),
+            DefinesState::Failed => Some("<Project>"),
+        }
+    }
+
+    /// Whether the served verdict decides every name.
+    fn decides_every_symbol(self) -> bool {
+        matches!(self, DefinesState::NoProject | DefinesState::Certain)
+    }
+
+    fn reached_by(self, evaluation: ProjectEvaluation<'_>) -> bool {
+        match (self, evaluation) {
+            (DefinesState::Failed, ProjectEvaluation::Failed) => true,
+            (_, ProjectEvaluation::Failed) => false,
+            (DefinesState::Certain, ProjectEvaluation::Evaluated { defines, .. }) => {
+                matches!(defines, Verdict::Certain(_))
+            }
+            (DefinesState::Evaluation, ProjectEvaluation::Evaluated { defines, .. }) => {
+                matches!(defines, Verdict::Unknown(DefinesUnknown::Evaluation(_)))
+            }
+            (DefinesState::InnerBuildDiscarded, ProjectEvaluation::Evaluated { defines, .. }) => {
+                matches!(
+                    defines,
+                    Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
+                )
+            }
+            _ => false,
+        }
+    }
+}
+
+/// What a file's directives read, each class once: nothing, only the implicit
+/// `COMPILED`, only the undecided `FOO`, and both. `value` is defined on line
+/// 0 and used on the last line, outside every directive.
+const FILES: [(&str, &str, bool); 4] = [
+    ("reads nothing", "let value = 1\nlet usage = value\n", true),
+    (
+        "reads only COMPILED",
+        "let value = 1\n#if COMPILED\nlet a = 1\n#endif\nlet usage = value\n",
+        true,
+    ),
+    (
+        "reads FOO",
+        "let value = 1\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
+        false,
+    ),
+    (
+        "reads COMPILED and FOO",
+        "let value = 1\n#if COMPILED\nlet a = 1\n#endif\n#if FOO\nlet b = 1\n#endif\nlet usage = value\n",
+        false,
+    ),
+];
+
+/// The handlers that read `State::parse_buffer`.
+#[derive(Debug, Clone, Copy)]
+enum Handler {
+    Definition,
+    References,
+    Hover,
+    DocumentSymbol,
+    WorkspaceSymbol,
+    SemanticTokens,
+}
+
+const HANDLERS: [Handler; 6] = [
+    Handler::Definition,
+    Handler::References,
+    Handler::Hover,
+    Handler::DocumentSymbol,
+    Handler::WorkspaceSymbol,
+    Handler::SemanticTokens,
+];
+
+fn at(uri: &Uri, position: Position) -> TextDocumentPositionParams {
+    TextDocumentPositionParams {
+        text_document: TextDocumentIdentifier { uri: uri.clone() },
+        position,
+    }
+}
+
+impl Handler {
+    /// Whether the handler answers for `uri` (`Ok(true)`) or declines
+    /// (`Ok(false)`), whose `text` uses `value` at `usage` and defines it at
+    /// `definition`. Semantic tokens always return a stream: they answer when
+    /// it holds a semantic token at `usage`, and decline when it is exactly the
+    /// lexical layer's, which lexes the raw text and reads no parse, so it is
+    /// the same whatever the symbols. Any other stream is `Err`.
+    fn answers(
+        self,
+        state: &mut State,
+        uri: &Uri,
+        text: &str,
+        definition: Position,
+        usage: Position,
+    ) -> Result<bool, String> {
+        Ok(match self {
+            Handler::Definition => {
+                let outcome = definition::handle(
+                    state,
+                    GotoDefinitionParams {
+                        text_document_position_params: at(uri, usage),
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                    },
+                );
+                matches!(outcome, definition::DefinitionOutcome::Ready(Some(_)))
+            }
+            Handler::References => references::handle(
+                state,
+                ReferenceParams {
+                    text_document_position: at(uri, definition),
+                    work_done_progress_params: WorkDoneProgressParams::default(),
+                    partial_result_params: PartialResultParams::default(),
+                    context: ReferenceContext {
+                        include_declaration: true,
+                    },
+                },
+            )
+            .is_some_and(|locations| !locations.is_empty()),
+            Handler::Hover => hover::handle(
+                state,
+                HoverParams {
+                    text_document_position_params: at(uri, usage),
+                    work_done_progress_params: WorkDoneProgressParams::default(),
+                },
+            )
+            .is_some(),
+            Handler::DocumentSymbol => {
+                match document_symbol::handle(
+                    state,
+                    DocumentSymbolParams {
+                        text_document: TextDocumentIdentifier { uri: uri.clone() },
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                    },
+                ) {
+                    Some(DocumentSymbolResponse::Flat(symbols)) => !symbols.is_empty(),
+                    Some(DocumentSymbolResponse::Nested(symbols)) => !symbols.is_empty(),
+                    None => false,
+                }
+            }
+            Handler::WorkspaceSymbol => {
+                match workspace_symbol::handle(
+                    state,
+                    WorkspaceSymbolParams {
+                        query: "value".to_string(),
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                    },
+                ) {
+                    Some(WorkspaceSymbolResponse::Flat(symbols)) => !symbols.is_empty(),
+                    Some(WorkspaceSymbolResponse::Nested(symbols)) => !symbols.is_empty(),
+                    None => false,
+                }
+            }
+            Handler::SemanticTokens => {
+                let data = match semantic_tokens::handle(
+                    state,
+                    SemanticTokensParams {
+                        text_document: TextDocumentIdentifier { uri: uri.clone() },
+                        work_done_progress_params: WorkDoneProgressParams::default(),
+                        partial_result_params: PartialResultParams::default(),
+                    },
+                ) {
+                    Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
+                    Some(SemanticTokensResult::Partial(partial)) => partial.data,
+                    None => return Err("no token stream at all".to_string()),
+                };
+                if data == semantic_tokens::semantic_tokens(text) {
+                    false
+                } else if token_at(&data, usage) {
+                    true
+                } else {
+                    return Err(format!(
+                        "a stream neither lexical nor holding a token at `value`: {data:?}"
+                    ));
+                }
+            }
+        })
+    }
+}
+
+/// Whether the delta-encoded `data` holds a token starting at `position`.
+/// The lexical layer colours no identifier, so a token at `value` is the
+/// semantic layer's.
+fn token_at(data: &[lsp_types::SemanticToken], position: Position) -> bool {
+    let (mut line, mut start) = (0u32, 0u32);
+    data.iter().any(|token| {
+        if token.delta_line == 0 {
+            start += token.delta_start;
+        } else {
+            line += token.delta_line;
+            start = token.delta_start;
+        }
+        line == position.line && start == position.character
+    })
+}
+
+/// Each handler answers in a file exactly where the defines verdict decides
+/// the file's parse: under a verdict that decides every name (no project,
+/// `Certain`) always, and under any other only for a file whose directives
+/// read the implicit symbols alone.
+#[test]
+fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
+    let mut failures = Vec::new();
+    for state_kind in STATES {
+        for (label, text, only_implicit) in FILES {
+            let last = u32::try_from(text.lines().count() - 1).expect("a short file");
+            let definition = Position {
+                line: 0,
+                character: 4,
+            };
+            let usage = Position {
+                line: last,
+                character: 12,
+            };
+            for handler in HANDLERS {
+                let tmp = TempDir::new().unwrap();
+                let dir = host_fs::canonicalize(tmp.path()).unwrap();
+                let project = dir.join("App.fsproj");
+                if let Some(xml) = state_kind.project() {
+                    fs::write(&project, xml).unwrap();
+                }
+                let file = dir.join("Lib.fs");
+                fs::write(&file, text).unwrap();
+                let mut state = State::default().with_ownership_ceiling(&dir);
+                if state_kind.project().is_some()
+                    && !state_kind.reached_by(state.workspace.project_evaluation(&project))
+                {
+                    failures.push(format!("{state_kind:?}: the project no longer reaches it"));
+                    continue;
+                }
+                let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
+                state.docs.insert(uri.clone(), text.to_string());
+                let expected = state_kind.decides_every_symbol() || only_implicit;
+                let answered = match handler.answers(&mut state, &uri, text, definition, usage) {
+                    Ok(answered) => answered,
+                    Err(why) => {
+                        failures.push(format!(
+                            "{state_kind:?}, a file that {label}, {handler:?}: {why}"
+                        ));
+                        continue;
+                    }
+                };
+                if answered != expected {
+                    failures.push(format!(
+                        "{state_kind:?}, a file that {label}, {handler:?}: {}",
+                        if answered { "answered" } else { "declined" }
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Workspace symbols decline per file: in a project whose defines are
+/// unknown, a file whose parse reads an undecided name contributes nothing,
+/// and a file beside it that reads none still contributes its symbols, though
+/// the undecided file is searched first.
+#[test]
+fn workspace_symbols_skip_only_the_undecided_file() {
+    let tmp = TempDir::new().unwrap();
+    let dir = host_fs::canonicalize(tmp.path()).unwrap();
+    let project = dir.join("App.fsproj");
+    fs::write(&project, DefinesState::Evaluation.project().unwrap()).unwrap();
+    let files = [
+        (
+            "A_Undecided.fs",
+            "let undecidedValue = 1\n#if FOO\nlet b = 1\n#endif\n",
+        ),
+        ("B_Decided.fs", "let decidedValue = 1\n"),
+    ];
+    let mut state = State::default().with_ownership_ceiling(&dir);
+    assert!(DefinesState::Evaluation.reached_by(state.workspace.project_evaluation(&project)));
+    for (name, text) in files {
+        let path = dir.join(name);
+        fs::write(&path, text).unwrap();
+        let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&path).unwrap();
+        state.docs.insert(uri, text.to_string());
+    }
+    let names: Vec<String> = match workspace_symbol::handle(
+        &mut state,
+        WorkspaceSymbolParams {
+            query: "Value".to_string(),
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        },
+    ) {
+        Some(WorkspaceSymbolResponse::Flat(symbols)) => {
+            symbols.into_iter().map(|s| s.name).collect()
+        }
+        Some(WorkspaceSymbolResponse::Nested(symbols)) => {
+            symbols.into_iter().map(|s| s.name).collect()
+        }
+        None => Vec::new(),
+    };
+    assert!(names.iter().any(|n| n == "decidedValue"), "{names:?}");
+    assert!(!names.iter().any(|n| n == "undecidedValue"), "{names:?}");
+}
+
+/// A decided parse takes the branch its verdict selects, not merely some
+/// branch: go-to-definition on a use whose definition is in a different arm
+/// under each verdict jumps to the `#if FOO` arm where the `Certain` list
+/// defines `FOO`, and to the `#else` arm where no project defines it.
+#[test]
+fn a_decided_parse_takes_the_branch_its_verdict_selects() {
+    let text = "#if FOO\nlet branchy = 1\n#else\nlet branchy = 2\n#endif\nlet usage = branchy\n";
+    for (state_kind, arm_line) in [(DefinesState::Certain, 1), (DefinesState::NoProject, 3)] {
+        let tmp = TempDir::new().unwrap();
+        let dir = host_fs::canonicalize(tmp.path()).unwrap();
+        let project = dir.join("App.fsproj");
+        if let Some(xml) = state_kind.project() {
+            fs::write(&project, xml).unwrap();
+        }
+        let file = dir.join("Lib.fs");
+        fs::write(&file, text).unwrap();
+        let mut state = State::default().with_ownership_ceiling(&dir);
+        if state_kind.project().is_some() {
+            assert!(state_kind.reached_by(state.workspace.project_evaluation(&project)));
+        }
+        let uri = <Uri as borzoi::uri::UriExt>::from_file_path(&file).unwrap();
+        state.docs.insert(uri.clone(), text.to_string());
+        let outcome = definition::handle(
+            &mut state,
+            GotoDefinitionParams {
+                text_document_position_params: at(
+                    &uri,
+                    Position {
+                        line: 5,
+                        character: 12,
+                    },
+                ),
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        );
+        let line = match outcome {
+            definition::DefinitionOutcome::Ready(Some(
+                lsp_types::GotoDefinitionResponse::Scalar(location),
+            )) => location.range.start.line,
+            definition::DefinitionOutcome::Ready(Some(
+                lsp_types::GotoDefinitionResponse::Array(locations),
+            )) if locations.len() == 1 => locations[0].range.start.line,
+            _ => panic!("{state_kind:?}: no single definition"),
+        };
+        assert_eq!(line, arm_line, "{state_kind:?}");
+    }
+}

@@ -178,7 +178,11 @@ pub fn handle_watched(
                 continue;
             }
         }
-        let source = state.parse_buffer(&src.uri, &src.text, FileKind::Impl);
+        // A file whose parse the defines verdict does not decide contributes
+        // no symbols (#1246).
+        let Some(source) = state.parse_buffer(&src.uri, &src.text, FileKind::Impl) else {
+            continue;
+        };
         let Some(parse) = source.parse() else {
             continue;
         };

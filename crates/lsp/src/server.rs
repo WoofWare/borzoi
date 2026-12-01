@@ -393,21 +393,36 @@ impl State {
 
     /// The parse of `text`, the buffer the client holds for `uri`, under the
     /// grammar `file_kind` and the buffer's symbols and language version
-    /// ([`Self::symbols_for_uri`], [`Self::lang_version_for_uri`]): the parse
-    /// memo's ([`ParseMemo`]), so a handler shares it with the diagnostics
-    /// and the fold.
+    /// ([`Self::file_symbols_for_uri`], [`Self::lang_version_for_uri`]): the
+    /// parse memo's ([`ParseMemo`]), so a handler shares it with the
+    /// diagnostics and the fold.
+    ///
+    /// `None` where the served defines verdict does not decide the parse: it
+    /// asked about an `#if` symbol the build may define or not
+    /// ([`crate::workspace::DecidedSymbols::decides`]), so it describes a
+    /// guessed branch, and every handler that reads it declines for the file
+    /// (#1246). A parse the parser panicked on has no record, and is decided
+    /// only where every name is.
     pub fn parse_buffer(
         &mut self,
         uri: &Uri,
         text: &Arc<str>,
         file_kind: borzoi_cst::parser::FileKind,
-    ) -> Arc<crate::parses::SourceParse> {
-        let symbols = self.symbols_for_uri(uri);
+    ) -> Option<Arc<crate::parses::SourceParse>> {
+        let file_symbols = self.file_symbols_for_uri(uri);
         let lang = self.lang_version_for_uri(uri);
         let path = uri.to_file_path().ok();
-        self.semantic
-            .parses_mut()
-            .parse(path.as_deref(), text, file_kind, &symbols, lang)
+        let source = self.semantic.parses_mut().parse(
+            path.as_deref(),
+            text,
+            file_kind,
+            &file_symbols.symbols,
+            lang,
+        );
+        let queried = source
+            .parse()
+            .map(|parse| &parse.preprocessor.queried_symbols);
+        file_symbols.decided.decides(queried).then_some(source)
     }
 
     /// Record what a text-sync notification (`didOpen`/`didChange`/

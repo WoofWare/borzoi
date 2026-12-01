@@ -13,6 +13,7 @@ mod assembly_cache_roundtrip;
 mod csharp_ref_assembly_env_e2e;
 mod csharp_sidecar;
 mod csharp_sidecar_bundled_e2e;
+mod defines_verdict_handler_grid;
 mod definition_availability_incomplete;
 mod dispatch_coalescing;
 mod env_read_set_soundness;

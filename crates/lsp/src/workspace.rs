@@ -97,7 +97,11 @@ pub fn implicit_symbols(is_script: bool) -> HashSet<String> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileSymbols {
     /// The set the single-file paths parse under: the implicit symbols, and
-    /// the walk's `DefineConstants` (#1246 where the verdict is unknown).
+    /// a `Certain` verdict's `DefineConstants`. Where the verdict decides
+    /// less, the implicit symbols alone: a parse that asked only about
+    /// [`Self::decided`] names is the same under every set the verdict
+    /// admits, and one that asked about another is declined whatever it was
+    /// parsed under.
     pub symbols: HashSet<String>,
     /// Which names [`Self::symbols`] holds as the build holds them.
     pub decided: DecidedSymbols,
@@ -1947,9 +1951,9 @@ impl Workspace {
     /// `<Compile>` items are compiled `.fs`/`.fsi`, never scripts, so the base
     /// is the non-script implicit set.
     ///
-    /// Used by the single-file paths, which take the walk's defines as a
-    /// best guess where the verdict is unknown (#1246), and publish parse
-    /// diagnostics only where that guess decides nothing
+    /// Used by the single-file paths, which parse under the implicit symbols
+    /// alone where the verdict is unknown, and answer only for a parse that
+    /// asked about no name the verdict leaves undecided
     /// ([`Self::file_symbols_for_project`]). The project fold parses under the
     /// served build's verdict instead (`semantic::ParseInputs::of`).
     pub fn symbols_for_project(&mut self, project_path: &Path) -> HashSet<String> {
@@ -1970,21 +1974,10 @@ impl Workspace {
                 DecidedSymbols::Every
             }
             ProjectEvaluation::Evaluated {
-                parsed,
                 defines: Verdict::Unknown(_),
                 ..
-            } => {
-                #[expect(
-                    clippy::disallowed_methods,
-                    reason = "known defect #1246: the handlers' single-file parse takes the walk's \
-                              defines where the verdict is unknown; the parse diagnostics publish \
-                              only where the parse read no name the verdict leaves undecided (#1176)"
-                )]
-                let defines = parsed.best_guess().define_constants;
-                symbols.extend(defines.iter().cloned());
-                DecidedSymbols::Only(implicit_symbols(false))
             }
-            ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
+            | ProjectEvaluation::Failed => DecidedSymbols::Only(implicit_symbols(false)),
         };
         FileSymbols { symbols, decided }
     }
@@ -8353,13 +8346,15 @@ mod tests {
         }
 
         #[test]
-        fn missing_dotnet_root_falls_back_to_body_only_defines() {
+        fn missing_dotnet_root_decides_only_the_implicit_symbols() {
             // No DOTNET_ROOT and no PATH means `SdkDiscovery::for_project`
             // returns `MissingDotnetRoot`. We log and pass
             // `sdk_resolver=None`. The msbuild evaluator then emits
-            // `SdkResolverAbsent` for the `Sdk="..."` attribute but
-            // still walks the body — so `BODY_ONLY` survives, `FROM_SDK`
-            // (which would have come from the SDK) does not.
+            // `SdkResolverAbsent` for the `Sdk="..."` attribute and walks the
+            // body, but content it did not enter may write `DefineConstants`,
+            // so the verdict is unknown: the file is parsed under `COMPILED`
+            // alone, the walk's `BODY_ONLY` is no part of it, and only
+            // `COMPILED` is decided (#1246).
             let tmp = TempDir::new().unwrap();
             let proj = tmp.path().join("Sample.fsproj");
             let file = tmp.path().join("Lib.fs");
@@ -8372,22 +8367,38 @@ mod tests {
             write_file(&file, "");
 
             let mut ws = Workspace::with_env(SdkDiscoveryEnv::default());
-            let symbols = ws.symbols_for(&file);
-            assert!(symbols.contains(COMPILED));
+            assert_eq!(
+                ws.file_symbols(&file),
+                FileSymbols {
+                    symbols: implicit_symbols(false),
+                    decided: DecidedSymbols::Only(implicit_symbols(false)),
+                }
+            );
+            // The body still walked: the project evaluated, the SDK's absence
+            // recorded, rather than the evaluation failing.
+            let ProjectEvaluation::Evaluated { parsed, .. } = ws.project_evaluation(&proj) else {
+                panic!("the project evaluates without its SDK");
+            };
             assert!(
-                symbols.contains("BODY_ONLY"),
-                "body defines should survive a failed SDK lookup, got {symbols:?}"
+                parsed.diagnostics.iter().any(|d| matches!(
+                    d.kind,
+                    borzoi_msbuild::DiagnosticKind::SdkResolverAbsent { .. }
+                )),
+                "{:?}",
+                parsed.diagnostics
             );
         }
 
         #[test]
-        fn unresolved_sdk_name_falls_back_to_body_only_defines() {
+        fn unresolved_sdk_name_decides_only_the_implicit_symbols() {
             // DOTNET_ROOT is set but no SDK by that name is installed.
             // `SdkDiscovery::for_project` succeeds (it only sniffs the
             // root, doesn't probe SDK names); the resolver closure is
             // handed to the parser, which calls it, which returns
             // `SdkResolveError::NotFound`. The walker emits
-            // `SdkNotFound` and skips the splice; the body still walks.
+            // `SdkNotFound` and skips the splice; the body still walks, but
+            // the verdict is unknown, so only `COMPILED` is decided and parsed
+            // under (#1246).
             let tmp = TempDir::new().unwrap();
             let dotnet = tmp.path().join("dotnet");
             fs::create_dir_all(dotnet.join("sdk")).unwrap();
@@ -8402,8 +8413,26 @@ mod tests {
             write_file(&file, "");
 
             let mut ws = Workspace::with_env(hermetic_env(dotnet));
-            let symbols = ws.symbols_for(&file);
-            assert!(symbols.contains("BODY_ONLY"));
+            assert_eq!(
+                ws.file_symbols(&file),
+                FileSymbols {
+                    symbols: implicit_symbols(false),
+                    decided: DecidedSymbols::Only(implicit_symbols(false)),
+                }
+            );
+            // The body still walked: the project evaluated, the missing SDK
+            // recorded, rather than the evaluation failing.
+            let ProjectEvaluation::Evaluated { parsed, .. } = ws.project_evaluation(&proj) else {
+                panic!("the project evaluates without its SDK");
+            };
+            assert!(
+                parsed
+                    .diagnostics
+                    .iter()
+                    .any(|d| matches!(d.kind, borzoi_msbuild::DiagnosticKind::SdkNotFound { .. })),
+                "{:?}",
+                parsed.diagnostics
+            );
         }
 
         #[test]

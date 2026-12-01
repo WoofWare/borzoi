@@ -34,7 +34,8 @@ use crate::server::State;
 pub fn handle(state: &mut State, params: DocumentSymbolParams) -> Option<DocumentSymbolResponse> {
     let uri = params.text_document.uri;
     let text = state.docs.get(&uri).cloned()?;
-    let source = state.parse_buffer(&uri, &text, FileKind::Impl);
+    // A parse the defines verdict does not decide declines (#1246).
+    let source = state.parse_buffer(&uri, &text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
     let file = ImplFile::cast(source.parse()?.root.clone())?;
     let exports = file_export_symbols(&text, &file, &recovery);
