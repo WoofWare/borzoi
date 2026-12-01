@@ -25,6 +25,15 @@
 //! it honoured the file, and declining a file the host honours is no claim
 //! we make here. Where the host discards the file, a parse error is the
 //! decline (#1241's `errorMessage` case).
+//!
+//! The version dimension ([`version_spellings`]) spells the pin every way a
+//! version can be misspelt. There a decline where the host honours the file
+//! is allowed ([`Declines::Allowed`]): the host gives some spellings meanings
+//! no SDK resolution models (a component past 2³² wraps; one past 2⁶⁴ parses
+//! to a value it then matches nothing by; build metadata takes part in an
+//! exact match), and declining them is sound. A selection where the host
+//! discards the file is still a violation, and so is a selection of another
+//! SDK.
 
 mod common;
 
@@ -373,16 +382,151 @@ fn cases(
     out
 }
 
+/// The spellings of `pin` (a release `major.minor.patch`) the version
+/// dimension draws: each of its three components rewritten each way a number
+/// can be misspelt, and the whole version given another shape.
+///
+/// A component gains leading zeros or a sign, whitespace on either side, is
+/// emptied, is spelt in non-ASCII digits (fullwidth, Arabic-Indic, or its
+/// first digit only), as hexadecimal, or as a value that overflows a 32-bit or
+/// a 64-bit integer to its own value modulo the width, or overflows outright.
+/// The whole version is surrounded by whitespace, given two, one, four or
+/// five parts, an empty part at either end, a `v` prefix, a prerelease or
+/// build suffix (well-formed or not), or a feature-band spelling.
+fn version_spellings(pin: &str) -> Vec<String> {
+    let parts: Vec<&str> = pin.split('.').collect();
+    let [major, minor, patch] = parts.as_slice() else {
+        panic!("the pin {pin} is a release major.minor.patch");
+    };
+    let digits_from = |c: &str, zero: u32| -> String {
+        c.chars()
+            .map(|d| char::from_u32(zero + d.to_digit(10).unwrap()).unwrap())
+            .collect()
+    };
+    let wrap = |c: &str, bits: u32| -> String {
+        (u128::from(c.parse::<u64>().unwrap()) + (1u128 << bits)).to_string()
+    };
+    let component_spellings = |c: &str| -> Vec<String> {
+        let mut first_digit = digits_from(&c[..1], 0xFF10);
+        first_digit.push_str(&c[1..]);
+        vec![
+            format!("0{c}"),
+            format!("00{c}"),
+            format!("+{c}"),
+            format!("-{c}"),
+            format!(" {c}"),
+            format!("{c} "),
+            format!("{c}\t"),
+            String::new(),
+            digits_from(c, 0xFF10),
+            digits_from(c, 0x0660),
+            first_digit,
+            format!("0x{:x}", c.parse::<u64>().unwrap()),
+            wrap(c, 31),
+            wrap(c, 32),
+            wrap(c, 64),
+            "9".repeat(30),
+        ]
+    };
+    let components = [*major, *minor, *patch];
+    let mut out = Vec::new();
+    for at in 0..components.len() {
+        for spelt in component_spellings(components[at]) {
+            let mut rewritten = components.map(str::to_owned);
+            rewritten[at] = spelt;
+            out.push(rewritten.join("."));
+        }
+    }
+    let band = patch.parse::<u64>().unwrap() / 100;
+    out.extend([
+        pin.to_owned(),
+        format!(" {pin}"),
+        format!("{pin} "),
+        format!("\t{pin}"),
+        format!("{pin}\n"),
+        format!("{major}.{minor}"),
+        major.to_string(),
+        format!("{pin}.0"),
+        format!("{pin}.1"),
+        format!("{pin}.0.0"),
+        format!(".{pin}"),
+        format!("{pin}."),
+        format!("v{pin}"),
+        format!("V{pin}"),
+        format!("{major}.{minor}.{band}xx"),
+        format!("{major}.{minor}.{band}XX"),
+        format!("{major}.{minor}.{band}0x"),
+        format!("{major}.{minor}.x"),
+        format!("{major}.{minor}.*"),
+    ]);
+    for suffix in [
+        "-preview.1",
+        "-rc.1.24474.11",
+        "-alpha",
+        "-0",
+        "-01",
+        "-preview.01",
+        "-",
+        "-.",
+        "-a..b",
+        "-a_b",
+        "-é",
+        "-rc.1+build",
+        "+build",
+        "+build.1",
+        "+01",
+        "+",
+        "+b+c",
+        "+build-x",
+        "+é",
+        " -preview",
+        "--",
+    ] {
+        out.push(format!("{pin}{suffix}"));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// The `sdk` blocks of the version dimension: each spelling of the pin
+/// ([`version_spellings`]) with no `rollForward` or each of four, so that
+/// what the host reads of the spelling decides its pick under an exact match,
+/// a patch roll-forward, and a roll to the latest.
+fn version_cases(pin: &str) -> Vec<(String, BTreeSet<Dimension>)> {
+    let mut out = Vec::new();
+    for spelling in version_spellings(pin) {
+        let version = format!(r#""version":{}"#, json_string(&spelling));
+        for roll_forward in ["", "disable", "patch", "latestFeature", "latestMajor"] {
+            let block = if roll_forward.is_empty() {
+                version.clone()
+            } else {
+                format!(r#"{version},"rollForward":"{roll_forward}""#)
+            };
+            out.push((block, BTreeSet::new()));
+        }
+    }
+    out
+}
+
+/// Whether a case may decline a file the host honours.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Declines {
+    /// We select exactly where the host takes the file's settings.
+    Forbidden,
+    /// We may decline where the host takes them, never select where it
+    /// discards them.
+    Allowed,
+}
+
 /// Each case's host answer and our reading, the host asked on a bounded pool,
 /// each worker in a directory of its own; we decide in that same directory,
 /// which a relative `paths` entry is joined to. Every case is graded: we
-/// select (an SDK or none) exactly where the host took the file's settings,
-/// and what we select is what it picked. Returns how many the host
-/// took and we committed, with the outcome of each case.
-fn grade(
-    root: &Path,
-    cases: &[(String, BTreeSet<Dimension>)],
-) -> (usize, usize, Vec<&'static str>) {
+/// select (an SDK or none) where the host took the file's settings, and,
+/// when declines are [`Declines::Forbidden`], only there; what we select is
+/// what it picked. Returns how many the host took and we committed, with the
+/// outcome of each case.
+fn grade(root: &Path, cases: &[(String, BTreeSet<Dimension>)], declines: Declines) -> Graded {
     const WORKERS: usize = 8;
     let texts: Vec<String> = cases
         .iter()
@@ -415,6 +559,7 @@ fn grade(
             .collect()
     });
     let (mut honoured, mut committed) = (0usize, 0usize);
+    let mut declined_honoured = Vec::new();
     let mut outcomes = Vec::with_capacity(cases.len());
     let mut violations = Vec::new();
     for (text, (theirs, ours)) in texts.iter().zip(&answers) {
@@ -427,7 +572,15 @@ fn grade(
         // selection where it discards them agrees with its default only by
         // coincidence.
         honoured += usize::from(theirs.accepted);
-        if theirs.accepted != matches!(ours, Ours::Selected(_)) {
+        let selected = matches!(ours, Ours::Selected(_));
+        if theirs.accepted && !selected {
+            declined_honoured.push(text.clone());
+        }
+        let wrong = match declines {
+            Declines::Forbidden => theirs.accepted != selected,
+            Declines::Allowed => selected && !theirs.accepted,
+        };
+        if wrong {
             violations.push(format!(
                 "{text}: the host {} the file's settings (and runs {:?}), we make {ours:?}",
                 if theirs.accepted { "takes" } else { "discards" },
@@ -458,7 +611,21 @@ fn grade(
         honoured > 0 && honoured < cases.len(),
         "the sweep separates nothing"
     );
-    (honoured, committed, outcomes)
+    Graded {
+        honoured,
+        committed,
+        outcomes,
+        declined_honoured,
+    }
+}
+
+/// What [`grade`] found: how many cases the host took and we committed, each
+/// case's outcome, and the files the host took that we declined.
+struct Graded {
+    honoured: usize,
+    committed: usize,
+    outcomes: Vec<&'static str>,
+    declined_honoured: Vec<String>,
 }
 
 /// The five names by their exact case and an unknown one, each value kind
@@ -468,7 +635,49 @@ fn grade(
 #[test]
 fn each_sdk_field_is_honoured_exactly_when_the_host_honours_it() {
     let (root, _, pin) = setup();
-    grade(&root, &cases(&pin, false, false, false));
+    grade(
+        &root,
+        &cases(&pin, false, false, false),
+        Declines::Forbidden,
+    );
+}
+
+/// Under every spelling of [`version_spellings`], the pin is honoured only
+/// where the host honours it, and selects the SDK the host runs: a spelling
+/// the host refuses makes it discard the file, which we must decline. The
+/// pin's own spelling commits under every `rollForward`; the spellings the
+/// host honours and we decline are printed, as the decline's cost.
+#[test]
+fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
+    let (root, _, pin) = setup();
+    let cases = version_cases(&pin);
+    let Graded {
+        honoured,
+        committed,
+        outcomes,
+        declined_honoured,
+    } = grade(&root, &cases, Declines::Allowed);
+    let own = json_string(&pin);
+    let own_spelling: Vec<&str> = cases
+        .iter()
+        .zip(&outcomes)
+        .filter(|((block, _), _)| {
+            block
+                .strip_prefix(r#""version":"#)
+                .is_some_and(|rest| rest == own || rest.starts_with(&format!("{own},")))
+        })
+        .map(|(_, outcome)| *outcome)
+        .collect();
+    assert_eq!(
+        own_spelling, ["commit"; 5],
+        "the pin's own spelling commits under every rollForward"
+    );
+    eprintln!(
+        "version spellings: the host honours {honoured}, we commit {committed}, \
+         and decline these {} it honours:\n  {}",
+        declined_honoured.len(),
+        declined_honoured.join("\n  ")
+    );
 }
 
 /// [`each_sdk_field_is_honoured_exactly_when_the_host_honours_it`] over every
@@ -486,7 +695,7 @@ fn every_sdk_field_shape_is_honoured_exactly_when_the_host_honours_it() {
         "global_json_fields",
         EXCLUDED,
     );
-    let (_, _, outcomes) = grade(&root, &cases);
+    let outcomes = grade(&root, &cases, Declines::Forbidden).outcomes;
     for ((_, hostile), outcome) in cases.iter().zip(outcomes) {
         census.reached(hostile, outcome);
     }

@@ -158,7 +158,10 @@ pub enum GlobalJsonError {
     /// .NET's `global.json` consumer only accepts that exact shape —
     /// `8.0`, `8.0.0.0`, `8.0.99`, etc. are all rejected even though
     /// `SdkVersion::parse` (which is looser, since it doubles as the
-    /// directory-name reader) would accept them.
+    /// directory-name reader) would accept them. A numeric part with a
+    /// sign or a leading zero, which the host also rejects, lands here,
+    /// and so does one above `i32::MAX` or a build-metadata suffix, which
+    /// the host takes in ways not modelled.
     InvalidVersion(String),
     /// `sdk.rollForward` was present but didn't name a policy. .NET's
     /// nine documented values are matched case-insensitively
@@ -460,7 +463,9 @@ fn parse_sdk_block(
             // `8.0.100.0` would normalise to `8.0.100` and silently
             // resolve a different SDK from what the user wrote.
             let numeric_part = s.split_once('-').map(|(head, _)| head).unwrap_or(s);
-            if numeric_part.split('.').count() != 3 {
+            if numeric_part.split('.').count() != 3
+                || !numeric_part.split('.').all(host_pin_component)
+            {
                 return Err(GlobalJsonError::InvalidVersion(s.clone()));
             }
             let parsed =
@@ -709,6 +714,20 @@ pub fn find_global_json(
         cursor = dir.parent();
     }
     Ok(None)
+}
+
+/// Whether `component`, one numeric part of `sdk.version`, is spelt as the
+/// .NET host reads one, as a value it means by it: ASCII digits, with no
+/// sign and no leading zero (the host discards a file whose pin has either),
+/// and at most `i32::MAX`. The host takes larger values in ways no
+/// resolution here models (one past 2³² wraps to its value modulo 2³²; one
+/// past 2⁶⁴ matches nothing exactly yet rolls forward), so a pin holding one
+/// is refused, which declines. Probed against the .NET 11 host by
+/// `global_json_host_field_diff`'s version dimension.
+fn host_pin_component(component: &str) -> bool {
+    let digits = !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit());
+    let no_leading_zero = component == "0" || !component.starts_with('0');
+    digits && no_leading_zero && component.parse::<i32>().is_ok()
 }
 
 /// Map the documented `rollForward` values to [`RollForward`].
