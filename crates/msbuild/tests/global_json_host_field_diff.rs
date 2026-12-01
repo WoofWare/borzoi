@@ -153,8 +153,11 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
     // no SDK resolves. So the settings count as taken only where no line
     // anywhere says the host discarded them. A version the host echoes is one
     // it discards, so the real notice is there too, and a forged outcome
-    // before it decides nothing; a forged notice can only make the oracle
-    // fail a file the host took, which is loud.
+    // before it decides nothing: the oracle never reads a discarded file as
+    // taken. A forged notice (a multi-line `errorMessage` the host prints
+    // after the outcome) makes it read a taken file as discarded: a selection
+    // of it then fails, loudly, and a decline of it passes, which hides at
+    // most an over-decline, never a selection the host did not make (#1264).
     let lines: Vec<&str> = text.lines().collect();
     let outcome = lines
         .iter()
