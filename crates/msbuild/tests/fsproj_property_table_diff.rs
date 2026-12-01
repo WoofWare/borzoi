@@ -3078,7 +3078,7 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
 /// (a prefixed one), one whose text holds a literal `@`, and an item or
 /// definition declaring a namespace, which MSBuild reads as a metadatum and
 /// the walk does not read (on a `Remove` too, which builds no metadata).
-const LOADER_METADATA_OVER_DECLINES: [&str; 32] = [
+const LOADER_METADATA_OVER_DECLINES: [&str; 36] = [
     r#"<ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
     r#"(imported) <ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
     r#"<ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
@@ -3095,6 +3095,10 @@ const LOADER_METADATA_OVER_DECLINES: [&str; 32] = [
     r#"(imported) <ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
     r#"<ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
     r#"(imported) <ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemGroup Condition="false"><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup Condition="false"><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup Condition="false"><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup Condition="false"><I Remove="x" xmlns=""></I></ItemGroup>"#,
     r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
     r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
     r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,

@@ -2630,9 +2630,11 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
 /// the `Update` nowhere, but collects its metadata references, parsing them:
 /// a malformed text (`$(P[1)`) throws, a function it would have to run does
 /// not, which the grammar does not tell apart (over-declined, #1253). The
-/// texts are the loader's schema of an item element, a closed set: its
-/// metadata attributes, its namespace declaration, and each metadatum
-/// child's text and condition, the one attribute a metadatum takes.
+/// metadata texts are the loader's schema of an item element, a closed set:
+/// its metadata attributes, its namespace declaration, and each metadatum
+/// child's text. A metadatum's condition, the one attribute it takes, is a
+/// condition, not metadata text: the condition judgement's, which does not
+/// reach an unapplied `Update` (#1268).
 fn note_unevaluated_update(node: Node<'_, '_>, state: &mut State<'_>) {
     for (place, attr) in node.attributes().enumerate() {
         if attr.namespace().is_none()
@@ -2655,19 +2657,6 @@ fn note_unevaluated_update(node: Node<'_, '_>, state: &mut State<'_>) {
     note_namespace_declaration(node, state, MetadataOf::Item);
     for metadata in node.children().filter(Node::is_element) {
         note_element_outside_grammar(metadata, state);
-        for (place, attr) in metadata.attributes().enumerate() {
-            if attr.name() == "Condition" {
-                let condition = attribute(metadata, "Condition").unwrap_or_default();
-                note_metadata_outside_grammar(
-                    state,
-                    Some(&condition),
-                    &condition,
-                    metadata.range(),
-                    text_place(place),
-                    MetadataOf::Item,
-                );
-            }
-        }
     }
 }
 

@@ -1374,11 +1374,11 @@ const METADATA_TEXTS: &[MetadataText] = &[
 /// condition of its own or of its group, which design-time evaluation
 /// evaluates; and an `Update` under either, whose metadata references
 /// design-time evaluation collects ([`PARSE_ONLY_PLACEMENTS`]), as a
-/// metadatum, as a namespace declaration (outside the grammar whatever it
-/// holds, as on an `Include`) and in a metadatum's condition. Remove items,
+/// metadatum and as a namespace declaration (outside the grammar whatever it
+/// holds, as on an `Include`). Remove items,
 /// definitions under false gates, untaken `Choose` arms and targets throw on
 /// none of the grid's texts in design-time evaluation (probed).
-fn metadata_placements(item: &str, text: &str) -> [String; 12] {
+fn metadata_placements(item: &str, text: &str) -> [String; 11] {
     [
         format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
         format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
@@ -1401,9 +1401,6 @@ fn metadata_placements(item: &str, text: &str) -> [String; 12] {
         format!(
             "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\" xmlns=\"{text}\" />"
         ),
-        format!(
-            "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\"><Meta Condition=\"'{text}' == 'a'\">m</Meta></{item}>"
-        ),
     ]
 }
 
@@ -1423,7 +1420,7 @@ const FALSE_GATED_PLACEMENT: usize = 5;
 /// properties of, as it collects metadata references, but evaluates nothing
 /// at: a false-gated metadatum and a false-gated `Update`. A malformed text
 /// throws there; no other.
-const PARSE_ONLY_PLACEMENTS: [usize; 5] = [FALSE_GATED_PLACEMENT, 8, 9, 10, 11];
+const PARSE_ONLY_PLACEMENTS: [usize; 4] = [FALSE_GATED_PLACEMENT, 8, 9, 10];
 
 /// The item metadata the walk passes without knowing its value is a closed
 /// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
