@@ -1417,6 +1417,10 @@ const ATTRIBUTE_PLACEMENTS: [usize; 8] = [0, 2, NAMESPACE_PLACEMENT, 6, 7, 8, 9,
 /// expression: the code a throwing metadatum's rejection carries.
 const EVALUATION_ERROR: &str = "MSB4184";
 
+/// The error MSBuild's loader refuses an item list in an item definition's
+/// metadatum with, before any evaluation.
+const LOADER_LIST_ERROR: &str = "MSB4164";
+
 /// The index of [`metadata_placements`]' false-gated metadatum.
 const FALSE_GATED_PLACEMENT: usize = 5;
 
@@ -1516,49 +1520,53 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             meta.text
                         ));
                     }
-                    // A decline says nothing of how sure the walk is that
-                    // MSBuild rejects: where MSBuild accepts the project, the
-                    // walk must not claim it is rejected.
-                    // A throwing text's rejection witnesses that the place
-                    // evaluates it, but for an item list in a definition's
-                    // metadatum, which MSBuild's loader refuses before any
-                    // evaluation (MSB4164), whatever the list: the loader's
-                    // one rule on metadata text (`loader`); and but at a
-                    // place MSBuild only parses ([`PARSE_ONLY_PLACEMENTS`]),
-                    // where only a malformed text throws. The rejection is
+                    // Design-time MSBuild's verdict on every cell, the SDK's
+                    // included, is predicted: an item list in a definition's
+                    // metadatum is the loader's refusal (MSB4164), whatever
+                    // the list (but a malformed opener, which is text); a throwing text is an expression MSBuild
+                    // cannot evaluate (MSB4184) wherever it evaluates it,
+                    // and at a place it only parses ([`PARSE_ONLY_PLACEMENTS`])
+                    // only a malformed one is, the rest evaluating cleanly
+                    // there; every other cell evaluates. The rejection is
                     // design-time evaluation's ([`msbuild_rejects`]).
-                    let witnesses = meta.throws
-                        && !definition_reads_a_list
-                        && (!PARSE_ONLY_PLACEMENTS.contains(&index) || meta.malformed);
-                    // Every cell, the SDK's included, is held to design-time
-                    // MSBuild: a decline of the order may stand, a certain
-                    // rejection it does not make may not.
+                    // A malformed opener (`a@(b`) is text to MSBuild, no list.
+                    let forms_a_list = meta
+                        .text
+                        .split("@(")
+                        .skip(1)
+                        .chain(meta.text.split("&#64;(").skip(1))
+                        .any(|rest| rest.contains(')'));
+                    let predicted = if definition_reads_a_list && forms_a_list {
+                        Some(LOADER_LIST_ERROR)
+                    } else if meta.throws
+                        && (!PARSE_ONLY_PLACEMENTS.contains(&index) || meta.malformed)
+                    {
+                        Some(EVALUATION_ERROR)
+                    } else {
+                        None
+                    };
                     for (version, code, ours) in msbuild_rejects(&fixture) {
-                        let rejects = code.is_some();
-                        // Where design-time MSBuild rejects the project,
-                        // a commit is wrong however the build grades its
-                        // order.
-                        if !in_sdk && rejects && ours.is_none() {
+                        if code.as_deref() != predicted {
                             failures.push(format!(
-                                "{:?} in the project, on {item}: MSBuild {version} rejects \
+                                "{:?} in the {side}, on {item}: MSBuild {version} gives \
+                                 {code:?} in design-time evaluation, not {predicted:?}\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        // Where design-time MSBuild rejects the project, a
+                        // commit is wrong however the build grades its order,
+                        // and a decline of the order alone too: the walk
+                        // withdraws the project. Where it evaluates it, the
+                        // walk claims no certain rejection.
+                        if code.is_some() && ours.is_none() {
+                            failures.push(format!(
+                                "{:?} in the {side}, on {item}: MSBuild {version} rejects \
                                  it in design-time evaluation, and the walk does not \
                                  withdraw the project\n{placed}",
                                 meta.text
                             ));
                         }
-                        // A witness's rejection is an expression MSBuild
-                        // could not evaluate (MSB4184), not one of the
-                        // loader's, which refuses a document whatever its
-                        // metadata hold.
-                        if witnesses && code.as_deref() != Some(EVALUATION_ERROR) {
-                            failures.push(format!(
-                                "{:?} in the {side}, on {item}: MSBuild {version} gives \
-                                 {code:?}, no evaluation error, so the place does not \
-                                 evaluate it\n{placed}",
-                                meta.text
-                            ));
-                        }
-                        if !rejects && ours == Some(RejectionCertainty::Certain) {
+                        if code.is_none() && ours == Some(RejectionCertainty::Certain) {
                             failures.push(format!(
                                 "{:?} in the {side}, on {item}: MSBuild {version} accepts \
                                  it, and the walk claims it rejects it\n{placed}",

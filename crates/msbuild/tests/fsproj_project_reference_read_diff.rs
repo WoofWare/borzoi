@@ -1079,6 +1079,7 @@ fn dead_reference_row(oracle: &mut Oracle, expected: DeadRow, row: &str) {
 /// MSBuild evaluates this one without throwing.
 #[test]
 fn a_function_in_a_reference_metadatum_withdraws_the_list() {
+    let mut oracle = Oracle::spawn();
     for element in [false, true] {
         let reference = if element {
             format!(
@@ -1090,22 +1091,38 @@ fn a_function_in_a_reference_metadatum_withdraws_the_list() {
         let xml = format!(
             "<Project><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
         );
-        let dir = tempfile::TempDir::new().expect("tempdir");
-        let root =
-            borzoi_msbuild::observed::host_fs::canonicalize(dir.path()).expect("canonicalize");
-        let proj = layout(&root);
-        let parsed = parse_fsproj_with_imports(
-            &borzoi_msbuild::ProjectFile::buffer(&proj, &xml)
-                .expect("a project path spelt as its full path"),
-            &HashMap::new(),
-            &common::oracle_environment(),
-            None,
-            None,
-        )
-        .expect("well-formed XML parses");
-        let (claim, _) = common::reference_claim(&parsed);
-        assert_eq!(claim, common::ReferenceClaim::Nothing, "{xml}");
+        assert_over_declined(&mut oracle, &xml);
     }
+}
+
+/// `xml`, holding two references, is a documented over-decline (#1253):
+/// MSBuild evaluates both, and the walk claims no reference list, as a
+/// possible rejection, never a certain one.
+fn assert_over_declined(oracle: &mut Oracle, xml: &str) {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let root = borzoi_msbuild::observed::host_fs::canonicalize(dir.path()).expect("canonicalize");
+    let proj = layout(&root);
+    std::fs::write(&proj, xml).unwrap();
+    let theirs = oracle
+        .items(xml, &proj, "ProjectReference", &[])
+        .expect("MSBuild evaluates this document");
+    assert_eq!(theirs.len(), 2, "{theirs:?}\n{xml}");
+    let parsed = parse_fsproj_with_imports(
+        &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
+            .expect("a project path spelt as its full path"),
+        &HashMap::new(),
+        &common::oracle_environment(),
+        None,
+        None,
+    )
+    .expect("well-formed XML parses");
+    let (claim, _) = common::reference_claim(&parsed);
+    assert_eq!(claim, common::ReferenceClaim::Nothing, "{xml}");
+    assert_eq!(
+        parsed.rejection.as_ref().map(|r| r.certainty),
+        Some(borzoi_msbuild::RejectionCertainty::Possible),
+        "{xml}"
+    );
 }
 
 /// A documented over-decline (#1253): a metadatum reading a property the
@@ -1136,29 +1153,7 @@ fn a_metadatum_reading_a_refused_write_withdraws_the_list() {
             let xml = format!(
                 "<Project><PropertyGroup><Refused>{REFUSED_BODY}</Refused></PropertyGroup><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
             );
-            let dir = tempfile::TempDir::new().expect("tempdir");
-            let root =
-                borzoi_msbuild::observed::host_fs::canonicalize(dir.path()).expect("canonicalize");
-            let proj = layout(&root);
-            std::fs::write(&proj, &xml).unwrap();
-            let theirs: Vec<PathBuf> = oracle
-                .items(&xml, &proj, "ProjectReference", &[])
-                .expect("MSBuild evaluates this document")
-                .iter()
-                .map(|p| lexical(p))
-                .collect();
-            assert_eq!(theirs.len(), 2, "{theirs:?}");
-            let parsed = parse_fsproj_with_imports(
-                &borzoi_msbuild::ProjectFile::buffer(&proj, &xml)
-                    .expect("a project path spelt as its full path"),
-                &HashMap::new(),
-                &common::oracle_environment(),
-                None,
-                None,
-            )
-            .expect("well-formed XML parses");
-            let (claim, _) = common::reference_claim(&parsed);
-            assert_eq!(claim, common::ReferenceClaim::Nothing, "{xml}");
+            assert_over_declined(&mut oracle, &xml);
         }
     }
 }
