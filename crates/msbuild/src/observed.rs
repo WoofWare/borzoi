@@ -71,6 +71,9 @@ pub struct Observer {
     /// The imported files' documents the evaluation may reuse, and those it
     /// parsed ([`read_document`]).
     documents: RefCell<ImportDocuments>,
+    /// Every path read whole for its stamp ([`read_stamped`],
+    /// [`read_stamped_at_most`]): what [`ReadSet::stamped_read`] answers.
+    stamped_reads: RefCell<Vec<PathBuf>>,
 }
 
 impl Default for Observer {
@@ -94,6 +97,9 @@ struct Memo {
     /// Every leading-bytes read ([`read_prefix`]), by path and then by how
     /// many bytes it asked for.
     prefixes: HashMap<(OsString, u64), Result<Vec<u8>, Failure>>,
+    /// Every bounded stamped read ([`read_stamped_at_most`]), by path and
+    /// then by its bound.
+    stamped: HashMap<(OsString, u64), Result<Vec<u8>, Failure>>,
 }
 
 /// A whole-file read parsed as XML ([`read_document`]): the document, or why
@@ -219,6 +225,7 @@ impl Observer {
             counts: Cell::new(ReadCounts::default()),
             memo: Some(RefCell::new(Memo::default())),
             documents: RefCell::new(documents),
+            stamped_reads: RefCell::new(Vec::new()),
         }
     }
 
@@ -272,11 +279,23 @@ impl Observer {
     /// evaluation happened to ask its queries in (a walk over a `HashMap`,
     /// say) does not tell two equal read sets apart.
     pub fn finish(self) -> (ReadSet, ReadCounts) {
-        let Self { reads, counts, .. } = self;
+        let Self {
+            reads,
+            counts,
+            stamped_reads,
+            ..
+        } = self;
         let mut reads = reads.into_inner();
         reads.sort();
         reads.dedup();
-        (ReadSet { reads }, counts.get())
+        let stamped_reads = path_set(stamped_reads.into_inner());
+        (
+            ReadSet {
+                reads,
+                stamped_reads,
+            },
+            counts.get(),
+        )
     }
 
     /// Another observer's reads and counts, as if this one had made them:
@@ -284,6 +303,7 @@ impl Observer {
     /// observer of its own, joins them with.
     pub fn absorb(&self, (reads, counts): (ReadSet, ReadCounts)) {
         self.reads.borrow_mut().extend(reads.reads);
+        self.stamped_reads.borrow_mut().extend(reads.stamped_reads);
         self.counts.set(self.counts.get() + counts);
     }
 
@@ -302,11 +322,12 @@ impl Observer {
     }
 
     /// Record a whole-file read whose observation is the file's stamp
-    /// ([`read_stamped`]): an open, not a `stat`.
+    /// ([`read_stamped`], [`read_stamped_at_most`]): an open, not a `stat`.
     fn record_open(&self, path: &Path, observation: Observation) {
         let mut counts = self.counts.get();
         counts.opens += 1;
         self.counts.set(counts);
+        self.stamped_reads.borrow_mut().push(path.to_path_buf());
         self.push(path, observation);
     }
 
@@ -353,11 +374,36 @@ impl std::ops::Add for ReadCounts {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ReadSet {
     reads: Vec<Read>,
+    /// The paths whose stamp was taken by reading the file whole, sorted by
+    /// raw spelling, each once.
+    stamped_reads: Vec<PathBuf>,
+}
+
+/// `paths` sorted by raw spelling, each once: how a [`ReadSet`] holds the
+/// paths [`ReadSet::stamped_read`] answers for.
+fn path_set(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    paths.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+    paths.dedup_by(|a, b| a.as_os_str() == b.as_os_str());
+    paths
 }
 
 impl ReadSet {
     pub fn reads(&self) -> &[Read] {
         &self.reads
+    }
+
+    /// Whether the stamp recorded for `path` was taken by reading the file
+    /// whole ([`read_stamped`], [`read_stamped_at_most`]), an open, rather
+    /// than by a `stat` ([`stamp`]): what the reuse oracle counts an
+    /// [`Observation::Stamp`] read as. Validation does not ask it: either
+    /// way, the stamp holds while a `stat` finds it again.
+    ///
+    /// It is per path, so it speaks for an evaluation that takes each path's
+    /// stamp one way, which every evaluation that takes one does.
+    pub fn stamped_read(&self, path: &Path) -> bool {
+        self.stamped_reads
+            .binary_search_by(|stamped| stamped.as_os_str().cmp(path.as_os_str()))
+            .is_ok()
     }
 
     pub fn len(&self) -> usize {
@@ -385,17 +431,25 @@ impl ReadSet {
         reads.extend(other.reads);
         reads.sort();
         reads.dedup();
-        ReadSet { reads }
+        let mut stamped_reads = self.stamped_reads;
+        stamped_reads.extend(other.stamped_reads);
+        ReadSet {
+            reads,
+            stamped_reads: path_set(stamped_reads),
+        }
     }
 }
 
 impl FromIterator<Read> for ReadSet {
-    /// The reads as a set: sorted, each once.
+    /// The reads as a set: sorted, each once, with no stamp taken by a read.
     fn from_iter<I: IntoIterator<Item = Read>>(reads: I) -> Self {
         let mut reads: Vec<Read> = reads.into_iter().collect();
         reads.sort();
         reads.dedup();
-        ReadSet { reads }
+        ReadSet {
+            reads,
+            stamped_reads: Vec::new(),
+        }
     }
 }
 
@@ -987,21 +1041,45 @@ pub fn open_regular(path: &Path) -> std::io::Result<(std::fs::File, std::fs::Met
 /// descriptor, then read whole: stamp first, so that a write landing after it
 /// moves the stamp.
 fn stamped_bytes(path: &Path) -> (Result<FileStamp, Failure>, Result<Vec<u8>, Failure>) {
+    match stamped_bytes_within(path, u64::MAX) {
+        (stamp, Within::Bytes(bytes)) => (stamp, bytes),
+        (_, Within::Longer) => unreachable!("no file holds more than u64::MAX bytes"),
+    }
+}
+
+/// What a stamped read of at most some number of bytes found after taking
+/// the stamp ([`stamped_bytes_within`]).
+enum Within {
+    /// The bytes, or why they could not be read.
+    Bytes(Result<Vec<u8>, Failure>),
+    /// More bytes than the bound: by the stamp's length, or by bytes written
+    /// after the stamp was taken, which moved it.
+    Longer,
+}
+
+/// [`stamped_bytes`], reading at most `limit` bytes: a file the stamp says is
+/// longer is not read, and a read that finds more stops one byte past the
+/// bound.
+fn stamped_bytes_within(path: &Path, limit: u64) -> (Result<FileStamp, Failure>, Within) {
     use std::io::Read as _;
-    let (mut file, stamp) = match open_regular(path) {
+    let (file, stamp) = match open_regular(path) {
         Ok((file, meta)) => (file, FileStamp::of(&meta)),
-        Err(e) => return (Err(Failure::of(&e)), Err(Failure::of(&e))),
+        Err(e) => return (Err(Failure::of(&e)), Within::Bytes(Err(Failure::of(&e)))),
     };
+    if stamp.len > limit {
+        return (Ok(stamp), Within::Longer);
+    }
     // Reserved fallibly, as `std::fs::read` does: a file too large to hold
     // fails the read with `OutOfMemory` rather than aborting the process.
     let mut bytes = Vec::new();
     if let Err(e) = bytes.try_reserve_exact(usize::try_from(stamp.len).unwrap_or(0)) {
         let e = std::io::Error::new(ErrorKind::OutOfMemory, e);
-        return (Ok(stamp), Err(Failure::of(&e)));
+        return (Ok(stamp), Within::Bytes(Err(Failure::of(&e))));
     }
-    match file.read_to_end(&mut bytes) {
-        Ok(_) => (Ok(stamp), Ok(bytes)),
-        Err(e) => (Ok(stamp), Err(Failure::of(&e))),
+    match file.take(limit.saturating_add(1)).read_to_end(&mut bytes) {
+        Ok(_) if bytes.len() as u64 > limit => (Ok(stamp), Within::Longer),
+        Ok(_) => (Ok(stamp), Within::Bytes(Ok(bytes))),
+        Err(e) => (Ok(stamp), Within::Bytes(Err(Failure::of(&e)))),
     }
 }
 
@@ -1214,6 +1292,45 @@ pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure
     bytes
 }
 
+/// [`read_stamped`] of a file of at most `limit` bytes: a longer one is not
+/// read, and fails the read with [`ErrorKind::FileTooLarge`]. For a reader of
+/// a binary file that has no use for one past a size, and should not hold it.
+///
+/// A file too long is recorded as its stamp, with no digest and not
+/// [`FileStamp::unreadable`]: the refusal rests on the file's length alone,
+/// which the stamp holds, so it holds while a `stat` finds the stamp again
+/// (and, racy, never, as for any racy stamp with no digest). A file that grew
+/// past the bound after the stamp was taken moved the stamp. The answer is
+/// remembered by path and bound, as [`read_prefix`]'s is.
+pub fn read_stamped_at_most(
+    observer: &Observer,
+    path: &Path,
+    limit: u64,
+) -> Result<Vec<u8>, Failure> {
+    let key = (path.as_os_str().to_owned(), limit);
+    if let Some(memo) = &observer.memo
+        && let Some(answer) = memo.borrow().stamped.get(&key)
+    {
+        return answer.clone();
+    }
+    let (stamp, within) = stamped_bytes_within(path, limit);
+    let (recorded, result) = match within {
+        Within::Bytes(bytes) => (recorded_stamp(path, stamp, &bytes), bytes),
+        Within::Longer => {
+            let longer = std::io::Error::new(
+                ErrorKind::FileTooLarge,
+                format!("the file is longer than {limit} bytes"),
+            );
+            (stamp, Err(Failure::of(&longer)))
+        }
+    };
+    observer.record_open(path, Observation::Stamp(recorded));
+    if let Some(memo) = &observer.memo {
+        memo.borrow_mut().stamped.insert(key, result.clone());
+    }
+    result
+}
+
 /// The first `limit` bytes of the file at `path`, or all of them when it is
 /// shorter: for a reader of a binary header, such as an executable's, that
 /// needs neither the rest of the file nor its text. The file is opened as a
@@ -1404,6 +1521,45 @@ mod tests {
         assert!(!read.still_holds(), "a same-size rewrite left it standing");
         std::fs::remove_file(&path).unwrap();
         assert!(!read.still_holds(), "a deletion left it standing");
+    }
+
+    /// A bounded stamped read reads a file within its bound as
+    /// [`read_stamped`] does, and refuses a longer one unread, recording its
+    /// plain stamp: neither unreadable, which would be asked again as a read,
+    /// nor carrying a digest. Past the racy window it holds while the file
+    /// is unchanged, and a rewrite that brings the file within the bound
+    /// moves it. Both reads are opens, which the reuse oracle counts them
+    /// as.
+    #[test]
+    fn a_bounded_stamped_read_refuses_a_longer_file_by_its_stamp() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let fits = tmp.path().join("A.dll");
+        let longer = tmp.path().join("B.dll");
+        std::fs::write(&fits, b"abcd").unwrap();
+        std::fs::write(&longer, b"abcde").unwrap();
+        std::thread::sleep(STAMP_RACY_WINDOW + std::time::Duration::from_millis(200));
+        let observer = Observer::new();
+        assert_eq!(read_stamped_at_most(&observer, &fits, 4).unwrap(), b"abcd");
+        let refused = read_stamped_at_most(&observer, &longer, 4).unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::FileTooLarge);
+        let (reads, counts) = observer.finish();
+        assert_eq!((counts.opens, counts.stats), (2, 0));
+        assert_eq!(counts, reuse::one_query_per_read(&reads));
+        let recorded = |path: &Path| {
+            reads
+                .reads()
+                .iter()
+                .find(|read| read.path == path)
+                .map(|read| read.observation.clone())
+        };
+        assert_eq!(recorded(&fits), Some(Observation::Stamp(stamp_of(&fits))));
+        assert_eq!(
+            recorded(&longer),
+            Some(Observation::Stamp(stamp_of(&longer)))
+        );
+        assert_eq!(reads.first_stale(), None);
+        std::fs::write(&longer, b"wxyz").unwrap();
+        assert!(reads.first_stale().is_some_and(|read| read.path == longer));
     }
 
     /// A leading-bytes read records what it read, which need not be text, and
@@ -1619,6 +1775,9 @@ mod tests {
     /// and remember nothing.
     #[derive(Clone, Copy, Debug)]
     enum Query {
+        /// [`read_stamped_at_most`] of four bytes, which the well-formed and
+        /// malformed documents fit and the file that is not UTF-8 does not.
+        Stamped4,
         Text,
         Document,
         Kind,
@@ -1632,7 +1791,8 @@ mod tests {
     }
 
     impl Query {
-        const ALL: [Query; 8] = [
+        const ALL: [Query; 9] = [
+            Query::Stamped4,
             Query::Text,
             Query::Document,
             Query::Kind,
@@ -1657,6 +1817,7 @@ mod tests {
                 Query::Canonical => format!("{:?}", canonicalize(observer, path)),
                 Query::Prefix2 => format!("{:?}", read_prefix(observer, path, 2)),
                 Query::Prefix8 => format!("{:?}", read_prefix(observer, path, 8)),
+                Query::Stamped4 => format!("{:?}", read_stamped_at_most(observer, path, 4)),
             }
         }
 
@@ -1664,9 +1825,11 @@ mod tests {
         /// every time.
         fn count(self, counts: &mut ReadCounts) -> &mut u64 {
             match self {
-                Query::Text | Query::Document | Query::Prefix2 | Query::Prefix8 => {
-                    &mut counts.opens
-                }
+                Query::Text
+                | Query::Document
+                | Query::Prefix2
+                | Query::Prefix8
+                | Query::Stamped4 => &mut counts.opens,
                 Query::Kind | Query::LinkKind => &mut counts.stats,
                 Query::Listing => &mut counts.listings,
                 Query::Canonical => &mut counts.canonicalizations,
@@ -1699,6 +1862,11 @@ mod tests {
             std::os::unix::fs::symlink(dir.join("well-formed"), dir.join("link")).unwrap();
             paths.push(dir.join("link"));
         }
+        // A stamp taken within the racy window of the writes above is racy,
+        // and one taken after it is not, so the reference and the
+        // remembering observer, asking moments apart, would record different
+        // stamps across its edge.
+        std::thread::sleep(STAMP_RACY_WINDOW + std::time::Duration::from_millis(200));
 
         let mut sequences: Vec<Vec<(Query, &Path)>> = Vec::new();
         for path in &paths {

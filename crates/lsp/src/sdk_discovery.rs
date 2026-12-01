@@ -489,6 +489,15 @@ impl SdkDiscovery {
     /// Every file-system query it makes goes through `observer`: an
     /// evaluation that resolves its SDKs through this discovery depends on
     /// them as on its own reads.
+    ///
+    /// The build it models is one started in the project's directory, as an
+    /// IDE's design-time build is. The `dotnet` host picks the SDK that runs
+    /// a build by the `global.json` it finds upward from its working
+    /// directory, which for that build is the walk above, so the MSBuild
+    /// whose version an evaluation reads ([`Self::toolset_msbuild_version`])
+    /// is the running SDK's of the first root picked. A build started in
+    /// another directory runs whichever SDK that directory picks, which is
+    /// outside the model.
     pub fn for_project(
         project_path: &Path,
         env: &SdkDiscoveryEnv,
@@ -1041,9 +1050,9 @@ fn build_env_sdks_path_override(build_environment: &HashMap<String, String>) -> 
 #[cfg(test)]
 mod tests;
 
-/// The most of a toolset's `Microsoft.Build.dll`
-/// [`read_toolset_msbuild_version`] reads: SDKs 8 to 11 ship one of 6–8 MB. One that reaches it may be cut
-/// short, and declines.
+/// The longest toolset `Microsoft.Build.dll` [`read_toolset_msbuild_version`]
+/// reads: SDKs 8 to 11 ship one of 6–8 MB. A longer one is not read, and
+/// declines.
 const MICROSOFT_BUILD_DLL_LIMIT: u64 = 64 << 20;
 
 /// The [`MsbuildVersion`] of the MSBuild a canonical .NET SDK version
@@ -1056,7 +1065,8 @@ const MICROSOFT_BUILD_DLL_LIMIT: u64 = 64 << 20;
 /// MSBuild replaces an unparsable one with a constant, which is not modelled.
 ///
 /// The assembly is read through `observer`, so it lands in the evaluation's
-/// read set. `tests/all/toolset_msbuild_version_diff.rs` holds it to
+/// read set as its stamp, which a `stat` validates
+/// ([`borzoi_msbuild::observed::read_stamped_at_most`]). `tests/all/toolset_msbuild_version_diff.rs` holds it to
 /// `dotnet msbuild -getProperty:MSBuildVersion` under every SDK it can run.
 /// An evaluation asks it through [`SdkDiscovery::toolset_msbuild_version`],
 /// which reads only the running SDK's.
@@ -1064,14 +1074,11 @@ pub fn read_toolset_msbuild_version(
     version_dir: &Path,
     observer: &Observer,
 ) -> Option<MsbuildVersion> {
-    let bytes = borzoi_msbuild::observed::read_prefix(
+    let bytes = borzoi_msbuild::observed::read_stamped_at_most(
         observer,
         &version_dir.join("Microsoft.Build.dll"),
         MICROSOFT_BUILD_DLL_LIMIT,
     )
     .ok()?;
-    if bytes.len() as u64 >= MICROSOFT_BUILD_DLL_LIMIT {
-        return None;
-    }
     MsbuildVersion::from_file_version(&borzoi_assembly::assembly_file_version(&bytes).ok()??)
 }

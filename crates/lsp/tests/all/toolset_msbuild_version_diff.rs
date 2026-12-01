@@ -23,7 +23,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv, read_toolset_msbuild_version};
-use borzoi_msbuild::observed::Observer;
+use borzoi_msbuild::observed::{Observation, Observer};
 use borzoi_spawn::BoundedCommand;
 
 use crate::common::host_fs;
@@ -104,7 +104,8 @@ fn grade(roots: &[PathBuf]) -> (Vec<String>, Vec<String>) {
                 wrong.push(format!("{label}: we read {ours:?}, MSBuild says {theirs}"));
             }
             // The read is the evaluation's: its observer records the
-            // assembly, and nothing else.
+            // assembly, and nothing else, as the stamp of a read that holds,
+            // which a `stat` validates.
             let (reads, _) = observer.finish();
             let read: Vec<&Path> = reads
                 .reads()
@@ -113,6 +114,15 @@ fn grade(roots: &[PathBuf]) -> (Vec<String>, Vec<String>) {
                 .collect();
             if read != [sdk.join("Microsoft.Build.dll").as_path()] {
                 wrong.push(format!("{label}: the reader's observer recorded {read:?}"));
+            }
+            let stamped = reads.reads().iter().all(|read| {
+                matches!(&read.observation, Observation::Stamp(Ok(stamp)) if !stamp.unreadable)
+            });
+            if !stamped || reads.first_stale().is_some() {
+                wrong.push(format!(
+                    "{label}: the reader's read is no stamp that holds: {:?}",
+                    reads.reads()
+                ));
             }
             graded.push(format!("{label}: {theirs}"));
         }

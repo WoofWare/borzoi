@@ -50,6 +50,7 @@ pub fn one_query_per_read(reads: &ReadSet) -> ReadCounts {
     for read in reads.reads() {
         match read.observation {
             Observation::Text(_) | Observation::Prefix { .. } => counts.opens += 1,
+            Observation::Stamp(_) if reads.stamped_read(&read.path) => counts.opens += 1,
             Observation::Kind(_) | Observation::LinkKind(_) | Observation::Stamp(_) => {
                 counts.stats += 1;
             }
