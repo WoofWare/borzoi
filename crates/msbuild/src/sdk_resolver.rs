@@ -337,7 +337,7 @@ fn sdk_paths(root: PathBuf) -> SdkPaths {
 /// FIFO of that name counts and a dangling link does not
 /// ([`observed::exists`]). Empty when `sdk/` cannot be listed.
 ///
-/// Only names spelt as [`modelled_sdk_directory_name`] admits are read as
+/// Only names spelt as [`modelled_version`] admits are read as
 /// versions. hostfxr reads others too (a leading zero, a sign, two or four
 /// parts, build metadata, a part past `i32::MAX`), and runs one where it is
 /// the highest or the pin selects it; so an entry hostfxr counts whose name
@@ -359,7 +359,7 @@ fn host_sdk_versions(
         if !counted {
             continue;
         }
-        let Some(version) = entry.name.to_str().and_then(modelled_sdk_directory_name) else {
+        let Some(version) = entry.name.to_str().and_then(modelled_version) else {
             return Err(SdkResolveError::UnsupportedLayout {
                 reason: format!(
                     "{} holds an SDK directory {:?} whose name is outside the version \
@@ -374,31 +374,45 @@ fn host_sdk_versions(
     Ok(out)
 }
 
-/// `name`, an entry of `{dotnet_root}/sdk`, as the version hostfxr reads it
-/// as, where the two are known to agree: `major.minor.patch`, each part
-/// [`modelled_version_component`], and an optional prerelease suffix that
-/// [`SdkVersion::parse`] admits. `None` for any other name.
-fn modelled_sdk_directory_name(name: &str) -> Option<SdkVersion> {
-    let numeric_part = name.split_once('-').map_or(name, |(head, _)| head);
+/// `text`, a version the .NET host reads (a `global.json` pin, the name of
+/// an entry of `{dotnet_root}/sdk`), as the version the host reads it as,
+/// where the two are known to agree: `major.minor.patch`, each part
+/// [`modelled_version_number`], and an optional prerelease suffix that
+/// [`SdkVersion::parse`] admits, each of its numeric identifiers
+/// [`modelled_version_number`] too. `None` for any other spelling.
+fn modelled_version(text: &str) -> Option<SdkVersion> {
+    let (numeric_part, prerelease) = match text.split_once('-') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (text, None),
+    };
     let parts: Vec<&str> = numeric_part.split('.').collect();
-    if parts.len() != 3 || !parts.iter().all(|part| modelled_version_component(part)) {
+    if parts.len() != 3 || !parts.iter().all(|part| modelled_version_number(part)) {
         return None;
     }
-    SdkVersion::parse(name)
+    let numeric_identifiers_modelled = prerelease.is_none_or(|prerelease| {
+        prerelease
+            .split('.')
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .all(modelled_version_number)
+    });
+    if !numeric_identifiers_modelled {
+        return None;
+    }
+    SdkVersion::parse(text)
 }
 
-/// Whether `component`, one numeric part of a version the .NET host reads
-/// (a `global.json` pin, an SDK directory's name), is one these resolvers
-/// model: ASCII digits, with no sign and no leading zero, and at most
-/// `i32::MAX`. The host takes other spellings in ways no resolution here
-/// models (it refuses a pin with a sign or a leading zero, wraps a part past
-/// 2³² to its value modulo 2³², and takes or refuses one past 2⁶⁴ by the part
-/// and the `rollForward`). Probed against the .NET 11 host by
-/// `global_json_host_field_diff` and `sdk_directory_probe_diff`.
-fn modelled_version_component(component: &str) -> bool {
-    let digits = !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit());
-    let no_leading_zero = component == "0" || !component.starts_with('0');
-    digits && no_leading_zero && component.parse::<i32>().is_ok()
+/// Whether `number`, a numeric part or prerelease identifier of a version
+/// the .NET host reads, is one these resolvers model: ASCII digits, with no
+/// sign and no leading zero, and at most `i32::MAX`. The host takes other
+/// spellings in ways no resolution here models (it refuses a pin with a
+/// sign or a leading zero, wraps a number past 2³² to its value modulo 2³²,
+/// so that `rc.4294967297` sorts below `rc.10`, and takes or refuses one
+/// past 2⁶⁴ by the part and the `rollForward`). Probed against the .NET 11
+/// host by `global_json_host_field_diff` and `sdk_directory_probe_diff`.
+fn modelled_version_number(number: &str) -> bool {
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let no_leading_zero = number == "0" || !number.starts_with('0');
+    digits && no_leading_zero && number.parse::<i32>().is_ok()
 }
 
 /// What the resolver that found `sdk_root` serves: `Some(sdk_root)` when

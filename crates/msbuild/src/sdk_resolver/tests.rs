@@ -1903,7 +1903,8 @@ fn version_strategy() -> impl Strategy<Value = SdkVersion> {
 /// The name `v`'s SDK directory has under `{dotnet_root}/sdk`: three numeric
 /// parts, padded with zeros, as SDK directories are named. A version of more
 /// parts keeps them, and is a name outside the spellings modelled
-/// ([`super::modelled_sdk_directory_name`]), which declines the listing.
+/// ([`super::modelled_version`]), which declines the listing:
+/// generators that resolve filter those out.
 fn host_dir_name(v: &SdkVersion) -> String {
     let mut numeric = v.numeric.clone();
     while numeric.len() < 3 {
@@ -1913,14 +1914,6 @@ fn host_dir_name(v: &SdkVersion) -> String {
         numeric,
         prerelease: v.prerelease.clone(),
     })
-}
-
-/// Whether any of `names`, SDK directories under `{dotnet_root}/sdk`, is
-/// outside the spellings modelled, so that the listing declines.
-fn any_unmodelled(names: &[String]) -> bool {
-    names
-        .iter()
-        .any(|name| super::modelled_sdk_directory_name(name).is_none())
 }
 
 fn format_version(v: &SdkVersion) -> String {
@@ -1995,7 +1988,12 @@ fn proptest_highest_wins_against_reference_max() {
         cases: 64,
         ..PtConfig::default()
     });
-    let strategy = proptest::collection::vec(version_strategy(), 1usize..=6);
+    // Only versions whose SDK directory name is modelled: a listing that
+    // holds another declines (`a_counted_sdk_directory_of_an_unmodelled_name_declines`).
+    let modelled = version_strategy().prop_filter("a modelled SDK directory name", |v| {
+        super::modelled_version(&host_dir_name(v)).is_some()
+    });
+    let strategy = proptest::collection::vec(modelled, 1usize..=6);
     let stable_count = Cell::new(0usize);
     let prerelease_count = Cell::new(0usize);
     runner
@@ -2017,13 +2015,6 @@ fn proptest_highest_wins_against_reference_max() {
                 None,
                 &Observer::new(),
             );
-            if any_unmodelled(&names) {
-                prop_assert!(
-                    matches!(resolved, Err(SdkResolveError::UnsupportedLayout { .. })),
-                    "an unmodelled SDK directory among {names:?} resolved: {resolved:?}"
-                );
-                return Ok(());
-            }
             let expected = versions.iter().max().cloned().unwrap();
             if expected.prerelease.is_none() {
                 stable_count.set(stable_count.get() + 1);
@@ -2237,9 +2228,6 @@ fn proptest_resolver_matches_layered_oracle() {
         NugetPick(SdkVersion),
         VersionNotSatisfied,
         NotFound,
-        /// An SDK directory under the dotnet root is named outside the
-        /// spellings modelled.
-        Unmodelled,
     }
 
     runner
@@ -2280,7 +2268,6 @@ fn proptest_resolver_matches_layered_oracle() {
                 fs::create_dir_all(&nuget_dir).unwrap();
 
                 let mut dotnet_versions: Vec<SdkVersion> = Vec::new();
-                let mut dotnet_names: Vec<String> = Vec::new();
                 let mut nuget_versions: Vec<SdkVersion> = Vec::new();
                 for (i, w) in installs.iter().enumerate() {
                     let v = &universe[i];
@@ -2290,7 +2277,6 @@ fn proptest_resolver_matches_layered_oracle() {
                         Where::DotnetOnly => {
                             install_sdk(&dotnet_root, &host_name, "Microsoft.NET.Sdk");
                             dotnet_versions.push(v.clone());
-                            dotnet_names.push(host_name);
                         }
                         Where::NugetOnly => {
                             install_sdk_nuget(&nuget_dir, &name, "Microsoft.NET.Sdk");
@@ -2300,7 +2286,6 @@ fn proptest_resolver_matches_layered_oracle() {
                             install_sdk(&dotnet_root, &host_name, "Microsoft.NET.Sdk");
                             install_sdk_nuget(&nuget_dir, &name, "Microsoft.NET.Sdk");
                             dotnet_versions.push(v.clone());
-                            dotnet_names.push(host_name);
                             nuget_versions.push(v.clone());
                         }
                         Where::Neither => {}
@@ -2317,9 +2302,7 @@ fn proptest_resolver_matches_layered_oracle() {
                 sorted_nuget.sort();
                 // The spec and `available` a VersionNotSatisfied carries.
                 let mut expected_unsatisfied: Option<(Option<VersionSpec>, Vec<SdkVersion>)> = None;
-                let expected: OracleOutcome = if any_unmodelled(&dotnet_names) {
-                    OracleOutcome::Unmodelled
-                } else if !dotnet_versions.is_empty() {
+                let expected: OracleOutcome = if !dotnet_versions.is_empty() {
                     match select_sdk_version(&dotnet_versions, caller_spec.as_ref()) {
                         Some(d) => OracleOutcome::DotnetPick(d.clone()),
                         None => {
@@ -2391,8 +2374,6 @@ fn proptest_resolver_matches_layered_oracle() {
                     }
                     (OracleOutcome::NotFound, Err(SdkResolveError::NotFound)) => {
                         not_found_count.set(not_found_count.get() + 1);
-                    }
-                    (OracleOutcome::Unmodelled, Err(SdkResolveError::UnsupportedLayout { .. })) => {
                     }
                     (_, _) => {
                         return Err(TestCaseError::fail(format!(

@@ -773,8 +773,22 @@ enum StrayDll {
     Odd(Odd),
 }
 
+/// What hostfxr's trace says, from the start of a line, where it resolves no
+/// SDK: no SDK installed or admitted at all, or none the pin admits.
+const NO_SDK: [&str; 2] = [
+    "The command could not be loaded, possibly because:",
+    "A compatible .NET SDK was not found.",
+];
+
+/// What the C++ runtime says on standard error where hostfxr aborts reading
+/// an SDK directory's name (`stoul` past 2⁶⁴ throws, uncaught): it runs no
+/// SDK. libc++ and libstdc++ both name the exception's type.
+const HOST_ABORT: &str = "std::out_of_range";
+
 /// The SDK directory hostfxr resolved, from its trace, running `dotnet
-/// --version` in `project` under the dotnet root `fake`.
+/// --version` in `project` under the dotnet root `fake`: `None` only where
+/// the trace says it resolved none. A run that outlasts its deadline, or a
+/// trace that says neither, is no answer, and fails the oracle.
 fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<PathBuf> {
     let mut cmd = Command::new(fake.join("dotnet"));
     cmd.current_dir(project)
@@ -784,17 +798,36 @@ fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<Pat
         .env("COREHOST_TRACE", "1")
         .env("COREHOST_TRACEFILE", trace)
         .arg("--version");
-    // The stray SDK cannot run; only hostfxr's choice, in the trace, counts.
-    let _ = BoundedCommand::new(cmd)
+    // The stray SDK cannot run, so the exit status counts for nothing and
+    // only hostfxr's choice, in the trace, counts; but a child killed at its
+    // deadline may not have traced it.
+    let output = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(120))
-        .run();
+        .run()
+        .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
-    text.lines().find_map(|line| {
-        line.strip_prefix("SDK path resolved to [")
-            .and_then(|rest| rest.strip_suffix(']'))
-            .map(PathBuf::from)
-    })
+    // A resolution is traced; where none resolves, the trace stops, and the
+    // host says so on standard error.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let outcome = text
+        .lines()
+        .chain(stderr.lines())
+        .find(|line| {
+            line.starts_with("SDK path resolved to [")
+                || NO_SDK.iter().any(|marker| line.starts_with(marker))
+                || line.contains(HOST_ABORT)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "an inconclusive hostfxr run in {}:\n{text}\nstandard error:\n{stderr}",
+                project.display()
+            )
+        });
+    outcome
+        .strip_prefix("SDK path resolved to [")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(PathBuf::from)
 }
 
 /// hostfxr runs the highest installed SDK whose directory holds a
@@ -871,8 +904,9 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
 
 /// The ordinary SDK directories of the directory-name dimension, and the
 /// versions its stray names are spelt from: one below both, one between,
-/// one above.
-const ORDINARY: [&str; 2] = ["8.0.425", "10.0.401"];
+/// one above. The prerelease shares the highest base's core, so that a
+/// stray prerelease of that core competes with it.
+const ORDINARY: [&str; 3] = ["8.0.425", "10.0.401", "11.0.100-rc.10"];
 const STRAY_BASES: [&str; 3] = ["7.0.100", "9.0.300", "11.0.100"];
 
 /// The `global.json` each stray name is graded under: none that pins, an

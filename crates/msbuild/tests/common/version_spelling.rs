@@ -14,8 +14,9 @@
 /// or overflows outright. The whole version is surrounded by whitespace,
 /// given two, one, four or five parts, an empty part at either end, a `v`
 /// prefix, a prerelease or build suffix (well-formed or not, a NUL among
-/// them), a patch at a feature band's edge (0, 99, 100, the pin's band's
-/// first), or a feature-band spelling.
+/// them, a numeric identifier past 2³¹, 2³² or 2⁶⁴ among them), a patch at a
+/// feature band's edge (0, 99, 100, the pin's band's first), or a
+/// feature-band spelling.
 pub fn spellings(pin: &str) -> Vec<String> {
     let parts: Vec<&str> = pin.split('.').collect();
     let [major, minor, patch] = parts.as_slice() else {
@@ -113,6 +114,11 @@ pub fn spellings(pin: &str) -> Vec<String> {
         "--",
     ] {
         out.push(format!("{pin}{suffix}"));
+    }
+    // A numeric prerelease identifier past each integer width, by one: one
+    // that wraps to 1 sorts below `rc.10` where the host wraps it.
+    for bits in [31u32, 32, 64] {
+        out.push(format!("{pin}-rc.{}", (1u128 << bits) + 1));
     }
     out.sort();
     out.dedup();
