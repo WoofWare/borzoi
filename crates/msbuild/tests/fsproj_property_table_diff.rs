@@ -3071,12 +3071,38 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
 /// The loader-schema cases MSBuild evaluates and the walk withdraws, as
 /// metadata outside the grammar of text that cannot throw (#1253): a
 /// metadatum holding an element the walk does not read as MSBuild does
-/// (a prefixed one), and one whose text holds a literal `@`.
-const LOADER_METADATA_OVER_DECLINES: [&str; 8] = [
+/// (a prefixed one), one whose text holds a literal `@`, and an item or
+/// definition declaring a namespace, which MSBuild reads as a metadatum and
+/// the walk does not read (on a `Remove` too, which builds no metadata).
+const LOADER_METADATA_OVER_DECLINES: [&str; 32] = [
+    r#"<ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
     r#"<ItemGroup><I Include="x"><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemGroup>"#,
     r#"(imported) <ItemGroup><I Include="x"><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemGroup>"#,
     r#"<ItemGroup><I Include="x"><M>m@<x />(I)</M></I></ItemGroup>"#,
     r#"(imported) <ItemGroup><I Include="x"><M>m@<x />(I)</M></I></ItemGroup>"#,
+    r#"<ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
+    r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
+    r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
+    r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,
+    r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,
+    r#"<ItemGroup><I Remove="@(J); @(K)" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="@(J); @(K)" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Remove="@(J); @(K)" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="@(J); @(K)" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemDefinitionGroup><I xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemDefinitionGroup>"#,
+    r#"(imported) <ItemDefinitionGroup><I xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemDefinitionGroup>"#,
+    r#"<ItemDefinitionGroup><I xmlns=""></I></ItemDefinitionGroup>"#,
+    r#"(imported) <ItemDefinitionGroup><I xmlns=""></I></ItemDefinitionGroup>"#,
     r#"<ItemDefinitionGroup><I><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemDefinitionGroup>"#,
     r#"(imported) <ItemDefinitionGroup><I><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemDefinitionGroup>"#,
     r#"<ItemDefinitionGroup><I><M>m@<x />(I)</M></I></ItemDefinitionGroup>"#,
