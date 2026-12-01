@@ -468,7 +468,13 @@ fn parse_sdk_block(
             // `8.0.100.0` would normalise to `8.0.100` and silently
             // resolve a different SDK from what the user wrote.
             let unmodelled = || GlobalJsonError::UnmodelledVersion(s.clone());
-            let parsed = super::modelled_version(s).ok_or_else(unmodelled)?;
+            let numeric_part = s.split_once('-').map(|(head, _)| head).unwrap_or(s);
+            if numeric_part.split('.').count() != 3
+                || !numeric_part.split('.').all(super::modelled_version_number)
+            {
+                return Err(unmodelled());
+            }
+            let parsed = SdkVersion::parse(s).ok_or_else(unmodelled)?;
             // .NET SDK feature bands start at `x.y.100`. Versions like
             // `8.0`, `8.0.0`, or `8.0.99` are syntactically parseable but
             // can't refer to any real installed SDK, so the .NET host

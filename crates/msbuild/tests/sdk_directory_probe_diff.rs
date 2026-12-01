@@ -782,7 +782,9 @@ const NO_SDK: [&str; 2] = [
 
 /// What the C++ runtime says on standard error where hostfxr aborts reading
 /// an SDK directory's name (`stoul` past 2⁶⁴ throws, uncaught): it runs no
-/// SDK. libc++ and libstdc++ both name the exception's type.
+/// SDK. libc++ and libstdc++ both name the exception's type. hostfxr also
+/// traces directory names, so a directory of this name would read as an
+/// abort (#1267); none of the generated names spells it.
 const HOST_ABORT: &str = "std::out_of_range";
 
 /// The SDK directory hostfxr resolved, from its trace, running `dotnet
@@ -943,6 +945,9 @@ fn bare_dotnet_root(real: &Path, fake: &Path) {
 /// What one directory-name case came to: hostfxr's pick, and ours.
 struct DirectoryCase {
     stray: String,
+    /// Whether the stray directory holds a `dotnet.dll`, which hostfxr asks
+    /// only after it has read the name.
+    dll: bool,
     pin: &'static str,
     theirs: Option<String>,
     ours: Result<String, SdkResolveError>,
@@ -952,7 +957,8 @@ struct DirectoryCase {
 /// selects) names, among names it reads as versions; a stray directory whose
 /// name is a misspelt version may be one of them. Each stray name of
 /// [`common::version_spelling::spellings`] over each of [`STRAY_BASES`],
-/// beside the [`ORDINARY`] directories, under each of [`PINS`]: where we
+/// holding a `dotnet.dll` or not, beside the [`ORDINARY`] directories, under
+/// each of [`PINS`]: where we
 /// select a directory it must be hostfxr's, where we find none hostfxr must
 /// run none, and a decline (`UnsupportedLayout`) makes no claim. The
 /// declines where hostfxr runs one are printed, as their cost.
@@ -972,9 +978,13 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
                 && !ORDINARY.contains(&name.as_str())
         })
         .collect();
-    let cases: Vec<(String, &'static str)> = names
+    let cases: Vec<(String, bool, &'static str)> = names
         .iter()
-        .flat_map(|name| PINS.iter().map(move |pin| (name.clone(), *pin)))
+        .flat_map(|name| {
+            [true, false]
+                .into_iter()
+                .flat_map(move |dll| PINS.iter().map(move |pin| (name.clone(), dll, *pin)))
+        })
         .collect();
     const WORKERS: usize = 8;
     let results: Vec<DirectoryCase> = std::thread::scope(|scope| {
@@ -991,10 +1001,12 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
                     let trace = scratch.path().join("trace.txt");
                     chunk
                         .iter()
-                        .map(|(stray, pin)| {
+                        .map(|(stray, dll, pin)| {
                             let dir = fake.join("sdk").join(stray);
                             std::fs::create_dir_all(&dir).unwrap();
-                            std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+                            if *dll {
+                                std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+                            }
                             std::fs::write(project.join("global.json"), pin).unwrap();
                             let theirs = hostfxr_resolved_sdk(&fake, &project, &trace)
                                 .map(|d| d.file_name().unwrap().to_string_lossy().into_owned());
@@ -1012,6 +1024,7 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
                             std::fs::remove_dir_all(&dir).unwrap();
                             DirectoryCase {
                                 stray: stray.clone(),
+                                dll: *dll,
                                 pin,
                                 theirs,
                                 ours,
@@ -1030,7 +1043,16 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
     let mut declined_where_run = Vec::new();
     let mut committed = 0usize;
     for case in &results {
-        let at = format!("stray {:?} under {}", case.stray, case.pin);
+        let at = format!(
+            "stray {:?} ({}) under {}",
+            case.stray,
+            if case.dll {
+                "with dotnet.dll"
+            } else {
+                "without"
+            },
+            case.pin
+        );
         match &case.ours {
             Ok(ours) => {
                 committed += 1;
@@ -1072,7 +1094,7 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
         for pin in PINS {
             let case = results
                 .iter()
-                .find(|case| case.stray == base && case.pin == pin)
+                .find(|case| case.stray == base && case.dll && case.pin == pin)
                 .expect("each base is among its own spellings");
             assert!(
                 case.ours.is_ok()

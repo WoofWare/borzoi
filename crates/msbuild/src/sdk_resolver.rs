@@ -354,6 +354,18 @@ fn host_sdk_versions(
     };
     let mut out = Vec::new();
     for entry in entries.into_iter().flatten() {
+        // hostfxr reads every entry's name before it looks for a
+        // `dotnet.dll`, and aborts on a number past `u64::MAX`.
+        if overflows_u64(entry.name.as_encoded_bytes()) {
+            return Err(SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "{} holds an entry {:?} whose name holds a number past 2^64, on which \
+                     the .NET host aborts",
+                    sdk.display(),
+                    entry.name
+                ),
+            });
+        }
         let counted = observed::is_dir(observer, &entry.path)
             && observed::exists(observer, &entry.path.join("dotnet.dll"));
         if !counted {
@@ -374,8 +386,19 @@ fn host_sdk_versions(
     Ok(out)
 }
 
-/// `text`, a version the .NET host reads (a `global.json` pin, the name of
-/// an entry of `{dotnet_root}/sdk`), as the version the host reads it as,
+/// Whether `name` holds a run of ASCII digits whose value is past
+/// `u64::MAX`: what hostfxr's `stoul` throws on, uncaught, where it reads an
+/// SDK directory's name, so that the host runs no SDK at all.
+fn overflows_u64(name: &[u8]) -> bool {
+    name.split(|b| !b.is_ascii_digit()).any(|run| {
+        let significant = run.iter().skip_while(|&&b| b == b'0').count();
+        let digits = &run[run.len() - significant..];
+        significant > 20 || (significant == 20 && digits > b"18446744073709551615".as_slice())
+    })
+}
+
+/// `text`, the name of an entry of `{dotnet_root}/sdk`, as the version the
+/// .NET host reads it as,
 /// where the two are known to agree: `major.minor.patch`, each part
 /// [`modelled_version_number`], and an optional prerelease suffix that
 /// [`SdkVersion::parse`] admits, each of its numeric identifiers
