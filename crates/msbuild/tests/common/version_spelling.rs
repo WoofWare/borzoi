@@ -97,6 +97,8 @@ pub fn spellings(pin: &str) -> Vec<String> {
         "+build\u{0}bad",
         "-rc.1\u{0}",
         "-preview.01",
+        "-RC.1",
+        "-Preview.1",
         "-",
         "-.",
         "-a..b",

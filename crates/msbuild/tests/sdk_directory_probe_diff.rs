@@ -912,12 +912,16 @@ const ORDINARY: [&str; 3] = ["8.0.425", "10.0.401", "11.0.100-rc.10"];
 const STRAY_BASES: [&str; 3] = ["7.0.100", "9.0.300", "11.0.100"];
 
 /// The `global.json` each stray name is graded under: none that pins, an
-/// exact pin, and two roll-forwards that span the stray bases.
-const PINS: [&str; 4] = [
+/// exact pin, two roll-forwards that span the stray bases, and an exact pin
+/// that only a case-insensitive match finds (which discovery declines).
+const PINS: [&str; 5] = [
     "{}",
     r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
     r#"{"sdk":{"version":"8.0.425","rollForward":"latestMajor"}}"#,
     r#"{"sdk":{"version":"9.0.100","rollForward":"latestFeature"}}"#,
+    // An exact pin whose only match is a case variant of an ordinary
+    // directory, which a case-insensitive volume finds.
+    r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
 ];
 
 /// A dotnet root at `fake` that hostfxr resolves among: the muxer copied,
@@ -955,11 +959,11 @@ struct DirectoryCase {
 
 /// The SDK directory hostfxr runs is the one we select, over the small grid
 /// of [`grade_directory_names`]: the highest base's spellings, with a
-/// `dotnet.dll` and without, under no pin. The whole grid is
-/// [`every_stray_sdk_directory_is_graded`].
+/// `dotnet.dll` and without, under no pin and under the pin a case variant
+/// alone matches. The whole grid is [`every_stray_sdk_directory_is_graded`].
 #[test]
 fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
-    grade_directory_names(&["11.0.100"], &["{}"]);
+    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4]]);
 }
 
 /// [`the_sdk_directory_hostfxr_runs_is_the_one_we_select`] over every base of
@@ -1027,17 +1031,22 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
                             std::fs::write(project.join("global.json"), pin).unwrap();
                             let theirs = hostfxr_resolved_sdk(&fake, &project, &trace)
                                 .map(|d| d.file_name().unwrap().to_string_lossy().into_owned());
-                            let settings = borzoi_msbuild::parse_global_json(pin)
-                                .expect("the pins parse")
-                                .sdk
-                                .unwrap_or_default();
-                            let spec = settings.into_spec(true);
-                            let ours = borzoi_msbuild::running_sdk_dir(
-                                &fake,
-                                Some(&spec),
-                                &Observer::new(),
-                            )
-                            .map(|d| d.file_name().unwrap().to_string_lossy().into_owned());
+                            // A pin we do not model declines, as discovery
+                            // declines the file.
+                            let ours = match borzoi_msbuild::parse_global_json(pin) {
+                                Ok(parsed) => {
+                                    let spec = parsed.sdk.unwrap_or_default().into_spec(true);
+                                    borzoi_msbuild::running_sdk_dir(
+                                        &fake,
+                                        Some(&spec),
+                                        &Observer::new(),
+                                    )
+                                    .map(|d| d.file_name().unwrap().to_string_lossy().into_owned())
+                                }
+                                Err(e) => Err(SdkResolveError::UnsupportedLayout {
+                                    reason: e.to_string(),
+                                }),
+                            };
                             std::fs::remove_dir_all(&dir).unwrap();
                             DirectoryCase {
                                 stray: stray.clone(),
@@ -1106,9 +1115,12 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
         violations.join("\n")
     );
     // The stray base spelt plainly, the canonical name, must commit under
-    // every pin.
+    // every pin discovery models.
     for &base in bases {
         for &pin in pins {
+            if borzoi_msbuild::parse_global_json(pin).is_err() {
+                continue;
+            }
             let case = results
                 .iter()
                 .find(|case| case.stray == base && case.dll && case.pin == pin)

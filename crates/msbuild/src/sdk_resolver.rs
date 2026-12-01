@@ -400,10 +400,20 @@ fn modelled_version(text: &str) -> Option<SdkVersion> {
             .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
             .all(modelled_version_number)
     });
-    if !numeric_identifiers_modelled {
+    if !numeric_identifiers_modelled || uppercase_prerelease(text) {
         return None;
     }
     SdkVersion::parse(text)
+}
+
+/// Whether `text`, a version, has a prerelease suffix holding an ASCII
+/// upper-case letter. The host finds a pinned SDK by its directory, which a
+/// case-insensitive volume (macOS) matches whatever the case, where
+/// [`SdkVersion`]'s comparison does not: so neither a pin nor an SDK
+/// directory with such a suffix is modelled. Real SDK names are lower case.
+fn uppercase_prerelease(text: &str) -> bool {
+    text.split_once('-')
+        .is_some_and(|(_, prerelease)| prerelease.bytes().any(|b| b.is_ascii_uppercase()))
 }
 
 /// Whether `number`, a numeric part or prerelease identifier of a version

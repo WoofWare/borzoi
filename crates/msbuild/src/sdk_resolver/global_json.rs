@@ -475,6 +475,12 @@ fn parse_sdk_block(
                 return Err(unmodelled());
             }
             let parsed = SdkVersion::parse(s).ok_or_else(unmodelled)?;
+            // The host matches a prerelease against the SDK directories
+            // case-insensitively where the volume is (macOS), so a pin whose
+            // prerelease is not lower case is not one modelled.
+            if super::uppercase_prerelease(s) {
+                return Err(unmodelled());
+            }
             // .NET SDK feature bands start at `x.y.100`. Versions like
             // `8.0`, `8.0.0`, or `8.0.99` are syntactically parseable but
             // can't refer to any real installed SDK, so the .NET host
