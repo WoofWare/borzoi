@@ -147,10 +147,14 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
     std::fs::remove_file(trace).unwrap();
     // The outcome is the first line, from its start, that names an SDK
     // resolved or none; a trace that says neither is no answer, and fails the
-    // oracle. Whether the settings were taken is read from the resolution
-    // before it alone: where no SDK resolves, the host prints the file's
-    // `errorMessage` after the outcome (indented), and that text is the
-    // file's, not the host's.
+    // oracle. The file's own text reaches the trace, and can spell any of
+    // these lines: the host echoes a version it refuses, before it says it
+    // discards the file, and prints an `errorMessage` after the outcome where
+    // no SDK resolves. So the settings count as taken only where no line
+    // anywhere says the host discarded them. A version the host echoes is one
+    // it discards, so the real notice is there too, and a forged outcome
+    // before it decides nothing; a forged notice can only make the oracle
+    // fail a file the host took, which is loud.
     let lines: Vec<&str> = text.lines().collect();
     let outcome = lines
         .iter()
@@ -161,9 +165,7 @@ fn host_runs(root: &Path, dir: &Path, trace: &Path) -> HostAnswer {
                 dir.display()
             )
         });
-    let accepted = !lines[..outcome]
-        .iter()
-        .any(|line| line.starts_with(DISCARDED));
+    let accepted = !lines.iter().any(|line| line.starts_with(DISCARDED));
     let pick = lines[outcome]
         .strip_prefix(RESOLVED)
         .and_then(|rest| rest.strip_suffix(']'))
@@ -388,9 +390,24 @@ fn cases(
     out
 }
 
+/// Spellings of `pin` that carry, on a line of their own, each line of the
+/// host's trace the oracle reads ([`RESOLVED`], [`NO_SDK`], [`DISCARDED`]):
+/// the host echoes a version it refuses, so these forge the trace.
+fn forged_trace_lines(pin: &str) -> Vec<String> {
+    [
+        format!("{RESOLVED}/fake/sdk/{pin}]"),
+        NO_SDK.to_owned(),
+        format!("{DISCARDED}: the latest installed .NET SDK will be used"),
+    ]
+    .iter()
+    .flat_map(|line| [format!("{pin}\n{line}\n"), format!("\n{line}")])
+    .collect()
+}
+
 /// The spellings of `pin` (a release `major.minor.patch`) the version
 /// dimension draws: each of its three components rewritten each way a number
-/// can be misspelt, and the whole version given another shape.
+/// can be misspelt, and the whole version given another shape, or made to
+/// forge the trace the oracle reads ([`forged_trace_lines`]).
 ///
 /// A component gains leading zeros or a sign, whitespace on either side, is
 /// emptied, is spelt in non-ASCII digits (fullwidth, Arabic-Indic, or its
@@ -499,6 +516,7 @@ fn version_spellings(pin: &str) -> Vec<String> {
     ] {
         out.push(format!("{pin}{suffix}"));
     }
+    out.extend(forged_trace_lines(pin));
     out.sort();
     out.dedup();
     out
@@ -724,6 +742,27 @@ fn each_version_spelling_is_honoured_only_where_the_host_honours_it() {
         declined_honoured.len(),
         declined_honoured.join("\n  ")
     );
+}
+
+/// The host echoes a version it refuses into its trace before it says it
+/// discards the file, so a version spelling the trace's outcome line forges
+/// one: the oracle must still read the file as discarded, whatever the
+/// forged line names.
+#[test]
+fn a_forged_trace_line_in_the_pin_is_no_host_verdict() {
+    let (root, _, pin) = setup();
+    let dir = tempfile::TempDir::new().unwrap();
+    let trace_dir = tempfile::TempDir::new().unwrap();
+    let trace = trace_dir.path().join("host.trace");
+    for forged in forged_trace_lines(&pin) {
+        let text = format!(r#"{{"sdk":{{"version":{}}}}}"#, json_string(&forged));
+        std::fs::write(dir.path().join("global.json"), &text).unwrap();
+        let answer = host_runs(&root, dir.path(), &trace);
+        assert!(
+            !answer.accepted,
+            "{text}: the oracle read a forged line as the host taking the file: {answer:?}"
+        );
+    }
 }
 
 /// [`each_sdk_field_is_honoured_exactly_when_the_host_honours_it`] over every
