@@ -24,6 +24,7 @@
 
 pub mod assembly_name;
 pub mod case_axis;
+pub mod compile_order;
 #[cfg(unix)]
 pub mod odd_entry;
 pub mod path_spelling;
