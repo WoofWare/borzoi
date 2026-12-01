@@ -1115,7 +1115,11 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
         violations.join("\n")
     );
     // The stray base spelt plainly, the canonical name, must commit under
-    // every pin discovery models.
+    // every pin the parser accepts. This grades only those pins: that
+    // `parse_global_json` accepts `{}` and the ordinary pins is held by the
+    // crate's unit tests (`sdk_resolver::global_json::tests`'
+    // `empty_object_yields_no_settings`, `parses_all_three_fields` and
+    // `roll_forward_is_case_insensitive`), not here (#1271).
     for &base in bases {
         for &pin in pins {
             if borzoi_msbuild::parse_global_json(pin).is_err() {
