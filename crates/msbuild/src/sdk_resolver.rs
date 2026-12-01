@@ -340,10 +340,13 @@ fn sdk_paths(root: PathBuf) -> SdkPaths {
 /// Only names spelt as [`modelled_version`] admits are read as
 /// versions. hostfxr reads others too (a leading zero, a sign, two or four
 /// parts, build metadata, a part past `i32::MAX`), and runs one where it is
-/// the highest or the pin selects it; so an entry hostfxr counts whose name
-/// is outside that spelling could be the SDK it runs, and the listing is
-/// `UnsupportedLayout`, which declines. `sdk_directory_probe_diff` grades
-/// both against hostfxr's trace.
+/// the highest or the pin selects it; it reads every entry's name before it
+/// asks what the entry is, and aborts on a number past its `unsigned long`
+/// (2⁶⁴, or 2³² on Windows). So an entry of any kind whose name holds an
+/// ASCII digit and is outside that spelling may decide what the host runs,
+/// and the listing is `UnsupportedLayout`, which declines. A name with no
+/// digit (`NuGetFallbackFolder`) the host reads as no version, and is passed
+/// over. `sdk_directory_probe_diff` grades both against hostfxr's trace.
 fn host_sdk_versions(
     dotnet_root: &Path,
     observer: &Observer,
@@ -354,47 +357,26 @@ fn host_sdk_versions(
     };
     let mut out = Vec::new();
     for entry in entries.into_iter().flatten() {
-        // hostfxr reads every entry's name before it looks for a
-        // `dotnet.dll`, and aborts on a number past `u64::MAX`.
-        if overflows_u64(entry.name.as_encoded_bytes()) {
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "{} holds an entry {:?} whose name holds a number past 2^64, on which \
-                     the .NET host aborts",
-                    sdk.display(),
-                    entry.name
-                ),
-            });
-        }
-        let counted = observed::is_dir(observer, &entry.path)
-            && observed::exists(observer, &entry.path.join("dotnet.dll"));
-        if !counted {
-            continue;
-        }
         let Some(version) = entry.name.to_str().and_then(modelled_version) else {
-            return Err(SdkResolveError::UnsupportedLayout {
-                reason: format!(
-                    "{} holds an SDK directory {:?} whose name is outside the version \
-                     spellings modelled, which the .NET host may run",
-                    sdk.display(),
-                    entry.name
-                ),
-            });
+            if entry.name.as_encoded_bytes().iter().any(u8::is_ascii_digit) {
+                return Err(SdkResolveError::UnsupportedLayout {
+                    reason: format!(
+                        "{} holds an entry {:?} whose name is outside the version spellings \
+                         modelled, which may decide the SDK the .NET host runs",
+                        sdk.display(),
+                        entry.name
+                    ),
+                });
+            }
+            continue;
         };
-        out.push((version, entry.path));
+        if observed::is_dir(observer, &entry.path)
+            && observed::exists(observer, &entry.path.join("dotnet.dll"))
+        {
+            out.push((version, entry.path));
+        }
     }
     Ok(out)
-}
-
-/// Whether `name` holds a run of ASCII digits whose value is past
-/// `u64::MAX`: what hostfxr's `stoul` throws on, uncaught, where it reads an
-/// SDK directory's name, so that the host runs no SDK at all.
-fn overflows_u64(name: &[u8]) -> bool {
-    name.split(|b| !b.is_ascii_digit()).any(|run| {
-        let significant = run.iter().skip_while(|&&b| b == b'0').count();
-        let digits = &run[run.len() - significant..];
-        significant > 20 || (significant == 20 && digits > b"18446744073709551615".as_slice())
-    })
 }
 
 /// `text`, the name of an entry of `{dotnet_root}/sdk`, as the version the

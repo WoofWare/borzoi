@@ -343,8 +343,8 @@ fn sdks_other_than_requested_are_ignored() {
     );
 }
 
-/// A directory under `sdk/` that holds no `dotnet.dll` is no SDK the host
-/// counts, whatever its name: `NuGetFallbackFolder`, as installs ship it.
+/// An entry under `sdk/` whose name holds no digit is no version the host
+/// reads: `NuGetFallbackFolder`, as older installs ship it.
 #[test]
 fn unparseable_version_dirs_are_skipped() {
     let tmp = TempDir::new().unwrap();
@@ -363,19 +363,12 @@ fn unparseable_version_dirs_are_skipped() {
     assert_eq!(version_dir_name(&paths.props), "8.0.401");
 }
 
-/// An SDK directory the host counts (it holds a `dotnet.dll`) whose name is
-/// outside the spellings modelled may be the one the host runs, whether it
-/// would sort above or below the others: the resolution declines, rather
-/// than pick among the rest.
+/// An entry whose name holds a digit and is outside the spellings modelled
+/// may be the SDK the host runs, or make it abort, whatever the entry holds:
+/// the resolution declines, rather than pick among the rest.
 #[test]
 fn a_counted_sdk_directory_of_an_unmodelled_name_declines() {
-    for stray in [
-        "NuGetFallbackFolder",
-        "08.0.401",
-        "9.0",
-        "10.0.100+local.1",
-        "1.0.0.1",
-    ] {
+    for stray in ["SDK2", "08.0.401", "9.0", "10.0.100+local.1", "1.0.0.1"] {
         let tmp = TempDir::new().unwrap();
         install_sdk(tmp.path(), stray, "Microsoft.NET.Sdk");
         install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");

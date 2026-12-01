@@ -953,21 +953,38 @@ struct DirectoryCase {
     ours: Result<String, SdkResolveError>,
 }
 
+/// The SDK directory hostfxr runs is the one we select, over the small grid
+/// of [`grade_directory_names`]: the highest base's spellings, with a
+/// `dotnet.dll` and without, under no pin. The whole grid is
+/// [`every_stray_sdk_directory_is_graded`].
+#[test]
+fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
+    grade_directory_names(&["11.0.100"], &["{}"]);
+}
+
+/// [`the_sdk_directory_hostfxr_runs_is_the_one_we_select`] over every base of
+/// [`STRAY_BASES`] and every pin of [`PINS`]: two thousand host launches, so
+/// ignored by `cargo test` and run by the crate's CI sweep
+/// (`tools/ci/corpus-sweeps.sh msbuild-corpus`).
+#[test]
+#[ignore = "launches the host thousands of times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+fn every_stray_sdk_directory_is_graded() {
+    grade_directory_names(&STRAY_BASES, &PINS);
+}
+
 /// hostfxr runs the SDK directory the highest version (or the one the pin
 /// selects) names, among names it reads as versions; a stray directory whose
 /// name is a misspelt version may be one of them. Each stray name of
-/// [`common::version_spelling::spellings`] over each of [`STRAY_BASES`],
-/// holding a `dotnet.dll` or not, beside the [`ORDINARY`] directories, under
-/// each of [`PINS`]: where we
-/// select a directory it must be hostfxr's, where we find none hostfxr must
-/// run none, and a decline (`UnsupportedLayout`) makes no claim. The
-/// declines where hostfxr runs one are printed, as their cost.
-#[test]
-fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
+/// [`common::version_spelling::spellings`] over each of `bases`, holding a
+/// `dotnet.dll` or not, beside the [`ORDINARY`] directories, under each of
+/// `pins`: where we select a directory it must be hostfxr's, where we find
+/// none hostfxr must run none, and a decline (`UnsupportedLayout`) makes no
+/// claim. The declines where hostfxr runs one are printed, as their cost.
+fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
     let real = PathBuf::from(
         std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
     );
-    let names: Vec<String> = STRAY_BASES
+    let names: Vec<String> = bases
         .iter()
         .flat_map(|base| common::version_spelling::spellings(base))
         .filter(|name| {
@@ -983,7 +1000,7 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
         .flat_map(|name| {
             [true, false]
                 .into_iter()
-                .flat_map(move |dll| PINS.iter().map(move |pin| (name.clone(), dll, *pin)))
+                .flat_map(move |dll| pins.iter().map(move |pin| (name.clone(), dll, *pin)))
         })
         .collect();
     const WORKERS: usize = 8;
@@ -1090,8 +1107,8 @@ fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
     );
     // The stray base spelt plainly, the canonical name, must commit under
     // every pin.
-    for base in STRAY_BASES {
-        for pin in PINS {
+    for &base in bases {
+        for &pin in pins {
             let case = results
                 .iter()
                 .find(|case| case.stray == base && case.dll && case.pin == pin)
