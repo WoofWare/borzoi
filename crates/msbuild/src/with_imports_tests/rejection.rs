@@ -665,6 +665,19 @@ fn each_metadatum_outside_the_grammar_is_its_own_site() {
     }
 }
 
+/// A documented over-decline (#1253): an item list in an item definition's
+/// metadatum is outside the grammar whether it is a child element, which
+/// MSBuild's loader refuses (MSB4164), or an attribute, which MSBuild accepts
+/// and keeps as literal text. Both withdraw the project, as possible
+/// rejections.
+#[test]
+fn a_list_in_a_definition_attribute_withdraws_the_project() {
+    let body = "<ItemDefinitionGroup><Other Meta=\"@(Compile)\" /></ItemDefinitionGroup>";
+    for parsed in both_walkers(&format!("  {body}")) {
+        assert_may_reject_unjudged_metadata(&parsed, body);
+    }
+}
+
 /// An item's namespace declaration is a metadatum the walk does not read,
 /// and the possible rejection names it with the value it declares.
 #[test]

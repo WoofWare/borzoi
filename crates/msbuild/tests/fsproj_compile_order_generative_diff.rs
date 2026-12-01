@@ -1358,8 +1358,9 @@ fn msbuild_rejects(fixture: &Fixture) -> Vec<(String, bool, Option<RejectionCert
 /// another type, in the project and in its SDK:
 ///
 /// - in the project, one in the grammar commits under every SDK, its order
-///   graded against each; one outside it declines under every SDK, claiming
-///   no certain rejection where the SDK's MSBuild accepts it; and one that
+///   graded against each; one outside it declines under every SDK by
+///   withdrawing the project (a rejection, not only an uncertain order),
+///   claiming no certain rejection where the SDK's MSBuild accepts it; and one that
 ///   throws is rejected by every SDK's MSBuild, which shows the place
 ///   evaluates the text it holds (but for an item list in a definition's
 ///   metadatum, which the loader refuses before any evaluation);
@@ -1458,6 +1459,16 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                                 failures.push(format!(
                                     "{:?} in the {side}, on {item}: MSBuild {version} accepts \
                                      it, and the walk claims it rejects it\n{placed}",
+                                    meta.text
+                                ));
+                            }
+                            // Outside the grammar the walk withdraws the
+                            // project, not the compile order alone.
+                            if !in_sdk && !in_grammar && ours.is_none() {
+                                failures.push(format!(
+                                    "{:?} in the project, on {item}: SDK {version}'s walk \
+                                     declines the order and does not withdraw the \
+                                     project\n{placed}",
                                     meta.text
                                 ));
                             }
