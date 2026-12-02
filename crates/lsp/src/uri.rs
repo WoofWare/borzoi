@@ -54,7 +54,14 @@ pub trait UriExt: Sized {
     fn from_file_path(path: impl AsRef<Path>) -> Result<Self, ()>;
     /// As [`UriExt::from_file_path`], with a trailing `/`.
     fn from_directory_path(path: impl AsRef<Path>) -> Result<Self, ()>;
-    /// The path a `file:` URI denotes; `Err` for any other URI.
+    /// The path a `file:` URI denotes, one path component per segment left
+    /// after dot-segment removal; `Err` for a URI with a segment that decodes
+    /// to a path separator or NUL, which names no file.
+    ///
+    /// Beyond that, the rule is `url`'s, whatever the scheme: `Err` for a URI
+    /// without a `/` path or (outside Windows) with a host other than
+    /// `localhost`. So a URI of another scheme with a host-less `/` path
+    /// (`git:/a/b.fs`) is not refused, and maps to that path (#1285).
     fn to_file_path(&self) -> Result<PathBuf, ()>;
 }
 
@@ -73,9 +80,65 @@ impl UriExt for Uri {
     }
 
     fn to_file_path(&self) -> Result<PathBuf, ()> {
-        url::Url::parse(self.as_str())
-            .map_err(|_| ())?
-            .to_file_path()
+        let url = url::Url::parse(self.as_str()).map_err(|_| ())?;
+        // `url` percent-decodes each path segment and joins the decoded
+        // bytes with `/`, so a separator a segment encodes (`%2F`) comes out
+        // indistinguishable from one between segments, and after dot-segment
+        // removal has already run on the encoded spelling:
+        // `file:///x%2F..%2Fy` would become `/x/../y`. No file name holds a
+        // separator or NUL, so such a URI names no file and is refused here,
+        // deciding on each segment before `url` joins them.
+        if let Some(mut segments) = url.path_segments()
+            && segments.any(|segment| {
+                percent_decoded(segment)
+                    .iter()
+                    .any(|b| NOT_IN_A_FILE_NAME.contains(b))
+            })
+        {
+            return Err(());
+        }
+        url.to_file_path()
+    }
+}
+
+/// The bytes no file name on this platform holds: a path separator, or NUL.
+#[cfg(not(windows))]
+const NOT_IN_A_FILE_NAME: &[u8] = b"/\0";
+#[cfg(windows)]
+const NOT_IN_A_FILE_NAME: &[u8] = b"/\\\0";
+
+/// The bytes a URI path segment denotes: each `%XX` escape decoded, any
+/// other byte (a `%` that starts no escape included) kept as it is, as `url`
+/// decodes a segment.
+fn percent_decoded(segment: &str) -> Vec<u8> {
+    let b = segment.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        let escaped = (b[i] == b'%')
+            .then(|| b.get(i + 1..i + 3))
+            .flatten()
+            .and_then(|h| Some((hex_digit(h[0])? << 4) | hex_digit(h[1])?));
+        match escaped {
+            Some(v) => {
+                out.push(v);
+                i += 3;
+            }
+            None => {
+                out.push(b[i]);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn hex_digit(c: u8) -> Option<u8> {
+    match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        b'A'..=b'F' => Some(c - b'A' + 10),
+        _ => None,
     }
 }
 
@@ -238,7 +301,169 @@ mod tests {
         );
     }
 
+    /// A segment that decodes to a separator or NUL names no file, so the URI
+    /// denotes none; an ordinary escape still decodes.
+    #[test]
+    fn segment_decoding_to_a_separator_or_nul_is_refused() {
+        let wire = |s: &str| -> Uri {
+            serde_json::from_value(serde_json::Value::String(s.to_string())).unwrap()
+        };
+        assert!(
+            wire("file:///a/x%2F..%2Fb/App.fsproj")
+                .to_file_path()
+                .is_err()
+        );
+        assert!(
+            wire("file:///a/x%2f%2e%2e%2fb/App.fsproj")
+                .to_file_path()
+                .is_err()
+        );
+        assert!(wire("file:///a/b%00c").to_file_path().is_err());
+        assert_eq!(
+            wire("file:///a/%41.fs").to_file_path(),
+            Ok(PathBuf::from("/a/A.fs"))
+        );
+    }
+
+    /// Whether a path holds a `.` or `..` component.
+    fn has_dot_component(path: &Path) -> bool {
+        path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::ParentDir | std::path::Component::CurDir
+            )
+        })
+    }
+
+    /// The predicate the property below asserts with is live: it flags a
+    /// written `..` and a leading `.`.
+    #[test]
+    fn dot_component_predicate_flags_dot_segments() {
+        assert!(has_dot_component(&PathBuf::from(
+            "/view/link/../b/App.fsproj"
+        )));
+        assert!(has_dot_component(&PathBuf::from("./b/App.fsproj")));
+        assert!(!has_dot_component(&PathBuf::from("/view/b/App.fsproj")));
+    }
+
+    /// The bytes no file name on this platform holds.
+    #[cfg(not(windows))]
+    const NOT_IN_A_NAME: &[u8] = b"/\0";
+    #[cfg(windows)]
+    const NOT_IN_A_NAME: &[u8] = b"/\\\0";
+
+    /// The `file:` URI prefix the generated segments follow: the root, which
+    /// on Windows is a drive.
+    #[cfg(not(windows))]
+    const FILE_ROOT: &str = "file://";
+    #[cfg(windows)]
+    const FILE_ROOT: &str = "file:///C:";
+
+    /// One piece of a generated segment: a dot, spelt plainly or escaped; an
+    /// ordinary character, plainly or escaped; or an escaped byte no file
+    /// name holds (a separator, in either case, or NUL).
+    fn segment_piece() -> impl Strategy<Value = &'static str> {
+        #[cfg(not(windows))]
+        let separators: &[&str] = &["%2F", "%2f", "%00"];
+        #[cfg(windows)]
+        let separators: &[&str] = &["%2F", "%2f", "%00", "%5C", "%5c"];
+        prop_oneof![
+            3 => prop::sample::select(vec![".", "%2e", "%2E", "a", "b", "%41"]),
+            1 => prop::sample::select(separators.to_vec()),
+        ]
+    }
+
+    /// One path segment of a `file:` URI: a dot segment in each spelling
+    /// WHATWG counts as one (`%2e` is a dot), the empty segment, or a
+    /// concatenation of pieces, which spells further dot segments, names
+    /// beginning or ending with dots, and names smuggling a separator.
+    fn uri_segment() -> impl Strategy<Value = String> {
+        prop_oneof![
+            prop::sample::select(vec![
+                "..", ".", "%2e%2e", "%2E%2E", ".%2E", "%2E.", ".%2e", "%2e.", "%2e", "%2E", ""
+            ])
+            .prop_map(str::to_string),
+            prop::collection::vec(segment_piece(), 1..4).prop_map(|pieces| pieces.concat()),
+        ]
+    }
+
+    /// RFC 3986 §5.2.4 dot-segment removal over a path's segments, as WHATWG
+    /// spells it for a `file:` URL: a `.` or `..` in any case of `%2e` is a
+    /// dot segment, `..` never climbs above the root, and a final dot
+    /// segment leaves an empty one behind.
+    fn remove_dot_segments(raw: &[String]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (i, segment) in raw.iter().enumerate() {
+            let last = i + 1 == raw.len();
+            match segment.to_ascii_lowercase().as_str() {
+                ".." | ".%2e" | "%2e." | "%2e%2e" => {
+                    out.pop();
+                    if last {
+                        out.push(String::new());
+                    }
+                }
+                "." | "%2e" => {
+                    if last {
+                        out.push(String::new());
+                    }
+                }
+                _ => out.push(segment.clone()),
+            }
+        }
+        out
+    }
+
     proptest! {
+        /// A `file:` URI a client sends denotes one path component per
+        /// non-empty segment left after dot-segment removal, each that
+        /// segment decoded, or nothing when a segment decodes to a byte no
+        /// file name holds. So `to_file_path`, which every client path reaches
+        /// the workspace through, never returns a `.` or `..` component,
+        /// whatever dot segments the URI spells, however far they climb, and
+        /// however a separator is smuggled into a segment. The URI is
+        /// deserialised as the server reads it off the wire.
+        #[test]
+        fn client_file_uri_denotes_one_component_per_segment(
+            segments in prop::collection::vec(uri_segment(), 1..8),
+            trailing_slash in any::<bool>(),
+        ) {
+            let mut raw = segments;
+            if trailing_slash {
+                raw.push(String::new());
+            }
+            let s = raw.iter().fold(FILE_ROOT.to_string(), |mut s, segment| {
+                s.push('/');
+                s.push_str(segment);
+                s
+            });
+            let uri: Uri = serde_json::from_value(serde_json::Value::String(s.clone()))
+                .expect("a file URI built from RFC 3986 segments is a URI");
+            let expected: Vec<Vec<u8>> = remove_dot_segments(&raw)
+                .iter()
+                .filter(|segment| !segment.is_empty())
+                .map(|segment| decoded(segment))
+                .collect();
+            let names_a_file = expected
+                .iter()
+                .all(|name| !name.iter().any(|b| NOT_IN_A_NAME.contains(b)));
+            let path = uri.to_file_path();
+            prop_assert_eq!(path.is_ok(), names_a_file, "{} gave {:?}", s, path);
+            if let Ok(path) = path {
+                prop_assert!(!has_dot_component(&path), "{} denotes {:?}", s, path);
+                let components: Vec<Vec<u8>> = path
+                    .components()
+                    .filter(|c| matches!(
+                        c,
+                        std::path::Component::Normal(_)
+                            | std::path::Component::CurDir
+                            | std::path::Component::ParentDir
+                    ))
+                    .map(|c| c.as_os_str().as_encoded_bytes().to_vec())
+                    .collect();
+                prop_assert_eq!(components, expected, "{} denotes {:?}", s, path);
+            }
+        }
+
         /// Any absolute path has a URI, and it decodes to the path `url`
         /// decodes from its own spelling once re-parsed (as it is when the
         /// URI crosses the wire), so dot segments come back resolved.
