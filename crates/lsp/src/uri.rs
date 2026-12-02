@@ -388,17 +388,19 @@ mod tests {
     #[cfg(windows)]
     const FILE_ROOT: &str = "file:///C:";
 
-    /// The bytes a generated segment escapes: a dot, an ordinary letter, the
-    /// `%` that starts an escape, both separators (`\` is an ordinary name byte
-    /// off Windows), and NUL.
-    const ESCAPED: &[u8] = b".A%/\\\0";
+    /// The bytes at a boundary of the claim, which a generated segment escapes
+    /// more often than the rest: a dot, the `%` that starts an escape, both
+    /// separators (`\` is an ordinary name byte off Windows), NUL, and a byte
+    /// that is not UTF-8.
+    const BOUNDARY_BYTES: &[u8] = b".%/\\\0\xff";
 
     /// One piece of a generated segment: a literal dot, letter or escape
-    /// digit; `%XX` of an [`ESCAPED`] byte, its hex digits in either case; or
-    /// that escape escaped again (`%252F`), which names a file holding the
-    /// escape's text.
+    /// digit; `%XX` of any byte, a [`BOUNDARY_BYTES`] one more often, its hex
+    /// digits in either case; or that escape escaped again (`%252F`), which
+    /// names a file holding the escape's text.
     fn segment_piece() -> impl Strategy<Value = String> {
-        let escape = (prop::sample::select(ESCAPED), any::<bool>()).prop_map(|(byte, upper)| {
+        let byte = prop_oneof![prop::sample::select(BOUNDARY_BYTES), any::<u8>()];
+        let escape = (byte, any::<bool>()).prop_map(|(byte, upper)| {
             if upper {
                 format!("%{byte:02X}")
             } else {
@@ -452,6 +454,95 @@ mod tests {
         out
     }
 
+    /// Hold `to_file_path` to the claim on the `file:` URI of segments `raw`,
+    /// deserialised as the server reads it off the wire: it is `Ok` exactly
+    /// when no segment left after dot-segment removal decodes to a byte no
+    /// file name holds, and then its path's names are those segments
+    /// decoded, the empty ones skipped, with no `.` or `..` among them.
+    /// `Ok(true)` when the URI named a file, `Ok(false)` when it was refused.
+    fn check_file_uri(raw: &[String]) -> Result<bool, String> {
+        let s = raw.iter().fold(FILE_ROOT.to_string(), |mut s, segment| {
+            s.push('/');
+            s.push_str(segment);
+            s
+        });
+        let uri: Uri = serde_json::from_value(serde_json::Value::String(s.clone()))
+            .map_err(|e| format!("{s} is not a URI: {e}"))?;
+        let expected: Vec<Vec<u8>> = remove_dot_segments(raw)
+            .iter()
+            .filter(|segment| !segment.is_empty())
+            .map(|segment| decoded(segment))
+            .collect();
+        let names_a_file = expected
+            .iter()
+            .all(|name| !name.iter().any(|b| NOT_IN_A_NAME.contains(b)));
+        let path = uri.to_file_path();
+        if path.is_ok() != names_a_file {
+            return Err(format!("{s} gave {path:?}"));
+        }
+        if let Ok(path) = path
+            && (has_dot_name(&path) || raw_names(&path) != expected)
+        {
+            return Err(format!("{s} denotes {path:?}, not the names {expected:?}"));
+        }
+        Ok(names_a_file)
+    }
+
+    /// A segment spelling `name`: every byte escaped, or only those outside
+    /// RFC 3986's unreserved set.
+    fn spelt(name: &[u8], escape_all: bool) -> String {
+        name.iter()
+            .map(|&b| {
+                if !escape_all && (b.is_ascii_alphanumeric() || b"-._~".contains(&b)) {
+                    char::from(b).to_string()
+                } else {
+                    format!("%{b:02X}")
+                }
+            })
+            .collect()
+    }
+
+    /// Every hostile file name (`hostile::name`, the census
+    /// `client_file_uri`), spelt with every byte escaped and with only the
+    /// bytes outside the unreserved set escaped, as the last segment of a
+    /// `file:` URI, beside the plain name: each is held to the claim
+    /// ([`check_file_uri`]), so a name of any bytes, not UTF-8 included,
+    /// comes back as that one name, and one holding a separator or NUL is
+    /// refused.
+    #[test]
+    fn every_hostile_name_is_one_segment() {
+        use borzoi_oracle_harness::hostile::{Dimension, coverage, name};
+        use std::collections::BTreeSet;
+        let census = coverage::open(file!(), "client_file_uri", &[]);
+        let mut failures = Vec::new();
+        let mut check = |name: &[u8], dimension: Option<Dimension>| {
+            for escape_all in [true, false] {
+                let raw = ["a".to_string(), spelt(name, escape_all)];
+                match check_file_uri(&raw) {
+                    Ok(named) => census.reached(
+                        &dimension.into_iter().collect::<BTreeSet<_>>(),
+                        if named { "commit" } else { "refuse" },
+                    ),
+                    Err(failure) => failures.push(failure),
+                }
+            }
+        };
+        for entry in name::alphabet().entries() {
+            if entry.value.varies("Lib", ".fs") {
+                check(
+                    entry.value.render("Lib", ".fs").bytes(),
+                    Some(entry.dimension),
+                );
+            }
+        }
+        check(b"Lib.fs", None);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+        census.finish(
+            "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --lib \
+             uri::tests::every_hostile_name_is_one_segment",
+        );
+    }
+
     proptest! {
         /// A `file:` URI a client sends denotes one path component per
         /// non-empty segment left after dot-segment removal, each that
@@ -470,26 +561,8 @@ mod tests {
             if trailing_slash {
                 raw.push(String::new());
             }
-            let s = raw.iter().fold(FILE_ROOT.to_string(), |mut s, segment| {
-                s.push('/');
-                s.push_str(segment);
-                s
-            });
-            let uri: Uri = serde_json::from_value(serde_json::Value::String(s.clone()))
-                .expect("a file URI built from RFC 3986 segments is a URI");
-            let expected: Vec<Vec<u8>> = remove_dot_segments(&raw)
-                .iter()
-                .filter(|segment| !segment.is_empty())
-                .map(|segment| decoded(segment))
-                .collect();
-            let names_a_file = expected
-                .iter()
-                .all(|name| !name.iter().any(|b| NOT_IN_A_NAME.contains(b)));
-            let path = uri.to_file_path();
-            prop_assert_eq!(path.is_ok(), names_a_file, "{} gave {:?}", s, path);
-            if let Ok(path) = path {
-                prop_assert!(!has_dot_name(&path), "{} denotes {:?}", s, path);
-                prop_assert_eq!(raw_names(&path), expected, "{} denotes {:?}", s, path);
+            if let Err(failure) = check_file_uri(&raw) {
+                prop_assert!(false, "{}", failure);
             }
         }
 

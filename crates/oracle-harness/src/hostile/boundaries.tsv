@@ -112,7 +112,7 @@ crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
 crates/lsp/src/semantic.rs	pending	3
-crates/lsp/src/uri.rs	pending	3
+crates/lsp/src/uri.rs	draws	client_file_uri=name
 crates/lsp/src/vfs/tests.rs	pending	3
 crates/lsp/src/workspace.rs	pending	3
 crates/lsp/src/xml_doc/depth.rs	pending	3
