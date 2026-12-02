@@ -388,17 +388,27 @@ mod tests {
     #[cfg(windows)]
     const FILE_ROOT: &str = "file:///C:";
 
-    /// One piece of a generated segment: a dot, spelt plainly or escaped; an
-    /// ordinary character, plainly or escaped; or an escaped byte no file
-    /// name holds (a separator, in either case, or NUL).
-    fn segment_piece() -> impl Strategy<Value = &'static str> {
-        #[cfg(not(windows))]
-        let separators: &[&str] = &["%2F", "%2f", "%00"];
-        #[cfg(windows)]
-        let separators: &[&str] = &["%2F", "%2f", "%00", "%5C", "%5c"];
+    /// The bytes a generated segment escapes: a dot, an ordinary letter, the
+    /// `%` that starts an escape, both separators (`\` is an ordinary name byte
+    /// off Windows), and NUL.
+    const ESCAPED: &[u8] = b".A%/\\\0";
+
+    /// One piece of a generated segment: a literal dot, letter or escape
+    /// digit; `%XX` of an [`ESCAPED`] byte, its hex digits in either case; or
+    /// that escape escaped again (`%252F`), which names a file holding the
+    /// escape's text.
+    fn segment_piece() -> impl Strategy<Value = String> {
+        let escape = (prop::sample::select(ESCAPED), any::<bool>()).prop_map(|(byte, upper)| {
+            if upper {
+                format!("%{byte:02X}")
+            } else {
+                format!("%{byte:02x}")
+            }
+        });
         prop_oneof![
-            3 => prop::sample::select(vec![".", "%2e", "%2E", "a", "b", "%41"]),
-            1 => prop::sample::select(separators.to_vec()),
+            prop::sample::select(vec![".", "a", "2", "F", "e"]).prop_map(str::to_string),
+            escape.clone(),
+            escape.prop_map(|escape| escape.replacen('%', "%25", 1)),
         ]
     }
 
@@ -412,7 +422,7 @@ mod tests {
                 "..", ".", "%2e%2e", "%2E%2E", ".%2E", "%2E.", ".%2e", "%2e.", "%2e", "%2E", ""
             ])
             .prop_map(str::to_string),
-            prop::collection::vec(segment_piece(), 1..4).prop_map(|pieces| pieces.concat()),
+            prop::collection::vec(segment_piece(), 1..6).prop_map(|pieces| pieces.concat()),
         ]
     }
 
