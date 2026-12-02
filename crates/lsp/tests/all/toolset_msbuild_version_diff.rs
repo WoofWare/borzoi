@@ -265,3 +265,38 @@ fn an_sdk_paths_root_other_than_the_host_reads_none() {
         assert_eq!(read, expected, "sdk.paths {paths}");
     }
 }
+
+/// The reading is graded only for SDKs 8 and later (`-getProperty` arrived
+/// with MSBuild 17.8), so a running SDK before 8 commits no
+/// `MSBuildVersion`, though its assembly reads (#1275). The same toolset,
+/// running as an SDK 8, commits.
+#[test]
+fn a_running_sdk_before_8_commits_no_msbuild_version() {
+    let (_, running, _, says) = two_sdks();
+    for (version, expected) in [("7.0.100", None), ("8.0.100", Some(says))] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path().join("dotnet");
+        let sdk = root.join("sdk").join(version);
+        std::fs::create_dir_all(&sdk).unwrap();
+        std::fs::write(sdk.join("dotnet.dll"), "").unwrap();
+        std::fs::copy(
+            running.join("Microsoft.Build.dll"),
+            sdk.join("Microsoft.Build.dll"),
+        )
+        .unwrap();
+        let sdk = host_fs::canonicalize(&sdk).expect("canonicalise");
+        let project = pinned_project(tmp.path(), &sdk, None);
+        let discovery = discovery(&root, &project);
+        assert!(
+            read_toolset_msbuild_version(&sdk, &Observer::default()).is_some(),
+            "{version}: the assembly reads"
+        );
+        assert_eq!(
+            discovery
+                .toolset_msbuild_version(&sdk, &Observer::default())
+                .map(|v| v.to_string()),
+            expected,
+            "{version}"
+        );
+    }
+}

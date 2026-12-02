@@ -798,6 +798,18 @@ impl SdkDiscovery {
         if running != version_dir {
             return None;
         }
+        // The reading is graded against `dotnet msbuild -getProperty`, which
+        // MSBuild 17.8 introduced (SDK 8), so SDKs before 8 are no SDKs the
+        // census grades: their toolset declines, which costs nothing on a
+        // supported install (#1275).
+        let major = version_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(borzoi_msbuild::SdkVersion::parse)
+            .map(|version| version.major());
+        if major.is_none_or(|major| major < MIN_GRADED_SDK_MAJOR) {
+            return None;
+        }
         read_toolset_msbuild_version(version_dir, observer)
     }
 
@@ -1049,6 +1061,12 @@ fn build_env_sdks_path_override(build_environment: &HashMap<String, String>) -> 
 
 #[cfg(test)]
 mod tests;
+
+/// The lowest SDK major version whose toolset [`SdkDiscovery::toolset_msbuild_version`]
+/// commits a `MSBuildVersion` for: the first whose MSBuild has
+/// `-getProperty`, through which `tests/all/toolset_msbuild_version_diff.rs`
+/// grades the reading.
+const MIN_GRADED_SDK_MAJOR: u64 = 8;
 
 /// The [`MsbuildVersion`] of the MSBuild a canonical .NET SDK version
 /// directory runs, as MSBuild defines its reserved `MSBuildVersion`: the
