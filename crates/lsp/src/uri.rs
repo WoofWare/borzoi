@@ -89,11 +89,8 @@ impl UriExt for Uri {
         // separator or NUL, so such a URI names no file and is refused here,
         // deciding on each segment before `url` joins them.
         if let Some(mut segments) = url.path_segments()
-            && segments.any(|segment| {
-                percent_decoded(segment)
-                    .iter()
-                    .any(|b| NOT_IN_A_FILE_NAME.contains(b))
-            })
+            && segments
+                .any(|segment| percent_decoded(segment).any(|b| NOT_IN_A_FILE_NAME.contains(&b)))
         {
             return Err(());
         }
@@ -107,30 +104,29 @@ const NOT_IN_A_FILE_NAME: &[u8] = b"/\0";
 #[cfg(windows)]
 const NOT_IN_A_FILE_NAME: &[u8] = b"/\\\0";
 
-/// The bytes a URI path segment denotes: each `%XX` escape decoded, any
-/// other byte (a `%` that starts no escape included) kept as it is, as `url`
-/// decodes a segment.
-fn percent_decoded(segment: &str) -> Vec<u8> {
+/// The bytes a URI path segment denotes, in order: each `%XX` escape
+/// decoded, any other byte (a `%` that starts no escape included) kept as it
+/// is, as `url` decodes a segment.
+fn percent_decoded(segment: &str) -> impl Iterator<Item = u8> + '_ {
     let b = segment.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
-    while i < b.len() {
-        let escaped = (b[i] == b'%')
+    std::iter::from_fn(move || {
+        let first = *b.get(i)?;
+        let escaped = (first == b'%')
             .then(|| b.get(i + 1..i + 3))
             .flatten()
             .and_then(|h| Some((hex_digit(h[0])? << 4) | hex_digit(h[1])?));
         match escaped {
             Some(v) => {
-                out.push(v);
                 i += 3;
+                Some(v)
             }
             None => {
-                out.push(b[i]);
                 i += 1;
+                Some(first)
             }
         }
-    }
-    out
+    })
 }
 
 fn hex_digit(c: u8) -> Option<u8> {
@@ -325,25 +321,58 @@ mod tests {
         );
     }
 
-    /// Whether a path holds a `.` or `..` component.
-    fn has_dot_component(path: &Path) -> bool {
-        path.components().any(|c| {
-            matches!(
-                c,
-                std::path::Component::ParentDir | std::path::Component::CurDir
-            )
-        })
+    /// A path's names, read off its bytes rather than through
+    /// `Path::components`, which drops an interior or trailing `.`: the
+    /// bytes between separators after the root (on Windows, after the
+    /// drive), empty ones skipped.
+    fn raw_names(path: &Path) -> Vec<Vec<u8>> {
+        #[cfg(not(windows))]
+        let separators: &[u8] = b"/";
+        #[cfg(windows)]
+        let separators: &[u8] = b"/\\";
+        let mut names = path
+            .as_os_str()
+            .as_encoded_bytes()
+            .split(|b| separators.contains(b));
+        if cfg!(windows) {
+            names.next();
+        }
+        names
+            .filter(|name| !name.is_empty())
+            .map(<[u8]>::to_vec)
+            .collect()
+    }
+
+    /// Whether a path holds a `.` or `..` name.
+    fn has_dot_name(path: &Path) -> bool {
+        raw_names(path)
+            .iter()
+            .any(|name| name.as_slice() == b"." || name.as_slice() == b"..")
     }
 
     /// The predicate the property below asserts with is live: it flags a
-    /// written `..` and a leading `.`.
+    /// `..` and a `.` anywhere, interior and trailing ones included, which
+    /// `Path::components` would not show it.
+    #[cfg(not(windows))]
     #[test]
-    fn dot_component_predicate_flags_dot_segments() {
-        assert!(has_dot_component(&PathBuf::from(
-            "/view/link/../b/App.fsproj"
-        )));
-        assert!(has_dot_component(&PathBuf::from("./b/App.fsproj")));
-        assert!(!has_dot_component(&PathBuf::from("/view/b/App.fsproj")));
+    fn dot_name_predicate_flags_dot_segments() {
+        for dotted in [
+            "/view/link/../b/App.fsproj",
+            "/view/./App.fsproj",
+            "/view/b/.",
+            "/view/b/./",
+            "/./view",
+            "/..",
+        ] {
+            assert!(has_dot_name(&PathBuf::from(dotted)), "{dotted}");
+        }
+        for plain in ["/view/b/App.fsproj", "/view/.a/b../...", "/", "/a//b/"] {
+            assert!(!has_dot_name(&PathBuf::from(plain)), "{plain}");
+        }
+        assert_eq!(
+            raw_names(&PathBuf::from("/view/./b//App.fsproj/")),
+            [&b"view"[..], b".", b"b", b"App.fsproj"]
+        );
     }
 
     /// The bytes no file name on this platform holds.
@@ -418,7 +447,7 @@ mod tests {
         /// non-empty segment left after dot-segment removal, each that
         /// segment decoded, or nothing when a segment decodes to a byte no
         /// file name holds. So `to_file_path`, which every client path reaches
-        /// the workspace through, never returns a `.` or `..` component,
+        /// the workspace through, never returns a `.` or `..` name,
         /// whatever dot segments the URI spells, however far they climb, and
         /// however a separator is smuggled into a segment. The URI is
         /// deserialised as the server reads it off the wire.
@@ -449,18 +478,8 @@ mod tests {
             let path = uri.to_file_path();
             prop_assert_eq!(path.is_ok(), names_a_file, "{} gave {:?}", s, path);
             if let Ok(path) = path {
-                prop_assert!(!has_dot_component(&path), "{} denotes {:?}", s, path);
-                let components: Vec<Vec<u8>> = path
-                    .components()
-                    .filter(|c| matches!(
-                        c,
-                        std::path::Component::Normal(_)
-                            | std::path::Component::CurDir
-                            | std::path::Component::ParentDir
-                    ))
-                    .map(|c| c.as_os_str().as_encoded_bytes().to_vec())
-                    .collect();
-                prop_assert_eq!(components, expected, "{} denotes {:?}", s, path);
+                prop_assert!(!has_dot_name(&path), "{} denotes {:?}", s, path);
+                prop_assert_eq!(raw_names(&path), expected, "{} denotes {:?}", s, path);
             }
         }
 
