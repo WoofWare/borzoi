@@ -2301,21 +2301,40 @@ fn judge_metadata_attributes(
 /// throws), but `roxmltree` keeps it out of the attributes, the only ones it
 /// keeps out: the walk does not read it.
 fn note_namespace_declaration(node: Node<'_, '_>, state: &mut State<'_>, of: MetadataOf) {
-    if let Some(declaration) = super::loader::attribute_names(node)
-        .into_iter()
-        .find(|name| *name == "xmlns" || name.starts_with("xmlns:"))
-    {
-        // Shown as written, with the value it declares (the element's own
-        // binding of that prefix), so a diagnostic names the expression.
-        let prefix = declaration.strip_prefix("xmlns:");
-        let value = node
-            .namespaces()
-            .find(|ns| ns.name() == prefix)
-            .map_or("", |ns| ns.uri());
+    if let Some((declaration, value)) = namespace_declarations(node).into_iter().next() {
+        // Shown as written, with the value it declares, so a diagnostic names
+        // the expression.
         let shown = format!("{declaration}=\"{value}\"");
         let at = text_place(node.attributes().len());
         note_metadata_outside_grammar(state, None, &shown, node.range(), at, of);
     }
+}
+
+/// The namespace declarations the element at `node` writes, each with the
+/// value it declares (the element's own binding of that prefix), in the
+/// start tag's order: attributes to MSBuild, which `roxmltree` keeps out of
+/// the attributes.
+fn namespace_declarations<'input>(node: Node<'_, 'input>) -> Vec<(&'input str, String)> {
+    let declarations: Vec<&'input str> = super::loader::attribute_names(node)
+        .into_iter()
+        .filter(|name| *name == "xmlns" || name.starts_with("xmlns:"))
+        .collect();
+    if declarations.is_empty() {
+        return Vec::new();
+    }
+    // Each prefix's binding nearest the element, read once.
+    let mut bindings: HashMap<Option<&str>, &str> = HashMap::new();
+    for namespace in node.namespaces() {
+        bindings.entry(namespace.name()).or_insert(namespace.uri());
+    }
+    declarations
+        .into_iter()
+        .map(|declaration| {
+            let prefix = declaration.strip_prefix("xmlns:");
+            let value = bindings.get(&prefix).map_or("", |uri| uri).to_owned();
+            (declaration, value)
+        })
+        .collect()
 }
 
 /// What an attribute of an item is to MSBuild's evaluation
@@ -2584,7 +2603,21 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
                 reads_items(attribute(node, attr.name()).as_deref())
             }
         };
+        // A namespace declaration is a metadatum too, which `roxmltree`
+        // keeps out of the attributes (`xmlns="%(Identity)"` batches the
+        // item's metadata per item as a sibling's read does, #1263). MSBuild
+        // reads its value again as XML, as it does a metadatum attribute's
+        // (`%&lt;!--x--&gt;(Identity)` being `%(Identity)`): one holding
+        // markup the walk does not read, so counts as reading. So does one
+        // holding a `&`, which MSBuild takes literally (it re-reads only
+        // text holding `<`, `item_pass::metadata_attribute`), and so does a
+        // plain item list (`@(J)`), which batches nothing, as a sibling's
+        // does here: documented over-declines of certainty to possible
+        // (#1253).
         let per_item = item.attributes().any(|a| attribute_reads(item, &a))
+            || namespace_declarations(item).iter().any(|(_, value)| {
+                reads_items((!value.contains(['<', '&'])).then_some(value.as_str()))
+            })
             || item.children().filter(Node::is_element).any(|metadata| {
                 reads_items(element_inner_contents(metadata).as_deref())
                     || metadata
