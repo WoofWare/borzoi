@@ -4903,23 +4903,30 @@ mod tests {
 
     proptest! {
         /// Two spellings are one project exactly when the rest of the LSP
-        /// treats them as one file: membership matches a buffer to a
-        /// `<Compile>` item by this same relation, so a project and the
-        /// sources it lists are identified alike. Exercised off disk, where no
-        /// symlink can intervene.
+        /// treats them as one file, and both or neither was written with a
+        /// `..`: membership matches a buffer to a `<Compile>` item by the
+        /// same lexical relation, so a project and the sources it lists are
+        /// identified alike, while a written `..` declines SDK discovery
+        /// (#1284), so its evaluation is kept apart. Exercised off disk, where
+        /// no symlink can intervene.
         #[test]
         fn project_identity_is_lexical_path_equality(a in segments(), b in segments()) {
             let (a, b) = (spelling(&a), spelling(&b));
+            let dotdot = |p: &Path| {
+                p.components().any(|c| matches!(c, std::path::Component::ParentDir))
+            };
             prop_assert_eq!(
                 ProjectId::new(&a) == ProjectId::new(&b),
-                crate::paths::paths_equal(&lexically_normalize(&a), &lexically_normalize(&b)),
+                crate::paths::paths_equal(&lexically_normalize(&a), &lexically_normalize(&b))
+                    && dotdot(&a) == dotdot(&b),
                 "{:?} vs {:?}", a, b
             );
-            // The identity is what a map keys on, so it decides the same way.
-            prop_assert_eq!(
-                ProjectId::new(&a) == ProjectId::new(&b),
-                ProjectId::new(&a).identity() == ProjectId::new(&b).identity()
-            );
+            // The identity, which per-project reporting keys on, folds the
+            // spelling as the key does: one key, one identity.
+            let (key_a, key_b) = (ProjectId::new(&a), ProjectId::new(&b));
+            if key_a == key_b {
+                prop_assert_eq!(key_a.identity(), key_b.identity());
+            }
         }
     }
 
