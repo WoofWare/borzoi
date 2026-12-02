@@ -193,8 +193,10 @@ impl std::error::Error for SdkResolveError {}
 ///   consulted or has no version of it.
 /// - [`SdkResolveError::UnsupportedLayout`] if the directory a resolver
 ///   serves lacks a regular `Sdk.props` or `Sdk.targets` (MSBuild then
-///   fails the import), NuGet serves a directory that does not exist, or
-///   the NuGet folder NuGet would consult is a relative path.
+///   fails the import), NuGet serves a directory that does not exist, the
+///   NuGet folder NuGet would consult is a relative path, or the host's
+///   `sdk/` holds an SDK directory whose name is outside the version
+///   spellings modelled (`host_sdk_versions`).
 ///
 /// The function does not canonicalise the returned paths; they are
 /// `dotnet_root.join("sdk").join(...)` or
@@ -252,7 +254,7 @@ pub fn locate_dotnet_sdk(
     //    only then asked for `name`: MSBuild's default resolver serves
     //    `$(MSBuildSDKsPath)/{name}/Sdk` of the SDK that runs, at any
     //    version the reference names, ahead of NuGet.
-    let host_versions = host_sdk_versions(dotnet_root, observer);
+    let host_versions = host_sdk_versions(dotnet_root, observer)?;
     let dotnet_versions: Vec<SdkVersion> = host_versions.iter().map(|(v, _)| v.clone()).collect();
     if !dotnet_versions.is_empty() {
         let Some(version) = select_sdk_version(&dotnet_versions, spec) else {
@@ -328,20 +330,44 @@ fn sdk_paths(root: PathBuf) -> SdkPaths {
 }
 
 /// The installed SDK versions under `{dotnet_root}/sdk`, as hostfxr counts
-/// them: every entry whose name parses as a version, that is a directory or
-/// a link to one (Nix's wrapped .NET links each `sdk/{version}`), and that
-/// holds a `dotnet.dll` `access(F_OK)` finds. That follows links and asks
-/// nothing of the entry's kind, so a directory, a socket or a FIFO of that
-/// name counts and a dangling link does not ([`observed::exists`];
-/// `sdk_directory_probe_diff` grades it against hostfxr's trace). Empty when
-/// `sdk/` cannot be listed.
-fn host_sdk_versions(dotnet_root: &Path, observer: &Observer) -> Vec<(SdkVersion, PathBuf)> {
-    let Ok(entries) = observed::read_dir(observer, &dotnet_root.join("sdk")) else {
-        return Vec::new();
+/// them: every entry that is a directory or a link to one (Nix's wrapped
+/// .NET links each `sdk/{version}`), and that holds a `dotnet.dll`
+/// `access(F_OK)` finds, whose name hostfxr reads as a version. That follows
+/// links and asks nothing of the entry's kind, so a directory, a socket or a
+/// FIFO of that name counts and a dangling link does not
+/// ([`observed::exists`]). Empty when `sdk/` cannot be listed.
+///
+/// Only names spelt as [`modelled_version`] admits are read as
+/// versions. hostfxr reads others too (a leading zero, a sign, two or four
+/// parts, build metadata, a part past `i32::MAX`), and runs one where it is
+/// the highest or the pin selects it; it reads every entry's name before it
+/// asks what the entry is, and aborts on a number past its `unsigned long`
+/// (2⁶⁴, or 2³² on Windows). So an entry of any kind whose name holds an
+/// ASCII digit and is outside that spelling may decide what the host runs,
+/// and the listing is `UnsupportedLayout`, which declines. A name with no
+/// digit (`NuGetFallbackFolder`) the host reads as no version, and is passed
+/// over. `sdk_directory_probe_diff` grades both against hostfxr's trace.
+fn host_sdk_versions(
+    dotnet_root: &Path,
+    observer: &Observer,
+) -> Result<Vec<(SdkVersion, PathBuf)>, SdkResolveError> {
+    let sdk = dotnet_root.join("sdk");
+    let Ok(entries) = observed::read_dir(observer, &sdk) else {
+        return Ok(Vec::new());
     };
     let mut out = Vec::new();
     for entry in entries.into_iter().flatten() {
-        let Some(version) = entry.name.to_str().and_then(SdkVersion::parse) else {
+        let Some(version) = entry.name.to_str().and_then(modelled_version) else {
+            if entry.name.as_encoded_bytes().iter().any(u8::is_ascii_digit) {
+                return Err(SdkResolveError::UnsupportedLayout {
+                    reason: format!(
+                        "{} holds an entry {:?} whose name is outside the version spellings \
+                         modelled, which may decide the SDK the .NET host runs",
+                        sdk.display(),
+                        entry.name
+                    ),
+                });
+            }
             continue;
         };
         if observed::is_dir(observer, &entry.path)
@@ -350,7 +376,58 @@ fn host_sdk_versions(dotnet_root: &Path, observer: &Observer) -> Vec<(SdkVersion
             out.push((version, entry.path));
         }
     }
-    out
+    Ok(out)
+}
+
+/// `text`, the name of an entry of `{dotnet_root}/sdk`, as the version the
+/// .NET host reads it as,
+/// where the two are known to agree: `major.minor.patch`, each part
+/// [`modelled_version_number`], and an optional prerelease suffix that
+/// [`SdkVersion::parse`] admits, each of its numeric identifiers
+/// [`modelled_version_number`] too. `None` for any other spelling.
+fn modelled_version(text: &str) -> Option<SdkVersion> {
+    let (numeric_part, prerelease) = match text.split_once('-') {
+        Some((head, tail)) => (head, Some(tail)),
+        None => (text, None),
+    };
+    let parts: Vec<&str> = numeric_part.split('.').collect();
+    if parts.len() != 3 || !parts.iter().all(|part| modelled_version_number(part)) {
+        return None;
+    }
+    let numeric_identifiers_modelled = prerelease.is_none_or(|prerelease| {
+        prerelease
+            .split('.')
+            .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
+            .all(modelled_version_number)
+    });
+    if !numeric_identifiers_modelled || uppercase_prerelease(text) {
+        return None;
+    }
+    SdkVersion::parse(text)
+}
+
+/// Whether `text`, a version, has a prerelease suffix holding an ASCII
+/// upper-case letter. The host finds a pinned SDK by its directory, which a
+/// case-insensitive volume (macOS) matches whatever the case, where
+/// [`SdkVersion`]'s comparison does not: so neither a pin nor an SDK
+/// directory with such a suffix is modelled. Real SDK names are lower case.
+fn uppercase_prerelease(text: &str) -> bool {
+    text.split_once('-')
+        .is_some_and(|(_, prerelease)| prerelease.bytes().any(|b| b.is_ascii_uppercase()))
+}
+
+/// Whether `number`, a numeric part or prerelease identifier of a version
+/// the .NET host reads, is one these resolvers model: ASCII digits, with no
+/// sign and no leading zero, and at most `i32::MAX`. The host takes other
+/// spellings in ways no resolution here models (it refuses a pin with a
+/// sign or a leading zero, wraps a number past 2³² to its value modulo 2³²,
+/// so that `rc.4294967297` sorts below `rc.10`, and takes or refuses one
+/// past 2⁶⁴ by the part and the `rollForward`). Probed against the .NET 11
+/// host by `global_json_host_field_diff` and `sdk_directory_probe_diff`.
+fn modelled_version_number(number: &str) -> bool {
+    let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+    let no_leading_zero = number == "0" || !number.starts_with('0');
+    digits && no_leading_zero && number.parse::<i32>().is_ok()
 }
 
 /// What the resolver that found `sdk_root` serves: `Some(sdk_root)` when
@@ -774,7 +851,7 @@ pub fn running_sdk_dir(
     spec: Option<&VersionSpec>,
     observer: &Observer,
 ) -> Result<PathBuf, SdkResolveError> {
-    let mut candidates = host_sdk_versions(dotnet_root, observer);
+    let mut candidates = host_sdk_versions(dotnet_root, observer)?;
     if candidates.is_empty() {
         return Err(SdkResolveError::NotFound);
     }

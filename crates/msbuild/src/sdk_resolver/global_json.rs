@@ -470,11 +470,17 @@ fn parse_sdk_block(
             let unmodelled = || GlobalJsonError::UnmodelledVersion(s.clone());
             let numeric_part = s.split_once('-').map(|(head, _)| head).unwrap_or(s);
             if numeric_part.split('.').count() != 3
-                || !numeric_part.split('.').all(modelled_pin_component)
+                || !numeric_part.split('.').all(super::modelled_version_number)
             {
                 return Err(unmodelled());
             }
             let parsed = SdkVersion::parse(s).ok_or_else(unmodelled)?;
+            // The host matches a prerelease against the SDK directories
+            // case-insensitively where the volume is (macOS), so a pin whose
+            // prerelease is not lower case is not one modelled.
+            if super::uppercase_prerelease(s) {
+                return Err(unmodelled());
+            }
             // .NET SDK feature bands start at `x.y.100`. Versions like
             // `8.0`, `8.0.0`, or `8.0.99` are syntactically parseable but
             // can't refer to any real installed SDK, so the .NET host
@@ -719,19 +725,6 @@ pub fn find_global_json(
         cursor = dir.parent();
     }
     Ok(None)
-}
-
-/// Whether `component`, one numeric part of `sdk.version`, is one
-/// discovery models: ASCII digits, with no sign and no leading zero (the
-/// host discards a file whose pin has either), and at most `i32::MAX`. The
-/// host takes larger values in ways no resolution here models (it wraps one
-/// past 2³² to its value modulo 2³², and takes or refuses one past 2⁶⁴ by
-/// the part and the `rollForward`). Probed against the .NET 11 host by
-/// `global_json_host_field_diff`'s version dimension.
-fn modelled_pin_component(component: &str) -> bool {
-    let digits = !component.is_empty() && component.bytes().all(|b| b.is_ascii_digit());
-    let no_leading_zero = component == "0" || !component.starts_with('0');
-    digits && no_leading_zero && component.parse::<i32>().is_ok()
 }
 
 /// Map the documented `rollForward` values to [`RollForward`].

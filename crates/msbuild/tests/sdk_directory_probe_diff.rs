@@ -773,8 +773,24 @@ enum StrayDll {
     Odd(Odd),
 }
 
+/// What hostfxr's trace says, from the start of a line, where it resolves no
+/// SDK: no SDK installed or admitted at all, or none the pin admits.
+const NO_SDK: [&str; 2] = [
+    "The command could not be loaded, possibly because:",
+    "A compatible .NET SDK was not found.",
+];
+
+/// What the C++ runtime says on standard error where hostfxr aborts reading
+/// an SDK directory's name (`stoul` past 2⁶⁴ throws, uncaught): it runs no
+/// SDK. libc++ and libstdc++ both name the exception's type. hostfxr also
+/// traces directory names, so a directory of this name would read as an
+/// abort (#1267); none of the generated names spells it.
+const HOST_ABORT: &str = "std::out_of_range";
+
 /// The SDK directory hostfxr resolved, from its trace, running `dotnet
-/// --version` in `project` under the dotnet root `fake`.
+/// --version` in `project` under the dotnet root `fake`: `None` only where
+/// the trace says it resolved none. A run that outlasts its deadline, or a
+/// trace that says neither, is no answer, and fails the oracle.
 fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<PathBuf> {
     let mut cmd = Command::new(fake.join("dotnet"));
     cmd.current_dir(project)
@@ -784,17 +800,36 @@ fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<Pat
         .env("COREHOST_TRACE", "1")
         .env("COREHOST_TRACEFILE", trace)
         .arg("--version");
-    // The stray SDK cannot run; only hostfxr's choice, in the trace, counts.
-    let _ = BoundedCommand::new(cmd)
+    // The stray SDK cannot run, so the exit status counts for nothing and
+    // only hostfxr's choice, in the trace, counts; but a child killed at its
+    // deadline may not have traced it.
+    let output = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(120))
-        .run();
+        .run()
+        .expect("dotnet --version finishes before its deadline");
     let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
     std::fs::remove_file(trace).unwrap();
-    text.lines().find_map(|line| {
-        line.strip_prefix("SDK path resolved to [")
-            .and_then(|rest| rest.strip_suffix(']'))
-            .map(PathBuf::from)
-    })
+    // A resolution is traced; where none resolves, the trace stops, and the
+    // host says so on standard error.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let outcome = text
+        .lines()
+        .chain(stderr.lines())
+        .find(|line| {
+            line.starts_with("SDK path resolved to [")
+                || NO_SDK.iter().any(|marker| line.starts_with(marker))
+                || line.contains(HOST_ABORT)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "an inconclusive hostfxr run in {}:\n{text}\nstandard error:\n{stderr}",
+                project.display()
+            )
+        });
+    outcome
+        .strip_prefix("SDK path resolved to [")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(PathBuf::from)
 }
 
 /// hostfxr runs the highest installed SDK whose directory holds a
@@ -867,4 +902,239 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
         let _ = std::fs::remove_dir_all(&case_dir);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The ordinary SDK directories of the directory-name dimension, and the
+/// versions its stray names are spelt from: one below both, one between,
+/// one above. The prerelease shares the highest base's core, so that a
+/// stray prerelease of that core competes with it.
+const ORDINARY: [&str; 3] = ["8.0.425", "10.0.401", "11.0.100-rc.10"];
+const STRAY_BASES: [&str; 3] = ["7.0.100", "9.0.300", "11.0.100"];
+
+/// The `global.json` each stray name is graded under: none that pins, an
+/// exact pin, two roll-forwards that span the stray bases, and an exact pin
+/// that only a case-insensitive match finds (which discovery declines).
+const PINS: [&str; 5] = [
+    "{}",
+    r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
+    r#"{"sdk":{"version":"8.0.425","rollForward":"latestMajor"}}"#,
+    r#"{"sdk":{"version":"9.0.100","rollForward":"latestFeature"}}"#,
+    // An exact pin whose only match is a case variant of an ordinary
+    // directory, which a case-insensitive volume finds.
+    r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
+];
+
+/// A dotnet root at `fake` that hostfxr resolves among: the muxer copied,
+/// everything but `sdk/` linked, and an `sdk/` of the [`ORDINARY`]
+/// directories, each holding only an empty `dotnet.dll`, which is all
+/// hostfxr asks of one.
+fn bare_dotnet_root(real: &Path, fake: &Path) {
+    use std::os::unix::fs::symlink;
+    std::fs::create_dir_all(fake.join("sdk")).unwrap();
+    std::fs::copy(real.join("dotnet"), fake.join("dotnet")).unwrap();
+    for entry in host_fs::read_dir(real).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name != "sdk" && name != "dotnet" {
+            symlink(entry.path(), fake.join(&name)).unwrap();
+        }
+    }
+    for version in ORDINARY {
+        let dir = fake.join("sdk").join(version);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+    }
+}
+
+/// What one directory-name case came to: hostfxr's pick, and ours.
+struct DirectoryCase {
+    stray: String,
+    /// Whether the stray directory holds a `dotnet.dll`, which hostfxr asks
+    /// only after it has read the name.
+    dll: bool,
+    pin: &'static str,
+    theirs: Option<String>,
+    ours: Result<String, SdkResolveError>,
+}
+
+/// The SDK directory hostfxr runs is the one we select, over the small grid
+/// of [`grade_directory_names`]: the highest base's spellings, with a
+/// `dotnet.dll` and without, under no pin and under the pin a case variant
+/// alone matches. The whole grid is [`every_stray_sdk_directory_is_graded`].
+#[test]
+fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
+    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4]]);
+}
+
+/// [`the_sdk_directory_hostfxr_runs_is_the_one_we_select`] over every base of
+/// [`STRAY_BASES`] and every pin of [`PINS`]: two thousand host launches, so
+/// ignored by `cargo test` and run by the crate's CI sweep
+/// (`tools/ci/corpus-sweeps.sh msbuild-corpus`).
+#[test]
+#[ignore = "launches the host thousands of times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+fn every_stray_sdk_directory_is_graded() {
+    grade_directory_names(&STRAY_BASES, &PINS);
+}
+
+/// hostfxr runs the SDK directory the highest version (or the one the pin
+/// selects) names, among names it reads as versions; a stray directory whose
+/// name is a misspelt version may be one of them. Each stray name of
+/// [`common::version_spelling::spellings`] over each of `bases`, holding a
+/// `dotnet.dll` or not, beside the [`ORDINARY`] directories, under each of
+/// `pins`: where we select a directory it must be hostfxr's, where we find
+/// none hostfxr must run none, and a decline (`UnsupportedLayout`) makes no
+/// claim. The declines where hostfxr runs one are printed, as their cost.
+fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
+    let real = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    let names: Vec<String> = bases
+        .iter()
+        .flat_map(|base| common::version_spelling::spellings(base))
+        .filter(|name| {
+            !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains(['/', '\0'])
+                && !ORDINARY.contains(&name.as_str())
+        })
+        .collect();
+    let cases: Vec<(String, bool, &'static str)> = names
+        .iter()
+        .flat_map(|name| {
+            [true, false]
+                .into_iter()
+                .flat_map(move |dll| pins.iter().map(move |pin| (name.clone(), dll, *pin)))
+        })
+        .collect();
+    const WORKERS: usize = 8;
+    let results: Vec<DirectoryCase> = std::thread::scope(|scope| {
+        let workers: Vec<_> = cases
+            .chunks(cases.len().div_ceil(WORKERS))
+            .map(|chunk| {
+                let real = &real;
+                scope.spawn(move || {
+                    let scratch = tempfile::TempDir::new().unwrap();
+                    let fake = scratch.path().join("dotnet");
+                    bare_dotnet_root(real, &fake);
+                    let project = scratch.path().join("project");
+                    std::fs::create_dir_all(&project).unwrap();
+                    let trace = scratch.path().join("trace.txt");
+                    chunk
+                        .iter()
+                        .map(|(stray, dll, pin)| {
+                            let dir = fake.join("sdk").join(stray);
+                            std::fs::create_dir_all(&dir).unwrap();
+                            if *dll {
+                                std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+                            }
+                            std::fs::write(project.join("global.json"), pin).unwrap();
+                            let theirs = hostfxr_resolved_sdk(&fake, &project, &trace)
+                                .map(|d| d.file_name().unwrap().to_string_lossy().into_owned());
+                            // A pin we do not model declines, as discovery
+                            // declines the file.
+                            let ours = match borzoi_msbuild::parse_global_json(pin) {
+                                Ok(parsed) => {
+                                    let spec = parsed.sdk.unwrap_or_default().into_spec(true);
+                                    borzoi_msbuild::running_sdk_dir(
+                                        &fake,
+                                        Some(&spec),
+                                        &Observer::new(),
+                                    )
+                                    .map(|d| d.file_name().unwrap().to_string_lossy().into_owned())
+                                }
+                                Err(e) => Err(SdkResolveError::UnsupportedLayout {
+                                    reason: e.to_string(),
+                                }),
+                            };
+                            std::fs::remove_dir_all(&dir).unwrap();
+                            DirectoryCase {
+                                stray: stray.clone(),
+                                dll: *dll,
+                                pin,
+                                theirs,
+                                ours,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a sweep worker panicked"))
+            .collect()
+    });
+    let mut violations = Vec::new();
+    let mut declined_where_run = Vec::new();
+    let mut committed = 0usize;
+    for case in &results {
+        let at = format!(
+            "stray {:?} ({}) under {}",
+            case.stray,
+            if case.dll {
+                "with dotnet.dll"
+            } else {
+                "without"
+            },
+            case.pin
+        );
+        match &case.ours {
+            Ok(ours) => {
+                committed += 1;
+                if case.theirs.as_ref() != Some(ours) {
+                    violations.push(format!(
+                        "{at}: we select {ours}, hostfxr runs {:?}",
+                        case.theirs
+                    ));
+                }
+            }
+            Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {
+                if let Some(theirs) = &case.theirs {
+                    violations.push(format!("{at}: we find none, hostfxr runs {theirs}"));
+                }
+            }
+            Err(SdkResolveError::UnsupportedLayout { .. }) => {
+                if let Some(theirs) = &case.theirs {
+                    declined_where_run.push(format!("{at}: hostfxr runs {theirs}"));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "SDK directory names: {} cases, we commit {committed}, and decline these {} where \
+         hostfxr runs one:\n  {}",
+        results.len(),
+        declined_where_run.len(),
+        declined_where_run.join("\n  ")
+    );
+    assert!(
+        violations.is_empty(),
+        "{} violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+    // The stray base spelt plainly, the canonical name, must commit under
+    // every pin the parser accepts. This grades only those pins: that
+    // `parse_global_json` accepts `{}` and the ordinary pins is held by the
+    // crate's unit tests (`sdk_resolver::global_json::tests`'
+    // `empty_object_yields_no_settings`, `parses_all_three_fields` and
+    // `roll_forward_is_case_insensitive`), not here (#1271).
+    for &base in bases {
+        for &pin in pins {
+            if borzoi_msbuild::parse_global_json(pin).is_err() {
+                continue;
+            }
+            let case = results
+                .iter()
+                .find(|case| case.stray == base && case.dll && case.pin == pin)
+                .expect("each base is among its own spellings");
+            assert!(
+                case.ours.is_ok()
+                    || matches!(case.ours, Err(SdkResolveError::VersionNotSatisfied { .. })),
+                "the canonical name {base} under {pin} declined: {:?}",
+                case.ours
+            );
+        }
+    }
 }

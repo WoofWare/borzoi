@@ -196,7 +196,9 @@ the devshell's second dotnet root, `BORZOI_DOTNET_ROOT_SDK11`
 no `global.json` above them, every temporary fixture would resolve it as the
 newest SDK. The same step runs `global_json_host_field_diff`'s ignored grid,
 which asks the host which SDK each of thousands of `global.json` `sdk`
-blocks selects; its ordinary test runs a small part of it.
+blocks selects, and `sdk_directory_probe_diff`'s, which asks it which SDK
+directory it runs beside each of thousands of misspelt directory names; each
+ordinary test runs a small part of its grid.
 
 Workspace builds always turn this crate's `test-support` feature on, so an item gated on `any(test, feature = "test-support")` can hide a use or an intra-doc link from them. After a change here run CI's featureless pair as well:
 
