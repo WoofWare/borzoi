@@ -61,7 +61,7 @@ pub use project_file::{ProjectFile, ProjectFileError};
 pub use properties::escaping::escape;
 pub use properties::trust::UntrustedCause;
 pub use sdk_resolver::global_json::{
-    GlobalJson, GlobalJsonError, GlobalJsonSettings, GlobalJsonWorkloads, SdkPathEntry,
+    GlobalJson, GlobalJsonError, GlobalJsonSettings, GlobalJsonWorkloads, SdkPathEntry, Undecided,
     UndecidedGlobalJson, find_global_json, parse_global_json,
 };
 pub use sdk_resolver::version_spec::{RollForward, VersionSpec};

@@ -709,7 +709,8 @@ fn find_global_json_is_undecided_over_a_directory_named_global_json() {
     assert_eq!(
         find_global_json(&inner, &Observer::new()),
         Err(super::UndecidedGlobalJson {
-            path: inner.join("global.json")
+            path: inner.join("global.json"),
+            reason: super::Undecided::NotRegular,
         })
     );
 }

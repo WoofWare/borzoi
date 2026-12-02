@@ -121,3 +121,119 @@ fn find_global_json_names_the_file_hostfxr_finds() {
         "the sweep committed only {committed} answers"
     );
 }
+
+/// How a project's written path reaches its physical directory `real/app`.
+#[derive(Clone, Copy, Debug)]
+enum Link {
+    /// `view/app` is a link to `real/app`; `view` is a directory of its own.
+    ProjectDirectory,
+    /// `view` is a link to `real`, so `view/app` is `real/app`.
+    Ancestor,
+}
+
+/// Where a symlink case puts `global.json`: on the written side above the
+/// project (`view/`), on the physical side (`real/`), in the project's own
+/// directory (one file, whichever way it is reached), or in none.
+#[derive(Clone, Copy, Debug)]
+enum Placed {
+    Written,
+    Physical,
+    Both,
+    Project,
+    Neither,
+}
+
+/// hostfxr walks up from its working directory as the kernel reports it,
+/// every symlink resolved, so a project reached through a link is governed
+/// by the `global.json` above its physical directory. For each way the
+/// written path can reach it, each placement of `global.json` and each
+/// content shape, from the linked directory: a file we name must be the one
+/// hostfxr found (the same file, by its canonical path), finding none must be
+/// hostfxr finding none, and a decline makes no claim. The declines where
+/// hostfxr found a file are printed, as their cost.
+#[test]
+fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
+    use std::os::unix::fs::symlink;
+    let dotnet = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    )
+    .join("dotnet");
+    let scratch = tempfile::TempDir::new().unwrap();
+    let base = host_fs::canonicalize(scratch.path()).unwrap();
+    let trace = base.join("trace.txt");
+    let canonical = |p: &Path| host_fs::canonicalize(p).ok();
+    let (mut failures, mut declined, mut committed) = (Vec::new(), Vec::new(), 0);
+    let mut index = 0;
+    for link in [Link::ProjectDirectory, Link::Ancestor] {
+        for placed in [
+            Placed::Written,
+            Placed::Physical,
+            Placed::Both,
+            Placed::Project,
+            Placed::Neither,
+        ] {
+            if matches!(link, Link::Ancestor) && matches!(placed, Placed::Written | Placed::Both) {
+                // `view` is `real`: no written side apart from the physical.
+                continue;
+            }
+            for content in [
+                "{}",
+                r#"{"sdk":{"version":"99.0.100","rollForward":"disable"}}"#,
+            ] {
+                index += 1;
+                let case_dir = base.join(format!("case{index}"));
+                let real = case_dir.join("real");
+                let view = case_dir.join("view");
+                std::fs::create_dir_all(real.join("app")).unwrap();
+                match link {
+                    Link::ProjectDirectory => {
+                        std::fs::create_dir_all(&view).unwrap();
+                        symlink(real.join("app"), view.join("app")).unwrap();
+                    }
+                    Link::Ancestor => symlink(&real, &view).unwrap(),
+                }
+                let written = match placed {
+                    Placed::Written | Placed::Both => vec![view.join("global.json")],
+                    _ => Vec::new(),
+                };
+                let physical = match placed {
+                    Placed::Physical | Placed::Both => vec![real.join("global.json")],
+                    Placed::Project => vec![real.join("app").join("global.json")],
+                    _ => Vec::new(),
+                };
+                for file in written.iter().chain(&physical) {
+                    std::fs::write(file, content).unwrap();
+                }
+                let project = view.join("app");
+                let case = format!("{link:?}, global.json {placed:?}, {content}");
+                let ours = find_global_json(&project, &Observer::new());
+                let theirs = hostfxr_found(&dotnet, &project, &trace)
+                    .filter(|p| p.starts_with(&base) || p.starts_with(&case_dir));
+                println!("{case}: ours {ours:?}, hostfxr found {theirs:?}");
+                match ours {
+                    Ok(ours) => {
+                        committed += 1;
+                        let ours =
+                            ours.filter(|p| canonical(p).is_some_and(|c| c.starts_with(&base)));
+                        if ours.as_deref().and_then(canonical)
+                            != theirs.as_deref().and_then(canonical)
+                        {
+                            failures.push(format!("{case}: we find {ours:?}, hostfxr {theirs:?}"));
+                        }
+                    }
+                    Err(_) if theirs.is_some() => declined.push(case),
+                    Err(_) => {}
+                }
+            }
+        }
+    }
+    println!(
+        "symlinked projects: {committed} committed; declined where hostfxr found one:\n  {}",
+        declined.join("\n  ")
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        committed >= 6,
+        "the sweep committed only {committed} answers"
+    );
+}
