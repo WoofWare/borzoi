@@ -71,7 +71,7 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_msbuild::{
     GlobalJsonError, SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion, UndecidedGlobalJson,
-    VersionSpec, find_global_json, nuget_package_version, parse_global_json, resolve_sdk,
+    VersionSpec, find_global_json_from, nuget_package_version, parse_global_json, resolve_sdk,
     running_sdk_dir, workloads,
 };
 use borzoi_nuget::settings::{
@@ -529,7 +529,13 @@ impl SdkDiscovery {
         // alternatives that don't need the host). The decision lives
         // in [`expand_sdk_paths`] so this site doesn't have to know.
         let (roots, host_root, spec, msbuild_sdks, global_json_path, global_json_workloads) =
-            match find_global_json(&walk_start, observer)
+            // The physical walk starts from the project's directory as the
+            // build is handed it, before `..` is collapsed by spelling.
+            match find_global_json_from(
+                &walk_start,
+                project_path.parent().unwrap_or(&walk_start),
+                observer,
+            )
                 .map_err(DiscoveryError::GlobalJsonUndecided)?
             {
                 Some(path) => {

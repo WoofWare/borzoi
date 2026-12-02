@@ -257,3 +257,55 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
         "the sweep committed only {committed} answers"
     );
 }
+
+/// A project directory written with a `..` that climbs out of a symlink
+/// (`view/link/../b`, `view/link` linking to `real/app`) is `real/b` to the
+/// host, which starts there; collapsing the `..` by spelling gives `view/b`.
+/// Discovery walks the collapsed spelling and the physical directory of the
+/// original one (`find_global_json_from`), so with a `global.json` in each
+/// of `view/b` and `real/b` it declines, and with one only in `real/b` it
+/// declines or names hostfxr's.
+#[test]
+fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
+    use std::os::unix::fs::symlink;
+    let dotnet = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    )
+    .join("dotnet");
+    let scratch = tempfile::TempDir::new().unwrap();
+    let base = host_fs::canonicalize(scratch.path()).unwrap();
+    let trace = base.join("trace.txt");
+    for written_side in [true, false] {
+        let case_dir = base.join(format!("written-{written_side}"));
+        let real = case_dir.join("real");
+        let view = case_dir.join("view");
+        std::fs::create_dir_all(real.join("app")).unwrap();
+        std::fs::create_dir_all(real.join("b")).unwrap();
+        std::fs::create_dir_all(view.join("b")).unwrap();
+        symlink(real.join("app"), view.join("link")).unwrap();
+        std::fs::write(real.join("b").join("global.json"), "{}").unwrap();
+        if written_side {
+            std::fs::write(view.join("b").join("global.json"), "{}").unwrap();
+        }
+        let original = view.join("link").join("..").join("b");
+        let collapsed = view.join("b");
+        let ours = borzoi_msbuild::find_global_json_from(&collapsed, &original, &Observer::new());
+        let theirs = hostfxr_found(&dotnet, &original, &trace);
+        println!("written side {written_side}: ours {ours:?}, hostfxr found {theirs:?}");
+        assert_eq!(
+            theirs
+                .as_deref()
+                .and_then(|p| host_fs::canonicalize(p).ok()),
+            host_fs::canonicalize(real.join("b").join("global.json")).ok(),
+            "precondition: hostfxr walks from real/b"
+        );
+        if let Ok(ours) = ours {
+            let ours = ours.and_then(|p| host_fs::canonicalize(p.parent().unwrap()).ok());
+            assert_eq!(
+                ours,
+                host_fs::canonicalize(real.join("b")).ok(),
+                "written side {written_side}: we name a file outside real/b"
+            );
+        }
+    }
+}
