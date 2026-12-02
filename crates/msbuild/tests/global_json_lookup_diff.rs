@@ -132,13 +132,16 @@ enum Link {
 }
 
 /// Where a symlink case puts `global.json`: on the written side above the
-/// project (`view/`), on the physical side (`real/`), in the project's own
-/// directory (one file, whichever way it is reached), or in none.
+/// project (`view/`), on the physical side (`real/`), both, links on both
+/// sides to one shared file (one file, two directories its `sdk.paths`
+/// resolve against), in the project's own directory (one file, whichever way
+/// it is reached), or in none.
 #[derive(Clone, Copy, Debug)]
 enum Placed {
     Written,
     Physical,
     Both,
+    SharedLink,
     Project,
     Neither,
 }
@@ -147,10 +150,11 @@ enum Placed {
 /// every symlink resolved, so a project reached through a link is governed
 /// by the `global.json` above its physical directory. For each way the
 /// written path can reach it, each placement of `global.json` and each
-/// content shape, from the linked directory: a file we name must be the one
-/// hostfxr found (the same file, by its canonical path), finding none must be
-/// hostfxr finding none, and a decline makes no claim. The declines where
-/// hostfxr found a file are printed, as their cost.
+/// content shape, from the linked directory: a file we name must be one
+/// that exists, in the directory hostfxr found its file in (against which
+/// `sdk.paths` resolve), finding none must be hostfxr finding none, and a
+/// decline makes no claim. The declines where hostfxr found a file are
+/// printed, as their cost.
 #[test]
 fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
     use std::os::unix::fs::symlink;
@@ -169,10 +173,13 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
             Placed::Written,
             Placed::Physical,
             Placed::Both,
+            Placed::SharedLink,
             Placed::Project,
             Placed::Neither,
         ] {
-            if matches!(link, Link::Ancestor) && matches!(placed, Placed::Written | Placed::Both) {
+            if matches!(link, Link::Ancestor)
+                && matches!(placed, Placed::Written | Placed::Both | Placed::SharedLink)
+            {
                 // `view` is `real`: no written side apart from the physical.
                 continue;
             }
@@ -204,20 +211,33 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
                 for file in written.iter().chain(&physical) {
                     std::fs::write(file, content).unwrap();
                 }
+                if matches!(placed, Placed::SharedLink) {
+                    let shared = case_dir.join("shared.json");
+                    std::fs::write(&shared, content).unwrap();
+                    symlink(&shared, view.join("global.json")).unwrap();
+                    symlink(&shared, real.join("global.json")).unwrap();
+                }
                 let project = view.join("app");
                 let case = format!("{link:?}, global.json {placed:?}, {content}");
                 let ours = find_global_json(&project, &Observer::new());
                 let theirs = hostfxr_found(&dotnet, &project, &trace)
                     .filter(|p| p.starts_with(&base) || p.starts_with(&case_dir));
                 println!("{case}: ours {ours:?}, hostfxr found {theirs:?}");
+                // A file either side names must exist, and the two agree
+                // where they name a file in the same directory.
+                let governing = |p: &Path| {
+                    assert!(canonical(p).is_some(), "{case}: {p:?} names no file");
+                    canonical(p.parent().expect("a global.json has a directory"))
+                };
                 match ours {
                     Ok(ours) => {
                         committed += 1;
-                        let ours =
-                            ours.filter(|p| canonical(p).is_some_and(|c| c.starts_with(&base)));
-                        if ours.as_deref().and_then(canonical)
-                            != theirs.as_deref().and_then(canonical)
-                        {
+                        let agree = match (&ours, &theirs) {
+                            (None, None) => true,
+                            (Some(ours), Some(theirs)) => governing(ours) == governing(theirs),
+                            _ => false,
+                        };
+                        if !agree {
                             failures.push(format!("{case}: we find {ours:?}, hostfxr {theirs:?}"));
                         }
                     }

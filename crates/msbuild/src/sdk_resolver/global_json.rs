@@ -699,8 +699,13 @@ pub enum Undecided {
     /// The entry is no regular file.
     NotRegular,
     /// The walks from the written and the physical directory reach
-    /// different files: `physical` is the physical walk's (`None`, none).
-    WalksDisagree { physical: Option<PathBuf> },
+    /// different `global.json` entries, or the same file from different
+    /// directories (against which `sdk.paths` resolve): each walk's entry,
+    /// `None` where it found none.
+    WalksDisagree {
+        written: Option<PathBuf>,
+        physical: Option<PathBuf>,
+    },
 }
 
 impl std::fmt::Display for UndecidedGlobalJson {
@@ -712,16 +717,20 @@ impl std::fmt::Display for UndecidedGlobalJson {
                  differently",
                 self.path.display()
             ),
-            Undecided::WalksDisagree { physical } => write!(
-                f,
-                "the project's directory is reached through a symbolic link, and the walk \
-                 up from it as written finds {} where the .NET host, walking up from the \
-                 directory it resolves to, finds {}",
-                self.path.display(),
-                physical
-                    .as_ref()
-                    .map_or_else(|| "no global.json".to_owned(), |p| p.display().to_string())
-            ),
+            Undecided::WalksDisagree { written, physical } => {
+                let found = |p: &Option<PathBuf>| {
+                    p.as_ref()
+                        .map_or_else(|| "no global.json".to_owned(), |p| p.display().to_string())
+                };
+                write!(
+                    f,
+                    "the project's directory is reached through a symbolic link, and the walk \
+                     up from it as written finds {} where the .NET host, walking up from the \
+                     directory it resolves to, finds {}",
+                    found(written),
+                    found(physical)
+                )
+            }
         }
     }
 }
@@ -757,15 +766,19 @@ pub fn find_global_json(
         return Ok(written);
     }
     let physical = walk_for_global_json(&physical_start, observer)?;
-    let same_file = |a: &Path, b: &Path| {
-        matches!(
+    // The same entry is the same name in the same directory: `sdk.paths`
+    // resolve against that directory, so two links to one file from two
+    // directories do not agree.
+    let same_entry = |a: &Path, b: &Path| match (a.parent(), b.parent()) {
+        (Some(a), Some(b)) => matches!(
             (observed::canonicalize(observer, a), observed::canonicalize(observer, b)),
             (Ok(a), Ok(b)) if a == b
-        )
+        ),
+        _ => false,
     };
     let agree = match (&written, &physical) {
         (None, None) => true,
-        (Some(a), Some(b)) => same_file(a, b),
+        (Some(a), Some(b)) => same_entry(a, b),
         _ => false,
     };
     if agree {
@@ -776,7 +789,7 @@ pub fn find_global_json(
             .clone()
             .or_else(|| physical.clone())
             .unwrap_or_default(),
-        reason: Undecided::WalksDisagree { physical },
+        reason: Undecided::WalksDisagree { written, physical },
     })
 }
 
