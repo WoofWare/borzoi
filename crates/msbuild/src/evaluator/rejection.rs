@@ -44,7 +44,10 @@
 //! ([`judge_throwing_expression`]). One the walk does not model in such text
 //! is no site yet (#1094): the SDK's own bodies call several on certain
 //! values; nor is one reading item metadata in a metadatum, which MSBuild
-//! hands the metadatum's value ([`judge_metadata_text`]). Nor is a throw on a
+//! hands the metadatum's value ([`judge_metadata_text`]). An item metadatum
+//! the project writes is the exception: outside a closed grammar of text
+//! that cannot throw ([`metadata_cannot_throw`]) it is a Possible site,
+//! whatever the walk models of it. Nor is a throw on a
 //! value the walk holds none of (a write it refused to compute, a reserved
 //! name it does not seed), in a condition or a text, unless it throws
 //! whatever values are tried for that name: whether MSBuild's own value
@@ -861,14 +864,14 @@ pub(super) fn throws_in(issues: &[properties::Issue]) -> Vec<Thrown> {
 /// such a name is no site: the value held is none MSBuild need hold, and
 /// whether the function throws on MSBuild's own value is the judgement over
 /// the values a name may hold (#1009's second stage, #1201), as for a
-/// condition ([`condition::may_throw_on_held`]).
+/// condition ([`condition::may_throw_on_held`]). Whether it noted a site.
 pub(super) fn judge_throwing_expression(
     state: &mut State<'_>,
     thrown: Vec<Thrown>,
     reached: bool,
     span: Range<usize>,
     text: u32,
-) {
+) -> bool {
     // In content the walk does not take no name is unheld: no value is
     // tried there ([`State::speculating`]).
     let speculating = state.speculating();
@@ -921,7 +924,7 @@ pub(super) fn judge_throwing_expression(
         Some(thrown) => (RejectionCertainty::Certain, thrown),
         None => match possible() {
             Some(thrown) => (RejectionCertainty::Possible, thrown),
-            None => return,
+            None => return false,
         },
     };
     state.note_rejection_at(
@@ -932,6 +935,7 @@ pub(super) fn judge_throwing_expression(
         span,
         text,
     );
+    true
 }
 
 /// Judge `text`, at `span`, which MSBuild evaluates as `reached` says and the
@@ -1895,8 +1899,16 @@ pub(crate) fn element_inner_contents(element: Node<'_, '_>) -> Option<String> {
 enum Contents {
     /// A property's body or an inline task's ([`judge_unwalked_text`]).
     Text,
-    /// A metadatum's ([`judge_metadata_text`]).
-    Metadata,
+    /// A metadatum's ([`judge_metadata_text`]), of an item or a definition.
+    Metadata(MetadataOf),
+}
+
+/// Whose metadatum a text is: an item's, or an item definition's, where
+/// MSBuild refuses an item list ([`metadata_cannot_throw`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MetadataOf {
+    Item,
+    Definition,
 }
 
 /// Judge the text MSBuild reads of `element` ([`element_inner_contents`]),
@@ -1916,11 +1928,16 @@ fn judge_element_contents(
         (Some(text), Contents::Text) => {
             judge_unwalked_text(state, &text, reached, element.range(), at);
         }
-        (Some(text), Contents::Metadata) => {
-            judge_metadata_text(state, &text, reached, element.range(), at);
+        (Some(text), Contents::Metadata(of)) => {
+            judge_metadata_text(state, &text, reached, element.range(), at, of);
         }
-        (None, _) => {
-            note_unread_contents(state, element_content_source(element), element.range(), at);
+        (None, contents) => {
+            let source = element_content_source(element);
+            if !note_unread_contents(state, source, element.range(), at)
+                && let Contents::Metadata(of) = contents
+            {
+                note_metadata_outside_grammar(state, None, source, element.range(), at, of);
+            }
         }
     }
 }
@@ -1958,8 +1975,8 @@ fn element_content_source<'input>(element: Node<'_, 'input>) -> &'input str {
 /// spelt with a reference (`&#36;(…)`), may stand in an attribute, which
 /// serialized XML keeps, or may form across the markup an inner text drops,
 /// and across the whitespace nodes it drops with it: any of those in the
-/// source is a possible rejection.
-fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>, at: u32) {
+/// source is a possible rejection. Whether it noted one.
+fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>, at: u32) -> bool {
     let joined: String = without_markup(source)
         .chars()
         .filter(|c| !matches!(c, ' ' | '\t' | '\n' | '\r'))
@@ -1975,7 +1992,9 @@ fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>,
             span,
             at,
         );
+        return true;
     }
+    false
 }
 
 /// The text of `element`, which holds an element or a processing
@@ -2247,24 +2266,55 @@ fn serialize_inner_xml(
     Some(())
 }
 
-/// Judge each metadatum of the item or item definition at `node` written as
-/// an attribute, read as MSBuild reads one (`item_pass::metadata_attribute`),
-/// which MSBuild expands as `reached` says.
-fn judge_metadata_attributes(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
+/// Judge each metadatum of the item or item definition at `node` (`of`)
+/// written as an attribute, read as MSBuild reads one
+/// (`item_pass::metadata_attribute`), which MSBuild expands as `reached` says.
+fn judge_metadata_attributes(
+    node: Node<'_, '_>,
+    reached: bool,
+    state: &mut State<'_>,
+    of: MetadataOf,
+) {
     for (place, attr) in node.attributes().enumerate() {
         if attr.namespace().is_none()
             && item_attribute(node, attr.name()) == ItemAttribute::Metadata
         {
             let at = text_place(place);
             match metadata_attribute(node, &attr) {
-                Some(text) => judge_metadata_text(state, &text, reached, node.range(), at),
+                Some(text) => judge_metadata_text(state, &text, reached, node.range(), at, of),
                 // An XML fragment the walk does not read as MSBuild does.
                 None => {
                     let value = crate::document::attribute(node, attr.name()).unwrap_or_default();
-                    note_unread_contents(state, &value, node.range(), at);
+                    if !note_unread_contents(state, &value, node.range(), at) {
+                        note_metadata_outside_grammar(state, None, &value, node.range(), at, of);
+                    }
                 }
             }
         }
+    }
+    note_namespace_declaration(node, state, of);
+}
+
+/// Note the namespace declaration the item or item definition at `node`
+/// (`of`) writes, if any, as outside the no-throw grammar. It is an attribute
+/// to MSBuild, and a metadatum it expands (`xmlns="@(I->Substring(0,5))"`
+/// throws), but `roxmltree` keeps it out of the attributes, the only ones it
+/// keeps out: the walk does not read it.
+fn note_namespace_declaration(node: Node<'_, '_>, state: &mut State<'_>, of: MetadataOf) {
+    if let Some(declaration) = super::loader::attribute_names(node)
+        .into_iter()
+        .find(|name| *name == "xmlns" || name.starts_with("xmlns:"))
+    {
+        // Shown as written, with the value it declares (the element's own
+        // binding of that prefix), so a diagnostic names the expression.
+        let prefix = declaration.strip_prefix("xmlns:");
+        let value = node
+            .namespaces()
+            .find(|ns| ns.name() == prefix)
+            .map_or("", |ns| ns.uri());
+        let shown = format!("{declaration}=\"{value}\"");
+        let at = text_place(node.attributes().len());
+        note_metadata_outside_grammar(state, None, &shown, node.range(), at, of);
     }
 }
 
@@ -2332,6 +2382,7 @@ fn judge_metadata_text(
     reached: bool,
     span: Range<usize>,
     at: u32,
+    of: MetadataOf,
 ) {
     let expressions: Vec<Thrown> = throwing_expressions(text, state)
         .into_iter()
@@ -2341,9 +2392,143 @@ fn judge_metadata_text(
     // expression starts or ends (`%(M)` holding `$(`), so a throw the walk
     // finds in such text is MSBuild's perhaps.
     let reached = reached && !text.contains("%(");
-    if !expressions.is_empty() {
-        judge_throwing_expression(state, expressions, reached, span, at);
+    let noted = !expressions.is_empty()
+        && judge_throwing_expression(state, expressions, reached, span.clone(), at);
+    if !noted {
+        note_metadata_outside_grammar(state, Some(text), text, span, at, of);
     }
+}
+
+/// Note that MSBuild may reject the project over a metadatum it writes, at
+/// `span` and text place `at`, whose `text` lies outside the no-throw grammar
+/// ([`metadata_cannot_throw`]) for its owner `of`, or which the walk could not
+/// read as MSBuild does (`None`; `source` is then its markup): the walk does
+/// not know such a metadatum does not throw, so it declines whether or not
+/// MSBuild throws on it, an over-decline to lift a production at a time
+/// (#1253). One the SDK writes keeps #1094's assumption.
+fn note_metadata_outside_grammar(
+    state: &mut State<'_>,
+    text: Option<&str>,
+    source: &str,
+    span: Range<usize>,
+    at: u32,
+    of: MetadataOf,
+) {
+    if state.in_sdk_subtree
+        || text.is_some_and(|text| {
+            metadata_cannot_throw(text, of, &|name| {
+                property_read_forms_no_item_list(state, name)
+            })
+        })
+    {
+        return;
+    }
+    state.note_rejection_at(
+        RejectionCertainty::Possible,
+        RejectionCause::UnjudgedMetadata {
+            text: preview(text.unwrap_or(source)).into_owned(),
+        },
+        span,
+        at,
+    );
+}
+
+/// Whether the value a metadatum's `$(name)` reads is certain
+/// ([`directory_build::is_certain`]) and holds no `@`. MSBuild expands an
+/// item list after the properties, in the text they expanded to
+/// (`<P>@(I->Substring(0,5))</P>` and `M="$(P)"` throw), so a value holding
+/// an `@` may form one, alone or with the text around the read; an escaped
+/// `%40` forms none.
+fn property_read_forms_no_item_list(state: &State<'_>, name: &str) -> bool {
+    directory_build::is_certain(state, name)
+        && state
+            .lookup
+            .get_ignoring_trust(name)
+            .is_none_or(|value| !value.as_escaped().contains('@'))
+}
+
+/// Whether `text`, a metadatum's value, lies in the closed grammar of
+/// metadata text MSBuild evaluates without throwing: literal text holding no
+/// `@` and no `%(`, property references `$(Name)` whose read
+/// `property_is_inert` passes, and, in an item's metadatum (`of`), plain
+/// item-list references `@(Type)` and `@(Type, 'sep')` (a name of ASCII
+/// letters, digits, `_` and `-`, not starting with a digit or `-`; a
+/// separator of literal text, quoted with `'`, holding no `$`, `%`, `@` or
+/// quote, after a comma and at most one space), concatenated. A metadata
+/// reference, a transform or an item function, a property function, any other
+/// spacing or separator, and a `$(` or `@(` the grammar does not close are
+/// outside it, and so is any item list in an item definition's metadatum,
+/// which MSBuild refuses however it is spelt (`&#64;(I)` too).
+///
+/// MSBuild expands a metadatum's metadata, then its properties, then its item
+/// lists, each in what the one before expanded to. So a metadata reference's
+/// value, which the walk does not know, may form any expression with the text
+/// around it (`%(Dollar)(P[9])` with `Dollar="$"` throws), and a property's
+/// value may form an item list, which is what `property_is_inert` is asked.
+/// With every `@` the text's own lists', whose names and separators no
+/// expansion touches, the item lists MSBuild expands are those lists.
+/// `the_metadata_grid_declines_exactly_outside_the_no_throw_grammar` grades
+/// every production and every form outside it against each SDK's MSBuild, and
+/// `property_values_never_make_the_grammar_throw` the reads of every hostile
+/// property value.
+fn metadata_cannot_throw(
+    text: &str,
+    of: MetadataOf,
+    property_is_inert: &dyn Fn(&str) -> bool,
+) -> bool {
+    let bytes = text.as_bytes();
+    let mut at = 0;
+    while let Some(&byte) = bytes.get(at) {
+        let opens = bytes.get(at + 1) == Some(&b'(');
+        match byte {
+            b'@' if !opens || of == MetadataOf::Definition => return false,
+            b'%' if opens => return false,
+            b'$' | b'@' if opens => {
+                let rest = &bytes[at + 2..];
+                let len = rest
+                    .iter()
+                    .take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    .count();
+                let starts_well = rest
+                    .first()
+                    .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_');
+                if !starts_well {
+                    return false;
+                }
+                let name = &text[at + 2..at + 2 + len];
+                let inert = byte != b'$' || property_is_inert(name);
+                let close = match (byte, rest.get(len)) {
+                    (_, Some(b')')) if inert => len,
+                    (b'@', Some(b',')) => match list_separator(&rest[len + 1..]) {
+                        Some(sep) => len + 1 + sep,
+                        None => return false,
+                    },
+                    _ => return false,
+                };
+                at += 2 + close + 1;
+            }
+            _ => at += 1,
+        }
+    }
+    true
+}
+
+/// The length of a plain item list's separator and its closing quote, after
+/// the comma ([`metadata_cannot_throw`]), up to the `)` that closes the list:
+/// at most one space, then `'`, literal text holding no `$`, `%`, `@` or
+/// quote, and `'`. `None` for anything else.
+fn list_separator(rest: &[u8]) -> Option<usize> {
+    let space = usize::from(rest.first() == Some(&b' '));
+    let quoted = &rest[space..];
+    if quoted.first() != Some(&b'\'') {
+        return None;
+    }
+    let text = quoted[1..]
+        .iter()
+        .take_while(|b| !matches!(b, b'\'' | b'"' | b'$' | b'%' | b'@'))
+        .count();
+    (quoted.get(1 + text) == Some(&b'\'') && quoted.get(2 + text) == Some(&b')'))
+        .then_some(space + 2 + text)
 }
 
 /// Judge the `<ItemGroup>` at `node`, which MSBuild reaches as `reached` says.
@@ -2417,17 +2602,80 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
             })
         };
         if attribute(item, "Include").is_none() && (ruled_out(node) || ruled_out(item)) {
+            // Design-time evaluation still collects the `Update`'s metadata
+            // references, parsing them (`$(P[1)` throws).
+            note_unevaluated_update(item, state);
             continue;
         }
-        judge_metadata_attributes(item, metadata_reached, state);
+        judge_metadata_attributes(item, metadata_reached, state, MetadataOf::Item);
         for metadata in item.children().filter(Node::is_element) {
-            if let Some(value_reached) =
-                judge_gate(metadata, &entry_dir, metadata_reached, state).inner(metadata_reached)
+            match judge_gate(metadata, &entry_dir, metadata_reached, state).inner(metadata_reached)
             {
-                judge_element_contents(state, metadata, value_reached, Contents::Metadata);
+                Some(value_reached) => {
+                    let contents = Contents::Metadata(MetadataOf::Item);
+                    judge_element_contents(state, metadata, value_reached, contents);
+                }
+                // MSBuild expands a metadatum's properties as it collects the
+                // item's metadata references, whatever the metadatum's own
+                // condition holds (`<M Condition="false">$(P[1)</M>` throws),
+                // so one outside the grammar may make it reject there too.
+                None => note_element_outside_grammar(metadata, state),
             }
         }
     }
+}
+
+/// Note each text design-time evaluation parses on an `Update` under a false
+/// condition (`node`) that lies outside the no-throw grammar. MSBuild applies
+/// the `Update` nowhere, but collects its metadata references, parsing them:
+/// a malformed text (`$(P[1)`) throws, a function it would have to run does
+/// not, which the grammar does not tell apart (over-declined, #1253). The
+/// metadata texts are the loader's schema of an item element, a closed set:
+/// its metadata attributes, its namespace declaration, and each metadatum
+/// child's text. A metadatum's condition, the one attribute it takes, is a
+/// condition, not metadata text: the condition judgement's, which does not
+/// reach an unapplied `Update` (#1268).
+fn note_unevaluated_update(node: Node<'_, '_>, state: &mut State<'_>) {
+    for (place, attr) in node.attributes().enumerate() {
+        if attr.namespace().is_none()
+            && item_attribute(node, attr.name()) == ItemAttribute::Metadata
+        {
+            let raw = crate::document::attribute(node, attr.name()).unwrap_or_default();
+            let text = metadata_attribute(node, &attr);
+            let shown = text.as_deref().unwrap_or(&raw);
+            let at = text_place(place);
+            note_metadata_outside_grammar(
+                state,
+                text.as_deref(),
+                shown,
+                node.range(),
+                at,
+                MetadataOf::Item,
+            );
+        }
+    }
+    note_namespace_declaration(node, state, MetadataOf::Item);
+    for metadata in node.children().filter(Node::is_element) {
+        note_element_outside_grammar(metadata, state);
+    }
+}
+
+/// Note the item metadatum `metadata`, a child element, outside the no-throw
+/// grammar, without judging its throws: for one MSBuild does not evaluate
+/// but whose properties it expands.
+fn note_element_outside_grammar(metadata: Node<'_, '_>, state: &mut State<'_>) {
+    let at = text_at(metadata, None);
+    let source = element_content_source(metadata);
+    let text = element_inner_contents(metadata);
+    let shown = text.as_deref().unwrap_or(source);
+    note_metadata_outside_grammar(
+        state,
+        text.as_deref(),
+        shown,
+        metadata.range(),
+        at,
+        MetadataOf::Item,
+    );
 }
 
 /// Judge the `<ItemDefinitionGroup>` at `node`, which MSBuild reaches as
@@ -2444,12 +2692,13 @@ fn judge_item_definition_group(node: Node<'_, '_>, reached: bool, state: &mut St
         else {
             continue;
         };
-        judge_metadata_attributes(definition, metadata_reached, state);
+        judge_metadata_attributes(definition, metadata_reached, state, MetadataOf::Definition);
         for metadata in definition.children().filter(Node::is_element) {
             if let Some(value_reached) =
                 judge_gate(metadata, &entry_dir, metadata_reached, state).inner(metadata_reached)
             {
-                judge_element_contents(state, metadata, value_reached, Contents::Metadata);
+                let contents = Contents::Metadata(MetadataOf::Definition);
+                judge_element_contents(state, metadata, value_reached, contents);
             }
         }
     }

@@ -1255,6 +1255,10 @@ fn render_rejection_cause(cause: &RejectionCause, certain: bool) -> String {
             "the property function `{expression}`, which MSBuild may be unable to evaluate, \
              so MSBuild {rejects} the whole project"
         ),
+        RejectionCause::UnjudgedMetadata { text } => format!(
+            "the item metadatum `{text}`, which MSBuild may be unable to evaluate, so MSBuild \
+             {rejects} the whole project"
+        ),
         RejectionCause::UsingTaskRegistration {
             task,
             attribute,

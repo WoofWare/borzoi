@@ -2193,26 +2193,6 @@ const REACH_GRID_KNOWN_WRONG: &[(&str, &str, &str)] = &[
         BOTH_COMMIT_ON_REJECTED,
         "#1172",
     ),
-    (
-        "BeforeTheChoose / 'É' == 'é' / <ItemGroup><I Include=\"x\" /><I Update=\"x\" Condition=\"'$(P)' != 'z'\"><M>$(P.Split(';')[3])</M></I></ItemGroup> / abcdefghijklmn;b;c;d",
-        BOTH_COMMIT_ON_REJECTED,
-        "#1051",
-    ),
-    (
-        "BeforeTheChoose / 'É' == 'é' / <ItemGroup><I Include=\"x\" /><I Update=\"x\" Condition=\"'$(P)' == 'abcdefghijkl'\"><M>$(P.Split(';')[3])</M></I></ItemGroup> / abcdefghijklmn;b;c;d",
-        BOTH_COMMIT_ON_REJECTED,
-        "#1051",
-    ),
-    (
-        "BeforeTheChoose / 'É' == 'é' / <ItemGroup><I Include=\"x\"><M Condition=\"'$(P)' != 'z'\">$(P.Split(';')[3])</M></I></ItemGroup> / abcdefghijklmn;b;c;d",
-        BOTH_COMMIT_ON_REJECTED,
-        "#1051",
-    ),
-    (
-        "BeforeTheChoose / 'É' == 'é' / <ItemGroup><I Include=\"x\"><M Condition=\"'$(P)' == 'abcdefghijkl'\">$(P.Split(';')[3])</M></I></ItemGroup> / abcdefghijklmn;b;c;d",
-        BOTH_COMMIT_ON_REJECTED,
-        "#1051",
-    ),
 ];
 
 /// The reach of a site from an arm the walk does not take, in the second walk

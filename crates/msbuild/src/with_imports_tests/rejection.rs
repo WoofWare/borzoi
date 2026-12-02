@@ -618,6 +618,83 @@ fn a_property_function_msbuild_throws_on_is_rejected() {
     }
 }
 
+/// `parsed` may be rejected, for metadata the project writes outside the
+/// grammar of text that cannot throw, and for nothing more certain.
+fn assert_may_reject_unjudged_metadata(parsed: &crate::ParsedProject, body: &str) {
+    let rejection = parsed
+        .rejection
+        .as_ref()
+        .unwrap_or_else(|| panic!("{body}: no rejection: {:#?}", parsed.diagnostics));
+    assert_eq!(
+        rejection.certainty,
+        crate::RejectionCertainty::Possible,
+        "{body}"
+    );
+    assert!(
+        matches!(
+            rejection.cause,
+            crate::RejectionCause::UnjudgedMetadata { .. }
+        ),
+        "{body}: {:?}",
+        rejection.cause
+    );
+}
+
+/// Two metadata attributes of one item outside the no-throw grammar are two
+/// sites, one diagnostic each: the attribute's place in the item tells them
+/// apart, as it does for a throw.
+#[test]
+fn each_metadatum_outside_the_grammar_is_its_own_site() {
+    let body =
+        "<ItemGroup><I Include=\"x\" Link=\"%(Filename)\" Display=\"%(Filename)\" /></ItemGroup>";
+    for parsed in both_walkers(&format!("  {body}")) {
+        assert_may_reject_unjudged_metadata(&parsed, body);
+        let sites = parsed
+            .diagnostics
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d.kind,
+                    crate::DiagnosticKind::MayBeRejected {
+                        cause: crate::RejectionCause::UnjudgedMetadata { .. }
+                    }
+                )
+            })
+            .count();
+        assert_eq!(sites, 2, "{body}: {:#?}", parsed.diagnostics);
+    }
+}
+
+/// A documented over-decline (#1253): an item list in an item definition's
+/// metadatum is outside the grammar whether it is a child element, which
+/// MSBuild's loader refuses (MSB4164), or an attribute, which MSBuild accepts
+/// and keeps as literal text. Both withdraw the project, as possible
+/// rejections.
+#[test]
+fn a_list_in_a_definition_attribute_withdraws_the_project() {
+    let body = "<ItemDefinitionGroup><Other Meta=\"@(Compile)\" /></ItemDefinitionGroup>";
+    for parsed in both_walkers(&format!("  {body}")) {
+        assert_may_reject_unjudged_metadata(&parsed, body);
+    }
+}
+
+/// An item's namespace declaration is a metadatum the walk does not read,
+/// and the possible rejection names it with the value it declares.
+#[test]
+fn a_namespace_declaration_is_named_with_its_value() {
+    let body = "<ItemGroup><I Include=\"x\" xmlns=\"@(I-&gt;Substring(0,5))\" /></ItemGroup>";
+    for parsed in both_walkers(&format!("  {body}")) {
+        assert_may_reject_unjudged_metadata(&parsed, body);
+        assert_eq!(
+            parsed.rejection.as_ref().map(|r| &r.cause),
+            Some(&crate::RejectionCause::UnjudgedMetadata {
+                text: "xmlns=\"@(I->Substring(0,5))\"".to_owned()
+            }),
+            "{body}"
+        );
+    }
+}
+
 /// What the walk reads a property function's inputs as must be MSBuild's
 /// before a throw on them is a claim, and the text must be one MSBuild
 /// expands: each of these evaluates in MSBuild (`tests/condition_diff.rs`'s
@@ -628,9 +705,6 @@ fn a_throw_on_text_msbuild_reads_otherwise_is_none() {
         // Version arguments in either other string delimiter.
         "<PropertyGroup><R Condition=\"$([MSBuild]::VersionEquals(&quot;1.2&quot;,&quot;1.2&quot;))\">x</R></PropertyGroup>",
         "<PropertyGroup><R Condition=\"$([MSBuild]::VersionEquals(`1.2`,`1.2`))\">x</R></PropertyGroup>",
-        // An item definition's metadata MSBuild substitutes first.
-        "<ItemDefinitionGroup><I><V>1.0</V><M>$([MSBuild]::VersionEquals('%(V)','1.0'))</M></I></ItemDefinitionGroup>",
-        "<ItemGroup><I Include=\"x\" V=\"1.0\" M=\"$([MSBuild]::VersionEquals('%(V)','1.0'))\" /></ItemGroup>",
         // A label MSBuild does not expand.
         "<PropertyGroup><P>abc</P></PropertyGroup><UsingTask TaskName=\"X\" AssemblyFile=\"y.dll\" Label=\"$(P[9])\" />",
         "<PropertyGroup><P>abc</P></PropertyGroup><ItemGroup><I Include=\"x\" Label=\"$(P[9])\" /></ItemGroup>",
@@ -641,6 +715,18 @@ fn a_throw_on_text_msbuild_reads_otherwise_is_none() {
     ] {
         for parsed in both_walkers(&format!("  {body}")) {
             assert_eq!(parsed.rejection, None, "{body}: {:#?}", parsed.diagnostics);
+        }
+    }
+    // An item's or item definition's metadata MSBuild substitutes first, so
+    // no throw is claimed on what the walk reads it as; but a function in
+    // metadata the project writes is outside the grammar of text that cannot
+    // throw (`metadata_cannot_throw`), so MSBuild may reject it.
+    for body in [
+        "<ItemDefinitionGroup><I><V>1.0</V><M>$([MSBuild]::VersionEquals('%(V)','1.0'))</M></I></ItemDefinitionGroup>",
+        "<ItemGroup><I Include=\"x\" V=\"1.0\" M=\"$([MSBuild]::VersionEquals('%(V)','1.0'))\" /></ItemGroup>",
+    ] {
+        for parsed in both_walkers(&format!("  {body}")) {
+            assert_may_reject_unjudged_metadata(&parsed, body);
         }
     }
     // An `Update`'s metadata is expanded only where the update applies.
@@ -1494,10 +1580,14 @@ fn a_leaf_on_a_value_the_walk_is_not_sure_of_decides_nothing_after_it() {
     }
 }
 
-/// An `Update` under a gate certainly false applies nowhere, so MSBuild
-/// expands none of its metadata.
+/// An `Update` under a gate certainly false applies nowhere, so MSBuild runs
+/// none of its metadata's functions and no throw is claimed. Design-time
+/// evaluation still expands the metadata's properties as it collects their
+/// references (a malformed one throws), so a metadatum outside the no-throw
+/// grammar is a possible rejection there: here a documented over-decline
+/// (#1253), the indexer being one MSBuild does not run.
 #[test]
-fn an_update_under_a_false_gate_expands_no_metadata() {
+fn an_update_under_a_false_gate_runs_no_metadata() {
     for body in [
         "<ItemGroup><I Include=\"x\" /><I Update=\"x\" Condition=\"false\" M=\"$(P[9])\" /></ItemGroup>",
         "<ItemGroup><I Include=\"x\" /></ItemGroup><ItemGroup Condition=\"false\"><I Update=\"x\" M=\"$(P[9])\" /></ItemGroup>",
@@ -1505,7 +1595,7 @@ fn an_update_under_a_false_gate_expands_no_metadata() {
     ] {
         let body = format!("<PropertyGroup><P>a</P></PropertyGroup>{body}");
         for parsed in both_walkers(&format!("  {body}")) {
-            assert_eq!(parsed.rejection, None, "{body}: {:#?}", parsed.diagnostics);
+            assert_may_reject_unjudged_metadata(&parsed, &body);
         }
     }
 }
@@ -2642,11 +2732,17 @@ fn an_element_valued_body_is_judged_as_its_inner_xml() {
             site.replace("INDEX", "0")
         );
         for parsed in both_walkers(&format!("  {in_range}")) {
-            assert_eq!(
-                parsed.rejection, None,
-                "{in_range}: {:#?}",
-                parsed.diagnostics
-            );
+            // An item metadatum holding a function is outside the grammar of
+            // text that cannot throw: MSBuild may reject it, throw or not.
+            if site.starts_with("<PropertyGroup>") {
+                assert_eq!(
+                    parsed.rejection, None,
+                    "{in_range}: {:#?}",
+                    parsed.diagnostics
+                );
+            } else {
+                assert_may_reject_unjudged_metadata(&parsed, &in_range);
+            }
         }
     }
 }

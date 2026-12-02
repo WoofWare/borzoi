@@ -1072,13 +1072,69 @@ fn dead_reference_row(oracle: &mut Oracle, expected: DeadRow, row: &str) {
     }
 }
 
-/// A reference the walk captured, whose only doubt is in a metadatum it
-/// resolves (a refused write, as an attribute or a child element), is in the
-/// list: the list is certain and MSBuild's. What the metadatum does to the
-/// edge is the metadatum's own verdict (`ItemMetadataValue::Unknown`), not a
-/// missing reference.
+/// A documented over-decline (#1253): a function the walk does not
+/// compute, written in a reference's metadatum, is outside the grammar of
+/// metadata text that cannot throw (`rejection::metadata_cannot_throw`), so
+/// the project may be rejected and no reference list is claimed, though
+/// MSBuild evaluates this one without throwing.
 #[test]
-fn a_doubted_metadatum_leaves_the_list_certain() {
+fn a_function_in_a_reference_metadatum_withdraws_the_list() {
+    let mut oracle = Oracle::spawn();
+    for element in [false, true] {
+        let reference = if element {
+            format!(
+                "<ProjectReference Include=\"B.fsproj\"><PrivateAssets>{REFUSED_BODY}</PrivateAssets></ProjectReference>"
+            )
+        } else {
+            format!("<ProjectReference Include=\"B.fsproj\" PrivateAssets=\"{REFUSED_BODY}\" />")
+        };
+        let xml = format!(
+            "<Project><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
+        );
+        assert_over_declined(&mut oracle, &xml);
+    }
+}
+
+/// `xml`, holding two references, is a documented over-decline (#1253):
+/// MSBuild evaluates both, and the walk claims no reference list, as a
+/// possible rejection, never a certain one.
+fn assert_over_declined(oracle: &mut Oracle, xml: &str) {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let root = borzoi_msbuild::observed::host_fs::canonicalize(dir.path()).expect("canonicalize");
+    let proj = layout(&root);
+    std::fs::write(&proj, xml).unwrap();
+    let theirs = oracle
+        .items(xml, &proj, "ProjectReference", &[])
+        .expect("MSBuild evaluates this document");
+    assert_eq!(theirs.len(), 2, "{theirs:?}\n{xml}");
+    let parsed = parse_fsproj_with_imports(
+        &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
+            .expect("a project path spelt as its full path"),
+        &HashMap::new(),
+        &common::oracle_environment(),
+        None,
+        None,
+    )
+    .expect("well-formed XML parses");
+    let (claim, _) = common::reference_claim(&parsed);
+    assert_eq!(claim, common::ReferenceClaim::Nothing, "{xml}");
+    assert_eq!(
+        parsed.rejection.as_ref().map(|r| r.certainty),
+        Some(borzoi_msbuild::RejectionCertainty::Possible),
+        "{xml}"
+    );
+}
+
+/// A documented over-decline (#1253): a metadatum reading a property the
+/// walk does not hold (a refused write, as an attribute or a child element)
+/// is outside the grammar of metadata text that cannot throw
+/// (`rejection::metadata_cannot_throw`), since MSBuild expands the item lists
+/// the value may hold. So the project may be rejected and no reference list
+/// is claimed, though MSBuild evaluates both references here. That the
+/// metadatum's own value is unknown and the item stands is
+/// `metadata_with_inexact_property_declines_but_keeps_the_item`'s.
+#[test]
+fn a_metadatum_reading_a_refused_write_withdraws_the_list() {
     let mut oracle = Oracle::spawn();
     for name in [
         "PrivateAssets",
@@ -1089,43 +1145,15 @@ fn a_doubted_metadatum_leaves_the_list_certain() {
         for element in [false, true] {
             let reference = if element {
                 format!(
-                    "<ProjectReference Include=\"B.fsproj\"><{name}>{REFUSED_BODY}</{name}></ProjectReference>"
+                    "<ProjectReference Include=\"B.fsproj\"><{name}>$(Refused)</{name}></ProjectReference>"
                 )
             } else {
-                format!("<ProjectReference Include=\"B.fsproj\" {name}=\"{REFUSED_BODY}\" />")
+                format!("<ProjectReference Include=\"B.fsproj\" {name}=\"$(Refused)\" />")
             };
             let xml = format!(
-                "<Project><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
+                "<Project><PropertyGroup><Refused>{REFUSED_BODY}</Refused></PropertyGroup><ItemGroup><ProjectReference Include=\"A.fsproj\" />{reference}</ItemGroup></Project>"
             );
-            let dir = tempfile::TempDir::new().expect("tempdir");
-            let root =
-                borzoi_msbuild::observed::host_fs::canonicalize(dir.path()).expect("canonicalize");
-            let proj = layout(&root);
-            std::fs::write(&proj, &xml).unwrap();
-            let theirs: Vec<PathBuf> = oracle
-                .items(&xml, &proj, "ProjectReference", &[])
-                .expect("MSBuild evaluates this document")
-                .iter()
-                .map(|p| lexical(p))
-                .collect();
-            assert_eq!(theirs.len(), 2, "{theirs:?}");
-            let parsed = parse_fsproj_with_imports(
-                &borzoi_msbuild::ProjectFile::buffer(&proj, &xml)
-                    .expect("a project path spelt as its full path"),
-                &HashMap::new(),
-                &common::oracle_environment(),
-                None,
-                None,
-            )
-            .expect("well-formed XML parses");
-            let (claim, held) = common::reference_claim(&parsed);
-            let ours: Vec<PathBuf> = held.iter().map(|item| published(&item.include)).collect();
-            assert_eq!(claim, common::ReferenceClaim::Exact, "{xml}");
-            if let Err(failure) =
-                common::check_reference_claim(common::ReferenceClaim::Exact, &ours, &theirs)
-            {
-                panic!("{failure}\n{xml}");
-            }
+            assert_over_declined(&mut oracle, &xml);
         }
     }
 }
@@ -1323,7 +1351,8 @@ fn a_metadatum_gate_the_walk_cannot_decide_leaves_the_metadatum_unknown() {
 /// gate goes. Not claimed: that a write leaving the value as it stands (an
 /// empty write, one expanding to exactly nothing, the standing value again)
 /// is resolved; it is declined (#1213), and this grid holds the soundness
-/// half only.
+/// half only. A write reading the refused `Gate` withdraws the whole list
+/// (#1253).
 #[test]
 fn a_write_under_an_unsettled_gate_resolves_only_where_both_worlds_agree() {
     let dir = tempfile::TempDir::new().expect("tempdir");
@@ -1345,6 +1374,7 @@ fn a_write_under_an_unsettled_gate_resolves_only_where_both_worlds_agree() {
         "'\u{c9}' == '\u{e9}'",
     ];
     let mut failures = Vec::new();
+    let mut withdrawn = 0;
     // A standing value from an attribute, or from a taken child write, one
     // of significant whitespace alone among them.
     for (prior, prior_child) in [
@@ -1378,6 +1408,15 @@ fn a_write_under_an_unsettled_gate_resolves_only_where_both_worlds_agree() {
                     None,
                 )
                 .expect("well-formed XML parses");
+                // A write reading the refused `Gate` is outside the grammar
+                // of metadata that cannot throw: the list is withdrawn
+                // (#1253), and the count of such cells is pinned below.
+                if write == "$(Gate)" {
+                    let (claim, _) = common::reference_claim(&parsed);
+                    assert_eq!(claim, common::ReferenceClaim::Nothing, "{xml}");
+                    withdrawn += 1;
+                    continue;
+                }
                 let ours = common::reference_claim(&parsed)
                     .1
                     .first()
@@ -1398,6 +1437,8 @@ fn a_write_under_an_unsettled_gate_resolves_only_where_both_worlds_agree() {
             }
         }
     }
+    // Every prior under every gate.
+    assert_eq!(withdrawn, 4 * gates.len(), "the cells reading `Gate`");
     assert!(
         failures.is_empty(),
         "{}:\n{}",

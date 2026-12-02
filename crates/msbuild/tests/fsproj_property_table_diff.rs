@@ -2422,11 +2422,11 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
         ),
         // Metadata evaluated item by item, for no item and for one.
         (
-            "<ItemGroup><I Include=\"$(Missing)\"><O>%(Filename)</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
+            "<ItemGroup><I Include=\"$(Missing)\"><O Condition=\"'%(Identity)' != ''\">o</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
             false,
         ),
         (
-            "<ItemGroup><I Include=\"x\"><O>%(Filename)</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
+            "<ItemGroup><I Include=\"x\"><O Condition=\"'%(Identity)' != ''\">o</O><M Condition=\"{c}\">m</M></I></ItemGroup>",
             false,
         ),
         ("<ItemDefinitionGroup Condition=\"{c}\" />", false),
@@ -2722,11 +2722,15 @@ fn property_functions_msbuild_throws_on_reject_where_it_evaluates_them() {
                 .to_owned(),
             Some(Certain),
         ),
+        // MSBuild does not evaluate the function under the false condition,
+        // but a metadatum outside the no-throw grammar is a possible rejection
+        // whatever its condition (a malformed one throws there): a documented
+        // over-decline (#1253).
         (
             "<PropertyGroup><P>a;b</P></PropertyGroup>\
              <ItemGroup><I Include=\"x\"><M Condition=\"false\">$(P.Split(';')[3])</M></I></ItemGroup>"
                 .to_owned(),
-            None,
+            Some(Possible),
         ),
         // A function the walk does not model, which MSBuild throws on, in a
         // condition: a Possible site.
@@ -3068,6 +3072,51 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
     assert!(committed >= 1000, "only {committed} committed");
 }
 
+/// The loader-schema cases MSBuild evaluates and the walk withdraws, as
+/// metadata outside the grammar of text that cannot throw (#1253): a
+/// metadatum holding an element the walk does not read as MSBuild does
+/// (a prefixed one), one whose text holds a literal `@`, and an item or
+/// definition declaring a namespace, which MSBuild reads as a metadatum and
+/// the walk does not read (on a `Remove` too, which builds no metadata).
+const LOADER_METADATA_OVER_DECLINES: [&str; 36] = [
+    r#"<ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Include="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Include="x" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemGroup><I Include="x"><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Include="x"><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemGroup>"#,
+    r#"<ItemGroup><I Include="x"><M>m@<x />(I)</M></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Include="x"><M>m@<x />(I)</M></I></ItemGroup>"#,
+    r#"<ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Update="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Update="x" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemGroup Condition="false"><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup Condition="false"><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup Condition="false"><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup Condition="false"><I Remove="x" xmlns=""></I></ItemGroup>"#,
+    r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
+    r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup></When></Choose>"#,
+    r#"<Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,
+    r#"(imported) <Choose><When Condition="true"><ItemGroup><I Remove="x" xmlns=""></I></ItemGroup></When></Choose>"#,
+    r#"<ItemGroup><I Remove="@(J); @(K)" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="@(J); @(K)" xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemGroup>"#,
+    r#"<ItemGroup><I Remove="@(J); @(K)" xmlns=""></I></ItemGroup>"#,
+    r#"(imported) <ItemGroup><I Remove="@(J); @(K)" xmlns=""></I></ItemGroup>"#,
+    r#"<ItemDefinitionGroup><I xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemDefinitionGroup>"#,
+    r#"(imported) <ItemDefinitionGroup><I xmlns="http://schemas.microsoft.com/developer/msbuild/2003"></I></ItemDefinitionGroup>"#,
+    r#"<ItemDefinitionGroup><I xmlns=""></I></ItemDefinitionGroup>"#,
+    r#"(imported) <ItemDefinitionGroup><I xmlns=""></I></ItemDefinitionGroup>"#,
+    r#"<ItemDefinitionGroup><I><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemDefinitionGroup>"#,
+    r#"(imported) <ItemDefinitionGroup><I><M>m<x:Foo xmlns:x="urn:x" /></M></I></ItemDefinitionGroup>"#,
+    r#"<ItemDefinitionGroup><I><M>m@<x />(I)</M></I></ItemDefinitionGroup>"#,
+    r#"(imported) <ItemDefinitionGroup><I><M>m@<x />(I)</M></I></ItemDefinitionGroup>"#,
+];
+
 /// MSBuild's loader schema (#917), from tables rather than hand-picked
 /// cases: every element `ProjectParser` parses, each given every attribute of
 /// a table (each name any element takes, some in another case, and names none
@@ -3083,6 +3132,10 @@ fn load_time_errors_reject_exactly_where_msbuild_loads_them() {
 /// no item type) rejects the project, which a build accepts. Every project a
 /// build rejects, design-time evaluation rejects too, so withdrawing what it
 /// rejects commits nothing a build rejects.
+///
+/// A metadatum outside the grammar of metadata text that cannot throw is
+/// withdrawn whether or not MSBuild throws on it (#1253): those withdrawals
+/// are pinned, case by case, in [`LOADER_METADATA_OVER_DECLINES`].
 #[test]
 fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
     // `{a}` is where an attribute goes, `{c}` where a child goes.
@@ -3334,6 +3387,7 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
     let (mut rejected, mut certain, mut possible, mut evaluated) = (0usize, 0, 0, 0);
     let mut design_time_only = 0usize;
     let mut failures: Vec<String> = Vec::new();
+    let mut over_declined: Vec<String> = Vec::new();
     // Each case in the project, and in a file it imports.
     for (site, imported) in cases.iter().flat_map(|site| [(site, false), (site, true)]) {
         let at = if imported {
@@ -3391,8 +3445,12 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
         evaluated += 1;
         if claimed {
             failures.push(format!("MSBuild evaluates, we claim {verdict}: {site}"));
-        } else if parsed.rejection.is_some() {
-            failures.push(format!("MSBuild evaluates, we withdraw {verdict}: {site}"));
+        } else if let Some(rejection) = &parsed.rejection {
+            if matches!(rejection.cause, RejectionCause::UnjudgedMetadata { .. }) {
+                over_declined.push(site.clone());
+            } else {
+                failures.push(format!("MSBuild evaluates, we withdraw {verdict}: {site}"));
+            }
         }
         for (name, value) in &ours {
             if Some(value) != theirs.get(*name) {
@@ -3409,6 +3467,10 @@ fn the_loader_schema_rejects_exactly_what_msbuild_refuses() {
         failures.len(),
         2 * cases.len(),
         failures.join("\n")
+    );
+    assert_eq!(
+        over_declined, LOADER_METADATA_OVER_DECLINES,
+        "the metadata MSBuild evaluates and the walk withdraws"
     );
     eprintln!(
         "loader schema: {} cases; {rejected} rejected by MSBuild ({design_time_only} \

@@ -67,16 +67,20 @@
 //! divergence shrinks to a small witness and reproduces.
 
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, OnceLock};
 
 mod common;
+#[path = "common/compile_order.rs"]
+#[allow(dead_code)] // each importer uses a different subset.
+mod compile_order;
 
-use crate::common::parse_fsproj_with_imports;
-use borzoi_msbuild::{ParsedProject, SdkPaths, SdkResolution, SdkResolveError};
-use common::Oracle;
+use borzoi_msbuild::RejectionCertainty;
+use compile_order::{
+    Boundary, Commits, Cond, Expect, FILES, Fixture, Graded, Group, IncludeSpec, ItemDecl,
+    ItemType, ORDERS, OrderMeta, OrderValue, PROP_NAMES, PropValue, PropWrite, SdkOracle, Spelling,
+    UpdateSpec, Verdict, full_path, grade, msbuild_rejects, project_fixture, shared,
+    write_and_parse,
+};
 use proptest::prelude::*;
 use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config as ProptestConfig, TestRunner};
@@ -85,441 +89,6 @@ use proptest::test_runner::{Config as ProptestConfig, TestRunner};
 // Fixture model. Everything renders from small index pools so shrinking is
 // meaningful and the XML stays well-formed by construction.
 // ---------------------------------------------------------------------------
-
-/// Source files, as MSBuild text spells them (escaped): the last two name
-/// `S p.fs` and `S;q.fs`, so escapes meet the spellings, `Update` matching
-/// and batching (stage F4). Distinct under case folding, so no two can collide
-/// in MSBuild's case-insensitive batching of `Update` targets.
-const FILES: [&str; 7] = ["A.fs", "B.fs", "C.fs", "D.fs", "E.fs", "S p.fs", "S%3bq.fs"];
-
-const PROP_NAMES: [&str; 3] = ["Src", "Pair", "Order"];
-
-/// `CompileOrder` values: the five buckets, two in another case
-/// (`WithMetadataValue` compares ignoring case), and one naming no bucket,
-/// which the target drops from the compile list altogether.
-const ORDERS: [&str; 8] = [
-    "CompileFirst",
-    "CompileBefore",
-    "",
-    "CompileAfter",
-    "CompileLast",
-    "compilelast",
-    "COMPILEBEFORE",
-    "Middle",
-];
-
-/// A property value.
-#[derive(Debug, Clone, Copy)]
-enum PropValue {
-    File(usize),
-    /// Two *distinct* files, `;`-separated, so the value is an item list and
-    /// an `Update` through it never names one file twice.
-    Pair(usize, usize),
-    Order(usize),
-    /// `$(Name)`: a reference to another property.
-    Ref(usize),
-}
-
-impl PropValue {
-    fn render(self) -> String {
-        match self {
-            PropValue::File(i) => FILES[i].to_string(),
-            PropValue::Pair(a, b) => format!("{};{}", FILES[a], FILES[b]),
-            PropValue::Order(i) => ORDERS[i].to_string(),
-            PropValue::Ref(i) => format!("$({})", PROP_NAMES[i]),
-        }
-    }
-}
-
-/// A `Condition` attribute. `Switch` is always defined (`true`, first in
-/// `Sdk.props`) so the `SwitchEq` variants evaluate cleanly; `NeverSet` is never
-/// written, so both `Undef*` variants lean on an undefined property.
-#[derive(Debug, Clone, Copy)]
-enum Cond {
-    None,
-    SwitchEq(bool),
-    UndefEmpty,
-    UndefEqTrue,
-    /// A gate the walk cannot decide and MSBuild can: `'É' == 'é'` is true
-    /// under MSBuild's ordinal case folding, and the walk models none.
-    Undecided(bool),
-    /// A gate the walk takes on an untrusted true: `Flip` is `on` unless an
-    /// undecided write (true in MSBuild) made it `off` ([`Group::Flip`]).
-    Flipped,
-    /// A gate on a toolset property MSBuild sets: `'$(MSBuildStartupDirectory)'
-    /// == ''` is false there, and a walk that reads the property inexactly
-    /// must not take the gate as decided.
-    ToolsetEmpty,
-}
-
-impl Cond {
-    fn render(self) -> String {
-        match self {
-            Cond::None => String::new(),
-            Cond::SwitchEq(want) => format!(" Condition=\"'$(Switch)' == '{want}'\""),
-            Cond::UndefEmpty => " Condition=\"'$(NeverSet)' == ''\"".to_string(),
-            Cond::UndefEqTrue => " Condition=\"'$(NeverSet)' == 'true'\"".to_string(),
-            Cond::Undecided(true) => " Condition=\"'É' == 'é'\"".to_string(),
-            Cond::Undecided(false) => " Condition=\"'É' != 'é'\"".to_string(),
-            Cond::Flipped => " Condition=\"'$(Flip)' == 'on'\"".to_string(),
-            Cond::ToolsetEmpty => " Condition=\"'$(MSBuildStartupDirectory)' == ''\"".to_string(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-struct PropWrite {
-    name: usize,
-    value: PropValue,
-    cond: Cond,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum ItemType {
-    Compile,
-    CompileBefore,
-    CompileAfter,
-}
-
-impl ItemType {
-    fn tag(self) -> &'static str {
-        match self {
-            ItemType::Compile => "Compile",
-            ItemType::CompileBefore => "CompileBefore",
-            ItemType::CompileAfter => "CompileAfter",
-        }
-    }
-}
-
-/// How a fragment spells one of [`FILES`]. Every spelling but `Lower` names
-/// the same item as the bare name; `Lower` names a different file on this
-/// host, which an `Update` nonetheless matches, ignoring case.
-#[derive(Debug, Clone, Copy)]
-enum Spelling {
-    Bare,
-    /// `$(MSBuildProjectDirectory)/A.fs`.
-    Rooted,
-    /// `./A.fs`.
-    DotSlash,
-    /// `sub/../A.fs`, through a directory that need not exist.
-    ParentHop,
-    /// `.\A.fs`.
-    Backslash,
-    /// `a.fs`.
-    Lower,
-    /// `A.fs/`: SDK 10 trims a trailing separator before comparing, SDK 8
-    /// keeps it.
-    TrailingSlash,
-    /// `A.fs\`: the same, the separator a backslash. Not drawn by
-    /// [`spelling_strategy`]: [`trailing_separators_decline_an_order_update`]
-    /// holds every trailing separator to a decline.
-    TrailingBackslash,
-    /// `%41.fs`: the first character escaped. MSBuild stops batching an
-    /// `Update` spec at an escaped fragment.
-    Escaped,
-}
-
-impl Spelling {
-    fn of(self, file: usize) -> String {
-        let name = FILES[file];
-        match self {
-            Spelling::Bare => name.to_string(),
-            Spelling::Rooted => format!("$(MSBuildProjectDirectory)/{name}"),
-            Spelling::DotSlash => format!("./{name}"),
-            Spelling::ParentHop => format!("sub/../{name}"),
-            Spelling::Backslash => format!(".\\{name}"),
-            Spelling::Lower => name.to_ascii_lowercase(),
-            Spelling::TrailingSlash => format!("{name}/"),
-            Spelling::TrailingBackslash => format!("{name}\\"),
-            Spelling::Escaped => format!("%{:02x}{}", name.as_bytes()[0], &name[1..]),
-        }
-    }
-}
-
-/// An `Include` spec.
-#[derive(Debug, Clone, Copy)]
-enum IncludeSpec {
-    File(usize, Spelling),
-    /// `a;b` — possibly the same file twice, which makes two items.
-    Two(usize, usize),
-    Prop(usize),
-}
-
-impl IncludeSpec {
-    fn render(self) -> String {
-        match self {
-            IncludeSpec::File(i, spelling) => spelling.of(i),
-            IncludeSpec::Two(a, b) => format!("{};{}", FILES[a], FILES[b]),
-            IncludeSpec::Prop(i) => format!("$({})", PROP_NAMES[i]),
-        }
-    }
-}
-
-/// An `Update` spec: files, each in some [`Spelling`], or one property. A
-/// spec naming a file twice, or an escaped fragment after a literal one, is
-/// where MSBuild strands fragments (see the module doc).
-#[derive(Debug, Clone)]
-enum UpdateSpec {
-    Files(Vec<(usize, Spelling)>),
-    Prop(usize),
-}
-
-impl UpdateSpec {
-    fn render(&self) -> String {
-        match self {
-            UpdateSpec::Files(files) => files
-                .iter()
-                .map(|&(i, spelling)| spelling.of(i))
-                .collect::<Vec<_>>()
-                .join(";"),
-            UpdateSpec::Prop(i) => format!("$({})", PROP_NAMES[*i]),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
-enum OrderValue {
-    Lit(usize),
-    Prop(usize),
-}
-
-impl OrderValue {
-    fn render(self) -> String {
-        match self {
-            OrderValue::Lit(i) => ORDERS[i].to_string(),
-            OrderValue::Prop(i) => format!("$({})", PROP_NAMES[i]),
-        }
-    }
-}
-
-/// `CompileOrder` metadata: an optional attribute, then child elements, each
-/// with its own condition. The last write that runs wins.
-#[derive(Debug, Clone, Default)]
-struct OrderMeta {
-    attr: Option<OrderValue>,
-    children: Vec<(OrderValue, Cond)>,
-}
-
-impl OrderMeta {
-    fn attr(&self) -> String {
-        self.attr
-            .map(|v| format!(" CompileOrder=\"{}\"", v.render()))
-            .unwrap_or_default()
-    }
-
-    fn is_empty(&self) -> bool {
-        self.attr.is_none() && self.children.is_empty()
-    }
-}
-
-#[derive(Debug, Clone)]
-enum ItemDecl {
-    Include {
-        item_type: ItemType,
-        spec: IncludeSpec,
-        order: OrderMeta,
-        cond: Cond,
-    },
-    /// `<Compile Update="…">` carrying only `CompileOrder`: the one `Update`
-    /// the evaluator models. It moves every *earlier* matching item.
-    OrderUpdate {
-        spec: UpdateSpec,
-        order: OrderMeta,
-        cond: Cond,
-    },
-    /// An operation outside the modelled set, which must decline or be right.
-    Boundary(Boundary),
-}
-
-/// Rare probes of the edge of the modelled domain: each is something the
-/// evaluator either models exactly or must decline, and the property holds it
-/// to that like any other case.
-#[derive(Debug, Clone)]
-enum Boundary {
-    /// `<Compile Remove="…">`.
-    Remove(UpdateSpec),
-    /// `<Compile Update="…" Visible="false">`: an `Update` that writes no
-    /// `CompileOrder`, so it cannot move anything.
-    OtherMetadataUpdate(UpdateSpec),
-    /// [`Boundary::OtherMetadataUpdate`] under a gate: it moves nothing
-    /// itself, but takes part in MSBuild's batch of `Update`s, or not.
-    GatedMetadataUpdate(UpdateSpec, Cond),
-    /// `<Compile Include="a" Exclude="b">`.
-    Exclude(IncludeSpec, usize),
-    /// `<Compile Include="@(Compile)">`: duplicates every item so far.
-    SelfReference,
-}
-
-impl ItemDecl {
-    fn render(&self, out: &mut String) {
-        let (open, order, cond) = match self {
-            ItemDecl::Boundary(boundary) => {
-                let line = match boundary {
-                    Boundary::Remove(spec) => format!("<Compile Remove=\"{}\" />", spec.render()),
-                    Boundary::OtherMetadataUpdate(spec) => {
-                        format!("<Compile Update=\"{}\" Visible=\"false\" />", spec.render())
-                    }
-                    Boundary::GatedMetadataUpdate(spec, cond) => format!(
-                        "<Compile Update=\"{}\" Visible=\"false\"{} />",
-                        spec.render(),
-                        cond.render()
-                    ),
-                    Boundary::Exclude(spec, file) => format!(
-                        "<Compile Include=\"{}\" Exclude=\"{}\" />",
-                        spec.render(),
-                        FILES[*file]
-                    ),
-                    Boundary::SelfReference => "<Compile Include=\"@(Compile)\" />".to_string(),
-                };
-                let _ = writeln!(out, "    {line}");
-                return;
-            }
-            ItemDecl::Include {
-                item_type,
-                spec,
-                order,
-                cond,
-            } => (
-                format!("{} Include=\"{}\"", item_type.tag(), spec.render()),
-                order,
-                cond,
-            ),
-            ItemDecl::OrderUpdate { spec, order, cond } => {
-                (format!("Compile Update=\"{}\"", spec.render()), order, cond)
-            }
-        };
-        let tag = open.split(' ').next().expect("tag");
-        let attrs = format!("{open}{}{}", order.attr(), cond.render());
-        if order.children.is_empty() {
-            let _ = writeln!(out, "    <{attrs} />");
-        } else {
-            let _ = writeln!(out, "    <{attrs}>");
-            for (value, cond) in &order.children {
-                let _ = writeln!(
-                    out,
-                    "      <CompileOrder{}>{}</CompileOrder>",
-                    cond.render(),
-                    value.render()
-                );
-            }
-            let _ = writeln!(out, "    </{tag}>");
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-enum Group {
-    Props {
-        cond: Cond,
-        writes: Vec<PropWrite>,
-    },
-    Items {
-        cond: Cond,
-        items: Vec<ItemDecl>,
-    },
-    /// `<ItemDefinitionGroup>` with a default `CompileOrder` for `Compile`.
-    CompileOrderDefault(OrderValue),
-    /// An `<ItemGroup>` body written out verbatim: the hand-picked corners.
-    Raw(&'static str),
-    /// `Flip`, `on` unless an undecided write (true in MSBuild) makes it
-    /// `off`: what [`Cond::Flipped`] reads. And `Src`, written `A.fs;A.fs`
-    /// under the same gate: unset to the walk.
-    Flip,
-}
-
-impl Group {
-    fn render(&self, out: &mut String) {
-        match self {
-            Group::Raw(body) => {
-                let _ = writeln!(out, "  <ItemGroup>\n{body}\n  </ItemGroup>");
-            }
-            Group::Flip => {
-                let _ = writeln!(
-                    out,
-                    "  <PropertyGroup>\n    <Flip>on</Flip>\n    <Flip Condition=\"'É' == 'é'\">off</Flip>\n    <Src Condition=\"'É' == 'é'\">A.fs;A.fs</Src>\n  </PropertyGroup>"
-                );
-            }
-            Group::CompileOrderDefault(value) => {
-                let _ = writeln!(
-                    out,
-                    "  <ItemDefinitionGroup>\n    <Compile>\n      <CompileOrder>{}</CompileOrder>\n    </Compile>\n  </ItemDefinitionGroup>",
-                    value.render()
-                );
-            }
-            Group::Props { cond, writes } => {
-                let _ = writeln!(out, "  <PropertyGroup{}>", cond.render());
-                for write in writes {
-                    let _ = writeln!(
-                        out,
-                        "    <{name}{cond}>{value}</{name}>",
-                        name = PROP_NAMES[write.name],
-                        cond = write.cond.render(),
-                        value = write.value.render(),
-                    );
-                }
-                let _ = writeln!(out, "  </PropertyGroup>");
-            }
-            Group::Items { cond, items } => {
-                let _ = writeln!(out, "  <ItemGroup{}>", cond.render());
-                for item in items {
-                    item.render(out);
-                }
-                let _ = writeln!(out, "  </ItemGroup>");
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct Fixture {
-    sdk_props: Vec<Group>,
-    project: Vec<Group>,
-    sdk_targets: Vec<Group>,
-}
-
-impl Fixture {
-    fn sdk_props_xml(&self) -> String {
-        // `Switch` is pinned first so `SwitchEq` conditions are deterministic
-        // in both walkers.
-        let mut out = String::from(
-            "<Project>\n  <PropertyGroup>\n    <Switch>true</Switch>\n  </PropertyGroup>\n",
-        );
-        for group in &self.sdk_props {
-            group.render(&mut out);
-        }
-        out.push_str("</Project>\n");
-        out
-    }
-
-    fn project_xml(&self, sdk: &str) -> String {
-        let mut out = format!("<Project Sdk=\"{sdk}\">\n");
-        for group in &self.project {
-            group.render(&mut out);
-        }
-        out.push_str("</Project>\n");
-        out
-    }
-
-    fn sdk_targets_xml(&self, order_target: &str) -> String {
-        let mut out = String::from("<Project>\n");
-        for group in &self.sdk_targets {
-            group.render(&mut out);
-        }
-        out.push_str("  ");
-        out.push_str(order_target);
-        out.push_str("\n</Project>\n");
-        out
-    }
-
-    fn describe(&self) -> String {
-        format!(
-            "--- Sdk.props ---\n{}--- project ---\n{}--- Sdk.targets (order target elided) ---\n{}",
-            self.sdk_props_xml(),
-            self.project_xml("Sdk"),
-            self.sdk_targets_xml("<!-- FSharpSourceCodeCompileOrder -->"),
-        )
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Strategies. Weights keep the undecidable constructs in the pool (the
@@ -683,115 +252,6 @@ fn fixture_strategy() -> impl Strategy<Value = Fixture> {
 // ---------------------------------------------------------------------------
 // Both-ways evaluation.
 // ---------------------------------------------------------------------------
-
-/// The root the cases and each SDK's synthetic layout lie under, and one oracle
-/// per SDK the devshell provides, shared by every test in the binary.
-struct Shared {
-    root: PathBuf,
-    sdks: Vec<SdkOracle>,
-}
-
-/// One SDK's resident oracle, running that SDK's MSBuild, the ordering target
-/// lifted from that SDK's `Microsoft.FSharp.Targets`, and the `Sdks` directory
-/// its cases' synthetic SDKs lie in.
-struct SdkOracle {
-    /// The SDK's version, its directory's name (`8.0.425`).
-    version: String,
-    /// The version's major number (`8`).
-    major: u32,
-    /// `<dotnet root>/sdk/<version>`, as the oracle was pinned to it.
-    dir: PathBuf,
-    /// `<shared root>/dotnet-<version>/sdk/<version>/Sdks`: the canonical
-    /// layout of a .NET SDK, so that our evaluator reads each synthetic SDK as
-    /// this SDK's, as it reads an installed one
-    /// (`evaluator::dotnet_sdk_version_dir`), and its verdict may depend on the
-    /// SDK as MSBuild's does. The oracle's SDK resolver reads it too.
-    sdks: PathBuf,
-    oracle: Mutex<Oracle>,
-    order_target: String,
-}
-
-impl SdkOracle {
-    fn oracle(&self) -> std::sync::MutexGuard<'_, Oracle> {
-        self.oracle.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
-/// Every SDK the devshell provides whose MSBuild the oracle can run: those in
-/// `DOTNET_ROOT`, the root `dotnet` resolves, and in `BORZOI_DOTNET_ROOT_SDK8`,
-/// which adds SDK 8 (`flake.nix`'s `dotnet-sdk-sdk8`), one per version, in
-/// version order. A certain order must be every one's: MSBuild's item
-/// semantics move between releases (#1175). SDK 11's root is not among them:
-/// the oracle, a net10 program, cannot load SDK 11's MSBuild.
-fn sdk_dirs() -> Vec<(String, PathBuf)> {
-    let mut found = std::collections::BTreeMap::new();
-    for var in ["DOTNET_ROOT", "BORZOI_DOTNET_ROOT_SDK8"] {
-        let root = std::env::var_os(var).unwrap_or_else(|| {
-            panic!("{var} is unset: run the compile-order differentials in the devshell")
-        });
-        let sdk = Path::new(&root).join("sdk");
-        let entries = borzoi_msbuild::observed::host_fs::read_dir(&sdk)
-            .unwrap_or_else(|e| panic!("list {} ({var}): {e}", sdk.display()));
-        for entry in entries {
-            let entry = entry.expect("read an SDK directory entry");
-            let version = entry.file_name().to_string_lossy().into_owned();
-            if borzoi_msbuild::observed::host_fs::metadata(entry.path().join("MSBuild.dll"))
-                .is_ok_and(|metadata| metadata.is_file())
-            {
-                found
-                    .entry(sdk_version_key(&version))
-                    .or_insert((version, entry.path()));
-            }
-        }
-    }
-    found.into_values().collect()
-}
-
-/// `version` (`10.0.112`) as numbers, for ordering SDKs by release.
-fn sdk_version_key(version: &str) -> Vec<u64> {
-    version
-        .split(['.', '-'])
-        .map(|part| part.parse().unwrap_or(u64::MAX))
-        .collect()
-}
-
-fn shared() -> &'static Shared {
-    static SHARED: OnceLock<Shared> = OnceLock::new();
-    SHARED.get_or_init(|| {
-        let root = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("compile-order-generative-{}", std::process::id()));
-        std::fs::create_dir_all(&root).expect("mkdir root");
-        let root =
-            borzoi_msbuild::observed::host_fs::canonicalize(root).expect("canonicalize root");
-        let sdks = sdk_dirs()
-            .into_iter()
-            .map(|(version, dir)| {
-                let sdks = root
-                    .join(format!("dotnet-{version}"))
-                    .join("sdk")
-                    .join(&version)
-                    .join("Sdks");
-                std::fs::create_dir_all(&sdks).expect("mkdir Sdks");
-                let mut oracle = Oracle::spawn_for_sdk_with_sdks_path(&dir, &sdks);
-                let order_target = lift_order_target(&mut oracle);
-                let major = version
-                    .split('.')
-                    .next()
-                    .and_then(|major| major.parse().ok())
-                    .unwrap_or_else(|| panic!("SDK version {version} has no major number"));
-                SdkOracle {
-                    version,
-                    major,
-                    dir,
-                    sdks,
-                    oracle: Mutex::new(oracle),
-                    order_target,
-                }
-            })
-            .collect();
-        Shared { root, sdks }
-    })
-}
 
 /// Each SDK's oracle runs that SDK's MSBuild, so a certain order is graded
 /// against every one, not against whichever `dotnet` resolves under several
@@ -969,266 +429,6 @@ impl OracleHits {
         let counts = per_sdk(|sdk| hits.get(&sdk.version).copied().unwrap_or(0));
         assert_floor_per_sdk(what, &counts, cases, |count| count > 0);
     }
-}
-
-/// The `FSharpSourceCodeCompileOrder` target's text, verbatim, from the
-/// `Microsoft.FSharp.Targets` of the MSBuild the oracle runs.
-fn lift_order_target(oracle: &mut Oracle) -> String {
-    let names = ["MSBuildBinPath".to_string()];
-    let bin = oracle
-        .project("<Project />", &names, None, &[])
-        .expect("an empty project evaluates")
-        .remove("MSBuildBinPath")
-        .expect("MSBuildBinPath is reported");
-    let path = Path::new(&bin).join("FSharp/Microsoft.FSharp.Targets");
-    let text = borzoi_msbuild::observed::host_fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-    let doc = borzoi_msbuild::document::parse(&text)
-        .unwrap_or_else(|e| panic!("parse {}: {e}", path.display()));
-    let target = doc
-        .descendants()
-        .find(|n| {
-            n.has_tag_name("Target")
-                && borzoi_msbuild::document::attribute(*n, "Name").as_deref()
-                    == Some("FSharpSourceCodeCompileOrder")
-        })
-        .unwrap_or_else(|| panic!("{} defines no FSharpSourceCodeCompileOrder", path.display()));
-    text[target.range()].to_string()
-}
-
-/// One case laid out on disk: `<sdk>/Sdk/Sdk.{props,targets}` in its SDK's
-/// `Sdks` directory ([`SdkOracle::sdks`]), and the project in a directory of
-/// its own, removed on drop.
-struct Laid {
-    case_dir: PathBuf,
-    sdk_dir: PathBuf,
-    proj: PathBuf,
-    sdk: String,
-}
-
-impl Drop for Laid {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.case_dir);
-        let _ = std::fs::remove_dir_all(&self.sdk_dir);
-    }
-}
-
-/// `fixture` laid out with `msbuild`'s ordering target, and our evaluation of it.
-fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedProject) {
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let shared = shared();
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    let sdk = format!("Sdk{n}");
-    let sdks = &msbuild.sdks;
-    let sdk_root = sdks.join(&sdk);
-    let sdk_dir = sdk_root.join("Sdk");
-    std::fs::create_dir_all(&sdk_dir).expect("mkdir sdk");
-    let props = sdk_dir.join("Sdk.props");
-    let targets = sdk_dir.join("Sdk.targets");
-    std::fs::write(&props, fixture.sdk_props_xml()).expect("write Sdk.props");
-    std::fs::write(&targets, fixture.sdk_targets_xml(&msbuild.order_target))
-        .expect("write Sdk.targets");
-    let case_dir = shared.root.join(format!("case{n}"));
-    std::fs::create_dir_all(case_dir.join("proj")).expect("mkdir proj");
-    let proj = case_dir.join("proj/Demo.fsproj");
-    let project_xml = fixture.project_xml(&sdk);
-    std::fs::write(&proj, &project_xml).expect("write project");
-
-    let resolver = {
-        let sdk = sdk.clone();
-        let sdk_dir = sdk_dir.clone();
-        move |name: &str, _: &borzoi_msbuild::observed::Observer| {
-            if name == sdk {
-                Ok(SdkResolution::Single(SdkPaths {
-                    root: sdk_dir.clone(),
-                    props: props.clone(),
-                    targets: targets.clone(),
-                }))
-            } else {
-                Err(SdkResolveError::NotFound)
-            }
-        }
-    };
-    // The oracle sets `MSBuildSDKsPath` in its own environment, which MSBuild
-    // folds in as an initial property; our side sees the same snapshot.
-    let mut environment = common::oracle_environment();
-    environment.insert(
-        "MSBuildSDKsPath".to_string(),
-        sdks.to_string_lossy().into_owned(),
-    );
-    let parsed = parse_fsproj_with_imports(
-        &borzoi_msbuild::ProjectFile::buffer(&proj, &project_xml)
-            .expect("a project path spelt as its full path"),
-        &HashMap::new(),
-        &environment,
-        Some(&resolver),
-        None,
-    )
-    .unwrap_or_else(|e| panic!("our parse: {e}\n{}", fixture.describe()));
-    (
-        Laid {
-            case_dir,
-            sdk_dir: sdk_root,
-            proj,
-            sdk,
-        },
-        parsed,
-    )
-}
-
-/// What grading a fixture found under one SDK: our evaluator declined it
-/// under that SDK's layout, committed to the order that SDK's MSBuild gives,
-/// or committed wrongly (an order MSBuild does not give, or one for a project
-/// MSBuild rejects), said how.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Verdict {
-    Declined,
-    Exact,
-    Wrong(String),
-}
-
-/// What grading a fixture found under every SDK ([`grade`]): each SDK's
-/// version and [`Verdict`], in version order.
-#[derive(Debug)]
-struct Graded(Vec<(String, u32, Verdict)>);
-
-impl Graded {
-    /// Whether it holds a verdict of every SDK the harness provides, each
-    /// once, in version order, checked apart from what the verdicts are: an
-    /// SDK left ungraded must not pass for one that agreed.
-    fn missing_sdks(&self) -> Option<String> {
-        let graded: Vec<&str> = self
-            .0
-            .iter()
-            .map(|(version, ..)| version.as_str())
-            .collect();
-        let every: Vec<&str> = shared()
-            .sdks
-            .iter()
-            .map(|sdk| sdk.version.as_str())
-            .collect();
-        (graded != every).then(|| format!("graded SDKs {graded:?}, not every SDK {every:?}"))
-    }
-
-    /// Everything wrong with the verdicts, against `expect`, at once: every
-    /// SDK missing from them ([`Self::missing_sdks`]), and otherwise every
-    /// wrong commit and every SDK whose verdict departs from the expected
-    /// one.
-    fn failures(&self, expect: Expect) -> Vec<String> {
-        if let Some(missing) = self.missing_sdks() {
-            return vec![missing];
-        }
-        let failures: Vec<String> = self
-            .0
-            .iter()
-            .filter_map(|(version, major, verdict)| match (verdict, expect) {
-                (Verdict::Wrong(how), _) => Some(format!("SDK {version}: {how}")),
-                (_, Expect::Commits(commits)) => {
-                    let expected = if commits.under(*major) {
-                        Verdict::Exact
-                    } else {
-                        Verdict::Declined
-                    };
-                    (*verdict != expected)
-                        .then(|| format!("SDK {version}: {verdict:?}, recorded {expected:?}"))
-                }
-                (_, Expect::AnyVerdict) => None,
-            })
-            .collect();
-        failures
-    }
-}
-
-/// What a caller holds a fixture's verdicts to ([`Graded::failures`]): any
-/// verdict under each SDK, so long as every SDK's is graded and none commits
-/// wrongly, or the SDKs a [`Commits`] names. A fixture's meaning may turn on
-/// the SDK without naming one (SDK 10 matches `A.fs/` against `A.fs`, SDK 8
-/// does not), so a verdict that is exact under one SDK and declines under
-/// another is no failure unless the fixture pins otherwise.
-#[derive(Debug, Clone, Copy)]
-enum Expect {
-    AnyVerdict,
-    Commits(Commits),
-}
-
-/// Which SDKs a fixture's order commits under, named by major version: every
-/// SDK of `from_major` or later, or none.
-#[derive(Debug, Clone, Copy)]
-struct Commits {
-    from_major: Option<u32>,
-}
-
-impl Commits {
-    /// Under every SDK the harness grades.
-    const EVERY_SDK: Commits = Commits {
-        from_major: Some(0),
-    };
-    /// Under none.
-    const NO_SDK: Commits = Commits { from_major: None };
-
-    /// Under every SDK of `major` or later, and none before.
-    const fn from_major(major: u32) -> Commits {
-        Commits {
-            from_major: Some(major),
-        }
-    }
-
-    fn under(self, major: u32) -> bool {
-        self.from_major.is_some_and(|from| major >= from)
-    }
-}
-
-/// The property body: under every SDK ([`sdk_dirs`]), each laid out as that
-/// SDK's, our evaluator either declines or commits to that SDK's MSBuild's
-/// compile order, exactly. Every SDK is asked, and each one's verdict
-/// reported, wrong ones included: the caller holds them to what the fixture
-/// expects ([`Graded::failures`], [`check_certain_implies_exact`]), so one
-/// SDK's failure hides no other's.
-fn grade(fixture: &Fixture) -> Graded {
-    // Every SDK's layout is evaluated before any is graded.
-    let evaluated: Vec<_> = shared()
-        .sdks
-        .iter()
-        .map(|sdk| {
-            let (laid, parsed) = write_and_parse(fixture, sdk);
-            (sdk, laid, parsed)
-        })
-        .collect();
-    let mut graded = Vec::new();
-    for (sdk, laid, parsed) in &evaluated {
-        if parsed.items_uncertain {
-            graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
-            continue;
-        }
-        // A project MSBuild rejects has no compile order, so a certain one
-        // is wrong.
-        let Some(theirs) =
-            sdk.oracle()
-                .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
-        else {
-            let how = format!(
-                "claimed certain, but its MSBuild rejects the project (synthetic SDK {})",
-                laid.sdk
-            );
-            graded.push((sdk.version.clone(), sdk.major, Verdict::Wrong(how)));
-            continue;
-        };
-        let ours: Vec<String> = parsed
-            .items
-            .iter()
-            .map(|item| full_path(&item.include))
-            .collect();
-        let verdict = if ours == theirs {
-            Verdict::Exact
-        } else {
-            Verdict::Wrong(format!(
-                "claimed certain, but the compile order diverges from its MSBuild's:\n  ours:   {ours:?}\n  theirs: {theirs:?}\nour diagnostics: {:#?}",
-                parsed.diagnostics
-            ))
-        };
-        graded.push((sdk.version.clone(), sdk.major, verdict));
-    }
-    Graded(graded)
 }
 
 /// [`grade`], for a fixture that pins no SDK's verdict
@@ -1579,29 +779,6 @@ fn known_certain_fixture_reaches_oracle_and_matches() {
     }
 }
 
-/// Our captured identity as MSBuild's `FullPath` spells it: a captured
-/// include keeps its authored `.` and `..` segments (`/p/sub/../A.fs`), while
-/// `FullPath` resolves them (`/p/A.fs`). Both name the same file; the order is
-/// what is compared.
-fn full_path(include: &Path) -> String {
-    let mut out = PathBuf::new();
-    for component in include.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    let mut full = out.to_string_lossy().into_owned();
-    // `GetFullPath` keeps a trailing separator; `components` drops it.
-    if include.to_string_lossy().ends_with('/') && !full.ends_with('/') {
-        full.push('/');
-    }
-    full
-}
-
 /// Spellings the generator does not reach, held to the same property: each
 /// corner either declines or matches MSBuild exactly. Its [`Commits`] records
 /// which SDKs it commits under today, so a corner that starts declining is
@@ -1859,6 +1036,585 @@ const CORNERS: &[(&str, Commits)] = &[
         Commits::from_major(10),
     ),
 ];
+
+/// A metadatum's text in [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]:
+/// its spelling, whether it lies in the no-throw grammar
+/// (`rejection::metadata_cannot_throw`) as the walk reads it (a text it does
+/// not read as MSBuild does is outside), and whether MSBuild throws
+/// evaluating it on the grid's items, whose identities are four characters
+/// long, and properties ([`METADATA_PROPERTIES`]).
+struct MetadataText {
+    text: &'static str,
+    in_grammar: bool,
+    throws: bool,
+    /// Whether it is malformed, which MSBuild refuses as it collects an
+    /// item's metadata references, before any condition: so the one throw a
+    /// false-gated metadatum makes ([`FALSE_GATED_PLACEMENT`]).
+    malformed: bool,
+    /// Whether the walk reads it as MSBuild does in an attribute: one it
+    /// does not is outside the grammar there, wherever its text lies.
+    read_in_attributes: bool,
+}
+
+/// The properties [`METADATA_TEXTS`] read: `Plain`, certain; `Flip`, which
+/// the walk is not certain of ([`Group::Flip`]); `Refused`, which it does
+/// not evaluate.
+const METADATA_PROPERTIES: &str = "  </ItemGroup>\n  <PropertyGroup>\n    <Plain>x y</Plain>\n    <Refused>$([System.String]::Copy('x'))</Refused>\n  </PropertyGroup>\n  <ItemGroup>";
+
+/// Every production of the no-throw grammar, and the forms outside it: reads
+/// of properties the walk is not certain of, metadata reads, a literal `@`,
+/// text the walk does not read, an item list's neighbours, transforms, item
+/// functions and property functions that throw and that do not, a qualified
+/// metadata reference, and the malformed openers.
+const METADATA_TEXTS: &[MetadataText] = &[
+    MetadataText {
+        text: "x y",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Plain)",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Unset)",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(Identity)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(RecursiveDir)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(DefiningProjectName)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(Custom)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a%(RecursiveDir)$(Plain)b",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile)",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile, ',')",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile,'x y')",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a@(Other, ';')b",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "&#64;(Compile, ',')",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Missing, ',')",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Flip)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Refused)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Refused[9])",
+        in_grammar: false,
+        throws: true,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(Filename)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(Extension)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(FullPath)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a%(Filename)$(Plain)b",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "x@y",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@$(Plain)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a&lt;b",
+        in_grammar: true,
+        throws: false,
+        malformed: false,
+        read_in_attributes: false,
+    },
+    MetadataText {
+        text: "&lt;@(Compile->Substring(0,5))",
+        in_grammar: false,
+        throws: true,
+        malformed: false,
+        read_in_attributes: false,
+    },
+    MetadataText {
+        text: "@(Compile, '$(Plain)')",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile, '%(Filename)')",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile, '@(Other)')",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile, 'a&quot;b')",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@( Compile , ',' )",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile,  ',')",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile->'%(Filename)')",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile->Substring(0,5))",
+        in_grammar: false,
+        throws: true,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "@(Compile->Substring(0,1))",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$([System.String]::new('ab').Substring(0,5))",
+        in_grammar: false,
+        throws: true,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$([System.String]::Copy('ab'))",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Flip.Substring(0,9))",
+        in_grammar: false,
+        throws: true,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "%(Compile.Filename)",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Plain[1)",
+        in_grammar: false,
+        throws: true,
+        malformed: true,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a%(b",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a$(b",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "a@(b",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+];
+
+/// Where [`the_metadata_grid_declines_exactly_outside_the_no_throw_grammar`]
+/// writes a metadatum holding `text` on an item of `item`: `Meta` as an
+/// `Include`'s attribute or element, the attribute of an `Update` of an item
+/// written just before it, or an item definition's element; the
+/// `Include`'s namespace declaration, which MSBuild expands as a metadatum
+/// and the walk does not read ([`NAMESPACE_PLACEMENT`]); and an `Include`'s
+/// element under a false condition, whose properties MSBuild expands as it
+/// collects the item's metadata references; an `Include` under a false
+/// condition of its own or of its group, which design-time evaluation
+/// evaluates; and an `Update` under either, whose metadata references
+/// design-time evaluation collects ([`PARSE_ONLY_PLACEMENTS`]), as a
+/// metadatum and as a namespace declaration (outside the grammar whatever it
+/// holds, as on an `Include`). Remove items,
+/// definitions under false gates, untaken `Choose` arms and targets throw on
+/// none of the grid's texts in design-time evaluation (probed).
+fn metadata_placements(item: &str, text: &str) -> [String; 11] {
+    [
+        format!("    <{item} Include=\"C.fs\" Meta=\"{text}\" />"),
+        format!("    <{item} Include=\"C.fs\"><Meta>{text}</Meta></{item}>"),
+        format!("    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Meta=\"{text}\" />"),
+        format!(
+            "  </ItemGroup>\n  <ItemDefinitionGroup><{item}><Meta>{text}</Meta></{item}></ItemDefinitionGroup>\n  <ItemGroup>"
+        ),
+        format!("    <{item} Include=\"C.fs\" xmlns=\"{text}\" />"),
+        format!("    <{item} Include=\"C.fs\"><Meta Condition=\"false\">{text}</Meta></{item}>"),
+        format!("    <{item} Include=\"C.fs\" Condition=\"false\" Meta=\"{text}\" />"),
+        format!(
+            "  </ItemGroup>\n  <ItemGroup Condition=\"false\"><{item} Include=\"C.fs\" Meta=\"{text}\" /></ItemGroup>\n  <ItemGroup>"
+        ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\" Meta=\"{text}\" />"
+        ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n  </ItemGroup>\n  <ItemGroup Condition=\"false\"><{item} Update=\"D.fs\" Meta=\"{text}\" /></ItemGroup>\n  <ItemGroup>"
+        ),
+        format!(
+            "    <{item} Include=\"D.fs\" />\n    <{item} Update=\"D.fs\" Condition=\"false\" xmlns=\"{text}\" />"
+        ),
+    ]
+}
+
+/// The index of [`metadata_placements`]' namespace declaration: outside the
+/// grammar in the project whatever it holds, and not drawn in the SDK, where
+/// a declaration the walk does not read is outside this claim.
+const NAMESPACE_PLACEMENT: usize = 4;
+
+/// The indices of [`metadata_placements`]' places that write the text as an
+/// attribute's value: the rest write it as an element's.
+const ATTRIBUTE_PLACEMENTS: [usize; 8] = [0, 2, NAMESPACE_PLACEMENT, 6, 7, 8, 9, 10];
+
+/// The error MSBuild rejects a project with where it cannot evaluate an
+/// expression: the code a throwing metadatum's rejection carries.
+const EVALUATION_ERROR: &str = "MSB4184";
+
+/// The error MSBuild's loader refuses an item list in an item definition's
+/// metadatum with, before any evaluation.
+const LOADER_LIST_ERROR: &str = "MSB4164";
+
+/// The index of [`metadata_placements`]' false-gated metadatum.
+const FALSE_GATED_PLACEMENT: usize = 5;
+
+/// The indices of [`metadata_placements`]' places MSBuild expands the
+/// properties of, as it collects metadata references, but evaluates nothing
+/// at: a false-gated metadatum and a false-gated `Update`. A malformed text
+/// throws there; no other.
+const PARSE_ONLY_PLACEMENTS: [usize; 4] = [FALSE_GATED_PLACEMENT, 8, 9, 10];
+
+/// The item metadata the walk passes without knowing its value is a closed
+/// grammar ([`METADATA_TEXTS`]), so a project whose own item metadata may make
+/// MSBuild throw declines (`rejection::judge_metadata_text`). Every text, at
+/// every place ([`metadata_placements`]), on a Compile item and on an item of
+/// another type, in the project and in its SDK:
+///
+/// - in the project, one in the grammar commits under every SDK, its order
+///   graded against each; one outside it declines under every SDK by
+///   withdrawing the project (a rejection, not only an uncertain order),
+///   claiming no certain rejection where the SDK's MSBuild accepts it; and one that
+///   throws is rejected by every SDK's MSBuild, which shows the place
+///   evaluates the text it holds (but for an item list in a definition's
+///   metadatum, which the loader refuses before any evaluation);
+/// - in the SDK, the walk keeps the assumption that SDK content does not
+///   throw on the values it is given (#1094): one that throws is out of the
+///   claim and not drawn there, and the rest commit under every SDK, their
+///   order graded against each, but for an item list read, which the walk's
+///   item-list reading judges, held only to certain-implies-exact.
+#[test]
+fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
+    let mut failures = Vec::new();
+    for meta in METADATA_TEXTS {
+        for item in ["Compile", "Other"] {
+            for in_sdk in [false, true] {
+                if in_sdk && meta.throws {
+                    continue;
+                }
+                for (index, placement) in
+                    metadata_placements(item, meta.text).into_iter().enumerate()
+                {
+                    // The last placement is an item definition's, whose
+                    // metadata MSBuild refuses an item list in, however
+                    // spelt: outside the grammar in the project, and the
+                    // loader's to judge in the SDK.
+                    let reads_a_list = meta.text.contains("@(") || meta.text.contains("&#64;(");
+                    let definition_reads_a_list = index == 3 && reads_a_list;
+                    // One spelt with a reference, in the SDK, is the loader's
+                    // gap (#1256), which checks the raw source: out of this
+                    // claim, and not drawn.
+                    if in_sdk && definition_reads_a_list && meta.text.contains("&#64;(") {
+                        continue;
+                    }
+                    // The SDK draws the evaluated places and the
+                    // false-gated metadatum; the namespace declaration and the
+                    // gated items are the project's.
+                    if in_sdk && index >= NAMESPACE_PLACEMENT && index != FALSE_GATED_PLACEMENT {
+                        continue;
+                    }
+                    let placed: &'static str = Box::leak(placement.into_boxed_str());
+                    let base: &'static str = Box::leak(
+                        format!("{METADATA_PROPERTIES}\n    <Compile Include=\"B.fs;A.fs\" />")
+                            .into_boxed_str(),
+                    );
+                    let fixture = if in_sdk {
+                        Fixture {
+                            sdk_props: vec![Group::Raw(placed)],
+                            project: vec![Group::Flip, Group::Raw(base)],
+                            sdk_targets: Vec::new(),
+                        }
+                    } else {
+                        let body: &'static str =
+                            Box::leak(format!("{base}\n{placed}").into_boxed_str());
+                        Fixture {
+                            sdk_props: Vec::new(),
+                            project: vec![Group::Flip, Group::Raw(body)],
+                            sdk_targets: Vec::new(),
+                        }
+                    };
+                    let in_grammar = meta.in_grammar
+                        && (meta.read_in_attributes || !ATTRIBUTE_PLACEMENTS.contains(&index))
+                        && !definition_reads_a_list
+                        && index != NAMESPACE_PLACEMENT
+                        && index != 10;
+                    let expect = match (in_sdk, in_grammar) {
+                        (true, _) if definition_reads_a_list => Expect::AnyVerdict,
+                        (_, true) => Expect::Commits(Commits::EVERY_SDK),
+                        (false, false) => Expect::Commits(Commits::NO_SDK),
+                        // An item list read in SDK metadata is the walk's
+                        // item-list reading's to judge, not this claim's.
+                        (true, false) if reads_a_list => Expect::AnyVerdict,
+                        (true, false) => Expect::Commits(Commits::EVERY_SDK),
+                    };
+                    let side = if in_sdk { "SDK" } else { "project" };
+                    let failed = grade(&fixture).failures(expect);
+                    if !failed.is_empty() {
+                        failures.push(format!(
+                            "{:?} in the {side}, on {item}: {failed:?}\n{placed}",
+                            meta.text
+                        ));
+                    }
+                    // Design-time MSBuild's verdict on every cell, the SDK's
+                    // included, is predicted: an item list in a definition's
+                    // metadatum is the loader's refusal (MSB4164), whatever
+                    // the list (but a malformed opener, which is text); a throwing text is an expression MSBuild
+                    // cannot evaluate (MSB4184) wherever it evaluates it,
+                    // and at a place it only parses ([`PARSE_ONLY_PLACEMENTS`])
+                    // only a malformed one is, the rest evaluating cleanly
+                    // there; every other cell evaluates. The rejection is
+                    // design-time evaluation's ([`msbuild_rejects`]).
+                    // A malformed opener (`a@(b`) is text to MSBuild, no list.
+                    let forms_a_list = meta
+                        .text
+                        .split("@(")
+                        .skip(1)
+                        .chain(meta.text.split("&#64;(").skip(1))
+                        .any(|rest| rest.contains(')'));
+                    let predicted = if definition_reads_a_list && forms_a_list {
+                        Some(LOADER_LIST_ERROR)
+                    } else if meta.throws
+                        && (!PARSE_ONLY_PLACEMENTS.contains(&index) || meta.malformed)
+                    {
+                        Some(EVALUATION_ERROR)
+                    } else {
+                        None
+                    };
+                    for (version, code, ours) in msbuild_rejects(&fixture) {
+                        if code.as_deref() != predicted {
+                            failures.push(format!(
+                                "{:?} in the {side}, on {item}: MSBuild {version} gives \
+                                 {code:?} in design-time evaluation, not {predicted:?}\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        // Where design-time MSBuild rejects the project, a
+                        // commit is wrong however the build grades its order,
+                        // and a decline of the order alone too: the walk
+                        // withdraws the project. Where it evaluates it, the
+                        // walk claims no certain rejection.
+                        if code.is_some() && ours.is_none() {
+                            failures.push(format!(
+                                "{:?} in the {side}, on {item}: MSBuild {version} rejects \
+                                 it in design-time evaluation, and the walk does not \
+                                 withdraw the project\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        if code.is_none() && ours == Some(RejectionCertainty::Certain) {
+                            failures.push(format!(
+                                "{:?} in the {side}, on {item}: MSBuild {version} accepts \
+                                 it, and the walk claims it rejects it\n{placed}",
+                                meta.text
+                            ));
+                        }
+                        // Outside the grammar the walk withdraws the
+                        // project, not the compile order alone.
+                        if !in_sdk && !in_grammar && ours.is_none() {
+                            failures.push(format!(
+                                "{:?} in the project, on {item}: SDK {version}'s walk \
+                                 declines the order and does not withdraw the \
+                                 project\n{placed}",
+                                meta.text
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// MSBuild expands a metadatum's metadata before its properties, in the text
+/// the metadata expanded to, so a metadata read may complete a property
+/// expression with the text after it: with `Dollar="$"`, `%(Dollar)(Plain[9])`
+/// is `$(Plain[9])`, which throws. No metadata read is in the grammar, so the
+/// project declines, and every SDK's MSBuild rejects it.
+#[test]
+fn a_metadata_read_may_complete_a_property_expression() {
+    let fixture = project_fixture(&format!(
+        "{METADATA_PROPERTIES}\n    <Other Include=\"C.fs\" Dollar=\"$\" Meta=\"%(Dollar)(Plain[9])\" />"
+    ));
+    let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
+    assert!(failed.is_empty(), "{failed:?}");
+    for (version, code, ours) in msbuild_rejects(&fixture) {
+        assert_eq!(
+            code.as_deref(),
+            Some(EVALUATION_ERROR),
+            "SDK {version}'s MSBuild"
+        );
+        assert!(
+            ours.is_some(),
+            "SDK {version}'s walk does not withdraw the project"
+        );
+    }
+}
 
 /// The spellings a Compile `Update` declines on (`item_spec`'s
 /// `key_is_version_dependent`) are a closed set: an identity ending in `/` or

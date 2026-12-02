@@ -23,7 +23,7 @@ project_references (1):
   ../../src/FSharp.Core/FSharp.Core.fsproj
 package_references (0, uncertain=true):
 framework_references (0):
-diagnostics (9):
+diagnostics (10):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "FSharpNetCoreProductTargetFramework" }
   UndefinedProperty { name: "BUILDING_USING_DOTNET" }
@@ -32,4 +32,5 @@ diagnostics (9):
   UndefinedProperty { name: "NETCoreSdkRuntimeIdentifier" }
   UndefinedProperty { name: "BUILDING_USING_DOTNET" }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
+  MayBeRejected { cause: UnjudgedMetadata { text: "$(FSharpCoreShippedPackageVersionValue)" } }
   UndefinedProperty { name: "FSHARPCORE_USE_PACKAGE" }
