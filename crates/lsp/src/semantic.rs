@@ -4789,15 +4789,22 @@ fn canonicalise(path: &Path, observer: &Observer) -> PathBuf {
 /// [`crate::paths::paths_equal`], which the rest of the LSP uses for the same
 /// question. Two spellings differing only in case search the same directories,
 /// and a restore keeps a project's references under either (probed on macOS).
+///
+/// A path spelt with a `..` keeps that fact ([`Self::written_with_parent_dir`]),
+/// and is another key than its collapsed spelling: SDK discovery declines it
+/// (the host resolves a `..` through symbolic links), so the two evaluations
+/// differ.
 #[derive(Debug, Clone)]
 pub struct ProjectId {
     path: PathBuf,
     identity: String,
+    written_with_parent_dir: bool,
 }
 
 impl PartialEq for ProjectId {
     fn eq(&self, other: &Self) -> bool {
         self.identity == other.identity
+            && self.written_with_parent_dir == other.written_with_parent_dir
     }
 }
 
@@ -4806,6 +4813,7 @@ impl Eq for ProjectId {}
 impl std::hash::Hash for ProjectId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.identity.hash(state);
+        self.written_with_parent_dir.hash(state);
     }
 }
 
@@ -4817,6 +4825,9 @@ impl ProjectId {
         // the API after), so such a spelling is kept as it is, where the
         // project's read refuses it ([`borzoi_msbuild::ProjectFileError::Backslash`]),
         // rather than collapsed onto another project's identity.
+        let written_with_parent_dir = absolute
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir));
         let path = if cfg!(unix) && absolute.as_os_str().as_encoded_bytes().contains(&b'\\') {
             absolute
         } else {
@@ -4825,7 +4836,14 @@ impl ProjectId {
         ProjectId {
             identity: crate::paths::path_dedup_key(&path),
             path,
+            written_with_parent_dir,
         }
+    }
+
+    /// Whether the path this key was made from held a `..`, which SDK
+    /// discovery declines ([`crate::sdk_discovery::DiscoveryError::ParentDirInProjectPath`]).
+    pub fn written_with_parent_dir(&self) -> bool {
+        self.written_with_parent_dir
     }
 
     /// The platform-folded identity, as text.

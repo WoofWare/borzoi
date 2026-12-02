@@ -755,9 +755,11 @@ fn for_project_missing_dotnet_root_errors() {
 #[test]
 fn for_project_normalises_dot_dot_segments_before_walk() {
     // Lay out two sibling project directories, each with its own
-    // global.json. Pass `<root>/a/../b/App.fsproj`: only `<root>` and
-    // `<root>/b` are real ancestors of the project; `<root>/a` is not
-    // and its global.json must NOT be selected.
+    // global.json. Pass `<root>/a/../b/App.fsproj`: `<root>/a` is no
+    // ancestor of the project, and its global.json must NOT be selected.
+    // A written `..` declines outright: the host resolves it through any
+    // symbolic link it climbs out of, which collapsing it by spelling
+    // cannot see.
     let tmp = TempDir::new().unwrap();
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
@@ -776,17 +778,10 @@ fn for_project_normalises_dot_dot_segments_before_walk() {
 
     let project = tmp.path().join("a").join("..").join("b").join("App.fsproj");
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
-
-    assert_eq!(
-        disc.global_json_path().map(Path::to_path_buf),
-        Some(b.join("global.json")),
-        "the `..` segment must be collapsed lexically, picking b/global.json not a/global.json"
-    );
-    assert_eq!(
-        disc.spec().version().map(|v| v.to_string()),
-        Some("8.0.100".to_string())
-    );
+    assert!(matches!(
+        SdkDiscovery::for_project(&project, &env, &Observer::new()),
+        Err(DiscoveryError::ParentDirInProjectPath(_))
+    ));
 }
 
 #[test]
@@ -2219,7 +2214,8 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
 /// `global.json` from its physical directory as well as from the collapsed
 /// spelling: `view/link/../b/App.fsproj`, with `view/link` linking to
 /// `real/app`, is `real/b` to the host. With a `global.json` in each of
-/// `view/b` and `real/b`, discovery declines.
+/// `view/b` and `real/b`, discovery declines: a written `..` is declined
+/// before either walk.
 #[cfg(unix)]
 #[test]
 fn for_project_declines_a_dotdot_out_of_a_link_whose_walks_disagree() {
@@ -2238,6 +2234,6 @@ fn for_project_declines_a_dotdot_out_of_a_link_whose_walks_disagree() {
     });
     assert!(matches!(
         SdkDiscovery::for_project(&project, &env, &Observer::new()),
-        Err(DiscoveryError::GlobalJsonUndecided(_))
+        Err(DiscoveryError::ParentDirInProjectPath(_))
     ));
 }

@@ -188,6 +188,12 @@ pub enum DiscoveryError {
     /// .NET host and SDK read differently, so which SDK a build uses cannot
     /// be said.
     GlobalJsonUndecided(UndecidedGlobalJson),
+    /// The project's path, as the client spelt it, holds a `..`. The host
+    /// starts a build in that directory and walks up for `global.json` from
+    /// where the kernel resolves it, symbolic links and all, while a `..` is
+    /// collapsed here by spelling, so the two may walk different directories.
+    /// Discovery declines rather than tell them apart.
+    ParentDirInProjectPath(PathBuf),
 }
 
 impl DiscoveryError {
@@ -196,7 +202,9 @@ impl DiscoveryError {
         match self {
             Self::GlobalJsonRead { path, .. } | Self::GlobalJsonParse { path, .. } => Some(path),
             Self::GlobalJsonUndecided(undecided) => Some(&undecided.path),
-            Self::RelativeProjectPath(_) | Self::MissingDotnetRoot => None,
+            Self::RelativeProjectPath(_)
+            | Self::MissingDotnetRoot
+            | Self::ParentDirInProjectPath(_) => None,
         }
     }
 }
@@ -229,6 +237,13 @@ impl std::fmt::Display for DiscoveryError {
             Self::GlobalJsonUndecided(undecided) => {
                 write!(f, "cannot tell which global.json applies: {undecided}")
             }
+            Self::ParentDirInProjectPath(path) => write!(
+                f,
+                "the project's path {} holds a `..`, which the .NET host resolves through \
+                 symbolic links and SDK discovery does not; open the project by a path \
+                 without `..` to resolve its SDK",
+                path.display()
+            ),
         }
     }
 }
@@ -236,7 +251,9 @@ impl std::fmt::Display for DiscoveryError {
 impl std::error::Error for DiscoveryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::RelativeProjectPath(_) | Self::MissingDotnetRoot => None,
+            Self::RelativeProjectPath(_)
+            | Self::MissingDotnetRoot
+            | Self::ParentDirInProjectPath(_) => None,
             Self::GlobalJsonRead { source, .. } => Some(source),
             Self::GlobalJsonParse { source, .. } => Some(source),
             Self::GlobalJsonUndecided(undecided) => Some(undecided),
@@ -496,6 +513,16 @@ impl SdkDiscovery {
     ) -> Result<Self, DiscoveryError> {
         if !project_path.has_root() {
             return Err(DiscoveryError::RelativeProjectPath(
+                project_path.to_path_buf(),
+            ));
+        }
+        // A `..` the client spelt is collapsed by spelling below, while the
+        // host resolves it through any symbolic link it climbs out of.
+        if project_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(DiscoveryError::ParentDirInProjectPath(
                 project_path.to_path_buf(),
             ));
         }

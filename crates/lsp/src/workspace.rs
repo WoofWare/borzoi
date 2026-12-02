@@ -2397,6 +2397,7 @@ impl Workspace {
             .or_insert_with(|| {
                 let evaluation = evaluate_project(
                     project.as_path(),
+                    project.written_with_parent_dir(),
                     env,
                     extra_build_properties,
                     evaluated,
@@ -2795,7 +2796,7 @@ fn resolve_node_uncached(
     // set is recorded, whichever branch below it serves (the seeded inner
     // pass, and every remaining TFM of a multi-targeted project, included).
     let evaluate_recorded = |properties: &HashMap<String, String>| {
-        let evaluation = evaluate_project(path, env, properties, evaluated, documents);
+        let evaluation = evaluate_project(path, false, env, properties, evaluated, documents);
         observer.absorb((evaluation.reads, ReadCounts::default()));
         evaluation.evaluated
     };
@@ -3346,6 +3347,7 @@ pub(crate) fn asset_list_covers_compile(v: &str) -> bool {
 /// own discovery ([`crate::fsproj_diagnostics::diagnostics_for`]).
 fn evaluate_project(
     project_path: &Path,
+    written_with_parent_dir: bool,
     env: &SdkDiscoveryEnv,
     extra_build_properties: &HashMap<String, String>,
     evaluated: &Cell<u64>,
@@ -3364,7 +3366,19 @@ fn evaluate_project(
             immutable: ImmutableRoots::default(),
         };
     };
-    let disc = SdkDiscovery::for_project(project.path(), env, &preparation)
+    // A `..` the client spelt is gone from `project_path`, collapsed by
+    // spelling, and the host resolves it through symbolic links: discovery
+    // declines it, as `SdkDiscovery::for_project` declines one it is handed.
+    let discovered = if written_with_parent_dir {
+        Err(
+            crate::sdk_discovery::DiscoveryError::ParentDirInProjectPath(
+                project_path.to_path_buf(),
+            ),
+        )
+    } else {
+        SdkDiscovery::for_project(project.path(), env, &preparation)
+    };
+    let disc = discovered
         .inspect_err(|err| {
             crate::log_warn!(
                 "SDK discovery failed; evaluating without resolver",
@@ -8681,6 +8695,7 @@ mod tests {
         fn evaluation(project: &Path, env: &SdkDiscoveryEnv) -> ParsedProject {
             let evaluation = evaluate_project(
                 project,
+                false,
                 env,
                 &HashMap::new(),
                 &Cell::new(0),
@@ -8884,6 +8899,7 @@ mod tests {
                 let checked = || {
                     let evaluation = evaluate_project(
                         &project,
+                        false,
                         &env,
                         &HashMap::new(),
                         &Cell::new(0),
@@ -9956,5 +9972,65 @@ mod tests {
             assert!(ws.symbols_for(&file).contains("SDK_TWO"));
             ws.end_generation();
         }
+    }
+
+    /// A project the client spells with a `..` that climbs out of a symbolic
+    /// link (`view/link/../b/App.fsproj`, `view/link` linking to `real/app`)
+    /// is `real/b` to the host, which starts there and reads the
+    /// `global.json` in `real/b`; collapsing the `..` by spelling gives
+    /// `view/b`, which holds none. Through workspace evaluation, the SDK the
+    /// evaluation commits to is the host's pin or none: discovery declines a
+    /// written `..` rather than walk from the collapsed spelling.
+    #[cfg(unix)]
+    #[test]
+    fn a_project_spelt_with_dotdot_commits_no_sdk_the_host_does_not_run() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let base = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let (real, view) = (base.join("real"), base.join("view"));
+        for dir in [real.join("app"), real.join("b"), view.join("b")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        std::os::unix::fs::symlink(real.join("app"), view.join("link")).unwrap();
+        let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+              <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+            </Project>"#;
+        fs::write(view.join("b").join("App.fsproj"), project).unwrap();
+        fs::write(real.join("b").join("App.fsproj"), project).unwrap();
+        fs::write(
+            real.join("b").join("global.json"),
+            r#"{"sdk":{"version":"10.0.112","rollForward":"disable"}}"#,
+        )
+        .unwrap();
+        let mut ws = Workspace::new();
+        let spelt = view.join("link").join("..").join("b").join("App.fsproj");
+        let committed = ws.project(&spelt).and_then(|parsed| {
+            parsed
+                .property("NETCoreSdkVersion")
+                .value()
+                .map(str::to_owned)
+        });
+        let sdk_of = |ws: &mut Workspace, path: &Path| {
+            ws.project(path).and_then(|parsed| {
+                parsed
+                    .property("NETCoreSdkVersion")
+                    .value()
+                    .map(str::to_owned)
+            })
+        };
+        // The controls: through workspace evaluation, an SDK project commits
+        // its SDK's version, so the property below is not vacuously unset.
+        assert_eq!(
+            sdk_of(&mut ws, &real.join("b").join("App.fsproj")).as_deref(),
+            Some("10.0.112"),
+            "precondition: the physical spelling commits the host's pin"
+        );
+        assert!(
+            sdk_of(&mut ws, &view.join("b").join("App.fsproj")).is_some(),
+            "precondition: the collapsed spelling commits an SDK"
+        );
+        assert!(
+            committed.is_none() || committed.as_deref() == Some("10.0.112"),
+            "the evaluation committed to SDK {committed:?}, which the host does not run"
+        );
     }
 }
