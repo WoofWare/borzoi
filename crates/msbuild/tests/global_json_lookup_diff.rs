@@ -299,12 +299,26 @@ fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
             host_fs::canonicalize(real.join("b").join("global.json")).ok(),
             "precondition: hostfxr walks from real/b"
         );
-        if let Ok(ours) = ours {
+        if written_side {
+            // The written walk's `view/b/global.json` and the physical
+            // walk's `real/b/global.json` are different files: a walk that
+            // ignored either would commit, and only declining is right.
+            assert!(
+                matches!(
+                    &ours,
+                    Err(borzoi_msbuild::UndecidedGlobalJson {
+                        reason: borzoi_msbuild::Undecided::WalksDisagree { .. },
+                        ..
+                    })
+                ),
+                "with a global.json on each side, discovery declines: we found {ours:?}"
+            );
+        } else if let Ok(ours) = ours {
             let ours = ours.and_then(|p| host_fs::canonicalize(p.parent().unwrap()).ok());
             assert_eq!(
                 ours,
                 host_fs::canonicalize(real.join("b")).ok(),
-                "written side {written_side}: we name a file outside real/b"
+                "we name a file outside real/b"
             );
         }
     }
