@@ -1628,6 +1628,9 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
         " xmlns=\"urn:x\"",
         " xmlns=\"%(Identity)\"",
         " xmlns=\"%(Other)\"",
+        // A plain item list, which batches nothing: an over-decline of
+        // certainty the grid draws (#1253).
+        " xmlns=\"@(Compile)\"",
         " xmlns=\"$(Plain)\"",
         // Spellings MSBuild reads again as XML, to `%(Identity)`.
         " xmlns=\"%&lt;!--x--&gt;(Identity)\"",

@@ -2610,8 +2610,10 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
         // (`%&lt;!--x--&gt;(Identity)` being `%(Identity)`): one holding
         // markup the walk does not read, so counts as reading. So does one
         // holding a `&`, which MSBuild takes literally (it re-reads only
-        // text holding `<`, `item_pass::metadata_attribute`): a documented
-        // over-decline of certainty to possible (#1253).
+        // text holding `<`, `item_pass::metadata_attribute`), and so does a
+        // plain item list (`@(J)`), which batches nothing, as a sibling's
+        // does here: documented over-declines of certainty to possible
+        // (#1253).
         let per_item = item.attributes().any(|a| attribute_reads(item, &a))
             || namespace_declarations(item).iter().any(|(_, value)| {
                 reads_items((!value.contains(['<', '&'])).then_some(value.as_str()))
