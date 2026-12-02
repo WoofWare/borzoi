@@ -66,7 +66,7 @@
 //! Inputs come from a proptest runner with its persisted-failure file, so a
 //! divergence shrinks to a small witness and reproduces.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 mod common;
@@ -1589,6 +1589,140 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The properties [`the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates`]
+/// reads: `Plain`, certain, whose indexer `[9]` throws; `Maybe`, which MSBuild
+/// sets to `x` and the walk may leave unset; `Gone`, which MSBuild leaves unset
+/// and the walk may set to `x` (both behind `'É' == 'é'`, true to MSBuild and
+/// undecided to the walk); `Missing` is never set.
+const REACH_PROPERTIES: &str = "  </ItemGroup>\n  <PropertyGroup>\n    <Plain>x y</Plain>\n    <Maybe Condition=\"'É' == 'é'\">x</Maybe>\n    <Gone Condition=\"'É' != 'é'\">x</Gone>\n  </PropertyGroup>\n  <ItemGroup>";
+
+/// Whether the walk claims a metadatum MSBuild throws on only where MSBuild
+/// evaluates it. Per-item batching decides whether a metadatum is evaluated
+/// at all: an item whose metadata read item metadata (`%(…)`), in a
+/// sibling or in its namespace declaration, evaluates them once per item, so
+/// not at all for an `Include` that names none. So every combination of:
+///
+/// - the item's namespace declaration: none, a literal, `%(Identity)`,
+///   `%(Other)`, `$(Plain)`;
+/// - a sibling metadatum reading item metadata, as an attribute or a child,
+///   or none;
+/// - the item's spec: certainly empty (`$(Missing)`), certainly not
+///   (`C.fs`), and undecided to the walk, non-empty (`$(Maybe)`) or empty
+///   (`$(Gone)`) to MSBuild;
+/// - the metadatum's text, throwing (`$(Plain[9])`) or clean, as an
+///   attribute or a child;
+/// - the operation: an `Include`, an `Update` (of an item written before it)
+///   and a `Remove`, in a true group and in a false one;
+///
+/// is held to design-time MSBuild (`msbuild_rejects`): where it rejects the
+/// project, the walk withdraws it; where it evaluates it, the walk claims no
+/// certain rejection. The cells are generated, so codex's witness
+/// (`<I Include="$(Missing)" xmlns="%(Identity)" M="$(P[9])"/>`, #1263) is
+/// among them, which the test checks.
+#[test]
+fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
+    let namespaces = [
+        "",
+        " xmlns=\"urn:x\"",
+        " xmlns=\"%(Identity)\"",
+        " xmlns=\"%(Other)\"",
+        " xmlns=\"$(Plain)\"",
+    ];
+    // A sibling reading item metadata: `(attribute, child)`.
+    let references = [
+        ("", ""),
+        (" R=\"%(Identity)\"", ""),
+        ("", "<R>%(Identity)</R>"),
+    ];
+    let specs = ["$(Missing)", "C.fs", "$(Maybe)", "$(Gone)"];
+    let texts = ["$(Plain[9])", "x"];
+    let mut failures = Vec::new();
+    let mut cells = BTreeSet::new();
+    let (mut rejected, mut accepted, mut claimed) = (0u32, 0u32, 0u32);
+    for xmlns in namespaces {
+        for (reference_attribute, reference_child) in references {
+            for spec in specs {
+                for text in texts {
+                    for as_child in [false, true] {
+                        for operation in ["Include", "Update", "Remove"] {
+                            for group_true in [true, false] {
+                                let (attribute, child) = if as_child {
+                                    (String::new(), format!("<M>{text}</M>"))
+                                } else {
+                                    (format!(" M=\"{text}\""), String::new())
+                                };
+                                let children = format!("{reference_child}{child}");
+                                let item = if children.is_empty() {
+                                    format!(
+                                        "<Other {operation}=\"{spec}\"{xmlns}{reference_attribute}{attribute} />"
+                                    )
+                                } else {
+                                    format!(
+                                        "<Other {operation}=\"{spec}\"{xmlns}{reference_attribute}{attribute}>{children}</Other>"
+                                    )
+                                };
+                                cells.insert(item.clone());
+                                // The item an `Update` or a `Remove` may match.
+                                let seed = if operation == "Include" {
+                                    ""
+                                } else {
+                                    "<Other Include=\"C.fs\" />"
+                                };
+                                let group = if group_true {
+                                    ""
+                                } else {
+                                    " Condition=\"false\""
+                                };
+                                let body = format!(
+                                    "{REACH_PROPERTIES}\n    {seed}\n  </ItemGroup>\n  <ItemGroup{group}>{item}</ItemGroup>\n  <ItemGroup>"
+                                );
+                                let fixture = project_fixture(&body);
+                                for (version, code, ours) in msbuild_rejects(&fixture) {
+                                    match (&code, ours) {
+                                        (Some(_), None) => failures.push(format!(
+                                            "MSBuild {version} rejects ({code:?}), and the walk \
+                                             does not withdraw the project: group {group_true}, {item}"
+                                        )),
+                                        (None, Some(RejectionCertainty::Certain)) => failures.push(format!(
+                                            "MSBuild {version} evaluates it, and the walk claims \
+                                             a certain rejection: group {group_true}, {item}"
+                                        )),
+                                        _ => {}
+                                    }
+                                    if code.is_some() {
+                                        rejected += 1;
+                                    } else {
+                                        accepted += 1;
+                                    }
+                                    if code.is_some() && ours == Some(RejectionCertainty::Certain) {
+                                        claimed += 1;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let witness = "<Other Include=\"$(Missing)\" xmlns=\"%(Identity)\" M=\"$(Plain[9])\" />";
+    assert!(
+        cells.contains(witness),
+        "the generator draws codex's witness: {witness}"
+    );
+    eprintln!(
+        "metadata reach grid: {} cells; per SDK verdict: {rejected} rejected, {accepted} \
+         evaluated, {claimed} rejections claimed certain",
+        cells.len()
+    );
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // Each side of the contract is exercised, the certain claim too.
+    assert!(
+        rejected > 0 && accepted > 0 && claimed > 0,
+        "{rejected} / {accepted} / {claimed}"
+    );
 }
 
 /// MSBuild expands a metadatum's metadata before its properties, in the text
