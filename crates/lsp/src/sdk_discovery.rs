@@ -188,11 +188,13 @@ pub enum DiscoveryError {
     /// .NET host and SDK read differently, so which SDK a build uses cannot
     /// be said.
     GlobalJsonUndecided(UndecidedGlobalJson),
-    /// The project's path, as the client spelt it, holds a `..`. The host
-    /// starts a build in that directory and walks up for `global.json` from
-    /// where the kernel resolves it, symbolic links and all, while a `..` is
-    /// collapsed here by spelling, so the two may walk different directories.
-    /// Discovery declines rather than tell them apart.
+    /// The project's path holds a `..`. The host starts a build in that
+    /// directory and walks up for `global.json` from where the kernel
+    /// resolves it, symbolic links and all, while a `..` would be collapsed
+    /// here by spelling, so the two may walk different directories.
+    /// Discovery declines rather than tell them apart. A client's URI never
+    /// reaches here with one: [`crate::uri::UriExt::to_file_path`] returns a
+    /// path without dot segments.
     ParentDirInProjectPath(PathBuf),
 }
 
@@ -516,8 +518,9 @@ impl SdkDiscovery {
                 project_path.to_path_buf(),
             ));
         }
-        // A `..` the client spelt is collapsed by spelling below, while the
-        // host resolves it through any symbolic link it climbs out of.
+        // A `..` would be collapsed by spelling below, while the host
+        // resolves it through any symbolic link it climbs out of. A client's
+        // URI denotes a path without one, so only a direct caller's declines.
         if project_path
             .components()
             .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -526,13 +529,11 @@ impl SdkDiscovery {
                 project_path.to_path_buf(),
             ));
         }
-        // Collapse `.` and `..` lexically before walking. Without
-        // this, `/repo/a/../b/App.fsproj` would walk through `/repo/a`
-        // (not a real ancestor!) and could pick up an unrelated
-        // `global.json` there. We can't canonicalise via the
-        // filesystem — the project file isn't required to exist on
-        // disk and ancestor symlinks may not be resolved — but a
-        // lexical pass suffices for the cases the LSP actually hits.
+        // Collapse `.` lexically before walking (a `..` declined above).
+        // We can't canonicalise via the filesystem — the project file isn't
+        // required to exist on disk — so the walk by spelling starts from
+        // the lexical parent, and the physical walk below from the parent
+        // the kernel resolves.
         let normalised = normalise_lexically(project_path);
         let walk_start: PathBuf = normalised
             .parent()
@@ -557,7 +558,8 @@ impl SdkDiscovery {
         // in [`expand_sdk_paths`] so this site doesn't have to know.
         let (roots, host_root, spec, msbuild_sdks, global_json_path, global_json_workloads) =
             // The physical walk starts from the project's directory as the
-            // build is handed it, before `..` is collapsed by spelling.
+            // build is handed it, which the kernel resolves through any
+            // symbolic link.
             match find_global_json_from(
                 &walk_start,
                 project_path.parent().unwrap_or(&walk_start),

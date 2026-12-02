@@ -4789,22 +4789,15 @@ fn canonicalise(path: &Path, observer: &Observer) -> PathBuf {
 /// [`crate::paths::paths_equal`], which the rest of the LSP uses for the same
 /// question. Two spellings differing only in case search the same directories,
 /// and a restore keeps a project's references under either (probed on macOS).
-///
-/// A path spelt with a `..` keeps that fact ([`Self::written_with_parent_dir`]),
-/// and is another key than its collapsed spelling: SDK discovery declines it
-/// (the host resolves a `..` through symbolic links), so the two evaluations
-/// differ.
 #[derive(Debug, Clone)]
 pub struct ProjectId {
     path: PathBuf,
     identity: String,
-    written_with_parent_dir: bool,
 }
 
 impl PartialEq for ProjectId {
     fn eq(&self, other: &Self) -> bool {
         self.identity == other.identity
-            && self.written_with_parent_dir == other.written_with_parent_dir
     }
 }
 
@@ -4813,7 +4806,6 @@ impl Eq for ProjectId {}
 impl std::hash::Hash for ProjectId {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.identity.hash(state);
-        self.written_with_parent_dir.hash(state);
     }
 }
 
@@ -4825,9 +4817,6 @@ impl ProjectId {
         // the API after), so such a spelling is kept as it is, where the
         // project's read refuses it ([`borzoi_msbuild::ProjectFileError::Backslash`]),
         // rather than collapsed onto another project's identity.
-        let written_with_parent_dir = absolute
-            .components()
-            .any(|c| matches!(c, std::path::Component::ParentDir));
         let path = if cfg!(unix) && absolute.as_os_str().as_encoded_bytes().contains(&b'\\') {
             absolute
         } else {
@@ -4836,14 +4825,7 @@ impl ProjectId {
         ProjectId {
             identity: crate::paths::path_dedup_key(&path),
             path,
-            written_with_parent_dir,
         }
-    }
-
-    /// Whether the path this key was made from held a `..`, which SDK
-    /// discovery declines ([`crate::sdk_discovery::DiscoveryError::ParentDirInProjectPath`]).
-    pub fn written_with_parent_dir(&self) -> bool {
-        self.written_with_parent_dir
     }
 
     /// The platform-folded identity, as text.
@@ -4903,30 +4885,23 @@ mod tests {
 
     proptest! {
         /// Two spellings are one project exactly when the rest of the LSP
-        /// treats them as one file, and both or neither was written with a
-        /// `..`: membership matches a buffer to a `<Compile>` item by the
-        /// same lexical relation, so a project and the sources it lists are
-        /// identified alike, while a written `..` declines SDK discovery
-        /// (#1284), so its evaluation is kept apart. Exercised off disk, where
-        /// no symlink can intervene.
+        /// treats them as one file: membership matches a buffer to a
+        /// `<Compile>` item by this same relation, so a project and the
+        /// sources it lists are identified alike. Exercised off disk, where no
+        /// symlink can intervene.
         #[test]
         fn project_identity_is_lexical_path_equality(a in segments(), b in segments()) {
             let (a, b) = (spelling(&a), spelling(&b));
-            let dotdot = |p: &Path| {
-                p.components().any(|c| matches!(c, std::path::Component::ParentDir))
-            };
             prop_assert_eq!(
                 ProjectId::new(&a) == ProjectId::new(&b),
-                crate::paths::paths_equal(&lexically_normalize(&a), &lexically_normalize(&b))
-                    && dotdot(&a) == dotdot(&b),
+                crate::paths::paths_equal(&lexically_normalize(&a), &lexically_normalize(&b)),
                 "{:?} vs {:?}", a, b
             );
-            // The identity, which per-project reporting keys on, folds the
-            // spelling as the key does: one key, one identity.
-            let (key_a, key_b) = (ProjectId::new(&a), ProjectId::new(&b));
-            if key_a == key_b {
-                prop_assert_eq!(key_a.identity(), key_b.identity());
-            }
+            // The identity is what a map keys on, so it decides the same way.
+            prop_assert_eq!(
+                ProjectId::new(&a) == ProjectId::new(&b),
+                ProjectId::new(&a).identity() == ProjectId::new(&b).identity()
+            );
         }
     }
 
