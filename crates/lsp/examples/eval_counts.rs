@@ -25,6 +25,11 @@
 //!   canonicalisations). Its `read_counts` say how many times it asked each
 //!   kind, so a file read twice in one evaluation shows as more opens than
 //!   distinct texts.
+//! - **fs.toolset**: reading the toolset's `Microsoft.Build.dll` whole and
+//!   its `[AssemblyFileVersion]`, as the call does once for
+//!   `MSBuildVersion` (`read_toolset_msbuild_version`). The call records that
+//!   read as the file's stamp, which **fs.stamp** replays as a `stat`
+//!   alone, so the read is this row's and not that one's.
 //!
 //! The rest of `msbuild.evaluate` is the walk itself: expanding properties,
 //! deciding conditions, matching globs and recording reads.
@@ -241,6 +246,8 @@ fn evaluate_once(
     let disc = SdkDiscovery::for_project(project.path(), env, &Observer::new())
         .expect("SDK discovery succeeds under nix develop");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
+    let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+        &|dir, observer| disc.toolset_msbuild_version(dir, observer);
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     parse_fsproj_with_imports(
         project,
@@ -248,6 +255,7 @@ fn evaluate_once(
         &env.build_environment,
         Some(resolver),
         Some(glob_resolver),
+        Some(toolset_resolver),
     )
     .expect("the project evaluates")
 }
@@ -263,6 +271,8 @@ fn evaluate_reusing(
     let disc = SdkDiscovery::for_project(project.path(), env, &Observer::new())
         .expect("SDK discovery succeeds under nix develop");
     let resolver: &SdkResolver<'_> = &|name, observer| disc.resolve(name, observer);
+    let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+        &|dir, observer| disc.toolset_msbuild_version(dir, observer);
     let glob_resolver: &GlobResolver<'_> = &borzoi_msbuild::glob_resolver::resolve;
     parse_fsproj_with_imports_reusing(
         project,
@@ -270,6 +280,7 @@ fn evaluate_reusing(
         &env.build_environment,
         Some(resolver),
         Some(glob_resolver),
+        Some(toolset_resolver),
         documents,
     )
     .expect("the project evaluates")
@@ -706,6 +717,22 @@ fn main() {
         others
             .iter()
             .map(|read| msbuild_observed::answer_now(&read.path, &read.observation))
+            .collect::<Vec<_>>()
+    });
+    let toolsets: Vec<&Path> = reads
+        .iter()
+        .filter(|read| matches!(read.observation, Observation::Stamp(_)))
+        .filter(|read| {
+            read.path
+                .file_name()
+                .is_some_and(|name| name == "Microsoft.Build.dll")
+        })
+        .filter_map(|read| read.path.parent())
+        .collect();
+    phase(&format!("fs.toolset({})", toolsets.len()), reps, || {
+        toolsets
+            .iter()
+            .map(|dir| borzoi::sdk_discovery::read_toolset_msbuild_version(dir, &Observer::new()))
             .collect::<Vec<_>>()
     });
 

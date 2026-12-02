@@ -162,6 +162,46 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
     })
 }
 
+/// What an image says at assembly scope, read without the type and member
+/// walk: its `AssemblyRef` rows, the `TypeRef` and `MemberRef` arenas an
+/// attribute's constructor names, and the custom attributes on its `Assembly`
+/// row, as [`read_types`] reads them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AssemblyScope {
+    pub(crate) references: Vec<super::AssemblyIdentity>,
+    pub(crate) type_refs: Vec<TypeRef>,
+    pub(crate) member_refs: Vec<MemberRef>,
+    pub(crate) assembly_attributes: Vec<RawAttribute>,
+}
+
+/// [`AssemblyScope`] of the PE `bytes`: the structural reads [`read_types`]
+/// makes before its walk, and no `TypeDef`, member, generic-parameter or
+/// resource row. A constructor defined in this image stays a
+/// [`MemberHandle::MethodDef`](super::model::MemberHandle) no type
+/// definition backs: a reader of the result names only `MemberRef`
+/// constructors.
+pub(crate) fn read_assembly_scope(bytes: &[u8]) -> Result<AssemblyScope, Error> {
+    let md = MetadataFile::read(bytes)?;
+    let tables = Tables::new(&md)?;
+    members::ensure_optimized_layout(&tables)?;
+    let image_tables = ImageTables {
+        type_def_rows: tables.row_count(table::TYPE_DEF),
+        type_ref_rows: tables.row_count(table::TYPE_REF),
+    };
+    let references = super::manifest::read_assembly_refs(&tables)?;
+    let type_refs = read_type_refs(&md, &tables)?;
+    let member_refs = members::read_member_refs(&tables, &image_tables)?;
+    let method_starts = read_method_starts(&tables)?;
+    members::validate_list_starts(&method_starts, tables.row_count(table::METHOD_DEF))?;
+    let mut attrs = members::CustomAttributeIndex::build(&md, &tables, &method_starts)?;
+    Ok(AssemblyScope {
+        references,
+        type_refs,
+        member_refs,
+        assembly_attributes: attrs.take(table::ASSEMBLY, 1),
+    })
+}
+
 /// Build the `TypeRef` arena, recording on each row whether its resolution
 /// scope is one this reader models (§ refuse-loudly summary). A scope outside
 /// the subset is stored, not propagated — see [`UnsupportedScope`].

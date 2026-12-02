@@ -7,6 +7,7 @@
 //! `MSBuildAssemblyVersion` is reserved, so nothing displaces it.
 
 use super::*;
+use std::cell::RefCell;
 use tempfile::TempDir;
 
 /// A canonical-layout SDK under `tmp/dotnet/sdk/<version>`, and its resolver.
@@ -393,4 +394,309 @@ fn a_later_sdk_does_not_seed_the_assembly_version_the_first_declined() {
             parse_file_with_sdk_env(&project_path, resolver, HashMap::new(), HashMap::new());
         assert_eq!(committed_seen(&result), expected, "first SDK {first}");
     }
+}
+
+/// `Seen`, the body's copy of `$(MSBuildVersion)`.
+const COPY_MSBUILD_VERSION: &str = "<PropertyGroup><Seen>$(MSBuildVersion)</Seen></PropertyGroup>";
+
+/// A toolset reader standing in for the caller's: it reads the version
+/// directory's `Microsoft.Build.dll` through the evaluation's observer, takes
+/// the file's text for the assembly's `[AssemblyFileVersion]`, and records the
+/// directory it was asked about.
+fn text_reader(
+    asked: &RefCell<Vec<PathBuf>>,
+) -> impl Fn(&Path, &crate::observed::Observer) -> Option<crate::MsbuildVersion> + '_ {
+    move |version_dir: &Path, observer: &crate::observed::Observer| {
+        asked.borrow_mut().push(version_dir.to_path_buf());
+        let bytes = crate::observed::read_prefix(
+            observer,
+            &version_dir.join("Microsoft.Build.dll"),
+            1 << 20,
+        )
+        .ok()?;
+        crate::MsbuildVersion::from_file_version(std::str::from_utf8(&bytes).ok()?)
+    }
+}
+
+/// `project_path` walked with `resolver`, the `environment`, and the toolset
+/// reader `toolset`, through both entry points and the soundness sweep.
+fn parse_with_toolset<F>(
+    project_path: &Path,
+    resolver: F,
+    environment: HashMap<String, String>,
+    toolset: Option<&crate::ToolsetResolver<'_>>,
+) -> ParsedProject
+where
+    F: Fn(&str) -> Result<SdkResolution, SdkResolveError>,
+{
+    let canon_project = canon(project_path);
+    let source = host_fs::read_to_string(project_path).unwrap();
+    let resolver = |name: &str, _observer: &crate::observed::Observer| resolver(name);
+    sound(&canon_project, |through| {
+        through
+            .evaluate_toolset(
+                &source,
+                &canon_project,
+                &HashMap::new(),
+                &environment,
+                Some(&resolver),
+                None,
+                toolset,
+            )
+            .expect("well-formed XML parses")
+    })
+}
+
+/// The SDK at `version` under `tmp`, with `file_version` as its
+/// `Microsoft.Build.dll`'s, or none.
+fn toolset_dll(tmp: &Path, version: &str, file_version: Option<&str>) {
+    if let Some(file_version) = file_version {
+        write_at(
+            &tmp.join("dotnet").join("sdk").join(version),
+            "Microsoft.Build.dll",
+            file_version,
+        );
+    }
+}
+
+/// The first canonical toolset's reader seeds `MSBuildVersion`, as MSBuild
+/// defines it: `major.minor.build` of the file version (#1201). It is asked
+/// about the canonical version directory, once.
+#[test]
+fn a_toolset_reader_seeds_the_msbuild_version() {
+    let tmp = TempDir::new().unwrap();
+    let resolver = canonical_sdk(tmp.path(), "10.0.401");
+    toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        &format!(r#"<Project Sdk="MySdk">{COPY_MSBUILD_VERSION}</Project>"#),
+    );
+    let asked = RefCell::new(Vec::new());
+    let reader = text_reader(&asked);
+    let result = parse_with_toolset(&project_path, resolver, HashMap::new(), Some(&reader));
+    assert_eq!(committed_seen(&result), Some("18.9.11"));
+    let version_dir = canon(&tmp.path().join("dotnet").join("sdk").join("10.0.401"));
+    assert!(
+        asked.borrow().iter().all(|dir| *dir == version_dir),
+        "asked about {:?}",
+        asked.borrow()
+    );
+}
+
+/// With no reader, or a reader that reads none, `MSBuildVersion` stays
+/// undefined, and a read of it is no commit.
+#[test]
+fn without_a_reading_the_msbuild_version_declines() {
+    for (why, file_version, with_reader) in [
+        ("no reader", Some("18.9.11.42413"), false),
+        ("no assembly", None, true),
+        ("two fields", Some("18.9"), true),
+        ("a prerelease label", Some("18.9.11-preview"), true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let resolver = canonical_sdk(tmp.path(), "10.0.401");
+        toolset_dll(tmp.path(), "10.0.401", file_version);
+        let project_path = write_at(
+            tmp.path(),
+            "Demo.fsproj",
+            &format!(r#"<Project Sdk="MySdk">{COPY_MSBUILD_VERSION}</Project>"#),
+        );
+        let asked = RefCell::new(Vec::new());
+        let reader = text_reader(&asked);
+        let result = parse_with_toolset(
+            &project_path,
+            resolver,
+            HashMap::new(),
+            with_reader.then_some(&reader as &crate::ToolsetResolver<'_>),
+        );
+        assert_eq!(committed_seen(&result), None, "{why}");
+        assert!(!result.property("Seen").is_exact(), "{why}");
+    }
+}
+
+/// The toolset is the first canonical SDK's: the reader is asked about its
+/// directory alone, and a later SDK's assembly seeds nothing, whether or not
+/// the first's reads.
+#[test]
+fn the_reader_is_asked_about_the_first_toolset_only() {
+    for (first_version, expected) in [(Some("18.0.11.42308"), Some("18.0.11")), (None, None)] {
+        let tmp = TempDir::new().unwrap();
+        let sdk_root = |version: &str, name: &str| {
+            let root = tmp
+                .path()
+                .join("dotnet")
+                .join("sdk")
+                .join(version)
+                .join("Sdks")
+                .join(name)
+                .join("Sdk");
+            let props = write_at(&root, "Sdk.props", "<Project/>");
+            let targets = write_at(&root, "Sdk.targets", "<Project/>");
+            SdkPaths {
+                root,
+                props,
+                targets,
+            }
+        };
+        let first_sdk = sdk_root("10.0.112", "First");
+        let later_sdk = sdk_root("10.0.401", "Later");
+        toolset_dll(tmp.path(), "10.0.112", first_version);
+        toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+        let resolver = move |name: &str| match name {
+            "First" => Ok(SdkResolution::from(first_sdk.clone())),
+            "Later" => Ok(SdkResolution::from(later_sdk.clone())),
+            _ => Err(SdkResolveError::NotFound),
+        };
+        let project_path = write_at(
+            tmp.path(),
+            "Demo.fsproj",
+            &format!(
+                r#"<Project Sdk="First">
+  <Import Sdk="Later" Project="Sdk.props" />
+  {COPY_MSBUILD_VERSION}
+</Project>"#
+            ),
+        );
+        let asked = RefCell::new(Vec::new());
+        let reader = text_reader(&asked);
+        let result = parse_with_toolset(&project_path, resolver, HashMap::new(), Some(&reader));
+        assert_eq!(
+            committed_seen(&result),
+            expected,
+            "first toolset's assembly {first_version:?}"
+        );
+        let first_dir = canon(&tmp.path().join("dotnet").join("sdk").join("10.0.112"));
+        assert!(
+            !asked.borrow().is_empty() && asked.borrow().iter().all(|dir| *dir == first_dir),
+            "asked about {:?}",
+            asked.borrow()
+        );
+    }
+}
+
+/// The name is reserved: the environment does not displace the seed
+/// (MSB4004), and a read before the SDK resolves, where MSBuild already
+/// holds the value but the walk does not, is no commit.
+#[test]
+fn nothing_displaces_the_msbuild_version_and_an_earlier_read_declines() {
+    let tmp = TempDir::new().unwrap();
+    toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        &format!(
+            r#"<Project>
+  <PropertyGroup><Early>$(MSBuildVersion)</Early></PropertyGroup>
+  <Import Sdk="MySdk" Project="Sdk.props" />
+  {COPY_MSBUILD_VERSION}
+</Project>"#
+        ),
+    );
+    let env = HashMap::from([("MSBuildVersion".to_string(), "9.9.9".to_string())]);
+    let asked = RefCell::new(Vec::new());
+    let reader = text_reader(&asked);
+    let result = parse_with_toolset(
+        &project_path,
+        canonical_sdk(tmp.path(), "10.0.401"),
+        env,
+        Some(&reader),
+    );
+    assert_eq!(committed_seen(&result), Some("18.9.11"));
+    assert!(
+        !result.property("Early").is_exact(),
+        "{:?}",
+        result.property("Early")
+    );
+}
+
+/// The evaluation probe walks with the toolset reader too
+/// (`test_support::parse_fsproj_reads`): with one present it reads the seeded
+/// `MSBuildVersion`, and leaves the project the unprobed walk publishes.
+#[test]
+fn the_probe_walks_with_the_toolset_reader() {
+    let tmp = TempDir::new().unwrap();
+    toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        &format!(r#"<Project Sdk="MySdk">{COPY_MSBUILD_VERSION}</Project>"#),
+    );
+    let asked = RefCell::new(Vec::new());
+    let reader = text_reader(&asked);
+    let unprobed = parse_with_toolset(
+        &project_path,
+        canonical_sdk(tmp.path(), "10.0.401"),
+        HashMap::new(),
+        Some(&reader),
+    );
+    let canon_project = canon(&project_path);
+    let source = host_fs::read_to_string(&project_path).unwrap();
+    let sdk = canonical_sdk(tmp.path(), "10.0.401");
+    let resolver = |name: &str, _observer: &crate::observed::Observer| sdk(name);
+    let probe = crate::evaluator::reads::ReadProbe {
+        properties: vec!["MSBuildVersion".to_owned()],
+        item_types: Vec::new(),
+        targets: Vec::new(),
+        execute: None,
+    };
+    let (probed, reads) = crate::test_support::parse_fsproj_reads(
+        &crate::ProjectFile::buffer(&canon_project, &source)
+            .expect("a project path spelt as its full path"),
+        &HashMap::new(),
+        &HashMap::new(),
+        Some(&resolver),
+        None,
+        Some(&reader),
+        None,
+        &probe,
+    )
+    .expect("well-formed XML parses");
+    assert_eq!(committed_seen(&probed), Some("18.9.11"));
+    assert_eq!(
+        reads.properties["MSBuildVersion"].value(),
+        Some("18.9.11"),
+        "{:?}",
+        reads.properties["MSBuildVersion"]
+    );
+    assert_eq!(probed.properties, unprobed.properties);
+}
+
+/// The reader is asked once per evaluation, though the evaluation walks twice:
+/// the project below rewrites `P` after a refusal, and `K`'s text names its
+/// throws apart in the two walks, so the second walk runs (as
+/// [`another_names_rewrite_leaves_a_seed_doubted`] shows).
+#[test]
+fn the_reader_is_asked_once_however_many_walks() {
+    let tmp = TempDir::new().unwrap();
+    let resolver = canonical_sdk(tmp.path(), "10.0.401");
+    toolset_dll(tmp.path(), "10.0.401", Some("18.9.11.42413"));
+    let project_path = write_at(
+        tmp.path(),
+        "Demo.fsproj",
+        "<Project>\
+         <PropertyGroup><MSBuildExtensionsPath32>1.0</MSBuildExtensionsPath32>\
+         <MSBuildExtensionsPath32>$([System.String]::Copy('1.0'))</MSBuildExtensionsPath32>\
+         <P>@(J)</P><P>z</P><S>a</S></PropertyGroup>\
+         <Import Project=\"Sdk.props\" Sdk=\"MySdk\" />\
+         <ItemGroup><I Include=\"$([MSBuild]::VersionEquals('$(MSBuildExtensionsPath32)', '1.0'))$(S[9])\" />\
+         <K Include=\"$(P[9])$(S[9])\" /></ItemGroup>\
+         <PropertyGroup><Seen>$(MSBuildVersion)</Seen></PropertyGroup></Project>",
+    );
+    let asked = RefCell::new(Vec::new());
+    let reader = text_reader(&asked);
+    let source = host_fs::read_to_string(&project_path).unwrap();
+    let canon_project = canon(&project_path);
+    let resolver = |name: &str, _observer: &crate::observed::Observer| resolver(name);
+    crate::parse_fsproj_with_imports(
+        &crate::ProjectFile::buffer(&canon_project, &source)
+            .expect("a project path spelt as its full path"),
+        &HashMap::new(),
+        &HashMap::new(),
+        Some(&resolver),
+        None,
+        Some(&reader),
+    )
+    .expect("well-formed XML parses");
+    assert_eq!(asked.borrow().len(), 1, "asked {:?}", asked.borrow());
 }

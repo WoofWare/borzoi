@@ -448,6 +448,7 @@ fn sweep(
                 None,
                 None,
                 None,
+                None,
                 &probe,
             )
             .expect("well-formed");

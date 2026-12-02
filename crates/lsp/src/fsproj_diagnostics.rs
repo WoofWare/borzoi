@@ -296,15 +296,25 @@ fn parse_buffer(
     match disc {
         Some(d) => {
             let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
+            let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+                &|dir, observer| d.toolset_msbuild_version(dir, observer);
             parse_fsproj_with_imports(
                 project,
                 extras,
                 environment,
                 Some(resolver),
                 Some(glob_resolver),
+                Some(toolset_resolver),
             )
         }
-        None => parse_fsproj_with_imports(project, extras, environment, None, Some(glob_resolver)),
+        None => parse_fsproj_with_imports(
+            project,
+            extras,
+            environment,
+            None,
+            Some(glob_resolver),
+            None,
+        ),
     }
     .inspect(crate::observed::report_evaluation)
     .inspect(|parsed| observer.absorb((parsed.read_set.clone(), parsed.read_counts)))

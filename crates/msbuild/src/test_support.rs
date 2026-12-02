@@ -318,6 +318,9 @@ pub use crate::evaluator::reads::{
 /// would read them. The restore-cone census reports these reads against
 /// MSBuild's (stage A₁.3a of `docs/nuget-dgspec-boundary-plan.md`).
 ///
+/// `toolset_resolver` reads the toolset's MSBuild version, as the LSP's does
+/// ([`crate::ToolsetResolver`]).
+///
 /// `startup_directory` is the working directory of the build process the
 /// evaluation models, which MSBuild exposes as `MSBuildStartupDirectory`: the
 /// directory the restore cone's `dotnet` starts in. `None` models a build
@@ -329,6 +332,7 @@ pub fn parse_fsproj_reads(
     environment: &std::collections::HashMap<String, String>,
     sdk_resolver: Option<&crate::SdkResolver<'_>>,
     glob_resolver: Option<&crate::GlobResolver<'_>>,
+    toolset_resolver: Option<&crate::ToolsetResolver<'_>>,
     startup_directory: Option<&std::path::Path>,
     probe: &ReadProbe,
 ) -> Result<(crate::ParsedProject, EvaluationReads), crate::ParseError> {
@@ -338,6 +342,7 @@ pub fn parse_fsproj_reads(
         environment,
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         startup_directory,
         Some(probe),
     )?;

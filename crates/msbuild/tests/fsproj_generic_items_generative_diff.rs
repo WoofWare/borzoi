@@ -364,6 +364,7 @@ fn check(oracle: &mut Oracle, xml: &str, gated: bool, tally: &mut Tally) {
         None,
         None,
         None,
+        None,
         &probe,
     )
     .unwrap();
@@ -579,6 +580,7 @@ fn a_body_with_line_ends_or_references_is_compared() {
                 .expect("a project path spelt as its full path"),
             &HashMap::new(),
             &common::oracle_environment(),
+            None,
             None,
             None,
             None,

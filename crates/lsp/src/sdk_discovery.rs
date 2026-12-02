@@ -70,9 +70,9 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use borzoi_msbuild::{
-    GlobalJsonError, SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion, UndecidedGlobalJson,
-    VersionSpec, find_global_json, nuget_package_version, parse_global_json, resolve_sdk,
-    running_sdk_dir, workloads,
+    GlobalJsonError, MsbuildVersion, SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion,
+    UndecidedGlobalJson, VersionSpec, find_global_json, nuget_package_version, parse_global_json,
+    resolve_sdk, running_sdk_dir, workloads,
 };
 use borzoi_nuget::settings::{
     GlobalPackagesFolderDecline, SettingsFs, global_packages_folder_with,
@@ -489,6 +489,15 @@ impl SdkDiscovery {
     /// Every file-system query it makes goes through `observer`: an
     /// evaluation that resolves its SDKs through this discovery depends on
     /// them as on its own reads.
+    ///
+    /// The build it models is one started in the project's directory, as an
+    /// IDE's design-time build is. The `dotnet` host picks the SDK that runs
+    /// a build by the `global.json` it finds upward from its working
+    /// directory, which for that build is the walk above, so the MSBuild
+    /// whose version an evaluation reads ([`Self::toolset_msbuild_version`])
+    /// is the running SDK's of the first root picked. A build started in
+    /// another directory runs whichever SDK that directory picks, which is
+    /// outside the model.
     pub fn for_project(
         project_path: &Path,
         env: &SdkDiscoveryEnv,
@@ -749,6 +758,61 @@ impl SdkDiscovery {
         workloads::ProcessArchitecture::of_executable(&header)
     }
 
+    /// The evaluation's [`borzoi_msbuild::ToolsetResolver`]: the MSBuild
+    /// version of `version_dir` ([`read_toolset_msbuild_version`]), where it is
+    /// the SDK hostfxr runs, as [`Self::resolve`] picks it (the first root's
+    /// [`running_sdk_dir`] that is not `NotFound` or `VersionNotSatisfied`),
+    /// canonical, and `None` for any other directory. The walk names the
+    /// toolset by an import path's shape, which a directory other than the
+    /// running SDK can share (a NuGet package under `…/sdk/<version>/Sdks/…`,
+    /// say): that one's assembly is not the MSBuild evaluating the project.
+    ///
+    /// The root picked must also be the host root, the install the host runs: a
+    /// host older than .NET 10 ignores `global.json`'s `sdk.paths` and runs
+    /// from its own root, so an SDK `sdk.paths` routes to elsewhere may not be
+    /// the one running, and reads none (#1238). Every query goes through
+    /// `observer`.
+    pub fn toolset_msbuild_version(
+        &self,
+        version_dir: &Path,
+        observer: &Observer,
+    ) -> Option<MsbuildVersion> {
+        if self.unmodelled_sdks_path_override.is_some() {
+            return None;
+        }
+        let mut running = None;
+        for root in &self.roots {
+            match running_sdk_dir(root, Some(&self.spec), observer) {
+                Ok(dir) => {
+                    if self.host_root.as_ref() != Some(root) {
+                        return None;
+                    }
+                    running = Some(dir);
+                    break;
+                }
+                Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {}
+                Err(SdkResolveError::UnsupportedLayout { .. }) => return None,
+            }
+        }
+        let running = borzoi_msbuild::observed::canonicalize(observer, &running?).ok()?;
+        if running != version_dir {
+            return None;
+        }
+        // The reading is graded against `dotnet msbuild -getProperty`, which
+        // MSBuild 17.8 introduced (SDK 8), so SDKs before 8 are no SDKs the
+        // census grades: their toolset declines, which costs nothing on a
+        // supported install (#1275).
+        let major = version_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(borzoi_msbuild::SdkVersion::parse)
+            .map(|version| version.major());
+        if major.is_none_or(|major| major < MIN_GRADED_SDK_MAJOR) {
+            return None;
+        }
+        read_toolset_msbuild_version(version_dir, observer)
+    }
+
     /// The ordered list of SDK install roots [`Self::resolve`] consults.
     /// Empty when an explicit `paths: []` (or all-`$host$` with host
     /// resolution failed) leaves no usable root; queries on an
@@ -997,3 +1061,36 @@ fn build_env_sdks_path_override(build_environment: &HashMap<String, String>) -> 
 
 #[cfg(test)]
 mod tests;
+
+/// The lowest SDK major version whose toolset [`SdkDiscovery::toolset_msbuild_version`]
+/// commits a `MSBuildVersion` for: the first whose MSBuild has
+/// `-getProperty`, through which `tests/all/toolset_msbuild_version_diff.rs`
+/// grades the reading.
+const MIN_GRADED_SDK_MAJOR: u64 = 8;
+
+/// The [`MsbuildVersion`] of the MSBuild a canonical .NET SDK version
+/// directory runs, as MSBuild defines its reserved `MSBuildVersion`: the
+/// `[AssemblyFileVersion]` of the `Microsoft.Build.dll` there, read by
+/// [`borzoi_assembly::assembly_file_version`] and taken to
+/// `major.minor.build` by [`MsbuildVersion::from_file_version`]. `None` (the
+/// name stays undefined, and its reads decline) where the assembly does not
+/// read, carries no such attribute, or spells it outside that closed domain.
+/// MSBuild replaces an unparsable one with a constant, which is not modelled.
+///
+/// The assembly is read whole through `observer`, as every assembly the LSP
+/// reads is ([`borzoi_msbuild::observed::read_stamped`]), so it lands in the
+/// evaluation's read set as its stamp, which a `stat` validates; its size is
+/// not bounded, as no LSP binary read's is (#1259).
+/// `tests/all/toolset_msbuild_version_diff.rs` holds it to
+/// `dotnet msbuild -getProperty:MSBuildVersion` under every SDK it can run.
+/// An evaluation asks it through [`SdkDiscovery::toolset_msbuild_version`],
+/// which reads only the running SDK's.
+pub fn read_toolset_msbuild_version(
+    version_dir: &Path,
+    observer: &Observer,
+) -> Option<MsbuildVersion> {
+    let bytes =
+        borzoi_msbuild::observed::read_stamped(observer, &version_dir.join("Microsoft.Build.dll"))
+            .ok()?;
+    MsbuildVersion::from_file_version(&borzoi_assembly::assembly_file_version(&bytes).ok()??)
+}

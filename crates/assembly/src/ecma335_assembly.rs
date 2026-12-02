@@ -28,9 +28,10 @@ use crate::reader::{
     AssemblyRefId, CallConv, Constant, CustomMod, DeclSemantics, DecodedAttribute,
     DecodedMethodSig, EnumWidths, Error as ReaderError, Event as RawEvent, Field as RawField,
     FixedArg, GenericParam, Image, IntegralParam, IntegralWidth, MemberAccess, Method, MethodSig,
-    ModifiedType, NamedKind, Param, Primitive as SigPrimitive, Property as RawProperty,
-    RawAttribute, RefScope, RetType, SigError, TypeDef, TypeDefId, TypeName, TypeRefId, TypeScope,
-    TypeSig, Variance as RawVariance, parse,
+    ModifiedType, NamedKind, NoMemberRefAttribute, Param, Primitive as SigPrimitive,
+    Property as RawProperty, RawAttribute, RefScope, RetType, SigError, TypeDef, TypeDefId,
+    TypeName, TypeRefId, TypeScope, TypeSig, Variance as RawVariance, decode_member_ref_attribute,
+    parse, read_assembly_scope,
 };
 use crate::view::{EcmaView, FSharpResource};
 use std::collections::HashSet;
@@ -5174,6 +5175,120 @@ fn project_identity(raw: &RawAssemblyIdentity) -> AssemblyIdentity {
         },
         public_key_token: public_key_token(raw),
     }
+}
+
+/// The assemblies whose `System.Reflection.AssemblyFileVersionAttribute` is
+/// the runtime's own, by name and public-key token: the reference assembly
+/// `System.Runtime` and the facades a reference to which the runtime resolves
+/// to `System.Private.CoreLib`'s type, and that implementation itself.
+const CORE_LIBRARIES: [(&str, [u8; 8]); 4] = [
+    (
+        "System.Runtime",
+        [0xb0, 0x3f, 0x5f, 0x7f, 0x11, 0xd5, 0x0a, 0x3a],
+    ),
+    (
+        "System.Private.CoreLib",
+        [0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e],
+    ),
+    ("mscorlib", [0xb7, 0x7a, 0x5c, 0x56, 0x19, 0x34, 0xe0, 0x89]),
+    (
+        "netstandard",
+        [0xcc, 0x7b, 0x13, 0xff, 0xcd, 0x2d, 0xdd, 0x51],
+    ),
+];
+
+/// The `[AssemblyFileVersion]` string of the assembly in `bytes`, where it
+/// can be established: what .NET's
+/// `Assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()` reads, and
+/// what MSBuild defines its reserved `MSBuildVersion` from, for its own
+/// `Microsoft.Build.dll` (`MSBuildAssemblyFileVersion`). Read from the
+/// assembly's manifest, references and attributes alone, without the type and
+/// member walk [`Ecma335Assembly::parse`] makes.
+///
+/// `Ok(Some)` only for exactly one assembly attribute of the runtime's own
+/// type, instantiated as reflection instantiates it:
+/// - its constructor is a `MemberRef` named `.ctor` of a `TypeRef` named
+///   `System.Reflection.AssemblyFileVersionAttribute`, whose scope is a
+///   reference to a core library (`System.Runtime`, `System.Private.CoreLib`,
+///   `mscorlib` or `netstandard`), culture-neutral, with its public-key token,
+///   and with no flag that may change what it binds to (`Retargetable`, a
+///   content type);
+/// - the constructor's signature is an instance method of the default calling
+///   convention returning `void`, of one unmodified `string` parameter;
+/// - the blob holds that one string, not null, and no named argument.
+///
+/// An attribute of a type this image defines, under that name or another, is
+/// not counted: a namesake is another type, and the runtime's own type, which
+/// `System.Private.CoreLib` defines, is not established here. An attribute
+/// whose constructor's type is not read (a `MemberRef` of a `TypeSpec`, which
+/// may instantiate the runtime's type) makes it `Ok(None)`. `Ok(None)` makes
+/// no claim: the attribute may be absent, or present in a form this does not
+/// read. `Err` only for an image the reader cannot read.
+pub fn assembly_file_version(bytes: &[u8]) -> Result<Option<String>, ImportError> {
+    const NAMESPACE: &str = "System.Reflection";
+    const NAME: &str = "AssemblyFileVersionAttribute";
+    let scope = read_assembly_scope(bytes).map_err(|e| match e {
+        ReaderError::NoCliHeader => ImportError::NotAManagedAssembly,
+        e => ImportError::UnsupportedEcmaLayout {
+            detail: format!("assembly reader: {e}"),
+        },
+    })?;
+    let named = |name: &TypeName| name.namespace == NAMESPACE && name.name == NAME;
+    let string_ctor = |name: &str, sig: Option<&DecodedMethodSig>| {
+        name == ".ctor"
+            && sig.is_some_and(|sig| {
+                sig.has_this
+                    && !sig.explicit_this
+                    && sig.calling_convention == CallConv::Default
+                    && matches!(&sig.return_type, RetType::Void(mods) if mods.is_empty())
+                    && matches!(
+                        sig.param_types.as_slice(),
+                        [ModifiedType { mods, ty: TypeSig::Primitive(SigPrimitive::String) }]
+                            if mods.is_empty()
+                    )
+            })
+    };
+    let widths = EnumWidths::new();
+    let mut found: Option<String> = None;
+    for raw in &scope.assembly_attributes {
+        let attribute =
+            match decode_member_ref_attribute(raw, &scope.type_refs, &scope.member_refs, &widths) {
+                Ok(attribute) => attribute,
+                Err(NoMemberRefAttribute::Defined) => continue,
+                Err(NoMemberRefAttribute::Unread) => return Ok(None),
+            };
+        if !named(&attribute.owner) {
+            continue;
+        }
+        let core = match attribute.owner_scope {
+            Some(RefScope::AssemblyRef(AssemblyRefId(a))) => {
+                scope.references.get(a as usize).is_some_and(|reference| {
+                    reference.culture.is_empty()
+                        && !reference.flagged
+                        && CORE_LIBRARIES.iter().any(|(name, token)| {
+                            reference.name.eq_ignore_ascii_case(name)
+                                && public_key_token(reference) == Some(*token)
+                        })
+                })
+            }
+            _ => false,
+        };
+        if !core || !string_ctor(&attribute.ctor_name, attribute.ctor_signature.as_ref()) {
+            return Ok(None);
+        }
+        let Ok(decoded) = attribute.decoded else {
+            return Ok(None);
+        };
+        let ([FixedArg::String(Some(value))], []) =
+            (decoded.fixed_args.as_slice(), decoded.named_args.as_slice())
+        else {
+            return Ok(None);
+        };
+        if found.replace(value.clone()).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(found)
 }
 
 /// The 8-byte `PublicKeyToken` for an identity, or `None` when unsigned.

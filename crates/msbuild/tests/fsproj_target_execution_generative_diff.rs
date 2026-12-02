@@ -398,6 +398,7 @@ fn check(oracle: &mut Oracle, xml: &str, tally: &mut Tally) {
         None,
         None,
         None,
+        None,
         &probe,
     )
     .unwrap();
@@ -546,6 +547,7 @@ fn an_empty_request_declines() {
             .expect("a project path spelt as its full path"),
         &HashMap::new(),
         &common::oracle_environment(),
+        None,
         None,
         None,
         None,

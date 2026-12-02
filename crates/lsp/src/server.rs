@@ -457,11 +457,15 @@ impl State {
     /// [`Workspace::hint`]), and an env that read the stamp of a DLL it
     /// names is dropped, since a stamp cannot be asked again
     /// ([`crate::semantic::SemanticState::hint_assembly_paths`]). What is left
-    /// here is what the event owes the client, and the inputs nothing records:
+    /// here is what the event owes the client, and the inputs nothing records.
+    /// Every event, of any class, makes the next confirmation of every
+    /// evaluation cover the installed contents it trusts
+    /// ([`Workspace::note_watch_event`]): an evaluation may have read the
+    /// changed file whatever its name, a toolset's `Microsoft.Build.dll`
+    /// among them.
     ///
     /// - A `Structural` change (a `.fsproj` / `Directory.Build.*` /
-    ///   `global.json` / `project.assets.json`) makes the next confirmation
-    ///   of every evaluation cover the installed contents it trusts
+    ///   `global.json` / `project.assets.json`) ends the projects generation
     ///   ([`Workspace::note_structural_event`]), drops each env whose reads
     ///   are not all recorded, and requests a republish of every open buffer
     ///   and both refreshes — its `DefineConstants` may have moved.
@@ -491,6 +495,12 @@ impl State {
         self.docs.hint(hinted.iter().map(PathBuf::as_path));
         self.workspace.hint(hinted.iter().map(PathBuf::as_path));
         self.semantic.hint_assembly_paths(&hinted);
+        // An evaluation may have read the changed file whatever its class
+        // (a toolset's `Microsoft.Build.dll` among its installed contents),
+        // so every event owes the installed contents a confirmation.
+        if !changes.is_empty() {
+            self.workspace.note_watch_event();
+        }
         for change in changes {
             match classify_change(&change.uri, change.typ) {
                 ChangeClass::Structural => structural = true,
@@ -3961,6 +3971,67 @@ mod tests {
             "a csproj existence change can fix/break an open fsproj's \
              reference diagnostics, so it must republish"
         );
+    }
+
+    /// A watched change to any file an evaluation may have read makes every
+    /// cached evaluation confirm its installed contents (the reads it trusts
+    /// until a watch event, `partition_reads`) at its next validation,
+    /// whatever the file's class: an evaluation reads `.props` and
+    /// `.targets`, a toolset's `Microsoft.Build.dll` (its `MSBuildVersion`),
+    /// sources (by glob), and files of names no class covers. For each class
+    /// of path, one watched change leaves the primed evaluation owing that
+    /// confirmation.
+    #[test]
+    fn every_watched_change_owes_the_installed_contents_a_confirmation() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("App.fsproj");
+        let file = tmp.path().join("Lib.fs");
+        fs::write(&proj, fsproj_define_compile("ALPHA", "Lib.fs")).unwrap();
+        fs::write(&file, "let x = 1\n").unwrap();
+        let sdk = tmp.path().join("dotnet").join("sdk").join("10.0.100");
+        let cases = [
+            (
+                "a project file",
+                changed(Uri::from_file_path(&proj).unwrap()),
+            ),
+            (
+                "an SDK import",
+                changed(Uri::from_file_path(sdk.join("Sdk.props")).unwrap()),
+            ),
+            (
+                "a toolset assembly",
+                changed(Uri::from_file_path(sdk.join("Microsoft.Build.dll")).unwrap()),
+            ),
+            (
+                "a source's content",
+                changed(Uri::from_file_path(&file).unwrap()),
+            ),
+            (
+                "a C# project's content",
+                changed(Uri::from_file_path(tmp.path().join("Lib.csproj")).unwrap()),
+            ),
+            (
+                "a file of no class",
+                changed(Uri::from_file_path(sdk.join("KnownWorkloadManifests.txt")).unwrap()),
+            ),
+        ];
+        for (what, event) in cases {
+            let mut state = State::default();
+            state.begin_generation();
+            assert!(state.workspace.symbols_for(&file).contains("ALPHA"));
+            state.end_generation();
+            assert_eq!(
+                state.workspace.caches_owe_installed_confirmation(),
+                Some(false),
+                "{what}: precondition, a primed evaluation owes nothing"
+            );
+            state.apply_watched_changes(&[event]);
+            assert_eq!(
+                state.workspace.caches_owe_installed_confirmation(),
+                Some(true),
+                "{what}: a watched change left the evaluation trusting its installed contents"
+            );
+        }
     }
 
     /// A referenced-assembly change is narrower than a structural one: the

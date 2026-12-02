@@ -243,6 +243,7 @@ fn ours(project: &Path, startup_directory: Option<&Path>) -> Ours {
         &common::oracle_environment(),
         None,
         None,
+        None,
         startup_directory,
         &probe,
     )

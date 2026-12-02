@@ -49,7 +49,7 @@ pub use display::{
     format_member_untyped, format_nullable_type, format_type, fsharp_alias, join_quoted,
 };
 // The public ECMA-335 assembly view, backed by the in-crate reader.
-pub use ecma335_assembly::Ecma335Assembly;
+pub use ecma335_assembly::{Ecma335Assembly, assembly_file_version};
 pub use error::ImportError;
 pub use existence::{
     ExistenceIndex, ExtensionRow, IlTypeRow, IlVisibility, IndexLayer, PickleLayer,

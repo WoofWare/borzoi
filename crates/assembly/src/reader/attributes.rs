@@ -247,6 +247,91 @@ impl Image {
     }
 }
 
+/// An attribute whose constructor is a `MemberRef` of a type another image
+/// defines: the type, the scope its `TypeRef` names (`None` for one outside
+/// the modelled subset), the constructor's name and signature, and the
+/// decoded blob.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MemberRefAttribute {
+    pub(crate) owner: TypeName,
+    pub(crate) owner_scope: Option<super::model::RefScope>,
+    pub(crate) ctor_name: String,
+    pub(crate) ctor_signature: Option<super::signature::DecodedMethodSig>,
+    pub(crate) decoded: Result<DecodedAttribute, AttrError>,
+}
+
+/// Why an attribute is no [`MemberRefAttribute`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NoMemberRefAttribute {
+    /// Its constructor is of a type this image defines: a `MethodDef`, or a
+    /// `MemberRef` whose parent is a `TypeDef`.
+    Defined,
+    /// Its constructor is a `MemberRef` whose parent names no one type in the
+    /// arenas ([`MemberRefParent::Other`]: a `TypeSpec`, which may instantiate
+    /// any type, a `ModuleRef`, a vararg `MethodDef`), or a row outside them:
+    /// which type it constructs is not read.
+    Unread,
+}
+
+/// `raw` as a [`MemberRefAttribute`], against the arenas of an
+/// [`AssemblyScope`](super::typedefs::AssemblyScope), or why it is none. An
+/// enum-typed parameter's type is named through `type_refs`; one defined in
+/// this image has no name there, and its width is not known.
+pub(crate) fn decode_member_ref_attribute(
+    raw: &RawAttribute,
+    type_refs: &[super::model::TypeRef],
+    member_refs: &[super::model::MemberRef],
+    widths: &EnumWidths,
+) -> Result<MemberRefAttribute, NoMemberRefAttribute> {
+    let MemberHandle::MemberRef(MemberRefId(id)) = raw.ctor else {
+        return Err(NoMemberRefAttribute::Defined);
+    };
+    let member_ref = member_refs
+        .get(id as usize)
+        .ok_or(NoMemberRefAttribute::Unread)?;
+    let r = match member_ref.parent {
+        MemberRefParent::TypeRef(TypeRefId(r)) => r,
+        MemberRefParent::TypeDef(_) => return Err(NoMemberRefAttribute::Defined),
+        MemberRefParent::Other => return Err(NoMemberRefAttribute::Unread),
+    };
+    let owner_row = type_refs
+        .get(r as usize)
+        .ok_or(NoMemberRefAttribute::Unread)?;
+    let owner = owner_row.name.clone();
+    let owner_scope = owner_row.scope.as_ref().ok().copied();
+    let ctor_name = member_ref.name.clone();
+    let sig = match member_ref.signature.as_ref() {
+        Ok(sig) => sig,
+        Err(e) => {
+            return Ok(MemberRefAttribute {
+                owner,
+                owner_scope,
+                ctor_name,
+                ctor_signature: None,
+                decoded: Err(AttrError::BadCtorSignature(*e)),
+            });
+        }
+    };
+    let unnamed = TypeName {
+        namespace: String::new(),
+        name: String::new(),
+    };
+    let resolve = |scope: &TypeScope| match *scope {
+        TypeScope::Reference(TypeRefId(r)) => type_refs
+            .get(r as usize)
+            .map_or_else(|| unnamed.clone(), |t| t.name.clone()),
+        TypeScope::Definition(_) => unnamed.clone(),
+    };
+    let decoded = decode_blob(&raw.blob, &sig.param_types, owner.clone(), &resolve, widths);
+    Ok(MemberRefAttribute {
+        owner,
+        owner_scope,
+        ctor_name,
+        ctor_signature: Some(sig.clone()),
+        decoded,
+    })
+}
+
 /// Decode a custom-attribute blob given the constructor's parameter types. The
 /// `resolve` callback maps an enum-typed parameter's scope to its type name (for
 /// the [`EnumWidths`] lookup). Pure and total over arbitrary bytes.

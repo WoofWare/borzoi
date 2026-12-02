@@ -221,6 +221,7 @@ crates/msbuild/tests/global_json_host_field_diff.rs	draws	global_json_fields=val
 crates/msbuild/tests/global_json_lookup_diff.rs	pending	2
 crates/msbuild/tests/item_expression_separator_grid.rs	not-applicable	a closed table of item-expression forms whose arguments hold a separator, over Compile and ProjectReference and both glob seams, each held to MSBuild; the forms are the dimension, so no value is drawn from a hostile alphabet
 crates/msbuild/tests/metadata_property_value_diff.rs	draws	compile_order_property_values=value
+crates/msbuild/tests/msbuild_version_parse_diff.rs	draws	msbuild_version_parse=value
 crates/msbuild/tests/path_fixup_diff.rs	pending	2
 crates/msbuild/tests/path_fixup_expansion_diff.rs	pending	2
 crates/msbuild/tests/path_spelling_generative_diff.rs	pending	2

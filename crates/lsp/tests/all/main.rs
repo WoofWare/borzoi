@@ -65,6 +65,7 @@ mod sdk_resolution_oracle;
 mod sdk_resolution_override_classification;
 mod served_reference_grid;
 mod syntactic_diagnostics_diff;
+mod toolset_msbuild_version_diff;
 mod walk_stack_bound;
 mod watched_assembly_refresh_e2e;
 mod workspace_diagnostic_sweep;
