@@ -1629,6 +1629,9 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
         " xmlns=\"%(Identity)\"",
         " xmlns=\"%(Other)\"",
         " xmlns=\"$(Plain)\"",
+        // Spellings MSBuild reads again as XML, to `%(Identity)`.
+        " xmlns=\"%&lt;!--x--&gt;(Identity)\"",
+        " xmlns=\"&amp;#37;(Identity)\"",
     ];
     // A sibling reading item metadata: `(attribute, child)`.
     let references = [
@@ -1640,7 +1643,7 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
     let texts = ["$(Plain[9])", "x"];
     let mut failures = Vec::new();
     let mut cells = BTreeSet::new();
-    let (mut rejected, mut accepted, mut claimed) = (0u32, 0u32, 0u32);
+    let (mut rejected, mut accepted, mut claimed, mut fixtures) = (0u32, 0u32, 0u32, 0u32);
     for xmlns in namespaces {
         for (reference_attribute, reference_child) in references {
             for spec in specs {
@@ -1679,6 +1682,7 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
                                     "{REACH_PROPERTIES}\n    {seed}\n  </ItemGroup>\n  <ItemGroup{group}>{item}</ItemGroup>\n  <ItemGroup>"
                                 );
                                 let fixture = project_fixture(&body);
+                                fixtures += 1;
                                 for (version, code, ours) in msbuild_rejects(&fixture) {
                                     match (&code, ours) {
                                         (Some(_), None) => failures.push(format!(
@@ -1713,8 +1717,8 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
         "the generator draws codex's witness: {witness}"
     );
     eprintln!(
-        "metadata reach grid: {} cells; per SDK verdict: {rejected} rejected, {accepted} \
-         evaluated, {claimed} rejections claimed certain",
+        "metadata reach grid: {} items in {fixtures} fixtures; per SDK verdict: {rejected} \
+         rejected, {accepted} evaluated, {claimed} rejections claimed certain",
         cells.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));

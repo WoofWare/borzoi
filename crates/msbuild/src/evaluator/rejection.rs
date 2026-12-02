@@ -2597,11 +2597,14 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
         };
         // A namespace declaration is a metadatum too, which `roxmltree`
         // keeps out of the attributes (`xmlns="%(Identity)"` batches the
-        // item's metadata per item as a sibling's read does, #1263).
+        // item's metadata per item as a sibling's read does, #1263). MSBuild
+        // reads its value again as XML, as it does a metadatum attribute's
+        // (`%&lt;!--x--&gt;(Identity)` being `%(Identity)`): one holding
+        // markup or a reference the walk does not read, so counts as reading.
         let per_item = item.attributes().any(|a| attribute_reads(item, &a))
-            || namespace_declarations(item)
-                .iter()
-                .any(|(_, value)| reads_items(Some(value.as_str())))
+            || namespace_declarations(item).iter().any(|(_, value)| {
+                reads_items((!value.contains(['<', '&'])).then_some(value.as_str()))
+            })
             || item.children().filter(Node::is_element).any(|metadata| {
                 reads_items(element_inner_contents(metadata).as_deref())
                     || metadata
