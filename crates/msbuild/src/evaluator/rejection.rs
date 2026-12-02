@@ -2315,15 +2315,23 @@ fn note_namespace_declaration(node: Node<'_, '_>, state: &mut State<'_>, of: Met
 /// start tag's order: attributes to MSBuild, which `roxmltree` keeps out of
 /// the attributes.
 fn namespace_declarations<'input>(node: Node<'_, 'input>) -> Vec<(&'input str, String)> {
-    super::loader::attribute_names(node)
+    let declarations: Vec<&'input str> = super::loader::attribute_names(node)
         .into_iter()
         .filter(|name| *name == "xmlns" || name.starts_with("xmlns:"))
+        .collect();
+    if declarations.is_empty() {
+        return Vec::new();
+    }
+    // Each prefix's binding nearest the element, read once.
+    let mut bindings: HashMap<Option<&str>, &str> = HashMap::new();
+    for namespace in node.namespaces() {
+        bindings.entry(namespace.name()).or_insert(namespace.uri());
+    }
+    declarations
+        .into_iter()
         .map(|declaration| {
             let prefix = declaration.strip_prefix("xmlns:");
-            let value = node
-                .namespaces()
-                .find(|ns| ns.name() == prefix)
-                .map_or(String::new(), |ns| ns.uri().to_owned());
+            let value = bindings.get(&prefix).map_or("", |uri| uri).to_owned();
             (declaration, value)
         })
         .collect()
@@ -2600,7 +2608,10 @@ fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
         // item's metadata per item as a sibling's read does, #1263). MSBuild
         // reads its value again as XML, as it does a metadatum attribute's
         // (`%&lt;!--x--&gt;(Identity)` being `%(Identity)`): one holding
-        // markup or a reference the walk does not read, so counts as reading.
+        // markup the walk does not read, so counts as reading. So does one
+        // holding a `&`, which MSBuild takes literally (it re-reads only
+        // text holding `<`, `item_pass::metadata_attribute`): a documented
+        // over-decline of certainty to possible (#1253).
         let per_item = item.attributes().any(|a| attribute_reads(item, &a))
             || namespace_declarations(item).iter().any(|(_, value)| {
                 reads_items((!value.contains(['<', '&'])).then_some(value.as_str()))

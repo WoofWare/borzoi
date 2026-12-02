@@ -1644,6 +1644,7 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
     let mut failures = Vec::new();
     let mut cells = BTreeSet::new();
     let (mut rejected, mut accepted, mut claimed, mut fixtures) = (0u32, 0u32, 0u32, 0u32);
+    let mut controls = 0u32;
     for xmlns in namespaces {
         for (reference_attribute, reference_child) in references {
             for spec in specs {
@@ -1703,6 +1704,28 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
                                     if code.is_some() && ours == Some(RejectionCertainty::Certain) {
                                         claimed += 1;
                                     }
+                                    // The control: a throwing metadatum on an
+                                    // item naming one, read by nothing, in a
+                                    // true group, is a certain rejection, an
+                                    // evaluation error, not the loader's.
+                                    let control = xmlns.is_empty()
+                                        && reference_attribute.is_empty()
+                                        && reference_child.is_empty()
+                                        && spec == "C.fs"
+                                        && text == "$(Plain[9])"
+                                        && operation == "Include"
+                                        && group_true;
+                                    if control {
+                                        controls += 1;
+                                        if code.as_deref() != Some("MSB4184")
+                                            || ours != Some(RejectionCertainty::Certain)
+                                        {
+                                            failures.push(format!(
+                                                "control: MSBuild {version} gives {code:?}, the \
+                                                 walk {ours:?}: {item}"
+                                            ));
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1726,6 +1749,12 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
     assert!(
         rejected > 0 && accepted > 0 && claimed > 0,
         "{rejected} / {accepted} / {claimed}"
+    );
+    // The control, attribute and child, under every SDK.
+    assert_eq!(
+        controls,
+        2 * shared().sdks.len() as u32,
+        "the control cells"
     );
 }
 
