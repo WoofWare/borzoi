@@ -1412,12 +1412,31 @@ fn walk_toolset_seeds(
 /// runs from it as the kernel resolves it; where `locate_dotnet_sdk` commits
 /// to a root for [`SDK`], it is the copy a build asking for [`SDK`] imports;
 /// and every toolset seed the walk reads through that root, a value or an
-/// exact absence, is the build's. A `NotFound` must be a build that fails; a
-/// decline makes no claim.
-/// Wherever the build runs a `dotnet.dll` that is a regular file in its
-/// entry, all three must commit.
+/// exact absence, is the build's. Every placement installs SDKs hostfxr
+/// selects, each holding [`SDK`], so neither lookup may say `NotFound` or
+/// `VersionNotSatisfied`; a decline makes no claim, and where no build
+/// starts, neither may the walk's reads. Wherever the build runs a
+/// `dotnet.dll` that is a regular file in its entry, all three must commit.
+///
+/// The ordinary test runs every `dotnet.dll` shape under two placements of
+/// the directories above it: none linked, and the devshell's (a linked root
+/// and entry). [`every_placement_of_links_is_graded`] runs all forty, from
+/// the crate's CI sweep.
 #[test]
 fn the_build_runs_from_the_selected_sdk_s_own_directory() {
+    grade_placements(|p| p.root == p.entry && !p.sdk);
+}
+
+/// [`the_build_runs_from_the_selected_sdk_s_own_directory`] over every
+/// [`Placement`]: eighty `dotnet msbuild` launches, so ignored by `cargo test`
+/// and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
+#[test]
+#[ignore = "launches dotnet msbuild eighty times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+fn every_placement_of_links_is_graded() {
+    grade_placements(|_| true);
+}
+
+fn grade_placements(selected: impl Fn(&Placement) -> bool) {
     let real = PathBuf::from(
         std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
     );
@@ -1432,7 +1451,8 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
     let scratch = tempfile::TempDir::new().unwrap();
     let mut failures = Vec::new();
     let mut declines = Vec::new();
-    for (index, placement) in placements().into_iter().enumerate() {
+    let placements: Vec<Placement> = placements().into_iter().filter(selected).collect();
+    for (index, placement) in placements.into_iter().enumerate() {
         let case_dir = scratch.path().join(format!("case{index}"));
         let dotnet_root = lay_out_placement(&real, &high, &low, &case_dir, placement);
         let project_dir = case_dir.join("project");
@@ -1474,14 +1494,23 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
             (Err(SdkResolveError::UnsupportedLayout { reason }), _) => {
                 declines.push(format!("{at}: {reason}"))
             }
-            (Err(err), Ok(props)) => failures.push(format!(
-                "{at}: we say {err:?}, MSBuild runs from {}",
-                props["MSBuildBinPath"]
+            // hostfxr selects an SDK in every placement, so an absence is
+            // wrong whether or not the selected one starts.
+            (Err(err), _) => failures.push(format!(
+                "{at}: we say {err:?}, but hostfxr selects an SDK here"
             )),
-            (Err(_), Err(_)) => {}
         }
         // The copy of `SDK` a build that asks for it imports: only the two
-        // laid out here hold one, each naming its SDK.
+        // laid out here hold one, each naming its SDK, so the lookup may
+        // commit to one or decline, never find none.
+        if let Err(
+            err @ (SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }),
+        ) = &located
+        {
+            failures.push(format!(
+                "{at}: we say {err:?}, but the selected SDK holds {SDK}"
+            ));
+        }
         let built = build(&dotnet_root.join("dotnet"), &project_dir, SDK, &env);
         grade(&at, located.clone(), picked_in, &built, &mut failures);
         // The toolset is the process's, so a build of any project reads the
@@ -1504,10 +1533,24 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
                     }
                 }
             }
+            // No build starts, so there is no value or absence to read: every
+            // read must decline.
+            (Ok(seeds), Err(_)) => {
+                for (name, ours) in seeds {
+                    if matches!(ours, PropertyRead::Value(_) | PropertyRead::Unset) {
+                        failures.push(format!(
+                            "{at}: the walk reads {name} as {ours:?}, but no build starts"
+                        ));
+                    }
+                }
+            }
             // A walk that refuses the project makes no claim, unless the
             // lookup it goes through committed.
-            (Err(e), _) if located.is_ok() => failures.push(format!("{at}: the walk fails: {e}")),
-            _ => {}
+            (Err(e), _) => {
+                if located.is_ok() {
+                    failures.push(format!("{at}: the walk fails: {e}"));
+                }
+            }
         }
         // Must commit: the build runs a `dotnet.dll` that is a regular file
         // in its entry, however the directories above it are reached. That is
