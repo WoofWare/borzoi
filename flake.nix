@@ -397,22 +397,21 @@
             # included) stay live while the shell, or any process still
             # holding the descriptor, runs.
             #
-            # A collection that scanned for roots before the descriptor was
-            # open does not see it. `nix-store --realise`, run after the open,
-            # covers that one: it registers the environment as a temporary
-            # root, which a collection already running keeps for the rest of
-            # its run, and then fails if the environment is no longer valid.
-            # (A valid path's closure is valid.) The shell refuses to start
-            # rather than run on an environment it could not root.
+            # Not covered: a collection whose root scan falls between
+            # `nix develop` exec'ing this shell and the open below (the time
+            # it takes bash to read the environment) does not see the
+            # descriptor. Closing that window needs a root registered with a
+            # running collection, which needs a Nix client this hook cannot
+            # rely on finding (`nix develop --ignore-env` has none on PATH);
+            # #1290.
             #
             # `nix print-dev-env` (nix-direnv) sets no NIX_GCROOT; nix-direnv
             # roots its own profile instead. `tools/devshell-gc-check.sh`
             # asserts that a collection would delete nothing of the shell (a
             # dry run).
             if [ -n "''${NIX_GCROOT-}" ]; then
-              if ! exec {borzoiGcRootFd}<"$NIX_GCROOT" \
-                || ! nix-store --realise --no-gc-warning "$NIX_GCROOT" >/dev/null; then
-                echo "borzoi devshell: could not root this shell's environment ($NIX_GCROOT); refusing to start" >&2
+              if ! exec {borzoiGcRootFd}<"$NIX_GCROOT"; then
+                echo "borzoi devshell: could not open this shell's environment ($NIX_GCROOT); refusing to start" >&2
                 exit 1
               fi
             fi
