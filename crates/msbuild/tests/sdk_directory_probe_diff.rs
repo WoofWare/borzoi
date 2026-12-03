@@ -1341,33 +1341,65 @@ const TOOLSET_SEEDS: &[&str] = &[
     "MSBuildExtensionsPath",
 ];
 
-/// `dotnet msbuild -getProperty:` of every [`TOOLSET_SEEDS`] name for an
-/// SDK-less project in `project_dir`, under the muxer of `dotnet_root` with
-/// `env`: the values, or the failure's text.
-fn toolset_properties(
+/// Why a `dotnet msbuild` run produced no properties.
+#[derive(Debug)]
+enum NoProperties {
+    /// MSBuild ran and failed the evaluation with this error code.
+    Msb(String),
+    /// No MSBuild error code: the host or MSBuild never started, as its
+    /// output says.
+    Other(String),
+}
+
+impl NoProperties {
+    /// The error code, or the output that holds none.
+    fn says(&self) -> &str {
+        match self {
+            NoProperties::Msb(code) => code,
+            NoProperties::Other(text) => text,
+        }
+    }
+}
+
+/// `dotnet msbuild -getProperty:` of each of `names` for the project `file`
+/// in `project_dir`, under the muxer of `dotnet_root` with `env`: the values,
+/// or why there are none.
+fn msbuild_properties(
     dotnet_root: &Path,
     project_dir: &Path,
+    file: &str,
+    names: &[&str],
     env: &BTreeMap<String, String>,
-) -> Result<BTreeMap<String, String>, String> {
-    std::fs::write(project_dir.join("bare.proj"), "<Project />").unwrap();
+) -> Result<BTreeMap<String, String>, NoProperties> {
     let mut cmd = Command::new(dotnet_root.join("dotnet"));
     cmd.current_dir(project_dir)
         .env_clear()
         .envs(env)
         .args(["msbuild", "-nologo"])
-        .args(
-            TOOLSET_SEEDS
-                .iter()
-                .map(|name| format!("-getProperty:{name}")),
-        )
-        .arg("bare.proj");
+        .args(names.iter().map(|name| format!("-getProperty:{name}")))
+        .arg(file);
     let out = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(300))
         .run()
         .expect("dotnet msbuild finishes before its deadline");
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
-        return Err(format!("{stdout}{}", String::from_utf8_lossy(&out.stderr)));
+        let text = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        let code = text
+            .split_whitespace()
+            .find(|w| w.starts_with("MSB") && w.len() >= 7)
+            .map(|w| w.trim_end_matches(':').to_owned());
+        return Err(match code {
+            Some(code) => NoProperties::Msb(code),
+            None => NoProperties::Other(text),
+        });
+    }
+    // One name prints its bare value; more print a JSON object.
+    if let [name] = names {
+        return Ok(BTreeMap::from([(
+            (*name).to_owned(),
+            stdout.trim_end_matches(['\r', '\n']).to_owned(),
+        )]));
     }
     let json: serde_json::Value =
         serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
@@ -1380,15 +1412,13 @@ fn toolset_properties(
 }
 
 /// What a read of each [`TOOLSET_SEEDS`] name sees at the end of the walk's
-/// evaluation of a project whose `Sdk` is [`SDK`] in `project_dir`, through
-/// `resolver`.
+/// evaluation of `sdk.proj` in `project_dir`, through `resolver`.
 fn walk_toolset_seeds(
     project_dir: &Path,
     env: &BTreeMap<String, String>,
     resolver: &borzoi_msbuild::SdkResolver<'_>,
 ) -> Result<BTreeMap<&'static str, PropertyRead>, String> {
     let path = project_dir.join("sdk.proj");
-    std::fs::write(&path, format!(r#"<Project Sdk="{SDK}" />"#)).unwrap();
     let project =
         borzoi_msbuild::ProjectFile::read(&path, &Observer::new()).map_err(|e| format!("{e:?}"))?;
     let environment: std::collections::HashMap<String, String> =
@@ -1417,13 +1447,14 @@ fn walk_toolset_seeds(
 /// Over every [`Placement`] of links between `DOTNET_ROOT` and that
 /// `dotnet.dll`: where `running_sdk_dir` commits to a directory, a real build
 /// runs from it as the kernel resolves it; where `locate_dotnet_sdk` commits
-/// to a root for [`SDK`], it is the copy a build asking for [`SDK`] imports;
-/// and every toolset seed the walk reads through that root, a value or an
-/// exact absence, is the build's. hostfxr selects an SDK in every placement,
-/// so `running_sdk_dir` may not say `NotFound` or `VersionNotSatisfied`, and
-/// `locate_dotnet_sdk` may say `NotFound` only where the build reports the
-/// SDK it runs lacks the name. A decline makes no claim, and where no build
-/// starts, neither may the walk's reads. Wherever the build runs a
+/// to a root for [`SDK`], it is the copy a build of the walk's project imports;
+/// and every toolset seed the walk reads, a value or an exact absence, is that
+/// build's. hostfxr selects an SDK in every placement and the grid asks for no
+/// version, so `running_sdk_dir` may not say `NotFound` or
+/// `VersionNotSatisfied`, `locate_dotnet_sdk` may not say
+/// `VersionNotSatisfied`, and it may say `NotFound` only where that build
+/// reports the SDK it runs lacks the name (MSB4236). A decline makes no claim,
+/// and where that build evaluates nothing, neither may the walk's reads. Wherever the build runs a
 /// `dotnet.dll` that is a regular file in its entry, all three must commit.
 ///
 /// The ordinary test runs every `dotnet.dll` shape under two placements of
@@ -1472,7 +1503,26 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
             "DOTNET_ROOT".to_owned(),
             dotnet_root.to_string_lossy().into_owned(),
         );
-        let theirs = toolset_properties(&dotnet_root, &project_dir, &env);
+        // Where the toolset runs from, which an SDK-less project reports.
+        std::fs::write(project_dir.join("bare.proj"), "<Project />").unwrap();
+        let toolset = msbuild_properties(
+            &dotnet_root,
+            &project_dir,
+            "bare.proj",
+            &["MSBuildBinPath"],
+            &env,
+        );
+        // The project the walk evaluates, asking for `SDK`: which copy it
+        // imports (only the two laid out here hold one, each naming its SDK),
+        // and the seeds, both read off that one evaluation.
+        std::fs::write(
+            project_dir.join("sdk.proj"),
+            format!(r#"<Project Sdk="{SDK}" />"#),
+        )
+        .unwrap();
+        let mut asked = TOOLSET_SEEDS.to_vec();
+        asked.push("Picked");
+        let theirs = msbuild_properties(&dotnet_root, &project_dir, "sdk.proj", &asked, &env);
         let running = borzoi_msbuild::running_sdk_dir(&dotnet_root, None, &Observer::new());
         let located = locate_dotnet_sdk(&dotnet_root, None, SDK, None, None, &Observer::new());
         let resolver = |name: &str, observer: &Observer| {
@@ -1480,12 +1530,13 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
         };
         let seeds = walk_toolset_seeds(&project_dir, &env, &resolver);
         println!(
-            "{placement:?}: running {running:?}, located {:?}, seeds {seeds:?}, MSBuild {theirs:?}",
+            "{placement:?}: running {running:?}, located {:?}, seeds {seeds:?}, MSBuild \
+             {toolset:?} {theirs:?}",
             located.as_ref().map(|paths| &paths.root)
         );
         let at = format!("{placement:?}");
         let canonical = |path: &Path| host_fs::canonicalize(path).ok();
-        match (&running, &theirs) {
+        match (&running, &toolset) {
             (Ok(dir), Ok(props)) => {
                 if canonical(dir) != canonical(Path::new(&props["MSBuildBinPath"])) {
                     failures.push(format!(
@@ -1495,9 +1546,10 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
                     ));
                 }
             }
-            (Ok(dir), Err(text)) => failures.push(format!(
-                "{at}: we run {}, the build fails: {text}",
-                dir.display()
+            (Ok(dir), Err(why)) => failures.push(format!(
+                "{at}: we run {}, the build has no properties: {}",
+                dir.display(),
+                why.says()
             )),
             (Err(SdkResolveError::UnsupportedLayout { reason }), _) => {
                 declines.push(format!("{at}: {reason}"))
@@ -1508,23 +1560,30 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
                 "{at}: we say {err:?}, but hostfxr selects an SDK here"
             )),
         }
-        // The copy of `SDK` a build that asks for it imports: only the two
-        // laid out here hold one, each naming its SDK. An absence must be the
-        // build's own verdict that the SDK it runs lacks the name (MSB4236),
-        // not a build that never starts.
-        let built = build(&dotnet_root.join("dotnet"), &project_dir, SDK, &env);
-        grade(&at, located.clone(), picked_in, &built, &mut failures);
-        if let Err(err @ (SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. })) =
-            &located
-            && built != Built::Failed("MSB4236".to_owned())
-        {
-            failures.push(format!(
-                "{at}: we say {err:?}, but the build {built:?} reports no missing SDK"
-            ));
+        // The grid asks for no version, so `VersionNotSatisfied` is never
+        // right, and a `NotFound` must be the build's own verdict that the SDK
+        // it runs lacks the name (MSB4236), not a build that never starts.
+        match (&located, &theirs) {
+            (Ok(paths), Ok(props)) => {
+                if picked_in(&paths.root) != props["Picked"] {
+                    failures.push(format!(
+                        "{at}: we serve {} ({}), the build imports {}",
+                        paths.root.display(),
+                        picked_in(&paths.root),
+                        props["Picked"]
+                    ));
+                }
+            }
+            (Ok(paths), Err(why)) => failures.push(format!(
+                "{at}: we serve {}, the build has no properties: {}",
+                paths.root.display(),
+                why.says()
+            )),
+            (Err(SdkResolveError::UnsupportedLayout { .. }), _) => {}
+            (Err(SdkResolveError::NotFound), Err(NoProperties::Msb(code))) if code == "MSB4236" => {
+            }
+            (Err(err), _) => failures.push(format!("{at}: we say {err:?}, the build {theirs:?}")),
         }
-        // The toolset is the process's, so a build of any project reads the
-        // values the SDK-less one reports, whether the walk resolved `SDK` or
-        // not.
         match (&seeds, &theirs) {
             (Ok(seeds), Ok(props)) => {
                 for (name, ours) in seeds {
@@ -1542,13 +1601,14 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
                     }
                 }
             }
-            // No build starts, so there is no value or absence to read: every
-            // read must decline.
-            (Ok(seeds), Err(_)) => {
+            // MSBuild evaluated nothing of this project, so there is no value
+            // or absence to read: every read must decline.
+            (Ok(seeds), Err(why)) => {
                 for (name, ours) in seeds {
                     if matches!(ours, PropertyRead::Value(_) | PropertyRead::Unset) {
                         failures.push(format!(
-                            "{at}: the walk reads {name} as {ours:?}, but no build starts"
+                            "{at}: the walk reads {name} as {ours:?}, but MSBuild evaluates \
+                             nothing: {why:?}"
                         ));
                     }
                 }
