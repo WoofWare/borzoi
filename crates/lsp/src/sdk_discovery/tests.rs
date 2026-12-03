@@ -2210,30 +2210,42 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
     assert_eq!(build_env_sdks_path_override(&all_empty), None);
 }
 
-/// A project written with a `..` that climbs out of a symlink is walked for
-/// `global.json` from its physical directory as well as from the collapsed
-/// spelling: `view/link/../b/App.fsproj`, with `view/link` linking to
-/// `real/app`, is `real/b` to the host. With a `global.json` in each of
-/// `view/b` and `real/b`, discovery declines: a written `..` is declined
-/// before either walk.
+/// A project reached through a symbolic link is walked for `global.json`
+/// from its physical directory as well as from its spelling:
+/// `view/app/App.fsproj`, with `view/app` linking to `real/app`, is
+/// `real/app` to the host. With a `global.json` in each of `view` and
+/// `real`, the walks disagree and discovery declines; with one only above
+/// both, they agree and discovery names it.
 #[cfg(unix)]
 #[test]
-fn for_project_declines_a_dotdot_out_of_a_link_whose_walks_disagree() {
+fn for_project_declines_a_link_whose_walks_disagree() {
     let tmp = TempDir::new().unwrap();
     let real = tmp.path().join("real");
     let view = tmp.path().join("view");
     fs::create_dir_all(real.join("app")).unwrap();
-    fs::create_dir_all(real.join("b")).unwrap();
-    fs::create_dir_all(view.join("b")).unwrap();
-    std::os::unix::fs::symlink(real.join("app"), view.join("link")).unwrap();
-    fs::write(real.join("b").join("global.json"), "{}").unwrap();
-    fs::write(view.join("b").join("global.json"), "{}").unwrap();
-    let project = view.join("link").join("..").join("b").join("App.fsproj");
+    fs::create_dir_all(&view).unwrap();
+    std::os::unix::fs::symlink(real.join("app"), view.join("app")).unwrap();
+    let project = view.join("app").join("App.fsproj");
     let env = env_with(|e| {
         e.dotnet_root = Some(tmp.path().join("dotnet"));
     });
+    // The control: one file above both directories governs both walks.
+    fs::write(tmp.path().join("global.json"), "{}").unwrap();
+    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    assert_eq!(
+        disc.global_json_path().map(Path::to_path_buf),
+        Some(tmp.path().join("global.json")),
+        "precondition: agreeing walks name their file"
+    );
+    fs::write(real.join("global.json"), "{}").unwrap();
+    fs::write(view.join("global.json"), "{}").unwrap();
     assert!(matches!(
         SdkDiscovery::for_project(&project, &env, &Observer::new()),
-        Err(DiscoveryError::ParentDirInProjectPath(_))
+        Err(DiscoveryError::GlobalJsonUndecided(
+            borzoi_msbuild::UndecidedGlobalJson {
+                reason: borzoi_msbuild::Undecided::WalksDisagree { .. },
+                ..
+            }
+        ))
     ));
 }
