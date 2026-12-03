@@ -406,9 +406,7 @@
             # #1290.
             #
             # `nix print-dev-env` (nix-direnv) sets no NIX_GCROOT; nix-direnv
-            # roots its own profile instead. `tools/devshell-gc-check.sh`
-            # asserts that a collection would delete nothing of the shell (a
-            # dry run).
+            # roots its own profile instead.
             if [ -n "''${NIX_GCROOT-}" ]; then
               if ! exec {borzoiGcRootFd}<"$NIX_GCROOT"; then
                 echo "borzoi devshell: could not open this shell's environment ($NIX_GCROOT); refusing to start" >&2
