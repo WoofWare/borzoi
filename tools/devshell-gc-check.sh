@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 # Asserts that a garbage collection run now would delete nothing a live
-# `nix develop` shell of this flake depends on: no path in the closure of the
-# shell's environment (NIX_GCROOT) is dead. The devshell's shellHook holds
-# that environment open so the collector sees it as a root (see `flake.nix`).
+# `nix develop` shell of this checkout's flake depends on: no path in the
+# closure of the shell's environment (NIX_GCROOT) is dead. The devshell's
+# shellHook holds that environment open so the collector sees it as a root
+# (see `flake.nix`).
 #
 # `nix-store --gc --print-dead` is a dry run: it lists, and deletes nothing.
 #
-# Run it from the repo root, outside the devshell (it enters one itself):
 #   bash tools/devshell-gc-check.sh
+#
+# It always enters a fresh `nix develop` of the checkout it lives in, so a
+# shell inherited from elsewhere (another worktree, an older revision) is
+# never the one checked.
 set -euo pipefail
 
-if [ -z "${NIX_GCROOT-}" ]; then
-  exec nix develop --command bash "$0" "$@"
+if [ "${1-}" != --inside-devshell ]; then
+  repo=$(cd "$(dirname "$0")/.." && pwd)
+  exec nix develop "$repo" --command bash "$repo/tools/devshell-gc-check.sh" --inside-devshell
 fi
+: "${NIX_GCROOT:?devshell-gc-check: nix develop set no NIX_GCROOT}"
 
 closure=$(nix-store --query --requisites "$NIX_GCROOT" | sort)
-dead=$(nix-store --gc --print-dead 2>/dev/null | sort)
+dead=$(nix-store --gc --print-dead | sort)
 live_but_dead=$(comm -12 <(printf '%s\n' "$closure") <(printf '%s\n' "$dead"))
 
 if [ -n "$live_but_dead" ]; then
