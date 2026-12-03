@@ -380,6 +380,40 @@
           #     rebuilds when the closure changes; built atomically so an
           #     interrupted shell never leaves a partial farm.
           shellHook = ''
+            # Keep this environment alive for as long as the shell is.
+            # `nix develop` registers no GC root for the environment it
+            # enters; it exports the environment's store path as NIX_GCROOT
+            # and leaves the garbage collector to find it in the environments
+            # of running processes. Nix reads those on Linux
+            # (/proc/<pid>/environ) but not on macOS, where it sees only the
+            # files a process has open or mapped. So on macOS nothing roots a
+            # `nix develop` shell, and `nix-collect-garbage` deletes whatever
+            # of its closure no other root happens to hold (an SDK root
+            # under a running `cargo test`, say). Holding the environment
+            # open makes it a root the collector sees on both systems: the
+            # descriptor passes to the command `nix develop --command` execs
+            # and to every child that does not close it, so the environment
+            # and its whole closure (every store path below, the shellHook's
+            # included) stay live while the shell, or any process still
+            # holding the descriptor, runs.
+            #
+            # Not covered: a collection whose root scan falls between
+            # `nix develop` exec'ing this shell and the open below (the time
+            # it takes bash to read the environment) does not see the
+            # descriptor. Closing that window needs a root registered with a
+            # running collection, which needs a Nix client this hook cannot
+            # rely on finding (`nix develop --ignore-env` has none on PATH);
+            # #1290.
+            #
+            # `nix print-dev-env` (nix-direnv) sets no NIX_GCROOT; nix-direnv
+            # roots its own profile instead.
+            if [ -n "''${NIX_GCROOT-}" ]; then
+              if ! exec {borzoiGcRootFd}<"$NIX_GCROOT"; then
+                echo "borzoi devshell: could not open this shell's environment ($NIX_GCROOT); refusing to start" >&2
+                exit 1
+              fi
+            fi
+
             # Point cargo at the offline vendored registry (see `cargoVendorDir`
             # above), the cargo counterpart of the NuGet env below. A dedicated
             # CARGO_HOME keeps the generated config out of the developer's
