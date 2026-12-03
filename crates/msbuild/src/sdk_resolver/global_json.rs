@@ -677,20 +677,61 @@ fn parse_msbuild_sdks(
 /// `global_json_lookup_diff` measures hostfxr's walk; the managed readers
 /// inside MSBuild (NuGet's `msbuild-sdks`, the workload resolver) are not
 /// measured.
+///
+/// It is also undecided where the walk from the project's directory as
+/// written and the walk from its physical directory reach different files:
+/// the host walks up from its working directory, which the kernel reports
+/// with every symlink resolved, so a project reached through a link may be
+/// governed by a `global.json` the written walk never meets
+/// (`global_json_lookup_diff`'s symlink dimension).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UndecidedGlobalJson {
-    /// The entry named `global.json`.
+    /// The entry named `global.json`: the one the written walk found, or
+    /// else the one the physical walk found.
     pub path: PathBuf,
+    /// Why no file can be named.
+    pub reason: Undecided,
+}
+
+/// Why [`find_global_json`] names no file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Undecided {
+    /// The entry is no regular file.
+    NotRegular,
+    /// The walks from the written and the physical directory reach
+    /// different `global.json` entries, or the same file from different
+    /// directories (against which `sdk.paths` resolve): each walk's entry,
+    /// `None` where it found none.
+    WalksDisagree {
+        written: Option<PathBuf>,
+        physical: Option<PathBuf>,
+    },
 }
 
 impl std::fmt::Display for UndecidedGlobalJson {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} is no regular file, and the .NET host and SDK read such a global.json \
-             differently",
-            self.path.display()
-        )
+        match &self.reason {
+            Undecided::NotRegular => write!(
+                f,
+                "{} is no regular file, and the .NET host and SDK read such a global.json \
+                 differently",
+                self.path.display()
+            ),
+            Undecided::WalksDisagree { written, physical } => {
+                let found = |p: &Option<PathBuf>| {
+                    p.as_ref()
+                        .map_or_else(|| "no global.json".to_owned(), |p| p.display().to_string())
+                };
+                write!(
+                    f,
+                    "the project's directory is reached through a symbolic link, and the walk \
+                     up from it as written finds {} where the .NET host, walking up from the \
+                     directory it resolves to, finds {}",
+                    found(written),
+                    found(physical)
+                )
+            }
+        }
     }
 }
 
@@ -713,6 +754,65 @@ pub fn find_global_json(
     start_dir: &Path,
     observer: &Observer,
 ) -> Result<Option<PathBuf>, UndecidedGlobalJson> {
+    find_global_json_from(start_dir, start_dir, observer)
+}
+
+/// [`find_global_json`] for a caller that walks a lexically normalised
+/// directory (`..` collapsed by spelling): the written walk starts at
+/// `start_dir`, and the physical walk at `physical_from`, the same directory
+/// as the build is handed it, canonicalised. Collapsing `..` by spelling
+/// drops a symlink the `..` climbs out of (`view/link/../b` is `real/b` where
+/// `view/link` links to `real/app`), so the physical start must come from
+/// the original spelling.
+pub fn find_global_json_from(
+    start_dir: &Path,
+    physical_from: &Path,
+    observer: &Observer,
+) -> Result<Option<PathBuf>, UndecidedGlobalJson> {
+    let written = walk_for_global_json(start_dir, observer)?;
+    // The host walks from its working directory as the kernel reports it,
+    // every symlink resolved. Where that is another spelling, its walk must
+    // reach the same file (or none) as the written one, or no file can be
+    // named. A directory that does not resolve is one no build starts in.
+    let Ok(physical_start) = observed::canonicalize(observer, physical_from) else {
+        return Ok(written);
+    };
+    if physical_start == start_dir {
+        return Ok(written);
+    }
+    let physical = walk_for_global_json(&physical_start, observer)?;
+    // The same entry is the same name in the same directory: `sdk.paths`
+    // resolve against that directory, so two links to one file from two
+    // directories do not agree.
+    let same_entry = |a: &Path, b: &Path| match (a.parent(), b.parent()) {
+        (Some(a), Some(b)) => matches!(
+            (observed::canonicalize(observer, a), observed::canonicalize(observer, b)),
+            (Ok(a), Ok(b)) if a == b
+        ),
+        _ => false,
+    };
+    let agree = match (&written, &physical) {
+        (None, None) => true,
+        (Some(a), Some(b)) => same_entry(a, b),
+        _ => false,
+    };
+    if agree {
+        return Ok(written);
+    }
+    Err(UndecidedGlobalJson {
+        path: written
+            .clone()
+            .or_else(|| physical.clone())
+            .unwrap_or_default(),
+        reason: Undecided::WalksDisagree { written, physical },
+    })
+}
+
+/// The walk of [`find_global_json`] from `start_dir`, by its spelling.
+fn walk_for_global_json(
+    start_dir: &Path,
+    observer: &Observer,
+) -> Result<Option<PathBuf>, UndecidedGlobalJson> {
     let mut cursor = Some(start_dir);
     while let Some(dir) = cursor {
         let candidate = dir.join("global.json");
@@ -720,7 +820,10 @@ pub fn find_global_json(
             if observed::is_file(observer, &candidate) {
                 return Ok(Some(candidate));
             }
-            return Err(UndecidedGlobalJson { path: candidate });
+            return Err(UndecidedGlobalJson {
+                path: candidate,
+                reason: Undecided::NotRegular,
+            });
         }
         cursor = dir.parent();
     }

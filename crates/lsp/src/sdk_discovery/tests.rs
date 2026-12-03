@@ -755,9 +755,11 @@ fn for_project_missing_dotnet_root_errors() {
 #[test]
 fn for_project_normalises_dot_dot_segments_before_walk() {
     // Lay out two sibling project directories, each with its own
-    // global.json. Pass `<root>/a/../b/App.fsproj`: only `<root>` and
-    // `<root>/b` are real ancestors of the project; `<root>/a` is not
-    // and its global.json must NOT be selected.
+    // global.json. Pass `<root>/a/../b/App.fsproj`: `<root>/a` is no
+    // ancestor of the project, and its global.json must NOT be selected.
+    // A written `..` declines outright: the host resolves it through any
+    // symbolic link it climbs out of, which collapsing it by spelling
+    // cannot see.
     let tmp = TempDir::new().unwrap();
     let a = tmp.path().join("a");
     let b = tmp.path().join("b");
@@ -776,17 +778,10 @@ fn for_project_normalises_dot_dot_segments_before_walk() {
 
     let project = tmp.path().join("a").join("..").join("b").join("App.fsproj");
     let env = env_with(|e| e.dotnet_root = Some(tmp.path().join("dotnet")));
-    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
-
-    assert_eq!(
-        disc.global_json_path().map(Path::to_path_buf),
-        Some(b.join("global.json")),
-        "the `..` segment must be collapsed lexically, picking b/global.json not a/global.json"
-    );
-    assert_eq!(
-        disc.spec().version().map(|v| v.to_string()),
-        Some("8.0.100".to_string())
-    );
+    assert!(matches!(
+        SdkDiscovery::for_project(&project, &env, &Observer::new()),
+        Err(DiscoveryError::ParentDirInProjectPath(_))
+    ));
 }
 
 #[test]
@@ -2213,4 +2208,44 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
         ("msbuildsdkspath".to_string(), String::new()),
     ]);
     assert_eq!(build_env_sdks_path_override(&all_empty), None);
+}
+
+/// A project reached through a symbolic link is walked for `global.json`
+/// from its physical directory as well as from its spelling:
+/// `view/app/App.fsproj`, with `view/app` linking to `real/app`, is
+/// `real/app` to the host. With a `global.json` in each of `view` and
+/// `real`, the walks disagree and discovery declines; with one only above
+/// both, they agree and discovery names it.
+#[cfg(unix)]
+#[test]
+fn for_project_declines_a_link_whose_walks_disagree() {
+    let tmp = TempDir::new().unwrap();
+    let real = tmp.path().join("real");
+    let view = tmp.path().join("view");
+    fs::create_dir_all(real.join("app")).unwrap();
+    fs::create_dir_all(&view).unwrap();
+    std::os::unix::fs::symlink(real.join("app"), view.join("app")).unwrap();
+    let project = view.join("app").join("App.fsproj");
+    let env = env_with(|e| {
+        e.dotnet_root = Some(tmp.path().join("dotnet"));
+    });
+    // The control: one file above both directories governs both walks.
+    fs::write(tmp.path().join("global.json"), "{}").unwrap();
+    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+    assert_eq!(
+        disc.global_json_path().map(Path::to_path_buf),
+        Some(tmp.path().join("global.json")),
+        "precondition: agreeing walks name their file"
+    );
+    fs::write(real.join("global.json"), "{}").unwrap();
+    fs::write(view.join("global.json"), "{}").unwrap();
+    assert!(matches!(
+        SdkDiscovery::for_project(&project, &env, &Observer::new()),
+        Err(DiscoveryError::GlobalJsonUndecided(
+            borzoi_msbuild::UndecidedGlobalJson {
+                reason: borzoi_msbuild::Undecided::WalksDisagree { .. },
+                ..
+            }
+        ))
+    ));
 }

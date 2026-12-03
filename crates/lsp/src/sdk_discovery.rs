@@ -71,7 +71,7 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_msbuild::{
     GlobalJsonError, SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion, UndecidedGlobalJson,
-    VersionSpec, find_global_json, nuget_package_version, parse_global_json, resolve_sdk,
+    VersionSpec, find_global_json_from, nuget_package_version, parse_global_json, resolve_sdk,
     running_sdk_dir, workloads,
 };
 use borzoi_nuget::settings::{
@@ -188,6 +188,14 @@ pub enum DiscoveryError {
     /// .NET host and SDK read differently, so which SDK a build uses cannot
     /// be said.
     GlobalJsonUndecided(UndecidedGlobalJson),
+    /// The project's path holds a `..`. The host starts a build in that
+    /// directory and walks up for `global.json` from where the kernel
+    /// resolves it, symbolic links and all, while a `..` would be collapsed
+    /// here by spelling, so the two may walk different directories.
+    /// Discovery declines rather than tell them apart. A client's URI never
+    /// reaches here with one: [`crate::uri::UriExt::to_file_path`] returns a
+    /// path without dot segments.
+    ParentDirInProjectPath(PathBuf),
 }
 
 impl DiscoveryError {
@@ -196,7 +204,9 @@ impl DiscoveryError {
         match self {
             Self::GlobalJsonRead { path, .. } | Self::GlobalJsonParse { path, .. } => Some(path),
             Self::GlobalJsonUndecided(undecided) => Some(&undecided.path),
-            Self::RelativeProjectPath(_) | Self::MissingDotnetRoot => None,
+            Self::RelativeProjectPath(_)
+            | Self::MissingDotnetRoot
+            | Self::ParentDirInProjectPath(_) => None,
         }
     }
 }
@@ -229,6 +239,13 @@ impl std::fmt::Display for DiscoveryError {
             Self::GlobalJsonUndecided(undecided) => {
                 write!(f, "cannot tell which global.json applies: {undecided}")
             }
+            Self::ParentDirInProjectPath(path) => write!(
+                f,
+                "the project's path {} holds a `..`, which the .NET host resolves through \
+                 symbolic links and SDK discovery does not; open the project by a path \
+                 without `..` to resolve its SDK",
+                path.display()
+            ),
         }
     }
 }
@@ -236,7 +253,9 @@ impl std::fmt::Display for DiscoveryError {
 impl std::error::Error for DiscoveryError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::RelativeProjectPath(_) | Self::MissingDotnetRoot => None,
+            Self::RelativeProjectPath(_)
+            | Self::MissingDotnetRoot
+            | Self::ParentDirInProjectPath(_) => None,
             Self::GlobalJsonRead { source, .. } => Some(source),
             Self::GlobalJsonParse { source, .. } => Some(source),
             Self::GlobalJsonUndecided(undecided) => Some(undecided),
@@ -499,13 +518,22 @@ impl SdkDiscovery {
                 project_path.to_path_buf(),
             ));
         }
-        // Collapse `.` and `..` lexically before walking. Without
-        // this, `/repo/a/../b/App.fsproj` would walk through `/repo/a`
-        // (not a real ancestor!) and could pick up an unrelated
-        // `global.json` there. We can't canonicalise via the
-        // filesystem — the project file isn't required to exist on
-        // disk and ancestor symlinks may not be resolved — but a
-        // lexical pass suffices for the cases the LSP actually hits.
+        // A `..` would be collapsed by spelling below, while the host
+        // resolves it through any symbolic link it climbs out of. A client's
+        // URI denotes a path without one, so only a direct caller's declines.
+        if project_path
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(DiscoveryError::ParentDirInProjectPath(
+                project_path.to_path_buf(),
+            ));
+        }
+        // Collapse `.` lexically before walking (a `..` declined above).
+        // We can't canonicalise via the filesystem — the project file isn't
+        // required to exist on disk — so the walk by spelling starts from
+        // the lexical parent, and the physical walk below from the parent
+        // the kernel resolves.
         let normalised = normalise_lexically(project_path);
         let walk_start: PathBuf = normalised
             .parent()
@@ -529,7 +557,14 @@ impl SdkDiscovery {
         // alternatives that don't need the host). The decision lives
         // in [`expand_sdk_paths`] so this site doesn't have to know.
         let (roots, host_root, spec, msbuild_sdks, global_json_path, global_json_workloads) =
-            match find_global_json(&walk_start, observer)
+            // The physical walk starts from the project's directory as the
+            // build is handed it, which the kernel resolves through any
+            // symbolic link.
+            match find_global_json_from(
+                &walk_start,
+                project_path.parent().unwrap_or(&walk_start),
+                observer,
+            )
                 .map_err(DiscoveryError::GlobalJsonUndecided)?
             {
                 Some(path) => {
