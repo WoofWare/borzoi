@@ -1450,9 +1450,7 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
         let resolver = |name: &str, observer: &Observer| {
             locate_dotnet_sdk(&dotnet_root, None, name, None, None, observer).map(Into::into)
         };
-        let seeds = located
-            .is_ok()
-            .then(|| walk_toolset_seeds(&project_dir, &env, &resolver));
+        let seeds = walk_toolset_seeds(&project_dir, &env, &resolver);
         println!(
             "{placement:?}: running {running:?}, located {:?}, seeds {seeds:?}, MSBuild {theirs:?}",
             located.as_ref().map(|paths| &paths.root)
@@ -1486,8 +1484,11 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
         // laid out here hold one, each naming its SDK.
         let built = build(&dotnet_root.join("dotnet"), &project_dir, SDK, &env);
         grade(&at, located.clone(), picked_in, &built, &mut failures);
+        // The toolset is the process's, so a build of any project reads the
+        // values the SDK-less one reports, whether the walk resolved `SDK` or
+        // not.
         match (&seeds, &theirs) {
-            (Some(Ok(seeds)), Ok(props)) => {
+            (Ok(seeds), Ok(props)) => {
                 for (name, ours) in seeds {
                     // `-getProperty` prints an undefined property as empty.
                     let theirs = props.get(*name).map(String::as_str);
@@ -1503,7 +1504,9 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
                     }
                 }
             }
-            (Some(Err(e)), _) => failures.push(format!("{at}: the walk fails: {e}")),
+            // A walk that refuses the project makes no claim, unless the
+            // lookup it goes through committed.
+            (Err(e), _) if located.is_ok() => failures.push(format!("{at}: the walk fails: {e}")),
             _ => {}
         }
         // Must commit: the build runs a `dotnet.dll` that is a regular file
@@ -1513,9 +1516,10 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
         let must_commit = placement.dll == EntryDll::Regular
             || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry);
         if must_commit {
+            // Every seed: the comparison above holds each to MSBuild's value.
             let committed_seeds = matches!(
                 &seeds,
-                Some(Ok(seeds)) if matches!(seeds["MSBuildBinPath"], PropertyRead::Value(_))
+                Ok(seeds) if seeds.values().all(|read| matches!(read, PropertyRead::Value(_)))
             );
             if running.is_err() || located.is_err() || !committed_seeds {
                 failures.push(format!(
