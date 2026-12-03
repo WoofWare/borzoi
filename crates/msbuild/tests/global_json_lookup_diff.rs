@@ -144,6 +144,20 @@ fn walks_agree(written: &Path, physical_from: &Path) -> bool {
     }
 }
 
+/// Whether `ours` is the agreement rule's verdict: a lookup where the walks
+/// agree (every fixture here is regular files or links to them), and the
+/// rule's own decline, `Undecided::WalksDisagree`, where they do not.
+fn rule_verdict<T: std::fmt::Debug>(
+    ours: &Result<T, borzoi_msbuild::UndecidedGlobalJson>,
+    agree: bool,
+) -> bool {
+    if agree {
+        ours.is_ok()
+    } else {
+        walks_disagree(ours)
+    }
+}
+
 /// Whether `ours` is the agreement rule's decline.
 fn walks_disagree<T: std::fmt::Debug>(
     ours: &Result<T, borzoi_msbuild::UndecidedGlobalJson>,
@@ -259,14 +273,11 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
                 let theirs = hostfxr_found(&dotnet, &project, &trace)
                     .filter(|p| p.starts_with(&base) || p.starts_with(&case_dir));
                 println!("{case}: ours {ours:?}, hostfxr found {theirs:?}");
-                if walks_disagree(&ours) == walks_agree(&project, &project) {
+                let agree = walks_agree(&project, &project);
+                if !rule_verdict(&ours, agree) {
                     failures.push(format!(
                         "{case}: the walks {} but we answer {ours:?}",
-                        if walks_agree(&project, &project) {
-                            "agree"
-                        } else {
-                            "disagree"
-                        }
+                        if agree { "agree" } else { "disagree" }
                     ));
                 }
                 // A file either side names must exist, and the two agree
@@ -308,10 +319,11 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
 /// (`view/link/../b`, `view/link` linking to `real/app`) is `real/b` to the
 /// host, which starts there; collapsing the `..` by spelling gives `view/b`.
 /// Discovery walks the collapsed spelling and the physical directory of the
-/// original one (`find_global_json_from`), and declines exactly where the two
-/// walks disagree ([`walks_agree`]): with a `global.json` in each of `view/b`
-/// and `real/b`, and with one only in `real/b`. A file it names lies in
-/// `real/b`, where hostfxr found its file.
+/// original one (`find_global_json_from`). For every subset of the three
+/// places a `global.json` can govern either walk (`view/b`, `real/b`, and the
+/// case directory above both), the lookup gives the agreement rule's verdict
+/// ([`walks_agree`], [`rule_verdict`]), and a file it names is in the
+/// directory hostfxr, started in the original directory, found its file in.
 #[test]
 fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
     use std::os::unix::fs::symlink;
@@ -322,43 +334,56 @@ fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
     let scratch = tempfile::TempDir::new().unwrap();
     let base = host_fs::canonicalize(scratch.path()).unwrap();
     let trace = base.join("trace.txt");
-    for written_side in [true, false] {
-        let case_dir = base.join(format!("written-{written_side}"));
+    let canonical = |p: &Path| host_fs::canonicalize(p).ok();
+    let (mut failures, mut committed) = (Vec::new(), 0);
+    for placed in 0..8u8 {
+        let case_dir = base.join(format!("placed-{placed}"));
         let real = case_dir.join("real");
         let view = case_dir.join("view");
         std::fs::create_dir_all(real.join("app")).unwrap();
         std::fs::create_dir_all(real.join("b")).unwrap();
         std::fs::create_dir_all(view.join("b")).unwrap();
         symlink(real.join("app"), view.join("link")).unwrap();
-        std::fs::write(real.join("b").join("global.json"), "{}").unwrap();
-        if written_side {
-            std::fs::write(view.join("b").join("global.json"), "{}").unwrap();
+        let places = [view.join("b"), real.join("b"), case_dir.clone()];
+        for (bit, dir) in places.iter().enumerate() {
+            if placed & (1 << bit) != 0 {
+                std::fs::write(dir.join("global.json"), "{}").unwrap();
+            }
         }
         let original = view.join("link").join("..").join("b");
         let collapsed = view.join("b");
         let ours = borzoi_msbuild::find_global_json_from(&collapsed, &original, &Observer::new());
-        let theirs = hostfxr_found(&dotnet, &original, &trace);
-        println!("written side {written_side}: ours {ours:?}, hostfxr found {theirs:?}");
-        assert_eq!(
-            theirs
-                .as_deref()
-                .and_then(|p| host_fs::canonicalize(p).ok()),
-            host_fs::canonicalize(real.join("b").join("global.json")).ok(),
-            "precondition: hostfxr walks from real/b"
+        let theirs = hostfxr_found(&dotnet, &original, &trace).filter(|p| p.starts_with(&base));
+        let case = format!(
+            "global.json in {:?}",
+            places
+                .iter()
+                .enumerate()
+                .filter(|(bit, _)| placed & (1 << bit) != 0)
+                .map(|(_, d)| d.strip_prefix(&case_dir).unwrap().to_path_buf())
+                .collect::<Vec<_>>()
         );
-        assert_ne!(
-            walks_disagree(&ours),
-            walks_agree(&collapsed, &original),
-            "written side {written_side}: the walks agree exactly where we do not decline: \
-             we found {ours:?}"
-        );
+        println!("{case}: ours {ours:?}, hostfxr found {theirs:?}");
+        let agree = walks_agree(&collapsed, &original);
+        if !rule_verdict(&ours, agree) {
+            failures.push(format!(
+                "{case}: the walks {} but we answer {ours:?}",
+                if agree { "agree" } else { "disagree" }
+            ));
+        }
         if let Ok(ours) = ours {
-            let ours = ours.and_then(|p| host_fs::canonicalize(p.parent().unwrap()).ok());
-            assert_eq!(
-                ours,
-                host_fs::canonicalize(real.join("b")).ok(),
-                "we name a file outside real/b"
-            );
+            committed += 1;
+            let governing =
+                |p: &PathBuf| canonical(p.parent().expect("a global.json has a directory"));
+            if ours.as_ref().map(governing) != theirs.as_ref().map(governing) {
+                failures.push(format!("{case}: we find {ours:?}, hostfxr {theirs:?}"));
+            }
         }
     }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    // The agreeing subsets: none anywhere, and only the case directory.
+    assert_eq!(
+        committed, 2,
+        "the walks agree on two subsets, and each commits"
+    );
 }
