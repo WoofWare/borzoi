@@ -122,6 +122,41 @@ fn find_global_json_names_the_file_hostfxr_finds() {
     );
 }
 
+/// The resolver's agreement rule, modelled apart from it: the walk up from
+/// `written` by its spelling and the walk up from the directory the kernel
+/// resolves `physical_from` to reach a `global.json` entry in the same
+/// directory, or both reach none. Where they do not, `find_global_json_from`
+/// must decline (`Undecided::WalksDisagree`), whatever hostfxr found: the
+/// written walk is what a reader handed the project's path as written meets,
+/// and only hostfxr is graded.
+fn walks_agree(written: &Path, physical_from: &Path) -> bool {
+    let nearest = |start: &Path| {
+        start
+            .ancestors()
+            .find(|dir| host_fs::symlink_metadata(dir.join("global.json")).is_ok())
+            .map(Path::to_path_buf)
+    };
+    let physical = host_fs::canonicalize(physical_from).expect("the project directory resolves");
+    match (nearest(written), nearest(&physical)) {
+        (None, None) => true,
+        (Some(a), Some(b)) => host_fs::canonicalize(a).ok() == host_fs::canonicalize(b).ok(),
+        _ => false,
+    }
+}
+
+/// Whether `ours` is the agreement rule's decline.
+fn walks_disagree<T: std::fmt::Debug>(
+    ours: &Result<T, borzoi_msbuild::UndecidedGlobalJson>,
+) -> bool {
+    matches!(
+        ours,
+        Err(borzoi_msbuild::UndecidedGlobalJson {
+            reason: borzoi_msbuild::Undecided::WalksDisagree { .. },
+            ..
+        })
+    )
+}
+
 /// How a project's written path reaches its physical directory `real/app`.
 #[derive(Clone, Copy, Debug)]
 enum Link {
@@ -153,8 +188,9 @@ enum Placed {
 /// content shape, from the linked directory: a file we name must be one
 /// that exists, in the directory hostfxr found its file in (against which
 /// `sdk.paths` resolve), finding none must be hostfxr finding none, and a
-/// decline makes no claim. The declines where hostfxr found a file are
-/// printed, as their cost.
+/// decline makes no claim against hostfxr. Independently of hostfxr, the
+/// lookup declines exactly where the two walks disagree ([`walks_agree`]).
+/// The declines where hostfxr found a file are printed, as their cost.
 #[test]
 fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
     use std::os::unix::fs::symlink;
@@ -223,6 +259,16 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
                 let theirs = hostfxr_found(&dotnet, &project, &trace)
                     .filter(|p| p.starts_with(&base) || p.starts_with(&case_dir));
                 println!("{case}: ours {ours:?}, hostfxr found {theirs:?}");
+                if walks_disagree(&ours) == walks_agree(&project, &project) {
+                    failures.push(format!(
+                        "{case}: the walks {} but we answer {ours:?}",
+                        if walks_agree(&project, &project) {
+                            "agree"
+                        } else {
+                            "disagree"
+                        }
+                    ));
+                }
                 // A file either side names must exist, and the two agree
                 // where they name a file in the same directory.
                 let governing = |p: &Path| {
@@ -262,9 +308,10 @@ fn find_global_json_names_the_file_hostfxr_finds_through_a_symlink() {
 /// (`view/link/../b`, `view/link` linking to `real/app`) is `real/b` to the
 /// host, which starts there; collapsing the `..` by spelling gives `view/b`.
 /// Discovery walks the collapsed spelling and the physical directory of the
-/// original one (`find_global_json_from`), so with a `global.json` in each
-/// of `view/b` and `real/b` it declines, and with one only in `real/b` it
-/// declines or names hostfxr's.
+/// original one (`find_global_json_from`), and declines exactly where the two
+/// walks disagree ([`walks_agree`]): with a `global.json` in each of `view/b`
+/// and `real/b`, and with one only in `real/b`. A file it names lies in
+/// `real/b`, where hostfxr found its file.
 #[test]
 fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
     use std::os::unix::fs::symlink;
@@ -299,21 +346,13 @@ fn a_dotdot_out_of_a_link_is_walked_from_the_physical_directory() {
             host_fs::canonicalize(real.join("b").join("global.json")).ok(),
             "precondition: hostfxr walks from real/b"
         );
-        if written_side {
-            // The written walk's `view/b/global.json` and the physical
-            // walk's `real/b/global.json` are different files: a walk that
-            // ignored either would commit, and only declining is right.
-            assert!(
-                matches!(
-                    &ours,
-                    Err(borzoi_msbuild::UndecidedGlobalJson {
-                        reason: borzoi_msbuild::Undecided::WalksDisagree { .. },
-                        ..
-                    })
-                ),
-                "with a global.json on each side, discovery declines: we found {ours:?}"
-            );
-        } else if let Ok(ours) = ours {
+        assert_ne!(
+            walks_disagree(&ours),
+            walks_agree(&collapsed, &original),
+            "written side {written_side}: the walks agree exactly where we do not decline: \
+             we found {ours:?}"
+        );
+        if let Ok(ours) = ours {
             let ours = ours.and_then(|p| host_fs::canonicalize(p.parent().unwrap()).ok());
             assert_eq!(
                 ours,
