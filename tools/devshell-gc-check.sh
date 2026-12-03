@@ -5,7 +5,7 @@
 # shellHook holds that environment open so the collector sees it as a root
 # (see `flake.nix`).
 #
-# `nix-store --gc --print-dead` is a dry run: it lists, and deletes nothing.
+# `nix-store --gc --print-live` is a dry run: it lists, and deletes nothing.
 #
 #   bash tools/devshell-gc-check.sh
 #
@@ -21,12 +21,14 @@ fi
 : "${NIX_GCROOT:?devshell-gc-check: nix develop set no NIX_GCROOT}"
 
 closure=$(nix-store --query --requisites "$NIX_GCROOT" | sort)
-dead=$(nix-store --gc --print-dead | sort)
-live_but_dead=$(comm -12 <(printf '%s\n' "$closure") <(printf '%s\n' "$dead"))
+live=$(nix-store --gc --print-live | sort)
+# Every member of the closure must be live. A member that is absent from the
+# live set is either dead or already gone from the store; both fail.
+not_live=$(comm -23 <(printf '%s\n' "$closure") <(printf '%s\n' "$live"))
 
-if [ -n "$live_but_dead" ]; then
-  echo "devshell-gc-check: a garbage collection now would delete these paths of this shell ($NIX_GCROOT):" >&2
-  printf '%s\n' "$live_but_dead" >&2
+if [ -n "$not_live" ]; then
+  echo "devshell-gc-check: these paths of this shell ($NIX_GCROOT) are not live; a garbage collection now would delete them:" >&2
+  printf '%s\n' "$not_live" >&2
   exit 1
 fi
 echo "devshell-gc-check: all $(printf '%s\n' "$closure" | wc -l | tr -d ' ') paths of $NIX_GCROOT are live"

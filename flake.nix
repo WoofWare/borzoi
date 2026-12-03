@@ -395,13 +395,26 @@
             # and to every child that does not close it, so the environment
             # and its whole closure (every store path below, the shellHook's
             # included) stay live while the shell, or any process still
-            # holding the descriptor, runs. `nix print-dev-env` (nix-direnv) sets
-            # no NIX_GCROOT; nix-direnv roots its own profile instead.
-            # `tools/devshell-gc-check.sh` asserts that a collection would
-            # delete nothing of the shell (a dry run).
+            # holding the descriptor, runs.
+            #
+            # A collection that scanned for roots before the descriptor was
+            # open does not see it. `nix-store --realise`, run after the open,
+            # covers that one: it registers the environment as a temporary
+            # root, which a collection already running keeps for the rest of
+            # its run, and then fails if the environment is no longer valid.
+            # (A valid path's closure is valid.) The shell refuses to start
+            # rather than run on an environment it could not root.
+            #
+            # `nix print-dev-env` (nix-direnv) sets no NIX_GCROOT; nix-direnv
+            # roots its own profile instead. `tools/devshell-gc-check.sh`
+            # asserts that a collection would delete nothing of the shell (a
+            # dry run).
             if [ -n "''${NIX_GCROOT-}" ]; then
-              exec {borzoiGcRootFd}<"$NIX_GCROOT" \
-                || echo "borzoi devshell: could not open NIX_GCROOT ($NIX_GCROOT); this shell's store paths are not rooted" >&2
+              if ! exec {borzoiGcRootFd}<"$NIX_GCROOT" \
+                || ! nix-store --realise --no-gc-warning "$NIX_GCROOT" >/dev/null; then
+                echo "borzoi devshell: could not root this shell's environment ($NIX_GCROOT); refusing to start" >&2
+                exit 1
+              fi
             fi
 
             # Point cargo at the offline vendored registry (see `cargoVendorDir`
