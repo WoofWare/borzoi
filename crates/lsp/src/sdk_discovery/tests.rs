@@ -2210,6 +2210,62 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
     assert_eq!(build_env_sdks_path_override(&all_empty), None);
 }
 
+/// The SDK discovery picks is the one whose files the build reads: where the
+/// highest entry's `dotnet.dll` links to another SDK's, the host runs that
+/// SDK's MSBuild, and discovery declines every name, a workload locator
+/// included. The control is the devshell's shape, a linked dotnet root of
+/// linked entries holding regular files, which resolves.
+#[cfg(unix)]
+#[test]
+fn discovery_declines_an_sdk_whose_dotnet_dll_is_another_s() {
+    use std::os::unix::fs::symlink;
+    let tmp = TempDir::new().unwrap();
+    let store = tmp.path().join("store");
+    install_sdk(&store, "10.0.100", "Microsoft.NET.Sdk");
+    install_sdk(&store, "10.0.300", "Microsoft.NET.Sdk");
+    let combined = tmp.path().join("combined");
+    fs::create_dir_all(combined.join("sdk")).unwrap();
+    for version in ["10.0.100", "10.0.300"] {
+        symlink(
+            store.join("sdk").join(version),
+            combined.join("sdk").join(version),
+        )
+        .unwrap();
+    }
+    let dotnet_root = tmp.path().join("wrapped");
+    symlink(&combined, &dotnet_root).unwrap();
+    let project = tmp.path().join("app").join("App.fsproj");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    fs::write(tmp.path().join("global.json"), "{}").unwrap();
+    let env = env_with(|e| e.dotnet_root = Some(dotnet_root.clone()));
+    let resolve = |name: &str| {
+        SdkDiscovery::for_project(&project, &env, &Observer::new())
+            .expect("discovery")
+            .resolve(name, &Observer::new())
+    };
+    match resolve("Microsoft.NET.Sdk") {
+        Ok(SdkResolution::Single(paths)) => assert_eq!(
+            paths.root,
+            dotnet_root.join("sdk/10.0.300/Sdks/Microsoft.NET.Sdk/Sdk"),
+            "the devshell's shape resolves the highest SDK"
+        ),
+        other => panic!("the devshell's shape must resolve: {other:?}"),
+    }
+    let dll = store.join("sdk/10.0.300/dotnet.dll");
+    fs::remove_file(&dll).unwrap();
+    symlink(store.join("sdk/10.0.100/dotnet.dll"), &dll).unwrap();
+    for name in [
+        "Microsoft.NET.Sdk",
+        "Microsoft.NET.SDK.WorkloadAutoImportPropsLocator",
+    ] {
+        let resolved = resolve(name);
+        assert!(
+            matches!(resolved, Err(SdkResolveError::UnsupportedLayout { .. })),
+            "{name}: {resolved:?}"
+        );
+    }
+}
+
 /// A project reached through a symbolic link is walked for `global.json`
 /// from its physical directory as well as from its spelling:
 /// `view/app/App.fsproj`, with `view/app` linking to `real/app`, is
