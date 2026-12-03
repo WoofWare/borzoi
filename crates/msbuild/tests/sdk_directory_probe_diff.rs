@@ -1325,17 +1325,20 @@ fn lay_out_placement(
     }
 }
 
-/// The toolset properties the walk seeds from the SDK that runs
-/// (`seed_toolset_properties`), each of which a real MSBuild defines from the
-/// directory it runs from.
-const TOOLSET_SEEDS: [&str; 7] = [
-    "MSBuildBinPath",
+/// Every property the walk seeds once an SDK names the toolset: each name
+/// `seed_toolset_properties` writes (its reserved group, `VisualStudioVersion`,
+/// its overridable group and `MSBuildExtensionsPath`), all of which a real
+/// MSBuild defines once it runs.
+const TOOLSET_SEEDS: &[&str] = &[
     "MSBuildToolsPath",
-    "MSBuildExtensionsPath",
-    "MSBuildExtensionsPath32",
-    "MSBuildSDKsPath",
+    "MSBuildBinPath",
+    "MSBuildToolsVersion",
+    "MSBuildRuntimeType",
     "MSBuildAssemblyVersion",
     "VisualStudioVersion",
+    "MSBuildExtensionsPath32",
+    "MSBuildSDKsPath",
+    "MSBuildExtensionsPath",
 ];
 
 /// `dotnet msbuild -getProperty:` of every [`TOOLSET_SEEDS`] name for an
@@ -1352,7 +1355,11 @@ fn toolset_properties(
         .env_clear()
         .envs(env)
         .args(["msbuild", "-nologo"])
-        .args(TOOLSET_SEEDS.map(|name| format!("-getProperty:{name}")))
+        .args(
+            TOOLSET_SEEDS
+                .iter()
+                .map(|name| format!("-getProperty:{name}")),
+        )
         .arg("bare.proj");
     let out = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(300))
@@ -1412,9 +1419,10 @@ fn walk_toolset_seeds(
 /// runs from it as the kernel resolves it; where `locate_dotnet_sdk` commits
 /// to a root for [`SDK`], it is the copy a build asking for [`SDK`] imports;
 /// and every toolset seed the walk reads through that root, a value or an
-/// exact absence, is the build's. Every placement installs SDKs hostfxr
-/// selects, each holding [`SDK`], so neither lookup may say `NotFound` or
-/// `VersionNotSatisfied`; a decline makes no claim, and where no build
+/// exact absence, is the build's. hostfxr selects an SDK in every placement,
+/// so `running_sdk_dir` may not say `NotFound` or `VersionNotSatisfied`, and
+/// `locate_dotnet_sdk` may say `NotFound` only where the build reports the
+/// SDK it runs lacks the name. A decline makes no claim, and where no build
 /// starts, neither may the walk's reads. Wherever the build runs a
 /// `dotnet.dll` that is a regular file in its entry, all three must commit.
 ///
@@ -1501,18 +1509,19 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
             )),
         }
         // The copy of `SDK` a build that asks for it imports: only the two
-        // laid out here hold one, each naming its SDK, so the lookup may
-        // commit to one or decline, never find none.
-        if let Err(
-            err @ (SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }),
-        ) = &located
-        {
-            failures.push(format!(
-                "{at}: we say {err:?}, but the selected SDK holds {SDK}"
-            ));
-        }
+        // laid out here hold one, each naming its SDK. An absence must be the
+        // build's own verdict that the SDK it runs lacks the name (MSB4236),
+        // not a build that never starts.
         let built = build(&dotnet_root.join("dotnet"), &project_dir, SDK, &env);
         grade(&at, located.clone(), picked_in, &built, &mut failures);
+        if let Err(err @ (SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. })) =
+            &located
+            && built != Built::Failed("MSB4236".to_owned())
+        {
+            failures.push(format!(
+                "{at}: we say {err:?}, but the build {built:?} reports no missing SDK"
+            ));
+        }
         // The toolset is the process's, so a build of any project reads the
         // values the SDK-less one reports, whether the walk resolved `SDK` or
         // not.
