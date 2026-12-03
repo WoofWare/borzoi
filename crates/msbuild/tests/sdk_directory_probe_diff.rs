@@ -41,7 +41,7 @@ use std::time::Duration;
 
 use borzoi_msbuild::observed::host_fs::HostPath as _;
 use borzoi_msbuild::observed::{Observer, host_fs};
-use borzoi_msbuild::{SdkResolveError, SdkVersion, locate_dotnet_sdk};
+use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sdk};
 use borzoi_oracle_harness::BoundedCommand;
 use common::odd_entry::{self, Odd};
 
@@ -1372,21 +1372,21 @@ fn toolset_properties(
         .collect())
 }
 
-/// What the walk commits for each [`TOOLSET_SEEDS`] name, evaluating a
-/// project whose `Sdk` is [`SDK`] in `project_dir` through `resolver`:
-/// `None` for a name it declines.
+/// What a read of each [`TOOLSET_SEEDS`] name sees at the end of the walk's
+/// evaluation of a project whose `Sdk` is [`SDK`] in `project_dir`, through
+/// `resolver`.
 fn walk_toolset_seeds(
     project_dir: &Path,
     env: &BTreeMap<String, String>,
     resolver: &borzoi_msbuild::SdkResolver<'_>,
-) -> Result<BTreeMap<&'static str, Option<String>>, String> {
+) -> Result<BTreeMap<&'static str, PropertyRead>, String> {
     let path = project_dir.join("sdk.proj");
     std::fs::write(&path, format!(r#"<Project Sdk="{SDK}" />"#)).unwrap();
     let project =
         borzoi_msbuild::ProjectFile::read(&path, &Observer::new()).map_err(|e| format!("{e:?}"))?;
     let environment: std::collections::HashMap<String, String> =
         env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
-    let parsed = borzoi_msbuild::parse_fsproj_with_imports(
+    let parsed = common::parse_fsproj_with_imports(
         &project,
         &std::collections::HashMap::new(),
         &environment,
@@ -1396,7 +1396,7 @@ fn walk_toolset_seeds(
     .map_err(|e| format!("{e:?}"))?;
     Ok(TOOLSET_SEEDS
         .iter()
-        .map(|&name| (name, parsed.property(name).value().map(str::to_owned)))
+        .map(|&name| (name, parsed.property(name)))
         .collect())
 }
 
@@ -1410,9 +1410,10 @@ fn walk_toolset_seeds(
 /// Over every [`Placement`] of links between `DOTNET_ROOT` and that
 /// `dotnet.dll`: where `running_sdk_dir` commits to a directory, a real build
 /// runs from it as the kernel resolves it; where `locate_dotnet_sdk` commits
-/// to a root for [`SDK`], it is the build's `$(MSBuildSDKsPath)/{SDK}/Sdk`;
-/// and every toolset seed the walk commits through that root is the build's
-/// value. A `NotFound` must be a build that fails; a decline makes no claim.
+/// to a root for [`SDK`], it is the copy a build asking for [`SDK`] imports;
+/// and every toolset seed the walk reads through that root, a value or an
+/// exact absence, is the build's. A `NotFound` must be a build that fails; a
+/// decline makes no claim.
 /// Wherever the build runs a `dotnet.dll` that is a regular file in its
 /// entry, all three must commit.
 #[test]
@@ -1481,34 +1482,23 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
             )),
             (Err(_), Err(_)) => {}
         }
-        match (&located, &theirs) {
-            (Ok(paths), Ok(props)) => {
-                let served = Path::new(&props["MSBuildSDKsPath"]).join(SDK).join("Sdk");
-                if canonical(&paths.root).is_none() || canonical(&paths.root) != canonical(&served)
-                {
-                    failures.push(format!(
-                        "{at}: we serve {}, MSBuild serves {}",
-                        paths.root.display(),
-                        served.display()
-                    ));
-                }
-            }
-            (Ok(paths), Err(text)) => failures.push(format!(
-                "{at}: we serve {}, the build fails: {text}",
-                paths.root.display()
-            )),
-            (Err(SdkResolveError::UnsupportedLayout { .. }), _) | (Err(_), Err(_)) => {}
-            (Err(err), Ok(_)) => failures.push(format!("{at}: we say {err:?}, MSBuild runs")),
-        }
+        // The copy of `SDK` a build that asks for it imports: only the two
+        // laid out here hold one, each naming its SDK.
+        let built = build(&dotnet_root.join("dotnet"), &project_dir, SDK, &env);
+        grade(&at, located.clone(), picked_in, &built, &mut failures);
         match (&seeds, &theirs) {
             (Some(Ok(seeds)), Ok(props)) => {
                 for (name, ours) in seeds {
-                    if let Some(ours) = ours
-                        && Some(ours) != props.get(*name)
-                    {
+                    // `-getProperty` prints an undefined property as empty.
+                    let theirs = props.get(*name).map(String::as_str);
+                    let wrong = match ours {
+                        PropertyRead::Value(value) => theirs != Some(value.as_str()),
+                        PropertyRead::Unset => theirs != Some(""),
+                        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
+                    };
+                    if wrong {
                         failures.push(format!(
-                            "{at}: the walk seeds {name}={ours}, MSBuild has {:?}",
-                            props.get(*name)
+                            "{at}: the walk reads {name} as {ours:?}, MSBuild has {theirs:?}"
                         ));
                     }
                 }
@@ -1523,8 +1513,10 @@ fn the_build_runs_from_the_selected_sdk_s_own_directory() {
         let must_commit = placement.dll == EntryDll::Regular
             || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry);
         if must_commit {
-            let committed_seeds =
-                matches!(&seeds, Some(Ok(seeds)) if seeds["MSBuildBinPath"].is_some());
+            let committed_seeds = matches!(
+                &seeds,
+                Some(Ok(seeds)) if matches!(seeds["MSBuildBinPath"], PropertyRead::Value(_))
+            );
             if running.is_err() || located.is_err() || !committed_seeds {
                 failures.push(format!(
                     "{at}: must commit, but running {running:?}, located {:?}, seeds {seeds:?}",
