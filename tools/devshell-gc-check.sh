@@ -20,6 +20,24 @@ if [ "${1-}" != --inside-devshell ]; then
 fi
 : "${NIX_GCROOT:?devshell-gc-check: nix develop set no NIX_GCROOT}"
 
+# The root must be this shell's own descriptor, inherited by the command
+# `nix develop` execs (this process). Liveness alone could come from another
+# root of the same environment, such as a nix-direnv profile.
+# (macOS's /dev/fd reports devfs's device, not the file's, so `test -ef`
+# cannot compare through it; ask for the paths instead.)
+open_paths() {
+  if [ -d /proc/$$/fd ]; then
+    for fd in /proc/$$/fd/*; do readlink "$fd" || true; done
+  else
+    lsof -a -p $$ -Fn | sed -n 's/^n//p'
+  fi
+}
+paths=$(open_paths)
+if ! grep -Fx -- "$NIX_GCROOT" <<<"$paths" >/dev/null; then
+  echo "devshell-gc-check: this devshell command holds no descriptor on its environment ($NIX_GCROOT)" >&2
+  exit 1
+fi
+
 closure=$(nix-store --query --requisites "$NIX_GCROOT" | sort)
 live=$(nix-store --gc --print-live | sort)
 # Every member of the closure must be live. A member that is absent from the
