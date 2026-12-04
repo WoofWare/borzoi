@@ -394,6 +394,77 @@ fn a_counted_sdk_directory_of_an_unmodelled_name_declines() {
     }
 }
 
+/// The .NET host runs the selected SDK's `dotnet.dll` from its real path, and
+/// the build reads the files beside that. So where the selected entry's
+/// `dotnet.dll` links to another SDK's, or to a file of another name beside
+/// it, both resolutions decline; a link above the file, to the entry or the
+/// dotnet root, moves both sides alike, and they commit.
+/// `sdk_directory_probe_diff` holds the rule to the host.
+#[cfg(unix)]
+#[test]
+fn a_selected_sdk_whose_dotnet_dll_is_not_its_own_declines() {
+    use std::os::unix::fs::symlink;
+    let resolutions = |root: &Path| {
+        (
+            locate_dotnet_sdk(
+                root,
+                None,
+                "Microsoft.NET.Sdk",
+                None,
+                None,
+                &Observer::new(),
+            ),
+            super::running_sdk_dir(root, None, &Observer::new()),
+        )
+    };
+    // Another SDK's `dotnet.dll`.
+    let tmp = TempDir::new().unwrap();
+    install_sdk(tmp.path(), "8.0.100", "Microsoft.NET.Sdk");
+    install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");
+    let dll = tmp.path().join("sdk/8.0.401/dotnet.dll");
+    fs::remove_file(&dll).unwrap();
+    symlink(tmp.path().join("sdk/8.0.100/dotnet.dll"), &dll).unwrap();
+    let (located, running) = resolutions(tmp.path());
+    assert!(
+        matches!(located, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "another SDK's dotnet.dll: {located:?}"
+    );
+    assert!(
+        matches!(running, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "another SDK's dotnet.dll, the running SDK: {running:?}"
+    );
+    // A file of another name beside it.
+    fs::remove_file(&dll).unwrap();
+    fs::write(tmp.path().join("sdk/8.0.401/dotnet-real.dll"), "").unwrap();
+    symlink("dotnet-real.dll", &dll).unwrap();
+    let (located, running) = resolutions(tmp.path());
+    assert!(
+        matches!(located, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "a sibling of another name: {located:?}"
+    );
+    assert!(
+        matches!(running, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "a sibling of another name, the running SDK: {running:?}"
+    );
+
+    // The control, Nix's shape: the dotnet root and the entry are links, and
+    // the entry's `dotnet.dll` a regular file.
+    let tmp = TempDir::new().unwrap();
+    let store = tmp.path().join("store");
+    install_sdk(&store, "8.0.401", "Microsoft.NET.Sdk");
+    let combined = tmp.path().join("combined");
+    fs::create_dir_all(combined.join("sdk")).unwrap();
+    symlink(store.join("sdk/8.0.401"), combined.join("sdk/8.0.401")).unwrap();
+    let root = tmp.path().join("wrapped");
+    symlink(&combined, &root).unwrap();
+    let (located, running) = resolutions(&root);
+    assert_eq!(
+        located.map(|paths| paths.root),
+        Ok(root.join("sdk/8.0.401/Sdks/Microsoft.NET.Sdk/Sdk"))
+    );
+    assert_eq!(running, Ok(root.join("sdk/8.0.401")));
+}
+
 #[test]
 fn files_under_sdk_dir_are_ignored() {
     let tmp = TempDir::new().unwrap();

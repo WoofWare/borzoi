@@ -194,9 +194,10 @@ impl std::error::Error for SdkResolveError {}
 /// - [`SdkResolveError::UnsupportedLayout`] if the directory a resolver
 ///   serves lacks a regular `Sdk.props` or `Sdk.targets` (MSBuild then
 ///   fails the import), NuGet serves a directory that does not exist, the
-///   NuGet folder NuGet would consult is a relative path, or the host's
+///   NuGet folder NuGet would consult is a relative path, the host's
 ///   `sdk/` holds an SDK directory whose name is outside the version
-///   spellings modelled (`host_sdk_versions`).
+///   spellings modelled (`host_sdk_versions`), or the selected host SDK's
+///   build reads another directory's files (`runs_its_own_files`).
 ///
 /// The function does not canonicalise the returned paths; they are
 /// `dotnet_root.join("sdk").join(...)` or
@@ -272,7 +273,8 @@ pub fn locate_dotnet_sdk(
             .iter()
             .position(|v| v == version)
             .expect("selection returns a candidate from the slice");
-        let sdk_root = host_versions[idx].1.join("Sdks").join(name).join("Sdk");
+        let version_dir = runs_its_own_files(&host_versions[idx].1, observer)?;
+        let sdk_root = version_dir.join("Sdks").join(name).join("Sdk");
         if let Some(root) = sdk_directory(sdk_root, observer)? {
             return Ok(sdk_paths(root));
         }
@@ -845,7 +847,8 @@ pub fn nuget_package_version(
 /// where this is `Ok` (`sdk_paths_root_choice_diff`). No installed version
 /// at all is `NotFound`; installed versions all rejected by the spec is
 /// `VersionNotSatisfied` with the sorted available list, matching ordinary
-/// SDK resolution's diagnostic split.
+/// SDK resolution's diagnostic split. A selected directory whose build reads
+/// another directory's files is `UnsupportedLayout` (`runs_its_own_files`).
 pub fn running_sdk_dir(
     dotnet_root: &Path,
     spec: Option<&VersionSpec>,
@@ -870,7 +873,46 @@ pub fn running_sdk_dir(
         .iter()
         .position(|v| v == chosen)
         .expect("selection returns a candidate from the slice");
-    Ok(candidates.swap_remove(index).1)
+    runs_its_own_files(&candidates.swap_remove(index).1, observer)
+}
+
+/// `version_dir`, the `{dotnet_root}/sdk/{version}` entry hostfxr selected,
+/// where the build it starts reads that entry's files; `UnsupportedLayout`
+/// otherwise.
+///
+/// hostfxr selects the entry by its name but runs the entry's `dotnet.dll`
+/// from its real path, and MSBuild takes its toolset (`MSBuildBinPath`,
+/// `MSBuildSDKsPath`, …) and the SDKs it serves from that file's directory.
+/// So the entry is the build's only where its `dotnet.dll`, resolved
+/// canonically, is the file of that name in the entry's own directory,
+/// resolved canonically: a link to another SDK's `dotnet.dll` runs that SDK's
+/// files, and one to a file of another name in the same directory runs no
+/// build. A link anywhere above the file (the dotnet root, or the entry
+/// itself, as Nix's wrapped .NET links each entry) moves both sides alike.
+/// Not asked here: what kind of file the real path is. hostfxr also selects
+/// an entry whose `dotnet.dll` is a directory, a FIFO or a socket, and no
+/// build runs from one (#1297).
+/// `sdk_directory_probe_diff`'s
+/// `the_build_runs_from_the_selected_sdk_s_own_directory` holds this to
+/// `dotnet msbuild` over the placements of links on the way.
+fn runs_its_own_files(version_dir: &Path, observer: &Observer) -> Result<PathBuf, SdkResolveError> {
+    let dll = observed::canonicalize(observer, &version_dir.join("dotnet.dll"));
+    let own = observed::canonicalize(observer, version_dir).map(|dir| dir.join("dotnet.dll"));
+    let reason = match (dll, own) {
+        (Ok(dll), Ok(own)) if dll == own => return Ok(version_dir.to_path_buf()),
+        (Ok(dll), _) => format!(
+            "the .NET host runs the SDK {} from its dotnet.dll's real path {}, which is not that \
+             directory's own dotnet.dll, so the build reads other files than the directory's",
+            version_dir.display(),
+            dll.display()
+        ),
+        (Err(failure), _) => format!(
+            "the real path of the SDK {}'s dotnet.dll, which the .NET host runs the build from, \
+             cannot be resolved: {failure}",
+            version_dir.display()
+        ),
+    };
+    Err(SdkResolveError::UnsupportedLayout { reason })
 }
 
 #[cfg(test)]
