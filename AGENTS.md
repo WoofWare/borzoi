@@ -13,7 +13,7 @@ findings already known to be out of scope, none of which this file repeats.
 
 ## Workspace layout
 
-A Cargo workspace with eleven crates under `crates/` and two tools:
+A Cargo workspace of these crates under `crates/`, and two tools:
 
 - `crates/cst/` — `borzoi-cst`: lexer, lex-filter (offside rewriter),
   recursive-descent parser, the lossless tree, and the typed AST, both as the

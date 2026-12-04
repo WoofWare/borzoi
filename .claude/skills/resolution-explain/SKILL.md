@@ -169,5 +169,5 @@ deterministic — it does not perturb the `incremental ≡ batch` fold different
 - [[resolve-real-project-diff]] — the whole-project name-resolution *gate* over
   one restored project (the loader chain this tool reuses). Use it to find
   *which* tokens diverge/defer; use resolution-explain to see *why* one did.
-- [[resolve-divergence-sweep]] — the corpus-wide, per-file worklist of what
+- `crates/sema/tests/all/resolve_divergence.rs` — the corpus-wide, per-file worklist of what
   resolution still gets wrong or defers.

@@ -35,7 +35,8 @@ looks like a one-off and is the same family. Sweep all twelve at once.
    checked explicitly: `expansion.unpinned_root` + `raw_uses_sdk_package_taint`.
 7. The `Exclude` **value** expansion — the same check as `Include`. (An untrusted
    `$(Skip)` expanding to empty keeps an edge the real build strips.) Shared
-   helper: `taint_reference_list_on_untrusted_value`.
+   helpers: `taint_walked_reference_on_doubted_reads` and
+   `taint_group_references_on_doubted_reads` (`evaluator/item_pass.rs`).
 8. Metadata **gates** (both directions) and metadata **values**, in both the
    child-element and attribute forms — and case-variant duplicate attributes are
    last-write-wins (`rfind`, not `find`).

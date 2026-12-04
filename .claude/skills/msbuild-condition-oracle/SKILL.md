@@ -86,9 +86,11 @@ automates the whole class:
   *in-process* via the MSBuild API (`Microsoft.Build.Evaluation.Project`,
   loaded against the SDK's real MSBuild through `Microsoft.Build.Locator`).
   Same stub-project idea, ~7000 evals/sec instead of one process spawn per
-  case. One op: `{"op":"eval","condition":s,"properties":{…}}` →
+  case. The condition op is `{"op":"eval","condition":s,"properties":{…}}` →
   `{"ok":true,"value":bool}` (MSBuild evaluated it) | `{"ok":false}` (MSBuild
-  rejects it as illegal). Smoke-test it directly:
+  rejects it as illegal); `Program.fs`'s header lists the other ops, and
+  `crates/msbuild/AGENTS.md` names the main differentials that ride on them.
+  Smoke-test it directly:
   ```sh
   printf '%s\n' '{"op":"eval","condition":"6.0.0.0 > 6"}' \
     | nix develop -c tools/msbuild-condition-oracle/bin/Release/net10.0/msbuild-condition-oracle
