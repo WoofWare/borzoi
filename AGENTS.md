@@ -138,10 +138,8 @@ group or a stray test target beside `all/`.
 Two things the single binary made sharp, both handled in
 `borzoi_oracle_harness`, and worth knowing before you add to a harness:
 
-- **The panic hook is process-global.** Sweeps that expect panics must silence
-  them with `panic_silence::silence_panics_here()` (a per-thread guard), never
-  by swapping the hook: concurrent swaps can leave the silent hook installed for
-  good and swallow a *real* failure's message.
+- **The panic hook is process-global**, so `clippy.toml` bans swapping it;
+  silence expected panics per thread with `panic_silence::silence_panics_here()`.
 - **A resident oracle child cannot serve concurrent callers**: its requests and
   responses are matched positionally. One `BatchChild` behind a mutex serialises
   the whole crate's suite, so `cst` drives a pool of them. The cap is a
