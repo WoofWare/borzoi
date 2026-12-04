@@ -89,8 +89,8 @@ automates the whole class:
   case. The condition op is `{"op":"eval","condition":s,"properties":{…}}` →
   `{"ok":true,"value":bool}` (MSBuild evaluated it) | `{"ok":false}` (MSBuild
   rejects it as illegal); `Program.fs`'s header lists the other ops, and
-  `crates/msbuild/AGENTS.md` says which differential rides on each. Smoke-test
-  it directly:
+  `crates/msbuild/AGENTS.md` names the main differentials that ride on them.
+  Smoke-test it directly:
   ```sh
   printf '%s\n' '{"op":"eval","condition":"6.0.0.0 > 6"}' \
     | nix develop -c tools/msbuild-condition-oracle/bin/Release/net10.0/msbuild-condition-oracle
