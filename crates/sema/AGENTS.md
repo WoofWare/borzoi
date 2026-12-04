@@ -90,4 +90,5 @@ RUSTDOCFLAGS="-D warnings" nix develop -c cargo doc -p borzoi-sema --no-deps --d
 
 Read first:
 
-- skills: `member-resolution-soundness` (before any member-access or inheritance change), `resolve-divergence-sweep`, `resolution-explain`, `fsharp-fcs-differential-gotchas`
+- skills: `member-resolution-soundness` (before any member-access or inheritance change), `resolution-explain`, `fsharp-fcs-differential-gotchas`
+- `tests/all/resolve_divergence.rs` (its module docs) for the per-construct worklists behind `resolve_corpus_diff`

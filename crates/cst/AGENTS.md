@@ -96,4 +96,5 @@ Read first:
 - `docs/fcs-differential-testing.md` before touching the lexer, lex-filter or parser: the FCS differentials, the corpus gate, and the workflow for adding a construct
 - `docs/ast-versioning-plan.md` ("Publishing a facade") before changing a facade or its lock
 - `docs/parser-recovery-oracle.md` before changing error recovery
-- skills: `parser-divergence-sweep`, `fsharp-fcs-differential-gotchas`
+- `tests/all/fcs_divergence.rs` (its module docs) for the full parser-vs-FCS worklists behind `parser_corpus_diff`
+- skill: `fsharp-fcs-differential-gotchas`

@@ -1,6 +1,6 @@
 ---
 name: resolve-real-project-diff
-description: How to run `resolve_real_project_diff` (in the `borzoi` LSP crate): the whole-project name-resolution differential over **one** `dotnet restore`d F# project. It drives the LSP's full runtime chain — Compile order + assets-file assembly closure (real referenced DLLs read into an `AssemblyEnv`) + the `resolve_project` fold — and gates every divergence and alt-binder to zero against FCS's `uses-project` oracle. Use to answer "can the LSP correctly analyse this specific project?", validate the runtime resolution chain (including imported-assembly target identity) against a new project, or triage a real-world resolution divergence. This is the single-project, real-assembly gate — not the corpus-wide, per-file-isolation worklist sweeps (see resolve-divergence-sweep / parser-divergence-sweep).
+description: How to run `resolve_real_project_diff` (in the `borzoi` LSP crate): the whole-project name-resolution differential over **one** `dotnet restore`d F# project. It drives the LSP's full runtime chain — Compile order + assets-file assembly closure (real referenced DLLs read into an `AssemblyEnv`) + the `resolve_project` fold — and gates every divergence and alt-binder to zero against FCS's `uses-project` oracle. Use to answer "can the LSP correctly analyse this specific project?", validate the runtime resolution chain (including imported-assembly target identity) against a new project, or triage a real-world resolution divergence. This is the single-project, real-assembly gate — not the corpus-wide, per-file-isolation worklist sweeps (`crates/sema/tests/all/resolve_divergence.rs`, `crates/cst/tests/all/fcs_divergence.rs`).
 ---
 
 # Whole-project resolution differential vs FCS
@@ -39,8 +39,8 @@ zero.
 > instead you want the
 > corpus-wide *worklist* of what we still get wrong or defer — resolved
 > per-file, in isolation, with an empty `AssemblyEnv`, as a measurement rather
-> than a gate — that is [[resolve-divergence-sweep]] (name resolution) or
-> `parser-divergence-sweep` (the parser layer below it).
+> than a gate — that is `crates/sema/tests/all/resolve_divergence.rs` (name resolution) or
+> `crates/cst/tests/all/fcs_divergence.rs` (the parser layer below it).
 
 ## Prerequisites
 
