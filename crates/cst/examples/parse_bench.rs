@@ -48,7 +48,10 @@ fn main() {
     // panicking file is counted, not fatal; silence the hook so the panic
     // messages don't drown the timing output. This binary is its own process,
     // so swapping the global hook here is safe.
-    #[expect(clippy::disallowed_methods, reason = "a single-threaded binary of its own")]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a single-threaded binary of its own"
+    )]
     std::panic::set_hook(Box::new(|_| {}));
 
     let iterations: usize = std::env::args()
