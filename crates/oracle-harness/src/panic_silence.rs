@@ -67,6 +67,10 @@ pub fn take_silenced_panic() -> Option<SilencedPanic> {
 
 /// Install the process-wide hook, once. Delegates to whatever hook was in place
 /// (libtest's, normally) for every panic not raised inside a silent region.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the one hook, installed once; per-thread silence is the module's job"
+)]
 fn install_hook() {
     static INSTALLED: OnceLock<()> = OnceLock::new();
     INSTALLED.get_or_init(|| {
