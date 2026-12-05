@@ -1,0 +1,17 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all sdk_host_report::the_host_reports_the_directory_a_build_runs_from
+fs.char-device	owed
+fs.dangling-symlink	owed
+fs.directory	owed
+fs.empty	owed
+fs.fifo	excluded: a FIFO at dotnet.dll blocks the runtime's open of it, as it blocks a build's, so the run gives no answer before its deadline
+fs.missing	owed
+fs.read-only	owed
+fs.regular	owed
+fs.socket	owed
+fs.symlink	owed
+fs.symlink-loop	owed
+fs.symlink-out-of-tree	owed
+fs.unreadable	owed
+plain	owed

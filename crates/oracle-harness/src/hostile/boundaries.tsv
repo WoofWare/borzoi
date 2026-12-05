@@ -143,6 +143,7 @@ crates/lsp/tests/all/parser_corpus_sweep.rs	pending	3
 crates/lsp/tests/all/path_equal_buffers.rs	draws	path_equal_buffers_source=source
 crates/lsp/tests/all/project_check_records.rs	draws	project_check_requests=wire
 crates/lsp/tests/all/restore_hostile_config_matrix.rs	pending	3
+crates/lsp/tests/all/sdk_host_report.rs	draws	sdk_host_dll=fs;sdk_host_install=name;sdk_host_report=name
 crates/lsp/tests/all/sdk_resolution_exactness_diff.rs	pending	3
 crates/lsp/tests/all/served_reference_grid.rs	not-applicable	crosses each reference diagnostic with every state of the closed reference-verdict enum, one witness project per state whose verdict is asserted first; the enum is the dimension, and the routes by which MSBuild input reaches each state are the msbuild reference differentials'
 crates/lsp/tests/all/syntactic_diagnostics_diff.rs	pending	3

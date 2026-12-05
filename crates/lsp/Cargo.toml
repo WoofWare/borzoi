@@ -15,6 +15,9 @@ borzoi-sema.workspace = true
 # The verdicts `borzoi-msbuild` publishes, and the served build's formed from them
 # (`workspace::EvaluatedProject`).
 borzoi-verdict.workspace = true
+# `sdk_host::helper`'s `dlopen`/`dlsym` of the install's `libhostfxr`, the one
+# call it makes into native code.
+libc = "0.2"
 lsp-server.workspace = true
 lsp-types.workspace = true
 # `server::buffer_input`'s bounded channel, the type `lsp-server`'s

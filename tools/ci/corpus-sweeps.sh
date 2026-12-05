@@ -131,8 +131,11 @@ run_step() { # name
       # Both keep the server alive whatever the user opens: the parser on
       # real F#, and every document request on two path-equal buffers under
       # every hostile source mutation (`path_equal_buffers`' `deep_` twin; the
-      # normal suite draws one mutation of each kind).
-      ignored_filters parser_corpus_sweep:: path_equal_buffers::deep_
+      # normal suite draws one mutation of each kind). The SDK host report's
+      # full placement grid rides on this step until `ci.yml` gives it one of
+      # its own (#1309).
+      ignored_filters parser_corpus_sweep:: path_equal_buffers::deep_ \
+        sdk_host_report::every_placement_is_graded
       ;;
     xml-doc-shipped) ignored --test all xml_doc_shipped_sweep:: ;;
     xml-doc-source) ignored --test all xml_doc_source_diff::corpus:: ;;
