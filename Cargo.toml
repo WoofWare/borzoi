@@ -46,6 +46,7 @@ ena = "0.14"
 # `rust_backend` feature avoids dragging in `libz-sys` / native zlib.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 foldhash = "0.2"
+libc = "0.2"
 logos = "0.16"
 lsp-server = "0.10"
 lsp-types = "0.97"

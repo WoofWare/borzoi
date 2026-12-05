@@ -367,6 +367,13 @@ pub enum Unobserved {
     /// folder lies) is not this variant's: it asks through the env's
     /// observer (`restore::restore_to_scratch_assemblies`).
     Restore,
+    /// A hostfxr asked which SDK it resolves
+    /// (`crate::sdk_host::ask_hostfxr`), in a helper child: what that
+    /// hostfxr reads to answer (the install's `sdk` directory, the
+    /// `global.json` walk from the working directory) is not observed. No
+    /// stage routes it; the caller that serves its answer (#1300) must
+    /// validate those reads itself.
+    SdkHost,
 }
 
 // `Unobserved`'s methods are the crate's uncounted observations, so they are
@@ -423,6 +430,18 @@ impl Unobserved {
     /// records into it, and nothing reads what it recorded.
     pub fn msbuild_observer(self) -> borzoi_msbuild::observed::Observer {
         borzoi_msbuild::observed::Observer::new()
+    }
+
+    /// Run `cmd` to completion under `deadline` ([`borzoi_spawn::BoundedCommand`]):
+    /// a child whose own reads answer a question for this reader.
+    pub(crate) fn run_bounded(
+        self,
+        cmd: std::process::Command,
+        deadline: std::time::Duration,
+    ) -> Result<std::process::Output, borzoi_spawn::ChildFailure> {
+        borzoi_spawn::BoundedCommand::new(cmd)
+            .timeout(deadline)
+            .run()
     }
 }
 
