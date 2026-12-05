@@ -36,7 +36,7 @@ use borzoi_msbuild::fsc::{
     RESTORE_PROPERTIES, RESTORE_PROPERTY_PREFIX, ToolchainValue, resolved_sdk_version,
     toolchain_variable, verified_manifests, verified_sdks,
 };
-use borzoi_msbuild::observed::host_fs;
+use borzoi_msbuild::observed::host_fs::{self, HostPath};
 use borzoi_msbuild::test_support::unescape;
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::hostile::value::{self, Write};
@@ -2198,26 +2198,35 @@ fn the_build_sees_each_variable_as_set() {
 /// would be different builds.
 #[test]
 fn builds_compared_with_the_oracle_start_as_it_does() {
-    let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut pending = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/all")];
     let mut checked = 0;
-    for entry in host_fs::read_dir(&tests).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "rs") {
-            continue;
+    while let Some(dir) = pending.pop() {
+        for entry in host_fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.host_is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                checked += uses_fsc_args_and_its_launch(&path);
+            }
         }
-        let text = host_fs::read_to_string(&path).unwrap();
-        if !text.contains("fsc_args(") {
-            continue;
-        }
-        checked += 1;
-        let launch = ["Command::new(\"dotnet", "\")"].concat();
-        assert!(
-            !text.contains(&launch),
-            "{} compares with fsc_args but launches `dotnet` itself",
-            path.display()
-        );
     }
     assert!(checked >= 2, "only {checked} files compare with fsc_args");
+}
+
+/// Whether the test source at `path` compares with `fsc_args`, having
+/// asserted that it then launches no `dotnet` of its own.
+fn uses_fsc_args_and_its_launch(path: &Path) -> usize {
+    let text = host_fs::read_to_string(path).unwrap();
+    if !text.contains("fsc_args(") {
+        return 0;
+    }
+    let launch = ["Command::new(\"dotnet", "\")"].concat();
+    assert!(
+        !text.contains(&launch),
+        "{} compares with fsc_args but launches `dotnet` itself",
+        path.display()
+    );
+    1
 }
 
 /// Whatever `PATH` the developer's shell holds, the one the grading's builds
