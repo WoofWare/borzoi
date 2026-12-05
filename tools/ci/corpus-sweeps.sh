@@ -107,10 +107,13 @@ run_step() { # name
     panic-fresh-seed) ignored --profile gate --test all parser_panic_sweep::fresh_seed ;;
     layout-perturbation) ignored --profile gate --test all layout_perturbation_sweep:: ;;
     utf16-width) ignored --profile gate --test all utf16_width_invariance::corpus ;;
-    msbuild-corpus) ignored --test fsproj_msbuild_corpus_diff --test global_json_host_field_diff --test sdk_directory_probe_diff ;;
-    sdk-chain-attribution) ignored --test sdk_chain_decline_attribution ;;
-    rejection-soak) ignored --test rejection_generative_diff ;;
-    element-contents-soak) ignored --test element_contents_diff ;;
+    msbuild-corpus)
+      ignored_filters fsproj_msbuild_corpus_diff:: global_json_host_field_diff:: \
+        sdk_directory_probe_diff::
+      ;;
+    sdk-chain-attribution) ignored --test all sdk_chain_decline_attribution:: ;;
+    rejection-soak) ignored --test all rejection_generative_diff:: ;;
+    element-contents-soak) ignored --test all element_contents_diff:: ;;
     nuget-soak) ignored --test all soak:: ;;
     resolver-soak) ignored --test all resolver_diff::randomised_soundness_soak ;;
     resolve-corpus) ignored --test all resolve_corpus_diff:: ;;

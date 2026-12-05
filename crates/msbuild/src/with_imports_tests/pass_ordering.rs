@@ -4,7 +4,7 @@
 //! that is only written *after* its own document position — including by a
 //! file (`Directory.Build.targets`, a trailing `<Import>`) that is walked
 //! after the item's file. Expectations validated against
-//! `dotnet msbuild -getItem` (see `tests/fsproj_packageref_diff.rs` for the
+//! `dotnet msbuild -getItem` (see `tests/all/fsproj_packageref_diff.rs` for the
 //! in-CI differential pins).
 
 use super::*;

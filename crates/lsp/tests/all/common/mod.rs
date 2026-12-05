@@ -897,7 +897,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
 // NuGet-pinned SDK offline).
 //
 // The condition-oracle builder below mirrors the one in
-// `crates/msbuild/tests/common/mod.rs` (same binary, same content-fingerprint
+// `crates/msbuild/tests/all/common/mod.rs` (same binary, same content-fingerprint
 // marker, so the build artifact is shared). It is duplicated for the same
 // reason the fcs-dump runner is duplicated across crate `common` modules:
 // each test cluster needs it, and the surface is small and stable.

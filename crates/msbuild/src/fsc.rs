@@ -18,7 +18,7 @@
 //! no response file may hand the build switches the evaluation did not see.
 //!
 //! Each allowed name is held to the real build by
-//! `tests/fsproj_assembly_name_perturbation_diff.rs`: it sets the name, at
+//! `tests/all/fsproj_assembly_name_perturbation_diff.rs`: it sets the name, at
 //! each place it can be set from, to line-break and option-shaped values,
 //! and asks of every name committed here that it be the one fsc's `-o:`
 //! names in a real build (`borzoi_oracle_harness::msbuild_oracle::fsc_args`).
@@ -51,7 +51,7 @@
 //! fixed per SDK. [`FSC_PARAMETERS`] lists each one and what feeds it (item
 //! types, properties, or a literal), and [`BUILD_TIME_SITES`] every place the
 //! SDK's targets add to those at build time, each with the [`Gate`] that keeps
-//! it within the domain. `tests/fsc_parameter_register.rs` reads each verified
+//! it within the domain. `tests/all/fsc_parameter_register.rs` reads each verified
 //! SDK's targets and fails on a parameter, a feed or a build-time site the
 //! register does not hold, so a new SDK, or a source nobody accounted for,
 //! fails a test. The gates the derivation applies to what feeds them:
@@ -892,7 +892,7 @@ pub struct BuildTimeSite {
 
 /// **The register.** Every parameter the verified SDKs' `<Fsc>` invocation
 /// passes, and what feeds it: everything fsc receives arrives through one of
-/// them. `tests/fsc_parameter_register.rs` reads each verified SDK's targets
+/// them. `tests/all/fsc_parameter_register.rs` reads each verified SDK's targets
 /// and fails if a parameter, its expression or its feed differs from this.
 pub const FSC_PARAMETERS: &[FscParameter] = &[
     FscParameter {
@@ -1936,7 +1936,7 @@ fn verified_lines() -> impl Iterator<Item = &'static str> {
 }
 
 /// The SDKs (version directories, `10.0.401`) the derivation has been graded
-/// against: a grading run of `tests/fsproj_assembly_name_perturbation_diff.rs`
+/// against: a grading run of `tests/all/fsproj_assembly_name_perturbation_diff.rs`
 /// writes the list, and a test there fails, printing how to regenerate it,
 /// when the devshell's SDK is not on it. The SDK's files are part of what
 /// the derivation's domain trusts, so an SDK nobody graded declines.

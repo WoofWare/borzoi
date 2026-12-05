@@ -9,7 +9,7 @@
 //!
 //! The `workspace_root` / `corpus_root` / `invoke_fcs_dump` cluster here is
 //! duplicated in the CST and LSP crates' `tests/all/common/mod.rs`, and in
-//! msbuild's (unfolded) `tests/common/mod.rs`.
+//! msbuild's `tests/all/common/mod.rs`.
 //! Each surface is stable and small; a shared dev-only harness crate adds
 //! more moving parts than it removes.
 

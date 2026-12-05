@@ -33,8 +33,8 @@ echo "dumping the fixed seed's points" >&2
 # The sweep writes every point and returns, grading nothing: the baseline it
 # would grade against is the one this script replaces.
 (cd "$root" && BORZOI_PATH_FIXUP_DUMP="$dump" BORZOI_PATH_FIXUP_DUMP_ONLY=1 nix develop -c \
-  cargo test -p borzoi-msbuild --test path_fixup_expansion_diff \
-  fixed_seed_sweep_regresses_nothing_main_answers -- --exact --nocapture) >"$work/dump.log" 2>&1 || {
+  cargo test -p borzoi-msbuild --test all \
+  path_fixup_expansion_diff::fixed_seed_sweep_regresses_nothing_main_answers -- --exact --nocapture) >"$work/dump.log" 2>&1 || {
   cat "$work/dump.log" >&2
   exit 1
 }
@@ -46,10 +46,12 @@ fi
 
 echo "walking them at $rev" >&2
 git -C "$root" worktree add --detach "$base" "$rev" >/dev/null
-cp "$root/crates/msbuild/tests/path_fixup_baseline.rs" "$base/crates/msbuild/tests/"
+recorder="$root/crates/msbuild/tests/all/path_fixup_baseline.rs"
+args=$(bash "$root/tools/msbuild-recorder-target.sh" "$base" "$recorder")
+read -ra target <<<"$args"
 (cd "$base" && BORZOI_PATH_FIXUP_DUMP="$dump" CARGO_INCREMENTAL=0 \
   CARGO_TARGET_DIR="${BORZOI_BASELINE_TARGET_DIR:-$work/target}" nix develop -c \
-  cargo test -p borzoi-msbuild --test path_fixup_baseline -- --ignored --exact record_baseline) \
+  cargo test -p borzoi-msbuild "${target[@]}") \
   >"$work/base.log" 2>&1 || {
   cat "$work/base.log" >&2
   exit 1

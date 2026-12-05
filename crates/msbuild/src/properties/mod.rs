@@ -1693,7 +1693,7 @@ mod tests {
 
     /// Each piece of an expansion, then the whole, meets the Unix path
     /// adjustment; a relative probe misses for project text and declines for a
-    /// seed's backslash. `tests/path_fixup_expansion_diff.rs` holds the same
+    /// seed's backslash. `tests/all/path_fixup_expansion_diff.rs` holds the same
     /// rule to MSBuild over generated values.
     #[test]
     #[cfg(not(windows))]

@@ -1,5 +1,5 @@
 //! Counts of the walk's work, for the tests that hold its cost to a bound
-//! (`tests/deep_nesting.rs`): a count is the same on a loaded machine and an
+//! (`tests/all/deep_nesting.rs`): a count is the same on a loaded machine and an
 //! idle one, where a wall-clock time is not. Each count is kept only under
 //! `test` or the `test-support` feature, per thread, and read through
 //! `test_support::count_walk_costs`; elsewhere counting is a no-op.

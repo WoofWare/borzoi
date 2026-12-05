@@ -121,7 +121,7 @@ pub(crate) struct Probes<'a> {
 /// `msbuild-condition-oracle`, SDK 10.0.401), and so does one of an item
 /// definition, which expands properties and metadata alone and records no
 /// conditioned properties. The oracle's `eval` op, which `evaluate` is held
-/// to, evaluates as the item pass does. `tests/condition_diff.rs`'s
+/// to, evaluates as the item pass does. `tests/all/condition_diff.rs`'s
 /// `condition_sites_expand_as_msbuild_does` pins each construct's site.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Site {
@@ -173,7 +173,7 @@ pub enum Outcome {
     /// `<PropertyGroup>`, `<ItemDefinitionGroup>` or unchosen `<When>`, and
     /// those under a `<Target>`, are not, while an item's condition under a
     /// false `<ItemGroup>`, or its metadata's under a false item, are
-    /// (`tests/condition_diff.rs`'s `where_msbuild_evaluates_a_condition`).
+    /// (`tests/all/condition_diff.rs`'s `where_msbuild_evaluates_a_condition`).
     Illegal,
     /// The condition contains syntax or operators outside the
     /// grammar we model. Treat the containing construct as excluded;
@@ -1983,7 +1983,7 @@ enum CompareOp {
 /// at 100,000 (`msbuild-condition-oracle`, SDK 10.0.401). A decline makes no
 /// claim, so any bound is sound. This one is far beyond what a project writes,
 /// and an eighth of the depth at which a debug build overflows a 2 MiB thread
-/// (about 500 levels, at some 4 KiB of frames each). `tests/deep_nesting.rs`
+/// (about 500 levels, at some 4 KiB of frames each). `tests/all/deep_nesting.rs`
 /// holds the bound to MSBuild on both sides and drives far deeper input on that
 /// thread. `And`/`Or` chains do not nest (`BoolExpr::And`), so their length
 /// is unbounded.

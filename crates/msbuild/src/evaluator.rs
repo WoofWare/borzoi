@@ -5648,7 +5648,7 @@ fn toolset_honours_env_extensions_path(version_dir: &Path) -> Option<bool> {
 /// ([`PROBED_PRERELEASE_PRODUCT_VERSIONS`]): a preview SDK can ship the
 /// previous MSBuild major (the early .NET 10 previews carried MSBuild 17), and
 /// an unprobed major may have moved on.
-/// `tests/toolset_visual_studio_version_diff.rs` holds both properties to the
+/// `tests/all/toolset_visual_studio_version_diff.rs` holds both properties to the
 /// MSBuild of every SDK the devshell installs.
 fn toolset_product_version(version_dir: &Path) -> Option<&'static str> {
     let name = version_dir.file_name()?.to_str()?;
@@ -5793,7 +5793,7 @@ fn is_env_ignored_toolset_name(lower: &str) -> bool {
 /// ([`properties::this_file_seeds`]): started in a directory named
 /// `a%20b;c`, `$(MSBuildStartupDirectory)` reads `…/a b;c`, and an `Include`
 /// of it splits at the `;`. Each probed against `dotnet msbuild` and held to
-/// the oracle by `tests/startup_directory_diff.rs`.
+/// the oracle by `tests/all/startup_directory_diff.rs`.
 ///
 /// `None`, so that the name stays unset and its reads inexact
 /// ([`is_toolset_initial_property_name`]), for a `dir` that is not rooted
@@ -5811,7 +5811,7 @@ fn startup_directory_seed(observer: &Observer, dir: &Path) -> Option<Escaped> {
 /// The names MSBuild treats as *reserved*, as MSBuild spells them: the one
 /// statement of the set in this crate, transcribed from
 /// `ReservedPropertyNames` (dotnet/msbuild `src/Build/ReservedPropertyNames.cs`,
-/// matched with `MSBuildNameIgnoreCaseComparer`). `tests/reserved_global_diff.rs`
+/// matched with `MSBuildNameIgnoreCaseComparer`). `tests/all/reserved_global_diff.rs`
 /// holds it to the installed MSBuild's own table, read by reflection, in both
 /// directions.
 ///

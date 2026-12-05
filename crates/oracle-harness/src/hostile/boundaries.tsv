@@ -181,62 +181,62 @@ crates/msbuild/src/with_imports_tests/package_uncertain.rs	pending	2
 crates/msbuild/src/with_imports_tests/read_set.rs	pending	2
 crates/msbuild/src/with_imports_tests/sdk_resolution.rs	pending	2
 crates/msbuild/src/with_imports_tests/startup_directory.rs	pending	2
-crates/msbuild/tests/all_projects_property_diff.rs	not-applicable	a table of the writes and spellings of the one name MSBuild rewrites between its passes; what it reads is that rewrite, not a hostile value
-crates/msbuild/tests/common/case_axis.rs	pending	2
-crates/msbuild/tests/common/mod.rs	pending	2
-crates/msbuild/tests/common/path_spelling.rs	pending	2
-crates/msbuild/tests/condition_diff.rs	pending	2
-crates/msbuild/tests/condition_properties.rs	pending	2
-crates/msbuild/tests/deep_nesting.rs	pending	2
-crates/msbuild/tests/element_contents_diff.rs	draws	element_contents=name+xml
-crates/msbuild/tests/escaping_diff.rs	pending	2
-crates/msbuild/tests/fsc_args_oracle_calibration.rs	not-applicable	hand-picked fixtures, each a build MSBuild and fsc are known to answer: the calibration of fsc_args, not a search
-crates/msbuild/tests/fsc_parameter_register.rs	not-applicable	it reads each verified SDK's own targets and generates no input
-crates/msbuild/tests/fsproj_assembly_name_perturbation_diff.rs	draws	assembly_name_values=value;assembly_name_environment=env+name
-crates/msbuild/tests/fsproj_compile_order_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_corpus.rs	pending	2
-crates/msbuild/tests/fsproj_default_targets_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_derived_tfm_diff.rs	pending	2
-crates/msbuild/tests/fsproj_directory_build_import_diff.rs	pending	2
-crates/msbuild/tests/fsproj_environment_diff.rs	pending	2
-crates/msbuild/tests/fsproj_file_above_diff.rs	pending	2
-crates/msbuild/tests/fsproj_generic_items_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_glob_case_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_global_perturbation_diff.rs	pending	2
-crates/msbuild/tests/fsproj_item_escape_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_packageref_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_packageref_identity_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_project_reference_read_diff.rs	draws	reference_reads=value+name
-crates/msbuild/tests/fsproj_project_reference_remove_diff.rs	pending	2
-crates/msbuild/tests/fsproj_property_table_diff.rs	pending	2
-crates/msbuild/tests/fsproj_sdk_default_compile_diff.rs	pending	2
-crates/msbuild/tests/fsproj_sdk_import_graph_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_stale_gate_diff.rs	pending	2
-crates/msbuild/tests/fsproj_target_definitions_generative_diff.rs	pending	2
-crates/msbuild/tests/fsproj_target_execution_generative_diff.rs	pending	2
-crates/msbuild/tests/gate_axis_agreement_grid.rs	not-applicable	a closed table of gates (literal, refused, unpinned, unmodelled) over the three axes they decide, each held to MSBuild; the refusals are the dimension, so no value is drawn from a hostile alphabet
-crates/msbuild/tests/glob_msbuild_diff.rs	pending	2
-crates/msbuild/tests/global_json_host_field_diff.rs	draws	global_json_fields=value;global_json_version=value
-crates/msbuild/tests/global_json_lookup_diff.rs	pending	2
-crates/msbuild/tests/item_expression_separator_grid.rs	not-applicable	a closed table of item-expression forms whose arguments hold a separator, over Compile and ProjectReference and both glob seams, each held to MSBuild; the forms are the dimension, so no value is drawn from a hostile alphabet
-crates/msbuild/tests/metadata_property_value_diff.rs	draws	compile_order_property_values=value
-crates/msbuild/tests/path_fixup_diff.rs	pending	2
-crates/msbuild/tests/path_fixup_expansion_diff.rs	pending	2
-crates/msbuild/tests/path_spelling_generative_diff.rs	pending	2
-crates/msbuild/tests/property_expr_diff.rs	pending	2
-crates/msbuild/tests/property_reference_scan.rs	pending	2
-crates/msbuild/tests/rejection_generative_diff.rs	draws	arm_history=value;judge_operands=value;refused_history=value;rejection_projects=value
-crates/msbuild/tests/reserved_global_diff.rs	pending	2
-crates/msbuild/tests/sdk_directory_probe_diff.rs	pending	2
-crates/msbuild/tests/sdk_import_project_path_diff.rs	pending	2
-crates/msbuild/tests/sdk_paths_root_choice_diff.rs	pending	2
-crates/msbuild/tests/startup_directory_diff.rs	pending	2
-crates/msbuild/tests/taint_closure_metamorphic.rs	pending	2
-crates/msbuild/tests/toolset_seed_provenance.rs	pending	2
-crates/msbuild/tests/using_task_registration_diff.rs	draws	using_task_registration=value
-crates/msbuild/tests/version_to_string_diff.rs	draws	version_to_string=value
-crates/msbuild/tests/workload_locator_diff.rs	pending	2
-crates/msbuild/tests/xml_nesting_pump.rs	pending	2
+crates/msbuild/tests/all/all_projects_property_diff.rs	not-applicable	a table of the writes and spellings of the one name MSBuild rewrites between its passes; what it reads is that rewrite, not a hostile value
+crates/msbuild/tests/all/common/case_axis.rs	pending	2
+crates/msbuild/tests/all/common/mod.rs	pending	2
+crates/msbuild/tests/all/common/path_spelling.rs	pending	2
+crates/msbuild/tests/all/condition_diff.rs	pending	2
+crates/msbuild/tests/all/condition_properties.rs	pending	2
+crates/msbuild/tests/all/deep_nesting.rs	pending	2
+crates/msbuild/tests/all/element_contents_diff.rs	draws	element_contents=name+xml
+crates/msbuild/tests/all/escaping_diff.rs	pending	2
+crates/msbuild/tests/all/fsc_args_oracle_calibration.rs	not-applicable	hand-picked fixtures, each a build MSBuild and fsc are known to answer: the calibration of fsc_args, not a search
+crates/msbuild/tests/all/fsc_parameter_register.rs	not-applicable	it reads each verified SDK's own targets and generates no input
+crates/msbuild/tests/all/fsproj_assembly_name_perturbation_diff.rs	draws	assembly_name_values=value;assembly_name_environment=env+name
+crates/msbuild/tests/all/fsproj_compile_order_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_corpus.rs	pending	2
+crates/msbuild/tests/all/fsproj_default_targets_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_derived_tfm_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_directory_build_import_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_environment_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_file_above_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_generic_items_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_glob_case_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_global_perturbation_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_item_escape_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_packageref_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_packageref_identity_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_project_reference_read_diff.rs	draws	reference_reads=value+name
+crates/msbuild/tests/all/fsproj_project_reference_remove_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_property_table_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_sdk_default_compile_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_sdk_import_graph_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_stale_gate_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_target_definitions_generative_diff.rs	pending	2
+crates/msbuild/tests/all/fsproj_target_execution_generative_diff.rs	pending	2
+crates/msbuild/tests/all/gate_axis_agreement_grid.rs	not-applicable	a closed table of gates (literal, refused, unpinned, unmodelled) over the three axes they decide, each held to MSBuild; the refusals are the dimension, so no value is drawn from a hostile alphabet
+crates/msbuild/tests/all/glob_msbuild_diff.rs	pending	2
+crates/msbuild/tests/all/global_json_host_field_diff.rs	draws	global_json_fields=value;global_json_version=value
+crates/msbuild/tests/all/global_json_lookup_diff.rs	pending	2
+crates/msbuild/tests/all/item_expression_separator_grid.rs	not-applicable	a closed table of item-expression forms whose arguments hold a separator, over Compile and ProjectReference and both glob seams, each held to MSBuild; the forms are the dimension, so no value is drawn from a hostile alphabet
+crates/msbuild/tests/all/metadata_property_value_diff.rs	draws	compile_order_property_values=value
+crates/msbuild/tests/all/path_fixup_diff.rs	pending	2
+crates/msbuild/tests/all/path_fixup_expansion_diff.rs	pending	2
+crates/msbuild/tests/all/path_spelling_generative_diff.rs	pending	2
+crates/msbuild/tests/all/property_expr_diff.rs	pending	2
+crates/msbuild/tests/all/property_reference_scan.rs	pending	2
+crates/msbuild/tests/all/rejection_generative_diff.rs	draws	arm_history=value;judge_operands=value;refused_history=value;rejection_projects=value
+crates/msbuild/tests/all/reserved_global_diff.rs	pending	2
+crates/msbuild/tests/all/sdk_directory_probe_diff.rs	pending	2
+crates/msbuild/tests/all/sdk_import_project_path_diff.rs	pending	2
+crates/msbuild/tests/all/sdk_paths_root_choice_diff.rs	pending	2
+crates/msbuild/tests/all/startup_directory_diff.rs	pending	2
+crates/msbuild/tests/all/taint_closure_metamorphic.rs	pending	2
+crates/msbuild/tests/all/toolset_seed_provenance.rs	pending	2
+crates/msbuild/tests/all/using_task_registration_diff.rs	draws	using_task_registration=value
+crates/msbuild/tests/all/version_to_string_diff.rs	draws	version_to_string=value
+crates/msbuild/tests/all/workload_locator_diff.rs	pending	2
+crates/msbuild/tests/all/xml_nesting_pump.rs	pending	2
 crates/nuget/src/dgspec/xml_nesting_pump.rs	not-applicable	it pumps the nesting depth of fixed documents, which no spelling of their text changes; nuspec_diff and settings_diff draw the XML spellings
 crates/nuget/tests/all/common/mod.rs	not-applicable	the shared generators of version, range and framework strings, which are grammar inputs no hostile kind describes; each harness that uses them has its own row
 crates/nuget/tests/all/compile_assets_diff.rs	draws	compile_assets=name

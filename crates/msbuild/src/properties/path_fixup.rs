@@ -14,7 +14,7 @@
 //!
 //! Everything here is a faithful port of the source, unit-pinned and
 //! differentially tested against `dotnet msbuild` run from several directories
-//! (`tests/path_fixup_diff.rs`, `tests/path_fixup_expansion_diff.rs`).
+//! (`tests/all/path_fixup_diff.rs`, `tests/all/path_fixup_expansion_diff.rs`).
 
 use std::path::Path;
 

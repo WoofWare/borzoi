@@ -5,7 +5,7 @@
 > are stored `Escaped` and unescaped once at the point of use, on the literal
 > fast path and across the glob-resolver seam alike. **F0** built the
 > generative compile-order differential
-> (`crates/msbuild/tests/fsproj_compile_order_generative_diff.rs`), which runs
+> (`crates/msbuild/tests/all/fsproj_compile_order_generative_diff.rs`), which runs
 > the SDK's own `FSharpSourceCodeCompileOrder` through the oracle's
 > `targetItems` op. **F2** matches compile-order `Update`s by normalised full
 > path, ignoring case. **F3** declines an `Update` whose batch MSBuild strands.
@@ -27,7 +27,7 @@
 
 All of these were established with `dotnet msbuild -getItem` stub projects
 during the package-reference work (see the differential canaries in
-`crates/msbuild/tests/fsproj_packageref_diff.rs`), plus the dotnet/msbuild
+`crates/msbuild/tests/all/fsproj_packageref_diff.rs`), plus the dotnet/msbuild
 sources (`LazyItemEvaluator.ComputeItems` / `ProcessNonWildCardItemUpdates`,
 `EscapingUtilities`):
 
@@ -156,7 +156,7 @@ that a reviewer can review each branch in isolation.
 
 ### Stage F0: generative compile-order differential harness
 
-**Status**: landed, as `crates/msbuild/tests/fsproj_compile_order_generative_diff.rs`.
+**Status**: landed, as `crates/msbuild/tests/all/fsproj_compile_order_generative_diff.rs`.
 Over the restricted space it found no divergence: 12,000 random cases, and
 every planted evaluator bug tried (a case-sensitive bucket name, a bucketless
 value kept, the first `CompileOrder` child winning, a rooted `Update` target

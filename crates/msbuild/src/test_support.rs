@@ -2,7 +2,7 @@
 //!
 //! Gated behind the `test-support` feature (see `Cargo.toml`) so it never
 //! widens the crate's runtime public surface. It exists so the differential
-//! integration tests (`tests/condition_diff.rs`, `tests/condition_properties.rs`)
+//! integration tests (`tests/all/condition_diff.rs`, `tests/all/condition_properties.rs`)
 //! can fuzz raw condition strings against the *real* MSBuild evaluator via
 //! `tools/msbuild-condition-oracle` and assert the "certain-implies-exact"
 //! property: whenever our evaluator commits to [`Outcome::True`] or
@@ -172,7 +172,7 @@ pub use crate::properties::escaping::{escape, unescape};
 
 /// Whether `atom` is one of the guards on the groups NuGet's restore writes
 /// (`NUGET_GUARDS`), for the allocation count of
-/// `tests/nuget_guard_allocations.rs`.
+/// `tests/all/nuget_guard_allocations.rs`.
 pub fn nuget_group_atom(atom: &str) -> bool {
     crate::nuget_group_atom(atom)
 }
@@ -228,17 +228,17 @@ pub fn is_msbuild_reserved_name(name: &str) -> bool {
 
 /// The names MSBuild reserves, as MSBuild spells them: the list
 /// [`is_msbuild_reserved_name`] and the rejection of a caller's reserved extra
-/// property both read. Exposed so `tests/reserved_global_diff.rs` can hold it
+/// property both read. Exposed so `tests/all/reserved_global_diff.rs` can hold it
 /// to the installed MSBuild's own table in both directions.
 pub const MSBUILD_RESERVED_NAMES: &[&str] = &crate::evaluator::MSBUILD_RESERVED_NAMES;
 
 /// The names the walker takes MSBuild's toolset to define before evaluation
-/// starts, lowercase. Exposed so `tests/toolset_predefined_names_diff.rs` can
+/// starts, lowercase. Exposed so `tests/all/toolset_predefined_names_diff.rs` can
 /// hold the list to MSBuild in both directions.
 pub const TOOLSET_PREDEFINED_NAMES: &[&str] = crate::evaluator::TOOLSET_PREDEFINED_NAMES;
 
 /// Every property name `raw` references — the input to every trust scan in the
-/// crate, exposed so `tests/property_reference_scan.rs` can hold it to the one
+/// crate, exposed so `tests/all/property_reference_scan.rs` can hold it to the one
 /// obligation that matters: it must never under-report relative to what
 /// expansion actually reads.
 pub fn property_references(raw: &str) -> Vec<&str> {
@@ -247,7 +247,7 @@ pub fn property_references(raw: &str) -> Vec<&str> {
 
 /// The `VisualStudioVersion` the walk seeds for the SDK in `version_dir`, or
 /// `None` where it seeds none. Exposed so
-/// `tests/toolset_visual_studio_version_diff.rs` can hold it to each installed
+/// `tests/all/toolset_visual_studio_version_diff.rs` can hold it to each installed
 /// SDK's MSBuild.
 pub fn toolset_visual_studio_version(version_dir: &std::path::Path) -> Option<&'static str> {
     crate::evaluator::toolset_visual_studio_version(version_dir)
@@ -255,7 +255,7 @@ pub fn toolset_visual_studio_version(version_dir: &std::path::Path) -> Option<&'
 
 /// The `MSBuildAssemblyVersion` the walk seeds for the SDK in `version_dir`,
 /// or `None` where it seeds none. Exposed so
-/// `tests/toolset_visual_studio_version_diff.rs` can hold it to each installed
+/// `tests/all/toolset_visual_studio_version_diff.rs` can hold it to each installed
 /// SDK's MSBuild.
 pub fn toolset_assembly_version(version_dir: &std::path::Path) -> Option<&'static str> {
     crate::evaluator::toolset_assembly_version(version_dir)
@@ -263,7 +263,7 @@ pub fn toolset_assembly_version(version_dir: &std::path::Path) -> Option<&'stati
 
 /// The feature band the workload locators take the host SDK `version` to be
 /// in (`SdkFeatureBand`), or `None` where they decline. Exposed so
-/// `tests/workload_locator_diff.rs` can hold it to the resolver's.
+/// `tests/all/workload_locator_diff.rs` can hold it to the resolver's.
 pub fn workload_feature_band(version: &str) -> Option<String> {
     crate::sdk_resolver::workloads::feature_band_of(version)
 }
@@ -291,7 +291,7 @@ pub fn workload_manifest_versions_are_told_apart(names: &[&str]) -> bool {
 /// Evaluate `condition` with `Exists('…')` answered from the file system,
 /// relative paths resolved against `exists_dir`, as the walk answers it for
 /// an element whose condition resolves there. Exposed so
-/// `tests/condition_diff.rs` can hold `Exists()` to MSBuild over generated
+/// `tests/all/condition_diff.rs` can hold `Exists()` to MSBuild over generated
 /// trees of files, directories and symlinks.
 pub fn evaluate_with_exists(
     condition: &str,
@@ -397,7 +397,7 @@ pub fn compiled_assembly_name_grading(
 /// definition's metadatum written as an element, or a `<UsingTask>`'s
 /// `<Task>`), unexpanded, where it reproduces MSBuild's reading
 /// (`Utilities.GetXmlNodeInnerContents`); `None` where it declines, or where
-/// there is none. Held to MSBuild's by `tests/element_contents_diff.rs`.
+/// there is none. Held to MSBuild's by `tests/all/element_contents_diff.rs`.
 pub fn element_contents(xml: &str) -> Option<String> {
     let document = crate::document::parse(xml).ok()?;
     let named = |node: &roxmltree::Node<'_, '_>, names: &[&str]| {

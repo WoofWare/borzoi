@@ -33,7 +33,7 @@ earlier evaluation's parse of an imported file whose bytes, read again, are
 the same (`observed::ImportDocuments`); `observed::reuse` holds both to the
 reference that asks every time (`Observer::asking_every_time`) at every step
 of every helper's sweep and on every integration test's evaluation
-(`tests/common`'s `parse_fsproj_with_imports`). The evaluator is
+(`tests/all/common`'s `parse_fsproj_with_imports`). The evaluator is
 differentially tested against the
 real MSBuild evaluator via `tools/msbuild-condition-oracle` — a test-only
 JSONL batch oracle (in the `tools/fcs-dump` / `tools/nuget-oracle` mould)

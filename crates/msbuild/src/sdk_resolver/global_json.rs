@@ -22,7 +22,7 @@
 //! read only for its kind, which the .NET host validates: a value that is
 //! neither a string nor `null` refuses the file, as the host discards it.
 //! The host reads those `sdk` fields by their exact case and ignores every
-//! other name, as does this (`tests/global_json_host_field_diff.rs`). Other
+//! other name, as does this (`tests/all/global_json_host_field_diff.rs`). Other
 //! fields (`tools`, `projects`, …) are tolerated and ignored.
 
 use std::collections::BTreeMap;

@@ -7,7 +7,7 @@
 //! append's read of its own name is exempt from doubting the define set. So
 //! once the walk has passed such content the define set is never certain, in
 //! an SDK file as in a user's, and the exemption ends there too. Each shape's MSBuild value is in its test's docs (dotnet
-//! 10.0.401); `tests/fsproj_sdk_import_graph_generative_diff.rs` grades the
+//! 10.0.401); `tests/all/fsproj_sdk_import_graph_generative_diff.rs` grades the
 //! define set against the oracle on generated import graphs.
 
 use super::*;

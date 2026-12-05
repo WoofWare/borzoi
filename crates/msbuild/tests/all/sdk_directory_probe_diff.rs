@@ -1,0 +1,1429 @@
+//! The directory an SDK reference resolves to, held to `dotnet msbuild`.
+//!
+//! `locate_dotnet_sdk` stands for two resolvers. For a name with no version,
+//! MSBuild's default resolver serves `$(MSBuildSDKsPath)/{name}/Sdk` of the
+//! SDK that runs, on `Directory.Exists` alone; for a name `global.json`'s
+//! `msbuild-sdks` pins, NuGet's resolver serves the restored package's `Sdk/`
+//! where `Directory.Exists` finds it and `sdk/` otherwise. Neither looks at
+//! `Sdk.props` or `Sdk.targets` before MSBuild imports them, and neither tries
+//! another version. For a name NuGet has a version for, the default resolver
+//! still goes first: it serves the running SDK's copy whatever the version,
+//! and NuGet's is read only where the running SDK has none
+//! (`the_running_sdk_s_copy_is_served_before_nuget_s`).
+//!
+//! Each test builds a layout, puts one shape at a path a resolver probes (the
+//! SDK directory, either file in it, the package's restore markers), and asks
+//! the real build which `Sdk.props` it imported: each one sets `Picked` to a
+//! name for its copy. Certain-implies-exact: a directory we commit to must be
+//! the one MSBuild imports from, and a `NotFound` must be a build that fails.
+//! A decline makes no claim.
+//!
+//! The default resolver's half needs SDK directories to put shapes in, so it
+//! runs on a copy of the devshell's dotnet root: the muxer and each SDK's
+//! `dotnet.dll` copied (the SDK directory MSBuild reports is where those load
+//! from), everything else linked. A FIFO is placed only where neither the
+//! resolver nor MSBuild opens it, since a read of one never returns; where
+//! one is opened, our side alone is held to a decline.
+//!
+//! The last section varies the links on the way to the selected SDK's
+//! `dotnet.dll` instead, and asks the real build for the toolset properties
+//! that say which directory it runs from.
+//!
+//! Unix only: the shapes are links and special files.
+#![cfg(unix)]
+
+use crate::common;
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use borzoi_msbuild::observed::host_fs::HostPath as _;
+use borzoi_msbuild::observed::{Observer, host_fs};
+use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sdk};
+use borzoi_oracle_harness::BoundedCommand;
+use borzoi_oracle_harness::odd_entry::{self, Odd};
+use borzoi_oracle_harness::sdk_layout::{
+    EntryDll, Placement, SDK, TARGETS, complete, copy_dotnet_root, lay_out_placement, picked_in,
+    placements, props,
+};
+
+/// What the real build did: the `Picked` its imported `Sdk.props` set, or
+/// that it failed, or that it never finished.
+#[derive(Debug, PartialEq, Eq)]
+enum Built {
+    Picked(String),
+    Failed(String),
+    Hung,
+}
+
+/// `dotnet msbuild -getProperty:Picked` of a project whose `Sdk` attribute is
+/// `sdk_ref`, in `project_dir`, under `dotnet` with `env` (the scrubbed
+/// environment plus what the case sets).
+fn build(
+    dotnet: &Path,
+    project_dir: &Path,
+    sdk_ref: &str,
+    env: &BTreeMap<String, String>,
+) -> Built {
+    std::fs::write(
+        project_dir.join("p.proj"),
+        format!(r#"<Project Sdk="{sdk_ref}"></Project>"#),
+    )
+    .unwrap();
+    let mut cmd = Command::new(dotnet);
+    cmd.current_dir(project_dir).env_clear().envs(env).args([
+        "msbuild",
+        "-nologo",
+        "-getProperty:Picked",
+        "p.proj",
+    ]);
+    match BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(120))
+        .run()
+    {
+        Ok(out) if out.status.success() => {
+            Built::Picked(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        }
+        Ok(out) => {
+            let text = format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let code = text
+                .split_whitespace()
+                .find(|w| w.starts_with("MSB") && w.len() >= 7)
+                .unwrap_or("no MSB code")
+                .trim_end_matches(':')
+                .to_owned();
+            Built::Failed(code)
+        }
+        Err(_) => Built::Hung,
+    }
+}
+
+/// The environment every `dotnet` child runs under: enough to find the
+/// toolchain and a home, and nothing that redirects SDK resolution.
+fn base_environment() -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    for (key, value) in std::env::vars() {
+        let keep = matches!(key.as_str(), "PATH" | "HOME" | "TMPDIR")
+            || (key.starts_with("DOTNET_") && !key.starts_with("DOTNET_MSBUILD_SDK_RESOLVER"))
+            || key.starts_with("NUGET_");
+        if keep {
+            env.insert(key, value);
+        }
+    }
+    env.insert(
+        "MSBuildEnableWorkloadResolver".to_owned(),
+        "false".to_owned(),
+    );
+    env
+}
+
+/// Hold our answer for `layout` to the real build's, returning whether we
+/// committed (to a directory, or to the build failing).
+fn grade(
+    case: &str,
+    ours: Result<borzoi_msbuild::SdkPaths, SdkResolveError>,
+    name_of: impl Fn(&Path) -> String,
+    theirs: &Built,
+    failures: &mut Vec<String>,
+) -> bool {
+    let verdict = match (&ours, theirs) {
+        (Ok(paths), Built::Picked(picked)) if &name_of(&paths.root) == picked => None,
+        (Ok(paths), _) => Some(format!(
+            "we resolve to {} ({}), the build {theirs:?}",
+            paths.root.display(),
+            name_of(&paths.root)
+        )),
+        (
+            Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }),
+            Built::Failed(_),
+        ) => None,
+        (
+            Err(err @ (SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. })),
+            _,
+        ) => Some(format!("we say {err:?}, the build {theirs:?}")),
+        (Err(SdkResolveError::UnsupportedLayout { .. }), _) => None,
+    };
+    println!(
+        "{case}: ours {}, the build {theirs:?}",
+        match &ours {
+            Ok(paths) => name_of(&paths.root),
+            Err(SdkResolveError::UnsupportedLayout { .. }) => "decline".to_owned(),
+            Err(err) => format!("{err:?}"),
+        }
+    );
+    if let Some(verdict) = verdict {
+        failures.push(format!("{case}: {verdict}"));
+    }
+    !matches!(ours, Err(SdkResolveError::UnsupportedLayout { .. }))
+}
+
+// ---------------------------------------------------------------------------
+// The default resolver: `{sdk}/Sdks/{name}/Sdk` of the SDK that runs.
+
+/// Where a default-resolver case puts its shape, in the highest SDK.
+#[derive(Clone, Copy, Debug)]
+enum Site {
+    /// `Sdks/{name}/Sdk` itself, with `Sdks/{name}` present.
+    Directory,
+    /// `Sdk.props` in an otherwise complete SDK directory.
+    Props,
+    /// `Sdk.targets` in an otherwise complete SDK directory.
+    Targets,
+}
+
+/// What a default-resolver case puts at its site.
+#[derive(Clone, Copy, Debug)]
+enum Shape {
+    Complete,
+    Absent,
+    Odd(Odd),
+}
+
+fn default_resolver_cases() -> Vec<(Site, Shape)> {
+    let mut cases = vec![
+        (Site::Directory, Shape::Complete),
+        (Site::Directory, Shape::Absent),
+    ];
+    for &odd in Odd::ALL {
+        cases.push((Site::Directory, Shape::Odd(odd)));
+    }
+    for site in [Site::Props, Site::Targets] {
+        cases.push((site, Shape::Absent));
+        for &odd in Odd::OPENABLE {
+            cases.push((site, Shape::Odd(odd)));
+        }
+        // A FIFO here is opened by MSBuild's import, which never returns.
+        cases.push((site, Shape::Odd(Odd::Fifo)));
+    }
+    cases
+}
+
+/// The real dotnet root's SDK versions, highest last.
+fn installed_versions(real: &Path) -> Vec<(SdkVersion, String)> {
+    let mut versions: Vec<(SdkVersion, String)> = host_fs::read_dir(real.join("sdk"))
+        .unwrap()
+        .filter_map(|entry| {
+            let entry = entry.unwrap();
+            let name = entry.file_name().into_string().ok()?;
+            entry
+                .path()
+                .join("dotnet.dll")
+                .host_is_file()
+                .then_some(())?;
+            Some((SdkVersion::parse(&name)?, name))
+        })
+        .collect();
+    versions.sort();
+    versions
+}
+
+#[test]
+fn the_default_resolver_serves_the_running_sdk_s_directory() {
+    let real = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    let versions = installed_versions(&real);
+    assert!(
+        versions.len() >= 2,
+        "the devshell's dotnet root must hold two SDKs for the highest to lack a name a lower \
+         one has: {versions:?}"
+    );
+    let high = &versions[versions.len() - 1].1;
+    let low = &versions[versions.len() - 2].1;
+    let scratch = tempfile::TempDir::new().unwrap();
+    let fake = scratch.path().join("dotnet");
+    copy_dotnet_root(&real, &fake);
+    let aside = scratch.path().join("aside");
+    let project = scratch.path().join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // Stops hostfxr's walk for a `global.json` above the project: with no
+    // `sdk` member, the highest SDK runs, as an unconstrained spec selects.
+    std::fs::write(project.join("global.json"), "{}").unwrap();
+    let mut env = base_environment();
+    env.insert(
+        "DOTNET_ROOT".to_owned(),
+        fake.to_string_lossy().into_owned(),
+    );
+
+    let sdk_dir = |version: &str| fake.join("sdk").join(version).join("Sdks").join(SDK);
+    let name_of = |root: &Path| {
+        if root.starts_with(sdk_dir(high)) {
+            "high".to_owned()
+        } else if root.starts_with(sdk_dir(low)) {
+            "low".to_owned()
+        } else {
+            format!("elsewhere: {}", root.display())
+        }
+    };
+    let mut failures = Vec::new();
+    let mut committed = 0;
+    let cases = default_resolver_cases();
+    for (site, shape) in &cases {
+        for version in [high, low] {
+            let _ = std::fs::remove_dir_all(sdk_dir(version));
+        }
+        complete(&sdk_dir(low).join("Sdk"), "low");
+        let high_sdk = sdk_dir(high).join("Sdk");
+        match (site, shape) {
+            (_, Shape::Complete) => complete(&high_sdk, "high"),
+            (Site::Directory, Shape::Absent) => std::fs::create_dir_all(sdk_dir(high)).unwrap(),
+            (Site::Directory, Shape::Odd(odd)) => {
+                odd_entry::place(*odd, &high_sdk, "", &aside);
+                if *odd == Odd::DirLink {
+                    complete(&host_fs::read_link(&high_sdk).unwrap(), "high");
+                }
+            }
+            (Site::Props | Site::Targets, shape) => {
+                complete(&high_sdk, "high");
+                let (file, content) = match site {
+                    Site::Props => ("Sdk.props", props("high")),
+                    _ => ("Sdk.targets", TARGETS.to_owned()),
+                };
+                match shape {
+                    Shape::Absent => std::fs::remove_file(high_sdk.join(file)).unwrap(),
+                    Shape::Odd(odd) => {
+                        odd_entry::place(*odd, &high_sdk.join(file), &content, &aside)
+                    }
+                    Shape::Complete => unreachable!(),
+                }
+            }
+        }
+        let case = format!("{site:?} as {shape:?}");
+        let ours = locate_dotnet_sdk(&fake, None, SDK, None, None, &Observer::new());
+        if matches!(shape, Shape::Odd(Odd::Fifo)) && !matches!(site, Site::Directory) {
+            assert!(
+                matches!(ours, Err(SdkResolveError::UnsupportedLayout { .. })),
+                "{case}: MSBuild's read of a FIFO never returns, so we must decline: {ours:?}"
+            );
+            continue;
+        }
+        let theirs = build(&fake.join("dotnet"), &project, SDK, &env);
+        if grade(&case, ours, name_of, &theirs, &mut failures) {
+            committed += 1;
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        committed >= 6,
+        "the sweep committed only {committed} answers of {}",
+        cases.len()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// NuGet's resolver: the restored package's `Sdk/`, else its `sdk/`.
+
+/// What a NuGet case lays out in the package's version directory.
+#[derive(Clone, Copy, Debug)]
+enum Package {
+    /// `Sdk/` complete, `sdk/` complete.
+    Both,
+    /// `sdk/` complete only.
+    LowerOnly,
+    /// Neither inner directory.
+    Neither,
+    /// `Sdk/` as the shape, `sdk/` complete.
+    Upper(Odd),
+    /// `Sdk/` empty, `sdk/` complete.
+    UpperEmpty,
+    /// `Sdk/` complete but its `Sdk.props` the shape, `sdk/` complete.
+    UpperProps(Odd),
+    /// `Sdk/` complete; the restore markers absent.
+    NoMarker,
+    /// `Sdk/` complete; the only restore marker, `.nupkg.metadata`, the shape.
+    Marker(Odd),
+    /// `Sdk/` complete; the only restore marker the `.nupkg.sha512`.
+    HashOnly,
+}
+
+impl Package {
+    /// Whether the case puts different entries at `Sdk` and `sdk`, which a
+    /// case-insensitive file system cannot hold.
+    fn needs_distinct_spellings(self) -> bool {
+        matches!(
+            self,
+            Package::Upper(_) | Package::UpperEmpty | Package::UpperProps(_)
+        )
+    }
+}
+
+fn nuget_cases() -> Vec<Package> {
+    let mut cases = vec![
+        Package::Both,
+        Package::LowerOnly,
+        Package::Neither,
+        Package::UpperEmpty,
+        Package::NoMarker,
+        Package::HashOnly,
+    ];
+    for &odd in Odd::ALL {
+        cases.push(Package::Upper(odd));
+        cases.push(Package::Marker(odd));
+    }
+    for &odd in Odd::OPENABLE {
+        cases.push(Package::UpperProps(odd));
+    }
+    cases
+}
+
+#[test]
+fn nuget_serves_the_package_s_sdk_directory() {
+    let scratch = tempfile::TempDir::new().unwrap();
+    let aside = scratch.path().join("aside");
+    let project = scratch.path().join("project");
+    let empty_root = scratch.path().join("no-dotnet");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::create_dir_all(&empty_root).unwrap();
+    std::fs::write(
+        project.join("global.json"),
+        format!(r#"{{"msbuild-sdks":{{"{SDK}":"1.0.0"}}}}"#),
+    )
+    .unwrap();
+    // No package source: NuGet cannot download what the folder lacks.
+    std::fs::write(
+        project.join("nuget.config"),
+        "<configuration><packageSources><clear /></packageSources></configuration>",
+    )
+    .unwrap();
+    let case_sensitive = {
+        let probe = scratch.path().join("Case");
+        std::fs::create_dir(&probe).unwrap();
+        !scratch.path().join("case").host_is_dir()
+    };
+    let pins: BTreeMap<String, SdkVersion> =
+        [(SDK.to_owned(), SdkVersion::parse("1.0.0").unwrap())].into();
+    let mut failures = Vec::new();
+    let mut committed = 0;
+    let cases = nuget_cases();
+    for (index, package) in cases.iter().enumerate() {
+        if !case_sensitive && package.needs_distinct_spellings() {
+            println!("{package:?}: skipped, `Sdk` and `sdk` are one directory here");
+            continue;
+        }
+        let packages = scratch.path().join(format!("packages{index}"));
+        let version = packages.join(SDK.to_ascii_lowercase()).join("1.0.0");
+        std::fs::create_dir_all(&version).unwrap();
+        let metadata = version.join(".nupkg.metadata");
+        let hash = version.join(format!("{}.1.0.0.nupkg.sha512", SDK.to_ascii_lowercase()));
+        let marker_json = r#"{"version":2,"contentHash":"x","source":null}"#;
+        match package {
+            Package::NoMarker => {}
+            Package::HashOnly => std::fs::write(&hash, "x").unwrap(),
+            Package::Marker(odd) => odd_entry::place(*odd, &metadata, marker_json, &aside),
+            _ => std::fs::write(&metadata, marker_json).unwrap(),
+        }
+        let upper = version.join("Sdk");
+        let lower = version.join("sdk");
+        match package {
+            Package::Both => {
+                complete(&upper, "upper");
+                complete(&lower, "lower");
+            }
+            Package::LowerOnly => complete(&lower, "lower"),
+            Package::Neither => {}
+            Package::Upper(odd) => {
+                odd_entry::place(*odd, &upper, "", &aside);
+                if *odd == Odd::DirLink {
+                    complete(&host_fs::read_link(&upper).unwrap(), "upper");
+                }
+                complete(&lower, "lower");
+            }
+            Package::UpperEmpty => {
+                std::fs::create_dir_all(&upper).unwrap();
+                complete(&lower, "lower");
+            }
+            Package::UpperProps(odd) => {
+                complete(&upper, "upper");
+                odd_entry::place(*odd, &upper.join("Sdk.props"), &props("upper"), &aside);
+                complete(&lower, "lower");
+            }
+            Package::NoMarker | Package::Marker(_) | Package::HashOnly => {
+                complete(&upper, "upper");
+            }
+        }
+        // Named by what the directory's `Sdk.props` says, which is what the
+        // build reports: on a case-insensitive file system `Sdk` and `sdk`
+        // are one directory, whichever spelling names it.
+        let name_of = |root: &Path| picked_in(root);
+        let case = format!("{package:?}");
+        let ours = locate_dotnet_sdk(
+            &empty_root,
+            Some(&packages),
+            SDK,
+            None,
+            Some(&pins),
+            &Observer::new(),
+        );
+        let mut env = base_environment();
+        env.insert(
+            "NUGET_PACKAGES".to_owned(),
+            packages.to_string_lossy().into_owned(),
+        );
+        let theirs = build(Path::new("dotnet"), &project, SDK, &env);
+        if grade(&case, ours, name_of, &theirs, &mut failures) {
+            committed += 1;
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        committed >= 6,
+        "the sweep committed only {committed} answers of {}",
+        cases.len()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The order between them, for a name NuGet has a version for.
+
+/// What a resolver-order case puts in the running (highest) SDK's
+/// `Sdks/{name}`.
+#[derive(Clone, Copy, Debug)]
+enum Running {
+    Absent,
+    Complete,
+    /// An empty `Sdk` directory: served, and then the import fails.
+    Empty,
+}
+
+/// What a resolver-order case puts in the NuGet folder.
+#[derive(Clone, Copy, Debug)]
+enum Restored {
+    Absent,
+    /// The pinned version.
+    Pinned,
+    /// Another version only.
+    Other,
+}
+
+/// Where the version comes from.
+#[derive(Clone, Copy, Debug)]
+enum PinForm {
+    /// `global.json`'s `msbuild-sdks`.
+    GlobalJson,
+    /// The reference's own `Name/Version`.
+    PerImport,
+}
+
+/// Which version is pinned.
+#[derive(Clone, Copy, Debug)]
+enum PinVersion {
+    /// One no installed SDK is named by.
+    Unrelated,
+    /// The lower installed SDK's version.
+    LowerSdk,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct OrderCase {
+    running: Running,
+    lower_has_it: bool,
+    restored: Restored,
+    form: PinForm,
+    pin: PinVersion,
+}
+
+fn order_cases() -> Vec<OrderCase> {
+    let mut cases = Vec::new();
+    for running in [Running::Absent, Running::Complete, Running::Empty] {
+        for lower_has_it in [false, true] {
+            for restored in [Restored::Absent, Restored::Pinned, Restored::Other] {
+                for form in [PinForm::GlobalJson, PinForm::PerImport] {
+                    for pin in [PinVersion::Unrelated, PinVersion::LowerSdk] {
+                        cases.push(OrderCase {
+                            running,
+                            lower_has_it,
+                            restored,
+                            form,
+                            pin,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    cases
+}
+
+/// Lay `case` out under `dir` and return our answer and the build's, each
+/// directory we resolve to named by the `Picked` its `Sdk.props` sets.
+fn run_order_case(
+    case: OrderCase,
+    real: &Path,
+    high: &str,
+    low: &str,
+    dir: &Path,
+) -> (Result<String, SdkResolveError>, Built) {
+    let fake = dir.join("dotnet");
+    copy_dotnet_root(real, &fake);
+    let sdk_dir = |version: &str| fake.join("sdk").join(version).join("Sdks").join(SDK);
+    match case.running {
+        Running::Absent => {}
+        Running::Complete => complete(&sdk_dir(high).join("Sdk"), "running"),
+        Running::Empty => std::fs::create_dir_all(sdk_dir(high).join("Sdk")).unwrap(),
+    }
+    if case.lower_has_it {
+        complete(&sdk_dir(low).join("Sdk"), "lower");
+    }
+    let pin = match case.pin {
+        PinVersion::Unrelated => "1.0.0",
+        PinVersion::LowerSdk => low,
+    };
+    let packages = dir.join("packages");
+    let id_dir = packages.join(SDK.to_ascii_lowercase());
+    let restore = |version: &str, name: &str| {
+        let version_dir = id_dir.join(version);
+        complete(&version_dir.join("Sdk"), name);
+        std::fs::write(version_dir.join(".nupkg.metadata"), "{}").unwrap();
+    };
+    match case.restored {
+        Restored::Absent => std::fs::create_dir_all(&packages).unwrap(),
+        Restored::Pinned => restore(pin, "nuget"),
+        Restored::Other => restore("2.0.0", "nuget-other"),
+    }
+    let project = dir.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    // No package source: NuGet cannot download what the folder lacks.
+    std::fs::write(
+        project.join("nuget.config"),
+        "<configuration><packageSources><clear /></packageSources></configuration>",
+    )
+    .unwrap();
+    let (sdk_ref, global_json, pins) = match case.form {
+        PinForm::GlobalJson => (
+            SDK.to_owned(),
+            format!(r#"{{"msbuild-sdks":{{"{SDK}":"{pin}"}}}}"#),
+            Some(BTreeMap::from([(
+                SDK.to_owned(),
+                SdkVersion::parse(pin).unwrap(),
+            )])),
+        ),
+        PinForm::PerImport => (format!("{SDK}/{pin}"), "{}".to_owned(), None),
+    };
+    // Also stops hostfxr's walk above the project: with no `sdk` member, the
+    // highest SDK runs, as an unconstrained spec selects.
+    std::fs::write(project.join("global.json"), global_json).unwrap();
+    let ours = locate_dotnet_sdk(
+        &fake,
+        Some(&packages),
+        &sdk_ref,
+        None,
+        pins.as_ref(),
+        &Observer::new(),
+    );
+    let mut env = base_environment();
+    env.insert(
+        "DOTNET_ROOT".to_owned(),
+        fake.to_string_lossy().into_owned(),
+    );
+    env.insert(
+        "NUGET_PACKAGES".to_owned(),
+        packages.to_string_lossy().into_owned(),
+    );
+    let theirs = build(&fake.join("dotnet"), &project, &sdk_ref, &env);
+    (ours.map(|paths| picked_in(&paths.root)), theirs)
+}
+
+/// A name NuGet has a version for, in both of its forms, against an installed
+/// SDK that ships it or not and a NuGet folder that holds it or not: MSBuild
+/// serves the running SDK's copy wherever `Directory.Exists` finds it,
+/// whatever the version, and consults NuGet only otherwise.
+#[test]
+fn the_running_sdk_s_copy_is_served_before_nuget_s() {
+    let real = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    let versions = installed_versions(&real);
+    assert!(
+        versions.len() >= 2,
+        "the devshell's dotnet root must hold two SDKs: {versions:?}"
+    );
+    let high = versions[versions.len() - 1].1.clone();
+    let low = versions[versions.len() - 2].1.clone();
+    let scratch = tempfile::TempDir::new().unwrap();
+    let cases = order_cases();
+    // Each case has its own copy of the dotnet root, so a few run at once.
+    let results: Vec<_> = cases
+        .chunks(6)
+        .enumerate()
+        .flat_map(|(chunk, batch)| {
+            std::thread::scope(|scope| {
+                let handles: Vec<_> = batch
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &case)| {
+                        let dir = scratch.path().join(format!("case{chunk}-{i}"));
+                        let (real, high, low) = (&real, &high, &low);
+                        scope.spawn(move || {
+                            let result = run_order_case(case, real, high, low, &dir);
+                            let _ = std::fs::remove_dir_all(&dir);
+                            (case, result)
+                        })
+                    })
+                    .collect();
+                handles
+                    .into_iter()
+                    .map(|handle| handle.join().unwrap())
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let mut failures = Vec::new();
+    let mut committed = 0;
+    for (case, (ours, theirs)) in results {
+        println!("{case:?}: ours {ours:?}, the build {theirs:?}");
+        let verdict = match (&ours, &theirs) {
+            (Ok(ours), Built::Picked(picked)) if ours == picked => None,
+            (Ok(_), _) => Some("a resolution the build does not make"),
+            (
+                Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }),
+                Built::Failed(_),
+            ) => None,
+            (Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }), _) => {
+                Some("a failure the build does not have")
+            }
+            (Err(SdkResolveError::UnsupportedLayout { .. }), _) => None,
+        };
+        if !matches!(ours, Err(SdkResolveError::UnsupportedLayout { .. })) {
+            committed += 1;
+        }
+        if let Some(verdict) = verdict {
+            failures.push(format!(
+                "{case:?}: {verdict}: ours {ours:?}, the build {theirs:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        committed >= cases.len() / 2,
+        "the sweep committed only {committed} answers of {}",
+        cases.len()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Which installed SDK runs.
+
+/// What a host-selection case puts at `dotnet.dll` in a stray version
+/// directory that outranks every real SDK.
+#[derive(Clone, Copy, Debug)]
+enum StrayDll {
+    Absent,
+    Regular,
+    Odd(Odd),
+}
+
+/// What hostfxr's trace says, from the start of a line, where it resolves no
+/// SDK: no SDK installed or admitted at all, or none the pin admits.
+const NO_SDK: [&str; 2] = [
+    "The command could not be loaded, possibly because:",
+    "A compatible .NET SDK was not found.",
+];
+
+/// What the C++ runtime says on standard error where hostfxr aborts reading
+/// an SDK directory's name (`stoul` past 2⁶⁴ throws, uncaught): it runs no
+/// SDK. libc++ and libstdc++ both name the exception's type. hostfxr also
+/// traces directory names, so a directory of this name would read as an
+/// abort (#1267); none of the generated names spells it.
+const HOST_ABORT: &str = "std::out_of_range";
+
+/// The SDK directory hostfxr resolved, from its trace, running `dotnet
+/// --version` in `project` under the dotnet root `fake`: `None` only where
+/// the trace says it resolved none. A run that outlasts its deadline, or a
+/// trace that says neither, is no answer, and fails the oracle.
+fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<PathBuf> {
+    let mut cmd = Command::new(fake.join("dotnet"));
+    cmd.current_dir(project)
+        .env_clear()
+        .envs(base_environment())
+        .env("DOTNET_ROOT", fake)
+        .env("COREHOST_TRACE", "1")
+        .env("COREHOST_TRACEFILE", trace)
+        .arg("--version");
+    // The stray SDK cannot run, so the exit status counts for nothing and
+    // only hostfxr's choice, in the trace, counts; but a child killed at its
+    // deadline may not have traced it.
+    let output = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(120))
+        .run()
+        .expect("dotnet --version finishes before its deadline");
+    let text = host_fs::read_to_string(trace).expect("hostfxr writes its trace");
+    std::fs::remove_file(trace).unwrap();
+    // A resolution is traced; where none resolves, the trace stops, and the
+    // host says so on standard error.
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let outcome = text
+        .lines()
+        .chain(stderr.lines())
+        .find(|line| {
+            line.starts_with("SDK path resolved to [")
+                || NO_SDK.iter().any(|marker| line.starts_with(marker))
+                || line.contains(HOST_ABORT)
+        })
+        .unwrap_or_else(|| {
+            panic!(
+                "an inconclusive hostfxr run in {}:\n{text}\nstandard error:\n{stderr}",
+                project.display()
+            )
+        });
+    outcome
+        .strip_prefix("SDK path resolved to [")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(PathBuf::from)
+}
+
+/// hostfxr runs the highest installed SDK whose directory holds a
+/// `dotnet.dll` that `access(F_OK)` finds: an SDK directory without one is
+/// passed over, and so is one whose `dotnet.dll` is a dangling link or a
+/// loop, while a directory, a socket or a FIFO of that name counts. The
+/// resolver order then serves that SDK's copy of a name, so a stray version
+/// directory decides which copy we commit to. Where the stray's `dotnet.dll`
+/// links out of it, hostfxr still selects it, but the build runs the link's
+/// target and reads the files beside that, so we decline.
+#[test]
+fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
+    let real = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    let versions = installed_versions(&real);
+    let high = versions.last().expect("an installed SDK").1.clone();
+    let scratch = tempfile::TempDir::new().unwrap();
+    let aside = scratch.path().join("aside");
+    let trace = scratch.path().join("trace.txt");
+    let mut shapes = vec![StrayDll::Absent, StrayDll::Regular];
+    shapes.extend(Odd::ALL.iter().map(|&odd| StrayDll::Odd(odd)));
+    let mut failures = Vec::new();
+    for (index, shape) in shapes.iter().enumerate() {
+        let case_dir = scratch.path().join(format!("case{index}"));
+        let fake = case_dir.join("dotnet");
+        copy_dotnet_root(&real, &fake);
+        let stray = fake.join("sdk").join("99.0.0");
+        complete(&stray.join("Sdks").join(SDK).join("Sdk"), "stray");
+        complete(
+            &fake
+                .join("sdk")
+                .join(&high)
+                .join("Sdks")
+                .join(SDK)
+                .join("Sdk"),
+            "high",
+        );
+        let dll = stray.join("dotnet.dll");
+        match shape {
+            StrayDll::Absent => {}
+            StrayDll::Regular => std::fs::write(&dll, "").unwrap(),
+            StrayDll::Odd(odd) => odd_entry::place(*odd, &dll, "", &aside),
+        }
+        let project = case_dir.join("project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("global.json"), "{}").unwrap();
+        let ours = locate_dotnet_sdk(&fake, None, SDK, None, None, &Observer::new())
+            .map(|paths| picked_in(&paths.root));
+        let theirs = hostfxr_resolved_sdk(&fake, &project, &trace).map(|dir| {
+            if dir.ends_with("99.0.0") {
+                "stray".to_owned()
+            } else if dir.ends_with(&high) {
+                "high".to_owned()
+            } else {
+                format!("elsewhere: {}", dir.display())
+            }
+        });
+        println!("{shape:?}: ours {ours:?}, hostfxr ran {theirs:?}");
+        if let Ok(ours) = &ours
+            && Some(ours) != theirs.as_ref()
+        {
+            failures.push(format!(
+                "{shape:?}: we serve {ours}, hostfxr runs {theirs:?}"
+            ));
+        }
+        // A `dotnet.dll` that links out of the stray directory is run from
+        // the link's target, whose files the build then reads, so the
+        // resolution declines (`the_build_runs_from_the_selected_sdk_s_own_directory`
+        // grades that against the build); every other shape must commit.
+        let links_out = matches!(shape, StrayDll::Odd(Odd::DirLink | Odd::FileLink))
+            && theirs.as_deref() == Some("stray");
+        match (&ours, links_out) {
+            (Err(SdkResolveError::UnsupportedLayout { .. }), true) | (Ok(_), false) => {}
+            (_, true) => failures.push(format!(
+                "{shape:?}: the stray's dotnet.dll links out of it, yet we say {ours:?}"
+            )),
+            (Err(_), false) => failures.push(format!(
+                "{shape:?}: we decline where both SDKs ship the name: {ours:?}"
+            )),
+        }
+        let _ = std::fs::remove_dir_all(&case_dir);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The ordinary SDK directories of the directory-name dimension, and the
+/// versions its stray names are spelt from: one below both, one between,
+/// one above. The prerelease shares the highest base's core, so that a
+/// stray prerelease of that core competes with it.
+const ORDINARY: [&str; 3] = ["8.0.425", "10.0.401", "11.0.100-rc.10"];
+const STRAY_BASES: [&str; 3] = ["7.0.100", "9.0.300", "11.0.100"];
+
+/// The `global.json` each stray name is graded under: none that pins, an
+/// exact pin, two roll-forwards that span the stray bases, and an exact pin
+/// that only a case-insensitive match finds (which discovery declines).
+const PINS: [&str; 5] = [
+    "{}",
+    r#"{"sdk":{"version":"10.0.401","rollForward":"disable"}}"#,
+    r#"{"sdk":{"version":"8.0.425","rollForward":"latestMajor"}}"#,
+    r#"{"sdk":{"version":"9.0.100","rollForward":"latestFeature"}}"#,
+    // An exact pin whose only match is a case variant of an ordinary
+    // directory, which a case-insensitive volume finds.
+    r#"{"sdk":{"version":"11.0.100-RC.10","rollForward":"disable"}}"#,
+];
+
+/// A dotnet root at `fake` that hostfxr resolves among: the muxer copied,
+/// everything but `sdk/` linked, and an `sdk/` of the [`ORDINARY`]
+/// directories, each holding only an empty `dotnet.dll`, which is all
+/// hostfxr asks of one.
+fn bare_dotnet_root(real: &Path, fake: &Path) {
+    use std::os::unix::fs::symlink;
+    std::fs::create_dir_all(fake.join("sdk")).unwrap();
+    std::fs::copy(real.join("dotnet"), fake.join("dotnet")).unwrap();
+    for entry in host_fs::read_dir(real).unwrap() {
+        let entry = entry.unwrap();
+        let name = entry.file_name();
+        if name != "sdk" && name != "dotnet" {
+            symlink(entry.path(), fake.join(&name)).unwrap();
+        }
+    }
+    for version in ORDINARY {
+        let dir = fake.join("sdk").join(version);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+    }
+}
+
+/// What one directory-name case came to: hostfxr's pick, and ours.
+struct DirectoryCase {
+    stray: String,
+    /// Whether the stray directory holds a `dotnet.dll`, which hostfxr asks
+    /// only after it has read the name.
+    dll: bool,
+    pin: &'static str,
+    theirs: Option<String>,
+    ours: Result<String, SdkResolveError>,
+}
+
+/// The SDK directory hostfxr runs is the one we select, over the small grid
+/// of [`grade_directory_names`]: the highest base's spellings, with a
+/// `dotnet.dll` and without, under no pin and under the pin a case variant
+/// alone matches. The whole grid is [`every_stray_sdk_directory_is_graded`].
+#[test]
+fn the_sdk_directory_hostfxr_runs_is_the_one_we_select() {
+    grade_directory_names(&["11.0.100"], &[PINS[0], PINS[4]]);
+}
+
+/// [`the_sdk_directory_hostfxr_runs_is_the_one_we_select`] over every base of
+/// [`STRAY_BASES`] and every pin of [`PINS`]: two thousand host launches, so
+/// ignored by `cargo test` and run by the crate's CI sweep
+/// (`tools/ci/corpus-sweeps.sh msbuild-corpus`).
+#[test]
+#[ignore = "launches the host thousands of times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+fn every_stray_sdk_directory_is_graded() {
+    grade_directory_names(&STRAY_BASES, &PINS);
+}
+
+/// hostfxr runs the SDK directory the highest version (or the one the pin
+/// selects) names, among names it reads as versions; a stray directory whose
+/// name is a misspelt version may be one of them. Each stray name of
+/// [`borzoi_oracle_harness::version_spelling::spellings`] over each of `bases`, holding a
+/// `dotnet.dll` or not, beside the [`ORDINARY`] directories, under each of
+/// `pins`: where we select a directory it must be hostfxr's, where we find
+/// none hostfxr must run none, and a decline (`UnsupportedLayout`) makes no
+/// claim. The declines where hostfxr runs one are printed, as their cost.
+fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
+    let real = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    let names: Vec<String> = bases
+        .iter()
+        .flat_map(|base| borzoi_oracle_harness::version_spelling::spellings(base))
+        .filter(|name| {
+            !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains(['/', '\0'])
+                && !ORDINARY.contains(&name.as_str())
+        })
+        .collect();
+    let cases: Vec<(String, bool, &'static str)> = names
+        .iter()
+        .flat_map(|name| {
+            [true, false]
+                .into_iter()
+                .flat_map(move |dll| pins.iter().map(move |pin| (name.clone(), dll, *pin)))
+        })
+        .collect();
+    const WORKERS: usize = 8;
+    let results: Vec<DirectoryCase> = std::thread::scope(|scope| {
+        let workers: Vec<_> = cases
+            .chunks(cases.len().div_ceil(WORKERS))
+            .map(|chunk| {
+                let real = &real;
+                scope.spawn(move || {
+                    let scratch = tempfile::TempDir::new().unwrap();
+                    let fake = scratch.path().join("dotnet");
+                    bare_dotnet_root(real, &fake);
+                    let project = scratch.path().join("project");
+                    std::fs::create_dir_all(&project).unwrap();
+                    let trace = scratch.path().join("trace.txt");
+                    chunk
+                        .iter()
+                        .map(|(stray, dll, pin)| {
+                            let dir = fake.join("sdk").join(stray);
+                            std::fs::create_dir_all(&dir).unwrap();
+                            if *dll {
+                                std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+                            }
+                            std::fs::write(project.join("global.json"), pin).unwrap();
+                            let theirs = hostfxr_resolved_sdk(&fake, &project, &trace)
+                                .map(|d| d.file_name().unwrap().to_string_lossy().into_owned());
+                            // A pin we do not model declines, as discovery
+                            // declines the file.
+                            let ours = match borzoi_msbuild::parse_global_json(pin) {
+                                Ok(parsed) => {
+                                    let spec = parsed.sdk.unwrap_or_default().into_spec(true);
+                                    borzoi_msbuild::running_sdk_dir(
+                                        &fake,
+                                        Some(&spec),
+                                        &Observer::new(),
+                                    )
+                                    .map(|d| d.file_name().unwrap().to_string_lossy().into_owned())
+                                }
+                                Err(e) => Err(SdkResolveError::UnsupportedLayout {
+                                    reason: e.to_string(),
+                                }),
+                            };
+                            std::fs::remove_dir_all(&dir).unwrap();
+                            DirectoryCase {
+                                stray: stray.clone(),
+                                dll: *dll,
+                                pin,
+                                theirs,
+                                ours,
+                            }
+                        })
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| worker.join().expect("a sweep worker panicked"))
+            .collect()
+    });
+    let mut violations = Vec::new();
+    let mut declined_where_run = Vec::new();
+    let mut committed = 0usize;
+    for case in &results {
+        let at = format!(
+            "stray {:?} ({}) under {}",
+            case.stray,
+            if case.dll {
+                "with dotnet.dll"
+            } else {
+                "without"
+            },
+            case.pin
+        );
+        match &case.ours {
+            Ok(ours) => {
+                committed += 1;
+                if case.theirs.as_ref() != Some(ours) {
+                    violations.push(format!(
+                        "{at}: we select {ours}, hostfxr runs {:?}",
+                        case.theirs
+                    ));
+                }
+            }
+            Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {
+                if let Some(theirs) = &case.theirs {
+                    violations.push(format!("{at}: we find none, hostfxr runs {theirs}"));
+                }
+            }
+            Err(SdkResolveError::UnsupportedLayout { .. }) => {
+                if let Some(theirs) = &case.theirs {
+                    declined_where_run.push(format!("{at}: hostfxr runs {theirs}"));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "SDK directory names: {} cases, we commit {committed}, and decline these {} where \
+         hostfxr runs one:\n  {}",
+        results.len(),
+        declined_where_run.len(),
+        declined_where_run.join("\n  ")
+    );
+    assert!(
+        violations.is_empty(),
+        "{} violations:\n{}",
+        violations.len(),
+        violations.join("\n")
+    );
+    // The stray base spelt plainly, the canonical name, must commit under
+    // every pin the parser accepts. This grades only those pins: that
+    // `parse_global_json` accepts `{}` and the ordinary pins is held by the
+    // crate's unit tests (`sdk_resolver::global_json::tests`'
+    // `empty_object_yields_no_settings`, `parses_all_three_fields` and
+    // `roll_forward_is_case_insensitive`), not here (#1271).
+    for &base in bases {
+        for &pin in pins {
+            if borzoi_msbuild::parse_global_json(pin).is_err() {
+                continue;
+            }
+            let case = results
+                .iter()
+                .find(|case| case.stray == base && case.dll && case.pin == pin)
+                .expect("each base is among its own spellings");
+            assert!(
+                case.ours.is_ok()
+                    || matches!(case.ours, Err(SdkResolveError::VersionNotSatisfied { .. })),
+                "the canonical name {base} under {pin} declined: {:?}",
+                case.ours
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Where the running SDK's files come from.
+
+/// Every property the walk seeds once an SDK names the toolset: each name
+/// `seed_toolset_properties` writes (its reserved group, `VisualStudioVersion`,
+/// its overridable group and `MSBuildExtensionsPath`), all of which a real
+/// MSBuild defines once it runs.
+const TOOLSET_SEEDS: &[&str] = &[
+    "MSBuildToolsPath",
+    "MSBuildBinPath",
+    "MSBuildToolsVersion",
+    "MSBuildRuntimeType",
+    "MSBuildAssemblyVersion",
+    "VisualStudioVersion",
+    "MSBuildExtensionsPath32",
+    "MSBuildSDKsPath",
+    "MSBuildExtensionsPath",
+];
+
+/// Why a `dotnet msbuild` run produced no properties.
+#[derive(Debug)]
+enum NoProperties {
+    /// MSBuild ran and failed the evaluation with this error code.
+    Msb(String),
+    /// No MSBuild error code: the host or MSBuild never started, as its
+    /// output says.
+    Other(String),
+}
+
+impl NoProperties {
+    /// The error code, or the output that holds none.
+    fn says(&self) -> &str {
+        match self {
+            NoProperties::Msb(code) => code,
+            NoProperties::Other(text) => text,
+        }
+    }
+}
+
+/// `dotnet msbuild -getProperty:` of each of `names` for the project `file`
+/// in `project_dir`, under the muxer of `dotnet_root` with `env`: the values,
+/// or why there are none.
+fn msbuild_properties(
+    dotnet_root: &Path,
+    project_dir: &Path,
+    file: &str,
+    names: &[&str],
+    env: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, NoProperties> {
+    let mut cmd = Command::new(dotnet_root.join("dotnet"));
+    cmd.current_dir(project_dir)
+        .env_clear()
+        .envs(env)
+        .args(["msbuild", "-nologo"])
+        .args(names.iter().map(|name| format!("-getProperty:{name}")))
+        .arg(file);
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(300))
+        .run()
+        .expect("dotnet msbuild finishes before its deadline");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        let text = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        let code = text
+            .split_whitespace()
+            .find(|w| w.starts_with("MSB") && w.len() >= 7)
+            .map(|w| w.trim_end_matches(':').to_owned());
+        return Err(match code {
+            Some(code) => NoProperties::Msb(code),
+            None => NoProperties::Other(text),
+        });
+    }
+    // One name prints its bare value; more print a JSON object.
+    if let [name] = names {
+        return Ok(BTreeMap::from([(
+            (*name).to_owned(),
+            stdout.trim_end_matches(['\r', '\n']).to_owned(),
+        )]));
+    }
+    let json: serde_json::Value =
+        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("{e}: {stdout}"));
+    Ok(json["Properties"]
+        .as_object()
+        .expect("a Properties object")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.as_str().expect("a string").to_owned()))
+        .collect())
+}
+
+/// What a read of each [`TOOLSET_SEEDS`] name sees at the end of the walk's
+/// evaluation of `sdk.proj` in `project_dir`, through `resolver`.
+fn walk_toolset_seeds(
+    project_dir: &Path,
+    env: &BTreeMap<String, String>,
+    resolver: &borzoi_msbuild::SdkResolver<'_>,
+) -> Result<BTreeMap<&'static str, PropertyRead>, String> {
+    let path = project_dir.join("sdk.proj");
+    let project =
+        borzoi_msbuild::ProjectFile::read(&path, &Observer::new()).map_err(|e| format!("{e:?}"))?;
+    let environment: std::collections::HashMap<String, String> =
+        env.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
+    let parsed = common::parse_fsproj_with_imports(
+        &project,
+        &std::collections::HashMap::new(),
+        &environment,
+        Some(resolver),
+        None,
+    )
+    .map_err(|e| format!("{e:?}"))?;
+    Ok(TOOLSET_SEEDS
+        .iter()
+        .map(|&name| (name, parsed.property(name)))
+        .collect())
+}
+
+/// MSBuild runs from the directory of the selected SDK's `dotnet.dll` as the
+/// kernel resolves it (hostfxr runs the app from its real path), and takes
+/// its toolset (`MSBuildBinPath`, `MSBuildSDKsPath`, …) and the SDKs it
+/// serves from there, not from the entry hostfxr selected. So where the
+/// entry's `dotnet.dll` is a link out of the entry's own directory, the build
+/// reads another SDK's files.
+///
+/// Over every [`Placement`] of links between `DOTNET_ROOT` and that
+/// `dotnet.dll`: where `running_sdk_dir` commits to a directory, a real build
+/// runs from it as the kernel resolves it; where `locate_dotnet_sdk` commits
+/// to a root for [`SDK`], it is the copy a build of the walk's project imports;
+/// and every toolset seed the walk reads, a value or an exact absence, is that
+/// build's. hostfxr selects an SDK in every placement and the grid asks for no
+/// version, so `running_sdk_dir` may not say `NotFound` or
+/// `VersionNotSatisfied`, `locate_dotnet_sdk` may not say
+/// `VersionNotSatisfied`, and it may say `NotFound` only where that build
+/// reports the SDK it runs lacks the name (MSB4236). A decline makes no claim,
+/// and where that build evaluates nothing, neither may the walk's reads. Wherever the build runs a
+/// `dotnet.dll` that is a regular file in its entry, all three must commit.
+///
+/// The ordinary test runs every `dotnet.dll` shape under two placements of
+/// the directories above it: none linked, and the devshell's (a linked root
+/// and entry). [`every_placement_of_links_is_graded`] runs all forty, from
+/// the crate's CI sweep.
+#[test]
+fn the_build_runs_from_the_selected_sdk_s_own_directory() {
+    grade_placements(|p| p.root == p.entry && !p.sdk);
+}
+
+/// [`the_build_runs_from_the_selected_sdk_s_own_directory`] over every
+/// [`Placement`]: eighty `dotnet msbuild` launches, so ignored by `cargo test`
+/// and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
+#[test]
+#[ignore = "launches dotnet msbuild eighty times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+fn every_placement_of_links_is_graded() {
+    grade_placements(|_| true);
+}
+
+fn grade_placements(selected: impl Fn(&Placement) -> bool) {
+    let real = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    let versions = installed_versions(&real);
+    assert!(
+        versions.len() >= 2,
+        "the devshell's dotnet root must hold two SDKs for a link to cross versions: \
+         {versions:?}"
+    );
+    let high = versions[versions.len() - 1].1.clone();
+    let low = versions[versions.len() - 2].1.clone();
+    let scratch = tempfile::TempDir::new().unwrap();
+    let mut failures = Vec::new();
+    let mut declines = Vec::new();
+    let placements: Vec<Placement> = placements().into_iter().filter(selected).collect();
+    for (index, placement) in placements.into_iter().enumerate() {
+        let case_dir = scratch.path().join(format!("case{index}"));
+        let dotnet_root = lay_out_placement(&real, &high, &low, &case_dir, placement);
+        let project_dir = case_dir.join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        // Stops hostfxr's walk for a `global.json` above the project.
+        std::fs::write(project_dir.join("global.json"), "{}").unwrap();
+        let mut env = base_environment();
+        env.insert(
+            "DOTNET_ROOT".to_owned(),
+            dotnet_root.to_string_lossy().into_owned(),
+        );
+        // Where the toolset runs from, which an SDK-less project reports.
+        std::fs::write(project_dir.join("bare.proj"), "<Project />").unwrap();
+        let toolset = msbuild_properties(
+            &dotnet_root,
+            &project_dir,
+            "bare.proj",
+            &["MSBuildBinPath"],
+            &env,
+        );
+        // The project the walk evaluates, asking for `SDK`: which copy it
+        // imports (only the two laid out here hold one, each naming its SDK),
+        // and the seeds, both read off that one evaluation.
+        std::fs::write(
+            project_dir.join("sdk.proj"),
+            format!(r#"<Project Sdk="{SDK}" />"#),
+        )
+        .unwrap();
+        let mut asked = TOOLSET_SEEDS.to_vec();
+        asked.push("Picked");
+        let theirs = msbuild_properties(&dotnet_root, &project_dir, "sdk.proj", &asked, &env);
+        let running = borzoi_msbuild::running_sdk_dir(&dotnet_root, None, &Observer::new());
+        let located = locate_dotnet_sdk(&dotnet_root, None, SDK, None, None, &Observer::new());
+        let resolver = |name: &str, observer: &Observer| {
+            locate_dotnet_sdk(&dotnet_root, None, name, None, None, observer).map(Into::into)
+        };
+        let seeds = walk_toolset_seeds(&project_dir, &env, &resolver);
+        println!(
+            "{placement:?}: running {running:?}, located {:?}, seeds {seeds:?}, MSBuild \
+             {toolset:?} {theirs:?}",
+            located.as_ref().map(|paths| &paths.root)
+        );
+        let at = format!("{placement:?}");
+        let canonical = |path: &Path| host_fs::canonicalize(path).ok();
+        match (&running, &toolset) {
+            (Ok(dir), Ok(props)) => {
+                if canonical(dir) != canonical(Path::new(&props["MSBuildBinPath"])) {
+                    failures.push(format!(
+                        "{at}: we run {}, MSBuild runs from {}",
+                        dir.display(),
+                        props["MSBuildBinPath"]
+                    ));
+                }
+            }
+            (Ok(dir), Err(why)) => failures.push(format!(
+                "{at}: we run {}, the build has no properties: {}",
+                dir.display(),
+                why.says()
+            )),
+            (Err(SdkResolveError::UnsupportedLayout { reason }), _) => {
+                declines.push(format!("{at}: {reason}"))
+            }
+            // hostfxr selects an SDK in every placement, so an absence is
+            // wrong whether or not the selected one starts.
+            (Err(err), _) => failures.push(format!(
+                "{at}: we say {err:?}, but hostfxr selects an SDK here"
+            )),
+        }
+        // The grid asks for no version, so `VersionNotSatisfied` is never
+        // right, and a `NotFound` must be the build's own verdict that the SDK
+        // it runs lacks the name (MSB4236), not a build that never starts.
+        match (&located, &theirs) {
+            (Ok(paths), Ok(props)) => {
+                if picked_in(&paths.root) != props["Picked"] {
+                    failures.push(format!(
+                        "{at}: we serve {} ({}), the build imports {}",
+                        paths.root.display(),
+                        picked_in(&paths.root),
+                        props["Picked"]
+                    ));
+                }
+            }
+            (Ok(paths), Err(why)) => failures.push(format!(
+                "{at}: we serve {}, the build has no properties: {}",
+                paths.root.display(),
+                why.says()
+            )),
+            (Err(SdkResolveError::UnsupportedLayout { .. }), _) => {}
+            (Err(SdkResolveError::NotFound), Err(NoProperties::Msb(code))) if code == "MSB4236" => {
+            }
+            (Err(err), _) => failures.push(format!("{at}: we say {err:?}, the build {theirs:?}")),
+        }
+        match (&seeds, &theirs) {
+            (Ok(seeds), Ok(props)) => {
+                for (name, ours) in seeds {
+                    // `-getProperty` prints an undefined property as empty.
+                    let theirs = props.get(*name).map(String::as_str);
+                    let wrong = match ours {
+                        PropertyRead::Value(value) => theirs != Some(value.as_str()),
+                        PropertyRead::Unset => theirs != Some(""),
+                        PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
+                    };
+                    if wrong {
+                        failures.push(format!(
+                            "{at}: the walk reads {name} as {ours:?}, MSBuild has {theirs:?}"
+                        ));
+                    }
+                }
+            }
+            // MSBuild evaluated nothing of this project, so there is no value
+            // or absence to read: every read must decline.
+            (Ok(seeds), Err(why)) => {
+                for (name, ours) in seeds {
+                    if matches!(ours, PropertyRead::Value(_) | PropertyRead::Unset) {
+                        failures.push(format!(
+                            "{at}: the walk reads {name} as {ours:?}, but MSBuild evaluates \
+                             nothing: {why:?}"
+                        ));
+                    }
+                }
+            }
+            // A walk that refuses the project makes no claim, unless the
+            // lookup it goes through committed.
+            (Err(e), _) => {
+                if located.is_ok() {
+                    failures.push(format!("{at}: the walk fails: {e}"));
+                }
+            }
+        }
+        // Must commit: the build runs a `dotnet.dll` that is a regular file
+        // in its entry, however the directories above it are reached. That is
+        // the entry's own where it is a regular file, and the lower SDK's
+        // where a dangling link passes the entry over.
+        let must_commit = placement.dll == EntryDll::Regular
+            || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry);
+        if must_commit {
+            // Every seed: the comparison above holds each to MSBuild's value.
+            let committed_seeds = matches!(
+                &seeds,
+                Ok(seeds) if seeds.values().all(|read| matches!(read, PropertyRead::Value(_)))
+            );
+            if running.is_err() || located.is_err() || !committed_seeds {
+                failures.push(format!(
+                    "{at}: must commit, but running {running:?}, located {:?}, seeds {seeds:?}",
+                    located.as_ref().map(|paths| &paths.root)
+                ));
+            }
+        }
+    }
+    eprintln!(
+        "declines ({}):\n  {}",
+        declines.len(),
+        declines.join("\n  ")
+    );
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}

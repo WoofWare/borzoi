@@ -6,7 +6,7 @@
 //! passed such content the reference list is never certain, in an SDK file as
 //! in a user's: that the hidden import sits in an SDK file says nothing of the
 //! file it reaches. The shapes here are graded against MSBuild by
-//! `tests/fsproj_sdk_import_graph_generative_diff.rs`.
+//! `tests/all/fsproj_sdk_import_graph_generative_diff.rs`.
 
 use super::*;
 use tempfile::TempDir;

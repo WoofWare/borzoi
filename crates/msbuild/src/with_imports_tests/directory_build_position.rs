@@ -11,7 +11,7 @@
 //!
 //! The tests here are about **the gate**, not about MSBuild's semantics: they
 //! use synthetic SDKs, which the differential
-//! (`tests/fsproj_derived_tfm_diff.rs`) structurally cannot reach — the oracle
+//! (`tests/all/fsproj_derived_tfm_diff.rs`) structurally cannot reach — the oracle
 //! has no resolver hook and would fail to resolve the name. Anything that is a
 //! claim about *MSBuild* belongs there, where MSBuild adjudicates it; anything
 //! that is a claim about *our* fallback belongs here.

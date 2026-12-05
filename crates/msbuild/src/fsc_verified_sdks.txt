@@ -3,7 +3,7 @@
 # per workload manifest file that grading loaded with it
 # (`<sdk> manifest <path under sdk-manifests>`).
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test fsproj_assembly_name_perturbation_diff deep_every_perturbation -- --ignored
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all fsproj_assembly_name_perturbation_diff::deep_every_perturbation -- --ignored
 10.0.401
 10.0.401 manifest 10.0.100/microsoft.net.sdk.android/36.1.2/WorkloadManifest.targets
 10.0.401 manifest 10.0.100/microsoft.net.sdk.ios/26.0.11017/WorkloadManifest.targets

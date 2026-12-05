@@ -1,7 +1,7 @@
 # Vendored fsproj corpus
 
 These are verbatim copies of fsproj files from the F# compiler repository,
-used by `tests/fsproj_corpus.rs` as snapshot inputs for the
+used by `tests/all/fsproj_corpus.rs` as snapshot inputs for the
 `src/fsproj` parser.
 
 Source: https://github.com/dotnet/fsharp at commit
@@ -17,7 +17,7 @@ Source: https://github.com/dotnet/fsharp at commit
 To refresh from a newer upstream checkout, re-copy and then run
 
 ```
-UPDATE_FSPROJ_SNAPSHOTS=1 cargo test --test fsproj_corpus
+UPDATE_FSPROJ_SNAPSHOTS=1 cargo test -p borzoi-msbuild --test all fsproj_corpus::
 ```
 
 to regenerate the `.snap` files. Review the diff before committing.

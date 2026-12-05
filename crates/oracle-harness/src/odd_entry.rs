@@ -6,6 +6,8 @@
 //!
 //! Unix only: every shape but [`Odd::Dir`] is a symlink or a special file.
 
+#![cfg(unix)]
+
 use std::path::{Path, PathBuf};
 
 /// A non-regular entry, or a link to a regular one.

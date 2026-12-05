@@ -19,7 +19,7 @@
 
 ## Landed stages (one line each)
 
-- **Stage 1** (PR #857) — oracle `expand` op + `crates/msbuild/tests/property_expr_diff.rs`
+- **Stage 1** (PR #857) — oracle `expand` op + `crates/msbuild/tests/all/property_expr_diff.rs`
   differential harness (certain-implies-exact against today's `substitute`),
   with the §D2 rows unit-pinned so the facts survive offline.
 - **Stage 2** (PR #862) — the quote-aware tokenizer, `Expr`/`Link`/`Arg` AST,
@@ -36,7 +36,7 @@
   (`crates/msbuild/src/with_imports_tests/fsharp_core_netsdk_props.rs`,
   deriving `FSharpCoreMaximumMajorVersion` exactly); and the targeted real-SDK
   cause-list check `sdk_style_netcoreapp_fsharp_property_functions_leave_no_cause`
-  (in `crates/msbuild/tests/fsproj_packageref_diff.rs`).
+  (in `crates/msbuild/tests/all/fsproj_packageref_diff.rs`).
 
 ## D1. Scope
 

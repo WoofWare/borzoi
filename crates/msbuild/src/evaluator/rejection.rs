@@ -92,7 +92,7 @@
 //! Short of that, the same construct is a Possible site.
 //!
 //! Where MSBuild evaluates a condition at all is pinned against the oracle in
-//! `tests/condition_diff.rs`'s `where_msbuild_evaluates_a_condition`: never
+//! `tests/all/condition_diff.rs`'s `where_msbuild_evaluates_a_condition`: never
 //! under a false `<PropertyGroup>`, `<ItemDefinitionGroup>` (or false item
 //! definition) or `<ImportGroup>`, an unchosen `<When>` (nor a `<When>` after
 //! the chosen one), on or inside a `<Target>`, or on a write of a global
@@ -1497,7 +1497,7 @@ fn parses_as_boolean(value: &str) -> bool {
 /// The `ParameterType` names MSBuild resolves to a type it takes as an input
 /// and as an output parameter, as written (`Type.GetType`, case-sensitive in
 /// the core library; probed, `msbuild-condition-oracle`, SDK 10.0.401,
-/// `tests/using_task_registration_diff.rs`). Any other name may not resolve,
+/// `tests/all/using_task_registration_diff.rs`). Any other name may not resolve,
 /// or resolve to a type MSBuild refuses (`System.Object`), so it is a
 /// possible refusal.
 const PARAMETER_TYPES: &[&str] = &[
@@ -1557,7 +1557,7 @@ enum Registered {
 ///
 /// It expands neither `Label` nor `RequiredPlatform` nor `RequiredRuntime`
 /// (probed, `msbuild-condition-oracle`, SDK 10.0.401;
-/// `tests/condition_diff.rs`'s
+/// `tests/all/condition_diff.rs`'s
 /// `using_task_texts_are_judged_where_msbuild_expands_them`), and its
 /// `Condition` is judged as one.
 ///
@@ -2006,7 +2006,7 @@ fn note_unread_contents(state: &mut State<'_>, source: &str, span: Range<usize>,
 /// text whose line ends `roxmltree` folds and MSBuild's reader keeps, an
 /// `xml:space` scope, a CDATA section beside other text, a namespace
 /// declared or a prefix spelt, or a value serializing would spell as a
-/// reference. Held to MSBuild's reading by `tests/element_contents_diff.rs`.
+/// reference. Held to MSBuild's reading by `tests/all/element_contents_diff.rs`.
 fn inner_xml(element: Node<'_, '_>) -> Option<String> {
     if !element
         .children()
@@ -2338,7 +2338,7 @@ fn namespace_declarations<'input>(node: Node<'_, 'input>) -> Vec<(&'input str, S
 }
 
 /// What an attribute of an item is to MSBuild's evaluation
-/// (`tests/condition_diff.rs`'s `where_msbuild_evaluates_a_text`).
+/// (`tests/all/condition_diff.rs`'s `where_msbuild_evaluates_a_text`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ItemAttribute {
     /// Not expanded at evaluation: the condition (judged as one), a label,
@@ -2563,7 +2563,7 @@ fn list_separator(rest: &[u8]) -> Option<usize> {
 /// conditions hold, and an `Include` item's metadata, child or attribute, as
 /// it evaluates their conditions, but not under a false condition of the
 /// metadatum's own; an `Update`'s metadata only where the update applies,
-/// which the walk does not know here (`tests/condition_diff.rs`'s
+/// which the walk does not know here (`tests/all/condition_diff.rs`'s
 /// `where_msbuild_evaluates_a_text`).
 fn judge_item_group(node: Node<'_, '_>, reached: bool, state: &mut State<'_>) {
     let entry_dir = state.entry_project_dir.clone();

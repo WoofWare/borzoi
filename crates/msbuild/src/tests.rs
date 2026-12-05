@@ -2686,7 +2686,7 @@ fn startup_directory_in_extras_is_rejected() {
 #[test]
 fn every_reserved_name_in_extras_is_rejected_in_any_case() {
     // MSBuild refuses each of its reserved names as a global, in any ASCII
-    // casing (`tests/reserved_global_diff.rs` holds the whole verdict to
+    // casing (`tests/all/reserved_global_diff.rs` holds the whole verdict to
     // MSBuild's). `MSBuildAssemblyVersion` among them, which the walk seeds.
     for reserved in crate::evaluator::MSBUILD_RESERVED_NAMES {
         for name in [
@@ -10457,7 +10457,7 @@ fn global_package_reference_cleanly_false_stays_certain() {
 // item's `Include`, `Condition`, and metadata all see the FINAL property
 // table, regardless of where in the document the property was written.
 // Expectations below were validated against `dotnet msbuild -getItem` (see
-// also the differential pins in `tests/fsproj_packageref_diff.rs`).
+// also the differential pins in `tests/all/fsproj_packageref_diff.rs`).
 // ---------------------------------------------------------------------------
 
 #[test]

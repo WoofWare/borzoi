@@ -11,7 +11,7 @@
 > would be a compile error rather than a review item.
 >
 > The systematic gate this plan called for is in place:
-> `tests/taint_closure_metamorphic.rs` holds every fact a project publishes
+> `tests/all/taint_closure_metamorphic.rs` holds every fact a project publishes
 > as certain to the worlds an undecided write leaves open, with no oracle
 > (see "As landed: the world-bracketing gate"). On `main` it found three
 > wrong-answer classes nothing else saw (#780, #781, #782).
@@ -448,7 +448,7 @@ the surviving mark is exactly right. Clearing it — the natural "tidy-up", and
 what the old TODO invited — turns a correct decline into the walker publishing
 its own guessed path as certain.
 
-Verified, not argued: `tests/toolset_seed_provenance.rs` pins both directions
+Verified, not argued: `tests/all/toolset_seed_provenance.rs` pins both directions
 (refused write before any SDK resolves ⇒ overridable stays untrusted, reserved
 does not), and the tidy-up fails it.
 
@@ -1595,7 +1595,7 @@ It subsumes the whole allow-list question: any member access the expander
 supports is, by construction, a shape the perturbation must propagate through.
 
 **The generator already exists, and it already spells the laundering shapes.**
-`tests/common/mod.rs::gen_grammar_link` (line 1218) draws from
+`tests/all/common/mod.rs::gen_grammar_link` (line 1218) draws from
 `PARENLESS = ["Major", "Minor", "Build", "Length", "Bogus"]` and
 `METHODS = ["Contains", "StartsWith", "TrimStart", "Split", "Substring",
 "ToString", "Nope"]` — i.e. `$(Foo.Length)` and `$(Foo.ToString())`, the two
@@ -1630,7 +1630,7 @@ itself, or it is circular.
 
 ### As landed: the world-bracketing gate
 
-`crates/msbuild/tests/taint_closure_metamorphic.rs`. The property above,
+`crates/msbuild/tests/all/taint_closure_metamorphic.rs`. The property above,
 generalised from "every value that read `P` is untrusted" to a statement
 about every fact the project publishes, because the narrower form needs a
 notion of "read `P`" that the harness would have to compute with the very

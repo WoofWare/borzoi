@@ -1,7 +1,7 @@
 //! `Exists()` and `GetDirectoryNameOfFileAbove` as MSBuild answers them: the
 //! directory a condition resolves against, and .NET's existence rules (a
-//! dangling symlink exists, `..` collapses as text). `tests/condition_diff.rs`
-//! and `tests/fsproj_file_above_diff.rs` grade the rules against MSBuild; these
+//! dangling symlink exists, `..` collapses as text). `tests/all/condition_diff.rs`
+//! and `tests/all/fsproj_file_above_diff.rs` grade the rules against MSBuild; these
 //! hold the walk to them with the read-set soundness sweep over symlinks.
 
 use super::*;

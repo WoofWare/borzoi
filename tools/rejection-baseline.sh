@@ -31,7 +31,7 @@ trap cleanup EXIT
 
 echo "dumping the fixed seed's projects" >&2
 (cd "$root" && BORZOI_REJECTION_DUMP="$dump" nix develop -c \
-  cargo test -p borzoi-msbuild --test rejection_generative_diff project_sweep_fixed_seed \
+  cargo test -p borzoi-msbuild --test all rejection_generative_diff::project_sweep_fixed_seed \
   -- --exact --nocapture) >"$work/dump.log" 2>&1 || {
   # The sweep fails on a stale baseline after it has dumped every project;
   # anything else is a failure of its own.
@@ -43,10 +43,12 @@ echo "dumping the fixed seed's projects" >&2
 
 echo "walking them at $rev" >&2
 git -C "$root" worktree add --detach "$base" "$rev" >/dev/null
-cp "$root/crates/msbuild/tests/rejection_baseline.rs" "$base/crates/msbuild/tests/"
+recorder="$root/crates/msbuild/tests/all/rejection_baseline.rs"
+args=$(bash "$root/tools/msbuild-recorder-target.sh" "$base" "$recorder")
+read -ra target <<<"$args"
 (cd "$base" && BORZOI_REJECTION_DUMP="$dump" CARGO_INCREMENTAL=0 \
   CARGO_TARGET_DIR="${BORZOI_BASELINE_TARGET_DIR:-$work/target}" nix develop -c \
-  cargo test -p borzoi-msbuild --test rejection_baseline -- --ignored --exact record_baseline) \
+  cargo test -p borzoi-msbuild "${target[@]}") \
   >"$work/base.log" 2>&1 || {
   cat "$work/base.log" >&2
   exit 1

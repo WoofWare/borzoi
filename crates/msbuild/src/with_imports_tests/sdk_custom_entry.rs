@@ -1,7 +1,7 @@
 //! Custom SDK entry points (e.g. `Sdk.Web.props`): resolution and property
 //! expansion in the imported project. How `Project` paths resolve (`..`,
 //! absolute paths, separators) is graded against MSBuild by
-//! `tests/sdk_import_project_path_diff.rs`.
+//! `tests/all/sdk_import_project_path_diff.rs`.
 
 use super::*;
 use tempfile::TempDir;

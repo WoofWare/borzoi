@@ -15,7 +15,7 @@
 //! [`FeatureBand::parse`] accepts a subset of what `ReleaseVersion` does: each
 //! number at most nine digits, so none overflows its `int`. Everything else
 //! is `None`, which the callers treat as the resolver failing, and decline on.
-//! `tests/workload_locator_diff.rs` holds the spelling and the order to the
+//! `tests/all/workload_locator_diff.rs` holds the spelling and the order to the
 //! resolver's own over a generated grid of version strings.
 
 use std::cmp::Ordering;
