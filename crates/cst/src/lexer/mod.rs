@@ -396,7 +396,20 @@ pub enum Token<'a> {
     /// Unicode-aware identifier matching `ident_start_char ident_char*` from
     /// `lex.fsl`. Trailing `'` (prime) is permitted. We use `priority = 2` so
     /// keyword tokens (literal `#[token("...")]`) win on length ties.
-    #[regex(r"[\p{L}\p{Nl}_][\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*", priority = 2)]
+    ///
+    /// One `!` or `#` glued to the end is part of the lexeme: `lex.fsl`'s
+    /// `ident '!'` and `ident '#'` rules, which take the identifier and its
+    /// suffix as one `IDENT` (`foo!`, `foo#`) and report FS1141 over it (the
+    /// parser's `ident_suffix_diagnostics`). The identifier may be a keyword's
+    /// spelling (`if!` is the identifier `if!`), since the longest match wins.
+    /// The spellings FCS reads otherwise are this enum's fixed `!` tokens
+    /// ([`Token::DoBang`] … [`Token::WhileBang`]), which win the length tie;
+    /// among them `let!` and `use!` are FCS's `BINDER`, which its `ident '!'`
+    /// rule makes of `let` and `use`.
+    #[regex(
+        r"[\p{L}\p{Nl}_][\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*[!#]?",
+        priority = 2
+    )]
     Ident(&'a str),
 
     /// `` ``ident with spaces`` ``
