@@ -588,4 +588,44 @@ mod tests {
             );
         }
     }
+
+    /// The message is part of the messages of the declines that wrap it
+    /// (`DgSpecDecline`, and `PackageNuspecParseError`, which the LSP's B₁
+    /// shadow logs inside a `DgSpecResolveDecline`), so each variant must say
+    /// what went wrong, distinctly, and `BadVersion` must carry its bound's
+    /// own reason.
+    #[test]
+    fn each_parse_error_renders_its_own_cause() {
+        let cases = [
+            ("", RangeParseError::Empty),
+            ("[1.0", RangeParseError::Malformed),
+            (
+                "banana",
+                RangeParseError::BadVersion(VersionParseError::BadNumericPart),
+            ),
+            (
+                "1.0-",
+                RangeParseError::BadVersion(VersionParseError::BadReleaseLabel),
+            ),
+            ("1.+2.*", RangeParseError::BadFloat),
+        ];
+        let mut rendered = Vec::new();
+        for (input, expected) in cases {
+            let error = VersionRange::parse(input).expect_err(input);
+            assert_eq!(error, expected, "{input:?}");
+            let message = error.to_string();
+            if let RangeParseError::BadVersion(inner) = error {
+                assert!(
+                    message.contains(&inner.to_string()),
+                    "{input:?}: {message:?} omits the bound's reason {inner}"
+                );
+            }
+            assert!(!message.is_empty(), "{input:?} renders no message");
+            assert!(
+                !rendered.contains(&message),
+                "{input:?} renders {message:?}, as an earlier variant does"
+            );
+            rendered.push(message);
+        }
+    }
 }
