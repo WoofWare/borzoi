@@ -3,21 +3,26 @@
 # the workspace's entries verbatim (`clippy_config_repeats_the_workspace_bans`
 # holds it to them) and adds the crate's own.
 
-# Child-process launches must go through a serialised spawn wrapper —
-# `borzoi::spawn` in any process that links the LSP library,
-# or the SPAWN_LOCK wrappers each crate's tests/common carries. On
-# macOS (no `pipe2`) the stdio pipes a spawn creates get FD_CLOEXEC
-# only after `pipe()`, so concurrent spawns leak raw descriptors into
-# each other's children; a long-lived inheritor then holds a one-shot
-# child's stdout open forever and the draining `read()` never sees EOF
-# (observed 2026-07-10 as the parser_diff_ifdef suite hang — full
-# account in crates/lsp/src/spawn.rs). The wrappers themselves, and
-# call sites in provably single-threaded processes, carry
-# `#[allow(clippy::disallowed_methods)]` with a justification.
+# Child-process launches go through `borzoi_spawn` (re-exported as
+# `borzoi::spawn`), whose one process-global lock is the only exclusion: on
+# macOS (no `pipe2`) the stdio pipes a spawn creates get FD_CLOEXEC only after
+# `pipe()`, so concurrent spawns leak raw descriptors into each other's
+# children, and a long-lived inheritor holds a one-shot child's stdout open so
+# the draining `read()` never sees EOF (full account in crates/spawn/src/lib.rs).
+#
+# The panic hook is process-global too, and each crate's tests share one
+# binary: a sweep that swaps it can leave a silent hook installed and swallow a
+# real failure's message. Silence panics per thread with
+# `borzoi_oracle_harness::panic_silence::silence_panics_here()`.
+#
+# The wrappers themselves, and call sites in provably single-threaded
+# processes, carry `#[allow(clippy::disallowed_methods)]` with a justification.
 disallowed-methods = [
-    { path = "std::process::Command::spawn", reason = "serialise via a SPAWN_LOCK wrapper (borzoi::spawn or the crate's tests/common) — see clippy.toml" },
-    { path = "std::process::Command::status", reason = "serialise via a SPAWN_LOCK wrapper (borzoi::spawn or the crate's tests/common) — see clippy.toml" },
-    { path = "std::process::Command::output", reason = "serialise via a SPAWN_LOCK wrapper (borzoi::spawn or the crate's tests/common) — see clippy.toml" },
+    { path = "std::process::Command::spawn", reason = "launch through borzoi_spawn (borzoi::spawn in the LSP) — see clippy.toml" },
+    { path = "std::process::Command::status", reason = "launch through borzoi_spawn (borzoi::spawn in the LSP) — see clippy.toml" },
+    { path = "std::process::Command::output", reason = "launch through borzoi_spawn (borzoi::spawn in the LSP) — see clippy.toml" },
+    { path = "std::panic::set_hook", reason = "the panic hook is process-global; use borzoi_oracle_harness::panic_silence — see clippy.toml" },
+    { path = "std::panic::take_hook", reason = "the panic hook is process-global; use borzoi_oracle_harness::panic_silence — see clippy.toml" },
     # The process's environment: what a build inherits is a `BuildEnvironment`
     # its caller hands the oracle (`msbuild_oracle`), never a variable the
     # harness reads for itself. These are every function of `std::env` that
