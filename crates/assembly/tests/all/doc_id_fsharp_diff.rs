@@ -116,7 +116,7 @@ fn pickled_sigs(view: &Ecma335Assembly) -> Result<BTreeSet<String>, String> {
         .map(|r| r.payload.as_slice());
     let ccu = unpickle_signature(&primary.payload, stream_b).map_err(|e| e.to_string())?;
     let mut sigs = BTreeSet::new();
-    sigs.extend(ccu.tables.vals.iter().map(|v| v.xmldoc_sig.clone()));
+    sigs.extend(ccu.tables.vals.linked().map(|v| v.xmldoc_sig.clone()));
     for e in &ccu.tables.tycons {
         let cases = match &e.repr {
             PickledTyconRepr::Record(fs) => {

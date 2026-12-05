@@ -212,7 +212,7 @@ fn anon_record_infos_decode_as_declared() {
         }
     }
     let mut seen = Vec::new();
-    for val in &ccu.tables.vals {
+    for val in ccu.tables.vals.linked() {
         anons(&val.ty, &mut seen);
     }
     assert!(

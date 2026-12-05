@@ -12,12 +12,14 @@
 //! *not* compare against fcs-dump at this layer. The semantic-content
 //! comparison lands in 6b, where entity-level data is being decoded.
 
+use borzoi_assembly::fsharp_pickle::model::PickledVRef;
 use borzoi_assembly::{
-    Ecma335Assembly, EcmaView, FSharpResource, ResourceKind, unpickle_signature,
+    Ecma335Assembly, EcmaView, FSharpResource, ImportError, PickleLayer, ResourceKind,
+    unpickle_signature,
 };
 use std::path::PathBuf;
 
-use crate::common::{corpus_root, ensure_minilib_fs_built};
+use crate::common::{Lang, compile_generated, corpus_root, ensure_minilib_fs_built};
 
 /// Return the primary signature-data resource for a DLL. Phase 5 may
 /// surface several resources; the primary signature is whichever variant
@@ -297,7 +299,7 @@ fn full_walk_decodes_fsharp_core() {
         "typar OSGN table must be fully populated",
     );
     assert_eq!(
-        pickled.tables.vals.len() as u32,
+        pickled.tables.vals.linked().count() as u32,
         pickled.header.nvals,
         "val OSGN table must be fully populated",
     );
@@ -367,7 +369,7 @@ fn full_walk_decodes_minilib_fs() {
         "typar OSGN table must be fully populated",
     );
     assert_eq!(
-        pickled.tables.vals.len() as u32,
+        pickled.tables.vals.linked().count() as u32,
         pickled.header.nvals,
         "val OSGN table must be fully populated",
     );
@@ -420,7 +422,7 @@ fn full_walk_decodes_minilib_fs() {
     let val_names: std::collections::HashSet<&str> = pickled
         .tables
         .vals
-        .iter()
+        .linked()
         .map(|v| v.logical_name.as_str())
         .collect();
     for expected in ["answer", "inc", "counter", "ping", "pingUnit", "pingNamed"] {
@@ -430,6 +432,82 @@ fn full_walk_decodes_minilib_fs() {
             sample = val_names.iter().take(40).collect::<Vec<_>>(),
         );
     }
+}
+
+/// FCS writes local references to val slots it never declares: in a
+/// `module rec` holding an `[<Extension>]` `let` beside a record (here with an
+/// intrinsic augmentation, the issue's producer), the record's `tcaug_equals`
+/// pair names two vals no `u_Val` in the signature links (#1081). FCS's reader accepts this:
+/// `check` (`TypedTreePickle.fs`, after `unpickleObjWithDanglingCcus`'s walk)
+/// only warns `pickleMissingDefinition` and leaves the node unlinked. So the
+/// signature decodes, those slots read as unlinked, and every val a module
+/// type declares reads as linked.
+#[test]
+fn dangling_val_references_decode_as_unlinked_slots() {
+    let source = "module M\n\
+                  module rec Item =\n\
+                  \x20   type R = { X: int }\n\
+                  \x20   [<System.Runtime.CompilerServices.Extension>]\n\
+                  \x20   let f591 (s: string) = s\n\
+                  \x20   type R with\n\
+                  \x20       member x.P = 1\n";
+    let dll = compile_generated(Lang::FSharp, source)
+        .unwrap_or_else(|e| panic!("compile: {e}\n--- source ---\n{source}"));
+    let bytes = std::fs::read(&dll).expect("read the compiled DLL");
+    let view = Ecma335Assembly::parse(&bytes).expect("Ecma335Assembly::parse");
+    let resources = view.fsharp_resources().expect("fsharp_resources");
+    let pickled = unpickle_signature(
+        &primary_signature(&resources).payload,
+        b_stream_signature(&resources),
+    )
+    .expect("a signature whose only defect FCS warns about must decode");
+
+    assert_eq!(pickled.tables.vals.len() as u32, pickled.header.nvals);
+    let mut declared = Vec::new();
+    for entity in pickled.tables.tycons.iter() {
+        declared.extend(entity.module_type.vals.iter().copied());
+    }
+    for &index in &declared {
+        pickled
+            .tables
+            .vals
+            .get(index)
+            .unwrap_or_else(|e| panic!("declared val {index} must be linked: {e}"));
+    }
+
+    let record = pickled
+        .tables
+        .tycons
+        .iter()
+        .find(|e| e.logical_name == "R")
+        .expect("the record is pickled");
+    let Some((PickledVRef::Local(hash), PickledVRef::Local(equals))) = &record.tcaug.equals else {
+        panic!(
+            "the fixture no longer pickles local `tcaug_equals` references, so it no \
+             longer exercises dangling val slots: {:?}",
+            record.tcaug.equals
+        );
+    };
+    for index in [*hash, *equals] {
+        assert!(
+            !declared.contains(&index),
+            "val {index} is declared, so the fixture no longer exercises a dangling slot"
+        );
+        match pickled.tables.vals.get(index) {
+            Err(ImportError::OsgnSlotNotLinked {
+                kind: "vals",
+                index: i,
+            }) if i == index => {}
+            other => panic!("val {index} is never declared, so it must read unlinked: {other:?}"),
+        }
+    }
+
+    let existence = view.existence_index().expect("existence_index");
+    assert!(
+        matches!(existence.pickle, PickleLayer::Read(_)),
+        "the existence index reads the pickle layer: {:?}",
+        existence.pickle
+    );
 }
 
 /// Search the corpus root for `FSharp.Core.dll`. The F# repo lays them

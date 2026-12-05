@@ -479,8 +479,8 @@ pub fn pickled_rows(
             let v = pickled
                 .tables
                 .vals
-                .get(index as usize)
-                .ok_or_else(|| format!("val {index} out of range"))?;
+                .get(index)
+                .map_err(|error| error.to_string())?;
             let optional = v.flags & VAL_IS_EXTENSION_MEMBER != 0;
             if !optional && !carries(&v.attribs, &EXTENSION) {
                 continue;

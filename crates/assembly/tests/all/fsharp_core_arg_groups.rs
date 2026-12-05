@@ -62,7 +62,11 @@ struct Expected {
 /// instance augmentation's first group is its receiver, its module method's
 /// first parameter. `None` for a val with no `ValReprInfo`, or a literal.
 fn expected(ccu: &borzoi_assembly::PickledCcu, val_index: u32) -> Option<Expected> {
-    let v = &ccu.tables.vals[val_index as usize];
+    let v = ccu
+        .tables
+        .vals
+        .get(val_index)
+        .expect("a declared val is linked");
     if v.literal_value.is_some() {
         return None;
     }

@@ -270,6 +270,13 @@ pub(crate) fn read_val_data(state: &mut PhaseOneState<'_>) -> Result<PickledVal,
 /// stamp), decodes the body, and links the slot. Returns the freshly-
 /// linked stamp index so callers (`u_modul_typ` → vals list) can
 /// record stable handles into the val table.
+///
+/// `u_Val` is the only place FCS links a val slot. Its callers are
+/// `u_modul_typ`'s vals, `u_bind`, `Expr.Lambda`'s three val positions,
+/// and, reached only through `Expr.Match` and `Expr.Obj` (which
+/// [`read_expr`](crate::fsharp_pickle::expr::read_expr) refuses), `u_target`, `Expr.Obj`'s
+/// base val and `u_method`. A val slot no `u_Val` links is one FCS's reader
+/// leaves unlinked too ([`crate::fsharp_pickle::model::PickledVals`]).
 pub(crate) fn read_val(state: &mut PhaseOneState<'_>) -> Result<u32, ImportError> {
     let idx = state.reader.read_uint32("u_Val osgn index")?;
     state.ivals.check_index_in_range(idx)?;

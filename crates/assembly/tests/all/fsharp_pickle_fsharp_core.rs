@@ -68,8 +68,9 @@ fn unpickles_real_fsharp_core_end_to_end() {
 
     // Sanity: a real FSharp.Core has hundreds of tycons and vals, and every
     // reserved OSGN slot must be densely populated (the walker hard-errors on
-    // an unlinked slot in `finalize`, so reaching here already proves that —
-    // these assertions guard against a decode that silently shrank the tables).
+    // an unlinked tycon, typar or anon-info slot in `finalize`, so reaching here
+    // already proves those; an unlinked val slot decodes, so the last assertion
+    // checks it).
     assert!(
         ccu.tables.tycons.len() > 50,
         "expected >50 tycons; got {}",
@@ -82,5 +83,5 @@ fn unpickles_real_fsharp_core_end_to_end() {
     );
     assert_eq!(ccu.tables.tycons.len() as u32, ccu.header.ntycons);
     assert_eq!(ccu.tables.typars.len() as u32, ccu.header.ntypars);
-    assert_eq!(ccu.tables.vals.len() as u32, ccu.header.nvals);
+    assert_eq!(ccu.tables.vals.linked().count() as u32, ccu.header.nvals);
 }
