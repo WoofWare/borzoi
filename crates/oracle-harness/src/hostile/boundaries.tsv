@@ -291,6 +291,7 @@ crates/sema/src/unify.rs	pending	3
 crates/sema/tests/all/ancestor_namespace_grid.rs	pending	3
 crates/sema/tests/all/assembly_container_precedence_grid.rs	pending	3
 crates/sema/tests/all/attr_resolution_sweep.rs	pending	3
+crates/sema/tests/all/augmentation_head_grid.rs	not-applicable	a closed table of the ways an augmentation head names one fixture type, crossed with the containers, call placements and call spellings that reach it, each held to FCS; the head spellings are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser harnesses' to grade
 crates/sema/tests/all/augmentation_scope_diff.rs	pending	3
 crates/sema/tests/all/auto_open_member_sweep.rs	pending	3
 crates/sema/tests/all/binder_site_grid.rs	pending	3

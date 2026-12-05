@@ -2,8 +2,8 @@
 
 use crate::FcsRange as _;
 use borzoi_cst::syntax::{
-    AstNode, Attribute, Expr, ModuleDecl, NestedModuleDecl, SyntaxToken, Type, TypeAbbrev,
-    TypeDefn, TypeDefnRepr,
+    AstNode, Attribute, Expr, LongIdent, ModuleDecl, NestedModuleDecl, SyntaxToken, Type,
+    TypeAbbrev, TypeDefn, TypeDefnRepr,
 };
 
 use crate::def::{DefId, DefKind};
@@ -19,6 +19,30 @@ use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
+
+/// The path a `type … with` head names, read off its identifiers.
+pub(super) enum AugmentationHead {
+    /// The head's first token is the `global` keyword and something follows
+    /// it (`type global.Demo.Calc with`): the rest, from the root. The check
+    /// is on the raw spelling, so an escaped ``` ``global`` ``` head, a
+    /// genuine identifier, stays [`Self::Relative`].
+    Rooted(Vec<String>),
+    /// Every other head: its identifiers as written, from the container.
+    Relative(Vec<String>),
+}
+
+impl AugmentationHead {
+    pub(super) fn of(li: &LongIdent) -> Self {
+        let idents: Vec<SyntaxToken> = li.idents().collect();
+        let names = |toks: &[SyntaxToken]| toks.iter().map(|t| id_text(t).to_string()).collect();
+        match idents.split_first() {
+            Some((first, rest)) if first.text() == "global" && !rest.is_empty() => {
+                AugmentationHead::Rooted(names(rest))
+            }
+            _ => AugmentationHead::Relative(names(&idents)),
+        }
+    }
+}
 
 /// Whether `defn` carries a **type-header** `private` modifier (`type private
 /// Color` — the `ACCESS_TOK` *before* the name's `LONG_IDENT`). FCS does not
@@ -587,20 +611,24 @@ impl<'a> Resolver<'a> {
                     // value-namespace-only `TypeAugmentation` decl instead.
                     let genuine = !augmentation && defn.long_id().and_then(single_ident).is_some();
                     if let Some(li) = defn.long_id() {
-                        let segs: Vec<String> =
-                            li.idents().map(|t| id_text(&t).to_string()).collect();
-                        if augmentation {
-                            self.record_augmentation_head_shadow(segs.clone());
-                        } else {
-                            self.record_project_name_shadow(segs.clone());
-                        }
                         // A nameless recovered type (`type = int`, `type exception`)
-                        // has empty `segs`, which the recorders skip; the shadow decl
+                        // has no segments, which the recorders skip; the shadow decl
                         // must skip it too, or folding would add the *container* to
                         // `nested_module_paths` and spuriously defer later-file
                         // assembly references rooted there (codex fuzz find).
-                        if !genuine && !segs.is_empty() {
-                            let path = self.decl_path(&segs);
+                        let shadow_decl = if augmentation {
+                            let head = AugmentationHead::of(&li);
+                            self.record_augmentation_head_shadow(&head);
+                            self.augmentation_head_decl_path(&head)
+                        } else {
+                            let segs: Vec<String> =
+                                li.idents().map(|t| id_text(&t).to_string()).collect();
+                            let path =
+                                (!genuine && !segs.is_empty()).then(|| self.decl_path(&segs));
+                            self.record_project_name_shadow(segs);
+                            path
+                        };
+                        if let Some(path) = shadow_decl {
                             let pos = li
                                 .idents()
                                 .next()
@@ -2063,20 +2091,42 @@ impl<'a> Resolver<'a> {
     /// carries the shadow to *later files*). Under any other container it is a
     /// conflation (`module M` ▸ `type Demo.Calc with …` → `M.Demo.Calc`) that
     /// matches nothing written; the local form is what fires there.
-    pub(super) fn record_augmentation_head_shadow(&mut self, segs: Vec<String>) {
-        if segs.is_empty() {
-            return;
+    ///
+    /// A [rooted](AugmentationHead::Rooted) head names its path from the root
+    /// whatever the container, so both forms are that path, recorded in an
+    /// anonymous file too.
+    pub(super) fn record_augmentation_head_shadow(&mut self, head: &AugmentationHead) {
+        let names = self.assemblies.names();
+        match head {
+            AugmentationHead::Rooted(segs) => {
+                self.index.augmentation_head_exports.insert(names, segs);
+                self.lexical.augmentation_head_locals.insert(names, segs);
+            }
+            AugmentationHead::Relative(segs) => {
+                if segs.is_empty() {
+                    return;
+                }
+                if !self.lexical.anonymous_root {
+                    let mut qualified = self.lexical.container_path.to_vec();
+                    qualified.extend(segs.iter().cloned());
+                    self.index
+                        .augmentation_head_exports
+                        .insert(names, &qualified);
+                }
+                self.lexical.augmentation_head_locals.insert(names, segs);
+            }
         }
-        if !self.lexical.anonymous_root {
-            let mut qualified = self.lexical.container_path.to_vec();
-            qualified.extend(segs.iter().cloned());
-            self.index
-                .augmentation_head_exports
-                .insert(self.assemblies.names(), &qualified);
+    }
+
+    /// The path of the `TypeAugmentation` decl `head` exports to later files
+    /// ([`ProjectItems::is_rooted_at_augmentation_head`](super::model::ProjectItems::is_rooted_at_augmentation_head)):
+    /// the qualified form [`Self::record_augmentation_head_shadow`] records.
+    /// `None` for a nameless head.
+    fn augmentation_head_decl_path(&self, head: &AugmentationHead) -> Option<DeclPath> {
+        match head {
+            AugmentationHead::Rooted(segs) => Some(DeclPath::new(self.assemblies.names(), segs)),
+            AugmentationHead::Relative(segs) => (!segs.is_empty()).then(|| self.decl_path(segs)),
         }
-        self.lexical
-            .augmentation_head_locals
-            .insert(self.assemblies.names(), &segs);
     }
 
     /// Note `name` as a *module-like* declaration (nested module / abbreviation)
