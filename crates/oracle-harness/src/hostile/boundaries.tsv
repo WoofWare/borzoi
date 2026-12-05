@@ -184,7 +184,6 @@ crates/msbuild/src/with_imports_tests/startup_directory.rs	pending	2
 crates/msbuild/tests/all_projects_property_diff.rs	not-applicable	a table of the writes and spellings of the one name MSBuild rewrites between its passes; what it reads is that rewrite, not a hostile value
 crates/msbuild/tests/common/case_axis.rs	pending	2
 crates/msbuild/tests/common/mod.rs	pending	2
-crates/msbuild/tests/common/odd_entry.rs	pending	2
 crates/msbuild/tests/common/path_spelling.rs	pending	2
 crates/msbuild/tests/condition_diff.rs	pending	2
 crates/msbuild/tests/condition_properties.rs	pending	2
@@ -263,6 +262,7 @@ crates/oracle-harness/src/manifest.rs	pending	3
 crates/oracle-harness/src/module_tree.rs	pending	3
 crates/oracle-harness/src/msbuild_oracle.rs	not-applicable	its grid holds BuildEnvironment::inherited to keeping each listed name's value verbatim, an in-repo harness's constructor run only under our developer and CI environments, so no hostile environment is in its domain (AGENTS.md, in-repo tooling)
 crates/oracle-harness/src/mutants.rs	not-applicable	the generator draws cargo-mutants outcomes over the repo's own source files to test the manifest keys; a hostile file name cannot reach it (a tab or line break in one fails the manifest as a malformed entry)
+crates/oracle-harness/src/odd_entry.rs	pending	2
 crates/oracle-harness/src/project_graph.rs	pending	2
 crates/oracle-harness/src/repetition_shapes.rs	pending	3
 crates/oracle-harness/src/xml_pump.rs	pending	3

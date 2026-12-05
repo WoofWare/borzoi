@@ -408,10 +408,10 @@ fn forged_trace_lines(pin: &str) -> Vec<String> {
 }
 
 /// The spellings of `pin` the version dimension draws: every misspelling of
-/// a version ([`common::version_spelling::spellings`]), and those that forge
+/// a version ([`borzoi_oracle_harness::version_spelling::spellings`]), and those that forge
 /// the trace the oracle reads ([`forged_trace_lines`]).
 fn version_spellings(pin: &str) -> Vec<String> {
-    let mut out = common::version_spelling::spellings(pin);
+    let mut out = borzoi_oracle_harness::version_spelling::spellings(pin);
     out.extend(forged_trace_lines(pin));
     out.sort();
     out.dedup();

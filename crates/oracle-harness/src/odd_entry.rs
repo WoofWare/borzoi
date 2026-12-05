@@ -100,7 +100,7 @@ pub fn place(odd: Odd, path: &Path, content: &str, aside: &Path) {
         Odd::Fifo => {
             let mut cmd = std::process::Command::new("mkfifo");
             cmd.arg(path);
-            borzoi_oracle_harness::BoundedCommand::new(cmd)
+            crate::BoundedCommand::new(cmd)
                 .timeout(std::time::Duration::from_secs(30))
                 .run_ok(format_args!("mkfifo {}", path.display()));
         }
@@ -109,7 +109,7 @@ pub fn place(odd: Odd, path: &Path, content: &str, aside: &Path) {
 
 /// Remove whatever entry is at `path`, following no link.
 fn remove(path: &Path) {
-    match borzoi_msbuild::observed::host_fs::symlink_metadata(path) {
+    match std::fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path).unwrap(),
         Ok(_) => std::fs::remove_file(path).unwrap(),
         Err(_) => {}

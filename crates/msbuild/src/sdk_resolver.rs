@@ -224,32 +224,7 @@ pub fn locate_dotnet_sdk(
     msbuild_sdks: Option<&std::collections::BTreeMap<String, SdkVersion>>,
     observer: &Observer,
 ) -> Result<SdkPaths, SdkResolveError> {
-    // MSBuild allows `Sdk="Name/Version"` (e.g.
-    // `Sdk="Microsoft.Build.NoTargets/1.0.80"`): the version half names
-    // the package version NuGet's resolver looks for.
-    //
-    // The version half is also *validated* — anything that isn't
-    // SemVer-shape (`Foo/`, `Foo/../Bar`, multi-SDK joined strings
-    // like `Foo/1.0;Other/2.0`) is rejected outright rather than
-    // silently degenerated to a bare-name lookup. Better a
-    // `NotFound` diagnostic on the caller side than a wrong
-    // partial resolution.
-    let (name, per_import_version) = match sdk_name.split_once('/') {
-        Some((n, v)) => match SdkVersion::parse(v) {
-            Some(parsed) => (n, Some(parsed)),
-            None => return Err(SdkResolveError::NotFound),
-        },
-        None => (sdk_name, None),
-    };
-
-    // Refuse to interpolate anything that could escape either root's
-    // containment via `PathBuf::join`. `join("/abs")` discards the
-    // prefix; `..` climbs out. Real .NET SDK and NuGet package names
-    // are dot-separated identifiers, so the strict filter doesn't
-    // exclude any legitimate SDK.
-    if !is_safe_sdk_name(name) {
-        return Err(SdkResolveError::NotFound);
-    }
+    let (name, per_import_version) = sdk_reference(sdk_name)?;
 
     // 1. The running SDK's copy. The host SDK is chosen by `spec` alone and
     //    only then asked for `name`: MSBuild's default resolver serves
@@ -257,7 +232,9 @@ pub fn locate_dotnet_sdk(
     //    version the reference names, ahead of NuGet.
     let host_versions = host_sdk_versions(dotnet_root, observer)?;
     let dotnet_versions: Vec<SdkVersion> = host_versions.iter().map(|(v, _)| v.clone()).collect();
-    if !dotnet_versions.is_empty() {
+    let running = if dotnet_versions.is_empty() {
+        None
+    } else {
         let Some(version) = select_sdk_version(&dotnet_versions, spec) else {
             // The .NET host finds no SDK to run, so no resolver runs.
             let mut available = dotnet_versions;
@@ -273,7 +250,59 @@ pub fn locate_dotnet_sdk(
             .iter()
             .position(|v| v == version)
             .expect("selection returns a candidate from the slice");
-        let version_dir = runs_its_own_files(&host_versions[idx].1, observer)?;
+        Some(runs_its_own_files(&host_versions[idx].1, observer)?)
+    };
+    serve(
+        running.as_deref(),
+        nuget_packages_dir,
+        name,
+        per_import_version,
+        msbuild_sdks,
+        observer,
+    )
+}
+
+/// The name half of an SDK reference and its per-import version: `Name` or
+/// `Name/Version`. MSBuild allows `Sdk="Name/Version"` (e.g.
+/// `Sdk="Microsoft.Build.NoTargets/1.0.80"`): the version half names the
+/// package version NuGet's resolver looks for.
+///
+/// The version half is also *validated* — anything that isn't SemVer-shape
+/// (`Foo/`, `Foo/../Bar`, multi-SDK joined strings like
+/// `Foo/1.0;Other/2.0`) is rejected outright rather than silently
+/// degenerated to a bare-name lookup. Better a `NotFound` diagnostic on the
+/// caller side than a wrong partial resolution. So is a name that could
+/// escape either root's containment via `PathBuf::join`: `join("/abs")`
+/// discards the prefix; `..` climbs out. Real .NET SDK and NuGet package
+/// names are dot-separated identifiers, so the strict filter doesn't exclude
+/// any legitimate SDK.
+fn sdk_reference(sdk_name: &str) -> Result<(&str, Option<SdkVersion>), SdkResolveError> {
+    let (name, per_import_version) = match sdk_name.split_once('/') {
+        Some((n, v)) => match SdkVersion::parse(v) {
+            Some(parsed) => (n, Some(parsed)),
+            None => return Err(SdkResolveError::NotFound),
+        },
+        None => (sdk_name, None),
+    };
+    if !is_safe_sdk_name(name) {
+        return Err(SdkResolveError::NotFound);
+    }
+    Ok((name, per_import_version))
+}
+
+/// `name` served as MSBuild's resolvers serve it once the host runs the SDK
+/// directory `running` (`None` where the dotnet root holds no SDK at all):
+/// the running SDK's `Sdks/{name}/Sdk` where `Directory.Exists` finds it,
+/// else NuGet's restored package at the version the reference names.
+fn serve(
+    running: Option<&Path>,
+    nuget_packages_dir: Option<&Path>,
+    name: &str,
+    per_import_version: Option<SdkVersion>,
+    msbuild_sdks: Option<&std::collections::BTreeMap<String, SdkVersion>>,
+    observer: &Observer,
+) -> Result<SdkPaths, SdkResolveError> {
+    if let Some(version_dir) = running {
         let sdk_root = version_dir.join("Sdks").join(name).join("Sdk");
         if let Some(root) = sdk_directory(sdk_root, observer)? {
             return Ok(sdk_paths(root));
@@ -796,10 +825,12 @@ pub fn resolve_sdk(
 ) -> Result<SdkResolution, SdkResolveError> {
     if workloads::is_workload_locator(sdk_name) {
         let version_dir = running_sdk_dir(dotnet_root, spec, observer)?;
-        return workloads::resolve_workload_locator(
-            sdk_name,
+        return resolve_sdk_in(
             dotnet_root,
             &version_dir,
+            nuget_packages_dir,
+            sdk_name,
+            msbuild_sdks,
             workload_env,
             observer,
         );
@@ -809,6 +840,42 @@ pub fn resolve_sdk(
         nuget_packages_dir,
         sdk_name,
         spec,
+        msbuild_sdks,
+        observer,
+    )
+    .map(SdkResolution::from)
+}
+
+/// [`resolve_sdk`] once the SDK the host runs from `dotnet_root` is known to
+/// be the directory `running`, which this neither selects nor checks: a
+/// workload locator name through [`workloads::resolve_workload_locator`]
+/// against it, every other name as [`locate_dotnet_sdk`] serves one once it
+/// has selected the running SDK (its `Sdks/{name}/Sdk`, else NuGet's package
+/// at the version the reference names).
+pub fn resolve_sdk_in(
+    dotnet_root: &Path,
+    running: &Path,
+    nuget_packages_dir: Option<&Path>,
+    sdk_name: &str,
+    msbuild_sdks: Option<&std::collections::BTreeMap<String, SdkVersion>>,
+    workload_env: &workloads::WorkloadEnvironment<'_>,
+    observer: &Observer,
+) -> Result<SdkResolution, SdkResolveError> {
+    if workloads::is_workload_locator(sdk_name) {
+        return workloads::resolve_workload_locator(
+            sdk_name,
+            dotnet_root,
+            running,
+            workload_env,
+            observer,
+        );
+    }
+    let (name, per_import_version) = sdk_reference(sdk_name)?;
+    serve(
+        Some(running),
+        nuget_packages_dir,
+        name,
+        per_import_version,
         msbuild_sdks,
         observer,
     )

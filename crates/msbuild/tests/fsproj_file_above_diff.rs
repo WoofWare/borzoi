@@ -345,8 +345,8 @@ fn file_above_marker_kinds_are_exact_or_declined() {
             MarkerKind::LinkToDirectory => symlink("c", &marker).unwrap(),
             MarkerKind::DanglingLink => symlink("missing.props", &marker).unwrap(),
             MarkerKind::LinkLoop => symlink(MARKER, &marker).unwrap(),
-            MarkerKind::Fifo => common::odd_entry::place(
-                common::odd_entry::Odd::Fifo,
+            MarkerKind::Fifo => borzoi_oracle_harness::odd_entry::place(
+                borzoi_oracle_harness::odd_entry::Odd::Fifo,
                 &marker,
                 "",
                 &tmp.path().join("aside"),

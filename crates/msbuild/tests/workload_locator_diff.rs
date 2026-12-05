@@ -59,10 +59,10 @@ use borzoi_msbuild::workloads::{
     WORKLOAD_MANIFEST_TARGETS_LOCATOR, WorkloadEnvironment, resolve_workload_locator,
 };
 use borzoi_msbuild::{SdkResolution, test_support};
+#[cfg(unix)]
+use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::workload_oracle::Oracle;
 use common::SplitMix64;
-#[cfg(unix)]
-use common::odd_entry::{self, Odd};
 use serde_json::json;
 
 /// The devshell's corpus root (flake.nix, `dotnet-sdk-corpus`): the release

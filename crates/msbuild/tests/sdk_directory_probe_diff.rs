@@ -43,22 +43,11 @@ use borzoi_msbuild::observed::host_fs::HostPath as _;
 use borzoi_msbuild::observed::{Observer, host_fs};
 use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sdk};
 use borzoi_oracle_harness::BoundedCommand;
-use common::odd_entry::{self, Odd};
-
-const SDK: &str = "Contoso.Sdk";
-
-fn props(name: &str) -> String {
-    format!("<Project><PropertyGroup><Picked>{name}</Picked></PropertyGroup></Project>")
-}
-
-const TARGETS: &str = "<Project />";
-
-/// Write a complete SDK directory at `dir` whose `Sdk.props` names `name`.
-fn complete(dir: &Path, name: &str) {
-    std::fs::create_dir_all(dir).unwrap();
-    std::fs::write(dir.join("Sdk.props"), props(name)).unwrap();
-    std::fs::write(dir.join("Sdk.targets"), TARGETS).unwrap();
-}
+use borzoi_oracle_harness::odd_entry::{self, Odd};
+use borzoi_oracle_harness::sdk_layout::{
+    EntryDll, Placement, SDK, TARGETS, complete, copy_dotnet_root, lay_out_placement, picked_in,
+    placements, props,
+};
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
 /// that it failed, or that it never finished.
@@ -176,40 +165,6 @@ fn grade(
 
 // ---------------------------------------------------------------------------
 // The default resolver: `{sdk}/Sdks/{name}/Sdk` of the SDK that runs.
-
-/// A copy of `real` (a dotnet root) whose SDK directories can be changed: the
-/// muxer and each SDK's `dotnet.dll` copied, each SDK's `Sdks` a directory of
-/// links, and everything else linked.
-fn copy_dotnet_root(real: &Path, fake: &Path) {
-    use std::os::unix::fs::symlink;
-    std::fs::create_dir_all(fake.join("sdk")).unwrap();
-    std::fs::copy(real.join("dotnet"), fake.join("dotnet")).unwrap();
-    for entry in host_fs::read_dir(real).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name != "sdk" && name != "dotnet" {
-            symlink(entry.path(), fake.join(&name)).unwrap();
-        }
-    }
-    for version in host_fs::read_dir(real.join("sdk")).unwrap() {
-        let version = version.unwrap().path();
-        let ours = fake.join("sdk").join(version.file_name().unwrap());
-        std::fs::create_dir_all(ours.join("Sdks")).unwrap();
-        for entry in host_fs::read_dir(&version).unwrap() {
-            let entry = entry.unwrap();
-            let name = entry.file_name();
-            if name == "dotnet.dll" {
-                std::fs::copy(entry.path(), ours.join(&name)).unwrap();
-            } else if name != "Sdks" {
-                symlink(entry.path(), ours.join(&name)).unwrap();
-            }
-        }
-        for sdk in host_fs::read_dir(version.join("Sdks")).unwrap() {
-            let sdk = sdk.unwrap();
-            symlink(sdk.path(), ours.join("Sdks").join(sdk.file_name())).unwrap();
-        }
-    }
-}
 
 /// Where a default-resolver case puts its shape, in the highest SDK.
 #[derive(Clone, Copy, Debug)]
@@ -395,20 +350,6 @@ impl Package {
             self,
             Package::Upper(_) | Package::UpperEmpty | Package::UpperProps(_)
         )
-    }
-}
-
-/// The `Picked` that `root`'s `Sdk.props` sets, or why there is none.
-fn picked_in(root: &Path) -> String {
-    match host_fs::read_to_string(root.join("Sdk.props")) {
-        Ok(text) => text
-            .split_once("<Picked>")
-            .and_then(|(_, rest)| rest.split_once("</Picked>"))
-            .map_or_else(
-                || format!("no Picked in {}", root.display()),
-                |(name, _)| name.to_owned(),
-            ),
-        Err(err) => format!("unreadable {}: {err}", root.display()),
     }
 }
 
@@ -995,7 +936,7 @@ fn every_stray_sdk_directory_is_graded() {
 /// hostfxr runs the SDK directory the highest version (or the one the pin
 /// selects) names, among names it reads as versions; a stray directory whose
 /// name is a misspelt version may be one of them. Each stray name of
-/// [`common::version_spelling::spellings`] over each of `bases`, holding a
+/// [`borzoi_oracle_harness::version_spelling::spellings`] over each of `bases`, holding a
 /// `dotnet.dll` or not, beside the [`ORDINARY`] directories, under each of
 /// `pins`: where we select a directory it must be hostfxr's, where we find
 /// none hostfxr must run none, and a decline (`UnsupportedLayout`) makes no
@@ -1006,7 +947,7 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
     );
     let names: Vec<String> = bases
         .iter()
-        .flat_map(|base| common::version_spelling::spellings(base))
+        .flat_map(|base| borzoi_oracle_harness::version_spelling::spellings(base))
         .filter(|name| {
             !name.is_empty()
                 && name != "."
@@ -1157,173 +1098,6 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
 
 // ---------------------------------------------------------------------------
 // Where the running SDK's files come from.
-
-/// What a placement case puts at the selected entry's `dotnet.dll`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum EntryDll {
-    /// A regular file, a copy of the real SDK's.
-    Regular,
-    /// An absolute link to the devshell SDK's own `dotnet.dll` of the same
-    /// version, in another directory.
-    SameVersionElsewhere,
-    /// An absolute link to the lower SDK's `dotnet.dll` in this root.
-    OtherVersion,
-    /// A relative link `../{low}/dotnet.dll`, which the kernel resolves from
-    /// the entry's physical directory: the lower SDK where the entry is no
-    /// link, nothing (so hostfxr passes the entry over) where it is.
-    RelativeOtherVersion,
-    /// A link to a copy beside it named `dotnet-real.dll`.
-    Sibling,
-}
-
-impl EntryDll {
-    const ALL: [EntryDll; 5] = [
-        EntryDll::Regular,
-        EntryDll::SameVersionElsewhere,
-        EntryDll::OtherVersion,
-        EntryDll::RelativeOtherVersion,
-        EntryDll::Sibling,
-    ];
-}
-
-/// Where a placement case puts a symbolic link on the way from `DOTNET_ROOT`
-/// to the selected SDK's `dotnet.dll`: each of the root, its `sdk/` (into
-/// another install, #1295), and the entry `sdk/{high}` is a link to a
-/// directory elsewhere or not, and the entry's `dotnet.dll` is one of
-/// [`EntryDll`].
-#[derive(Clone, Copy, Debug)]
-struct Placement {
-    root: bool,
-    sdk: bool,
-    entry: bool,
-    dll: EntryDll,
-}
-
-fn placements() -> Vec<Placement> {
-    let mut out = Vec::new();
-    for root in [false, true] {
-        for sdk in [false, true] {
-            for entry in [false, true] {
-                for dll in EntryDll::ALL {
-                    out.push(Placement {
-                        root,
-                        sdk,
-                        entry,
-                        dll,
-                    });
-                }
-            }
-        }
-    }
-    out
-}
-
-/// Fill `dir` as an SDK version directory from the real one `real_version`:
-/// every entry linked but `dotnet.dll` and `Sdks`, and `Sdks` a directory of
-/// links that also holds a [`SDK`] whose `Sdk.props` names `label`.
-fn fill_sdk_dir(real_version: &Path, dir: &Path, label: &str) {
-    use std::os::unix::fs::symlink;
-    std::fs::create_dir_all(dir.join("Sdks")).unwrap();
-    for entry in host_fs::read_dir(real_version).unwrap() {
-        let entry = entry.unwrap();
-        let name = entry.file_name();
-        if name != "dotnet.dll" && name != "Sdks" {
-            symlink(entry.path(), dir.join(&name)).unwrap();
-        }
-    }
-    for sdk in host_fs::read_dir(real_version.join("Sdks")).unwrap() {
-        let sdk = sdk.unwrap();
-        symlink(sdk.path(), dir.join("Sdks").join(sdk.file_name())).unwrap();
-    }
-    complete(&dir.join("Sdks").join(SDK).join("Sdk"), label);
-}
-
-/// Lay `placement` out under `case_dir` from the devshell's root `real` and
-/// its SDKs `high` and `low`, and return the dotnet root as spelt.
-fn lay_out_placement(
-    real: &Path,
-    high: &str,
-    low: &str,
-    case_dir: &Path,
-    placement: Placement,
-) -> PathBuf {
-    use std::os::unix::fs::symlink;
-    // Everything of a dotnet root but `sdk/` and the muxer, linked.
-    let install = |dir: &Path| {
-        std::fs::create_dir_all(dir).unwrap();
-        for entry in host_fs::read_dir(real).unwrap() {
-            let entry = entry.unwrap();
-            let name = entry.file_name();
-            if name != "sdk" && name != "dotnet" {
-                symlink(entry.path(), dir.join(&name)).unwrap();
-            }
-        }
-    };
-    let physical_root = case_dir.join("root");
-    install(&physical_root);
-    std::fs::copy(real.join("dotnet"), physical_root.join("dotnet")).unwrap();
-    let sdk = if placement.sdk {
-        // hostfxr lists `sdk/` at its real path and runs the frameworks of
-        // the directory above that, so the link lands in another install.
-        // Where that has no runtime, the build fails while discovery commits
-        // (#1295); that shape is not in this grid.
-        let other = case_dir.join("other-install");
-        install(&other);
-        let elsewhere = other.join("sdk");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        symlink(&elsewhere, physical_root.join("sdk")).unwrap();
-        elsewhere
-    } else {
-        let sdk = physical_root.join("sdk");
-        std::fs::create_dir_all(&sdk).unwrap();
-        sdk
-    };
-    let low_dir = sdk.join(low);
-    fill_sdk_dir(&real.join("sdk").join(low), &low_dir, "low");
-    std::fs::copy(
-        real.join("sdk").join(low).join("dotnet.dll"),
-        low_dir.join("dotnet.dll"),
-    )
-    .unwrap();
-    let entry = if placement.entry {
-        // Named as the entry, as Nix names it: the walk reads the toolset's
-        // version off the real directory's name (#1296).
-        let elsewhere = case_dir.join("entry-elsewhere").join(high);
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        symlink(&elsewhere, sdk.join(high)).unwrap();
-        elsewhere
-    } else {
-        sdk.join(high)
-    };
-    let real_high = real.join("sdk").join(high);
-    fill_sdk_dir(&real_high, &entry, "high");
-    let dll = entry.join("dotnet.dll");
-    match placement.dll {
-        EntryDll::Regular => {
-            std::fs::copy(real_high.join("dotnet.dll"), &dll).unwrap();
-        }
-        EntryDll::SameVersionElsewhere => symlink(
-            host_fs::canonicalize(real_high.join("dotnet.dll")).unwrap(),
-            &dll,
-        )
-        .unwrap(),
-        EntryDll::OtherVersion => symlink(low_dir.join("dotnet.dll"), &dll).unwrap(),
-        EntryDll::RelativeOtherVersion => {
-            symlink(Path::new("..").join(low).join("dotnet.dll"), &dll).unwrap()
-        }
-        EntryDll::Sibling => {
-            std::fs::copy(real_high.join("dotnet.dll"), entry.join("dotnet-real.dll")).unwrap();
-            symlink("dotnet-real.dll", &dll).unwrap();
-        }
-    }
-    if placement.root {
-        let link = case_dir.join("root-link");
-        symlink(&physical_root, &link).unwrap();
-        link
-    } else {
-        physical_root
-    }
-}
 
 /// Every property the walk seeds once an SDK names the toolset: each name
 /// `seed_toolset_properties` writes (its reserved group, `VisualStudioVersion`,

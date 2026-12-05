@@ -45,12 +45,17 @@ pub mod module_tree;
 pub mod msbuild_oracle;
 pub mod mutants;
 pub mod nuget_oracle;
+#[cfg(unix)]
+pub mod odd_entry;
 pub mod panic_silence;
 pub mod par_map;
 pub mod project_graph;
 pub mod repetition_shapes;
 pub mod restore_globals;
+#[cfg(unix)]
+pub mod sdk_layout;
 pub mod stack_probe;
+pub mod version_spelling;
 pub mod workload_oracle;
 pub mod xml_pump;
 
