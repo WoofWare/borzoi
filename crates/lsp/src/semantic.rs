@@ -2403,8 +2403,7 @@ impl SemanticState {
 /// opening or one of its edits, each of which owed the refresh when it was
 /// synced ([`SemanticState::owe_token_refresh`]).
 fn synced_from_a_buffer(docs: &Vfs, path: &Path, now: &Arc<str>) -> bool {
-    docs.buffer_uri(path)
-        .and_then(|uri| docs.get(uri))
+    docs.path_buffer(path)
         .is_some_and(|buffer| Arc::ptr_eq(buffer, now))
 }
 

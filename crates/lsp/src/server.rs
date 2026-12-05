@@ -1921,6 +1921,10 @@ fn publish_diagnostics(conn: &Connection, state: &mut State, uri: &Uri) {
     if state.supports_pull_diagnostics() {
         return;
     }
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the diagnostics are this text's own parse or evaluation, and read no fold"
+    )]
     let Some(text) = state.docs.get(uri).cloned() else {
         return;
     };

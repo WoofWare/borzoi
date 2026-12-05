@@ -73,7 +73,7 @@ pub fn handle_watched(
     let pos = params.text_document_position.position;
     let uri = params.text_document_position.text_document.uri.clone();
     let include_declaration = params.context.include_declaration;
-    let Some(text) = state.docs.get(&uri).cloned() else {
+    let Some(text) = state.docs.request_text(&uri) else {
         span.record("mode", "missing_buffer");
         span.record("target_kind", "none");
         span.record("project_files", 0_i64);

@@ -199,9 +199,8 @@ fn hover_at(p: &mut Project, line: u32, needle: &str) -> String {
     let text = p
         .state
         .docs
-        .get(&p.uri)
-        .expect("the document is open")
-        .clone();
+        .request_text(&p.uri)
+        .expect("the document is open");
     let line_text = text.lines().nth(line as usize).expect("line exists");
     let col = line_text.find(needle).expect("needle on line") as u32 + 1;
     let params = HoverParams {

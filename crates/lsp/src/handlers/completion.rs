@@ -69,7 +69,7 @@ pub fn handle_watched(
 ) -> Result<Option<CompletionResponse>, Superseded> {
     let pos = params.text_document_position.position;
     let uri = params.text_document_position.text_document.uri.clone();
-    let Some(text) = state.docs.get(&uri).cloned() else {
+    let Some(text) = state.docs.request_text(&uri) else {
         return Ok(None);
     };
     let Some(names) = member_candidates(state, &uri, &text, pos, watch)? else {

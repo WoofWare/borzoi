@@ -116,7 +116,7 @@ pub fn handle_watched(
         .text_document
         .uri
         .clone();
-    let Some(text) = state.docs.get(&uri).cloned() else {
+    let Some(text) = state.docs.request_text(&uri) else {
         return Ok(DefinitionOutcome::Ready(None));
     };
     let byte = position_to_offset(&text, pos);

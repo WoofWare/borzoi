@@ -482,7 +482,7 @@ fn single_file_tokens(state: &mut State, uri: &Uri) -> Option<Vec<SemanticToken>
     if !matches!(path_extension(uri).as_deref(), Some("fs" | "fsx")) {
         return None;
     }
-    let text = state.docs.get(uri)?.clone();
+    let text = state.docs.request_text(uri)?;
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(uri, &text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
@@ -524,19 +524,19 @@ pub fn handle_watched(
     // Only *open* buffers are highlighted. Without this guard `project_tokens`
     // would read a Compile item straight from disk (and resolve the whole
     // project) for a file that was never opened, or was closed — regressing the
-    // `null` contract, which is keyed on the buffer's presence in `docs`.
-    if !state.docs.contains_key(&uri) {
+    // `null` contract, which is keyed on the buffer's presence in `docs`. A
+    // buffer a path-equal one opened earlier shadows with another text is
+    // refused too: the project tokens index the text the fold read
+    // ([`Vfs::request_text`]).
+    let Some(text) = state.docs.request_text(&uri) else {
         return Ok(None);
-    }
+    };
     let data = if let Some(data) = project_tokens(state, &uri, watch)? {
         data
     } else if let Some(data) = single_file_tokens(state, &uri) {
         data
     } else {
-        let Some(text) = state.docs.get(&uri) else {
-            return Ok(None);
-        };
-        semantic_tokens(text)
+        semantic_tokens(&text)
     };
     Ok(Some(SemanticTokensResult::Tokens(SemanticTokens {
         result_id: None,

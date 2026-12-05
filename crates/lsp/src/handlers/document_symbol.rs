@@ -33,6 +33,10 @@ use crate::server::State;
 /// explicitly opted in gets the hierarchical one.
 pub fn handle(state: &mut State, params: DocumentSymbolParams) -> Option<DocumentSymbolResponse> {
     let uri = params.text_document.uri;
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the outline is this text's own parse, and reads no fold"
+    )]
     let text = state.docs.get(&uri).cloned()?;
     // A parse the defines verdict does not decide declines (#1246).
     let source = state.parse_buffer(&uri, &text, FileKind::Impl)?;

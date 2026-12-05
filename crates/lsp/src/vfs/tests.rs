@@ -560,3 +560,59 @@ fn text_and_uri_agree_on_which_spelling_is_read() {
     vfs.remove(&second);
     assert_eq!(vfs.buffer_uri(&path(0)), None);
 }
+
+/// Path-equal spellings of one file, each its own URI, and a file of its own.
+const SPELLINGS: [&str; 4] = ["/w/A.fs", "/w/sub/../A.fs", "/w/x/../A.fs", "/w/B.fs"];
+
+#[test]
+fn the_spellings_are_distinct_uris() {
+    let uris: BTreeSet<String> = SPELLINGS
+        .iter()
+        .map(|path| Uri::from_file_path(path).unwrap().as_str().to_owned())
+        .collect();
+    assert_eq!(uris.len(), SPELLINGS.len(), "{uris:?}");
+}
+
+proptest! {
+    /// For all sequences of opens, edits and closes under path-equal
+    /// spellings, [`Vfs::request_text`] answers a URI's buffer exactly when
+    /// it is open and is the text [`Vfs::text_of`] reads for its path, so a
+    /// position counted in the one is looked up in trees parsed from the
+    /// other only when they are one text (#754).
+    #[test]
+    fn request_text_is_the_buffer_only_where_folds_read_it(
+        ops in proptest::collection::vec((0..SPELLINGS.len(), proptest::option::of(0..2usize)), 0..12),
+    ) {
+        let model = Rc::new(RefCell::new(Model::new(1)));
+        let mut vfs = Vfs::with_disk(Rc::clone(&model));
+        let spelling = |i: usize| Uri::from_file_path(SPELLINGS[i]).unwrap();
+        let mut buffers: BTreeMap<usize, String> = BTreeMap::new();
+        for (i, text) in ops {
+            match text {
+                Some(t) => {
+                    let text = format!("let v = {t}\n");
+                    vfs.insert(spelling(i), text.clone());
+                    buffers.insert(i, text);
+                }
+                None => {
+                    vfs.remove(&spelling(i));
+                    buffers.remove(&i);
+                }
+            }
+            for (j, path) in SPELLINGS.iter().enumerate() {
+                let folds_read = vfs.text_of(Path::new(path));
+                let expected = buffers
+                    .get(&j)
+                    .filter(|buffer| folds_read.as_deref() == Some(buffer.as_str()));
+                let got = vfs.request_text(&spelling(j));
+                prop_assert_eq!(
+                    got.as_deref(),
+                    expected.map(String::as_str),
+                    "{} with {:?} open",
+                    path,
+                    buffers
+                );
+            }
+        }
+    }
+}
