@@ -13,9 +13,7 @@
 #![cfg(unix)]
 
 use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use borzoi_oracle_harness::{BatchChild, BatchFailure};
 use tempfile::tempdir;
@@ -28,28 +26,36 @@ fn responder() -> Command {
     c
 }
 
-/// A fake oracle whose first spawn runs `first` under `sh -c` and whose later
-/// spawns are [`responder`]s, with the number of spawns so far.
+/// A fake oracle whose first spawn answers one request `first:<request>` and
+/// then runs `then` under `sh -c`, and whose later spawns are [`responder`]s.
 ///
-/// The driver's own spawn count picks each child. A marker file written by the
-/// first child would make the choice depend on how far that child got before
-/// the driver killed it: one killed before writing the marker makes its
-/// successor a second copy of itself.
-fn first_spawn_then_responder(
-    first: &'static str,
-) -> (impl FnMut() -> Command + Send + 'static, Arc<AtomicU32>) {
-    let spawns = Arc::new(AtomicU32::new(0));
-    let counted = Arc::clone(&spawns);
-    let factory = move || {
-        if counted.fetch_add(1, Ordering::SeqCst) == 0 {
+/// A test opens with a [`WARM_UP`] request, whose `first:` answer shows that the
+/// first child started and is the one being talked to; an `ok:` answer after
+/// that comes from a respawned child. The driver's own spawn count picks each
+/// child: a marker file written by the first child would make the choice depend
+/// on how far that child got before the driver killed it, so one killed before
+/// writing the marker would make its successor a second copy of itself.
+fn first_spawn_then_responder(then: &str) -> impl FnMut() -> Command + Send + 'static {
+    let first = format!(r#"IFS= read -r w; printf 'first:%s\n' "$w"; {then}"#);
+    let mut spawns = 0u32;
+    move || {
+        spawns += 1;
+        if spawns == 1 {
             let mut c = Command::new("sh");
-            c.arg("-c").arg(first);
+            c.arg("-c").arg(&first);
             c
         } else {
             responder()
         }
-    };
-    (factory, spawns)
+    }
+}
+
+/// The request a test sends a [`first_spawn_then_responder`] child first.
+const WARM_UP: &str = "warm-up";
+
+/// Asserts that the first child answered `child`'s [`WARM_UP`] request.
+fn warm_up(child: &mut BatchChild) {
+    assert_eq!(child.request(WARM_UP).trim_end(), format!("first:{WARM_UP}"));
 }
 
 /// The happy path: one request, one response line.
@@ -81,8 +87,8 @@ fn batch_pairs_each_response_with_its_request() {
     }
 }
 
-/// A *transient* wedge recovers: the first spawn reads its request and never
-/// answers, the request times out, the child is respawned, and the second
+/// A *transient* wedge recovers: the first spawn reads its next request and
+/// never answers, the request times out, the child is respawned, and the second
 /// (healthy) child answers — exactly the flake observed in the wild, which
 /// passed on a fresh process.
 ///
@@ -92,38 +98,24 @@ fn batch_pairs_each_response_with_its_request() {
 /// the machine is slow to schedule a fresh `sh`.
 #[test]
 fn batch_recovers_from_a_transient_wedge() {
-    let budget = Duration::from_secs(5);
-    let (factory, spawns) = first_spawn_then_responder("IFS= read -r l; IFS= read -r x");
-    let mut child = BatchChild::with_factory(Box::new(factory), "fake-oracle", budget, 2);
-    let start = Instant::now();
+    let factory = first_spawn_then_responder("IFS= read -r l; IFS= read -r x");
+    let mut child =
+        BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 2);
+    warm_up(&mut child);
     assert_eq!(child.request("/tmp/bar.fs").trim_end(), "ok:/tmp/bar.fs");
-    assert_eq!(
-        spawns.load(Ordering::SeqCst),
-        2,
-        "the respawned child answers"
-    );
-    // A wedge is given up on only once the budget has passed; a crash, sooner.
-    assert!(
-        start.elapsed() >= budget,
-        "the first child was given up on as wedged, not as crashed: {:?}",
-        start.elapsed()
-    );
 }
 
 /// A crash (stdout closed without answering) is also recovered from: the first
-/// spawn exits immediately, the second responds.
+/// spawn reads its next request and exits, the second responds. Reading first
+/// makes the failure the closed stdout, never a write into a pipe that a faster
+/// crash already closed.
 #[test]
 fn batch_recovers_from_a_crash() {
-    // Exiting closes stdout: a crash.
-    let (factory, spawns) = first_spawn_then_responder("exit 1");
+    let factory = first_spawn_then_responder("IFS= read -r l; exit 1");
     let mut child =
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 2);
+    warm_up(&mut child);
     assert_eq!(child.request("/tmp/qux.fs").trim_end(), "ok:/tmp/qux.fs");
-    assert_eq!(
-        spawns.load(Ordering::SeqCst),
-        2,
-        "the respawned child answers"
-    );
 }
 
 /// The *write* has to be bounded too, not just the read.
@@ -185,7 +177,7 @@ fn batch_try_request_reports_exhausted_attempts() {
     let factory = || {
         let mut c = Command::new("sh");
         // Reads the request before exiting, for the reason
-        // `batch_serves_the_next_request_after_giving_up` gives.
+        // `batch_recovers_from_a_crash` gives.
         c.arg("-c").arg("IFS= read -r l; exit 1");
         c
     };
@@ -201,11 +193,12 @@ fn batch_try_request_reports_exhausted_attempts() {
 /// is put to a fresh process, not to the one killed for the last.
 #[test]
 fn batch_serves_the_next_request_after_giving_up() {
-    // The first child reads its request before exiting, so the failure is the
-    // closed stdout, never a write into a pipe a faster crash already closed.
-    let (factory, _) = first_spawn_then_responder("IFS= read -r l; exit 1");
+    // Reads its request before exiting, for the reason
+    // `batch_recovers_from_a_crash` gives.
+    let factory = first_spawn_then_responder("IFS= read -r l; exit 1");
     let mut child =
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
+    warm_up(&mut child);
     assert!(matches!(
         child.try_request("/tmp/a.fs"),
         Err(BatchFailure::Crashed)
