@@ -26,7 +26,7 @@ use std::time::Duration;
 use borzoi_msbuild::find_global_json;
 use borzoi_msbuild::observed::{Observer, host_fs};
 use borzoi_oracle_harness::BoundedCommand;
-use common::odd_entry::{self, Odd};
+use borzoi_oracle_harness::odd_entry::{self, Odd};
 
 /// What hostfxr's trace says it found walking up from `dir`.
 fn hostfxr_found(dotnet: &Path, dir: &Path, trace: &Path) -> Option<PathBuf> {

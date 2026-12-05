@@ -2363,8 +2363,8 @@ mod exists_on_disk {
                 symlink(target, proj.join(link)).expect("symlink");
             }
             let socket = std::os::unix::net::UnixListener::bind(proj.join("sock")).ok();
-            common::odd_entry::place(
-                common::odd_entry::Odd::Fifo,
+            borzoi_oracle_harness::odd_entry::place(
+                borzoi_oracle_harness::odd_entry::Odd::Fifo,
                 &proj.join("pipe"),
                 "",
                 &root.join("aside"),

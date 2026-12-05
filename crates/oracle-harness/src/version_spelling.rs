@@ -1,7 +1,7 @@
 //! Every way a .NET version can be misspelt, for a differential that hands
 //! the .NET host a version it reads: a `global.json` pin
-//! (`global_json_host_field_diff`), or the name of an SDK directory
-//! (`sdk_directory_probe_diff`).
+//! (`borzoi-msbuild`'s `global_json_host_field_diff`), or the name of an SDK
+//! directory (its `sdk_directory_probe_diff`).
 
 /// The spellings of `pin` (a release `major.minor.patch`), itself among them:
 /// each of its three components rewritten each way a number can be

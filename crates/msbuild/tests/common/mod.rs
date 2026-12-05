@@ -24,11 +24,8 @@
 
 pub mod assembly_name;
 pub mod case_axis;
-#[cfg(unix)]
-pub mod odd_entry;
 pub mod path_spelling;
 pub mod sdk_chain;
-pub mod version_spelling;
 
 use borzoi_msbuild::observed::host_fs::HostPath;
 use std::collections::HashMap;
