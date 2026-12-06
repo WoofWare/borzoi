@@ -993,7 +993,7 @@ fn comp<V: Version, K: Context>(e: &NormalisedExpr) -> L<Comp<V, K>> {
 /// A `let` group in an expression or a computation expression.
 fn local_bindings<V: Version>(is_rec: bool, bindings: &[NormalisedBinding]) -> L<LocalBindings<V>> {
     LocalBindings::new(let_bindings(is_rec, false, bindings)?)
-        .map_err(|_| Decline("local binding with access or attributes"))
+        .map_err(|_| Decline("local binding: a group F# refuses in an expression"))
 }
 
 /// A list's or array's body: a whole range, a literal's elements, or a
