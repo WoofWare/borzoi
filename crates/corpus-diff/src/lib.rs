@@ -6646,6 +6646,46 @@ mod tests {
         }
     }
 
+    /// An abbreviation marker has no `TypeDef` row, and its pickled compiled
+    /// name may repeat a class's: fsc accepts a non-generic class and an
+    /// abbreviation both given `[<CompiledName "C`1">]`. So the marker never
+    /// stands for the class that declares a constructor.
+    #[test]
+    fn an_abbreviation_marker_never_declares_a_constructor() {
+        let concrete = borzoi_assembly::Entity {
+            metadata_name: Some("C`1".to_string()),
+            ..fixture_entity("C", EntityKind::Class, 0, &[])
+        };
+        let alias = borzoi_assembly::Entity {
+            metadata_name: None,
+            marker_compiled_name: Some("C`1".to_string()),
+            ..fixture_entity("C", EntityKind::Abbreviation, 0, &[])
+        };
+        let env = AssemblyEnv::from_entities(vec![concrete, alias]);
+        let of_kind = |kind: EntityKind| {
+            env.all_handles()
+                .find(|h| env.entity(*h).kind == kind)
+                .expect("planted entity")
+        };
+        let ctor = AssemblyDecl {
+            kind: Some("member".to_string()),
+            ..oracle_decl("Demo.C", &[("C`1", 0)], "C", true)
+        };
+        assert_eq!(
+            certified_expected(
+                &env,
+                Resolution::Entity(of_kind(EntityKind::Abbreviation)),
+                &ctor
+            ),
+            None
+        );
+        assert_eq!(
+            certified_expected(&env, Resolution::Entity(of_kind(EntityKind::Class)), &ctor)
+                .as_deref(),
+            Some("Demo.C")
+        );
+    }
+
     /// A use with no declaring entity — a bare type, or an oracle that reported
     /// none — is compared exactly as it arrived.
     #[test]

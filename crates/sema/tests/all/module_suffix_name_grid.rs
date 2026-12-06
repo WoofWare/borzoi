@@ -52,8 +52,8 @@
 //! probe file must be one the resolver's walk knows.
 //!
 //! Which records we commit at is pinned in an exact manifest
-//! (`tests/manifests/module_suffix_name_grid.txt`), with the counts of pairs
-//! only the rendered route confuses.
+//! (`tests/manifests/module_suffix_name_grid.txt`), with every pair only the
+//! rendered route accepts.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -136,6 +136,19 @@ struct Target {
 }
 
 impl Target {
+    /// The target spelled for a manifest key: the namespace and the compiled
+    /// enclosing names, then the leaf after `::` (a leaf may hold a dot), then
+    /// the sort.
+    fn describe(&self) -> String {
+        let place: Vec<&str> = self
+            .namespace
+            .iter()
+            .chain(&self.enclosing)
+            .map(String::as_str)
+            .collect();
+        format!("{}::{} ({:?})", place.join("."), self.leaf, self.sort)
+    }
+
     /// The structural fields FCS reports for this target: its declaring
     /// namespace and path, and its kind.
     ///
@@ -529,9 +542,9 @@ fn our_target(env: &AssemblyEnv, res: Resolution) -> Option<Target> {
             .iter()
             .map(|h| {
                 env.entity(*h)
-                    .compiled_name()
+                    .metadata_name
+                    .clone()
                     .expect("every entity of the grid is read from a row")
-                    .to_string()
             })
             .collect()
     };
@@ -887,10 +900,9 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     //   value of the plain name in a nested module (`Nested.f`), since the
     //   rendered comparison drops the quotes (#1344).
     //
-    // Such a pair is counted and pinned, and the structural route alone must
-    // still refuse it.
-    let mut rendered_twin_pairs = 0usize;
-    let mut rendered_unquoted_pairs = 0usize;
+    // Each such pair the comparator accepts is pinned by its answer and its
+    // record, and the structural route alone must still refuse it.
+    let mut rendered_only_pairs: Vec<String> = Vec::new();
     for (target, res) in &answers {
         let ours_name = assembly_resolution_decl(&env, *res).full_name;
         for record in &graded {
@@ -907,10 +919,13 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 && target.sort == record.target.sort
                 && (target.leaf.contains('.') || record.target.leaf.contains('.'));
             if twin || unquoted {
-                if twin {
-                    rendered_twin_pairs += usize::from(agrees);
-                } else {
-                    rendered_unquoted_pairs += usize::from(agrees);
+                if agrees {
+                    rendered_only_pairs.push(format!(
+                        "~ only the rendered route accepts {} against {}\t{}",
+                        target.describe(),
+                        record.key,
+                        if twin { "#1337" } else { "#1344" }
+                    ));
                 }
                 // The record with its rendering withheld, so that only the
                 // structural route can accept it.
@@ -943,11 +958,15 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     }
 
     // Non-vacuity: the resolver's own commits reach the records whose rendered
-    // name is not ours, which are the ones the structural route exists for.
+    // name the rendered comparison does not accept for ours, which are the
+    // ones the structural route exists for.
     let needed_structure = graded
         .iter()
         .filter(|g| match g.ours {
-            Ours::Commit(res) => assembly_resolution_decl(&env, res).full_name != g.decl.full_name,
+            Ours::Commit(res) => !assembly_full_name_agrees(
+                &assembly_resolution_decl(&env, res).full_name,
+                &g.decl.full_name,
+            ),
             Ours::Decline | Ours::CompanionTypeForModule => false,
         })
         .count();
@@ -1001,14 +1020,7 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 }
             )
         })
-        .chain([
-            format!(
-                "~ pairs of one name and different sorts that only the rendered route accepts (#1337)\t{rendered_twin_pairs}"
-            ),
-            format!(
-                "~ pairs of distinct declarations of one sort that only the rendered route accepts (#1344)\t{rendered_unquoted_pairs}"
-            ),
-        ]);
+        .chain(rendered_only_pairs);
     check_manifest(
         "module_suffix_name_grid",
         &Manifest::from_entries(entries).expect("manifest entries"),

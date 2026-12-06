@@ -159,7 +159,7 @@ pub mod names;
 /// entity as two. Each segment is the entity's *compiled* name as its
 /// `TypeDef` row spells it, arity suffix included (``Holder`1``,
 /// `ArrayModule`) — the name the assembly projection keeps as
-/// `Entity::compiled_name` — with the generic-parameter count ECMA-335
+/// `Entity::metadata_name` — with the generic-parameter count ECMA-335
 /// declares for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaringEntity {
@@ -358,16 +358,18 @@ pub fn certified_expected(
 /// names something our resolution did not.
 ///
 /// Matched in **one** domain: each segment's compiled name, verbatim, against
-/// the compiled name the assembly projection read for that entity
-/// (`Entity::compiled_name`, its `TypeDef` row's name with any arity suffix as
-/// written), and each segment's arity against the entity's parameter count.
+/// the name of the `TypeDef` row the assembly projection read that entity from
+/// (`Entity::metadata_name`, with any arity suffix as written), and each
+/// segment's arity against the entity's parameter count. The row's name is
+/// what identifies a declaration among its siblings; an abbreviation marker
+/// has none, and its pickled compiled name may repeat a class's (both
+/// `[<CompiledName "C`1">]`), so it never declares anything here.
 /// The projection's `Entity::name` would not do: it strips any backtick-digits
 /// suffix, so ``M`0`` (a `[<CompiledName>]` on a non-generic type), ``M`1`` on
 /// one with no parameters, and a module `M` all strip to `M`. Our *source*
 /// spelling would not do either: with `[<CompiledName "C">] type A<'T>` beside
 /// `[<CompiledName "A">] type B<'T>`, the oracle's `A` for a member of `B` would
-/// also match `A`'s source name. An entity with no compiled name certifies
-/// nothing.
+/// also match `A`'s source name.
 ///
 /// The arity comparison is what keeps a companion module (never generic) out
 /// of a generic entity's place, whatever the names. The namespace pins the
@@ -390,7 +392,7 @@ fn chain_position(
     for (index, (name, arity)) in declaring.path.iter().enumerate() {
         let entity = env.entity(chain[index]);
         if entity.generic_parameters.len() != *arity
-            || entity.compiled_name() != Some(name.as_str())
+            || entity.metadata_name.as_deref() != Some(name.as_str())
         {
             return None;
         }
