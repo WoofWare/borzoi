@@ -231,10 +231,12 @@ impl Reject {
     /// (`""` for a write the walk refused to compute, or a reserved name it
     /// does not seed). A leaf of a type that rejects that value (a relational
     /// comparison, a coerced scalar) is still a site: an unset name is `""`,
-    /// and MSBuild may leave it unset. Whether a function the leaf calls
-    /// throws on MSBuild's value, or one we do not model does, is the
-    /// judgement over the values a name may hold (#1009's second stage), not
-    /// made here.
+    /// and MSBuild may leave it unset. Whether a function we model throws on
+    /// MSBuild's value is the judgement over the values a name may hold
+    /// (#1009's second stage, #1201), not made here; one we do not model
+    /// never reaches here ([`doubted_failures`], #1352). A leaf's own
+    /// `Unmodelled` does, such as an `Exists` of a relative path, which
+    /// MSBuild never throws on.
     fn judged_on_doubted_values(self) -> Judgement {
         let throws = match self {
             Reject::Illegal => Throws::Certainly,
@@ -621,13 +623,15 @@ pub fn may_throw(
 /// Whether MSBuild may throw evaluating `source` on the values `props`
 /// holds, where `doubted` names the names whose value held MSBuild need not
 /// hold at all: the rejection judgement's Possible site. MSBuild may hold
-/// every other value held, so a leaf that throws on those, or that calls what
-/// we do not model on them, may throw. A leaf whose failing operand reads a
-/// doubted name throws on what it holds only by type
+/// every other value held, so a leaf that throws on those may throw. So may
+/// one that calls what we do not model, whatever it reads: we know nothing of
+/// what such a function does on any value (`'$(B.Contains(null))'` throws on
+/// every `B`, #1352). A leaf whose failing operand reads a doubted name
+/// otherwise throws on what it holds only by type
 /// ([`Reject::judged_on_doubted_values`], `failing_operand_is_doubted`):
-/// whether a function it calls throws on MSBuild's value is the judgement
-/// over the values a name may hold (#1009's second stage). A condition wholly
-/// outside the grammar we parse claims nothing (#1095).
+/// whether a function we model throws on MSBuild's value is the judgement
+/// over the values a name may hold (#1009's second stage, #1201). A
+/// condition wholly outside the grammar we parse claims nothing (#1095).
 ///
 /// `speculating`: the condition stands in content the walk does not take,
 /// where a name that content writes holds a value from before it, which may
@@ -807,13 +811,15 @@ fn judge_expr(
 }
 
 /// What made the leaf `expr` fail on the values `props` holds, where it reads
-/// a name `uncertain` names: the property functions that throw or that we do
-/// not model, in any operand, each failing on what its own expression reads
-/// whatever the rest of the operand reads. `None` where one of them reads no
-/// uncertain name (the failure is on values MSBuild may hold); otherwise those
-/// that do, none where the leaf failed on its operands' values together (a
-/// comparison of their types, an item expression their substitution forms),
-/// which rests on every name they read.
+/// a name `uncertain` names: the property functions that throw, in any
+/// operand, each failing on what its own expression reads whatever the rest
+/// of the operand reads. `None` where one of them reads no uncertain name
+/// (the failure is on values MSBuild may hold), or where one is a function we
+/// do not model, whose failure rests on no value: MSBuild may throw there
+/// whatever the names it reads hold (#1352). Otherwise those that throw,
+/// none where the leaf failed on its operands' values together (a comparison
+/// of their types, an item expression their substitution forms), which rests
+/// on every name they read.
 fn doubted_failures(
     expr: &BoolExpr,
     props: &PropertyMap,
@@ -827,9 +833,9 @@ fn doubted_failures(
         names.iter().any(|name| uncertain(name))
     };
     let texts = leaf_texts(expr)?;
-    // Each failing expression, and whether its failure reads a doubted name:
-    // a throw rests on what it read before it threw, a shape we do not model
-    // on everything it names.
+    // Each failing expression, and whether its failure rests on a doubted
+    // name: a throw on what it read before it threw, a shape we do not model
+    // on none.
     let mut failing: Vec<(String, bool)> = Vec::new();
     for text in &texts {
         let (_, issues) = match fs.observer() {
@@ -841,10 +847,7 @@ fn doubted_failures(
                 let doubted = reads.iter().any(|name| uncertain(name));
                 Some((expression, doubted))
             }
-            Issue::Unsupported { expression } => {
-                let doubted = reads_doubted(&expression);
-                Some((expression, doubted))
-            }
+            Issue::Unsupported { expression } => Some((expression, false)),
             _ => None,
         }));
     }
@@ -860,8 +863,10 @@ fn doubted_failures(
 }
 
 /// Whether one of `texts`, expanded in full on the values `props` holds,
-/// fails on what it reads of no name `doubted` names: a property function
-/// that throws, or that we do not model, on values MSBuild may hold as held.
+/// may fail whatever the names `doubted` names hold: a property function that
+/// throws on what it reads of no such name, on values MSBuild may hold as
+/// held, or one we do not model, whatever it reads, as in
+/// [`doubted_failures`] (#1352).
 fn fails_on_held(
     texts: &[String],
     props: &PropertyMap,
@@ -875,12 +880,7 @@ fn fails_on_held(
         };
         issues.into_iter().any(|issue| match issue {
             Issue::Throws { reads, .. } => !reads.iter().any(|name| doubted(name)),
-            Issue::Unsupported { expression } => {
-                let mut names = Vec::new();
-                explicit_references(&expression, &mut names);
-                implicit_references(&expression, &mut names);
-                !names.iter().any(|name| doubted(name))
-            }
+            Issue::Unsupported { .. } => true,
             _ => false,
         })
     })

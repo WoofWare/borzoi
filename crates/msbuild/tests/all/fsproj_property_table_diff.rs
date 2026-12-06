@@ -2319,14 +2319,11 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
         "!($(Shaky) &gt; 2) Or true",
     ];
     // A property function MSBuild throws on, held (`Maybe` unset) and real
-    // (`abc`) alike, which the walk does not model: an operand it cannot
-    // evaluate claims nothing, so it commits. Pinned likewise.
+    // (`abc`) alike, which the walk does not model: it knows nothing of what
+    // the function does on any value, so it withdraws, though it holds no
+    // value of `Maybe` (#1352).
     let unmodelled_throwing_call = ["$(Maybe.Substring(5)) == ''"];
-    let not_yet_judged: Vec<&str> = legal_on_held_values
-        .iter()
-        .chain(&unmodelled_throwing_call)
-        .copied()
-        .collect();
+    let not_yet_judged: Vec<&str> = legal_on_held_values.to_vec();
     // ... and each of these stops before it, so MSBuild never reads it.
     let stops_before_uncertain = [
         "false And $(Shaky) &gt; 2",
@@ -2487,6 +2484,7 @@ fn illegal_conditions_reject_exactly_where_msbuild_evaluates_them() {
         .chain(&legal)
         .chain(&reaches_uncertain)
         .chain(&not_yet_judged)
+        .chain(&unmodelled_throwing_call)
         .chain(&stops_before_uncertain);
     for (condition, &(template, never)) in
         conditions.flat_map(|c| positions.iter().map(move |p| (c, p)))

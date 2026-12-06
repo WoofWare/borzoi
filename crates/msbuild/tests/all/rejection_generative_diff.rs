@@ -956,6 +956,25 @@ const VARIED_VALUES: &[&str] = &[
     "true",
 ];
 
+/// A value on which every expression the generator and the witnesses write on
+/// a name returns, unless it throws whatever the name holds: room for every
+/// indexer (`[40]` among the witnesses', `Split(";")[9]` and `Split("\t")[1]`
+/// among the generator's). The sweep strikes only an expression MSBuild
+/// returns from on some value ([`project_sweep`]), and the values the
+/// classifier tries are too short for some (none is 41 characters long), so
+/// without it an expression a long value rescues would count as one no value
+/// rescues.
+const RESCUING: &str = "1;b\tc;d\te;f;g;h;i;j;k;l;m;nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn";
+
+#[test]
+fn the_rescuing_value_has_room_for_every_indexer() {
+    assert!(
+        RESCUING.split(';').count() > 9
+            && RESCUING.split('\t').count() > 1
+            && RESCUING.chars().count() > 40
+    );
+}
+
 /// What a value of the overwritten-later dimension is reset to after the
 /// site.
 const RESET: &str = "1";
@@ -1143,14 +1162,15 @@ const WITNESSES: &[Witness] = &[
     },
     // The first gap, at an import the walk cannot decide, after which every
     // name is unsure though only `U` and `X` are at the site: the rejection
-    // on `X`'s value shows by striking `$(X.Substring(2))` alone, out of reach
-    // of the bounded assignments over every name's expressions (soak seed
-    // 1795204238191503702).
+    // on `X`'s value shows by striking `$(X[9])` alone, out of reach of the
+    // bounded assignments over every name's expressions (soak seed
+    // 1795204238191503702, which drew `$(X.Substring(2))` there: a function
+    // the walk does not model, on which it now withdraws, #1352).
     Witness {
         values: ["2.0", "1.2.3", "", "\n"],
         template: "<Import Project=\"there.props\" Condition=\"{c}\" />",
         body: "",
-        gate: "((('$([MSBuild]::VersionLessThan($(A).0, 2.0))' And $([System.String]::IsNullOrWhiteSpace('\u{a0}')) And $(B) <= '$([System.String]::IsNullOrEmpty(null))') And (HasTrailingSlash('x$([System.String]::IsNullOrWhiteSpace(\"\u{a0}\"))') Or true Or '$(B.Split(\";\")[1].Length)') And $([System.String]::IsNullOrWhiteSpace('\u{a0}'))) Or '$(X.Substring(2))' Or $([MSBuild]::VersionLessThan(`$(A)`, `2.0`)))",
+        gate: "((('$([MSBuild]::VersionLessThan($(A).0, 2.0))' And $([System.String]::IsNullOrWhiteSpace('\u{a0}')) And $(B) <= '$([System.String]::IsNullOrEmpty(null))') And (HasTrailingSlash('x$([System.String]::IsNullOrWhiteSpace(\"\u{a0}\"))') Or true Or '$(B.Split(\";\")[1].Length)') And $([System.String]::IsNullOrWhiteSpace('\u{a0}'))) Or '$(X[9])' Or $([MSBuild]::VersionLessThan(`$(A)`, `2.0`)))",
         gap: "uncertain-value",
         both_strikes: false,
     },
@@ -1474,10 +1494,50 @@ fn project_sweep(
             // …)`), and each expression whose receiver is such a name, whose
             // throw rests on it whatever a later step reads
             // (`$(X.Split(';')[9].Contains('$(U)'))`).
+            // Each struck expression stands for a value it returns, so one
+            // MSBuild throws on whatever the unsure names it reads hold is
+            // struck by none: struck, it would excuse a throw no value avoids
+            // (`$(B.Contains(NULL))`, #1352). Asked of MSBuild with each such
+            // name holding each value tried and [`RESCUING`], every other
+            // name as the site reads it.
+            let site_value = |name: &str| match name {
+                "A" => read_at_site("A", &a).value,
+                "B" => read_at_site("B", &b).value,
+                "U" => held.value.clone(),
+                _ => String::new(),
+            };
+            let mut returning: HashMap<String, bool> = HashMap::new();
+            let mut returns_on_some_value = |oracle: &mut Oracle, expression: &str| {
+                *returning.entry(expression.to_owned()).or_insert_with(|| {
+                    std::iter::once(&"")
+                        .chain(VARIED_VALUES)
+                        .chain(STRUCK_AS)
+                        .chain(&[RESCUING])
+                        .any(|value| {
+                            let props: Vec<(String, String)> = ["A", "B", "U", "X"]
+                                .into_iter()
+                                .map(|name| {
+                                    let bound = if unsure_names.contains(&name) {
+                                        (*value).to_owned()
+                                    } else {
+                                        site_value(name)
+                                    };
+                                    (name.to_owned(), bound)
+                                })
+                                .collect();
+                            oracle.expand(expression, &props).is_some()
+                        })
+                })
+            };
             let strike_sets = [
                 innermost_expressions(piece, &reads_unsure),
                 receiver_expressions(piece, &unsure_names),
-            ];
+            ]
+            .map(|set| {
+                set.into_iter()
+                    .filter(|expression| returns_on_some_value(&mut oracle, expression))
+                    .collect::<Vec<_>>()
+            });
             let mut shown = false;
             for unsure_expressions in &strike_sets {
                 // The walk judges each leaf alone, and follows no correlation
@@ -1716,6 +1776,123 @@ fn project_sweep_soak() {
     let mut rng = SplitMix64(seed);
     let tally = project_sweep(&mut rng, cases, None);
     eprintln!("rejection project soak: {tally:?}");
+}
+
+/// A condition's operand the walk does not model, on a name it holds no value
+/// of, graded against MSBuild (#1352): where MSBuild rejects the project
+/// whatever that name holds, the walk commits nothing; where it evaluates the
+/// project, every value the walk commits is MSBuild's. `B` is refused two
+/// ways: an item metadata reference in a property body, and a function the
+/// walk does not model. Each cell pins whether MSBuild rejects it whatever
+/// `B` holds (`B` written as each of [`VARIED_VALUES`] and `""` instead), so
+/// that the grid's claim about MSBuild is MSBuild's, and whether the walk
+/// commits `After` there, so that the grid shows the walk still committing
+/// where MSBuild evaluates.
+#[test]
+fn an_unmodelled_operand_on_a_refused_name_is_graded() {
+    /// A condition, whether MSBuild rejects it whatever `B` holds, and whether
+    /// the walk commits where it does not.
+    const CONDITIONS: &[(&str, bool, bool)] = &[
+        // `String.Contains` throws on a null argument, whatever its receiver.
+        ("'$(B.Contains(null))'", true, false),
+        // Beside a modelled throw on `B`, which a long `B` avoids.
+        ("'$(B[9])$(B.Contains(null))'", true, false),
+        ("'$(B.Contains(NULL))' <= '1'", true, false),
+        ("'$(B.Contains(null))' == ''", true, false),
+        ("!(true And '$(B.Contains(null))')", true, false),
+        ("'$(B.Contains(null))' == '' Or true", true, false),
+        // A modelled function that never throws: the walk commits.
+        ("'$(B.Contains(`ab`))' == 'x'", false, true),
+        // One the walk does not model, which throws only on a short `B`:
+        // the walk declines.
+        ("'$(B.Substring(2))' == 'x'", false, false),
+    ];
+    const WRITES: &[&str] = &["%(M)", "$([System.String]::Copy('abc'))"];
+    const GRID_SITES: &[&str] = &[
+        "<PropertyGroup><R Condition=\"{c}\">x</R></PropertyGroup>",
+        "<PropertyGroup Condition=\"{c}\"><R>x</R></PropertyGroup>",
+        "<ItemGroup><I Include=\"x\" Condition=\"{c}\" /></ItemGroup>",
+    ];
+    let mut oracle = Oracle::spawn();
+    let tmp = TempDir::new().unwrap();
+    let dir = borzoi_msbuild::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let project_path = dir.join("Demo.fsproj");
+    let names: Vec<String> = ["A", "B", "R", "After"].map(String::from).to_vec();
+    let document = |b: &str, site: &str| {
+        format!(
+            "<Project>\n  <PropertyGroup><A>1</A><B>{b}</B></PropertyGroup>\n  {ITEMS}\n  \
+             {site}\n  <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n"
+        )
+    };
+    let mut failures = Vec::new();
+    for (condition, always_rejects, commits) in CONDITIONS {
+        for write in WRITES {
+            for template in GRID_SITES {
+                let site = template.replace("{c}", &xml_attribute(condition));
+                let xml = document(write, &site);
+                std::fs::write(&project_path, &xml).unwrap();
+                let parsed = parse_fsproj_with_imports(
+                    &borzoi_msbuild::ProjectFile::buffer(&project_path, &xml).unwrap(),
+                    &HashMap::new(),
+                    &common::oracle_environment(),
+                    None,
+                    None,
+                )
+                .expect("well-formed");
+                let ours: Vec<(&String, String)> = names
+                    .iter()
+                    .filter_map(|name| match parsed.property(name) {
+                        PropertyRead::Unset => Some((name, String::new())),
+                        read => read.value().map(|v| (name, v.to_owned())),
+                    })
+                    .collect();
+                let theirs = oracle.project_design_time(&xml, &names, Some(&project_path), &[]);
+                let rejects_whatever = theirs.is_none()
+                    && std::iter::once(&"").chain(VARIED_VALUES).all(|value| {
+                        let xml = document(&xml_text(value), &site);
+                        oracle
+                            .project_design_time(&xml, &names, Some(&project_path), &[])
+                            .is_none()
+                    });
+                let committed = ours.iter().any(|(name, _)| name.as_str() == "After");
+                let mut wrong = Vec::new();
+                if rejects_whatever != *always_rejects {
+                    wrong.push(format!(
+                        "MSBuild rejects it whatever `B` holds: {rejects_whatever}, pinned {always_rejects}"
+                    ));
+                }
+                match &theirs {
+                    None if rejects_whatever && !ours.is_empty() => {
+                        wrong.push(format!(
+                            "MSBuild rejects it, and the walk committed {ours:?}"
+                        ));
+                    }
+                    Some(theirs) => {
+                        for (name, value) in &ours {
+                            if theirs.get(*name) != Some(value) {
+                                wrong.push(format!(
+                                    "the walk committed {name} = {value:?}, MSBuild {:?}",
+                                    theirs.get(*name)
+                                ));
+                            }
+                        }
+                    }
+                    None => {}
+                }
+                if committed != *commits {
+                    wrong.push(format!("the walk commits: {committed}, pinned {commits}"));
+                }
+                if !wrong.is_empty() {
+                    failures.push(format!(
+                        "{}\n{xml}\n{:#?}",
+                        wrong.join("\n"),
+                        parsed.rejection
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
 /// What [`refused_history_sweep`] compared.
