@@ -701,6 +701,8 @@ fn a_rooted_head_declines_names_of_the_augmented_module() {
         assert_eq!(theirs.full_name.as_deref(), Some("P.Shade.Red"), "{head}");
 
         let proj = resolve_project_files(&project(&rel), &env);
+        let binders = unmodelled_project_binder_failures(head, &proj, &written, &fcs);
+        assert!(binders.is_empty(), "{head}: {binders:?}");
         let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
         let ours = proj
             .file(1)
