@@ -666,3 +666,59 @@ fn every_augmentation_head_agrees_with_fcs() {
         &regenerate("augmentation_head_grid::every_augmentation_head"),
     );
 }
+
+/// A rooted head's root-path decl counts as a declaration under the
+/// augmented type's module, so that module's names stop being enumerable
+/// in the file and a later lookup through `open P` declines where FCS binds
+/// `P.Shade.Red`; a qualified head records its decl under its own container
+/// and the lookup commits. The decline is sound and pinned here (#1351): the
+/// rooted spelling must not commit anything the qualified one does not.
+#[test]
+fn a_rooted_head_declines_names_of_the_augmented_module() {
+    let fixture = ensure_assembly_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+    let earlier = "module P\ntype T = { X : int }\ntype Shade = Red | Blue\n";
+    for (head, commits) in [("P.T", true), ("global.P.T", false)] {
+        let caller = format!(
+            "module B\ntype {head} with\n    member this.Y = 1\nopen P\nlet s = Shade.Red\n"
+        );
+        let rel = [("P.fs", earlier), ("B.fs", caller.as_str())];
+        let start = caller.rfind("Shade.Red").expect("the use");
+        let use_range = TextRange::new(
+            u32::try_from(start).unwrap().into(),
+            u32::try_from(start + "Shade.Red".len()).unwrap().into(),
+        );
+        let (root, written) = temp_fs_tree("augmentation_head_module_names", &rel);
+        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let fcs = parse_fcs_uses_project(&json, &written);
+        let _ = std::fs::remove_dir_all(&root);
+        let errors: Vec<_> = fcs.iter().flat_map(|f| &f.errors).collect();
+        assert!(errors.is_empty(), "{head}: FCS errors {errors:?}");
+        let fu = &fcs[1];
+        let theirs = fcs_at(fu, use_range).expect("FCS records the union case");
+        assert_eq!(theirs.full_name.as_deref(), Some("P.Shade.Red"), "{head}");
+
+        let proj = resolve_project_files(&project(&rel), &env);
+        let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let ours = proj
+            .file(1)
+            .resolution_at(use_range)
+            .filter(|r| !matches!(r, Resolution::Deferred(_)));
+        match ours {
+            Some(res) => {
+                assert!(
+                    commits,
+                    "{head}: committed {res:?}, pinned as a decline (#1351)"
+                );
+                assert!(
+                    agrees(&env, &proj, &file_paths, 1, res, theirs),
+                    "{head}: {res:?} disagrees with FCS {}",
+                    render_fcs(Some(theirs))
+                );
+            }
+            None => assert!(!commits, "{head}: declined, but must commit"),
+        }
+    }
+}

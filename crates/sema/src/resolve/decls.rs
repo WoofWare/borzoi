@@ -638,6 +638,9 @@ impl<'a> Resolver<'a> {
                         // The path is absolute, so it is not stamped as
                         // anonymous: a script's implicit module may precede
                         // other Compile items, and they see its extension.
+                        // The decl also counts as one under the augmented
+                        // type's module, whose names then stop being
+                        // enumerable in this file: a sound decline (#1351).
                         if let Some(root) = rooted {
                             let path = DeclPath::new(self.assemblies.names(), &root);
                             let pos = li
