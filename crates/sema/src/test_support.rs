@@ -528,7 +528,7 @@ pub fn assembly_names_agree(
 ///
 /// The structural name ends in the used symbol's display name, which a type
 /// and the module beside it share (`M` and `MModule` both display as `M`), so
-/// an entity certifies only a record of its own sort ([`structural_sort_admits`]).
+/// an entity certifies only a record of its own sort (`structural_sort_admits`).
 pub fn assembly_full_name_agrees_for(
     env: &AssemblyEnv,
     res: Resolution,
