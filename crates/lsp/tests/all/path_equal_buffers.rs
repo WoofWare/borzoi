@@ -14,8 +14,12 @@
 //! The methods are the dispatcher's own list of synchronous document
 //! methods ([`borzoi::batch::SHAREABLE`]) and `textDocument/definition`, each
 //! sent a document and a position (and references its context), so the
-//! property names no handler.
+//! property names no handler. Either spelling may be the one opened first,
+//! and the texts are pairs of a few sources and of each hostile source
+//! mutation (`hostile::source`, the `path_equal_buffers_source` census)
+//! applied to one of them, beside it and beside itself.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -24,6 +28,7 @@ use borzoi::inbox::Watch;
 use borzoi::paths::{lexically_normalize, paths_equal};
 use borzoi::server::{Dispatch, State, handle_request};
 use borzoi::uri::UriExt as _;
+use borzoi_oracle_harness::hostile::{Dimension, coverage, source};
 use borzoi_oracle_harness::panic_silence::silence_panics_here;
 use lsp_server::{Request, RequestId};
 use lsp_types::Uri;
@@ -120,18 +125,32 @@ fn document_methods() -> Vec<&'static str> {
         .collect()
 }
 
-/// Every position of `text`: each line's characters, one past its end, and
-/// the line after the last.
-fn positions(text: &str) -> Vec<(u32, u32)> {
-    let mut out = Vec::new();
-    let lines: Vec<&str> = text.split('\n').collect();
-    for (line, chars) in lines.iter().enumerate() {
-        for character in 0..=chars.chars().count() + 1 {
-            out.push((line as u32, character as u32));
+/// The positions of `text` the grid asks at: each line's characters, one
+/// past its end, and the line after the last. `sampled`, for a hostile text
+/// (a hundred thousand lines, or one of tens of thousands of blanks): the
+/// first lines and the last, at each line's start, its middle, its end and
+/// one past it, and a few lines a reader splitting at other line ends than
+/// `\n` counts.
+fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
+    let lines: Vec<usize> = text.split('\n').map(|line| line.chars().count()).collect();
+    let mut out = BTreeSet::new();
+    let n = lines.len();
+    let chosen: BTreeSet<usize> = if sampled {
+        (0..8).chain(n.saturating_sub(2)..=n).collect()
+    } else {
+        (0..=n).collect()
+    };
+    for line in chosen {
+        let characters: Vec<usize> = match lines.get(line) {
+            Some(&len) if sampled => vec![0, 1, len / 2, len, len + 1],
+            Some(&len) => (0..=len + 1).collect(),
+            None => vec![0, 3],
+        };
+        for character in characters {
+            out.insert((line as u32, character as u32));
         }
     }
-    out.push((lines.len() as u32, 0));
-    out
+    out.into_iter().collect()
 }
 
 /// What `state` answers to `method` on `uri` at `(line, character)`; `Err`
@@ -205,63 +224,145 @@ fn either_spelling(world: &World, answer: &Value) -> Value {
     serde_json::from_str(&answer).unwrap()
 }
 
-#[test]
-fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one() {
-    let world = World::new();
-    let (a, alias) = (world.a(), world.alias());
-    let mut failures = Vec::new();
-    // Answers with a result on the later buffer while both are open, and
-    // declines where the later buffer alone has a result.
-    let mut answered = 0usize;
-    let mut declined = 0usize;
+/// The command that regenerates the census's manifest.
+const REGENERATE: &str =
+    "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all path_equal_buffers::";
+
+/// What the two buffers hold: the first-opened's text and the later's, the
+/// hostile dimensions drawn into them, and whether the grid samples their
+/// positions ([`positions`]).
+struct Pair {
+    first: String,
+    later: String,
+    hostile: BTreeSet<Dimension>,
+    sampled: bool,
+}
+
+/// Every pair of [`A_TEXTS`], each position of each; then each hostile
+/// source mutation applied to one of them, beside that text (the buffers
+/// disagree) and beside itself (they agree), at sampled positions. A
+/// mutation whose result is not UTF-8 is no buffer a client can send, and is
+/// skipped; its dimension is reached by its other entries.
+fn pairs() -> Vec<Pair> {
+    let mut out = Vec::new();
     for first in A_TEXTS {
         for later in A_TEXTS {
-            let mut both = world.state(&[(&a, first), (&alias, later)]);
-            let mut later_alone = world.state(&[(&alias, later)]);
-            let mut first_alone = world.state(&[(&a, first)]);
-            for method in document_methods() {
-                for position in positions(later) {
-                    let got = ask(&mut both, method, &alias, position);
-                    let alone = ask(&mut later_alone, method, &alias, position);
-                    let (Ok(got), Ok(alone)) = (got, alone) else {
-                        failures.push(format!(
-                            "{method} on the later buffer at {position:?}, first {first:?}, later {later:?}: a handler panicked"
-                        ));
-                        continue;
-                    };
-                    let agrees = if first == later {
-                        // One text under either spelling: a location in
-                        // `A.fs` carries the spelling opened first, which
-                        // differs between the two worlds, and nothing
-                        // declines.
-                        either_spelling(&world, &got) == either_spelling(&world, &alone)
-                    } else if got.is_null() {
-                        declined += usize::from(!alone.is_null());
-                        true
-                    } else {
-                        got == alone
-                    };
-                    if agrees {
-                        answered += usize::from(!got.is_null());
-                    } else {
-                        failures.push(format!(
-                            "{method} on the later buffer at {position:?}, first {first:?}, later {later:?}:\n  both open: {got:?}\n  alone:     {alone:?}"
-                        ));
-                    }
-                }
-                for position in positions(first) {
-                    let got = ask(&mut both, method, &a, position);
-                    let alone = ask(&mut first_alone, method, &a, position);
-                    if got.is_err() || alone.is_err() || got != alone {
-                        failures.push(format!(
-                            "{method} on the first buffer at {position:?}, first {first:?}, later {later:?}:\n  both open: {got:?}\n  alone:     {alone:?}"
-                        ));
-                    }
-                }
+            out.push(Pair {
+                first: first.to_owned(),
+                later: later.to_owned(),
+                hostile: BTreeSet::new(),
+                sampled: false,
+            });
+        }
+    }
+    for (i, entry) in source::alphabet().entries().iter().enumerate() {
+        let text = A_TEXTS[i % A_TEXTS.len()];
+        assert!(entry.value.varies(text), "{}", entry.why);
+        let Ok(mutated) = String::from_utf8(entry.value.apply(text)) else {
+            continue;
+        };
+        for first in [text.to_owned(), mutated.clone()] {
+            out.push(Pair {
+                first,
+                later: mutated.clone(),
+                hostile: BTreeSet::from([entry.dimension]),
+                sampled: true,
+            });
+        }
+    }
+    out
+}
+
+/// What the grid tallies, so it can show it was not vacuous.
+#[derive(Default)]
+struct Tally {
+    failures: Vec<String>,
+    /// Answers with a result on the later buffer while both are open.
+    answered: usize,
+    /// Declines on the later buffer where it alone has a result.
+    declined: usize,
+}
+
+/// Hold one pair, with `first_uri` opened first and `later_uri` later, to
+/// the property (module docs).
+fn check(world: &World, pair: &Pair, first_uri: &Uri, later_uri: &Uri, tally: &mut Tally) {
+    let (first, later) = (pair.first.as_str(), pair.later.as_str());
+    let mut both = world.state(&[(first_uri, first), (later_uri, later)]);
+    let mut later_alone = world.state(&[(later_uri, later)]);
+    let mut first_alone = world.state(&[(first_uri, first)]);
+    let case = format!(
+        "{} first holding {first:.60?}, {} later holding {later:.60?}",
+        first_uri.as_str(),
+        later_uri.as_str()
+    );
+    for method in document_methods() {
+        for position in positions(later, pair.sampled) {
+            let got = ask(&mut both, method, later_uri, position);
+            let alone = ask(&mut later_alone, method, later_uri, position);
+            let (Ok(got), Ok(alone)) = (got, alone) else {
+                tally.failures.push(format!(
+                    "{method} on the later buffer at {position:?}, {case}: a handler panicked"
+                ));
+                continue;
+            };
+            let agrees = if first == later {
+                // One text under either spelling: a location in `A.fs`
+                // carries the spelling opened first, which differs between
+                // the two worlds, and nothing declines.
+                either_spelling(world, &got) == either_spelling(world, &alone)
+            } else if got.is_null() {
+                tally.declined += usize::from(!alone.is_null());
+                true
+            } else {
+                got == alone
+            };
+            if agrees {
+                tally.answered += usize::from(!got.is_null());
+            } else {
+                tally.failures.push(format!(
+                    "{method} on the later buffer at {position:?}, {case}:\n  both open: {got:?}\n  alone:     {alone:?}"
+                ));
+            }
+        }
+        for position in positions(first, pair.sampled) {
+            let got = ask(&mut both, method, first_uri, position);
+            let alone = ask(&mut first_alone, method, first_uri, position);
+            if got.is_err() || alone.is_err() || got != alone {
+                tally.failures.push(format!(
+                    "{method} on the first buffer at {position:?}, {case}:\n  both open: {got:?}\n  alone:     {alone:?}"
+                ));
             }
         }
     }
-    let mut by_method = std::collections::BTreeMap::<&str, usize>::new();
+}
+
+#[test]
+fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one() {
+    let census = coverage::open(file!(), "path_equal_buffers_source", &[]);
+    let world = World::new();
+    let (a, alias) = (world.a(), world.alias());
+    let mut tally = Tally::default();
+    for pair in pairs() {
+        let before = tally.failures.len();
+        // Either spelling may be opened first: the one the project's
+        // `<Compile>` names, or the other.
+        check(&world, &pair, &a, &alias, &mut tally);
+        check(&world, &pair, &alias, &a, &mut tally);
+        let outcome = if tally.failures.len() > before {
+            "differs"
+        } else if pair.first == pair.later {
+            "answers as alone"
+        } else {
+            "declines or answers as alone"
+        };
+        census.reached(&pair.hostile, outcome);
+    }
+    let Tally {
+        failures,
+        answered,
+        declined,
+    } = tally;
+    let mut by_method = BTreeMap::<&str, usize>::new();
     for failure in &failures {
         *by_method
             .entry(failure.split(' ').next().unwrap())
@@ -284,4 +385,5 @@ fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one
         answered > 0 && declined > 0,
         "answered {answered}, declined {declined}"
     );
+    census.finish(REGENERATE);
 }
