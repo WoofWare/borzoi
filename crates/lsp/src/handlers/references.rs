@@ -74,7 +74,17 @@ pub fn handle_watched(
     let uri = params.text_document_position.text_document.uri.clone();
     let include_declaration = params.context.include_declaration;
     let Some(text) = state.docs.request_text(&uri) else {
-        span.record("mode", "missing_buffer");
+        // Open but declined: a path-equal buffer opened earlier holds
+        // another text ([`crate::vfs::Vfs::request_text`]).
+        let open = state.docs.keys().any(|open| *open == uri);
+        span.record(
+            "mode",
+            if open {
+                "shadowed_buffer"
+            } else {
+                "missing_buffer"
+            },
+        );
         span.record("target_kind", "none");
         span.record("project_files", 0_i64);
         span.record("files_scanned", 0_i64);
@@ -712,6 +722,7 @@ mod tests {
         assert!(locations.is_none());
 
         let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("missing_buffer"));
         for field in [
             "project_files",
             "files_scanned",
@@ -720,6 +731,23 @@ mod tests {
         ] {
             assert_eq!(request.i64_field(field), Some(0), "field {field}");
         }
+    }
+
+    /// A buffer that is open, but which a path-equal one opened earlier
+    /// shadows with another text ([`crate::vfs::Vfs::request_text`]), is
+    /// traced as that, not as a missing buffer.
+    #[test]
+    fn telemetry_names_a_shadowed_buffer() {
+        let first = Uri::parse("file:///w/A.fs").unwrap();
+        let later = Uri::parse("file:///w/%41.fs").unwrap();
+        let mut state = State::default();
+        state.docs.insert(first, "let x = 1\n".to_string());
+        state.docs.insert(later.clone(), "let y = 2\n".to_string());
+
+        let (locations, trace) = capture(|| handle(&mut state, params(later, true)));
+        assert!(locations.is_none());
+        let request = trace.only_span("find_references");
+        assert_eq!(request.field("mode"), Some("shadowed_buffer"));
     }
 
     #[test]
