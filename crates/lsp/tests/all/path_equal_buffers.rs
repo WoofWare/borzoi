@@ -35,7 +35,10 @@ use borzoi_oracle_harness::hostile::{Dimension, coverage, source};
 use borzoi_oracle_harness::panic_silence::silence_panics_here;
 use lsp_server::{Request, RequestId};
 use lsp_types::Uri;
-use lsp_types::request::{GotoDefinition, References, Request as _};
+use lsp_types::request::{
+    Completion, DocumentDiagnosticRequest, DocumentSymbolRequest, GotoDefinition, HoverRequest,
+    References, Request as _, SemanticTokensFullRequest,
+};
 use serde_json::{Value, json};
 
 use crate::common::host_fs::HostPath as _;
@@ -191,20 +194,51 @@ fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
 
 /// What `state` answers to `method` on `uri` at `position` (a request with
 /// no position when `None`): its result, or `Err` saying why there is none,
-/// the protocol error it replied with or the panic its handler raised. A
-/// graded request has a result, `null` when it declines.
+/// the protocol error it replied with, the panic its handler raised, or a
+/// result the method's result type does not admit ([`result_type_admits`]).
+/// A graded request has a result, `null` when it declines, and only a method
+/// whose result type admits `null` can decline.
 fn ask(
     state: &mut State,
     method: &str,
     uri: &Uri,
     position: Option<(u32, u32)>,
 ) -> Result<Value, String> {
-    respond(state, method, uri, position)?.map_err(|error| {
+    let result = respond(state, method, uri, position)?.map_err(|error| {
         format!(
             "{method} replied with error {}: {}",
             error.code, error.message
         )
-    })
+    })?;
+    if result_type_admits(method, &result) {
+        Ok(result)
+    } else {
+        Err(format!(
+            "{method} replied with a result its type does not admit: {result}"
+        ))
+    }
+}
+
+/// Whether `result` deserialises as `method`'s result type in `lsp_types`.
+///
+/// # Panics
+///
+/// On a method of [`document_methods`] this does not name, so a method the
+/// dispatcher gains is a failure here until it is.
+fn result_type_admits(method: &str, result: &Value) -> bool {
+    fn admits<R: lsp_types::request::Request>(result: &Value) -> bool {
+        serde_json::from_value::<R::Result>(result.clone()).is_ok()
+    }
+    match method {
+        HoverRequest::METHOD => admits::<HoverRequest>(result),
+        Completion::METHOD => admits::<Completion>(result),
+        DocumentSymbolRequest::METHOD => admits::<DocumentSymbolRequest>(result),
+        References::METHOD => admits::<References>(result),
+        SemanticTokensFullRequest::METHOD => admits::<SemanticTokensFullRequest>(result),
+        DocumentDiagnosticRequest::METHOD => admits::<DocumentDiagnosticRequest>(result),
+        GotoDefinition::METHOD => admits::<GotoDefinition>(result),
+        other => panic!("{other}: the grid names no result type for it"),
+    }
 }
 
 /// The reply `state` sends to `method` on `uri` at `position`, or `Err`
