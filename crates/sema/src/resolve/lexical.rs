@@ -107,7 +107,7 @@ pub(super) struct Lexical<'a> {
     /// names — as written ([`Self::augmentation_head_locals`]) and
     /// `container_path`-qualified ([`Indexes::augmentation_head_exports`](crate::resolve::indexes::Indexes::augmentation_head_exports)),
     /// mirroring the two forms [`Resolver::record_project_name_shadow`](crate::resolve::Resolver::record_project_name_shadow) records
-    /// (a `global.`-rooted head only the first, its path from the root) and
+    /// (both its path from the root, for a `global.`-rooted head) and
     /// following the same block lifecycle
     /// ([`Self::top_level_augmentation_locals`]).
     ///

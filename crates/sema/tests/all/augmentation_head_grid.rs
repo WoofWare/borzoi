@@ -232,12 +232,14 @@ impl Placement {
 
     /// Whether an augmentation in `container` is in scope at the call. A
     /// module nested in a `rec` module or namespace does not see its
-    /// parent's extension (FCS reports the intrinsic's arity error there).
+    /// parent's extension, and a sibling module sees an `[<AutoOpen>]` one's.
+    /// The grid checks the prediction both ways ([`Cell::absence`]).
     fn sees_extension(self, container: Container) -> bool {
         match self {
             Placement::BeforeHead => container.is_rec(),
             Placement::NestedModule => !container.is_rec(),
-            Placement::SiblingModule | Placement::LaterFileUnopened => false,
+            Placement::SiblingModule => container == Container::AutoOpenInNamespace,
+            Placement::LaterFileUnopened => false,
             Placement::SameModule | Placement::LaterBlock | Placement::LaterFile => true,
         }
     }
@@ -272,6 +274,11 @@ struct Cell {
     control: bool,
     /// See [`unclaimed`].
     unclaimed: Option<u32>,
+    /// Where an augmentation is predicted out of scope at the call, the same
+    /// program calling `Zero 5`, which FCS must reject for the intrinsic's
+    /// arity: what shows the extension really is absent, since `Zero ()`
+    /// binds the intrinsic either way.
+    absence: Option<(Vec<(String, String)>, TextRange)>,
 }
 
 /// The issue under which committing the intrinsic `Demo.Calc.Zero` at the
@@ -404,6 +411,8 @@ fn cells() -> Vec<Cell> {
                             && placement == Placement::SameModule
                             && call == Call::Qualified,
                         unclaimed: unclaimed(head, placement),
+                        absence: (head != Head::None && !binds_extension)
+                            .then(|| write_cell(head, container, placement, call, true)),
                     });
                 }
             }
@@ -424,6 +433,18 @@ fn every_augmentation_head_agrees_with_fcs() {
 
     // Each cell is its own FCS project; the resident pool serves several at
     // once, so ask in parallel and grade in order.
+    let ask = |files: &[(String, String)]| {
+        let rel: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let (root, written) = temp_fs_tree("augmentation_head_grid", &rel);
+        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let fcs = parse_fcs_uses_project(&json, &written);
+        let _ = std::fs::remove_dir_all(&root);
+        (written, fcs)
+    };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let answers: Vec<std::sync::Mutex<Option<_>>> =
         all.iter().map(|_| std::sync::Mutex::new(None)).collect();
@@ -433,17 +454,9 @@ fn every_augmentation_head_agrees_with_fcs() {
                 loop {
                     let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let Some(cell) = all.get(i) else { break };
-                    let rel: Vec<(&str, &str)> = cell
-                        .files
-                        .iter()
-                        .map(|(p, s)| (p.as_str(), s.as_str()))
-                        .collect();
-                    let (root, written) = temp_fs_tree("augmentation_head_grid", &rel);
-                    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-                    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
-                    let fcs = parse_fcs_uses_project(&json, &written);
-                    let _ = std::fs::remove_dir_all(&root);
-                    *answers[i].lock().unwrap() = Some((written, fcs));
+                    let (written, fcs) = ask(&cell.files);
+                    let absence = cell.absence.as_ref().map(|(files, _)| ask(files).1);
+                    *answers[i].lock().unwrap() = Some((written, fcs, absence));
                 }
             });
         }
@@ -452,7 +465,7 @@ fn every_augmentation_head_agrees_with_fcs() {
     let mut failures = Vec::new();
     let mut entries = Vec::new();
     for (cell, answer) in all.iter().zip(answers) {
-        let (written, fcs) = answer.into_inner().unwrap().expect("every cell was asked");
+        let (written, fcs, absence) = answer.into_inner().unwrap().expect("every cell was asked");
         let rel: Vec<(&str, &str)> = cell
             .files
             .iter()
@@ -477,6 +490,21 @@ fn every_augmentation_head_agrees_with_fcs() {
                 cell.label, cell.files
             ));
             continue;
+        }
+        if let (Some((files, probe)), Some(absent)) = (&cell.absence, &absence) {
+            let at = absent
+                .iter()
+                .find(|f| f.path.file_name() == probe_path.file_name())
+                .and_then(|f| fcs_at(f, *probe));
+            let absent_errors = absent.iter().map(|f| f.errors.len()).sum::<usize>();
+            if absent_errors == 0 || at.is_some_and(|u| u.decl.is_some()) {
+                failures.push(format!(
+                    "  {} [PREMISE: extension in scope]\n    FCS:  {}\n    files: {files:?}",
+                    cell.label,
+                    render_fcs(at)
+                ));
+                continue;
+            }
         }
 
         let proj = resolve_project_files(&project(&rel), &env);

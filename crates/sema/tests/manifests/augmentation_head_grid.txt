@@ -151,8 +151,8 @@ Opened / AutoOpenInNamespace / NestedModule / Qualified | fcs Caller.fs:93:N.Ext
 Opened / AutoOpenInNamespace / NestedModule / Rooted | fcs Caller.fs:93:N.Ext.Zero:member | ours decline
 Opened / AutoOpenInNamespace / SameModule / Qualified | fcs Caller.fs:93:N.Ext.Zero:member | ours wrong (#1320)
 Opened / AutoOpenInNamespace / SameModule / Rooted | fcs Caller.fs:93:N.Ext.Zero:member | ours decline
-Opened / AutoOpenInNamespace / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
-Opened / AutoOpenInNamespace / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Opened / AutoOpenInNamespace / SiblingModule / Qualified | fcs Caller.fs:93:N.Ext.Zero:member | ours wrong (#1320)
+Opened / AutoOpenInNamespace / SiblingModule / Rooted | fcs Caller.fs:93:N.Ext.Zero:member | ours decline
 Opened / AutoOpenModule / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Opened / AutoOpenModule / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Opened / AutoOpenModule / LaterFile / Qualified | fcs Augment.fs:65:M.Zero:member | ours wrong (#1320)
@@ -255,8 +255,8 @@ Qualified / AutoOpenInNamespace / NestedModule / Qualified | fcs Caller.fs:84:N.
 Qualified / AutoOpenInNamespace / NestedModule / Rooted | fcs Caller.fs:84:N.Ext.Zero:member | ours decline
 Qualified / AutoOpenInNamespace / SameModule / Qualified | fcs Caller.fs:84:N.Ext.Zero:member | ours decline
 Qualified / AutoOpenInNamespace / SameModule / Rooted | fcs Caller.fs:84:N.Ext.Zero:member | ours decline
-Qualified / AutoOpenInNamespace / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
-Qualified / AutoOpenInNamespace / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Qualified / AutoOpenInNamespace / SiblingModule / Qualified | fcs Caller.fs:84:N.Ext.Zero:member | ours wrong (#1320)
+Qualified / AutoOpenInNamespace / SiblingModule / Rooted | fcs Caller.fs:84:N.Ext.Zero:member | ours decline
 Qualified / AutoOpenModule / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Qualified / AutoOpenModule / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Qualified / AutoOpenModule / LaterFile / Qualified | fcs Augment.fs:60:M.Zero:member | ours wrong (#1320)
@@ -359,8 +359,8 @@ Rooted / AutoOpenInNamespace / NestedModule / Qualified | fcs Caller.fs:91:N.Ext
 Rooted / AutoOpenInNamespace / NestedModule / Rooted | fcs Caller.fs:91:N.Ext.Zero:member | ours decline
 Rooted / AutoOpenInNamespace / SameModule / Qualified | fcs Caller.fs:91:N.Ext.Zero:member | ours decline
 Rooted / AutoOpenInNamespace / SameModule / Rooted | fcs Caller.fs:91:N.Ext.Zero:member | ours decline
-Rooted / AutoOpenInNamespace / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
-Rooted / AutoOpenInNamespace / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Rooted / AutoOpenInNamespace / SiblingModule / Qualified | fcs Caller.fs:91:N.Ext.Zero:member | ours decline
+Rooted / AutoOpenInNamespace / SiblingModule / Rooted | fcs Caller.fs:91:N.Ext.Zero:member | ours decline
 Rooted / AutoOpenModule / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Rooted / AutoOpenModule / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / AutoOpenModule / LaterFile / Qualified | fcs Augment.fs:67:M.Zero:member | ours decline
@@ -381,7 +381,7 @@ Rooted / InDemo / NestedModule / Qualified | fcs Caller.fs:81:Demo.Ext.Zero:memb
 Rooted / InDemo / NestedModule / Rooted | fcs Caller.fs:81:Demo.Ext.Zero:member | ours decline
 Rooted / InDemo / SameModule / Qualified | fcs Caller.fs:81:Demo.Ext.Zero:member | ours decline
 Rooted / InDemo / SameModule / Rooted | fcs Caller.fs:81:Demo.Ext.Zero:member | ours decline
-Rooted / InDemo / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+Rooted / InDemo / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InDemo / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InNamespace / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Rooted / InNamespace / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
@@ -395,7 +395,7 @@ Rooted / InNamespace / NestedModule / Qualified | fcs Caller.fs:78:N.Ext.Zero:me
 Rooted / InNamespace / NestedModule / Rooted | fcs Caller.fs:78:N.Ext.Zero:member | ours decline
 Rooted / InNamespace / SameModule / Qualified | fcs Caller.fs:78:N.Ext.Zero:member | ours decline
 Rooted / InNamespace / SameModule / Rooted | fcs Caller.fs:78:N.Ext.Zero:member | ours decline
-Rooted / InNamespace / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+Rooted / InNamespace / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InNamespace / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InNamespaceRec / BeforeHead / Qualified | fcs Caller.fs:111:N.Ext.Zero:member | ours wrong (#1334)
 Rooted / InNamespaceRec / BeforeHead / Rooted | fcs Caller.fs:118:N.Ext.Zero:member | ours decline
@@ -409,7 +409,7 @@ Rooted / InNamespaceRec / NestedModule / Qualified | fcs SemaAssemblyEnvFixture:
 Rooted / InNamespaceRec / NestedModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InNamespaceRec / SameModule / Qualified | fcs Caller.fs:82:N.Ext.Zero:member | ours decline
 Rooted / InNamespaceRec / SameModule / Rooted | fcs Caller.fs:82:N.Ext.Zero:member | ours decline
-Rooted / InNamespaceRec / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+Rooted / InNamespaceRec / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InNamespaceRec / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InRecDemo / BeforeHead / Qualified | fcs Caller.fs:114:Demo.Ext.Zero:member | ours wrong (#1334)
 Rooted / InRecDemo / BeforeHead / Rooted | fcs Caller.fs:121:Demo.Ext.Zero:member | ours decline
@@ -423,7 +423,7 @@ Rooted / InRecDemo / NestedModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.
 Rooted / InRecDemo / NestedModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InRecDemo / SameModule / Qualified | fcs Caller.fs:85:Demo.Ext.Zero:member | ours decline
 Rooted / InRecDemo / SameModule / Rooted | fcs Caller.fs:85:Demo.Ext.Zero:member | ours decline
-Rooted / InRecDemo / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+Rooted / InRecDemo / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / InRecDemo / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / Module / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Rooted / Module / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline

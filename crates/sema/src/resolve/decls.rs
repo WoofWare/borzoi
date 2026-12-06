@@ -2093,11 +2093,12 @@ impl<'a> Resolver<'a> {
     /// matches nothing written; the local form is what fires there.
     ///
     /// A [rooted](AugmentationHead::Rooted) head names its path from the root
-    /// whatever the container, so its local form is that path, and it records
-    /// no file-wide form: the local one already covers the declaring module
-    /// and the modules nested in it, where the extension is in scope, and a
-    /// file-wide one would also withhold in a sibling module, where it is not.
-    /// Later files read [`Self::augmentation_head_decl_path`].
+    /// whatever the container, so both forms are that path, recorded in an
+    /// anonymous file too. The file-wide form reaches every later module of
+    /// the file, as an `[<AutoOpen>]` module's extension does; in a sibling
+    /// module that cannot see the extension it withholds a call FCS binds to
+    /// the intrinsic member, a sound decline (#1329). Later files read
+    /// [`Self::augmentation_head_decl_path`].
     ///
     /// Either form starts at the head and is inherited by nested modules,
     /// which a `rec` group scopes otherwise (#1334): a call ahead of the head
@@ -2108,6 +2109,7 @@ impl<'a> Resolver<'a> {
         let names = self.assemblies.names();
         match head {
             AugmentationHead::Rooted(segs) => {
+                self.index.augmentation_head_exports.insert(names, segs);
                 self.lexical.augmentation_head_locals.insert(names, segs);
             }
             AugmentationHead::Relative(segs) => {
