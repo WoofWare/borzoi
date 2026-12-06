@@ -306,6 +306,11 @@ fn unclaimed(head: Head, placement: Placement) -> Option<u32> {
     }
 }
 
+/// The start of FCS's diagnostic for `Demo.Calc.Zero 5` where only the
+/// intrinsic `Zero ()` is in scope.
+const INTRINSIC_ARITY_ERROR: &str =
+    "The member or object constructor 'Zero' takes 0 argument(s) but is here given 1.";
+
 /// Whether `res` is the fixture's intrinsic `Demo.Calc.Zero`, the one wrong
 /// target [`unclaimed`] excuses.
 fn is_intrinsic_zero(env: &AssemblyEnv, res: Resolution) -> bool {
@@ -496,10 +501,23 @@ fn every_augmentation_head_agrees_with_fcs() {
                 .iter()
                 .find(|f| f.path.file_name() == probe_path.file_name())
                 .and_then(|f| fcs_at(f, *probe));
-            let absent_errors = absent.iter().map(|f| f.errors.len()).sum::<usize>();
-            if absent_errors == 0 || at.is_some_and(|u| u.decl.is_some()) {
+            // Exactly the intrinsic's arity error, at a call FCS still binds
+            // to the intrinsic: nothing else may explain the failure.
+            let absent_errors: Vec<&std::sync::Arc<str>> =
+                absent.iter().flat_map(|f| &f.errors).collect();
+            let arity_only = matches!(
+                absent_errors.as_slice(),
+                [only] if only.starts_with(INTRINSIC_ARITY_ERROR)
+            );
+            let binds_intrinsic = at.is_some_and(|u| {
+                u.decl.is_none()
+                    && u.assembly.as_deref() == Some("SemaAssemblyEnvFixture")
+                    && u.full_name.as_deref() == Some("Demo.Calc.Zero")
+            });
+            if !arity_only || !binds_intrinsic {
                 failures.push(format!(
-                    "  {} [PREMISE: extension in scope]\n    FCS:  {}\n    files: {files:?}",
+                    "  {} [PREMISE: extension in scope]\n    FCS:  {}\n    errors: \
+                     {absent_errors:?}\n    files: {files:?}",
                     cell.label,
                     render_fcs(at)
                 ));
@@ -519,7 +537,20 @@ fn every_augmentation_head_agrees_with_fcs() {
         // binder's own range is a definition, which FCS records apart.
         let mut wrong_call = false;
         for (range, res) in proj.file(probe_idx).resolutions() {
-            if matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
+            if matches!(res, Resolution::Deferred(_)) {
+                continue;
+            }
+            // `Unresolved` claims the name is absent, wrong wherever FCS
+            // resolved it.
+            if matches!(res, Resolution::Unresolved) {
+                if let Some(u) = fcs_at(fu, *range) {
+                    failures.push(format!(
+                        "  {} [UNRESOLVED at {range:?}]\n    FCS:  {}\n    files: {:?}",
+                        cell.label,
+                        render_fcs(Some(u)),
+                        cell.files
+                    ));
+                }
                 continue;
             }
             let (start, end) = (usize::from(range.start()), usize::from(range.end()));
