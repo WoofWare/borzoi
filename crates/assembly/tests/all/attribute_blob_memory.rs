@@ -59,14 +59,6 @@ fn parse_holds_a_shared_attribute_blob_once() {
     );
     let bound = allowance(bytes.len());
     assert!(SHARED_ROWS * SHARED_BLOB_BYTES > 16 * bound);
-    // And the parse keeps every row, each with the whole blob: a reader that
-    // dropped or merged rows would hold less without sharing anything.
-    let kept = type_attribute_blob_lengths(&bytes, "", "Subject");
-    assert_eq!(kept.len(), SHARED_ROWS, "the attribute rows a parse keeps");
-    assert!(
-        kept.iter().all(|&len| len > SHARED_BLOB_BYTES),
-        "each kept attribute holds the shared blob: {kept:?}"
-    );
 
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("shared_attribute_blob.dll");
@@ -75,13 +67,23 @@ fn parse_holds_a_shared_attribute_blob_once() {
 
     match stack_probe::run_case_limited(CHILD, CASE_VAR, case, CASE_TIMEOUT) {
         Limited::Survived(facts) => {
-            let peak: usize = facts
-                .strip_prefix("peak=")
-                .and_then(|n| n.parse().ok())
-                .unwrap_or_else(|| panic!("an unreadable report: {facts:?}"));
+            let report = Report::read(&facts);
             assert!(
-                peak <= bound,
-                "parsing held {peak} bytes past the file, more than {bound}"
+                report.peak <= bound,
+                "parsing held {} bytes past the file, more than {bound}",
+                report.peak
+            );
+            // The measured parse kept every row, each with the whole blob: a
+            // reader that dropped or merged rows would hold less without
+            // sharing anything.
+            assert_eq!(
+                report.rows, SHARED_ROWS,
+                "the attribute rows the parse kept"
+            );
+            assert!(
+                report.shortest > SHARED_BLOB_BYTES,
+                "each kept attribute holds the shared blob; the shortest is {} bytes",
+                report.shortest
             );
         }
         Limited::OutOfMemory => panic!(
@@ -107,6 +109,43 @@ fn probe_child() {
     let view = Ecma335Assembly::parse(&bytes).expect("the fixture parses");
     let peak = alloc_limit::peak_bytes() - baseline;
     alloc_limit::limit_live_bytes(usize::MAX);
-    drop(view);
-    stack_probe::report(&format!("peak={peak}"));
+    let kept = type_attribute_blob_lengths(&view, "", "Subject");
+    let report = Report {
+        peak,
+        rows: kept.len(),
+        shortest: kept.iter().copied().min().unwrap_or(0),
+    };
+    stack_probe::report(&report.spell());
+}
+
+/// What the child saw: the most it held past the file while parsing, and the
+/// attribute rows that parse kept on `Subject`, with the shortest blob among
+/// them.
+struct Report {
+    peak: usize,
+    rows: usize,
+    shortest: usize,
+}
+
+impl Report {
+    fn spell(&self) -> String {
+        format!(
+            "peak={} rows={} shortest={}",
+            self.peak, self.rows, self.shortest
+        )
+    }
+
+    fn read(facts: &str) -> Self {
+        let field = |key: &str| -> usize {
+            facts
+                .split(' ')
+                .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
+                .unwrap_or_else(|| panic!("no {key} in the report {facts:?}"))
+        };
+        Self {
+            peak: field("peak"),
+            rows: field("rows"),
+            shortest: field("shortest"),
+        }
+    }
 }

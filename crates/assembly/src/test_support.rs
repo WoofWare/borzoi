@@ -149,18 +149,21 @@ pub struct NormalisedGenericParameter {
 // The reader's own model
 // ============================================================================
 
-/// The byte lengths of the custom-attribute `Value` blobs that a parse of
-/// `bytes` keeps on the type `namespace.name`, in row order. It is for a test
+/// The byte lengths of the custom-attribute `Value` blobs that the parse
+/// `view` keeps on the type `namespace.name`, in row order. It is for a test
 /// that must see which attribute rows the reader kept, which the projection
 /// does not show.
 ///
 /// # Panics
 ///
-/// If `bytes` does not parse, or declares no type of that name, or more than
-/// one.
-pub fn type_attribute_blob_lengths(bytes: &[u8], namespace: &str, name: &str) -> Vec<usize> {
-    let image = crate::reader::parse(bytes).expect("the assembly parses");
-    let mut types = image
+/// If `view` declares no type of that name, or more than one.
+pub fn type_attribute_blob_lengths(
+    view: &crate::Ecma335Assembly,
+    namespace: &str,
+    name: &str,
+) -> Vec<usize> {
+    let mut types = view
+        .image()
         .type_defs
         .iter()
         .filter(|t| t.name.namespace == namespace && t.name.name == name);

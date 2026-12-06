@@ -122,6 +122,13 @@ impl Ecma335Assembly {
     pub(crate) fn image_mut(&mut self) -> &mut Image {
         &mut self.image
     }
+
+    /// The decoded image, for test support that reads the reader's own model
+    /// of this very parse (`crate::test_support::type_attribute_blob_lengths`).
+    #[cfg(feature = "test-support")]
+    pub(crate) fn image(&self) -> &Image {
+        &self.image
+    }
 }
 
 impl EcmaView for Ecma335Assembly {
