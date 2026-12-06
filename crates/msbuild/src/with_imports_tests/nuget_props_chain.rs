@@ -5,7 +5,7 @@
 //! the chain lights up because the walker seeds the toolset properties
 //! (`MSBuildToolsPath` etc.) at SDK resolution and evaluates the two
 //! property functions `NuGet.props` uses. The real-SDK differential
-//! fixtures in `tests/fsproj_packageref_diff.rs` pin the same behaviour
+//! fixtures in `tests/all/fsproj_packageref_diff.rs` pin the same behaviour
 //! against `dotnet msbuild`.
 
 use super::*;

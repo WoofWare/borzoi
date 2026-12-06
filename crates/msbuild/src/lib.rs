@@ -2002,7 +2002,7 @@ fn validate_inputs(extra_properties: &HashMap<String, String>) -> Result<(), Par
     // name, or is reserved (`MSB4177` from the command line), and evaluates
     // nothing. Honouring such a key would commit a value the real build never
     // has: the caller's in place of the path-derived `MSBuildProjectName`, or
-    // of the seeded `MSBuildAssemblyVersion`. `tests/reserved_global_diff.rs`
+    // of the seeded `MSBuildAssemblyVersion`. `tests/all/reserved_global_diff.rs`
     // holds this verdict to MSBuild's, name for name. Sorted, so that which
     // key the error names does not depend on the map's iteration order.
     let mut keys: Vec<&String> = extra_properties.keys().collect();

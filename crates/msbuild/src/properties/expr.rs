@@ -499,7 +499,7 @@ pub(super) enum Failure {
 /// compute: their value is the host's (`$([System.Runtime.InteropServices.
 /// RuntimeInformation]::ProcessArchitecture)`, which real `Directory.Build.
 /// props` files compare), but no evaluation throws on them. Each is held to
-/// MSBuild by `tests/condition_diff.rs`'s
+/// MSBuild by `tests/all/condition_diff.rs`'s
 /// `host_properties_are_values_msbuild_does_not_throw_on`. The type and the
 /// member are matched as MSBuild matches them, without case.
 const NON_THROWING_PROPERTIES: &[(&str, &[&str])] = &[(
@@ -662,7 +662,7 @@ pub(super) fn evaluate(
 /// 10,000 (`msbuild-condition-oracle`, SDK 10.0.401). A decline makes no claim,
 /// so any bound is sound. This one is far beyond what a project writes, and an
 /// eighth of the depth at which a debug build overflows a 2 MiB thread (about
-/// 250 levels, at some 8 KiB of frames each). `tests/deep_nesting.rs` holds the
+/// 250 levels, at some 8 KiB of frames each). `tests/all/deep_nesting.rs` holds the
 /// bound to MSBuild on both sides and drives far deeper input on that thread.
 pub const MAX_EXPRESSION_NESTING: usize = 32;
 
@@ -919,7 +919,7 @@ fn eval_string_member(
 /// `ToString(fieldCount)` is the first `fieldCount` components joined with
 /// `.`, for a count spelled as one ASCII digit no larger than the number of
 /// components (.NET throws past it). Every other spelling of the count
-/// declines. `tests/version_to_string_diff.rs` holds it to MSBuild (#1219): every
+/// declines. `tests/all/version_to_string_diff.rs` holds it to MSBuild (#1219): every
 /// .NET SDK derives `_MSBuildVersionMajorMinor` as
 /// `[System.Version]::Parse('$(MSBuildVersion)').ToString(2)`.
 fn eval_version_member(components: &[i64], member: &Member<'_>) -> Result<Value, Failure> {
@@ -1792,7 +1792,7 @@ fn eval_str_template(
 /// quotes. An unquoted `null`, in any case, is no path: MSBuild binds it to a
 /// null argument, which the path functions throw on, where a quoted one
 /// names a file (probed, `msbuild-condition-oracle`, SDK 10.0.401,
-/// `tests/condition_diff.rs`).
+/// `tests/all/condition_diff.rs`).
 fn path_args_are_bare(args: &[&str]) -> bool {
     args.iter()
         .all(|a| only_bare_property_refs(a) && !a.trim().eq_ignore_ascii_case("null"))

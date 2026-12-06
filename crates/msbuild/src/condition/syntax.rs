@@ -6,7 +6,7 @@
 //! parse reads text, not values: a parse error makes the condition illegal
 //! whatever the properties hold and however `And`/`Or` would have
 //! short-circuited (`false And (tr ue)` and `true Or 'abc` are both rejected;
-//! `tests/condition_diff.rs` pins them). That is what makes this half of
+//! `tests/all/condition_diff.rs` pins them). That is what makes this half of
 //! [`super::Outcome::Illegal`] independent of values.
 //!
 //! This is a port of the syntax alone, token for token and production for
@@ -43,7 +43,7 @@ pub(super) enum Syntax {
 
 /// Most tokens the port scans before it stops with [`Syntax::Unknown`].
 /// MSBuild evaluates 10,000 nested parentheses without overflowing
-/// (`tests/deep_nesting.rs`), some 40,000 frames of its parser; this many
+/// (`tests/all/deep_nesting.rs`), some 40,000 frames of its parser; this many
 /// tokens is far fewer frames than that whatever their shape.
 const MAX_TOKENS: usize = 4096;
 

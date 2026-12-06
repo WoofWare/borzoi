@@ -1057,7 +1057,7 @@ mod tests {
         // collapsing to a canonical absolute path. So an absolute exclude
         // does NOT cross-match a `../shared/*.fs` include — both siblings
         // survive. This is verified against real MSBuild by the
-        // parent-relative corners of `tests/glob_msbuild_diff.rs`; the contrast (a same-frame relative
+        // parent-relative corners of `tests/all/glob_msbuild_diff.rs`; the contrast (a same-frame relative
         // exclude *does* filter) is `parent_relative_glob_honours_exclude`
         // above.
         let tmp = TempDir::new().unwrap();
@@ -1085,7 +1085,7 @@ mod tests {
         // real `a*b` directory and must not let the `*` in the name match a
         // sibling `axb`. Folding base_dir into the glob string would
         // over-match the sibling. Pinned against real MSBuild by the
-        // literal-base corner of `tests/glob_msbuild_diff.rs`.
+        // literal-base corner of `tests/all/glob_msbuild_diff.rs`.
         let tmp = TempDir::new().unwrap();
         let proj = tmp.path().join("a*b");
         let sibling = tmp.path().join("axb");

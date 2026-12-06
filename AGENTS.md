@@ -125,9 +125,12 @@ A survivor is killed with a test where one belongs; only a mutant no test
 
 ## One test binary per crate
 
-`cst`, `sema`, `assembly`, `nuget` and `lsp` each have exactly one integration-test
-target, `tests/all/main.rs`, whose submodules are the case groups. One binary
-links once per change and spawns one resident oracle, not one per group.
+`cst`, `sema`, `assembly`, `nuget`, `msbuild` and `lsp` each have exactly one
+integration-test target, `tests/all/main.rs`, whose submodules are the case
+groups. One binary links once per change, starts what its groups share (a
+resident oracle, a built tool) once rather than once per group, and runs every
+group's cases side by side, where `cargo test` would run separate binaries one
+after another.
 
 So **add a case group as `tests/all/<group>.rs` plus a `mod <group>;` line in
 `main.rs`**, not as a new `tests/*.rs`, and run one group with
@@ -135,7 +138,7 @@ So **add a case group as `tests/all/<group>.rs` plus a `mod <group>;` line in
 `all_case_groups_are_declared` test fails, naming the file, on an undeclared
 group or a stray test target beside `all/`.
 
-Two things the single binary made sharp, both handled in
+Three things the single binary made sharp, all handled in
 `borzoi_oracle_harness`, and worth knowing before you add to a harness:
 
 - **The panic hook is process-global**, so `clippy.toml` bans swapping it;
@@ -146,6 +149,9 @@ Two things the single binary made sharp, both handled in
   process-wide budget, not per-pool. For the same reason `try_request` refuses,
   unsent, a request that is blank or holds a line break
   (`BatchFailure::NotOneLine`).
+- **A measurement of the process is every group's**: the counting allocator's
+  peak and limit (`alloc_limit`) see every thread, so a case that reads or
+  sets them runs alone in a child copy of the binary (`stack_probe`).
 
 Don't switch the runner to cargo-nextest: separate test binaries defeat the
 batching.

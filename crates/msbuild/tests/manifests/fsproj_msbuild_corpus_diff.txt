@@ -1,6 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test fsproj_msbuild_corpus_diff -- --ignored
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all fsproj_msbuild_corpus_diff:: -- --ignored
 .github/skills/fsharp-diagnostics/server/FSharpDiagServer.fsproj	compile=match | project_references=match | package_references=decline(package_references_uncertain: DirectoryPackagesProps) | framework_references=decline(package_references_uncertain: DirectoryPackagesProps) | target_frameworks=match | lang_version=match
 buildtools/AssemblyCheck/AssemblyCheck.fsproj	compile=match | project_references=decline(project_references_uncertain) | package_references=decline(package_references_uncertain: PackageVersion) | framework_references=decline(package_references_uncertain: PackageVersion) | target_frameworks=match | lang_version=match
 buildtools/checkpackages/FSharp.Compiler.Service_notshipped.fsproj	compile=decline(items_uncertain: condition Unsupported) | project_references=decline(project_references_uncertain) | package_references=decline(package_references_uncertain: Diagnostic(UnsupportedCondition)) | framework_references=decline(package_references_uncertain: Diagnostic(UnsupportedCondition)) | target_frameworks=match | lang_version=decline(LangVersion untrusted)

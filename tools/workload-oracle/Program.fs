@@ -1,7 +1,7 @@
 /// Differential-test oracle over the real MSBuild workload SDK resolver
 /// (test-only; never shipped in the LSP). `crates/msbuild`'s
 /// `sdk_resolver/workloads.rs` reimplements what this resolver answers for the
-/// two workload locator SDKs, and `crates/msbuild/tests/workload_locator_diff.rs`
+/// two workload locator SDKs, and `crates/msbuild/tests/all/workload_locator_diff.rs`
 /// holds it to this tool.
 ///
 /// Usage: `workload-oracle --sdk <sdk-dir>`, where `<sdk-dir>` is one .NET

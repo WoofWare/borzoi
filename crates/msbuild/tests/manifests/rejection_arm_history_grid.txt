@@ -1,6 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test rejection_generative_diff arm_history_grid
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all rejection_generative_diff::arm_history_grid
 # Each entry is a grid cell where, in some history, the walk commits on a project MSBuild rejects over a value the walk does not hold (#1051) or in a text it does not model (#1094), or withdraws a project MSBuild evaluates: the decline's cost. Its value is each history's verdict, in HISTORIES' order (`-` for none).
 gated / 'É' == 'Ê' / body / $(B[9]) / A=off / B=1.0	withdraws a project MSBuild evaluates | withdraws a project MSBuild evaluates | withdraws a project MSBuild evaluates | withdraws a project MSBuild evaluates
 gated / 'É' == 'Ê' / body / $(B[9]) / A=off / B=a	withdraws a project MSBuild evaluates | withdraws a project MSBuild evaluates | withdraws a project MSBuild evaluates | withdraws a project MSBuild evaluates

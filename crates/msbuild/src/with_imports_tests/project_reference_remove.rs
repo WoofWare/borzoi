@@ -10,7 +10,7 @@
 //! ```
 //!
 //! Every expectation here was pinned against `dotnet msbuild -getItem` on a
-//! scratch layout (2026-11-11); `tests/fsproj_project_reference_remove_diff.rs`
+//! scratch layout (2026-11-11); `tests/all/fsproj_project_reference_remove_diff.rs`
 //! holds the generated space to the real evaluator.
 
 use super::*;

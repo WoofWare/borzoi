@@ -1,6 +1,6 @@
 //! `MSBuildStartupDirectory`, seeded from the `startup_directory` an
 //! evaluation of a launched process supplies ([`crate::parse_fsproj_probed`]).
-//! What it reads is held to MSBuild by `tests/startup_directory_diff.rs`; this
+//! What it reads is held to MSBuild by `tests/all/startup_directory_diff.rs`; this
 //! module holds the rules that differential cannot reach: the name is
 //! reserved, so neither a global nor the environment displaces the seed, the
 //! seed's resolution is in the read set, and a directory the walk cannot

@@ -95,7 +95,7 @@ automates the whole class:
   printf '%s\n' '{"op":"eval","condition":"6.0.0.0 > 6"}' \
     | nix develop -c tools/msbuild-condition-oracle/bin/Release/net10.0/msbuild-condition-oracle
   ```
-- **`crates/msbuild/tests/condition_diff.rs`** — hand-picked corners plus a
+- **`crates/msbuild/tests/all/condition_diff.rs`** — hand-picked corners plus a
   fixed-seed generative sweep, and **`condition_properties.rs`** — a proptest
   that shrinks divergences to a minimal witness. Both assert
   *certain-implies-exact*: whenever our evaluator commits to `True`/`False`,
@@ -104,8 +104,8 @@ automates the whole class:
   The evaluator is reached through the `test-support`-feature `test_support`
   module. Run them with:
   ```sh
-  nix develop -c cargo test -p borzoi-msbuild --test condition_diff
-  nix develop -c cargo test -p borzoi-msbuild --test condition_properties
+  nix develop -c cargo test -p borzoi-msbuild --test all condition_diff::
+  nix develop -c cargo test -p borzoi-msbuild --test all condition_properties::
   ```
 
 When you pin a new behaviour, prefer adding it to `condition_diff.rs`'s corner

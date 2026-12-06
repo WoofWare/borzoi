@@ -549,7 +549,7 @@ fn both_walkers(body: &str) -> [ParsedProject; 2] {
 
 #[test]
 fn an_illegal_condition_msbuild_evaluates_is_rejected() {
-    // Each pinned in `tests/condition_diff.rs`'s
+    // Each pinned in `tests/all/condition_diff.rs`'s
     // `where_msbuild_evaluates_a_condition`.
     for body in [
         // A syntax error, however the rest decides.
@@ -597,9 +597,9 @@ fn an_illegal_condition_msbuild_evaluates_is_rejected() {
 /// A property function MSBuild throws on (MSB4184) on values the walk is
 /// certain of, wherever MSBuild evaluates it: a condition, a property body,
 /// an item's `Include` or metadata (#1009). Each pinned in
-/// `tests/fsproj_property_table_diff.rs`'s
+/// `tests/all/fsproj_property_table_diff.rs`'s
 /// `property_functions_msbuild_throws_on_reject_where_it_evaluates_them` or
-/// `tests/condition_diff.rs`'s corners.
+/// `tests/all/condition_diff.rs`'s corners.
 #[test]
 fn a_property_function_msbuild_throws_on_is_rejected() {
     for body in [
@@ -697,7 +697,7 @@ fn a_namespace_declaration_is_named_with_its_value() {
 
 /// What the walk reads a property function's inputs as must be MSBuild's
 /// before a throw on them is a claim, and the text must be one MSBuild
-/// expands: each of these evaluates in MSBuild (`tests/condition_diff.rs`'s
+/// expands: each of these evaluates in MSBuild (`tests/all/condition_diff.rs`'s
 /// `where_msbuild_evaluates_a_text` and corners).
 #[test]
 fn a_throw_on_text_msbuild_reads_otherwise_is_none() {

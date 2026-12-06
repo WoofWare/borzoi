@@ -23,8 +23,8 @@ test-support = ["dep:borzoi-spawn"]
 
 [dev-dependencies]
 # Self-reference activates the `test-support` feature when building the
-# crate for its own integration tests, so `tests/condition_diff.rs` and
-# `tests/condition_properties.rs` can reach the evaluator without a
+# crate for its own integration tests, so `tests/all/condition_diff.rs` and
+# `tests/all/condition_properties.rs` can reach the evaluator without a
 # `--features` flag on the test command (same trick as the assembly crate).
 borzoi-msbuild = { path = ".", features = ["test-support"] }
 # The resident `msbuild-condition-oracle` driver (`BatchChild`) and the bounded

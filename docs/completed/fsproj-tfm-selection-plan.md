@@ -286,7 +286,7 @@ projects moved from *matched* to *declined* (corpus facets 33→30, divergences
 `Regex::Replace`) rather than being a blanket refusal; the previous matches were
 luck, not capability.
 
-Guarded by `tests/fsproj_derived_tfm_diff.rs` — a generative differential over
+Guarded by `tests/all/fsproj_derived_tfm_diff.rs` — a generative differential over
 {SDK kind × TFM spelling × pre-set pair × read position} against the real
 evaluator. It exists because three review rounds of hand-written fixtures each
 asserted behaviour real MSBuild does not have; see its module docs.
@@ -295,7 +295,7 @@ asserted behaviour real MSBuild does not have; see its module docs.
   `.targets`, so a bare `<Project>` with no `Sdk` attribute and no `<Import>`
   gets neither. The walker splices both unconditionally, and for such a document
   therefore commits values MSBuild's property table does not contain — a wrong
-  commit, measured by `tests/fsproj_derived_tfm_diff.rs` (which excludes it by
+  commit, measured by `tests/all/fsproj_derived_tfm_diff.rs` (which excludes it by
   not planting witnesses at those positions under its SDK-less arm, and says so).
   The targets side was fixable by walking `Sdk.targets` first and splicing only
   if the chain did not; the props side is not, because the splice has to happen

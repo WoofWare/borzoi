@@ -1723,7 +1723,7 @@ So A₁.3b's work, in order, is:
    `test_support::parse_fsproj_reads`), which the walk resolves through the
    observer and splices raw. The public entry points, which the LSP serves
    from, take no such directory, so a served evaluation never carries a
-   guessed one. `tests/startup_directory_diff.rs` holds the value to MSBuild
+   guessed one. `tests/all/startup_directory_diff.rs` holds the value to MSBuild
    started in chosen directories (links, a space, `;`, `%20`, `$`), and holds
    a walk with no directory to committing nothing that moves with it. When
    A₁ gets a runtime entry point, that entry point takes the directory from

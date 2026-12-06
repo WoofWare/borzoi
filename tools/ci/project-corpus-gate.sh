@@ -149,7 +149,7 @@ run_step() { # name
       # `restore_cone_reads_projects.txt`.
       nix develop --command env \
         BORZOI_PROJECT_LIST="$BORZOI_PROJECT_LIST" \
-        cargo test -p borzoi-msbuild --test restore_cone_census pinned_projects \
+        cargo test -p borzoi-msbuild --test all restore_cone_census::pinned_projects \
         -- --ignored --nocapture
       ;;
     xml-doc-source)

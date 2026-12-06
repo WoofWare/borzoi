@@ -236,7 +236,7 @@ parse first, query views afterwards. Gospel principle 1 (local
 reasoning): the function does one thing, takes the value it needs, and
 returns the answer.
 
-**Oracle.** [`tests/fsproj_target_frameworks_diff.rs`](../../crates/msbuild/tests/fsproj_target_frameworks_diff.rs)
+**Oracle.** [`tests/all/fsproj_target_frameworks_diff.rs`](../../crates/msbuild/tests/all/fsproj_target_frameworks_diff.rs)
 runs `dotnet msbuild -getProperty:TargetFrameworks,TargetFramework`
 against the vendored F# corpus and asserts byte-equal enumeration for
 the three fixtures that exercise multi-TFM shapes (`FSharp.Core` Proto
@@ -246,7 +246,7 @@ sidestep an orthogonal import-resolution gap (`eng/TargetFrameworks.props`
 isn't chased end-to-end yet); that priming is the only deviation from
 plain MSBuild equivalence and is documented inline.
 
-**Broad corpus oracle.** [`tests/fsproj_msbuild_corpus_diff.rs`](../../crates/msbuild/tests/fsproj_msbuild_corpus_diff.rs)
+**Broad corpus oracle.** [`tests/all/fsproj_msbuild_corpus_diff.rs`](../../crates/msbuild/tests/all/fsproj_msbuild_corpus_diff.rs)
 is an ignored, focused MSBuild corpus runner. It recursively discovers real
 `.fsproj` files, evaluates them through `parse_fsproj_with_imports` with SDK
 resolution wired from `global.json` / `$DOTNET_ROOT` / `$NUGET_PACKAGES`, and
@@ -259,7 +259,7 @@ symbol), so project-authored omissions still surface as divergences.
 Run it under `nix develop` with:
 
 ```text
-cargo test -p borzoi-msbuild --test fsproj_msbuild_corpus_diff -- --ignored --nocapture
+cargo test -p borzoi-msbuild --test all fsproj_msbuild_corpus_diff:: -- --ignored --nocapture
 ```
 
 Use `BORZOI_MSBUILD_CORPUS` (default fallback: `BORZOI_CORPUS`) or

@@ -1,7 +1,7 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
-#          path_fixup_expansion_diff fixed_seed_sweep_regresses_nothing_main_answers
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+#          path_fixup_expansion_diff::fixed_seed_sweep_regresses_nothing_main_answers
 case0017 pu	Environment/Index from cwd-empty,cwd-seg,cwd-obj
 case0017 rd	Environment/Index from cwd-empty,cwd-seg,cwd-obj
 case0017 s:cwd-empty	Environment/Index from cwd-empty,cwd-seg,cwd-obj

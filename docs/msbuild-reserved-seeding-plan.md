@@ -41,7 +41,7 @@ Two things were wrong with that.
 
 ## The measurement
 
-`crates/msbuild/tests/sdk_chain_decline_attribution.rs`, against the pinned SDK
+`crates/msbuild/tests/all/sdk_chain_decline_attribution.rs`, against the pinned SDK
 **10.0.401** (measured 2026-10-25). It does not classify declines. It runs the census's own population
 under three property tables and reports the steps between them:
 
@@ -179,7 +179,7 @@ and writes on every SDK chain. `MSBuildAssemblyVersion` gates
 must decide (`docs/nuget-dgspec-boundary-plan.md`, A₁.3b). Both are MSBuild's
 compiled-in product version (`17.0`, `18.0`), so one table keyed on the SDK's
 version directory serves both (`toolset_product_version` in `evaluator.rs`),
-and `tests/toolset_visual_studio_version_diff.rs` holds each to the MSBuild of
+and `tests/all/toolset_visual_studio_version_diff.rs` holds each to the MSBuild of
 every installed SDK. An SDK the table has not probed gets no seed.
 `MSBuildAssemblyVersion` is not the MSBuild assembly's version:
 `Microsoft.Build.dll` is `15.1.0.0` under SDK 10.0.401, where the property
@@ -207,7 +207,7 @@ served evaluation never carries a guessed startup directory, by construction.
 Where it is supplied, the walk seeds the directory as the file system resolves
 it (MSBuild reports the physical directory, not a symlink to it), raw as the
 `MSBuildThisFile*` names are (a directory named `a%20b;c` reads `…/a b;c`), on
-Unix only; `tests/startup_directory_diff.rs` holds both rules to MSBuild started
+Unix only; `tests/all/startup_directory_diff.rs` holds both rules to MSBuild started
 in chosen directories.
 
 That matters beyond the one name, because it refutes the framing the census

@@ -63,7 +63,7 @@ gpt62/codex4.log#1	tools/msbuild-condition-oracle/Program.fs	none: build-logic	b
 gpt62/codex4.log#2	crates/oracle-harness/src/msbuild_oracle.rs	value.self-set-property	branch: fsc-args-1007	Keep the force-recompile property out of authoritative builds
 gpt62/codex4.log#3	crates/oracle-harness/src/msbuild_oracle.rs	spelling.through-link	branch: fsc-args-1007	Build the requested project path without resolving its symlink
 gpt62/codex4.log#4	crates/oracle-harness/src/msbuild_oracle.rs	name.list-separator	branch: fsc-args-1007	Prevent commas from splitting a caller's global property
-gpt62/codex4.log#7	crates/msbuild/tests/fsc_args_oracle_calibration.rs	name.percent-escape	branch: fsc-args-1007	Unescape only the response-file side of the calibration
+gpt62/codex4.log#7	crates/msbuild/tests/all/fsc_args_oracle_calibration.rs	name.percent-escape	branch: fsc-args-1007	Unescape only the response-file side of the calibration
 gpt62/codex5.log#1	crates/oracle-harness/src/msbuild_oracle.rs	value.self-set-property	branch: fsc-args-1007	Request task inputs without changing the build environment
 gpt62/codex5.log#2	crates/oracle-harness/src/msbuild_oracle.rs	spelling.dotdot	branch: fsc-args-1007	Match project paths after MSBuild's lexical normalization
 gpt62/codex5.log#3	tools/msbuild-condition-oracle/Program.fs	env.compiler-selector	branch: fsc-args-1007	Distinguish a logged compiler command from a successful launch

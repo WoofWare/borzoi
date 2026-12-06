@@ -4,7 +4,7 @@
 > project evaluates through the **real** SDK import chain with a *certain*
 > dependency set (`package_references_uncertain == false`, net10.0 fixture: 0
 > causes). The five `sdk_style_*` acceptance fixtures in
-> [`fsproj_packageref_diff.rs`](../crates/msbuild/tests/fsproj_packageref_diff.rs)
+> [`fsproj_packageref_diff.rs`](../crates/msbuild/tests/all/fsproj_packageref_diff.rs)
 > run un-ignored against `dotnet msbuild -getItem`. This was the last 4b
 > increment of [`nuget-restore-plan.md`](../nuget-restore-plan.md); the
 > property-expression prerequisite
@@ -45,7 +45,7 @@
 
 ## Acceptance gate & ratchet
 
-`crates/msbuild/tests/sdk_chain_expression_census.rs` takes every `$(…)` call
+`crates/msbuild/tests/all/sdk_chain_expression_census.rs` takes every `$(…)` call
 expression and `Condition` from the pinned SDK's own `.props`/`.targets` and
 runs each through the evaluator against the MSBuild oracle, asserting
 certain-implies-exact plus coverage ratchet floors (declined shapes print

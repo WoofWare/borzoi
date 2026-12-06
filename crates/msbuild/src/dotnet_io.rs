@@ -18,7 +18,7 @@
 //! A path whose full form ends in a separator is no file to `File.Exists`,
 //! and `Directory.Exists` asks `stat`, which follows a final link before
 //! looking for a directory. All of this is oracle-pinned through `Exists()`
-//! (`tests/condition_diff.rs`, `exists_matches_msbuild_over_a_generated_tree`).
+//! (`tests/all/condition_diff.rs`, `exists_matches_msbuild_over_a_generated_tree`).
 
 use std::path::{Path, PathBuf};
 

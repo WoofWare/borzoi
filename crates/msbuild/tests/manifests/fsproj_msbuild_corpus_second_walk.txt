@@ -1,6 +1,6 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
-#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test fsproj_msbuild_corpus_diff -- --ignored
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all fsproj_msbuild_corpus_diff:: -- --ignored
 .github/skills/fsharp-diagnostics/server/FSharpDiagServer.fsproj	second walk=no | refusal paths=0
 buildtools/AssemblyCheck/AssemblyCheck.fsproj	second walk=no | refusal paths=0
 buildtools/checkpackages/FSharp.Compiler.Service_notshipped.fsproj	second walk=no | refusal paths=0
