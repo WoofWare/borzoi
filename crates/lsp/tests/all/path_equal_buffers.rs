@@ -145,22 +145,22 @@ fn whole_document(method: &str) -> bool {
 /// `sampled`, for a hostile text (a hundred thousand lines, or one of tens of
 /// thousands of blanks): of its first 6 lines and its last 2, each line's
 /// start, middle, end and one column past it, and the line after the last.
-/// Those lines are found from the boundaries in the text's first 512 bytes
-/// and its last 512, which hold every mutation's bytes but a long run's
-/// middle: [`LineIndex::position`] scans its line, so asking it of every
-/// boundary of a line of tens of thousands of blanks is quadratic.
+/// A line's end is the position of the break that ends it (a `\r` or `\n`
+/// begins every break the model knows) or of the text's end, so the model is
+/// asked once per line: [`LineIndex::position`] scans its line, and asking
+/// it of every boundary of a line of tens of thousands of blanks is
+/// quadratic.
 fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
     let index = LineIndex::new(text);
-    let boundaries = (0..=text.len())
-        .filter(|&offset| text.is_char_boundary(offset))
-        .filter(|&offset| !sampled || offset <= 512 || offset + 512 >= text.len());
     let mut out = BTreeSet::new();
     if sampled {
-        // Each line's end: the furthest column a boundary on it reaches. A
-        // line that starts in the first window and ends in the last (a long
-        // run) is reached in the last.
         let mut ends = BTreeMap::<u32, u32>::new();
-        for offset in boundaries {
+        let breaks = text
+            .bytes()
+            .enumerate()
+            .filter(|(_, byte)| matches!(byte, b'\r' | b'\n'))
+            .map(|(offset, _)| offset);
+        for offset in breaks.chain([text.len()]) {
             let position = index.position(offset);
             let end = ends.entry(position.line).or_default();
             *end = (*end).max(position.character);
@@ -174,7 +174,7 @@ fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
             }
         }
     } else {
-        for offset in boundaries {
+        for offset in (0..=text.len()).filter(|&offset| text.is_char_boundary(offset)) {
             let position = index.position(offset);
             out.insert((position.line, position.character));
             out.insert((position.line, position.character + 1));
@@ -377,18 +377,20 @@ fn check(
         first_uri.as_str(),
         later_uri.as_str()
     );
-    let asked_at = |text: &str, whole: bool| -> Vec<Option<(u32, u32)>> {
-        if whole {
-            vec![None]
-        } else {
-            positions(text, pair.sampled)
-                .into_iter()
-                .map(Some)
-                .collect()
-        }
+    // Each text's positions, found once for every method that takes one.
+    let later_positions: Vec<Option<(u32, u32)>> = positions(later, pair.sampled)
+        .into_iter()
+        .map(Some)
+        .collect();
+    let first_positions: Vec<Option<(u32, u32)>> = positions(first, pair.sampled)
+        .into_iter()
+        .map(Some)
+        .collect();
+    let asked_at = |at: &[Option<(u32, u32)>], whole: bool| -> Vec<Option<(u32, u32)>> {
+        if whole { vec![None] } else { at.to_vec() }
     };
     for &(method, whole) in methods {
-        for position in asked_at(later, whole) {
+        for position in asked_at(&later_positions, whole) {
             let got = ask(&mut both, method, later_uri, position);
             let alone = alone.ask(world, later_uri, later, method, position);
             let (Ok(got), Ok(alone)) = (got, alone) else {
@@ -416,7 +418,7 @@ fn check(
                 ));
             }
         }
-        for position in asked_at(first, whole) {
+        for position in asked_at(&first_positions, whole) {
             let got = ask(&mut both, method, first_uri, position);
             let alone = alone.ask(world, first_uri, first, method, position);
             if got.is_err() || alone.is_err() || got != alone {

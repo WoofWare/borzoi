@@ -520,6 +520,11 @@ impl<D: Disk> Vfs<D> {
     /// document opened earlier under another spelling holds another text
     /// (`A.fs` and `a.fs` on a case-insensitive file system): no answer is
     /// in both texts' coordinates, so the request declines (#754).
+    ///
+    /// Path equality here is [`path_dedup_key`]'s, which is lossy for a name
+    /// that is not UTF-8: two such distinct files share a key, so the later
+    /// one declines too (an over-decline), and [`Self::text_of`] reads the
+    /// other's buffer for it (#1341).
     pub fn request_text(&self, uri: &Uri) -> Option<Arc<str>> {
         let text = self.buffers.get(uri)?;
         let folded = file_key(uri)
