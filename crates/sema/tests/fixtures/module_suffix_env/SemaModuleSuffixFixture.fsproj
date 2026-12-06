@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The referenced assembly behind module_suffix_name_grid
+       (tests/all/module_suffix_name_grid.rs): modules nested in modules whose
+       compiled name is not their logical one (`ModuleSuffix`, explicit or
+       implied by a same-named type), with values, types and union cases
+       inside.
+
+       `Generated.fs` is NOT checked in: it is emitted from the grid's cells
+       before this project is built, so the fixture and the probes written
+       against it cannot drift apart. -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaModuleSuffixFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Generated.fs" />
+  </ItemGroup>
+
+</Project>

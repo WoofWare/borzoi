@@ -232,6 +232,13 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 /// *correct* resolution scored as a divergence in both directions — 518 of the
 /// 530 measured on `WoofWare.PawPrint`'s main library.
 ///
+/// The rendering also spells a module that has a `ModuleSuffix` (explicit, or
+/// implied by a same-named type) by its compiled name once anything is nested
+/// in it — `Microsoft.FSharp.Collections.ArrayModule.Parallel.init` — while
+/// ours spells every segment logically (`…Array.Parallel.init`). The
+/// structural path names that module by its compiled name too, which is the
+/// domain it is matched in, so the same route covers it.
+///
 /// Nothing about that decoration is parsed. The enclosing entity arrives
 /// structurally instead ([`DeclaringEntity`]), and is matched against the
 /// enclosing chain we resolved segment by segment (`chain_position`); what
@@ -239,7 +246,9 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 /// spelling domains never have to be reconciled at the comparison.
 ///
 /// A constructor names its own type, so it certifies the entity alone; every
-/// other symbol certifies the entity plus its own name.
+/// other symbol certifies the entity plus its own name. That name is a display
+/// name, which a type and the module beside it share, so for an entity the
+/// sort is the caller's to check ([`assembly_full_name_agrees_for`] does).
 ///
 /// The result is an *extra* accepted name, never a substituted one: FCS names a
 /// constructor use by its type (`System.ArgumentOutOfRangeException`) while its
@@ -298,6 +307,11 @@ pub fn certified_expected(
 /// *root sentinel* rather than the string `global`, since a namespace can be
 /// called that.
 ///
+/// A module may stand anywhere on the path, the last segment included: its
+/// compiled name is unique among its siblings, and a suffixed module's
+/// (`ArrayModule`) differs from the same-named type's beside it, so matching
+/// it identifies the module and never its companion.
+///
 /// **Known limit.** Two entities whose compiled names differ only by an arity
 /// suffix that one of them spells explicitly — `[<CompiledName "C">] type A<'T>`
 /// beside `[<CompiledName "C`1">] type B<'T>` — are indistinguishable here,
@@ -336,7 +350,7 @@ fn chain_position(
             return None;
         }
     }
-    (!env.is_module(chain[position])).then_some(position)
+    Some(position)
 }
 
 /// A declaration in a referenced assembly, as the oracle names the target of a
@@ -511,6 +525,10 @@ pub fn assembly_names_agree(
 /// its declaring entity and display name compose to
 /// `System.ArgumentOutOfRangeException.ArgumentOutOfRangeException`, so
 /// substituting would turn agreement into a divergence.
+///
+/// The structural name ends in the used symbol's display name, which a type
+/// and the module beside it share (`M` and `MModule` both display as `M`), so
+/// an entity certifies only a record of its own sort ([`structural_sort_admits`]).
 pub fn assembly_full_name_agrees_for(
     env: &AssemblyEnv,
     res: Resolution,
@@ -521,8 +539,43 @@ pub fn assembly_full_name_agrees_for(
         || expected
             .structural
             .as_ref()
+            .filter(|structural| {
+                structural_sort_admits(env, res, expected.kind.as_deref(), structural)
+            })
             .and_then(|structural| certified_expected(env, res, structural))
             .is_some_and(|certified| assembly_full_name_agrees(actual, &certified))
+}
+
+/// Whether the oracle record of `kind`, named structurally by `structural`,
+/// is of the sort our answer `res` is, for the structural route of
+/// [`assembly_full_name_agrees_for`]: an entity of ours is a module exactly
+/// when the record's kind is `module`, and a type exactly when it is `type`,
+/// or the record is a constructor, which names its type; a member or a union
+/// case of ours never certifies a record of an entity (a module may hold a
+/// value and a nested module of one name).
+fn structural_sort_admits(
+    env: &AssemblyEnv,
+    res: Resolution,
+    kind: Option<&str>,
+    structural: &StructuralName,
+) -> bool {
+    match res {
+        Resolution::Entity(handle) => {
+            if env.is_module(handle) {
+                kind == Some("module") && !structural.declaring.is_constructor
+            } else {
+                kind == Some("type") || structural.declaring.is_constructor
+            }
+        }
+        Resolution::Member { .. } | Resolution::UnionCase { .. } => {
+            !matches!(kind, Some("module" | "type" | "namespace"))
+        }
+        Resolution::Local(_)
+        | Resolution::Item(_)
+        | Resolution::EarlierFileType { .. }
+        | Resolution::Deferred(_)
+        | Resolution::Unresolved => true,
+    }
 }
 
 /// Every function and value of the F# module `module` that inference reads a type off

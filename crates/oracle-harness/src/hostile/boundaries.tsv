@@ -338,6 +338,7 @@ crates/sema/tests/all/infer_type_budget.rs	pending	3
 crates/sema/tests/all/interning_order.rs	pending	3
 crates/sema/tests/all/manifest_autoopen_surface_diff.rs	pending	3
 crates/sema/tests/all/module_open_matrix.rs	pending	3
+crates/sema/tests/all/module_suffix_name_grid.rs	not-applicable	a closed grid over how an F# module gets its compiled name (no suffix, an explicit one, one implied by a type) per level of a one-to-three-level chain, crossed with the closed set of leaf kinds, holding the differential comparator to FCS; its identifiers are generated to name each cell once and nothing it reads crosses a file-system, wire or environment boundary, and hostile source text is the parser and resolver harnesses' to grade
 crates/sema/tests/all/namespace_block_type_grid.rs	pending	3
 crates/sema/tests/all/namespace_fold_matrix.rs	pending	3
 crates/sema/tests/all/namespace_value_grid.rs	pending	3

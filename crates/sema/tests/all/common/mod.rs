@@ -2552,6 +2552,29 @@ pub fn ensure_case_attr_fixture_built(fsharp: &str) -> &'static Path {
         .as_path()
 }
 
+/// Build the **module-suffix** fixture (`tests/fixtures/module_suffix_env`,
+/// `SemaModuleSuffixFixture.dll`) once per test binary from `fsharp`, which
+/// becomes its `Generated.fs`, and return its `.dll` path. Its source is
+/// `module_suffix_name_grid`'s, so the fixture and the probes written against
+/// it cannot drift apart.
+pub fn ensure_module_suffix_fixture_built(fsharp: &str) -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/module_suffix_env");
+            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
+            dotnet_build(&project, "dotnet build module-suffix fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaModuleSuffixFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **member-hiding** corpus (`tests/fixtures/member_hiding`) once per
 /// test binary and return its `.dll` path, writing `csharp` as its `Generated.cs`
 /// first.

@@ -97,6 +97,7 @@ mod measured_builds;
 mod member_hiding_diff;
 mod module_function_measures_diff;
 mod module_open_matrix;
+mod module_suffix_name_grid;
 mod namespace_block_type_grid;
 mod namespace_fold_matrix;
 mod namespace_value_grid;
