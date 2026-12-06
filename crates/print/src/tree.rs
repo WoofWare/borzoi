@@ -210,7 +210,9 @@ impl<V: Version> ModuleBody<V> {
 /// string starts `op_`; a module's suffix, when an attribute passed anything
 /// but a constant where `CompilationRepresentation` takes its flags may be
 /// that; a getter for a value whose body is not a
-/// constant, which F# omits if it infers the value generic or a function; and
+/// constant, which F# omits if it infers the value generic or a function; a
+/// getter for a value whose name F# may quote (a keyword, or one of letters
+/// outside ASCII), which then derives no name another value may take; and
 /// a single name in a pattern, which F# reads as a union case, exception or
 /// literal, binding nothing, when one of that name is in scope. F#'s checker
 /// makes every other refusal in every list that is not recursive. It reads a
@@ -222,9 +224,10 @@ impl<V: Version> ModuleBody<V> {
 /// Two declarations the tree refuses wherever they are, so that the names
 /// after them need not be: a value or type marked by an attribute passed an
 /// argument that is not a constant where `CompiledName` takes its name,
-/// which may be it naming anything ([`DeclRefusal::UnreadableName`]); and a value whose name the
-/// tree cannot say how F# spells as a display name, whose getter's F# derives
-/// from it ([`DeclRefusal::UnmodelledName`]). A name F# certainly quotes, as
+/// which may be it naming anything ([`DeclRefusal::UnreadableName`]); and a
+/// value whose name F# may read as an operator's, so that the tree cannot
+/// say how F# spells its display name, from which F# derives its getter's
+/// ([`DeclRefusal::UnmodelledName`]). A name F# certainly quotes, as
 /// ``` ``a b`` ```, claims only itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModuleDecls<V: Version> {
@@ -625,20 +628,24 @@ fn attribute_names<V: Version>(attributes: &[Attribute<V>]) -> Result<Vec<String
 enum Spelling {
     /// As the name itself.
     Plain,
-    /// Quoted in double backticks (or, an active pattern's, parenthesised),
-    /// so neither it nor a name derived from it is the own name of a value
-    /// the tree admits, which holds no backtick and is not parenthesised.
+    /// Quoted in double backticks, so that neither it nor a name derived
+    /// from it is the own name of a value the tree admits, which holds no
+    /// backtick.
     Quoted,
+    /// Either of the two, as F#'s own keyword list and identifier rules
+    /// decide: as the name itself or quoted.
+    PlainOrQuoted,
 }
 
 /// How F# spells `name`, or why the tree cannot say. A plain name it spells
 /// as itself. A name it certainly quotes holds an ASCII character no
-/// identifier does (any but a letter, a digit, `_` and `'`), and is not
-/// parenthesised, after an optional `get_` or `set_`, as an operator's or
-/// active pattern's display name is (`(+)`, `(|A|_|)`), and a getter's or
-/// setter's from it. A name starting `op_` F# decodes as an operator's, and
-/// one that is a keyword, or whose characters outside ASCII it may read as
-/// an identifier's, it may spell either way.
+/// identifier does (any but a letter, a digit, `_` and `'`). A name starting
+/// `op_` F# decodes as an operator's, and one parenthesised after an
+/// optional `get_` or `set_` it may read as an operator's or active
+/// pattern's display name (`(+)`, `(|A|_|)`) or a getter's or setter's from
+/// one, so the tree cannot say what they claim. Any other (a keyword, a name
+/// starting with a digit, or one whose characters outside ASCII F# may read
+/// as an identifier's) it spells as itself or quoted.
 fn spelling(name: &Ident) -> Result<Spelling, DeclRefusal> {
     let s = name.as_str();
     let quoted = |c: char| c.is_ascii() && !(c.is_ascii_alphanumeric() || c == '_' || c == '\'');
@@ -647,14 +654,14 @@ fn spelling(name: &Ident) -> Result<Spelling, DeclRefusal> {
         .or_else(|| s.strip_prefix("set_"))
         .unwrap_or(s);
     let parenthesised = display.starts_with('(') && display.ends_with(')');
-    if s.starts_with("op_") {
+    if s.starts_with("op_") || parenthesised {
         Err(DeclRefusal::UnmodelledName(name.clone()))
     } else if name.is_plain() {
         Ok(Spelling::Plain)
-    } else if !parenthesised && s.chars().any(quoted) {
+    } else if s.chars().any(quoted) {
         Ok(Spelling::Quoted)
     } else {
-        Err(DeclRefusal::UnmodelledName(name.clone()))
+        Ok(Spelling::PlainOrQuoted)
     }
 }
 
@@ -734,15 +741,14 @@ impl<V: Version> Binding<V> {
                 is_mutable, name, ..
             } => {
                 let mut derived: Vec<(String, Sure)> = renamed().collect();
-                if let (ValueName::Ident(i), Some(Spelling::Plain)) = (name, value_spelling(name)?)
-                {
-                    // A constant is neither generic nor a function, so F#
-                    // compiles the value as a property.
-                    let sure = if matches!(self.body, Expr::Const(_)) {
-                        Sure::Certain
-                    } else {
-                        Sure::May
-                    };
+                // A constant is neither generic nor a function, so F#
+                // compiles the value as a property.
+                let getter = match (value_spelling(name)?, &self.body) {
+                    (Some(Spelling::Plain), Expr::Const(_)) => Some(Sure::Certain),
+                    (Some(Spelling::Plain | Spelling::PlainOrQuoted), _) => Some(Sure::May),
+                    (Some(Spelling::Quoted) | None, _) => None,
+                };
+                if let (ValueName::Ident(i), Some(sure)) = (name, getter) {
                     derived.push((format!("get_{}", i.as_str()), sure));
                     if *is_mutable {
                         derived.push((format!("set_{}", i.as_str()), sure));
@@ -768,7 +774,9 @@ impl<V: Version> Binding<V> {
                 let mut seen = HashSet::new();
                 for n in names.into_iter().filter(|n| seen.insert(n.clone())) {
                     let getter = match spelling(&n)? {
-                        Spelling::Plain => Some((format!("get_{}", n.as_str()), Sure::May)),
+                        Spelling::Plain | Spelling::PlainOrQuoted => {
+                            Some((format!("get_{}", n.as_str()), Sure::May))
+                        }
                         Spelling::Quoted => None,
                     };
                     out.push(ValueClaims {
@@ -1056,11 +1064,9 @@ pub enum DeclRefusal {
     UnreadableName(String),
     /// A value is given this name, whose display name F#'s checker compares,
     /// and derives a getter's from, but which the tree cannot say how F#
-    /// spells: one starting `op_`, which F# decodes as an operator's, one
-    /// that may be an operator's display name or a getter's from it,
-    /// parenthesised, and a keyword or a name whose characters outside ASCII
-    /// F# may read as an identifier's, which it may or may not quote
-    /// ([`ModuleDecls`]).
+    /// spells: one starting `op_`, which F# decodes as an operator's, and
+    /// one that may be an operator's display name or a getter's from it,
+    /// parenthesised ([`ModuleDecls`]).
     UnmodelledName(Ident),
 }
 

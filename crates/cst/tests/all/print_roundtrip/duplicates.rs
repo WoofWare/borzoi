@@ -614,7 +614,8 @@ fn every_pair_of_declarations_is_admitted_exactly() {
 /// Value names, each another's derived spelling: a value's property getter
 /// and setter (`get_x`, `set_x`), operators' compiled names, one of them a
 /// name of [`OPERATORS`], and display names, quoted (``` ``x y`` ```, also
-/// holding parentheses) or an operator's (`(+)`), with their getters'.
+/// holding parentheses), quoted or not as F# decides (`type`, `params`) or
+/// an operator's (`(+)`), with their getters'.
 const VALUE_NAMES: &[&str] = &[
     "x",
     "get_x",
@@ -631,6 +632,10 @@ const VALUE_NAMES: &[&str] = &[
     "get_(+)",
     "x (y)",
     "get_x (y)",
+    "type",
+    "get_type",
+    "params",
+    "get_params",
 ];
 
 /// Lower-case value names, which no union case or exception of the pools
@@ -1255,9 +1260,8 @@ fn a_quoted_name_claims_only_itself() {
 /// `op_`, the tree does not spell as F# does: ``` ``(+)`` ``` clashes with
 /// `(+)`, a getter ``` ``get_(+)`` ``` with `let (+) = 1`, and
 /// `get_op_Addition` with no `let op_Addition = 1` (whose display name is
-/// `(+)`). The tree declines every value of such a name, of a keyword's, or
-/// of one holding a letter outside ASCII, alone, so it claims nothing about
-/// them.
+/// `(+)`). The tree declines every value of such a name alone, so it claims
+/// nothing about them.
 #[test]
 fn a_value_name_the_tree_cannot_spell_is_declined() {
     type V = DefaultVersion;
@@ -1271,7 +1275,7 @@ fn a_value_name_the_tree_cannot_spell_is_declined() {
         let clash = errors.iter().any(|(_, code, _)| *code == 37);
         assert_eq!(clash, refused, "{source}{errors:?}");
     }
-    for name in ["(+)", "get_(+)", "op_Addition", "type", "é"] {
+    for name in ["(+)", "get_(+)", "op_Addition"] {
         let alone = let_name::<V>(ValueName::Ident(ident(name)), false);
         let in_pattern = group(LetBindings::NonRec(Box::new(Binding {
             body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
@@ -1288,6 +1292,41 @@ fn a_value_name_the_tree_cannot_spell_is_declined() {
                 "a value named {name:?}"
             );
         }
+    }
+}
+
+/// F# quotes a value's display name by its own keyword list and identifier
+/// rules, and a getter it derives from a quoted one is no other value's name.
+/// F#'s checker takes some such names beside the getter from them and
+/// refuses others (FS0037), so the tree refuses each as a pair F# may refuse.
+#[test]
+fn a_name_f_sharp_may_quote_may_claim_its_getter() {
+    type V = DefaultVersion;
+    let witnesses = [
+        ("type", false),
+        ("params", true),
+        ("__LINE__", true),
+        ("é", true),
+    ];
+    for (name, refused) in witnesses {
+        let list: Vec<ModuleDecl<V>> = vec![
+            let_name(ValueName::Ident(ident(name)), false),
+            group(LetBindings::NonRec(Box::new(function(
+                ValueName::Ident(ident(&format!("get_{name}"))),
+                1,
+            )))),
+        ];
+        let source = text(&list);
+        let errors = check_standalone_errors(&source, V::LANGUAGE);
+        let clash = errors.iter().any(|(_, code, _)| *code == 37);
+        assert_eq!(clash, refused, "{source}{errors:?}");
+        assert_eq!(
+            ModuleDecls::new(list),
+            Err(DeclRefusal::MayDuplicateValue(ValueName::Ident(ident(
+                &format!("get_{name}")
+            )))),
+            "{source}"
+        );
     }
 }
 

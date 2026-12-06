@@ -3420,18 +3420,18 @@ tests/FSharp.Compiler.ComponentTests/FSharpChecker/ProjectSnapshot.fs	kept=3 dro
 tests/FSharp.Compiler.ComponentTests/FSharpChecker/SemanticClassificationRegressions.fs	kept=29 dropped=9
 tests/FSharp.Compiler.ComponentTests/FSharpChecker/SymbolUse.fs	kept=16 dropped=2
 tests/FSharp.Compiler.ComponentTests/FSharpChecker/TransparentCompiler.fs	kept=67 dropped=22
-tests/FSharp.Compiler.ComponentTests/Globalization/Arabic.fs	kept=1 dropped=10
+tests/FSharp.Compiler.ComponentTests/Globalization/Arabic.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/Globalization/GlobalizationTestCases.fs	kept=16 dropped=0
 tests/FSharp.Compiler.ComponentTests/Globalization/HexCharEncode.fs	kept=4 dropped=7
-tests/FSharp.Compiler.ComponentTests/Globalization/Hindi.fs	kept=6 dropped=7
-tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs	kept=1 dropped=10
-tests/FSharp.Compiler.ComponentTests/Globalization/RightToLeft.fs	kept=1 dropped=2
+tests/FSharp.Compiler.ComponentTests/Globalization/Hindi.fs	kept=7 dropped=6
+tests/FSharp.Compiler.ComponentTests/Globalization/Mongolian.fs	kept=10 dropped=1
+tests/FSharp.Compiler.ComponentTests/Globalization/RightToLeft.fs	kept=3 dropped=0
 tests/FSharp.Compiler.ComponentTests/Globalization/Surrogates.fs	kept=6 dropped=0
-tests/FSharp.Compiler.ComponentTests/Globalization/Tamil.fs	kept=2 dropped=2
-tests/FSharp.Compiler.ComponentTests/Globalization/Tibetan.fs	kept=1 dropped=10
-tests/FSharp.Compiler.ComponentTests/Globalization/TurkishI.fs	kept=3 dropped=4
-tests/FSharp.Compiler.ComponentTests/Globalization/Uighur.fs	kept=2 dropped=11
-tests/FSharp.Compiler.ComponentTests/Globalization/Yi.fs	kept=1 dropped=10
+tests/FSharp.Compiler.ComponentTests/Globalization/Tamil.fs	kept=4 dropped=0
+tests/FSharp.Compiler.ComponentTests/Globalization/Tibetan.fs	kept=10 dropped=1
+tests/FSharp.Compiler.ComponentTests/Globalization/TurkishI.fs	kept=7 dropped=0
+tests/FSharp.Compiler.ComponentTests/Globalization/Uighur.fs	kept=11 dropped=2
+tests/FSharp.Compiler.ComponentTests/Globalization/Yi.fs	kept=10 dropped=1
 tests/FSharp.Compiler.ComponentTests/Globalization/gb18030.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Globalization/utf16.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Globalization/utf8.fs	kept=2 dropped=0
@@ -3815,7 +3815,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_MissingQualification.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_NameCollision01.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_QuotedTypeModuleNames01.fs	kept=1 dropped=20
-tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_ReservedIdentKeywords.fs	kept=0 dropped=17
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_ReservedIdentKeywords.fs	kept=17 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_ValidIdentifier03.fs	name: refused for a type, module or case
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_ValidIdentifier04.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/StructNotAllowDoKeyword.fs	kept=1 dropped=2
@@ -4110,7 +4110,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Insta
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_InstantiationOfGenericTypeMissing02.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_InvalidArgRedundantArgs.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_InvalidOpRedundantArgs.fs	kept=2 dropped=0
-tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Keyword_tailcall01.fs	kept=1 dropped=2
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Keyword_tailcall01.fs	kept=2 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_LowercaseLiteralIgnored.fs	kept=4 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_LowercaseLiteralNotIgnored.fs	kept=4 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Multiline02.fs	kept=2 dropped=0
@@ -4261,7 +4261,7 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/ToS
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/UNativeIntSuffix01.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/UnitConstInput_6323.fsx	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/UnitConstInput_6323b.fsx	kept=2 dropped=1
-tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/VerbatimIdentifier01.fsx	kept=9 dropped=9
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/VerbatimIdentifier01.fsx	kept=16 dropped=2
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/lib.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/resources/tests/Libraries/Core/NativeInterop/stackalloc/negativesize01.fs	kept=0 dropped=1
 tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/ConstraintSolverRecursion01.fs	kept=2 dropped=10
@@ -4425,7 +4425,7 @@ tests/FSharp.Compiler.Service.Tests/RecordConstructorTests.fs	kept=8 dropped=1
 tests/FSharp.Compiler.Service.Tests/ScriptOptionsTests.fs	kept=9 dropped=2
 tests/FSharp.Compiler.Service.Tests/ServiceUntypedParseTests.fs	kept=114 dropped=9
 tests/FSharp.Compiler.Service.Tests/SourceTextTests.fs	kept=8 dropped=1
-tests/FSharp.Compiler.Service.Tests/StructureTests.fs	kept=47 dropped=3
+tests/FSharp.Compiler.Service.Tests/StructureTests.fs	kept=48 dropped=2
 tests/FSharp.Compiler.Service.Tests/SuggestionBuffer.fs	kept=10 dropped=0
 tests/FSharp.Compiler.Service.Tests/SurfaceArea.fs	kept=3 dropped=1
 tests/FSharp.Compiler.Service.Tests/Symbols.fs	kept=82 dropped=45
@@ -4800,7 +4800,7 @@ tests/fsharp/core/members/ops/test.fsx	kept=87 dropped=25
 tests/fsharp/core/members/set-only-property/calls.fsx	kept=12 dropped=4
 tests/fsharp/core/members/set-only-property/fs.fs	kept=0 dropped=1
 tests/fsharp/core/nameof/preview/test.fsx	kept=63 dropped=19
-tests/fsharp/core/namespaces/test.fs	kept=44 dropped=9
+tests/fsharp/core/namespaces/test.fs	kept=45 dropped=8
 tests/fsharp/core/namespaces/test.fsi	signature file
 tests/fsharp/core/namespaces/test2.fs	kept=7 dropped=1
 tests/fsharp/core/namespaces/test2.fsi	signature file
@@ -4812,7 +4812,7 @@ tests/fsharp/core/printf/test.fsx	kept=279 dropped=30
 tests/fsharp/core/printing/preludePrintSize1000.fsx	kept=1 dropped=0
 tests/fsharp/core/printing/preludePrintSize200.fsx	kept=1 dropped=0
 tests/fsharp/core/printing/preludeShowDeclarationValuesFalse.fsx	kept=1 dropped=0
-tests/fsharp/core/printing/test.fsx	kept=380 dropped=171
+tests/fsharp/core/printing/test.fsx	kept=384 dropped=167
 tests/fsharp/core/printing/testLoadFile.fsx	kept=8 dropped=2
 tests/fsharp/core/printing/testLoadFile2.fsx	kept=8 dropped=2
 tests/fsharp/core/queriesCustomQueryOps/negativetest.fsx	kept=8 dropped=1
@@ -5043,7 +5043,7 @@ tests/fsharp/core/unicode/kanji-unicode-utf16.fs	non-utf8
 tests/fsharp/core/unicode/kanji-unicode-utf7-codepage-65000.fs	parse errors
 tests/fsharp/core/unicode/kanji-unicode-utf8-nosig-codepage-65001.fs	kept=3 dropped=0
 tests/fsharp/core/unicode/kanji-unicode-utf8-withsig-codepage-65001.fs	kept=3 dropped=0
-tests/fsharp/core/unicode/test.fsx	kept=14 dropped=9
+tests/fsharp/core/unicode/test.fsx	kept=18 dropped=5
 tests/fsharp/core/unitsOfMeasure/test.fs	kept=31 dropped=18
 tests/fsharp/core/verify/xmlverify.fs	kept=1 dropped=1
 tests/fsharp/core/versionAttributes/NoWarn2003.fs	kept=4 dropped=1
@@ -5075,7 +5075,7 @@ tests/fsharp/regression/struct-measure-bug-1/test.fs	kept=1 dropped=1
 tests/fsharp/regression/struct-tuple-bug-1/test.fsx	kept=4 dropped=1
 tests/fsharp/single-test.fs	kept=18 dropped=8
 tests/fsharp/test.fsx	kept=0 dropped=1
-tests/fsharp/tests.fs	kept=194 dropped=6
+tests/fsharp/tests.fs	kept=195 dropped=5
 tests/fsharp/tools/eval/test.fsx	kept=237 dropped=809
 tests/fsharp/typeProviders/diamondAssembly/test1.fsx	kept=4 dropped=8
 tests/fsharp/typeProviders/diamondAssembly/test2a.fsx	kept=5 dropped=8
