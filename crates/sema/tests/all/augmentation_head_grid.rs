@@ -545,36 +545,23 @@ fn every_augmentation_head_agrees_with_fcs() {
             &fcs,
         ));
         let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-        // FCS's records at `range` in the calling file, or `None` where the
-        // range is a binder's own declaration, which FCS records as a
-        // definition whose declaration site is that range. A definition
-        // record declared elsewhere (an augmentation head names an assembly
-        // type) is a reference like any other, and is graded.
-        let records_at = |range: TextRange| {
+        // FCS's records at `range` in the calling file, definitions included:
+        // a binder's own declaration resolves to itself, and an augmentation
+        // head, which FCS marks as a definition, names the assembly type.
+        let records_at = |range: TextRange| -> Vec<_> {
             let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            let at: Vec<_> = fu
-                .uses
+            fu.uses
                 .iter()
                 .filter(|u| u.start == start && u.end == end)
-                .collect();
-            let own_binder = at.iter().any(|u| {
-                u.is_from_definition
-                    && u.decl.as_ref().is_some_and(|d| {
-                        d.file.file_name() == probe_path.file_name()
-                            && (d.start, d.end) == (start, end)
-                    })
-            });
-            (!own_binder).then_some(at)
+                .collect()
         };
-        // Certain-implies-exact at every use we commit in the calling file.
+        // Certain-implies-exact at every range we commit in the calling file.
         let mut wrong_call = false;
         for (range, res) in proj.file(probe_idx).resolutions() {
             if matches!(res, Resolution::Deferred(_)) {
                 continue;
             }
-            let Some(at) = records_at(*range) else {
-                continue;
-            };
+            let at = records_at(*range);
             // `Unresolved` claims the name is absent, wrong wherever FCS
             // resolved it.
             if matches!(res, Resolution::Unresolved) {
@@ -618,9 +605,7 @@ fn every_augmentation_head_agrees_with_fcs() {
             if matches!(res, Resolution::Deferred(_)) {
                 continue;
             }
-            // No attribute is a binder, so a binder's range has nothing here
-            // to agree with.
-            let at = records_at(*range).unwrap_or_default();
+            let at = records_at(*range);
             let agreed = match res {
                 Resolution::Unresolved => at.is_empty(),
                 _ => at
