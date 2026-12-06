@@ -1395,6 +1395,23 @@ fn a_value_claims_its_getter_only_as_f_sharp_may() {
     }
 }
 
+/// A value's refusal names the value refused, the later of the two, not
+/// the name they share: `get_x` claimed by `x` and by itself.
+#[test]
+fn a_value_refusal_names_the_value_refused() {
+    type V = DefaultVersion;
+    let x = || let_name::<V>(ValueName::Ident(ident("x")), false);
+    let get_x = || {
+        group::<V>(LetBindings::NonRec(Box::new(function(
+            ValueName::Ident(ident("get_x")),
+            1,
+        ))))
+    };
+    let may = |s: &str| Err(DeclRefusal::MayDuplicateValue(ValueName::Ident(ident(s))));
+    assert_eq!(ModuleDecls::new(vec![get_x(), x()]), may("x"));
+    assert_eq!(ModuleDecls::new(vec![x(), get_x()]), may("get_x"));
+}
+
 /// A named `flags` argument may suffix a module, so the tree reads it on
 /// every attribute, and one it cannot read refuses what it marks: F#'s
 /// checker takes a type marked so, but the tree declines it. The loss is

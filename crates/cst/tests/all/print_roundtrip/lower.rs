@@ -147,10 +147,10 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
 /// `decls` as a module's declarations, dropping each that does not lower;
 /// `in_rec` if the module is recursive, itself or in a recursive group.
 ///
-/// The list as a whole is tried first, as F#'s checker judges it whole: a
-/// prefix the list refuses may belong to a list it takes. Only a list that
-/// is refused whole is built a declaration at a time, each the list refuses
-/// dropped.
+/// Every declaration that lowers is tried first as one list, as F#'s
+/// checker judges a list whole: a prefix the list refuses may belong to a
+/// list it takes. Only a list that is refused whole is built a declaration
+/// at a time, each the list so far refuses dropped.
 fn decls_lossy<'a, V: Version>(
     decls: impl IntoIterator<Item = &'a NormalisedDecl>,
     tally: &mut Tally,
@@ -167,10 +167,11 @@ fn decls_lossy<'a, V: Version>(
             Ok(rank)
         }
     };
-    let whole = lowered
+    let all: Vec<ModuleDecl<V>> = lowered
         .iter()
-        .map(|(d, _)| d.as_ref().ok().cloned())
-        .collect::<Option<Vec<_>>>()
+        .filter_map(|(d, _)| d.as_ref().ok().cloned())
+        .collect();
+    let whole = Some(all)
         .filter(|all| {
             all.iter()
                 .try_fold(0, |rank, d| rank_after(d, rank))
@@ -178,8 +179,11 @@ fn decls_lossy<'a, V: Version>(
         })
         .and_then(|all| ModuleDecls::new(all).ok());
     if let Some(list) = whole {
-        for (_, inner) in lowered {
-            keep(tally, inner);
+        for (d, inner) in lowered {
+            match d {
+                Ok(_) => keep(tally, inner),
+                Err(why) => lose(tally, why, inner),
+            }
         }
         return list;
     }
@@ -1647,6 +1651,19 @@ mod tests {
             (2, 2),
             "{:?}",
             tally.dropped
+        );
+    }
+
+    /// The later type suffixes the module, so the list F# takes is every
+    /// declaration that lowers, whole, though a prefix of it clashes.
+    #[test]
+    fn a_list_keeps_whole_what_lowers_beside_what_does_not() {
+        let tally = lossy(
+            "module XException =\n    let v = 1\nexception X\ntype XException = int\nopen type System.Math\n",
+        );
+        assert_eq!(
+            (tally.kept, tally.dropped.clone()),
+            (3, vec![Decline("open type")]),
         );
     }
 

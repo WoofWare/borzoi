@@ -1035,10 +1035,13 @@ pub enum DeclRefusal {
     /// `Item`, `Item1`, … in a union case, `Data0`, … in an exception
     /// (FS3176).
     FieldNamedAsGenerated(Ident),
-    /// Two values of one list claim this name, which F#'s checker refuses
-    /// (FS0037) ([`ModuleDecls`]).
+    /// This value claims a name that a value before it in the list, or
+    /// beside it in its declaration, claims too, which F#'s checker refuses
+    /// (FS0037) ([`ModuleDecls`]). The name it shares may be one it derives,
+    /// such as its getter's.
     DuplicateValue(ValueName),
-    /// Two values of one list may claim this name: what one claims depends on
+    /// This value may claim a name that a value before it in the list, or
+    /// beside it in its declaration, claims too: what one claims depends on
     /// what the tree cannot see, such as what an attribute names or whether a
     /// pattern's name binds ([`ModuleDecls`]).
     MayDuplicateValue(ValueName),
