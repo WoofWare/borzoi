@@ -426,10 +426,17 @@ impl State {
     }
 
     /// Record what a text-sync notification (`didOpen`/`didChange`/
-    /// `didClose`) of `uri` owes the client: for an F# source, a
-    /// semantic-token refresh ([`SemanticState::owe_token_refresh`]),
-    /// since another open buffer's tokens may read what changed and the
-    /// client re-asks only for the buffer it touched.
+    /// `didClose`) of `uri` owes the client: for a URI naming an F# source
+    /// file, a semantic-token refresh
+    /// ([`SemanticState::owe_token_refresh`]), since another open buffer's
+    /// tokens may read what changed and the client re-asks only for the
+    /// buffer it touched.
+    ///
+    /// Another buffer reads this one only through the file path it decodes
+    /// to: a fold reads [`Vfs::text_of`] that path, and
+    /// [`Vfs::request_text`] declines on a buffer whose path-equal alias
+    /// holds other text. So the extension is the decoded path's (`A%2Efs`
+    /// names `A.fs`), and a URI naming no file owes nothing.
     ///
     /// No cache is dropped: each cached fold confirms its Compile items'
     /// texts against [`Self::docs`] when it is next read, so the buffer's
@@ -437,7 +444,14 @@ impl State {
     /// that compiles the file, a linked one included. A `.fsproj` buffer
     /// owes nothing: no semantic cache reads a project file's buffer.
     pub fn note_source_sync(&mut self, uri: &Uri) {
-        if !matches!(path_extension(uri).as_deref(), Some("fs" | "fsi" | "fsx")) {
+        let Ok(path) = uri.to_file_path() else {
+            return;
+        };
+        let extension = path
+            .extension()
+            .and_then(OsStr::to_str)
+            .map(str::to_ascii_lowercase);
+        if !matches!(extension.as_deref(), Some("fs" | "fsi" | "fsx")) {
             return;
         }
         self.semantic.owe_token_refresh();
@@ -3520,7 +3534,9 @@ mod tests {
     /// refresh by itself, whether or not anything reads the fold before the
     /// client next asks: `didOpen`, `didChange` and `didClose` (which puts the
     /// disk's text back in place of the buffer's). A project file's owes
-    /// nothing.
+    /// nothing. Which a URI is goes by the path it decodes to, the one the
+    /// folds and [`Vfs::request_text`] key it by, so an escape in the
+    /// extension (`B%2Efs`, path-equal to `B.fs`) changes nothing.
     #[test]
     fn every_source_sync_notification_owes_a_refresh() {
         let (server, _client) = Connection::memory();
@@ -3535,8 +3551,14 @@ mod tests {
                 },
             );
         };
-        for uri in ["file:///p/A.fs", "file:///p/App.fsproj"] {
-            let owed = uri.ends_with(".fs");
+        for (uri, owed) in [
+            ("file:///p/A.fs", true),
+            ("file:///p/B%2Efs", true),
+            ("file:///p/C.%66s", true),
+            ("file:///p/D%2EFSI", true),
+            ("file:///p/App.fsproj", false),
+            ("file:///p/Lib%2Efsproj", false),
+        ] {
             notify(
                 &mut state,
                 DidOpenTextDocument::METHOD,

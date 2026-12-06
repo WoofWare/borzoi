@@ -15,9 +15,11 @@
 //! methods ([`borzoi::batch::SHAREABLE`]) and `textDocument/definition`, each
 //! sent a document and a position (and references its context), so the
 //! property names no handler. Either spelling may be the one opened first,
-//! and the texts are pairs of a few sources and of each hostile source
-//! mutation (`hostile::source`, the `path_equal_buffers_source` census)
-//! applied to one of them, beside it and beside itself.
+//! and the texts are pairs of a few sources and of hostile source mutations
+//! (`hostile::source`, the `path_equal_buffers_source` census) applied to one
+//! of them, beside it and beside itself: one mutation of each kind in the
+//! normal suite, and every mutation in the `deep_` twin, which CI's
+//! `lsp-parser-corpus` sweep step runs.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -272,12 +274,21 @@ struct Pair {
     sampled: bool,
 }
 
+/// Which hostile source mutations [`pairs`] draws.
+#[derive(Clone, Copy)]
+enum Draw {
+    /// The first of each dimension whose result is UTF-8.
+    OnePerDimension,
+    /// Every one.
+    Every,
+}
+
 /// Every pair of [`A_TEXTS`], each position of each; then each hostile
-/// source mutation applied to one of them, beside that text (the buffers
-/// disagree) and beside itself (they agree), at sampled positions. A
-/// mutation whose result is not UTF-8 is no buffer a client can send, and is
-/// skipped; its dimension is reached by its other entries.
-fn pairs() -> Vec<Pair> {
+/// source mutation `draw` names applied to one of them, beside that text
+/// (the buffers disagree) and beside itself (they agree), at sampled
+/// positions. A mutation whose result is not UTF-8 is no buffer a client can
+/// send, and is skipped; its dimension is reached by its other entries.
+fn pairs(draw: Draw) -> Vec<Pair> {
     let mut out = Vec::new();
     for first in A_TEXTS {
         for later in A_TEXTS {
@@ -289,12 +300,17 @@ fn pairs() -> Vec<Pair> {
             });
         }
     }
+    let mut drawn = BTreeSet::new();
     for (i, entry) in source::alphabet().entries().iter().enumerate() {
+        if matches!(draw, Draw::OnePerDimension) && drawn.contains(&entry.dimension) {
+            continue;
+        }
         let text = A_TEXTS[i % A_TEXTS.len()];
         assert!(entry.value.varies(text), "{}", entry.why);
         let Ok(mutated) = String::from_utf8(entry.value.apply(text)) else {
             continue;
         };
+        drawn.insert(entry.dimension);
         for first in [text.to_owned(), mutated.clone()] {
             out.push(Pair {
                 first,
@@ -432,6 +448,17 @@ fn check(
 
 #[test]
 fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one() {
+    run(Draw::OnePerDimension);
+}
+
+#[test]
+#[ignore = "deep sweep; run with --ignored"]
+fn deep_a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one() {
+    run(Draw::Every);
+}
+
+/// The grid over [`pairs`]`(draw)`, both opening orders of each.
+fn run(draw: Draw) {
     let census = coverage::open(file!(), "path_equal_buffers_source", &[]);
     let world = World::new();
     let (a, alias) = (world.a(), world.alias());
@@ -461,7 +488,7 @@ fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one
     }
     let mut alone = Alone::default();
     let mut tally = Tally::default();
-    for pair in pairs() {
+    for pair in pairs(draw) {
         let before = tally.failures.len();
         // Either spelling may be opened first: the one the project's
         // `<Compile>` names, or the other.
