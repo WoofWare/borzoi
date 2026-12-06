@@ -31,6 +31,10 @@ Enclosing / InRecDemo / SiblingModule / Qualified | fcs SemaAssemblyEnvFixture:D
 Enclosing / InRecDemo / SiblingModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / Anonymous / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / Anonymous / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / Anonymous / LaterFile / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+None / Anonymous / LaterFile / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+None / Anonymous / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+None / Anonymous / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / Anonymous / NestedModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 None / Anonymous / NestedModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 None / Anonymous / SameModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
@@ -135,6 +139,10 @@ None / ModuleRec / SameModule / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc
 None / ModuleRec / SameModule / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Opened / Anonymous / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Opened / Anonymous / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Opened / Anonymous / LaterFile / Qualified | fcs Foo.Augment.fsx:43:Foo.Augment.Zero:member | ours wrong (#1320)
+Opened / Anonymous / LaterFile / Rooted | fcs Foo.Augment.fsx:43:Foo.Augment.Zero:member | ours decline
+Opened / Anonymous / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+Opened / Anonymous / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Opened / Anonymous / NestedModule / Qualified | fcs Caller.fs:43:Caller.Zero:member | ours wrong (#1320)
 Opened / Anonymous / NestedModule / Rooted | fcs Caller.fs:43:Caller.Zero:member | ours decline
 Opened / Anonymous / SameModule / Qualified | fcs Caller.fs:43:Caller.Zero:member | ours wrong (#1320)
@@ -239,6 +247,10 @@ Opened / ModuleRec / SameModule / Qualified | fcs Caller.fs:56:M.Zero:member | o
 Opened / ModuleRec / SameModule / Rooted | fcs Caller.fs:56:M.Zero:member | ours decline
 Qualified / Anonymous / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Qualified / Anonymous / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Qualified / Anonymous / LaterFile / Qualified | fcs Foo.Augment.fsx:38:Foo.Augment.Zero:member | ours wrong (#1320)
+Qualified / Anonymous / LaterFile / Rooted | fcs Foo.Augment.fsx:38:Foo.Augment.Zero:member | ours decline
+Qualified / Anonymous / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
+Qualified / Anonymous / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Qualified / Anonymous / NestedModule / Qualified | fcs Caller.fs:38:Caller.Zero:member | ours decline
 Qualified / Anonymous / NestedModule / Rooted | fcs Caller.fs:38:Caller.Zero:member | ours decline
 Qualified / Anonymous / SameModule / Qualified | fcs Caller.fs:38:Caller.Zero:member | ours decline
@@ -343,6 +355,10 @@ Qualified / ModuleRec / SameModule / Qualified | fcs Caller.fs:51:M.Zero:member 
 Qualified / ModuleRec / SameModule / Rooted | fcs Caller.fs:51:M.Zero:member | ours decline
 Rooted / Anonymous / BeforeHead / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours commit
 Rooted / Anonymous / BeforeHead / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Rooted / Anonymous / LaterFile / Qualified | fcs Foo.Augment.fsx:45:Foo.Augment.Zero:member | ours decline
+Rooted / Anonymous / LaterFile / Rooted | fcs Foo.Augment.fsx:45:Foo.Augment.Zero:member | ours decline
+Rooted / Anonymous / LaterFileUnopened / Qualified | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
+Rooted / Anonymous / LaterFileUnopened / Rooted | fcs SemaAssemblyEnvFixture:Demo.Calc.Zero:member | ours decline
 Rooted / Anonymous / NestedModule / Qualified | fcs Caller.fs:45:Caller.Zero:member | ours decline
 Rooted / Anonymous / NestedModule / Rooted | fcs Caller.fs:45:Caller.Zero:member | ours decline
 Rooted / Anonymous / SameModule / Qualified | fcs Caller.fs:45:Caller.Zero:member | ours decline

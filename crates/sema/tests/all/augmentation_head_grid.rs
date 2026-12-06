@@ -16,7 +16,8 @@
 //!   `namespace Demo`, with no augmentation as the control;
 //! - the **container**, always a module, since an optional extension may not
 //!   sit directly in a namespace (FS0644): a top-level `module` and
-//!   `module rec`, a header-less file, a nested module in a `namespace`, a
+//!   `module rec`, a header-less file (a script, where a later file follows),
+//!   a nested module in a `namespace`, a
 //!   `namespace rec`, and `namespace Demo` and `namespace rec Demo`, and an
 //!   `[<AutoOpen>]` module, top-level and in a `namespace`;
 //! - the **placement** of the call ([`Placement`]): in the declaring module,
@@ -28,12 +29,13 @@
 //!
 //! Every program checks cleanly in FCS, and its call binds the extension
 //! exactly where the placement brings it into scope, so each cell asks the
-//! question it names. Every commit we make in the calling file is
-//! certain-implies-exact against FCS's record at its range, except a known
-//! commit of the intrinsic at the call in the cells [`unclaimed`] names; every binder
-//! FCS declares in any file is one the walk interns or declines; the
-//! qualified same-module control calls must commit, so the grid cannot pass
-//! by declining; and each cell's two answers are pinned in
+//! question it names. Every commit we make in the calling file, in the
+//! main map and the attribute map, is certain-implies-exact against FCS's
+//! record at its range, except a known commit of the intrinsic at the call
+//! in the cells [`unclaimed`] names; every binder FCS declares in any file is
+//! one the walk interns or declines; the qualified same-module control calls
+//! and a same-file `[<AutoOpen>]` must commit, so the grid cannot pass by
+//! declining; and each cell's two answers are pinned in
 //! `tests/manifests/augmentation_head_grid.txt`, so a cell that starts or
 //! stops committing, or stops committing wrongly, moves a line.
 
@@ -149,16 +151,26 @@ impl Container {
     }
 
     /// The `open` lines code outside the declaring module needs to bring the
-    /// extension into scope, or `None` where there is no later file (a
-    /// header-less file must be last).
+    /// extension into scope, or `None` where there is no later file.
     fn later_opens(self) -> Option<&'static str> {
         match self {
             Container::Module | Container::ModuleRec => Some("open M\n"),
-            Container::Anonymous => None,
+            // The implicit module of `Foo.Augment.fsx` ([`Self::earlier_file`]).
+            Container::Anonymous => Some("open Foo\nopen Augment\n"),
             Container::InNamespace | Container::InNamespaceRec => Some("open N.Ext\n"),
             Container::InDemo | Container::InRecDemo => Some("open Demo.Ext\n"),
             Container::AutoOpenModule => Some(""),
             Container::AutoOpenInNamespace => Some("open N\n"),
+        }
+    }
+
+    /// The name of the file declaring the augmentation, where the call is in
+    /// a later file. A header-less `.fs` file must be last, but a script may
+    /// precede other Compile items, its implicit module named for the file.
+    fn earlier_file(self) -> &'static str {
+        match self {
+            Container::Anonymous => "Foo.Augment.fsx",
+            _ => "Augment.fs",
         }
     }
 
@@ -385,7 +397,7 @@ fn write_cell(
         u32::try_from(start + call.path().len()).unwrap().into(),
     );
     let mut files: Vec<(String, String)> = earlier
-        .map(|aug| ("Augment.fs".to_string(), aug.join("\n") + "\n"))
+        .map(|aug| (container.earlier_file().to_string(), aug.join("\n") + "\n"))
         .into_iter()
         .collect();
     files.push(("Caller.fs".to_string(), caller));
@@ -579,6 +591,50 @@ fn every_augmentation_head_agrees_with_fcs() {
                 render_fcs(at),
                 cell.files
             ));
+        }
+
+        // The attribute map, held to the same rule. FCS may record an
+        // attribute both as its type and as the type's constructor at one
+        // span, each naming the type, so any record there may agree.
+        for (range, res) in proj.file(probe_idx).attribute_resolutions() {
+            if matches!(res, Resolution::Deferred(_)) {
+                continue;
+            }
+            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+            let mut at = fu
+                .uses
+                .iter()
+                .filter(|u| !u.is_from_definition && u.start == start && u.end == end)
+                .peekable();
+            let agreed = match res {
+                Resolution::Unresolved => at.peek().is_none(),
+                _ => at.any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)),
+            };
+            if !agreed {
+                failures.push(format!(
+                    "  {} [WRONG ATTRIBUTE at {range:?}]\n    ours: {res:?}\n    files: {:?}",
+                    cell.label, cell.files
+                ));
+            }
+        }
+        // A same-file `[<AutoOpen>]` must commit, so the grading above is
+        // never vacuous.
+        let caller_src = &cell.files[probe_idx].1;
+        if let Some(at) = caller_src.find("[<AutoOpen>]") {
+            let span = TextRange::new(
+                u32::try_from(at + 2).unwrap().into(),
+                u32::try_from(at + 2 + "AutoOpen".len()).unwrap().into(),
+            );
+            let committed = proj
+                .file(probe_idx)
+                .attribute_resolution_at(span)
+                .is_some_and(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved));
+            if !committed {
+                failures.push(format!(
+                    "  {} [MUST COMMIT ATTRIBUTE at {span:?}]\n    files: {:?}",
+                    cell.label, cell.files
+                ));
+            }
         }
 
         let ours = proj

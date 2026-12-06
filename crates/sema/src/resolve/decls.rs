@@ -635,6 +635,9 @@ impl<'a> Resolver<'a> {
                             self.push_export_decl(path, pos, kind);
                         }
                         // A rooted head's path from the root, for later files.
+                        // The path is absolute, so it is not stamped as
+                        // anonymous: a script's implicit module may precede
+                        // other Compile items, and they see its extension.
                         if let Some(root) = rooted {
                             let path = DeclPath::new(self.assemblies.names(), &root);
                             let pos = li
@@ -642,7 +645,12 @@ impl<'a> Resolver<'a> {
                                 .next()
                                 .map(|t| t.fcs_range().start())
                                 .unwrap_or_else(|| defn.syntax().text_range().start());
-                            self.push_export_decl(path, pos, ExportDeclKind::TypeAugmentation);
+                            self.push_export_decl_stamped(
+                                path,
+                                pos,
+                                ExportDeclKind::TypeAugmentation,
+                                false,
+                            );
                         }
                     }
                     if !augmentation && let Some(name) = defn.long_id().and_then(single_ident) {
