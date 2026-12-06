@@ -539,9 +539,9 @@ fn project_resolution_matches_fcs() {
                         let certified = || {
                             certified_cell
                                 .get_or_init(|| {
-                                    u.structural
-                                        .as_ref()
-                                        .and_then(|s| certified_expected(&env, r, s))
+                                    u.structural.as_ref().and_then(|s| {
+                                        certified_expected(&env, r, s, u.kind.as_deref())
+                                    })
                                 })
                                 .as_deref()
                         };

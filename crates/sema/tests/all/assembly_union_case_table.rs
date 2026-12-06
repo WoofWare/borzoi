@@ -1676,7 +1676,8 @@ fn agrees(
             u.decl.is_none()
                 && u.kind.as_deref() == Some("unioncase")
                 && u.assembly.as_deref() == Some(entity.assembly.name.as_str())
-                && certified_expected(env, res, &structural).as_deref() == Some(ours.as_str())
+                && certified_expected(env, res, &structural, Some("unioncase")).as_deref()
+                    == Some(ours.as_str())
         }
         Resolution::Entity(_) | Resolution::Member { .. } => {
             let Some(full_name) = &u.full_name else {

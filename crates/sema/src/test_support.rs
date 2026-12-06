@@ -245,10 +245,24 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 /// comes back is *our* name for the entity that certified, so the two sides'
 /// spelling domains never have to be reconciled at the comparison.
 ///
-/// A constructor names its own type, so it certifies the entity alone; every
-/// other symbol certifies the entity plus its own name. That name is a display
-/// name, which a type and the module beside it share, so for an entity the
-/// sort is the caller's to check ([`assembly_full_name_agrees_for`] does).
+/// The record certifies one of two things, and nothing else:
+///
+/// - **our answer itself**, named by our own full name: the declaring path ends
+///   at the entity that declares our answer (a member's parent, a case's union,
+///   an entity's encloser), the leaf is our answer's own name as one identifier,
+///   and the record's `kind` is of our answer's sort. A constructor record
+///   names its type, so it certifies a non-module entity whose path ends at
+///   that entity itself, or a member of it. A display name is all the leaf
+///   carries, and a type shares it with the module beside it (`M` and
+///   `MModule` both display as `M`), a value with a nested module of its name,
+///   so the sort is what tells those apart; and the leaf is never composed onto
+///   a path, since a quoted identifier may hold a dot (``` ``Nested.f`` ```
+///   beside a module `Nested` holding `f`).
+/// - **a declaration directly below our entity**, named as our entity's full
+///   name, a dot and the leaf: the declaring path ends at the entity we
+///   resolved. No exact comparison can accept it (it is strictly longer than
+///   our name); the reverse check in `borzoi-corpus-diff` reads it as FCS
+///   naming a member below the entity we resolved.
 ///
 /// The result is an *extra* accepted name, never a substituted one: FCS names a
 /// constructor use by its type (`System.ArgumentOutOfRangeException`) while its
@@ -259,35 +273,83 @@ pub fn certified_expected(
     env: &AssemblyEnv,
     res: Resolution,
     structural: &StructuralName,
+    kind: Option<&str>,
 ) -> Option<String> {
-    let chain = match res {
-        Resolution::Entity(handle) => env.enclosing_chain(handle),
-        Resolution::Member { parent, .. } => env.enclosing_chain(parent),
+    let unquote = |s: &str| s.replace("``", "");
+    let is_entity_kind = matches!(kind, Some("module" | "type" | "namespace"));
+    // Our answer's own name, and whether the record is of our answer's sort,
+    // once its declaring path is known to end where our answer is declared.
+    let (own_name, same_sort) = match res {
+        Resolution::Entity(handle) => {
+            // The path names the *enclosing* entity, so for a use that is
+            // itself an entity the leaf's own arity is the only thing
+            // separating `Outer<T>.Inner<U>` from `Outer<T>.Inner<U,V>`.
+            if let Some(arity) = structural.leaf_arity
+                && !structural.declaring.is_constructor
+                && env.entity(handle).generic_parameters.len() != arity
+            {
+                return None;
+            }
+            let entity = env.entity(handle);
+            let module = env.is_module(handle);
+            let same_sort = if structural.declaring.is_constructor {
+                !module
+            } else if module {
+                kind == Some("module")
+            } else {
+                kind == Some("type")
+            };
+            let chain = env.enclosing_chain(handle);
+            let position = chain_position(env, &chain, &structural.declaring)?;
+            if chain[position] == handle {
+                let named = env.entity_full_name(handle);
+                return Some(if structural.declaring.is_constructor {
+                    same_sort.then_some(named)?
+                } else {
+                    format!("{named}.{}", structural.leaf)
+                });
+            }
+            let encloser = (chain.len() >= 2).then(|| chain[chain.len() - 2])?;
+            if chain[position] != encloser {
+                return None;
+            }
+            (
+                entity.source_name.as_deref().unwrap_or(&entity.name),
+                same_sort && !structural.declaring.is_constructor,
+            )
+        }
+        Resolution::Member { parent, idx } => {
+            let chain = env.enclosing_chain(parent);
+            let position = chain_position(env, &chain, &structural.declaring)?;
+            if chain[position] != parent {
+                return None;
+            }
+            if structural.declaring.is_constructor {
+                return Some(env.entity_full_name(parent));
+            }
+            (env.member_display_name(parent, idx), !is_entity_kind)
+        }
         // A case's declaring entity is its union, exactly as a member's is its
         // parent.
-        Resolution::UnionCase { union, .. } => env.enclosing_chain(union),
+        Resolution::UnionCase { union, case } => {
+            let chain = env.enclosing_chain(union);
+            let position = chain_position(env, &chain, &structural.declaring)?;
+            if chain[position] != union {
+                return None;
+            }
+            (
+                env.union_case_name(union, case),
+                !is_entity_kind && !structural.declaring.is_constructor,
+            )
+        }
         Resolution::Local(_)
         | Resolution::Item(_)
         | Resolution::EarlierFileType { .. }
         | Resolution::Deferred(_)
         | Resolution::Unresolved => return None,
     };
-    // The path names the *enclosing* entity, so for a use that is itself an
-    // entity the leaf's own arity is the only thing separating
-    // `Outer<T>.Inner<U>` from `Outer<T>.Inner<U,V>`.
-    if let (Resolution::Entity(handle), Some(arity)) = (res, structural.leaf_arity)
-        && !structural.declaring.is_constructor
-        && env.entity(handle).generic_parameters.len() != arity
-    {
-        return None;
-    }
-    let position = chain_position(env, &chain, &structural.declaring)?;
-    let named = env.entity_full_name(chain[position]);
-    Some(if structural.declaring.is_constructor {
-        named
-    } else {
-        format!("{named}.{}", structural.leaf)
-    })
+    (same_sort && unquote(own_name) == unquote(&structural.leaf))
+        .then(|| assembly_resolution_decl(env, res).full_name)
 }
 
 /// How far along `chain` the oracle's declaring path reaches, or `None` when it
@@ -525,10 +587,6 @@ pub fn assembly_names_agree(
 /// its declaring entity and display name compose to
 /// `System.ArgumentOutOfRangeException.ArgumentOutOfRangeException`, so
 /// substituting would turn agreement into a divergence.
-///
-/// The structural name ends in the used symbol's display name, which a type
-/// and the module beside it share (`M` and `MModule` both display as `M`), so
-/// an entity certifies only a record of its own sort (`structural_sort_admits`).
 pub fn assembly_full_name_agrees_for(
     env: &AssemblyEnv,
     res: Resolution,
@@ -539,43 +597,10 @@ pub fn assembly_full_name_agrees_for(
         || expected
             .structural
             .as_ref()
-            .filter(|structural| {
-                structural_sort_admits(env, res, expected.kind.as_deref(), structural)
+            .and_then(|structural| {
+                certified_expected(env, res, structural, expected.kind.as_deref())
             })
-            .and_then(|structural| certified_expected(env, res, structural))
             .is_some_and(|certified| assembly_full_name_agrees(actual, &certified))
-}
-
-/// Whether the oracle record of `kind`, named structurally by `structural`,
-/// is of the sort our answer `res` is, for the structural route of
-/// [`assembly_full_name_agrees_for`]: an entity of ours is a module exactly
-/// when the record's kind is `module`, and a type exactly when it is `type`,
-/// or the record is a constructor, which names its type; a member or a union
-/// case of ours never certifies a record of an entity (a module may hold a
-/// value and a nested module of one name).
-fn structural_sort_admits(
-    env: &AssemblyEnv,
-    res: Resolution,
-    kind: Option<&str>,
-    structural: &StructuralName,
-) -> bool {
-    match res {
-        Resolution::Entity(handle) => {
-            if env.is_module(handle) {
-                kind == Some("module") && !structural.declaring.is_constructor
-            } else {
-                kind == Some("type") || structural.declaring.is_constructor
-            }
-        }
-        Resolution::Member { .. } | Resolution::UnionCase { .. } => {
-            !matches!(kind, Some("module" | "type" | "namespace"))
-        }
-        Resolution::Local(_)
-        | Resolution::Item(_)
-        | Resolution::EarlierFileType { .. }
-        | Resolution::Deferred(_)
-        | Resolution::Unresolved => true,
-    }
 }
 
 /// Every function and value of the F# module `module` that inference reads a type off

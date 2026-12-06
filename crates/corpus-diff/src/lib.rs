@@ -4806,7 +4806,12 @@ fn certified_expected(
     res: Resolution,
     expected: &AssemblyDecl,
 ) -> Option<String> {
-    certified_structural(env, res, expected.structural.as_ref()?)
+    certified_structural(
+        env,
+        res,
+        expected.structural.as_ref()?,
+        expected.kind.as_deref(),
+    )
 }
 
 fn assembly_resolution_confirms_decl(
@@ -6509,7 +6514,7 @@ mod tests {
         let res = Resolution::Entity(inner);
         let nested = |leaf_arity: usize| AssemblyDecl {
             assembly: "Demo".to_string(),
-            kind: None,
+            kind: Some("type".to_string()),
             full_name: "Demo.Outer<_>.Inner".to_string(),
             structural: Some(StructuralName {
                 declaring: DeclaringEntity {
@@ -6527,6 +6532,22 @@ mod tests {
             Some("Demo.Outer.Inner")
         );
         assert_eq!(certified_expected(&env, res, &nested(3)), None);
+        // A display name is shared with the module beside a type, so a
+        // record that is not of a type, or names no sort, certifies no type.
+        for kind in [None, Some("module".to_string())] {
+            assert_eq!(
+                certified_expected(
+                    &env,
+                    res,
+                    &AssemblyDecl {
+                        kind: kind.clone(),
+                        ..nested(2)
+                    }
+                ),
+                None,
+                "{kind:?}"
+            );
+        }
     }
 
     /// A compiled name that merely *looks* mangled is compared whole. With

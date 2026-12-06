@@ -7,6 +7,14 @@ c00p_f Lib.M00a	Lib.M00a	commit
 c00p_f Lib.M00a.f	Lib.M00a.f	commit
 c00p_g Lib.M00a	Lib.M00a	commit
 c00p_g Lib.M00a.g	Lib.M00a.g	commit
+c00p_qd Lib.M00a	Lib.M00a	commit
+c00p_qd Lib.M00a.``Nested.f``	Lib.M00a.``Nested.f``	commit
+c00p_qn Lib.M00a	Lib.M00a	commit
+c00p_qn Lib.M00a.Nested	Lib.M00a.Nested	commit
+c00p_qn Lib.M00a.Nested.f	Lib.M00a.Nested.f	commit
+c00p_qt Lib.M00a	Lib.M00a	commit
+c00p_qt Lib.M00a.Nested	Lib.M00a.Nested	commit
+c00p_qt Lib.M00a.Nested.T	Lib.M00a.Nested.T	commit
 c00p_s Lib.M00a	Lib.M00a	commit
 c00p_s Lib.M00a.T	Lib.M00a.T	commit
 c00p_s Lib.M00a.T.S	Lib.M00a.T.S	commit
@@ -28,6 +36,14 @@ c01e_f Lib.M01a	Lib.M01a	commit
 c01e_f Lib.M01a.f	Lib.M01a.f	commit
 c01e_g Lib.M01a	Lib.M01a	commit
 c01e_g Lib.M01a.g	Lib.M01a.g	commit
+c01e_qd Lib.M01a	Lib.M01a	commit
+c01e_qd Lib.M01a.``Nested.f``	Lib.M01a.``Nested.f``	commit
+c01e_qn Lib.M01a	Lib.M01a	commit
+c01e_qn Lib.M01a.Nested	Lib.M01aModule.Nested	commit
+c01e_qn Lib.M01a.Nested.f	Lib.M01aModule.Nested.f	commit
+c01e_qt Lib.M01a	Lib.M01a	commit
+c01e_qt Lib.M01a.Nested	Lib.M01aModule.Nested	commit
+c01e_qt Lib.M01a.Nested.T	Lib.M01a.Nested.T	commit
 c01e_s Lib.M01a	Lib.M01a	commit
 c01e_s Lib.M01a.T	Lib.M01a.T	commit
 c01e_s Lib.M01a.T.S	Lib.M01a.T.S	commit
@@ -50,6 +66,14 @@ c02i_f Lib.M02a.f	Lib.M02a.f	commit
 c02i_g Lib.M02a	Lib.M02a	commit
 c02i_g Lib.M02a.g	Lib.M02a.g	commit
 c02i_k0 Lib.M02a	Lib.M02a	commit
+c02i_qd Lib.M02a	Lib.M02a	commit
+c02i_qd Lib.M02a.``Nested.f``	Lib.M02a.``Nested.f``	commit
+c02i_qn Lib.M02a	Lib.M02a	commit
+c02i_qn Lib.M02a.Nested	Lib.M02aModule.Nested	commit
+c02i_qn Lib.M02a.Nested.f	Lib.M02aModule.Nested.f	commit
+c02i_qt Lib.M02a	Lib.M02a	wrong: the companion type (#1336)
+c02i_qt Lib.M02a.Nested	Lib.M02aModule.Nested	decline
+c02i_qt Lib.M02a.Nested.T	Lib.M02a.Nested.T	decline
 c02i_s Lib.M02a	Lib.M02a	commit
 c02i_s Lib.M02a.T	Lib.M02a.T	commit
 c02i_s Lib.M02a.T.S	Lib.M02a.T.S	commit
@@ -74,6 +98,17 @@ c03pp_f Lib.M03a.M03b.f	Lib.M03a.M03b.f	commit
 c03pp_g Lib.M03a	Lib.M03a	commit
 c03pp_g Lib.M03a.M03b	Lib.M03a.M03b	commit
 c03pp_g Lib.M03a.M03b.g	Lib.M03a.M03b.g	commit
+c03pp_qd Lib.M03a	Lib.M03a	commit
+c03pp_qd Lib.M03a.M03b	Lib.M03a.M03b	commit
+c03pp_qd Lib.M03a.M03b.``Nested.f``	Lib.M03a.M03b.``Nested.f``	commit
+c03pp_qn Lib.M03a	Lib.M03a	commit
+c03pp_qn Lib.M03a.M03b	Lib.M03a.M03b	commit
+c03pp_qn Lib.M03a.M03b.Nested	Lib.M03a.M03b.Nested	commit
+c03pp_qn Lib.M03a.M03b.Nested.f	Lib.M03a.M03b.Nested.f	commit
+c03pp_qt Lib.M03a	Lib.M03a	commit
+c03pp_qt Lib.M03a.M03b	Lib.M03a.M03b	commit
+c03pp_qt Lib.M03a.M03b.Nested	Lib.M03a.M03b.Nested	commit
+c03pp_qt Lib.M03a.M03b.Nested.T	Lib.M03a.M03b.Nested.T	commit
 c03pp_s Lib.M03a	Lib.M03a	commit
 c03pp_s Lib.M03a.M03b	Lib.M03a.M03b	commit
 c03pp_s Lib.M03a.M03b.T	Lib.M03a.M03b.T	commit
@@ -104,6 +139,17 @@ c04pe_f Lib.M04a.M04b.f	Lib.M04a.M04b.f	commit
 c04pe_g Lib.M04a	Lib.M04a	commit
 c04pe_g Lib.M04a.M04b	Lib.M04a.M04b	commit
 c04pe_g Lib.M04a.M04b.g	Lib.M04a.M04b.g	commit
+c04pe_qd Lib.M04a	Lib.M04a	commit
+c04pe_qd Lib.M04a.M04b	Lib.M04a.M04b	commit
+c04pe_qd Lib.M04a.M04b.``Nested.f``	Lib.M04a.M04b.``Nested.f``	commit
+c04pe_qn Lib.M04a	Lib.M04a	commit
+c04pe_qn Lib.M04a.M04b	Lib.M04a.M04b	commit
+c04pe_qn Lib.M04a.M04b.Nested	Lib.M04a.M04bModule.Nested	commit
+c04pe_qn Lib.M04a.M04b.Nested.f	Lib.M04a.M04bModule.Nested.f	commit
+c04pe_qt Lib.M04a	Lib.M04a	commit
+c04pe_qt Lib.M04a.M04b	Lib.M04a.M04b	commit
+c04pe_qt Lib.M04a.M04b.Nested	Lib.M04a.M04bModule.Nested	commit
+c04pe_qt Lib.M04a.M04b.Nested.T	Lib.M04a.M04b.Nested.T	commit
 c04pe_s Lib.M04a	Lib.M04a	commit
 c04pe_s Lib.M04a.M04b	Lib.M04a.M04b	commit
 c04pe_s Lib.M04a.M04b.T	Lib.M04a.M04b.T	commit
@@ -136,6 +182,17 @@ c05pi_g Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
 c05pi_g Lib.M05a.M05b.g	Lib.M05a.M05b.g	decline
 c05pi_k1 Lib.M05a	Lib.M05a	commit
 c05pi_k1 Lib.M05a.M05b	Lib.M05a.M05b	commit
+c05pi_qd Lib.M05a	Lib.M05a	commit
+c05pi_qd Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
+c05pi_qd Lib.M05a.M05b.``Nested.f``	Lib.M05a.M05b.``Nested.f``	decline
+c05pi_qn Lib.M05a	Lib.M05a	commit
+c05pi_qn Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
+c05pi_qn Lib.M05a.M05b.Nested	Lib.M05a.M05bModule.Nested	decline
+c05pi_qn Lib.M05a.M05b.Nested.f	Lib.M05a.M05bModule.Nested.f	decline
+c05pi_qt Lib.M05a	Lib.M05a	commit
+c05pi_qt Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
+c05pi_qt Lib.M05a.M05b.Nested	Lib.M05a.M05bModule.Nested	decline
+c05pi_qt Lib.M05a.M05b.Nested.T	Lib.M05a.M05b.Nested.T	decline
 c05pi_s Lib.M05a	Lib.M05a	commit
 c05pi_s Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
 c05pi_s Lib.M05a.M05b.T	Lib.M05a.M05b.T	decline
@@ -166,6 +223,17 @@ c06ep_f Lib.M06a.M06b.f	Lib.M06aModule.M06b.f	commit
 c06ep_g Lib.M06a	Lib.M06a	commit
 c06ep_g Lib.M06a.M06b	Lib.M06aModule.M06b	commit
 c06ep_g Lib.M06a.M06b.g	Lib.M06aModule.M06b.g	commit
+c06ep_qd Lib.M06a	Lib.M06a	commit
+c06ep_qd Lib.M06a.M06b	Lib.M06aModule.M06b	commit
+c06ep_qd Lib.M06a.M06b.``Nested.f``	Lib.M06aModule.M06b.``Nested.f``	commit
+c06ep_qn Lib.M06a	Lib.M06a	commit
+c06ep_qn Lib.M06a.M06b	Lib.M06aModule.M06b	commit
+c06ep_qn Lib.M06a.M06b.Nested	Lib.M06aModule.M06b.Nested	commit
+c06ep_qn Lib.M06a.M06b.Nested.f	Lib.M06aModule.M06b.Nested.f	commit
+c06ep_qt Lib.M06a	Lib.M06a	commit
+c06ep_qt Lib.M06a.M06b	Lib.M06aModule.M06b	commit
+c06ep_qt Lib.M06a.M06b.Nested	Lib.M06aModule.M06b.Nested	commit
+c06ep_qt Lib.M06a.M06b.Nested.T	Lib.M06a.M06b.Nested.T	commit
 c06ep_s Lib.M06a	Lib.M06a	commit
 c06ep_s Lib.M06a.M06b	Lib.M06aModule.M06b	commit
 c06ep_s Lib.M06a.M06b.T	Lib.M06a.M06b.T	commit
@@ -196,6 +264,17 @@ c07ee_f Lib.M07a.M07b.f	Lib.M07aModule.M07b.f	commit
 c07ee_g Lib.M07a	Lib.M07a	commit
 c07ee_g Lib.M07a.M07b	Lib.M07aModule.M07b	commit
 c07ee_g Lib.M07a.M07b.g	Lib.M07aModule.M07b.g	commit
+c07ee_qd Lib.M07a	Lib.M07a	commit
+c07ee_qd Lib.M07a.M07b	Lib.M07aModule.M07b	commit
+c07ee_qd Lib.M07a.M07b.``Nested.f``	Lib.M07aModule.M07b.``Nested.f``	commit
+c07ee_qn Lib.M07a	Lib.M07a	commit
+c07ee_qn Lib.M07a.M07b	Lib.M07aModule.M07b	commit
+c07ee_qn Lib.M07a.M07b.Nested	Lib.M07aModule.M07bModule.Nested	commit
+c07ee_qn Lib.M07a.M07b.Nested.f	Lib.M07aModule.M07bModule.Nested.f	commit
+c07ee_qt Lib.M07a	Lib.M07a	commit
+c07ee_qt Lib.M07a.M07b	Lib.M07aModule.M07b	commit
+c07ee_qt Lib.M07a.M07b.Nested	Lib.M07aModule.M07bModule.Nested	commit
+c07ee_qt Lib.M07a.M07b.Nested.T	Lib.M07a.M07b.Nested.T	commit
 c07ee_s Lib.M07a	Lib.M07a	commit
 c07ee_s Lib.M07a.M07b	Lib.M07aModule.M07b	commit
 c07ee_s Lib.M07a.M07b.T	Lib.M07a.M07b.T	commit
@@ -228,6 +307,17 @@ c08ei_g Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
 c08ei_g Lib.M08a.M08b.g	Lib.M08aModule.M08b.g	decline
 c08ei_k1 Lib.M08a	Lib.M08a	commit
 c08ei_k1 Lib.M08a.M08b	Lib.M08a.M08b	commit
+c08ei_qd Lib.M08a	Lib.M08a	commit
+c08ei_qd Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
+c08ei_qd Lib.M08a.M08b.``Nested.f``	Lib.M08aModule.M08b.``Nested.f``	decline
+c08ei_qn Lib.M08a	Lib.M08a	commit
+c08ei_qn Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
+c08ei_qn Lib.M08a.M08b.Nested	Lib.M08aModule.M08bModule.Nested	decline
+c08ei_qn Lib.M08a.M08b.Nested.f	Lib.M08aModule.M08bModule.Nested.f	decline
+c08ei_qt Lib.M08a	Lib.M08a	commit
+c08ei_qt Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
+c08ei_qt Lib.M08a.M08b.Nested	Lib.M08aModule.M08bModule.Nested	decline
+c08ei_qt Lib.M08a.M08b.Nested.T	Lib.M08a.M08b.Nested.T	decline
 c08ei_s Lib.M08a	Lib.M08a	commit
 c08ei_s Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
 c08ei_s Lib.M08a.M08b.T	Lib.M08a.M08b.T	decline
@@ -259,6 +349,17 @@ c09ip_g Lib.M09a	Lib.M09a	commit
 c09ip_g Lib.M09a.M09b	Lib.M09aModule.M09b	commit
 c09ip_g Lib.M09a.M09b.g	Lib.M09aModule.M09b.g	commit
 c09ip_k0 Lib.M09a	Lib.M09a	commit
+c09ip_qd Lib.M09a	Lib.M09a	commit
+c09ip_qd Lib.M09a.M09b	Lib.M09aModule.M09b	commit
+c09ip_qd Lib.M09a.M09b.``Nested.f``	Lib.M09aModule.M09b.``Nested.f``	commit
+c09ip_qn Lib.M09a	Lib.M09a	commit
+c09ip_qn Lib.M09a.M09b	Lib.M09aModule.M09b	commit
+c09ip_qn Lib.M09a.M09b.Nested	Lib.M09aModule.M09b.Nested	commit
+c09ip_qn Lib.M09a.M09b.Nested.f	Lib.M09aModule.M09b.Nested.f	commit
+c09ip_qt Lib.M09a	Lib.M09a	wrong: the companion type (#1336)
+c09ip_qt Lib.M09a.M09b	Lib.M09aModule.M09b	decline
+c09ip_qt Lib.M09a.M09b.Nested	Lib.M09aModule.M09b.Nested	decline
+c09ip_qt Lib.M09a.M09b.Nested.T	Lib.M09a.M09b.Nested.T	decline
 c09ip_s Lib.M09a	Lib.M09a	commit
 c09ip_s Lib.M09a.M09b	Lib.M09aModule.M09b	commit
 c09ip_s Lib.M09a.M09b.T	Lib.M09a.M09b.T	commit
@@ -290,6 +391,17 @@ c10ie_g Lib.M10a	Lib.M10a	commit
 c10ie_g Lib.M10a.M10b	Lib.M10aModule.M10b	commit
 c10ie_g Lib.M10a.M10b.g	Lib.M10aModule.M10b.g	commit
 c10ie_k0 Lib.M10a	Lib.M10a	commit
+c10ie_qd Lib.M10a	Lib.M10a	commit
+c10ie_qd Lib.M10a.M10b	Lib.M10aModule.M10b	commit
+c10ie_qd Lib.M10a.M10b.``Nested.f``	Lib.M10aModule.M10b.``Nested.f``	commit
+c10ie_qn Lib.M10a	Lib.M10a	commit
+c10ie_qn Lib.M10a.M10b	Lib.M10aModule.M10b	commit
+c10ie_qn Lib.M10a.M10b.Nested	Lib.M10aModule.M10bModule.Nested	commit
+c10ie_qn Lib.M10a.M10b.Nested.f	Lib.M10aModule.M10bModule.Nested.f	commit
+c10ie_qt Lib.M10a	Lib.M10a	wrong: the companion type (#1336)
+c10ie_qt Lib.M10a.M10b	Lib.M10aModule.M10b	decline
+c10ie_qt Lib.M10a.M10b.Nested	Lib.M10aModule.M10bModule.Nested	decline
+c10ie_qt Lib.M10a.M10b.Nested.T	Lib.M10a.M10b.Nested.T	decline
 c10ie_s Lib.M10a	Lib.M10a	commit
 c10ie_s Lib.M10a.M10b	Lib.M10aModule.M10b	commit
 c10ie_s Lib.M10a.M10b.T	Lib.M10a.M10b.T	commit
@@ -323,6 +435,17 @@ c11ii_g Lib.M11a.M11b.g	Lib.M11aModule.M11b.g	decline
 c11ii_k0 Lib.M11a	Lib.M11a	commit
 c11ii_k1 Lib.M11a	Lib.M11a	wrong: the companion type (#1336)
 c11ii_k1 Lib.M11a.M11b	Lib.M11a.M11b	decline
+c11ii_qd Lib.M11a	Lib.M11a	commit
+c11ii_qd Lib.M11a.M11b	Lib.M11aModule.M11b	wrong: the companion type (#1336)
+c11ii_qd Lib.M11a.M11b.``Nested.f``	Lib.M11aModule.M11b.``Nested.f``	decline
+c11ii_qn Lib.M11a	Lib.M11a	commit
+c11ii_qn Lib.M11a.M11b	Lib.M11aModule.M11b	wrong: the companion type (#1336)
+c11ii_qn Lib.M11a.M11b.Nested	Lib.M11aModule.M11bModule.Nested	decline
+c11ii_qn Lib.M11a.M11b.Nested.f	Lib.M11aModule.M11bModule.Nested.f	decline
+c11ii_qt Lib.M11a	Lib.M11a	wrong: the companion type (#1336)
+c11ii_qt Lib.M11a.M11b	Lib.M11aModule.M11b	decline
+c11ii_qt Lib.M11a.M11b.Nested	Lib.M11aModule.M11bModule.Nested	decline
+c11ii_qt Lib.M11a.M11b.Nested.T	Lib.M11a.M11b.Nested.T	decline
 c11ii_s Lib.M11a	Lib.M11a	commit
 c11ii_s Lib.M11a.M11b	Lib.M11aModule.M11b	wrong: the companion type (#1336)
 c11ii_s Lib.M11a.M11b.T	Lib.M11a.M11b.T	decline
@@ -356,6 +479,20 @@ c12ppp_g Lib.M12a	Lib.M12a	commit
 c12ppp_g Lib.M12a.M12b	Lib.M12a.M12b	commit
 c12ppp_g Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
 c12ppp_g Lib.M12a.M12b.M12c.g	Lib.M12a.M12b.M12c.g	commit
+c12ppp_qd Lib.M12a	Lib.M12a	commit
+c12ppp_qd Lib.M12a.M12b	Lib.M12a.M12b	commit
+c12ppp_qd Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
+c12ppp_qd Lib.M12a.M12b.M12c.``Nested.f``	Lib.M12a.M12b.M12c.``Nested.f``	commit
+c12ppp_qn Lib.M12a	Lib.M12a	commit
+c12ppp_qn Lib.M12a.M12b	Lib.M12a.M12b	commit
+c12ppp_qn Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
+c12ppp_qn Lib.M12a.M12b.M12c.Nested	Lib.M12a.M12b.M12c.Nested	commit
+c12ppp_qn Lib.M12a.M12b.M12c.Nested.f	Lib.M12a.M12b.M12c.Nested.f	commit
+c12ppp_qt Lib.M12a	Lib.M12a	commit
+c12ppp_qt Lib.M12a.M12b	Lib.M12a.M12b	commit
+c12ppp_qt Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
+c12ppp_qt Lib.M12a.M12b.M12c.Nested	Lib.M12a.M12b.M12c.Nested	commit
+c12ppp_qt Lib.M12a.M12b.M12c.Nested.T	Lib.M12a.M12b.M12c.Nested.T	commit
 c12ppp_s Lib.M12a	Lib.M12a	commit
 c12ppp_s Lib.M12a.M12b	Lib.M12a.M12b	commit
 c12ppp_s Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
@@ -395,6 +532,20 @@ c13ppe_g Lib.M13a	Lib.M13a	commit
 c13ppe_g Lib.M13a.M13b	Lib.M13a.M13b	commit
 c13ppe_g Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
 c13ppe_g Lib.M13a.M13b.M13c.g	Lib.M13a.M13b.M13c.g	commit
+c13ppe_qd Lib.M13a	Lib.M13a	commit
+c13ppe_qd Lib.M13a.M13b	Lib.M13a.M13b	commit
+c13ppe_qd Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
+c13ppe_qd Lib.M13a.M13b.M13c.``Nested.f``	Lib.M13a.M13b.M13c.``Nested.f``	commit
+c13ppe_qn Lib.M13a	Lib.M13a	commit
+c13ppe_qn Lib.M13a.M13b	Lib.M13a.M13b	commit
+c13ppe_qn Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
+c13ppe_qn Lib.M13a.M13b.M13c.Nested	Lib.M13a.M13b.M13cModule.Nested	commit
+c13ppe_qn Lib.M13a.M13b.M13c.Nested.f	Lib.M13a.M13b.M13cModule.Nested.f	commit
+c13ppe_qt Lib.M13a	Lib.M13a	commit
+c13ppe_qt Lib.M13a.M13b	Lib.M13a.M13b	commit
+c13ppe_qt Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
+c13ppe_qt Lib.M13a.M13b.M13c.Nested	Lib.M13a.M13b.M13cModule.Nested	commit
+c13ppe_qt Lib.M13a.M13b.M13c.Nested.T	Lib.M13a.M13b.M13c.Nested.T	commit
 c13ppe_s Lib.M13a	Lib.M13a	commit
 c13ppe_s Lib.M13a.M13b	Lib.M13a.M13b	commit
 c13ppe_s Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
@@ -437,6 +588,20 @@ c14ppi_g Lib.M14a.M14b.M14c.g	Lib.M14a.M14b.M14c.g	decline
 c14ppi_k2 Lib.M14a	Lib.M14a	commit
 c14ppi_k2 Lib.M14a.M14b	Lib.M14a.M14b	commit
 c14ppi_k2 Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	commit
+c14ppi_qd Lib.M14a	Lib.M14a	commit
+c14ppi_qd Lib.M14a.M14b	Lib.M14a.M14b	commit
+c14ppi_qd Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
+c14ppi_qd Lib.M14a.M14b.M14c.``Nested.f``	Lib.M14a.M14b.M14c.``Nested.f``	decline
+c14ppi_qn Lib.M14a	Lib.M14a	commit
+c14ppi_qn Lib.M14a.M14b	Lib.M14a.M14b	commit
+c14ppi_qn Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
+c14ppi_qn Lib.M14a.M14b.M14c.Nested	Lib.M14a.M14b.M14cModule.Nested	decline
+c14ppi_qn Lib.M14a.M14b.M14c.Nested.f	Lib.M14a.M14b.M14cModule.Nested.f	decline
+c14ppi_qt Lib.M14a	Lib.M14a	commit
+c14ppi_qt Lib.M14a.M14b	Lib.M14a.M14b	commit
+c14ppi_qt Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
+c14ppi_qt Lib.M14a.M14b.M14c.Nested	Lib.M14a.M14b.M14cModule.Nested	decline
+c14ppi_qt Lib.M14a.M14b.M14c.Nested.T	Lib.M14a.M14b.M14c.Nested.T	decline
 c14ppi_s Lib.M14a	Lib.M14a	commit
 c14ppi_s Lib.M14a.M14b	Lib.M14a.M14b	commit
 c14ppi_s Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
@@ -476,6 +641,20 @@ c15pep_g Lib.M15a	Lib.M15a	commit
 c15pep_g Lib.M15a.M15b	Lib.M15a.M15b	commit
 c15pep_g Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
 c15pep_g Lib.M15a.M15b.M15c.g	Lib.M15a.M15bModule.M15c.g	commit
+c15pep_qd Lib.M15a	Lib.M15a	commit
+c15pep_qd Lib.M15a.M15b	Lib.M15a.M15b	commit
+c15pep_qd Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
+c15pep_qd Lib.M15a.M15b.M15c.``Nested.f``	Lib.M15a.M15bModule.M15c.``Nested.f``	commit
+c15pep_qn Lib.M15a	Lib.M15a	commit
+c15pep_qn Lib.M15a.M15b	Lib.M15a.M15b	commit
+c15pep_qn Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
+c15pep_qn Lib.M15a.M15b.M15c.Nested	Lib.M15a.M15bModule.M15c.Nested	commit
+c15pep_qn Lib.M15a.M15b.M15c.Nested.f	Lib.M15a.M15bModule.M15c.Nested.f	commit
+c15pep_qt Lib.M15a	Lib.M15a	commit
+c15pep_qt Lib.M15a.M15b	Lib.M15a.M15b	commit
+c15pep_qt Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
+c15pep_qt Lib.M15a.M15b.M15c.Nested	Lib.M15a.M15bModule.M15c.Nested	commit
+c15pep_qt Lib.M15a.M15b.M15c.Nested.T	Lib.M15a.M15b.M15c.Nested.T	commit
 c15pep_s Lib.M15a	Lib.M15a	commit
 c15pep_s Lib.M15a.M15b	Lib.M15a.M15b	commit
 c15pep_s Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
@@ -515,6 +694,20 @@ c16pee_g Lib.M16a	Lib.M16a	commit
 c16pee_g Lib.M16a.M16b	Lib.M16a.M16b	commit
 c16pee_g Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
 c16pee_g Lib.M16a.M16b.M16c.g	Lib.M16a.M16bModule.M16c.g	commit
+c16pee_qd Lib.M16a	Lib.M16a	commit
+c16pee_qd Lib.M16a.M16b	Lib.M16a.M16b	commit
+c16pee_qd Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
+c16pee_qd Lib.M16a.M16b.M16c.``Nested.f``	Lib.M16a.M16bModule.M16c.``Nested.f``	commit
+c16pee_qn Lib.M16a	Lib.M16a	commit
+c16pee_qn Lib.M16a.M16b	Lib.M16a.M16b	commit
+c16pee_qn Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
+c16pee_qn Lib.M16a.M16b.M16c.Nested	Lib.M16a.M16bModule.M16cModule.Nested	commit
+c16pee_qn Lib.M16a.M16b.M16c.Nested.f	Lib.M16a.M16bModule.M16cModule.Nested.f	commit
+c16pee_qt Lib.M16a	Lib.M16a	commit
+c16pee_qt Lib.M16a.M16b	Lib.M16a.M16b	commit
+c16pee_qt Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
+c16pee_qt Lib.M16a.M16b.M16c.Nested	Lib.M16a.M16bModule.M16cModule.Nested	commit
+c16pee_qt Lib.M16a.M16b.M16c.Nested.T	Lib.M16a.M16b.M16c.Nested.T	commit
 c16pee_s Lib.M16a	Lib.M16a	commit
 c16pee_s Lib.M16a.M16b	Lib.M16a.M16b	commit
 c16pee_s Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
@@ -557,6 +750,20 @@ c17pei_g Lib.M17a.M17b.M17c.g	Lib.M17a.M17bModule.M17c.g	decline
 c17pei_k2 Lib.M17a	Lib.M17a	commit
 c17pei_k2 Lib.M17a.M17b	Lib.M17a.M17b	commit
 c17pei_k2 Lib.M17a.M17b.M17c	Lib.M17a.M17b.M17c	commit
+c17pei_qd Lib.M17a	Lib.M17a	commit
+c17pei_qd Lib.M17a.M17b	Lib.M17a.M17b	commit
+c17pei_qd Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
+c17pei_qd Lib.M17a.M17b.M17c.``Nested.f``	Lib.M17a.M17bModule.M17c.``Nested.f``	decline
+c17pei_qn Lib.M17a	Lib.M17a	commit
+c17pei_qn Lib.M17a.M17b	Lib.M17a.M17b	commit
+c17pei_qn Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
+c17pei_qn Lib.M17a.M17b.M17c.Nested	Lib.M17a.M17bModule.M17cModule.Nested	decline
+c17pei_qn Lib.M17a.M17b.M17c.Nested.f	Lib.M17a.M17bModule.M17cModule.Nested.f	decline
+c17pei_qt Lib.M17a	Lib.M17a	commit
+c17pei_qt Lib.M17a.M17b	Lib.M17a.M17b	commit
+c17pei_qt Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
+c17pei_qt Lib.M17a.M17b.M17c.Nested	Lib.M17a.M17bModule.M17cModule.Nested	decline
+c17pei_qt Lib.M17a.M17b.M17c.Nested.T	Lib.M17a.M17b.M17c.Nested.T	decline
 c17pei_s Lib.M17a	Lib.M17a	commit
 c17pei_s Lib.M17a.M17b	Lib.M17a.M17b	commit
 c17pei_s Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
@@ -598,6 +805,20 @@ c18pip_g Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
 c18pip_g Lib.M18a.M18b.M18c.g	Lib.M18a.M18bModule.M18c.g	decline
 c18pip_k1 Lib.M18a	Lib.M18a	commit
 c18pip_k1 Lib.M18a.M18b	Lib.M18a.M18b	commit
+c18pip_qd Lib.M18a	Lib.M18a	commit
+c18pip_qd Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
+c18pip_qd Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
+c18pip_qd Lib.M18a.M18b.M18c.``Nested.f``	Lib.M18a.M18bModule.M18c.``Nested.f``	decline
+c18pip_qn Lib.M18a	Lib.M18a	commit
+c18pip_qn Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
+c18pip_qn Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
+c18pip_qn Lib.M18a.M18b.M18c.Nested	Lib.M18a.M18bModule.M18c.Nested	decline
+c18pip_qn Lib.M18a.M18b.M18c.Nested.f	Lib.M18a.M18bModule.M18c.Nested.f	decline
+c18pip_qt Lib.M18a	Lib.M18a	commit
+c18pip_qt Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
+c18pip_qt Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
+c18pip_qt Lib.M18a.M18b.M18c.Nested	Lib.M18a.M18bModule.M18c.Nested	decline
+c18pip_qt Lib.M18a.M18b.M18c.Nested.T	Lib.M18a.M18b.M18c.Nested.T	decline
 c18pip_s Lib.M18a	Lib.M18a	commit
 c18pip_s Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
 c18pip_s Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
@@ -639,6 +860,20 @@ c19pie_g Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
 c19pie_g Lib.M19a.M19b.M19c.g	Lib.M19a.M19bModule.M19c.g	decline
 c19pie_k1 Lib.M19a	Lib.M19a	commit
 c19pie_k1 Lib.M19a.M19b	Lib.M19a.M19b	commit
+c19pie_qd Lib.M19a	Lib.M19a	commit
+c19pie_qd Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
+c19pie_qd Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
+c19pie_qd Lib.M19a.M19b.M19c.``Nested.f``	Lib.M19a.M19bModule.M19c.``Nested.f``	decline
+c19pie_qn Lib.M19a	Lib.M19a	commit
+c19pie_qn Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
+c19pie_qn Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
+c19pie_qn Lib.M19a.M19b.M19c.Nested	Lib.M19a.M19bModule.M19cModule.Nested	decline
+c19pie_qn Lib.M19a.M19b.M19c.Nested.f	Lib.M19a.M19bModule.M19cModule.Nested.f	decline
+c19pie_qt Lib.M19a	Lib.M19a	commit
+c19pie_qt Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
+c19pie_qt Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
+c19pie_qt Lib.M19a.M19b.M19c.Nested	Lib.M19a.M19bModule.M19cModule.Nested	decline
+c19pie_qt Lib.M19a.M19b.M19c.Nested.T	Lib.M19a.M19b.M19c.Nested.T	decline
 c19pie_s Lib.M19a	Lib.M19a	commit
 c19pie_s Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
 c19pie_s Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
@@ -683,6 +918,20 @@ c20pii_k1 Lib.M20a.M20b	Lib.M20a.M20b	commit
 c20pii_k2 Lib.M20a	Lib.M20a	commit
 c20pii_k2 Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
 c20pii_k2 Lib.M20a.M20b.M20c	Lib.M20a.M20b.M20c	decline
+c20pii_qd Lib.M20a	Lib.M20a	commit
+c20pii_qd Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
+c20pii_qd Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
+c20pii_qd Lib.M20a.M20b.M20c.``Nested.f``	Lib.M20a.M20bModule.M20c.``Nested.f``	decline
+c20pii_qn Lib.M20a	Lib.M20a	commit
+c20pii_qn Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
+c20pii_qn Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
+c20pii_qn Lib.M20a.M20b.M20c.Nested	Lib.M20a.M20bModule.M20cModule.Nested	decline
+c20pii_qn Lib.M20a.M20b.M20c.Nested.f	Lib.M20a.M20bModule.M20cModule.Nested.f	decline
+c20pii_qt Lib.M20a	Lib.M20a	commit
+c20pii_qt Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
+c20pii_qt Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
+c20pii_qt Lib.M20a.M20b.M20c.Nested	Lib.M20a.M20bModule.M20cModule.Nested	decline
+c20pii_qt Lib.M20a.M20b.M20c.Nested.T	Lib.M20a.M20b.M20c.Nested.T	decline
 c20pii_s Lib.M20a	Lib.M20a	commit
 c20pii_s Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
 c20pii_s Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
@@ -722,6 +971,20 @@ c21epp_g Lib.M21a	Lib.M21a	commit
 c21epp_g Lib.M21a.M21b	Lib.M21aModule.M21b	commit
 c21epp_g Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
 c21epp_g Lib.M21a.M21b.M21c.g	Lib.M21aModule.M21b.M21c.g	commit
+c21epp_qd Lib.M21a	Lib.M21a	commit
+c21epp_qd Lib.M21a.M21b	Lib.M21aModule.M21b	commit
+c21epp_qd Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
+c21epp_qd Lib.M21a.M21b.M21c.``Nested.f``	Lib.M21aModule.M21b.M21c.``Nested.f``	commit
+c21epp_qn Lib.M21a	Lib.M21a	commit
+c21epp_qn Lib.M21a.M21b	Lib.M21aModule.M21b	commit
+c21epp_qn Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
+c21epp_qn Lib.M21a.M21b.M21c.Nested	Lib.M21aModule.M21b.M21c.Nested	commit
+c21epp_qn Lib.M21a.M21b.M21c.Nested.f	Lib.M21aModule.M21b.M21c.Nested.f	commit
+c21epp_qt Lib.M21a	Lib.M21a	commit
+c21epp_qt Lib.M21a.M21b	Lib.M21aModule.M21b	commit
+c21epp_qt Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
+c21epp_qt Lib.M21a.M21b.M21c.Nested	Lib.M21aModule.M21b.M21c.Nested	commit
+c21epp_qt Lib.M21a.M21b.M21c.Nested.T	Lib.M21a.M21b.M21c.Nested.T	commit
 c21epp_s Lib.M21a	Lib.M21a	commit
 c21epp_s Lib.M21a.M21b	Lib.M21aModule.M21b	commit
 c21epp_s Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
@@ -761,6 +1024,20 @@ c22epe_g Lib.M22a	Lib.M22a	commit
 c22epe_g Lib.M22a.M22b	Lib.M22aModule.M22b	commit
 c22epe_g Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
 c22epe_g Lib.M22a.M22b.M22c.g	Lib.M22aModule.M22b.M22c.g	commit
+c22epe_qd Lib.M22a	Lib.M22a	commit
+c22epe_qd Lib.M22a.M22b	Lib.M22aModule.M22b	commit
+c22epe_qd Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
+c22epe_qd Lib.M22a.M22b.M22c.``Nested.f``	Lib.M22aModule.M22b.M22c.``Nested.f``	commit
+c22epe_qn Lib.M22a	Lib.M22a	commit
+c22epe_qn Lib.M22a.M22b	Lib.M22aModule.M22b	commit
+c22epe_qn Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
+c22epe_qn Lib.M22a.M22b.M22c.Nested	Lib.M22aModule.M22b.M22cModule.Nested	commit
+c22epe_qn Lib.M22a.M22b.M22c.Nested.f	Lib.M22aModule.M22b.M22cModule.Nested.f	commit
+c22epe_qt Lib.M22a	Lib.M22a	commit
+c22epe_qt Lib.M22a.M22b	Lib.M22aModule.M22b	commit
+c22epe_qt Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
+c22epe_qt Lib.M22a.M22b.M22c.Nested	Lib.M22aModule.M22b.M22cModule.Nested	commit
+c22epe_qt Lib.M22a.M22b.M22c.Nested.T	Lib.M22a.M22b.M22c.Nested.T	commit
 c22epe_s Lib.M22a	Lib.M22a	commit
 c22epe_s Lib.M22a.M22b	Lib.M22aModule.M22b	commit
 c22epe_s Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
@@ -803,6 +1080,20 @@ c23epi_g Lib.M23a.M23b.M23c.g	Lib.M23aModule.M23b.M23c.g	decline
 c23epi_k2 Lib.M23a	Lib.M23a	commit
 c23epi_k2 Lib.M23a.M23b	Lib.M23aModule.M23b	commit
 c23epi_k2 Lib.M23a.M23b.M23c	Lib.M23a.M23b.M23c	commit
+c23epi_qd Lib.M23a	Lib.M23a	commit
+c23epi_qd Lib.M23a.M23b	Lib.M23aModule.M23b	commit
+c23epi_qd Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
+c23epi_qd Lib.M23a.M23b.M23c.``Nested.f``	Lib.M23aModule.M23b.M23c.``Nested.f``	decline
+c23epi_qn Lib.M23a	Lib.M23a	commit
+c23epi_qn Lib.M23a.M23b	Lib.M23aModule.M23b	commit
+c23epi_qn Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
+c23epi_qn Lib.M23a.M23b.M23c.Nested	Lib.M23aModule.M23b.M23cModule.Nested	decline
+c23epi_qn Lib.M23a.M23b.M23c.Nested.f	Lib.M23aModule.M23b.M23cModule.Nested.f	decline
+c23epi_qt Lib.M23a	Lib.M23a	commit
+c23epi_qt Lib.M23a.M23b	Lib.M23aModule.M23b	commit
+c23epi_qt Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
+c23epi_qt Lib.M23a.M23b.M23c.Nested	Lib.M23aModule.M23b.M23cModule.Nested	decline
+c23epi_qt Lib.M23a.M23b.M23c.Nested.T	Lib.M23a.M23b.M23c.Nested.T	decline
 c23epi_s Lib.M23a	Lib.M23a	commit
 c23epi_s Lib.M23a.M23b	Lib.M23aModule.M23b	commit
 c23epi_s Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
@@ -842,6 +1133,20 @@ c24eep_g Lib.M24a	Lib.M24a	commit
 c24eep_g Lib.M24a.M24b	Lib.M24aModule.M24b	commit
 c24eep_g Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
 c24eep_g Lib.M24a.M24b.M24c.g	Lib.M24aModule.M24bModule.M24c.g	commit
+c24eep_qd Lib.M24a	Lib.M24a	commit
+c24eep_qd Lib.M24a.M24b	Lib.M24aModule.M24b	commit
+c24eep_qd Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
+c24eep_qd Lib.M24a.M24b.M24c.``Nested.f``	Lib.M24aModule.M24bModule.M24c.``Nested.f``	commit
+c24eep_qn Lib.M24a	Lib.M24a	commit
+c24eep_qn Lib.M24a.M24b	Lib.M24aModule.M24b	commit
+c24eep_qn Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
+c24eep_qn Lib.M24a.M24b.M24c.Nested	Lib.M24aModule.M24bModule.M24c.Nested	commit
+c24eep_qn Lib.M24a.M24b.M24c.Nested.f	Lib.M24aModule.M24bModule.M24c.Nested.f	commit
+c24eep_qt Lib.M24a	Lib.M24a	commit
+c24eep_qt Lib.M24a.M24b	Lib.M24aModule.M24b	commit
+c24eep_qt Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
+c24eep_qt Lib.M24a.M24b.M24c.Nested	Lib.M24aModule.M24bModule.M24c.Nested	commit
+c24eep_qt Lib.M24a.M24b.M24c.Nested.T	Lib.M24a.M24b.M24c.Nested.T	commit
 c24eep_s Lib.M24a	Lib.M24a	commit
 c24eep_s Lib.M24a.M24b	Lib.M24aModule.M24b	commit
 c24eep_s Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
@@ -881,6 +1186,20 @@ c25eee_g Lib.M25a	Lib.M25a	commit
 c25eee_g Lib.M25a.M25b	Lib.M25aModule.M25b	commit
 c25eee_g Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
 c25eee_g Lib.M25a.M25b.M25c.g	Lib.M25aModule.M25bModule.M25c.g	commit
+c25eee_qd Lib.M25a	Lib.M25a	commit
+c25eee_qd Lib.M25a.M25b	Lib.M25aModule.M25b	commit
+c25eee_qd Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
+c25eee_qd Lib.M25a.M25b.M25c.``Nested.f``	Lib.M25aModule.M25bModule.M25c.``Nested.f``	commit
+c25eee_qn Lib.M25a	Lib.M25a	commit
+c25eee_qn Lib.M25a.M25b	Lib.M25aModule.M25b	commit
+c25eee_qn Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
+c25eee_qn Lib.M25a.M25b.M25c.Nested	Lib.M25aModule.M25bModule.M25cModule.Nested	commit
+c25eee_qn Lib.M25a.M25b.M25c.Nested.f	Lib.M25aModule.M25bModule.M25cModule.Nested.f	commit
+c25eee_qt Lib.M25a	Lib.M25a	commit
+c25eee_qt Lib.M25a.M25b	Lib.M25aModule.M25b	commit
+c25eee_qt Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
+c25eee_qt Lib.M25a.M25b.M25c.Nested	Lib.M25aModule.M25bModule.M25cModule.Nested	commit
+c25eee_qt Lib.M25a.M25b.M25c.Nested.T	Lib.M25a.M25b.M25c.Nested.T	commit
 c25eee_s Lib.M25a	Lib.M25a	commit
 c25eee_s Lib.M25a.M25b	Lib.M25aModule.M25b	commit
 c25eee_s Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
@@ -923,6 +1242,20 @@ c26eei_g Lib.M26a.M26b.M26c.g	Lib.M26aModule.M26bModule.M26c.g	decline
 c26eei_k2 Lib.M26a	Lib.M26a	commit
 c26eei_k2 Lib.M26a.M26b	Lib.M26aModule.M26b	commit
 c26eei_k2 Lib.M26a.M26b.M26c	Lib.M26a.M26b.M26c	commit
+c26eei_qd Lib.M26a	Lib.M26a	commit
+c26eei_qd Lib.M26a.M26b	Lib.M26aModule.M26b	commit
+c26eei_qd Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
+c26eei_qd Lib.M26a.M26b.M26c.``Nested.f``	Lib.M26aModule.M26bModule.M26c.``Nested.f``	decline
+c26eei_qn Lib.M26a	Lib.M26a	commit
+c26eei_qn Lib.M26a.M26b	Lib.M26aModule.M26b	commit
+c26eei_qn Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
+c26eei_qn Lib.M26a.M26b.M26c.Nested	Lib.M26aModule.M26bModule.M26cModule.Nested	decline
+c26eei_qn Lib.M26a.M26b.M26c.Nested.f	Lib.M26aModule.M26bModule.M26cModule.Nested.f	decline
+c26eei_qt Lib.M26a	Lib.M26a	commit
+c26eei_qt Lib.M26a.M26b	Lib.M26aModule.M26b	commit
+c26eei_qt Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
+c26eei_qt Lib.M26a.M26b.M26c.Nested	Lib.M26aModule.M26bModule.M26cModule.Nested	decline
+c26eei_qt Lib.M26a.M26b.M26c.Nested.T	Lib.M26a.M26b.M26c.Nested.T	decline
 c26eei_s Lib.M26a	Lib.M26a	commit
 c26eei_s Lib.M26a.M26b	Lib.M26aModule.M26b	commit
 c26eei_s Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
@@ -964,6 +1297,20 @@ c27eip_g Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
 c27eip_g Lib.M27a.M27b.M27c.g	Lib.M27aModule.M27bModule.M27c.g	decline
 c27eip_k1 Lib.M27a	Lib.M27a	commit
 c27eip_k1 Lib.M27a.M27b	Lib.M27a.M27b	commit
+c27eip_qd Lib.M27a	Lib.M27a	commit
+c27eip_qd Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
+c27eip_qd Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
+c27eip_qd Lib.M27a.M27b.M27c.``Nested.f``	Lib.M27aModule.M27bModule.M27c.``Nested.f``	decline
+c27eip_qn Lib.M27a	Lib.M27a	commit
+c27eip_qn Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
+c27eip_qn Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
+c27eip_qn Lib.M27a.M27b.M27c.Nested	Lib.M27aModule.M27bModule.M27c.Nested	decline
+c27eip_qn Lib.M27a.M27b.M27c.Nested.f	Lib.M27aModule.M27bModule.M27c.Nested.f	decline
+c27eip_qt Lib.M27a	Lib.M27a	commit
+c27eip_qt Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
+c27eip_qt Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
+c27eip_qt Lib.M27a.M27b.M27c.Nested	Lib.M27aModule.M27bModule.M27c.Nested	decline
+c27eip_qt Lib.M27a.M27b.M27c.Nested.T	Lib.M27a.M27b.M27c.Nested.T	decline
 c27eip_s Lib.M27a	Lib.M27a	commit
 c27eip_s Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
 c27eip_s Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
@@ -1005,6 +1352,20 @@ c28eie_g Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
 c28eie_g Lib.M28a.M28b.M28c.g	Lib.M28aModule.M28bModule.M28c.g	decline
 c28eie_k1 Lib.M28a	Lib.M28a	commit
 c28eie_k1 Lib.M28a.M28b	Lib.M28a.M28b	commit
+c28eie_qd Lib.M28a	Lib.M28a	commit
+c28eie_qd Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
+c28eie_qd Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
+c28eie_qd Lib.M28a.M28b.M28c.``Nested.f``	Lib.M28aModule.M28bModule.M28c.``Nested.f``	decline
+c28eie_qn Lib.M28a	Lib.M28a	commit
+c28eie_qn Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
+c28eie_qn Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
+c28eie_qn Lib.M28a.M28b.M28c.Nested	Lib.M28aModule.M28bModule.M28cModule.Nested	decline
+c28eie_qn Lib.M28a.M28b.M28c.Nested.f	Lib.M28aModule.M28bModule.M28cModule.Nested.f	decline
+c28eie_qt Lib.M28a	Lib.M28a	commit
+c28eie_qt Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
+c28eie_qt Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
+c28eie_qt Lib.M28a.M28b.M28c.Nested	Lib.M28aModule.M28bModule.M28cModule.Nested	decline
+c28eie_qt Lib.M28a.M28b.M28c.Nested.T	Lib.M28a.M28b.M28c.Nested.T	decline
 c28eie_s Lib.M28a	Lib.M28a	commit
 c28eie_s Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
 c28eie_s Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
@@ -1049,6 +1410,20 @@ c29eii_k1 Lib.M29a.M29b	Lib.M29a.M29b	commit
 c29eii_k2 Lib.M29a	Lib.M29a	commit
 c29eii_k2 Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
 c29eii_k2 Lib.M29a.M29b.M29c	Lib.M29a.M29b.M29c	decline
+c29eii_qd Lib.M29a	Lib.M29a	commit
+c29eii_qd Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
+c29eii_qd Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
+c29eii_qd Lib.M29a.M29b.M29c.``Nested.f``	Lib.M29aModule.M29bModule.M29c.``Nested.f``	decline
+c29eii_qn Lib.M29a	Lib.M29a	commit
+c29eii_qn Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
+c29eii_qn Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
+c29eii_qn Lib.M29a.M29b.M29c.Nested	Lib.M29aModule.M29bModule.M29cModule.Nested	decline
+c29eii_qn Lib.M29a.M29b.M29c.Nested.f	Lib.M29aModule.M29bModule.M29cModule.Nested.f	decline
+c29eii_qt Lib.M29a	Lib.M29a	commit
+c29eii_qt Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
+c29eii_qt Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
+c29eii_qt Lib.M29a.M29b.M29c.Nested	Lib.M29aModule.M29bModule.M29cModule.Nested	decline
+c29eii_qt Lib.M29a.M29b.M29c.Nested.T	Lib.M29a.M29b.M29c.Nested.T	decline
 c29eii_s Lib.M29a	Lib.M29a	commit
 c29eii_s Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
 c29eii_s Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
@@ -1089,6 +1464,20 @@ c30ipp_g Lib.M30a.M30b	Lib.M30aModule.M30b	commit
 c30ipp_g Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
 c30ipp_g Lib.M30a.M30b.M30c.g	Lib.M30aModule.M30b.M30c.g	commit
 c30ipp_k0 Lib.M30a	Lib.M30a	commit
+c30ipp_qd Lib.M30a	Lib.M30a	commit
+c30ipp_qd Lib.M30a.M30b	Lib.M30aModule.M30b	commit
+c30ipp_qd Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
+c30ipp_qd Lib.M30a.M30b.M30c.``Nested.f``	Lib.M30aModule.M30b.M30c.``Nested.f``	commit
+c30ipp_qn Lib.M30a	Lib.M30a	commit
+c30ipp_qn Lib.M30a.M30b	Lib.M30aModule.M30b	commit
+c30ipp_qn Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
+c30ipp_qn Lib.M30a.M30b.M30c.Nested	Lib.M30aModule.M30b.M30c.Nested	commit
+c30ipp_qn Lib.M30a.M30b.M30c.Nested.f	Lib.M30aModule.M30b.M30c.Nested.f	commit
+c30ipp_qt Lib.M30a	Lib.M30a	wrong: the companion type (#1336)
+c30ipp_qt Lib.M30a.M30b	Lib.M30aModule.M30b	decline
+c30ipp_qt Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	decline
+c30ipp_qt Lib.M30a.M30b.M30c.Nested	Lib.M30aModule.M30b.M30c.Nested	decline
+c30ipp_qt Lib.M30a.M30b.M30c.Nested.T	Lib.M30a.M30b.M30c.Nested.T	decline
 c30ipp_s Lib.M30a	Lib.M30a	commit
 c30ipp_s Lib.M30a.M30b	Lib.M30aModule.M30b	commit
 c30ipp_s Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
@@ -1129,6 +1518,20 @@ c31ipe_g Lib.M31a.M31b	Lib.M31aModule.M31b	commit
 c31ipe_g Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
 c31ipe_g Lib.M31a.M31b.M31c.g	Lib.M31aModule.M31b.M31c.g	commit
 c31ipe_k0 Lib.M31a	Lib.M31a	commit
+c31ipe_qd Lib.M31a	Lib.M31a	commit
+c31ipe_qd Lib.M31a.M31b	Lib.M31aModule.M31b	commit
+c31ipe_qd Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
+c31ipe_qd Lib.M31a.M31b.M31c.``Nested.f``	Lib.M31aModule.M31b.M31c.``Nested.f``	commit
+c31ipe_qn Lib.M31a	Lib.M31a	commit
+c31ipe_qn Lib.M31a.M31b	Lib.M31aModule.M31b	commit
+c31ipe_qn Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
+c31ipe_qn Lib.M31a.M31b.M31c.Nested	Lib.M31aModule.M31b.M31cModule.Nested	commit
+c31ipe_qn Lib.M31a.M31b.M31c.Nested.f	Lib.M31aModule.M31b.M31cModule.Nested.f	commit
+c31ipe_qt Lib.M31a	Lib.M31a	wrong: the companion type (#1336)
+c31ipe_qt Lib.M31a.M31b	Lib.M31aModule.M31b	decline
+c31ipe_qt Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	decline
+c31ipe_qt Lib.M31a.M31b.M31c.Nested	Lib.M31aModule.M31b.M31cModule.Nested	decline
+c31ipe_qt Lib.M31a.M31b.M31c.Nested.T	Lib.M31a.M31b.M31c.Nested.T	decline
 c31ipe_s Lib.M31a	Lib.M31a	commit
 c31ipe_s Lib.M31a.M31b	Lib.M31aModule.M31b	commit
 c31ipe_s Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
@@ -1172,6 +1575,20 @@ c32ipi_k0 Lib.M32a	Lib.M32a	commit
 c32ipi_k2 Lib.M32a	Lib.M32a	wrong: the companion type (#1336)
 c32ipi_k2 Lib.M32a.M32b	Lib.M32aModule.M32b	decline
 c32ipi_k2 Lib.M32a.M32b.M32c	Lib.M32a.M32b.M32c	decline
+c32ipi_qd Lib.M32a	Lib.M32a	commit
+c32ipi_qd Lib.M32a.M32b	Lib.M32aModule.M32b	commit
+c32ipi_qd Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	wrong: the companion type (#1336)
+c32ipi_qd Lib.M32a.M32b.M32c.``Nested.f``	Lib.M32aModule.M32b.M32c.``Nested.f``	decline
+c32ipi_qn Lib.M32a	Lib.M32a	commit
+c32ipi_qn Lib.M32a.M32b	Lib.M32aModule.M32b	commit
+c32ipi_qn Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	wrong: the companion type (#1336)
+c32ipi_qn Lib.M32a.M32b.M32c.Nested	Lib.M32aModule.M32b.M32cModule.Nested	decline
+c32ipi_qn Lib.M32a.M32b.M32c.Nested.f	Lib.M32aModule.M32b.M32cModule.Nested.f	decline
+c32ipi_qt Lib.M32a	Lib.M32a	wrong: the companion type (#1336)
+c32ipi_qt Lib.M32a.M32b	Lib.M32aModule.M32b	decline
+c32ipi_qt Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	decline
+c32ipi_qt Lib.M32a.M32b.M32c.Nested	Lib.M32aModule.M32b.M32cModule.Nested	decline
+c32ipi_qt Lib.M32a.M32b.M32c.Nested.T	Lib.M32a.M32b.M32c.Nested.T	decline
 c32ipi_s Lib.M32a	Lib.M32a	commit
 c32ipi_s Lib.M32a.M32b	Lib.M32aModule.M32b	commit
 c32ipi_s Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	wrong: the companion type (#1336)
@@ -1212,6 +1629,20 @@ c33iep_g Lib.M33a.M33b	Lib.M33aModule.M33b	commit
 c33iep_g Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
 c33iep_g Lib.M33a.M33b.M33c.g	Lib.M33aModule.M33bModule.M33c.g	commit
 c33iep_k0 Lib.M33a	Lib.M33a	commit
+c33iep_qd Lib.M33a	Lib.M33a	commit
+c33iep_qd Lib.M33a.M33b	Lib.M33aModule.M33b	commit
+c33iep_qd Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
+c33iep_qd Lib.M33a.M33b.M33c.``Nested.f``	Lib.M33aModule.M33bModule.M33c.``Nested.f``	commit
+c33iep_qn Lib.M33a	Lib.M33a	commit
+c33iep_qn Lib.M33a.M33b	Lib.M33aModule.M33b	commit
+c33iep_qn Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
+c33iep_qn Lib.M33a.M33b.M33c.Nested	Lib.M33aModule.M33bModule.M33c.Nested	commit
+c33iep_qn Lib.M33a.M33b.M33c.Nested.f	Lib.M33aModule.M33bModule.M33c.Nested.f	commit
+c33iep_qt Lib.M33a	Lib.M33a	wrong: the companion type (#1336)
+c33iep_qt Lib.M33a.M33b	Lib.M33aModule.M33b	decline
+c33iep_qt Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	decline
+c33iep_qt Lib.M33a.M33b.M33c.Nested	Lib.M33aModule.M33bModule.M33c.Nested	decline
+c33iep_qt Lib.M33a.M33b.M33c.Nested.T	Lib.M33a.M33b.M33c.Nested.T	decline
 c33iep_s Lib.M33a	Lib.M33a	commit
 c33iep_s Lib.M33a.M33b	Lib.M33aModule.M33b	commit
 c33iep_s Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
@@ -1252,6 +1683,20 @@ c34iee_g Lib.M34a.M34b	Lib.M34aModule.M34b	commit
 c34iee_g Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
 c34iee_g Lib.M34a.M34b.M34c.g	Lib.M34aModule.M34bModule.M34c.g	commit
 c34iee_k0 Lib.M34a	Lib.M34a	commit
+c34iee_qd Lib.M34a	Lib.M34a	commit
+c34iee_qd Lib.M34a.M34b	Lib.M34aModule.M34b	commit
+c34iee_qd Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
+c34iee_qd Lib.M34a.M34b.M34c.``Nested.f``	Lib.M34aModule.M34bModule.M34c.``Nested.f``	commit
+c34iee_qn Lib.M34a	Lib.M34a	commit
+c34iee_qn Lib.M34a.M34b	Lib.M34aModule.M34b	commit
+c34iee_qn Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
+c34iee_qn Lib.M34a.M34b.M34c.Nested	Lib.M34aModule.M34bModule.M34cModule.Nested	commit
+c34iee_qn Lib.M34a.M34b.M34c.Nested.f	Lib.M34aModule.M34bModule.M34cModule.Nested.f	commit
+c34iee_qt Lib.M34a	Lib.M34a	wrong: the companion type (#1336)
+c34iee_qt Lib.M34a.M34b	Lib.M34aModule.M34b	decline
+c34iee_qt Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	decline
+c34iee_qt Lib.M34a.M34b.M34c.Nested	Lib.M34aModule.M34bModule.M34cModule.Nested	decline
+c34iee_qt Lib.M34a.M34b.M34c.Nested.T	Lib.M34a.M34b.M34c.Nested.T	decline
 c34iee_s Lib.M34a	Lib.M34a	commit
 c34iee_s Lib.M34a.M34b	Lib.M34aModule.M34b	commit
 c34iee_s Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
@@ -1295,6 +1740,20 @@ c35iei_k0 Lib.M35a	Lib.M35a	commit
 c35iei_k2 Lib.M35a	Lib.M35a	wrong: the companion type (#1336)
 c35iei_k2 Lib.M35a.M35b	Lib.M35aModule.M35b	decline
 c35iei_k2 Lib.M35a.M35b.M35c	Lib.M35a.M35b.M35c	decline
+c35iei_qd Lib.M35a	Lib.M35a	commit
+c35iei_qd Lib.M35a.M35b	Lib.M35aModule.M35b	commit
+c35iei_qd Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	wrong: the companion type (#1336)
+c35iei_qd Lib.M35a.M35b.M35c.``Nested.f``	Lib.M35aModule.M35bModule.M35c.``Nested.f``	decline
+c35iei_qn Lib.M35a	Lib.M35a	commit
+c35iei_qn Lib.M35a.M35b	Lib.M35aModule.M35b	commit
+c35iei_qn Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	wrong: the companion type (#1336)
+c35iei_qn Lib.M35a.M35b.M35c.Nested	Lib.M35aModule.M35bModule.M35cModule.Nested	decline
+c35iei_qn Lib.M35a.M35b.M35c.Nested.f	Lib.M35aModule.M35bModule.M35cModule.Nested.f	decline
+c35iei_qt Lib.M35a	Lib.M35a	wrong: the companion type (#1336)
+c35iei_qt Lib.M35a.M35b	Lib.M35aModule.M35b	decline
+c35iei_qt Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	decline
+c35iei_qt Lib.M35a.M35b.M35c.Nested	Lib.M35aModule.M35bModule.M35cModule.Nested	decline
+c35iei_qt Lib.M35a.M35b.M35c.Nested.T	Lib.M35a.M35b.M35c.Nested.T	decline
 c35iei_s Lib.M35a	Lib.M35a	commit
 c35iei_s Lib.M35a.M35b	Lib.M35aModule.M35b	commit
 c35iei_s Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	wrong: the companion type (#1336)
@@ -1337,6 +1796,20 @@ c36iip_g Lib.M36a.M36b.M36c.g	Lib.M36aModule.M36bModule.M36c.g	decline
 c36iip_k0 Lib.M36a	Lib.M36a	commit
 c36iip_k1 Lib.M36a	Lib.M36a	wrong: the companion type (#1336)
 c36iip_k1 Lib.M36a.M36b	Lib.M36a.M36b	decline
+c36iip_qd Lib.M36a	Lib.M36a	commit
+c36iip_qd Lib.M36a.M36b	Lib.M36aModule.M36b	wrong: the companion type (#1336)
+c36iip_qd Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
+c36iip_qd Lib.M36a.M36b.M36c.``Nested.f``	Lib.M36aModule.M36bModule.M36c.``Nested.f``	decline
+c36iip_qn Lib.M36a	Lib.M36a	commit
+c36iip_qn Lib.M36a.M36b	Lib.M36aModule.M36b	wrong: the companion type (#1336)
+c36iip_qn Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
+c36iip_qn Lib.M36a.M36b.M36c.Nested	Lib.M36aModule.M36bModule.M36c.Nested	decline
+c36iip_qn Lib.M36a.M36b.M36c.Nested.f	Lib.M36aModule.M36bModule.M36c.Nested.f	decline
+c36iip_qt Lib.M36a	Lib.M36a	wrong: the companion type (#1336)
+c36iip_qt Lib.M36a.M36b	Lib.M36aModule.M36b	decline
+c36iip_qt Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
+c36iip_qt Lib.M36a.M36b.M36c.Nested	Lib.M36aModule.M36bModule.M36c.Nested	decline
+c36iip_qt Lib.M36a.M36b.M36c.Nested.T	Lib.M36a.M36b.M36c.Nested.T	decline
 c36iip_s Lib.M36a	Lib.M36a	commit
 c36iip_s Lib.M36a.M36b	Lib.M36aModule.M36b	wrong: the companion type (#1336)
 c36iip_s Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
@@ -1379,6 +1852,20 @@ c37iie_g Lib.M37a.M37b.M37c.g	Lib.M37aModule.M37bModule.M37c.g	decline
 c37iie_k0 Lib.M37a	Lib.M37a	commit
 c37iie_k1 Lib.M37a	Lib.M37a	wrong: the companion type (#1336)
 c37iie_k1 Lib.M37a.M37b	Lib.M37a.M37b	decline
+c37iie_qd Lib.M37a	Lib.M37a	commit
+c37iie_qd Lib.M37a.M37b	Lib.M37aModule.M37b	wrong: the companion type (#1336)
+c37iie_qd Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
+c37iie_qd Lib.M37a.M37b.M37c.``Nested.f``	Lib.M37aModule.M37bModule.M37c.``Nested.f``	decline
+c37iie_qn Lib.M37a	Lib.M37a	commit
+c37iie_qn Lib.M37a.M37b	Lib.M37aModule.M37b	wrong: the companion type (#1336)
+c37iie_qn Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
+c37iie_qn Lib.M37a.M37b.M37c.Nested	Lib.M37aModule.M37bModule.M37cModule.Nested	decline
+c37iie_qn Lib.M37a.M37b.M37c.Nested.f	Lib.M37aModule.M37bModule.M37cModule.Nested.f	decline
+c37iie_qt Lib.M37a	Lib.M37a	wrong: the companion type (#1336)
+c37iie_qt Lib.M37a.M37b	Lib.M37aModule.M37b	decline
+c37iie_qt Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
+c37iie_qt Lib.M37a.M37b.M37c.Nested	Lib.M37aModule.M37bModule.M37cModule.Nested	decline
+c37iie_qt Lib.M37a.M37b.M37c.Nested.T	Lib.M37a.M37b.M37c.Nested.T	decline
 c37iie_s Lib.M37a	Lib.M37a	commit
 c37iie_s Lib.M37a.M37b	Lib.M37aModule.M37b	wrong: the companion type (#1336)
 c37iie_s Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
@@ -1424,6 +1911,20 @@ c38iii_k1 Lib.M38a.M38b	Lib.M38a.M38b	decline
 c38iii_k2 Lib.M38a	Lib.M38a	wrong: the companion type (#1336)
 c38iii_k2 Lib.M38a.M38b	Lib.M38aModule.M38b	decline
 c38iii_k2 Lib.M38a.M38b.M38c	Lib.M38a.M38b.M38c	decline
+c38iii_qd Lib.M38a	Lib.M38a	commit
+c38iii_qd Lib.M38a.M38b	Lib.M38aModule.M38b	wrong: the companion type (#1336)
+c38iii_qd Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
+c38iii_qd Lib.M38a.M38b.M38c.``Nested.f``	Lib.M38aModule.M38bModule.M38c.``Nested.f``	decline
+c38iii_qn Lib.M38a	Lib.M38a	commit
+c38iii_qn Lib.M38a.M38b	Lib.M38aModule.M38b	wrong: the companion type (#1336)
+c38iii_qn Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
+c38iii_qn Lib.M38a.M38b.M38c.Nested	Lib.M38aModule.M38bModule.M38cModule.Nested	decline
+c38iii_qn Lib.M38a.M38b.M38c.Nested.f	Lib.M38aModule.M38bModule.M38cModule.Nested.f	decline
+c38iii_qt Lib.M38a	Lib.M38a	wrong: the companion type (#1336)
+c38iii_qt Lib.M38a.M38b	Lib.M38aModule.M38b	decline
+c38iii_qt Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
+c38iii_qt Lib.M38a.M38b.M38c.Nested	Lib.M38aModule.M38bModule.M38cModule.Nested	decline
+c38iii_qt Lib.M38a.M38b.M38c.Nested.T	Lib.M38a.M38b.M38c.Nested.T	decline
 c38iii_s Lib.M38a	Lib.M38a	commit
 c38iii_s Lib.M38a.M38b	Lib.M38aModule.M38b	wrong: the companion type (#1336)
 c38iii_s Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
@@ -1461,4 +1962,5 @@ core_parallel_init Array.Parallel.init	Microsoft.FSharp.Collections.ArrayModule.
 core_parallel_map Array	Microsoft.FSharp.Collections.Array	commit
 core_parallel_map Array.Parallel	Microsoft.FSharp.Collections.ArrayModule.Parallel	commit
 core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Parallel.map	commit
-~ pairs of one name and different sorts that only the rendered route accepts (#1337)	216
+~ pairs of distinct declarations of one sort that only the rendered route accepts (#1344)	12
+~ pairs of one name and different sorts that only the rendered route accepts (#1337)	270

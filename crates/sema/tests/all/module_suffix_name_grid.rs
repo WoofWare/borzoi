@@ -15,9 +15,11 @@
 //! The cells are every chain of one to three nested modules, each level
 //! carrying no suffix, an explicit one or an implied one, and under the
 //! innermost: a value, a function, a function with a `[<CompiledName>]`, a
-//! class, a class with a `[<CompiledName>]`, a union case, and a value beside
-//! a nested module of the same name; each used by
-//! its fully qualified path, so FCS reports a record for every module on the
+//! class, a class with a `[<CompiledName>]`, a union case, a value beside
+//! a nested module of the same name, and a value whose quoted name holds a dot
+//! (``` ``Nested.f`` ```) beside a nested module spelling the same path, which
+//! also holds a class named as the innermost module's own; each
+//! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
 //! the shape that found the gap) ride along.
 //!
@@ -32,16 +34,21 @@
 //! every record of the grid, the comparator must accept exactly the pairs that
 //! name the same target.
 //!
-//! Two exceptions are known and pinned rather than failed, each with its
+//! Three exceptions are known and pinned rather than failed, each with its
 //! issue: we commit the type beside an implied-suffix module where FCS binds
-//! the module (#1336), and the comparator's *rendered* route accepts a
+//! the module (#1336); the comparator's *rendered* route accepts a
 //! declaration for another of the same name and a different sort in the same
 //! place (a type and the module beside it, a value and a nested module), since
-//! the two render the same full name (#1337).
-//! The structural route must refuse those pairs all the same.
+//! the two render the same full name (#1337); and it accepts the quoted dotted
+//! value for the nested one, since it compares names with the quotes dropped
+//! (#1344). The structural route must refuse those pairs all the same.
+//!
+//! What a cursor is served is graded as the LSP serves it: inference's member
+//! answer stands in where the resolver defers. Every binder FCS reports in the
+//! probe file must be one the resolver's walk knows.
 //!
 //! Which records we commit at is pinned in an exact manifest
-//! (`tests/manifests/module_suffix_name_grid.txt`), with the count of pairs
+//! (`tests/manifests/module_suffix_name_grid.txt`), with the counts of pairs
 //! only the rendered route confuses.
 
 use std::collections::HashSet;
@@ -51,16 +58,21 @@ use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
     NormalisedProjectUse, ensure_fsharp_core_dll, ensure_module_suffix_fixture_built,
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
+    unmodelled_project_binder_failures,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode, ImplFile, TextSize};
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::test_support::{
     AssemblyDecl, DeclaringEntity, StructuralName, assembly_answer_agrees,
-    assembly_full_name_agrees_for, assembly_resolution_decl, logical_full_name,
+    assembly_full_name_agrees, assembly_full_name_agrees_for, assembly_resolution_decl,
+    logical_full_name,
 };
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedFile, resolve_project};
+use borzoi_sema::{
+    AssemblyEnv, InferredFile, ProjectFile, Resolution, ResolvedFile, SourceFile, SyntaxRecovery,
+    infer_project, qualified_names, resolve_project_files,
+};
 
 const FIXTURE_ASM: &str = "SemaModuleSuffixFixture";
 
@@ -258,6 +270,10 @@ impl Cell {
             "let Twin = 1",
             "module Twin =",
             "    type W() = class end",
+            "let ``Nested.f`` = 3",
+            "module Nested =",
+            "    let f = 4",
+            "    type T() = class end",
         ] {
             writeln!(out, "{indent}{decl}").unwrap();
         }
@@ -375,6 +391,37 @@ impl Cell {
                 &with(&[
                     ("Twin", self.target(inner.clone(), "Twin", Sort::Module)),
                     ("W", self.target(nested("Twin"), "W", Sort::Type)),
+                ]),
+                ") = x",
+            ),
+            // A value whose one quoted name holds a dot, beside a module and
+            // a value whose two names spell the same path.
+            line(
+                &format!("{label}_qd"),
+                " = ",
+                &with(&[(
+                    "``Nested.f``",
+                    self.target(inner.clone(), "Nested.f", Sort::Value),
+                )]),
+                "",
+            ),
+            line(
+                &format!("{label}_qn"),
+                " = ",
+                &with(&[
+                    ("Nested", self.target(inner.clone(), "Nested", Sort::Module)),
+                    ("f", self.target(nested("Nested"), "f", Sort::Value)),
+                ]),
+                "",
+            ),
+            // A class of the same name as the innermost module's own `T`, one
+            // module further down.
+            line(
+                &format!("{label}_qt"),
+                " (x: ",
+                &with(&[
+                    ("Nested", self.target(inner.clone(), "Nested", Sort::Module)),
+                    ("T", self.target(nested("Nested"), "T", Sort::Type)),
                 ]),
                 ") = x",
             ),
@@ -533,25 +580,42 @@ fn assembly_decl(u: &NormalisedProjectUse) -> Option<AssemblyDecl> {
                     is_constructor: u.is_constructor,
                 },
                 leaf: u.name.clone(),
-                leaf_arity: None,
+                leaf_arity: u.generic_arity,
             }),
     })
 }
 
-/// What the resolver serves for a cursor on FCS's record `u`, by the rule the
-/// LSP's `smallest_resolution_with_range` applies and the whole-project gate
-/// grades: the smallest recorded range holding the record's last byte.
+/// What the LSP serves for a cursor on FCS's record `u`, by the rule of its
+/// `served_resolution_with_range`, which the whole-project gate grades: the
+/// resolver's answer over the smallest recorded range holding the record's
+/// last byte, and where that is a deferral or missing, inference's member
+/// answer chosen the same way.
 ///
 /// FCS names a type-position leaf over its whole path (`Lib.M.T`) while the
 /// resolver records it over the identifier (`T`), so the answer at FCS's exact
 /// range would read every such commit as a decline.
-fn served(rf: &ResolvedFile, u: &NormalisedProjectUse) -> Option<Resolution> {
+fn served(
+    rf: &ResolvedFile,
+    inferred: Option<&InferredFile>,
+    u: &NormalisedProjectUse,
+) -> Option<Resolution> {
     let byte = TextSize::try_from(u.end - 1).expect("offset fits");
-    rf.resolutions()
-        .iter()
-        .filter(|(range, _)| range.start() <= byte && byte <= range.end())
-        .min_by_key(|(range, _)| (range.len(), byte == range.end(), range.start()))
-        .map(|(_, res)| *res)
+    fn smallest<'a>(
+        table: impl IntoIterator<Item = (&'a TextRange, &'a Resolution)>,
+        byte: TextSize,
+    ) -> Option<Resolution> {
+        table
+            .into_iter()
+            .filter(|(range, _)| range.start() <= byte && byte <= range.end())
+            .min_by_key(|(range, _)| (range.len(), byte == range.end(), range.start()))
+            .map(|(_, res)| *res)
+    }
+    match smallest(rf.resolutions(), byte) {
+        Some(res) if !matches!(res, Resolution::Deferred(_)) => Some(res),
+        deferred_or_none => inferred
+            .and_then(|i| smallest(i.member_resolutions(), byte))
+            .or(deferred_or_none),
+    }
 }
 
 fn env_of(dlls: &[&std::path::Path]) -> AssemblyEnv {
@@ -636,11 +700,22 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
         "parse errors: {:?}",
         parsed.errors
     );
-    let file = ImplFile::cast(parsed.root).expect("impl file");
-    let proj = resolve_project(&[file], &env);
+    let recovery = SyntaxRecovery::of(&parsed);
+    let tree = SourceFile::Impl(ImplFile::cast(parsed.root).expect("impl file"));
+    let qnof = qualified_names(std::slice::from_ref(&tree), std::slice::from_ref(&path))
+        .pop()
+        .expect("one file's names");
+    let files = [ProjectFile::new(tree, qnof, recovery)];
+    let proj = resolve_project_files(&files, &env);
+    let inferred = infer_project(&files, &proj, &env);
     let rf = proj.file(0);
 
-    let mut failures: Vec<String> = Vec::new();
+    let mut failures: Vec<String> = unmodelled_project_binder_failures(
+        "module_suffix_name_grid",
+        &proj,
+        &[(path.clone(), src.clone())],
+        &fcs,
+    );
     let mut graded: Vec<Graded> = Vec::new();
     for (end, key, target) in graded_at {
         let at: Vec<&NormalisedProjectUse> = uses
@@ -668,7 +743,11 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 .unwrap_or_default(),
             u.declaring_path.clone().unwrap_or_default(),
             u.kind.as_deref(),
-            u.name.as_str(),
+            // FCS quotes a display name that is not an identifier.
+            u.name
+                .strip_prefix("``")
+                .and_then(|n| n.strip_suffix("``"))
+                .unwrap_or(&u.name),
         );
         let expected = (
             Some(target.assembly),
@@ -687,7 +766,7 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
             failures.push(format!("  {key} [FCS NAMES NO ASSEMBLY DECL] {u:?}"));
             continue;
         };
-        let ours = served(rf, u)
+        let ours = served(rf, inferred.file(0), u)
             .filter(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved));
         let ours = match ours {
             None => Ours::Decline,
@@ -754,26 +833,41 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     // The comparator accepts a pairing exactly when the answer and the record
     // name the same target.
     //
-    // One exception is known, and lies outside the structural route: the
-    // rendered full name does not tell apart two declarations of one name and
-    // different sorts in one place (a type and the module beside it, a value
-    // and a nested module), and the comparator compares no sort on the rendered
-    // route (#1337). Such a pair is counted and pinned, and the structural
-    // route alone must still refuse it.
+    // Two exceptions are known, both outside the structural route, where the
+    // rendered full names of two distinct declarations agree:
+    //
+    // - two declarations of one name and different sorts in one place (a type
+    //   and the module beside it, a value and a nested module), since the
+    //   comparator compares no sort on the rendered route (#1337);
+    // - a value whose one quoted name holds a dot (``` ``Nested.f`` ```) and a
+    //   value of the plain name in a nested module (`Nested.f`), since the
+    //   rendered comparison drops the quotes (#1344).
+    //
+    // Such a pair is counted and pinned, and the structural route alone must
+    // still refuse it.
     let mut rendered_twin_pairs = 0usize;
+    let mut rendered_unquoted_pairs = 0usize;
     for (target, res) in &answers {
         let ours_name = assembly_resolution_decl(&env, *res).full_name;
         for record in &graded {
             let same = *target == record.target;
             let agrees = assembly_answer_agrees(&env, *res, &record.decl);
-            let twin = !same
-                && ours_name == record.decl.full_name
+            let rendered_alike =
+                !same && assembly_full_name_agrees(&ours_name, &record.decl.full_name);
+            let twin = rendered_alike
                 && Target {
                     sort: record.target.sort,
                     ..target.clone()
                 } == record.target;
-            if twin {
-                rendered_twin_pairs += usize::from(agrees);
+            let unquoted = rendered_alike
+                && target.sort == record.target.sort
+                && (target.leaf.contains('.') || record.target.leaf.contains('.'));
+            if twin || unquoted {
+                if twin {
+                    rendered_twin_pairs += usize::from(agrees);
+                } else {
+                    rendered_unquoted_pairs += usize::from(agrees);
+                }
                 // The record with its rendering withheld, so that only the
                 // structural route can accept it.
                 let unrendered = AssemblyDecl {
@@ -863,9 +957,14 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 }
             )
         })
-        .chain(std::iter::once(format!(
-            "~ pairs of one name and different sorts that only the rendered route accepts (#1337)\t{rendered_twin_pairs}"
-        )));
+        .chain([
+            format!(
+                "~ pairs of one name and different sorts that only the rendered route accepts (#1337)\t{rendered_twin_pairs}"
+            ),
+            format!(
+                "~ pairs of distinct declarations of one sort that only the rendered route accepts (#1344)\t{rendered_unquoted_pairs}"
+            ),
+        ]);
     check_manifest(
         "module_suffix_name_grid",
         &Manifest::from_entries(entries).expect("manifest entries"),

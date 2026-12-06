@@ -858,7 +858,7 @@ fn agrees(env: &AssemblyEnv, rf: &ResolvedFile, res: Resolution, u: &NormalisedP
                 assembly_full_name_agrees(&ours, full)
                     || u.structural
                         .as_ref()
-                        .and_then(|s| certified_expected(env, res, s))
+                        .and_then(|s| certified_expected(env, res, s, u.kind.as_deref()))
                         .is_some_and(|c| assembly_full_name_agrees(&ours, &c))
             })
     };
