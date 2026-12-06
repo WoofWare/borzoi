@@ -406,8 +406,16 @@ pub enum Token<'a> {
     /// ([`Token::DoBang`] … [`Token::WhileBang`]), which win the length tie;
     /// among them `let!` and `use!` are FCS's `BINDER`, which its `ident '!'`
     /// rule makes of `let` and `use`.
+    ///
+    /// The suffixed form's body is FCS's `ident_char` class exactly (`\p{Nd}`
+    /// for its `digit`, not all of `\p{N}`): where the unsuffixed body takes a
+    /// character FCS's does not (`x²`), FCS's identifier ends before it, so
+    /// the suffix after it is not FCS's either and stays a token of its own.
+    /// Where the identifier is glued to a lexeme FCS runs on into it (`1abc!`,
+    /// `#ifdef!`), the driver gives the suffix back
+    /// (`crate::directives::driver`'s `RunsOn`).
     #[regex(
-        r"[\p{L}\p{Nl}_][\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*[!#]?",
+        r"[\p{L}\p{Nl}_](?:[\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*|[\p{L}\p{Nl}\p{Nd}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*[!#])",
         priority = 2
     )]
     Ident(&'a str),

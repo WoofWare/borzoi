@@ -31,7 +31,9 @@
 //!   strings), so that each lexeme Logos might claim before the identifier
 //!   regex is graded; every reserved word ([`RESERVED_IDENTS`]); and
 //!   [`SAMPLE_IDENTS`], one identifier of each shape the identifier regex
-//!   takes (plain, primed, `_`-led, non-ASCII, with a digit);
+//!   takes (plain, primed, `_`-led, non-ASCII, with a digit), and
+//!   [`CATEGORY_IDENTS`], one ending in each Unicode category of FCS's
+//!   `ident_char` and one starting with its `\p{Nl}`;
 //! * suffixes: `!` and `#` glued, and as controls nothing and ` !`;
 //! * following tokens: nothing, every `op_char` of `lex.fsl` but `~`, `#`, and
 //!   each non-operator token class (identifier glued and spaced, number,
@@ -54,16 +56,29 @@
 //! glued suffixes in one context, and [`diff_glued_suffix_neighbours`] crosses
 //! the identifiers whose suffix FCS treats specially (and the samples) with
 //! every suffix, following token and context.
+//!
+//! FCS starts no `ident '!'` / `ident '#'` lexeme where its lexeme before
+//! runs on into the identifier, nor after a character its `ident_char` does
+//! not take, and there the suffix is declined: it lexes as a token of its
+//! own, with no FS1141. [`diff_glued_suffix_after_glued_token`] crosses each
+//! token glued before the identifier ([`PRECEDING`]: a literal of each
+//! numeric token kind, `#`, and controls) with the identifiers and suffixes,
+//! and [`diff_glued_suffix_after_a_non_fcs_identifier_character`] grades a
+//! `\p{No}` before the suffix; both grade the suffix on, since what comes
+//! before it lexes differently on its own (#1331, #1332, #1322, #1335).
 
+use std::collections::HashSet;
 use std::io::Write;
 
+use borzoi_cst::directives::{PreprocError, lex_with_symbols};
 use borzoi_cst::lexer::RESERVED_IDENTS;
 use borzoi_cst::parser::parse;
 use tempfile::NamedTempFile;
 
 use crate::common::{
     NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_diagnostics, fcs_parse_had_errors,
-    fcs_tokens_raw_batch, fmt_token, normalised_ast, par_map, parse_fcs_dump, rust_stream,
+    fcs_tokens_raw_batch, fmt_token, is_trivia, normalised_ast, par_map, parse_fcs_dump,
+    rust_kind_name, rust_stream,
 };
 
 /// The hole each context's identifier-and-suffix fills.
@@ -71,6 +86,25 @@ const HOLE: &str = "@";
 
 /// One identifier of each shape the identifier regex takes.
 const SAMPLE_IDENTS: &[&str] = &["foo", "x'", "_x", "\u{e4}b", "A1"];
+
+/// One identifier ending in a character of each Unicode category FCS's
+/// `ident_char` takes (`lex.fsl`: `letter` is `\Lu \Ll \Lt \Lm \Lo \Nl`,
+/// `digit` is `\Nd`, then `\Pc`, `\Mn`, `\Mc`, `\Cf` and `'`), and one
+/// starting with an `\Nl`, the one `ident_start_char` category besides the
+/// letters and `_`.
+const CATEGORY_IDENTS: &[&str] = &[
+    "xA",              // Lu
+    "x\u{1c5}",        // Lt
+    "x\u{2b0}",        // Lm
+    "x\u{4e2d}",       // Lo
+    "x\u{216b}",       // Nl
+    "x\u{663}",        // Nd
+    "x\u{203f}",       // Pc
+    "xe\u{301}",       // Mn
+    "x\u{915}\u{93e}", // Mc (after a letter it combines with)
+    "x\u{ad}",         // Cf
+    "\u{216b}x",       // Nl as the start
+];
 
 /// The glued suffixes, each FCS's own lexer rule.
 const GLUED_SUFFIXES: &[&str] = &["!", "#"];
@@ -185,12 +219,13 @@ fn grade(source: &str) -> Result<Graded, String> {
 
     let fcs_tokens = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source);
     // FCS's public token kinds have none for `and!` (`AND_BANG`), so its raw
-    // stream drops the token; ours is dropped to match. Its spelling is a
-    // fixed token on both sides, which the parse below still grades.
+    // stream drops the token; our `and!` token (`Binder`, which only
+    // `Token::AndBang` is when spelt `and!`) is dropped to match, and any
+    // other token over those bytes is still compared.
     let ours: Vec<NormalisedToken> = rust_stream(source)
         .map_err(|e| format!("{source:?}: rust lex error {e}"))?
         .into_iter()
-        .filter(|t| &source[t.start..t.end] != "and!")
+        .filter(|t| !(t.kind == "Binder" && &source[t.start..t.end] == "and!"))
         .collect();
     if ours != fcs_tokens {
         let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
@@ -292,6 +327,7 @@ fn every_identifier() -> Vec<String> {
         .into_iter()
         .chain(RESERVED_IDENTS.iter().copied())
         .chain(SAMPLE_IDENTS.iter().copied())
+        .chain(CATEGORY_IDENTS.iter().copied())
         .map(str::to_owned)
         .collect();
     out.sort_unstable();
@@ -334,4 +370,156 @@ fn diff_glued_suffix_neighbours() {
         })
         .collect();
     sweep("neighbour", cells);
+}
+
+/// What is glued straight before the identifier: one literal of each numeric
+/// token kind of our lexer (FCS's `(int | xint | float) ident_char+` runs a
+/// numeric literal on into identifier characters, so the identifier is not
+/// where FCS starts a lexeme), `#` (whose `lex.fsl` rules take the letters of
+/// `if`, `else`, `elif`, `endif`, `nowarn` and `warnon` straight after it),
+/// and as controls tokens FCS's lexeme ends at: `1..`, whose `..` ends
+/// FCS's `float`, an operator, a char and a string literal, a `.` and a `(`.
+const PRECEDING: &[&str] = &[
+    "1", "0x1F", "0x1Fuy", "0x1lf", "0x1LF", "1L", "1I", "1m", "1.0f", "1.5", "1.", "1..", "#",
+    "!", "'a'", "\"s\"", ".", "(",
+];
+
+/// The identifiers drawn after a glued token, beside the samples and the
+/// special ones: each letter run a `#`-headed rule of `lex.fsl` takes after
+/// the `#`, alone and continued, and directive names it takes no letters
+/// after.
+const AFTER_GLUED_IDENTS: &[&str] = &[
+    "if", "else", "elif", "endif", "nowarn", "warnon", "ifdef", "elsex", "elifx", "endifx",
+    "nowarnx", "warnonx", "light", "indent", "line", "r", "load",
+];
+
+/// Hold the part of `source` from byte `from` on to FCS: the raw tokens that
+/// start there or later (ours with the preprocessor's own diagnostics, which
+/// FCS's stream does not carry, left out), and every FS1141. Returns whether
+/// FCS reported FS1141.
+fn grade_from(source: &str, from: usize) -> Result<bool, String> {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let fcs: Vec<NormalisedToken> = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source)
+        .into_iter()
+        .filter(|t| t.start >= from)
+        .collect();
+    let mut ours = Vec::new();
+    for (tok, span) in lex_with_symbols(source, &HashSet::new()) {
+        match tok {
+            Ok(tok) if span.start >= from && !is_trivia(&tok) => ours.push(NormalisedToken {
+                kind: rust_kind_name(&tok),
+                start: span.start,
+                end: span.end,
+            }),
+            Ok(_) => {}
+            Err(PreprocError::Lex(e)) => return Err(format!("{source:?}: rust lex error {e:?}")),
+            Err(_) => {}
+        }
+    }
+    if ours != fcs {
+        let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
+        return Err(format!(
+            "{source:?}: tokens from byte {from} differ\n  rust: {}\n  fcs:  {}",
+            show(&ours),
+            show(&fcs),
+        ));
+    }
+    let json = fcs_ast_batch(tmp.path());
+    let fcs_1141 = sorted(fcs_diagnostics(&json, source, FS1141));
+    let ours_1141 = our_fs1141(&parse(source).errors);
+    if ours_1141 != fcs_1141 {
+        return Err(format!(
+            "{source:?}: FS1141 differs\n  rust: {ours_1141:?}\n  fcs:  {fcs_1141:?}",
+        ));
+    }
+    Ok(!fcs_1141.is_empty())
+}
+
+/// Grade every `(source, from)` cell with [`grade_from`], collecting the
+/// divergences, and assert both that FCS reported FS1141 in some cell and
+/// that it did not in some other.
+fn sweep_from(what: &str, cells: Vec<(String, usize)>) {
+    let graded = par_map(cells.len(), |i| grade_from(&cells[i].0, cells[i].1));
+    let (mut failures, mut with_fs1141) = (Vec::new(), 0);
+    for result in graded {
+        match result {
+            Ok(fs1141) => with_fs1141 += usize::from(fs1141),
+            Err(e) => failures.push(e),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} {what} cells diverge from FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        with_fs1141 > 0 && with_fs1141 < cells.len(),
+        "the {what} grid should both fold and decline, but FCS reported FS1141 in \
+         {with_fs1141} of {} cells",
+        cells.len(),
+    );
+}
+
+/// The line-start directives left out of [`diff_glued_suffix_after_glued_token`]:
+/// with an operator glued after them, our directive recogniser takes the rest
+/// of the line where FCS lexes on after the keyword, suffix or not (#1335).
+const LINE_START_DIRECTIVES: &[&str] = &["#else", "#endif"];
+
+/// Every glued predecessor before every drawn identifier with each glued
+/// suffix, in an expression and at a line's start. Where FCS's lexeme runs on
+/// into the identifier, the identifier is part of a malformed numeric literal
+/// or a directive that lexes differently on its own (#1332, #1322), so
+/// what is graded is the suffix on: that it is lexed as FCS lexes it, and that
+/// FS1141 is reported exactly where FCS reports it.
+#[test]
+fn diff_glued_suffix_after_glued_token() {
+    let mut cells = Vec::new();
+    for before in PRECEDING {
+        for ident in SAMPLE_IDENTS
+            .iter()
+            .chain(SPECIAL_IDENTS)
+            .chain(AFTER_GLUED_IDENTS)
+        {
+            for suffix in GLUED_SUFFIXES {
+                for following in ["", " b"] {
+                    for prefix in ["let x = ", ""] {
+                        let glued = format!("{before}{ident}");
+                        if prefix.is_empty() && LINE_START_DIRECTIVES.contains(&glued.as_str()) {
+                            continue;
+                        }
+                        let from = prefix.len() + before.len() + ident.len();
+                        cells.push((
+                            format!("{prefix}{before}{ident}{suffix}{following}\n"),
+                            from,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    sweep_from("glued-predecessor", cells);
+}
+
+/// An identifier whose last character our identifier regex takes but FCS's
+/// `ident_char` does not (`\p{No}`, as `²`): FCS's identifier ends before that
+/// character, so a `!` or `#` after it is no `ident '!'` / `ident '#'`
+/// lexeme. We decline the suffix: it lexes as FCS lexes it, with no FS1141.
+/// (The identifier itself still lexes differently, #1331.) A suffixed
+/// identifier of FCS's class beside it keeps the grid from passing vacuously.
+#[test]
+fn diff_glued_suffix_after_a_non_fcs_identifier_character() {
+    let mut cells = Vec::new();
+    for ident in ["x\u{b2}", "x"] {
+        for suffix in GLUED_SUFFIXES {
+            for following in ["", " b"] {
+                let prefix = "let x = ";
+                let from = prefix.len() + ident.len();
+                cells.push((format!("{prefix}{ident}{suffix}{following}\n"), from));
+            }
+        }
+    }
+    sweep_from("non-FCS-character", cells);
 }
