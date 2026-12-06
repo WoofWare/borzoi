@@ -26,6 +26,7 @@ use std::path::PathBuf;
 use borzoi::batch::SHAREABLE;
 use borzoi::inbox::Watch;
 use borzoi::paths::{lexically_normalize, paths_equal};
+use borzoi::position::LineIndex;
 use borzoi::server::{Dispatch, State, handle_request};
 use borzoi::uri::UriExt as _;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, source};
@@ -125,46 +126,78 @@ fn document_methods() -> Vec<&'static str> {
         .collect()
 }
 
-/// The positions of `text` the grid asks at: each line's characters, one
-/// past its end, and the line after the last. `sampled`, for a hostile text
-/// (a hundred thousand lines, or one of tens of thousands of blanks): the
-/// first lines and the last, at each line's start, its middle, its end and
-/// one past it, and a few lines a reader splitting at other line ends than
-/// `\n` counts.
+/// Whether `method` answers a request that names a document and no
+/// position: then its answer is the whole document's, and the grid asks it
+/// once per arrangement of buffers rather than at each position. Asked of
+/// the dispatcher, whose parameter parsing refuses a request that lacks a
+/// position its method needs.
+fn whole_document(method: &str) -> bool {
+    let world = World::new();
+    let mut state = State::new();
+    ask(&mut state, method, &world.a(), None).is_ok_and(|answer| {
+        answer.get("error") != Some(&json!(lsp_server::ErrorCode::InvalidParams as i32))
+    })
+}
+
+/// The positions of `text` the grid asks at, by the server's own line
+/// model ([`borzoi::position::LineIndex`]): the position of every character
+/// boundary and one column past each, and the line after the last.
+/// `sampled`, for a hostile text (a hundred thousand lines, or one of tens of
+/// thousands of blanks): of its first 6 lines and its last 2, each line's
+/// start, middle, end and one column past it, and the line after the last.
+/// Those lines are found from the boundaries in the text's first 512 bytes
+/// and its last 512, which hold every mutation's bytes but a long run's
+/// middle: [`LineIndex::position`] scans its line, so asking it of every
+/// boundary of a line of tens of thousands of blanks is quadratic.
 fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
-    let lines: Vec<usize> = text.split('\n').map(|line| line.chars().count()).collect();
+    let index = LineIndex::new(text);
+    let boundaries = (0..=text.len())
+        .filter(|&offset| text.is_char_boundary(offset))
+        .filter(|&offset| !sampled || offset <= 512 || offset + 512 >= text.len());
     let mut out = BTreeSet::new();
-    let n = lines.len();
-    let chosen: BTreeSet<usize> = if sampled {
-        (0..8).chain(n.saturating_sub(2)..=n).collect()
+    if sampled {
+        // Each line's end: the furthest column a boundary on it reaches. A
+        // line that starts in the first window and ends in the last (a long
+        // run) is reached in the last.
+        let mut ends = BTreeMap::<u32, u32>::new();
+        for offset in boundaries {
+            let position = index.position(offset);
+            let end = ends.entry(position.line).or_default();
+            *end = (*end).max(position.character);
+        }
+        let lines = ends.len();
+        for (i, (&line, &end)) in ends.iter().enumerate() {
+            if i < 6 || i + 2 >= lines {
+                for character in [0, end / 2, end, end + 1] {
+                    out.insert((line, character));
+                }
+            }
+        }
     } else {
-        (0..=n).collect()
-    };
-    for line in chosen {
-        let characters: Vec<usize> = match lines.get(line) {
-            Some(&len) if sampled => vec![0, 1, len / 2, len, len + 1],
-            Some(&len) => (0..=len + 1).collect(),
-            None => vec![0, 3],
-        };
-        for character in characters {
-            out.insert((line as u32, character as u32));
+        for offset in boundaries {
+            let position = index.position(offset);
+            out.insert((position.line, position.character));
+            out.insert((position.line, position.character + 1));
         }
     }
+    let last = index.position(text.len()).line;
+    out.insert((last + 1, 0));
     out.into_iter().collect()
 }
 
-/// What `state` answers to `method` on `uri` at `(line, character)`; `Err`
-/// with the panic message when the handler panicked.
+/// What `state` answers to `method` on `uri` at `position` (a request with
+/// no position when `None`); `Err` with the panic message when the handler
+/// panicked.
 fn ask(
     state: &mut State,
     method: &str,
     uri: &Uri,
-    (line, character): (u32, u32),
+    position: Option<(u32, u32)>,
 ) -> Result<Value, String> {
-    let mut params = json!({
-        "textDocument": { "uri": uri.as_str() },
-        "position": { "line": line, "character": character },
-    });
+    let mut params = json!({ "textDocument": { "uri": uri.as_str() } });
+    if let Some((line, character)) = position {
+        params["position"] = json!({ "line": line, "character": character });
+    }
     // References needs a `context`, which no other method can be sent:
     // completion's `context` is another shape.
     if method == References::METHOD {
@@ -199,13 +232,14 @@ fn ask(
     Ok(match response.response_result {
         Ok(result) => result,
         Err(error) => {
+            assert_ne!(
+                error.code,
+                lsp_server::ErrorCode::MethodNotFound as i32,
+                "{method} is a method the dispatcher answers"
+            );
             assert!(
-                ![
-                    lsp_server::ErrorCode::MethodNotFound as i32,
-                    lsp_server::ErrorCode::InvalidParams as i32,
-                ]
-                .contains(&error.code),
-                "{method} is a method the dispatcher answers, with these parameters: {}",
+                position.is_none() || error.code != lsp_server::ErrorCode::InvalidParams as i32,
+                "{method} takes these parameters: {}",
                 error.message
             );
             json!({ "error": error.code, "message": error.message })
@@ -284,8 +318,16 @@ struct Tally {
 }
 
 /// Hold one pair, with `first_uri` opened first and `later_uri` later, to
-/// the property (module docs).
-fn check(world: &World, pair: &Pair, first_uri: &Uri, later_uri: &Uri, tally: &mut Tally) {
+/// the property (module docs), asking each of `methods` (with whether it is
+/// [`whole_document`]).
+fn check(
+    world: &World,
+    methods: &[(&str, bool)],
+    pair: &Pair,
+    first_uri: &Uri,
+    later_uri: &Uri,
+    tally: &mut Tally,
+) {
     let (first, later) = (pair.first.as_str(), pair.later.as_str());
     let mut both = world.state(&[(first_uri, first), (later_uri, later)]);
     let mut later_alone = world.state(&[(later_uri, later)]);
@@ -295,8 +337,18 @@ fn check(world: &World, pair: &Pair, first_uri: &Uri, later_uri: &Uri, tally: &m
         first_uri.as_str(),
         later_uri.as_str()
     );
-    for method in document_methods() {
-        for position in positions(later, pair.sampled) {
+    let asked_at = |text: &str, whole: bool| -> Vec<Option<(u32, u32)>> {
+        if whole {
+            vec![None]
+        } else {
+            positions(text, pair.sampled)
+                .into_iter()
+                .map(Some)
+                .collect()
+        }
+    };
+    for &(method, whole) in methods {
+        for position in asked_at(later, whole) {
             let got = ask(&mut both, method, later_uri, position);
             let alone = ask(&mut later_alone, method, later_uri, position);
             let (Ok(got), Ok(alone)) = (got, alone) else {
@@ -324,7 +376,7 @@ fn check(world: &World, pair: &Pair, first_uri: &Uri, later_uri: &Uri, tally: &m
                 ));
             }
         }
-        for position in positions(first, pair.sampled) {
+        for position in asked_at(first, whole) {
             let got = ask(&mut both, method, first_uri, position);
             let alone = ask(&mut first_alone, method, first_uri, position);
             if got.is_err() || alone.is_err() || got != alone {
@@ -341,13 +393,19 @@ fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one
     let census = coverage::open(file!(), "path_equal_buffers_source", &[]);
     let world = World::new();
     let (a, alias) = (world.a(), world.alias());
+    let methods: Vec<(&str, bool)> = document_methods()
+        .into_iter()
+        .map(|method| (method, whole_document(method)))
+        .collect();
+    // Not vacuous: some method takes a position.
+    assert!(methods.iter().any(|(_, whole)| !whole), "{methods:?}");
     let mut tally = Tally::default();
     for pair in pairs() {
         let before = tally.failures.len();
         // Either spelling may be opened first: the one the project's
         // `<Compile>` names, or the other.
-        check(&world, &pair, &a, &alias, &mut tally);
-        check(&world, &pair, &alias, &a, &mut tally);
+        check(&world, &methods, &pair, &a, &alias, &mut tally);
+        check(&world, &methods, &pair, &alias, &a, &mut tally);
         let outcome = if tally.failures.len() > before {
             "differs"
         } else if pair.first == pair.later {
