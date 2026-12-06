@@ -12,13 +12,17 @@
 
 use super::Error;
 use super::ids::{MethodId, TypeDefId, TypeRefId};
-use super::members::{decode_constant, validate_list_starts};
+use std::panic::AssertUnwindSafe;
+
+use borzoi_oracle_harness::panic_silence::catch_unwind_silent;
+
+use super::members::{CustomAttributeIndex, TAKEN_PARENTS, decode_constant, validate_list_starts};
 use super::metadata::MetadataFile;
 use super::model::{Constant, MemberHandle, TypeDef};
 use super::signature::{ModifiedType, RetType, TypeScope, TypeSig};
-use super::tables::table;
+use super::tables::{Coded, Tables, table};
 use super::test_fixtures::all_dlls;
-use super::typedefs::read_types;
+use super::typedefs::{read_method_starts, read_types};
 
 // ============================================================================
 // Structural property oracles (no external reference; durable)
@@ -476,4 +480,84 @@ fn per_position_attributes_are_captured() {
     assert!(param_attrs > 0, "no parameter attributes captured");
     assert!(return_attrs > 0, "no return attributes captured");
     assert!(gp_attrs > 0, "no generic-parameter attributes captured");
+}
+
+/// The buffer an image's attribute blobs share holds exactly the union of the
+/// `#Blob` ranges of the rows on parents some builder takes
+/// ([`TAKEN_PARENTS`]), read here straight off the `CustomAttribute` table: a
+/// row on any other parent (a `Module`, say) is validated and dropped, and its
+/// blob is not kept.
+#[test]
+fn attribute_buffer_holds_only_the_taken_rows_blobs() {
+    // How many heap positions the given blobs cover.
+    fn union(heap_len: usize, ranges: &[std::ops::Range<usize>]) -> usize {
+        let mut covered = vec![false; heap_len];
+        for r in ranges {
+            covered[r.clone()].fill(true);
+        }
+        covered.iter().filter(|&&c| c).count()
+    }
+    let mut discriminated = false;
+    for dll in all_dlls() {
+        let bytes = std::fs::read(&dll).expect("fixture");
+        let md = MetadataFile::read(&bytes).expect("container parse");
+        let tables = Tables::new(&md).expect("tables");
+        let (mut taken, mut all) = (Vec::new(), Vec::new());
+        for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
+            let row = tables.row(table::CUSTOM_ATTRIBUTE, i).expect("row");
+            let Some(parent) = tables
+                .decode_coded(Coded::HasCustomAttribute, row.coded(0))
+                .expect("parent")
+            else {
+                continue;
+            };
+            let range = md.blob_range(row.int(2)).expect("blob");
+            if TAKEN_PARENTS.contains(&parent.table) {
+                taken.push(range.clone());
+            }
+            all.push(range);
+        }
+        let types = read_types(&md).expect("type walk");
+        let Some(kept) = types
+            .assembly_attributes
+            .iter()
+            .chain(types.type_defs.iter().flat_map(|td| &td.attributes))
+            .next()
+        else {
+            // Every fixture carries assembly attributes; one that keeps none
+            // cannot show which buffer is shared.
+            panic!("{} keeps no assembly or type attribute", dll.display());
+        };
+        let heap_len = md.blobs.len();
+        assert_eq!(
+            kept.blob.buffer().len(),
+            union(heap_len, &taken),
+            "the shared attribute buffer of {}",
+            dll.display()
+        );
+        discriminated |= union(heap_len, &taken) < union(heap_len, &all);
+    }
+    // Some fixture has a row on another parent whose blob no taken row covers
+    // (the C# compiler's `[module: RefSafetyRules]`), so keeping every row's
+    // blob would fail the equality above.
+    assert!(
+        discriminated,
+        "no fixture has a blob that only an untaken parent names"
+    );
+}
+
+/// Taking the attributes of a parent table the index does not keep panics
+/// rather than answering "none": the index dropped those rows, so an empty
+/// answer would be a wrong one.
+#[test]
+fn taking_an_untaken_parent_table_panics() {
+    let dll = &all_dlls()[0];
+    let bytes = std::fs::read(dll).expect("fixture");
+    let md = MetadataFile::read(&bytes).expect("container parse");
+    let tables = Tables::new(&md).expect("tables");
+    let method_starts = read_method_starts(&tables).expect("method starts");
+    let mut index = CustomAttributeIndex::build(&md, &tables, &method_starts).expect("index");
+    assert!(!TAKEN_PARENTS.contains(&table::MODULE));
+    let taken = catch_unwind_silent(AssertUnwindSafe(|| index.take(table::MODULE, 1)));
+    assert!(taken.is_err(), "took {taken:?} from a dropped table");
 }

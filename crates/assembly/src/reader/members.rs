@@ -133,7 +133,23 @@ pub(super) fn ensure_optimized_layout(tables: &Tables) -> Result<(), Error> {
 // Custom-attribute index
 // ============================================================================
 
-/// Every `CustomAttribute` row grouped by its parent `(table, rid)`, the
+/// The parent tables whose attributes some builder
+/// [`take`](CustomAttributeIndex::take)s. The index keeps the rows on these
+/// alone; [`take`](CustomAttributeIndex::take) refuses any other table.
+pub(super) const TAKEN_PARENTS: [usize; 9] = [
+    table::ASSEMBLY,
+    table::TYPE_DEF,
+    table::METHOD_DEF,
+    table::FIELD,
+    table::PARAM,
+    table::PROPERTY,
+    table::EVENT,
+    table::GENERIC_PARAM,
+    table::GENERIC_PARAM_CONSTRAINT,
+];
+
+/// Every `CustomAttribute` row on a [`TAKEN_PARENTS`] table, grouped by its
+/// parent `(table, rid)`, the
 /// constructor handle resolved once. Consumers [`take`](Self::take) their
 /// position's attributes; each parent is unique, so taking removes the entry.
 pub(super) struct CustomAttributeIndex {
@@ -168,8 +184,14 @@ impl CustomAttributeIndex {
             // table; a dangling parent is a structural defect, refused loudly.
             checked_index(parent.rid, tables.row_count(parent.table))?;
             let ctor = resolve_attribute_ctor(tables, method_starts, row.coded(1))?;
+            let blob = md.blob_range(row.int(2))?;
+            // A row on a parent no builder takes is validated like the rest,
+            // but kept nowhere, so its blob is not copied.
+            if !TAKEN_PARENTS.contains(&parent.table) {
+                continue;
+            }
             rows.push(((parent.table, parent.rid), ctor));
-            blob_ranges.push(md.blob_range(row.int(2))?);
+            blob_ranges.push(blob);
         }
         let blobs = AttributeBlob::share(md.blobs, &blob_ranges);
         let mut by_parent: HashMap<(usize, u32), Vec<RawAttribute>> = HashMap::new();
@@ -184,7 +206,16 @@ impl CustomAttributeIndex {
 
     /// The attributes on the row at 1-based `rid` of `table`, removing them from
     /// the index (each parent is consumed by exactly one builder).
+    ///
+    /// # Panics
+    ///
+    /// If `table` is not one of [`TAKEN_PARENTS`], whose rows the index does
+    /// not keep.
     pub(super) fn take(&mut self, table: usize, rid: u32) -> Vec<RawAttribute> {
+        assert!(
+            TAKEN_PARENTS.contains(&table),
+            "table {table:#x} is not a parent the attribute index keeps"
+        );
         self.by_parent.remove(&(table, rid)).unwrap_or_default()
     }
 }

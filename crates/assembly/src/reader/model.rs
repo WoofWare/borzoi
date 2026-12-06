@@ -539,7 +539,7 @@ pub(crate) struct RawAttribute {
 /// Equality and `Debug` are over the bytes, never the buffer they sit in.
 #[derive(Clone)]
 pub(crate) struct AttributeBlob {
-    buffer: Arc<[u8]>,
+    buffer: Arc<Vec<u8>>,
     /// Within `buffer`, by construction.
     range: Range<usize>,
 }
@@ -553,7 +553,7 @@ impl AttributeBlob {
     /// The buffer the blob is a range of, for tests of what [`Self::share`]
     /// holds.
     #[cfg(test)]
-    pub(super) fn buffer(&self) -> &Arc<[u8]> {
+    pub(super) fn buffer(&self) -> &Arc<Vec<u8>> {
         &self.buffer
     }
 
@@ -570,7 +570,7 @@ impl AttributeBlob {
         // Each run of the union: where it lies in `heap`, and where its copy
         // starts in the buffer.
         let mut runs: Vec<(Range<usize>, usize)> = Vec::new();
-        let mut buffer = Vec::new();
+        let mut union = 0;
         for r in order {
             assert!(
                 r.start <= r.end && r.end <= heap.len(),
@@ -580,17 +580,24 @@ impl AttributeBlob {
             match runs.last_mut() {
                 Some((run, _)) if r.start <= run.end => {
                     if r.end > run.end {
-                        buffer.extend_from_slice(&heap[run.end..r.end]);
+                        union += r.end - run.end;
                         run.end = r.end;
                     }
                 }
                 _ => {
-                    runs.push((r.clone(), buffer.len()));
-                    buffer.extend_from_slice(&heap[r.clone()]);
+                    runs.push((r.clone(), union));
+                    union += r.len();
                 }
             }
         }
-        let buffer: Arc<[u8]> = buffer.into();
+        // Sized exactly before the copy, and shared without another copy: the
+        // buffer is the one allocation of the union's bytes.
+        let mut buffer = Vec::with_capacity(union);
+        for (run, _) in &runs {
+            buffer.extend_from_slice(&heap[run.clone()]);
+        }
+        debug_assert_eq!(buffer.len(), union);
+        let buffer = Arc::new(buffer);
         ranges
             .iter()
             .map(|r| {
@@ -629,7 +636,7 @@ impl From<Vec<u8>> for AttributeBlob {
     fn from(bytes: Vec<u8>) -> Self {
         let range = 0..bytes.len();
         Self {
-            buffer: bytes.into(),
+            buffer: Arc::new(bytes),
             range,
         }
     }

@@ -3137,10 +3137,10 @@ internal static class Program
 
     // A public class `Subject` carrying `SharedBlobRows` custom attributes that
     // all name one `Value` blob of about `SharedBlobBytes` bytes: an
-    // `Example.Opaque(string)` whose string is that long. `GetOrAddBlob`
-    // interns blobs by content, so the `#Blob` heap holds the value once and
-    // every `CustomAttribute` row points at it, and the file stays about one
-    // blob long however many rows share it.
+    // `Example.Opaque(string)` whose string is that long. The `#Blob` heap
+    // holds the value once and every `CustomAttribute` row names that one
+    // handle, so the file stays about one blob long however many rows share
+    // it.
     private const int SharedBlobRows = 256;
     private const int SharedBlobBytes = 256 * 1024;
 
@@ -3159,14 +3159,14 @@ internal static class Program
             baseType: default,
             fieldList: MetadataTokens.FieldDefinitionHandle(1),
             methodList: MetadataTokens.MethodDefinitionHandle(1));
-        string payload = new string('x', SharedBlobBytes);
+        BlobHandle shared = CaBlob(mb, b =>
+        {
+            WriteSerString(b, new string('x', SharedBlobBytes));
+            b.WriteUInt16(0); // NumNamed
+        });
         for (int i = 0; i < SharedBlobRows; i++)
         {
-            mb.AddCustomAttribute(td, ctor, CaBlob(mb, b =>
-            {
-                WriteSerString(b, payload);
-                b.WriteUInt16(0); // NumNamed
-            }));
+            mb.AddCustomAttribute(td, ctor, shared);
         }
         return Finish(mb);
     }

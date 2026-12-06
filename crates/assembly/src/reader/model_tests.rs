@@ -22,7 +22,7 @@ proptest! {
 
     /// Each blob is its range's bytes of the heap; every blob is a range of
     /// one buffer; and that buffer holds each heap position some range covers
-    /// exactly once, and nothing else.
+    /// exactly once, and nothing else, with no spare capacity.
     #[test]
     fn share_holds_the_union_of_the_ranges_once((heap, ranges) in heap_and_ranges()) {
         let blobs = AttributeBlob::share(&heap, &ranges);
@@ -40,6 +40,9 @@ proptest! {
             }
             let union = covered.iter().filter(|&&c| c).count();
             prop_assert_eq!(first.buffer().len(), union);
+            // `Vec::with_capacity` allocates exactly what it is asked for, so
+            // the buffer holds no slack from growing as it was filled.
+            prop_assert_eq!(first.buffer().capacity(), union);
         }
     }
 }

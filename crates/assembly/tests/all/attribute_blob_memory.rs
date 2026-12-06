@@ -5,7 +5,7 @@
 //! II.24.2.4), and compilers intern identical blobs, so a reader that copies
 //! each row's blob holds row count × blob size: the `shared_attribute_blob`
 //! fixture is about one blob long and has 256 rows sharing it. The bound
-//! here is a multiple of the file's length.
+//! here is one and a half times the file's length.
 //!
 //! The measurement is of bytes, counted by the test binary's allocator
 //! ([`alloc_limit`]), not of time. The case runs in a child copy of the
@@ -17,6 +17,7 @@
 use std::time::Duration;
 
 use borzoi_assembly::Ecma335Assembly;
+use borzoi_assembly::test_support::type_attribute_blob_lengths;
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Limited};
 
@@ -28,8 +29,13 @@ const CHILD: &str = "attribute_blob_memory::probe_child";
 /// The variable that hands the child the fixture's path.
 const CASE_VAR: &str = "BORZOI_ASSEMBLY_ATTRIBUTE_BLOB_CASE";
 
-/// How many times the file's length a parse may hold on top of the file.
-const FILE_MULTIPLE: usize = 4;
+/// The bytes a parse of a `file_len`-byte fixture may hold past the file:
+/// one file's worth for the shared blob, which is most of the file, and half
+/// as much again for the rest of the model. A second copy of the blob, even
+/// one held only while the first is copied into it, is past it.
+fn allowance(file_len: usize) -> usize {
+    file_len + file_len / 2
+}
 
 /// How long the child may take; a parse of this fixture takes well under a
 /// second when the machine is idle.
@@ -51,8 +57,16 @@ fn parse_holds_a_shared_attribute_blob_once() {
         "the fixture holds one shared blob, so it is about one blob long; it is {} bytes",
         bytes.len()
     );
-    let bound = FILE_MULTIPLE * bytes.len();
+    let bound = allowance(bytes.len());
     assert!(SHARED_ROWS * SHARED_BLOB_BYTES > 16 * bound);
+    // And the parse keeps every row, each with the whole blob: a reader that
+    // dropped or merged rows would hold less without sharing anything.
+    let kept = type_attribute_blob_lengths(&bytes, "", "Subject");
+    assert_eq!(kept.len(), SHARED_ROWS, "the attribute rows a parse keeps");
+    assert!(
+        kept.iter().all(|&len| len > SHARED_BLOB_BYTES),
+        "each kept attribute holds the shared blob: {kept:?}"
+    );
 
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("shared_attribute_blob.dll");
@@ -86,7 +100,7 @@ fn probe_child() {
         return;
     };
     let bytes = std::fs::read(&path).expect("read the fixture");
-    let bound = FILE_MULTIPLE * bytes.len();
+    let bound = allowance(bytes.len());
     let baseline = alloc_limit::live_bytes();
     alloc_limit::reset_peak();
     alloc_limit::limit_live_bytes(baseline + bound);
