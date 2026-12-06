@@ -545,17 +545,40 @@ fn every_augmentation_head_agrees_with_fcs() {
             &fcs,
         ));
         let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-        // Certain-implies-exact at every use we commit in the calling file. A
-        // binder's own range is a definition, which FCS records apart.
+        // FCS's records at `range` in the calling file, or `None` where the
+        // range is a binder's own declaration, which FCS records as a
+        // definition whose declaration site is that range. A definition
+        // record declared elsewhere (an augmentation head names an assembly
+        // type) is a reference like any other, and is graded.
+        let records_at = |range: TextRange| {
+            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+            let at: Vec<_> = fu
+                .uses
+                .iter()
+                .filter(|u| u.start == start && u.end == end)
+                .collect();
+            let own_binder = at.iter().any(|u| {
+                u.is_from_definition
+                    && u.decl.as_ref().is_some_and(|d| {
+                        d.file.file_name() == probe_path.file_name()
+                            && (d.start, d.end) == (start, end)
+                    })
+            });
+            (!own_binder).then_some(at)
+        };
+        // Certain-implies-exact at every use we commit in the calling file.
         let mut wrong_call = false;
         for (range, res) in proj.file(probe_idx).resolutions() {
             if matches!(res, Resolution::Deferred(_)) {
                 continue;
             }
+            let Some(at) = records_at(*range) else {
+                continue;
+            };
             // `Unresolved` claims the name is absent, wrong wherever FCS
             // resolved it.
             if matches!(res, Resolution::Unresolved) {
-                if let Some(u) = fcs_at(fu, *range) {
+                if let Some(u) = at.first() {
                     failures.push(format!(
                         "  {} [UNRESOLVED at {range:?}]\n    FCS:  {}\n    files: {:?}",
                         cell.label,
@@ -565,18 +588,13 @@ fn every_augmentation_head_agrees_with_fcs() {
                 }
                 continue;
             }
-            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            if fu
-                .uses
+            if at
                 .iter()
-                .any(|u| u.is_from_definition && u.start == start && u.end == end)
+                .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u))
             {
                 continue;
             }
-            let at = fcs_at(fu, *range);
-            if at.is_some_and(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)) {
-                continue;
-            }
+            let at = at.first().copied();
             if cell.unclaimed.is_some()
                 && cell.binds_extension
                 && *range == cell.probe
@@ -600,15 +618,14 @@ fn every_augmentation_head_agrees_with_fcs() {
             if matches!(res, Resolution::Deferred(_)) {
                 continue;
             }
-            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            let mut at = fu
-                .uses
-                .iter()
-                .filter(|u| !u.is_from_definition && u.start == start && u.end == end)
-                .peekable();
+            // No attribute is a binder, so a binder's range has nothing here
+            // to agree with.
+            let at = records_at(*range).unwrap_or_default();
             let agreed = match res {
-                Resolution::Unresolved => at.peek().is_none(),
-                _ => at.any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)),
+                Resolution::Unresolved => at.is_empty(),
+                _ => at
+                    .iter()
+                    .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)),
             };
             if !agreed {
                 failures.push(format!(
