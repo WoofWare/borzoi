@@ -5,11 +5,18 @@
 //! crate, so one binary pays that once. Filter with
 //! `cargo test -p borzoi-assembly --test all <module>::`.
 
+// `attribute_blob_memory` counts the bytes a parse holds through the
+// counting allocator, which must be this binary's.
+#[global_allocator]
+static ALLOC: borzoi_oracle_harness::alloc_limit::LimitedAlloc =
+    borzoi_oracle_harness::alloc_limit::LimitedAlloc;
+
 mod common;
 
 mod abbreviation_target_diff;
 mod assembly_auto_opens;
 mod assembly_diff;
+mod attribute_blob_memory;
 mod bcl_ref_pack_sweep;
 mod compiler_shape;
 mod display_member;

@@ -96,6 +96,7 @@ internal static class Program
             "constraint_unmanaged_modreq_non_value_type" => EmitConstraintUnmanagedModreqNonValueType(),
             "unmanaged_modreq_without_struct" => EmitUnmanagedModreqWithoutStruct(),
             "unmanaged_modreq_behind_modopt" => EmitUnmanagedModreqBehindModopt(),
+            "shared_attribute_blob" => EmitSharedAttributeBlob(),
             _ => throw new ArgumentException($"unknown shape: {shape}"),
         };
         using var stdout = Console.OpenStandardOutput();
@@ -3133,4 +3134,40 @@ internal static class Program
                 b.WriteByte(ELEMENT_TYPE_VALUETYPE);
                 WriteTypeToken(b, valueType);
             });
+
+    // A public class `Subject` carrying `SharedBlobRows` custom attributes that
+    // all name one `Value` blob of about `SharedBlobBytes` bytes: an
+    // `Example.Opaque(string)` whose string is that long. `GetOrAddBlob`
+    // interns blobs by content, so the `#Blob` heap holds the value once and
+    // every `CustomAttribute` row points at it, and the file stays about one
+    // blob long however many rows share it.
+    private const int SharedBlobRows = 256;
+    private const int SharedBlobBytes = 256 * 1024;
+
+    private static BlobBuilder EmitSharedAttributeBlob()
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "SharedAttributeBlobFixture", "sharedblob");
+
+        MemberReferenceHandle ctor =
+            AddAttrCtor(mb, "Example", "Opaque", new[] { new[] { ELEMENT_TYPE_STRING } });
+        AddModuleType(mb);
+        TypeDefinitionHandle td = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default,
+            mb.GetOrAddString("Subject"),
+            baseType: default,
+            fieldList: MetadataTokens.FieldDefinitionHandle(1),
+            methodList: MetadataTokens.MethodDefinitionHandle(1));
+        string payload = new string('x', SharedBlobBytes);
+        for (int i = 0; i < SharedBlobRows; i++)
+        {
+            mb.AddCustomAttribute(td, ctor, CaBlob(mb, b =>
+            {
+                WriteSerString(b, payload);
+                b.WriteUInt16(0); // NumNamed
+            }));
+        }
+        return Finish(mb);
+    }
 }

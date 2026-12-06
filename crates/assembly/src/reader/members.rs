@@ -30,9 +30,9 @@ use super::Error;
 use super::ids::{MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::metadata::MetadataFile;
 use super::model::{
-    AccessDefect, AccessorOwner, Constant, DeclSemantics, Event, Field, GenericParam,
-    InterfaceMemberImpl, MemberAccess, MemberHandle, MemberRef, MemberRefParent, Method, MethodSig,
-    Param, Property, RawAttribute, TypeConstraint, UnclassifiedImpl, Variance,
+    AccessDefect, AccessorOwner, AttributeBlob, Constant, DeclSemantics, Event, Field,
+    GenericParam, InterfaceMemberImpl, MemberAccess, MemberHandle, MemberRef, MemberRefParent,
+    Method, MethodSig, Param, Property, RawAttribute, TypeConstraint, UnclassifiedImpl, Variance,
 };
 use super::signature::{
     CustomMod, DecodedMethodSig, ImageTables, ModifiedType, RetType, SigError, TypeScope, TypeSig,
@@ -146,12 +146,19 @@ impl CustomAttributeIndex {
     /// the end of its table is refused with [`Error::TableIndexOutOfRange`]
     /// rather than stored under an unreachable key and silently dropped. The
     /// constructor (`Type` column) is resolved through [`resolve_attribute_ctor`].
+    ///
+    /// The `Value` blobs share one buffer ([`AttributeBlob::share`]), so the
+    /// index holds each `#Blob` heap byte at most once however many rows
+    /// name it. That bound is this index's alone: the reader's other heap
+    /// reads (names, public keys, resources, constants, signatures) still
+    /// materialise an entry once per row that names it (#1340).
     pub(super) fn build(
         md: &MetadataFile,
         tables: &Tables,
         method_starts: &[u32],
     ) -> Result<Self, Error> {
-        let mut by_parent: HashMap<(usize, u32), Vec<RawAttribute>> = HashMap::new();
+        let mut rows = Vec::new();
+        let mut blob_ranges = Vec::new();
         for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
             let row = tables.row(table::CUSTOM_ATTRIBUTE, i)?;
             let Some(parent) = tables.decode_coded(Coded::HasCustomAttribute, row.coded(0))? else {
@@ -161,9 +168,14 @@ impl CustomAttributeIndex {
             // table; a dangling parent is a structural defect, refused loudly.
             checked_index(parent.rid, tables.row_count(parent.table))?;
             let ctor = resolve_attribute_ctor(tables, method_starts, row.coded(1))?;
-            let blob = md.blob_at(row.int(2))?.to_vec();
+            rows.push(((parent.table, parent.rid), ctor));
+            blob_ranges.push(md.blob_range(row.int(2))?);
+        }
+        let blobs = AttributeBlob::share(md.blobs, &blob_ranges);
+        let mut by_parent: HashMap<(usize, u32), Vec<RawAttribute>> = HashMap::new();
+        for ((parent, ctor), blob) in rows.into_iter().zip(blobs) {
             by_parent
-                .entry((parent.table, parent.rid))
+                .entry(parent)
                 .or_default()
                 .push(RawAttribute { ctor, blob });
         }

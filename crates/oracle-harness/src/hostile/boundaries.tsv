@@ -17,6 +17,7 @@ crates/assembly/src/op_name.rs	pending	3
 crates/assembly/src/reader/attributes_tests.rs	pending	3
 crates/assembly/src/reader/image_tests.rs	pending	3
 crates/assembly/src/reader/manifest_tests.rs	pending	3
+crates/assembly/src/reader/model_tests.rs	not-applicable	generates byte heaps and integer ranges within them for a pure function that copies the ranges' union, held to a naive reading of the heap; no name, path, value or source text reaches it, and the metadata whose rows name those ranges is the reader's harnesses' to grade
 crates/assembly/src/reader/signature_tests.rs	pending	3
 crates/assembly/src/reader/tests.rs	pending	3
 crates/assembly/src/reader/typedefs_tests.rs	pending	3

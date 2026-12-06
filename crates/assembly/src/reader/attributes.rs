@@ -191,7 +191,13 @@ impl Image {
         let owning_type_name = self.attribute_owning_type(raw)?;
         let param_types = self.ctor_param_types(&raw.ctor)?;
         let resolve = |scope: &TypeScope| self.scope_type_name(scope);
-        decode_blob(&raw.blob, &param_types, owning_type_name, &resolve, widths)
+        decode_blob(
+            raw.blob.bytes(),
+            &param_types,
+            owning_type_name,
+            &resolve,
+            widths,
+        )
     }
 
     /// The attribute's own type — the type that declares the constructor. Cheap

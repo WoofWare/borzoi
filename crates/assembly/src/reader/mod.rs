@@ -26,6 +26,8 @@ mod manifest_tests;
 #[cfg(test)]
 mod members_tests;
 #[cfg(test)]
+mod model_tests;
+#[cfg(test)]
 mod signature_tests;
 #[cfg(test)]
 mod test_fixtures;

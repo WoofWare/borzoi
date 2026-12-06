@@ -5877,7 +5877,7 @@ mod tests {
             ty: Ok(ModifiedType::plain(TypeSig::Primitive(RawPrimitive::Int32))),
             attributes: vec![RawAttribute {
                 ctor: MemberHandle::MemberRef(MemberRefId(0)),
-                blob: Vec::new(),
+                blob: Vec::new().into(),
             }],
         };
         let gp = GenericParam {
@@ -5979,7 +5979,7 @@ mod tests {
         //     byte (only 0/1/2). It must fail loud, exactly as a typar's own would.
         let bad_byte = RawAttribute {
             ctor: MemberHandle::MemberRef(nullable_ctor),
-            blob: vec![0x01, 0x00, 0x03, 0x00, 0x00],
+            blob: vec![0x01, 0x00, 0x03, 0x00, 0x00].into(),
         };
         match view.project_generic_param(&make_gp(vec![bad_byte.clone()]), None) {
             Err(ImportError::UnsupportedSignature { detail }) => assert!(
@@ -5993,7 +5993,7 @@ mod tests {
         //     emits one), refused as the typar's own multiple-row case is.
         let good_byte = RawAttribute {
             ctor: MemberHandle::MemberRef(nullable_ctor),
-            blob: vec![0x01, 0x00, 0x01, 0x00, 0x00],
+            blob: vec![0x01, 0x00, 0x01, 0x00, 0x00].into(),
         };
         match view.project_generic_param(&make_gp(vec![good_byte.clone(), good_byte]), None) {
             Err(ImportError::UnsupportedSignature { detail }) => assert!(
@@ -6018,7 +6018,8 @@ mod tests {
                 0x02, 0x00, 0x00, 0x00, // array length 2
                 0x01, 0x01, // two bytes
                 0x00, 0x00, // 0 named args
-            ],
+            ]
+            .into(),
         };
         match view.project_generic_param(&make_gp(vec![bad_len]), None) {
             Err(ImportError::UnsupportedSignature { detail }) => assert!(
@@ -6032,7 +6033,7 @@ mod tests {
         //     it does not reject the shape the BCL actually emits.
         let ok = RawAttribute {
             ctor: MemberHandle::MemberRef(nullable_ctor),
-            blob: vec![0x01, 0x00, 0x01, 0x00, 0x00],
+            blob: vec![0x01, 0x00, 0x01, 0x00, 0x00].into(),
         };
         view.project_generic_param(&make_gp(vec![ok]), None)
             .expect("a valid [Nullable] constraint attribute projects");
