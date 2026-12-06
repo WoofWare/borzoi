@@ -1,32 +1,39 @@
-//! The tree admits a list of declarations exactly when FCS's checker accepts
-//! it as far as its names go (FS0037): two declarations of every kind that
-//! declares a name, sharing one, in every container a list sits in.
+//! The tree admits a list of declarations only when FCS's checker accepts it
+//! as far as its names go (FS0037), and refuses one certainly only when FCS
+//! refuses it.
 //!
-//! The kinds and the containers are closed sets: every [`ModuleDecl`] that
-//! declares a name, in each shape whose name F# keys differently (a value, a
-//! type of each generic arity, an exception, a module, a module
-//! abbreviation, an operator), and every body a list is (an anonymous
-//! module, a nested or named module, a namespace, each recursive or not).
-//! [`OverRefused`] names the cells where the tree refuses a pair FCS
-//! accepts, and the test holds those to FCS too.
+//! Two harnesses hold it there. The pair table takes two declarations of
+//! every kind that declares a name, sharing one, in every container a list
+//! sits in, and holds the tree's verdict to FCS's cell by cell; [`over_refused`]
+//! names the cells where the tree refuses a pair FCS accepts. The list
+//! generator draws lists of up to four declarations over a pool of names in
+//! which each is another's derived spelling (`x` and `get_x`, `X` and
+//! `XException` and `XModule`, `+` and `op_Addition`), with the attributes
+//! that rename a declaration (`CompiledName`, `CompilationRepresentation`)
+//! and one that does not, and holds every admission to FCS, and every
+//! certain refusal in a list that is not recursive.
 
 use borzoi_print::names::{
-    EntityName, ExceptionName, Ident, LongIdent, Operator, ValueName, VarName,
+    EntityName, EntityPath, ExceptionName, Ident, LongIdent, Operator, TyparName, UnionCaseName,
+    ValueName, VarName,
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AsAlias, Binding, BindingHead, Const, ExceptionDefn, Expr, ImplFile, LetBindings,
-    ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NestedModule, Pat, RecDecls, Type,
-    TypeDefn, TypeRepr, UnionCase,
+    AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal, ExceptionDefn,
+    Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, Namespace,
+    NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn, TypeRepr, UnionCase,
 };
 use borzoi_print::vec::{Vec1, Vec2};
-use borzoi_print::version::{DefaultVersion, LanguageVersion, Version};
+use borzoi_print::version::{
+    DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
+    V11_0, Version,
+};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 
 use super::check::check_standalone_errors;
-use crate::common::fcs_record::on_deep_stack;
-
-type V = DefaultVersion;
-type D = ModuleDecl<V>;
+use crate::common::par_map;
 
 fn ident(s: &str) -> Ident {
     Ident::new(s).expect("an identifier")
@@ -36,15 +43,15 @@ fn entity(s: &str) -> EntityName {
     EntityName::new(ident(s)).expect("an entity's name")
 }
 
-fn one() -> Expr<V> {
+fn one<V: Version>() -> Expr<V> {
     Expr::Const(Const::Int32(1))
 }
 
-fn group(bindings: LetBindings<V>) -> D {
-    D::Let(ModuleBindings::new(bindings).expect("a module's group"))
+fn group<V: Version>(bindings: LetBindings<V>) -> ModuleDecl<V> {
+    ModuleDecl::Let(ModuleBindings::new(bindings).expect("a module's group"))
 }
 
-fn binding(head: BindingHead<V>) -> Binding<V> {
+fn binding<V: Version>(head: BindingHead<V>) -> Binding<V> {
     Binding {
         attributes: Vec::new(),
         is_inline: false,
@@ -53,7 +60,7 @@ fn binding(head: BindingHead<V>) -> Binding<V> {
     }
 }
 
-fn let_name(name: ValueName, is_mutable: bool) -> D {
+fn let_name<V: Version>(name: ValueName, is_mutable: bool) -> ModuleDecl<V> {
     group(LetBindings::NonRec(Box::new(binding(BindingHead::Name {
         is_mutable,
         access: None,
@@ -61,7 +68,7 @@ fn let_name(name: ValueName, is_mutable: bool) -> D {
     }))))
 }
 
-fn function(name: ValueName, params: usize) -> Binding<V> {
+fn function<V: Version>(name: ValueName, params: usize) -> Binding<V> {
     binding(BindingHead::Function {
         access: None,
         name,
@@ -69,25 +76,29 @@ fn function(name: ValueName, params: usize) -> Binding<V> {
     })
 }
 
-fn types(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> D {
+fn typars(names: &[&str]) -> Vec<TyparName> {
+    names
+        .iter()
+        .map(|t| TyparName::new(t).expect("a type variable"))
+        .collect()
+}
+
+fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
     let defs = defs
         .into_iter()
-        .map(|(name, typars, repr)| {
-            let typars = typars
-                .into_iter()
-                .map(|t| borzoi_print::names::TyparName::new(t).expect("a type variable"))
-                .collect();
-            TypeDefn::new(Vec::new(), None, entity(name), typars, repr).expect("a definition")
+        .map(|(name, vars, repr)| {
+            TypeDefn::new(Vec::new(), None, entity(name), typars(&vars), repr)
+                .expect("a definition")
         })
         .collect();
-    D::Types(Vec1::from_vec(defs).expect("a definition"))
+    ModuleDecl::Types(Vec1::from_vec(defs).expect("a definition"))
 }
 
 fn union(cases: &[&str]) -> TypeRepr {
     let cases = cases
         .iter()
         .map(|c| {
-            let name = borzoi_print::names::UnionCaseName::new(ident(c)).expect("a case's name");
+            let name = UnionCaseName::new(ident(c)).expect("a case's name");
             UnionCase::new(name, Vec::new()).expect("a case")
         })
         .collect();
@@ -98,9 +109,41 @@ fn int() -> Type {
     Type::Name(LongIdent::single(ident("int")))
 }
 
+fn list_of_a() -> TypeRepr {
+    TypeRepr::Abbrev(Type::App {
+        head: LongIdent::single(ident("list")),
+        args: Vec1::new(
+            Type::Var(TyparName::new("a").expect("a type variable")),
+            Vec::new(),
+        ),
+    })
+}
+
+fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
+    ModuleDecl::Exception(
+        ExceptionDefn::new(
+            ExceptionName::new(ident(name)).expect("an exception's name"),
+            Vec::new(),
+        )
+        .expect("an exception"),
+    )
+}
+
+fn module<V: Version>(name: &str, attributes: Vec<Attribute<V>>, value: &str) -> ModuleDecl<V> {
+    ModuleDecl::NestedModule(NestedModule {
+        attributes,
+        access: None,
+        name: entity(name),
+        body: ModuleBody::NonRec(super::one_list(vec![let_name(
+            ValueName::Ident(ident(value)),
+            false,
+        )])),
+    })
+}
+
 /// Every kind of declaration, each declaring the name `x` or `X` (and, at
 /// index `i`, auxiliary names of its own, so two of one kind share only it).
-fn kinds(i: usize) -> Vec<(&'static str, D)> {
+fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
     let x = || ValueName::Ident(ident("x"));
     let big = || ValueName::Ident(ident("X"));
     let op = || ValueName::Operator(Operator::new("+").expect("an operator"));
@@ -172,22 +215,7 @@ fn kinds(i: usize) -> Vec<(&'static str, D)> {
             "abbreviation X",
             types(vec![("X", vec![], TypeRepr::Abbrev(int()))]),
         ),
-        (
-            "type X<'a>",
-            types(vec![(
-                "X",
-                vec!["a"],
-                TypeRepr::Abbrev(Type::App {
-                    head: LongIdent::single(ident("list")),
-                    args: Vec1::new(
-                        Type::Var(
-                            borzoi_print::names::TyparName::new("a").expect("a type variable"),
-                        ),
-                        Vec::new(),
-                    ),
-                }),
-            )]),
-        ),
+        ("type X<'a>", types(vec![("X", vec!["a"], list_of_a())])),
         (
             "type Y and X",
             types(vec![
@@ -199,34 +227,107 @@ fn kinds(i: usize) -> Vec<(&'static str, D)> {
             "union with case X",
             types(vec![(&aux, vec![], union(&["X"]))]),
         ),
-        (
-            "exception X",
-            D::Exception(
-                ExceptionDefn::new(
-                    ExceptionName::new(ident("X")).expect("an exception's name"),
-                    Vec::new(),
-                )
-                .expect("an exception"),
-            ),
-        ),
-        (
-            "module X",
-            D::NestedModule(NestedModule {
-                attributes: Vec::new(),
-                access: None,
-                name: entity("X"),
-                body: ModuleBody::NonRec(super::one_list(vec![let_name(
-                    ValueName::Ident(ident(&format!("v{i}"))),
-                    false,
-                )])),
-            }),
-        ),
+        ("exception X", exception("X")),
+        ("module X", module("X", Vec::new(), &format!("v{i}"))),
         (
             "module X = List",
-            D::ModuleAbbrev {
+            ModuleDecl::ModuleAbbrev {
                 name: ident("X"),
                 target: LongIdent::single(ident("List")),
             },
+        ),
+        (
+            "let get_x _",
+            group(LetBindings::NonRec(Box::new(function(
+                ValueName::Ident(ident("get_x")),
+                1,
+            )))),
+        ),
+        (
+            "let set_x _",
+            group(LetBindings::NonRec(Box::new(function(
+                ValueName::Ident(ident("set_x")),
+                1,
+            )))),
+        ),
+        (
+            "CompiledName x",
+            group(LetBindings::NonRec(Box::new(Binding {
+                attributes: vec![string_attribute(&["CompiledName"], "x")],
+                ..function(ValueName::Ident(ident(&format!("z{i}"))), 1)
+            }))),
+        ),
+        (
+            "union XException",
+            types(vec![("XException", vec![], union(&["A"]))]),
+        ),
+        (
+            "module XModule",
+            module("XModule", Vec::new(), &format!("v{i}")),
+        ),
+        (
+            "ModuleSuffix module X",
+            module("X", vec![module_suffix()], &format!("v{i}")),
+        ),
+        (
+            "CompiledName op_Addition",
+            group(LetBindings::NonRec(Box::new(Binding {
+                attributes: vec![string_attribute(&["CompiledName"], "op_Addition")],
+                ..function(ValueName::Ident(ident(&format!("w{i}"))), 1)
+            }))),
+        ),
+        (
+            "CompiledName X type",
+            ModuleDecl::Types(Vec1::new(
+                TypeDefn::new(
+                    vec![string_attribute(&["CompiledName"], "X")],
+                    None,
+                    entity(&format!("Z{i}")),
+                    Vec::new(),
+                    union(&["A"]),
+                )
+                .expect("a definition"),
+                Vec::new(),
+            )),
+        ),
+        (
+            "Literal x",
+            group(LetBindings::NonRec(Box::new(Binding {
+                attributes: vec![Attribute {
+                    name: LongIdent::single(ident("Literal")),
+                    args: AttributeArgs::Value(Expr::Const(Const::Unit)),
+                }],
+                ..binding(BindingHead::Name {
+                    is_mutable: false,
+                    access: None,
+                    name: x(),
+                })
+            }))),
+        ),
+        (
+            "let x = fun",
+            group(LetBindings::NonRec(Box::new(Binding {
+                body: Expr::Lambda {
+                    params: Vec1::new(Pat::Wildcard, Vec::new()),
+                    body: Box::new(one()),
+                },
+                ..binding(BindingHead::Name {
+                    is_mutable: false,
+                    access: None,
+                    name: x(),
+                })
+            }))),
+        ),
+        (
+            "let ``x y``",
+            let_name(ValueName::Ident(ident("x y")), false),
+        ),
+        (
+            "let ``get_x y`` _",
+            group(LetBindings::NonRec(Box::new(function(
+                ValueName::Ident(ident("get_x y")),
+                1,
+            )))),
         ),
     ]
 }
@@ -241,6 +342,16 @@ enum Container {
     NamedRec,
     Namespace,
     NamespaceRec,
+}
+
+/// What the tree makes of a list in a container.
+#[derive(Debug)]
+enum Verdict {
+    Admits,
+    /// The list refuses it, saying why.
+    Refuses(DeclRefusal),
+    /// The container refuses the list, for a reason not its names'.
+    Elsewhere,
 }
 
 impl Container {
@@ -261,28 +372,29 @@ impl Container {
         )
     }
 
-    /// Whether the tree admits `decls` as this container's body.
-    fn admits(self, decls: Vec<D>) -> bool {
-        let Ok(list) = ModuleDecls::new(decls) else {
-            return false;
+    /// The tree's verdict on `decls` as this container's body.
+    fn verdict<V: Version>(self, decls: Vec<ModuleDecl<V>>) -> Verdict {
+        let list = match ModuleDecls::new(decls) {
+            Ok(list) => list,
+            Err(why) => return Verdict::Refuses(why),
         };
         let body = if self.is_rec() {
             match RecDecls::new(list) {
                 Ok(group) => ModuleBody::Rec(group),
-                Err(_) => return false,
+                Err(_) => return Verdict::Elsewhere,
             }
         } else {
             ModuleBody::NonRec(list)
         };
         match self {
-            Container::Namespace | Container::NamespaceRec => borzoi_print::tree::Namespace::new(
-                borzoi_print::tree::NamespaceName::Named(borzoi_print::names::EntityPath(
-                    Vec1::new(entity("P"), Vec::new()),
-                )),
-                body,
-            )
-            .is_ok(),
-            _ => true,
+            Container::Namespace | Container::NamespaceRec => {
+                let name = NamespaceName::Named(EntityPath(Vec1::new(entity("P"), Vec::new())));
+                match Namespace::new(name, body) {
+                    Ok(_) => Verdict::Admits,
+                    Err(_) => Verdict::Elsewhere,
+                }
+            }
+            _ => Verdict::Admits,
         }
     }
 
@@ -301,6 +413,45 @@ impl Container {
     }
 }
 
+/// Whether the tree refuses for a clash F#'s checker certainly reports,
+/// rather than one it may.
+fn certain(why: &DeclRefusal) -> bool {
+    !matches!(
+        why,
+        DeclRefusal::MayDuplicateValue(_)
+            | DeclRefusal::MayDuplicateEntity(_)
+            | DeclRefusal::UnreadableName(_)
+    )
+}
+
+/// The declarations' text, each printed as a list of its own.
+fn text<V: Version>(decls: &[ModuleDecl<V>]) -> String {
+    decls
+        .iter()
+        .map(|d| print_impl_file(&ImplFile::<V>::AnonModule(super::one_list(vec![d.clone()]))))
+        .collect()
+}
+
+/// Whether what a kind claims depends on what the tree cannot see, so that
+/// it refuses a pair of it only as one F# may refuse.
+fn uncertain(a: &str, b: &str) -> bool {
+    const KINDS: [&str; 9] = [
+        "let ``x y``",
+        "let (x, _)",
+        "let (_ as x)",
+        "let (x as y)",
+        "CompiledName x",
+        "CompiledName op_Addition",
+        "CompiledName X type",
+        "ModuleSuffix module X",
+        "let x = fun",
+    ];
+    let op = |p: &str, q: &str| p == "let (+)" && q.starts_with("let op_");
+    // Two modules of one name clash by it, whatever their attributes.
+    let modules = a.ends_with("module X") && b.ends_with("module X");
+    !modules && (KINDS.contains(&a) || KINDS.contains(&b) || op(a, b) || op(b, a))
+}
+
 /// A cell where the tree refuses a pair FCS accepts, sound but losing a
 /// program, with why the tree does not admit it.
 fn over_refused(
@@ -312,19 +463,57 @@ fn over_refused(
     let pair = |p: &str, q: &str| (a == p && b == q) || (a == q && b == p);
     // The compilers before 8.0 miss a recursive group's sibling modules of one
     // name (dotnet/fsharp#6694, fixed for every version by #19913).
-    if pair("module X", "module X")
-        && matches!(
-            container,
-            Container::NestedRec | Container::NamedRec | Container::NamespaceRec
-        )
-        && lang < LanguageVersion::V8_0
-    {
+    let module_name = |k: &str| match k {
+        "module X" | "ModuleSuffix module X" => Some("X"),
+        "module XModule" => Some("XModule"),
+        _ => None,
+    };
+    let modules = module_name(a).is_some() && module_name(a) == module_name(b);
+    if modules && container.is_rec() && lang < LanguageVersion::V8_0 {
         return Some("a recursive group before 8.0 takes two modules of one name");
     }
     if pair("module X", "exception X")
         && matches!(container, Container::NestedRec | Container::NamedRec)
     {
         return Some("a recursive module takes a module and an exception of one name");
+    }
+    // A recursive group checks its entities against each other only by the
+    // names F# keys them by afterwards.
+    if container.is_rec() && a == "union XException" && b == "exception X" {
+        return Some("a recursive group does not check an exception's compiled name");
+    }
+    if container.is_rec() && pair("module XModule", "ModuleSuffix module X") {
+        return Some("a recursive group does not check a module's suffixed name");
+    }
+    // A type's compiled name is checked only against the entities after it,
+    // and against none of them in a recursive group.
+    const ENTITY_X: [&str; 6] = [
+        "union X",
+        "abbreviation X",
+        "type Y and X",
+        "exception X",
+        "module X",
+        "ModuleSuffix module X",
+    ];
+    let x_entity = |k: &str| ENTITY_X.contains(&k) || k == "CompiledName X type";
+    if (b == "CompiledName X type" && x_entity(a))
+        || (container.is_rec() && a == "CompiledName X type" && x_entity(b))
+    {
+        return Some("a type whose attribute may rename it after an entity of that name");
+    }
+    if a == "CompiledName X type" && b == "ModuleSuffix module X" {
+        return Some("a type whose attribute may rename it before a module it may suffix");
+    }
+    // A namespace refuses values (FS0201).
+    let values = !matches!(container, Container::Namespace | Container::NamespaceRec);
+    if values && pair("let x = fun", "let get_x _") {
+        return Some("a value F# may compile as a function, with no getter");
+    }
+    if values && pair("let ``x y``", "let ``get_x y`` _") {
+        return Some("a value whose display name may be quoted, which its getter's is");
+    }
+    if pair("ModuleSuffix module X", "exception X") {
+        return Some("a module whose attribute may suffix its name beside an exception of it");
     }
     // A namespace refuses both as values (FS0201).
     if pair("let (+)", "let op_Foo")
@@ -335,62 +524,337 @@ fn over_refused(
     None
 }
 
-/// Each pair of [`kinds`] in each [`Container`], at `lang`: the cells where
-/// the tree's verdict is not FCS's.
-fn disagreements(lang: LanguageVersion) -> Vec<String> {
-    let first = kinds(0);
-    let second = kinds(1);
-    let mut out = Vec::new();
-    for (a, da) in &first {
-        for (b, db) in &second {
-            let text = |d: &D| {
-                print_impl_file(&ImplFile::<V>::AnonModule(super::one_list(vec![d.clone()])))
-            };
-            let decls = format!("{}{}", text(da), text(db));
-            for container in Container::ALL {
-                let admitted = container.admits(vec![da.clone(), db.clone()]);
-                let source = container.source(&decls);
-                let errors = check_standalone_errors(&source, lang);
-                let accepted = errors.is_empty();
-                let expected = match over_refused(a, b, container, lang) {
-                    Some(_) => (false, true),
-                    None => (accepted, accepted),
-                };
-                if (admitted, accepted) != expected {
-                    out.push(format!(
-                        "{a} then {b} in {container:?} at {lang:?}: the tree {}, FCS {}\n{source}{errors:?}",
-                        if admitted { "admits" } else { "refuses" },
-                        if accepted { "accepts" } else { "refuses" },
-                    ));
-                }
+/// Each pair of [`kinds`] in each [`Container`], at `V`: the cells where the
+/// tree's verdict is not FCS's.
+fn disagreements<V: Version>() -> Vec<String> {
+    let lang = V::LANGUAGE;
+    let first = kinds::<V>(0);
+    let second = kinds::<V>(1);
+    let cells: Vec<(usize, usize, Container)> = (0..first.len())
+        .flat_map(|a| (0..second.len()).flat_map(move |b| Container::ALL.map(|c| (a, b, c))))
+        .collect();
+    par_map(cells.len(), |n| {
+        let (i, j, container) = cells[n];
+        let (a, da) = &first[i];
+        let (b, db) = &second[j];
+        let pair = vec![da.clone(), db.clone()];
+        let source = container.source(&text(&pair));
+        let errors = check_standalone_errors(&source, lang);
+        let accepted = errors.is_empty();
+        // Where F# refuses, the tree refuses certainly, but for a kind whose
+        // claims it cannot see; where F# accepts, a refusal is a loss, pinned
+        // in `over_refused`, and one of a list that is not recursive says F#
+        // may refuse.
+        let agrees = match (container.verdict(pair), over_refused(a, b, container, lang)) {
+            (Verdict::Admits, None) => accepted,
+            (Verdict::Refuses(why), None) => {
+                !accepted && (container.is_rec() || certain(&why) || uncertain(a, b))
             }
-        }
-    }
-    out
+            (Verdict::Refuses(why), Some(_)) => accepted && (container.is_rec() || !certain(&why)),
+            (Verdict::Admits, Some(_)) => false,
+            (Verdict::Elsewhere, _) => !accepted,
+        };
+        (!agrees).then(|| {
+            format!(
+                "{a} then {b} in {container:?} at {lang:?}: FCS {}\n{source}{errors:?}",
+                if accepted { "accepts" } else { "refuses" },
+            )
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 #[test]
 fn every_pair_of_declarations_is_admitted_exactly() {
-    let failures = on_deep_stack(|| disagreements(DefaultVersion::LANGUAGE));
+    let failures = disagreements::<DefaultVersion>();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// The table at every version F# names.
+/// Value names, each another's derived spelling: a value's property getter
+/// and setter (`get_x`, `set_x`), and operators' compiled names, one of them
+/// a name of [`OPERATORS`].
+const VALUE_NAMES: &[&str] = &[
+    "x",
+    "get_x",
+    "set_x",
+    "X",
+    "get_X",
+    "x y",
+    "get_x y",
+    "op_Addition",
+    "op_PipeRight",
+    "op_PlusPlus",
+];
+
+/// Lower-case value names, which no union case or exception of the pools
+/// takes, so a pattern holding one binds it.
+const PATTERN_NAMES: &[&str] = &["x", "get_x", "set_x"];
+
+/// Operators, with special compiled names and spelled-out ones.
+const OPERATORS: &[&str] = &["+", "|>", "++", "@", "<<<", "+++"];
+
+/// Entity names, each another's derived spelling: an exception's compiled
+/// name (`XException`) and a module's beside a type (`XModule`).
+const ENTITY_NAMES: &[&str] = &["X", "XException", "XModule", "XModuleModule", "Y"];
+
+/// The names an attribute's argument spells: any of the pools'.
+fn attribute_target() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(
+        VALUE_NAMES
+            .iter()
+            .chain(ENTITY_NAMES)
+            .copied()
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
+    let segments: Vec<Ident> = name.iter().map(|s| ident(s)).collect();
+    Attribute {
+        name: LongIdent(Vec1::from_vec(segments).expect("a name")),
+        args: AttributeArgs::Value(Expr::Const(Const::String(arg.to_owned()))),
+    }
+}
+
+/// No attribute, `CompiledName`, which renames, or `Obsolete`, which does
+/// not, each taking a name of the pools.
+fn value_attributes<V: Version>() -> impl Strategy<Value = Vec<Attribute<V>>> {
+    prop_oneof![
+        2 => Just(Vec::new()),
+        1 => attribute_target().prop_map(|n| vec![string_attribute(&["CompiledName"], n)]),
+        1 => attribute_target().prop_map(|n| vec![string_attribute(&["System", "Obsolete"], n)]),
+    ]
+}
+
+fn module_suffix<V: Version>() -> Attribute<V> {
+    Attribute {
+        name: LongIdent::single(ident("CompilationRepresentation")),
+        args: AttributeArgs::Value(Expr::Name(LongIdent(Vec1::new(
+            ident("CompilationRepresentationFlags"),
+            vec![ident("ModuleSuffix")],
+        )))),
+    }
+}
+
+fn value_name() -> impl Strategy<Value = ValueName> {
+    prop_oneof![
+        3 => prop::sample::select(VALUE_NAMES).prop_map(|n| ValueName::Ident(ident(n))),
+        1 => prop::sample::select(OPERATORS)
+            .prop_map(|o| ValueName::Operator(Operator::new(o).expect("an operator"))),
+    ]
+}
+
+/// A declaration naming names of the pools.
+fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
+    let entity_name = || prop::sample::select(ENTITY_NAMES);
+    prop_oneof![
+        (
+            value_name(),
+            any::<bool>(),
+            any::<bool>(),
+            value_attributes()
+        )
+            .prop_map(|(name, is_mutable, lambda, attrs)| {
+                let is_mutable = is_mutable && matches!(name, ValueName::Ident(_));
+                // A lambda's value F# compiles as a function, with no getter.
+                // A mutable one F# refuses generic (FS0030), so it takes a
+                // constant.
+                let body = if lambda && !is_mutable {
+                    Expr::Lambda {
+                        params: Vec1::new(Pat::Wildcard, Vec::new()),
+                        body: Box::new(one()),
+                    }
+                } else {
+                    one()
+                };
+                group(LetBindings::NonRec(Box::new(Binding {
+                    attributes: attrs,
+                    body,
+                    ..binding(BindingHead::Name {
+                        is_mutable,
+                        access: None,
+                        name,
+                    })
+                })))
+            },),
+        (value_name(), value_attributes()).prop_map(|(name, attrs)| {
+            let params = if matches!(name, ValueName::Operator(_)) {
+                2
+            } else {
+                1
+            };
+            group(LetBindings::NonRec(Box::new(Binding {
+                attributes: attrs,
+                ..function(name, params)
+            })))
+        }),
+        prop::sample::select(PATTERN_NAMES).prop_map(|n| {
+            group(LetBindings::NonRec(Box::new(Binding {
+                body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+                ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+                    Pat::Name(LongIdent::single(ident(n))),
+                    Pat::Wildcard,
+                    Vec::new(),
+                ))))
+            })))
+        }),
+        (value_name(), value_name()).prop_filter_map("F# refuses the group", |(a, b)| {
+            let params = |n: &ValueName| {
+                if matches!(n, ValueName::Operator(_)) {
+                    2
+                } else {
+                    1
+                }
+            };
+            let (pa, pb) = (params(&a), params(&b));
+            let rec = LetBindings::Rec(Vec1::new(function(a, pa), vec![function(b, pb)]));
+            ModuleBindings::new(rec).ok().map(ModuleDecl::Let)
+        }),
+        (entity_name(), prop::option::of(attribute_target())).prop_map(|(n, renamed)| {
+            let attributes = renamed
+                .map(|r| vec![string_attribute(&["CompiledName"], r)])
+                .unwrap_or_default();
+            let def = TypeDefn::new(attributes, None, entity(n), Vec::new(), union(&["A"]))
+                .expect("a definition");
+            ModuleDecl::Types(Vec1::new(def, Vec::new()))
+        }),
+        entity_name().prop_map(|n| types(vec![(n, vec![], TypeRepr::Abbrev(int()))])),
+        entity_name().prop_map(|n| types(vec![(n, vec!["a"], list_of_a())])),
+        entity_name().prop_map(exception),
+        (entity_name(), any::<bool>()).prop_map(|(n, suffixed)| {
+            let attributes = if suffixed {
+                vec![module_suffix()]
+            } else {
+                Vec::new()
+            };
+            module(n, attributes, "v")
+        }),
+        entity_name().prop_map(|n| ModuleDecl::ModuleAbbrev {
+            name: ident(n),
+            target: LongIdent::single(ident("List")),
+        }),
+    ]
+}
+
+fn list<V: Version>() -> impl Strategy<Value = (Vec<ModuleDecl<V>>, Container)> {
+    (
+        prop::collection::vec(declaration::<V>(), 1..=4),
+        prop::sample::select(Container::ALL.to_vec()),
+    )
+}
+
+/// Case `i` of `seed`'s lists.
+fn case<V: Version>(seed: u64, i: usize) -> (Vec<ModuleDecl<V>>, Container) {
+    let mut bytes = [0u8; 32];
+    bytes[..8].copy_from_slice(&seed.to_le_bytes());
+    bytes[8..16].copy_from_slice(&(i as u64).to_le_bytes());
+    let mut runner = TestRunner::new_with_rng(
+        Config::default(),
+        TestRng::from_seed(RngAlgorithm::ChaCha, &bytes),
+    );
+    list::<V>()
+        .new_tree(&mut runner)
+        .unwrap_or_else(|e| panic!("list {i} of seed {seed}: {e}"))
+        .current()
+}
+
+/// `cases` lists at `V` drawn from `seed`: those where the tree admits what
+/// FCS refuses, or, in a list that is not recursive, certainly refuses what
+/// it accepts.
+fn list_disagreements<V: Version>(cases: usize, seed: u64) -> Vec<String> {
+    let lang = V::LANGUAGE;
+    par_map(cases, |i| {
+        let (decls, container) = case::<V>(seed, i);
+        let source = container.source(&text(&decls));
+        let verdict = container.verdict(decls);
+        if matches!(verdict, Verdict::Elsewhere) {
+            return None;
+        }
+        let errors = check_standalone_errors(&source, lang);
+        let accepted = errors.is_empty();
+        let agrees = match &verdict {
+            Verdict::Admits => accepted,
+            Verdict::Refuses(why) if certain(why) && !container.is_rec() => !accepted,
+            Verdict::Refuses(_) | Verdict::Elsewhere => true,
+        };
+        (!agrees).then(|| {
+            format!(
+                "list {i} of seed {seed} in {container:?} at {lang:?}: the tree {verdict:?}, FCS {}\n{source}{errors:?}",
+                if accepted { "accepts" } else { "refuses" },
+            )
+        })
+    })
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn cases(default: usize) -> usize {
+    std::env::var("BORZOI_PRINT_CASES")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
+fn seed(default: u64) -> u64 {
+    std::env::var("BORZOI_PRINT_SEED")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(default)
+}
+
 #[test]
-#[ignore]
-fn deep_every_pair_of_declarations_is_admitted_exactly_at_every_version() {
-    let failures: Vec<String> = LanguageVersion::NUMBERED
-        .iter()
-        .flat_map(|&lang| on_deep_stack(move || disagreements(lang)))
-        .collect();
+fn every_drawn_list_is_admitted_soundly() {
+    let failures = list_disagreements::<DefaultVersion>(cases(512), seed(1));
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+macro_rules! per_version {
+    ($($module:ident: $version:ty;)*) => {$(
+        mod $module {
+            use super::*;
+
+            #[test]
+            #[ignore = "deep twin of every_pair_of_declarations_is_admitted_exactly"]
+            fn deep_every_pair_of_declarations_is_admitted_exactly() {
+                let failures = disagreements::<$version>();
+                assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+            }
+
+            #[test]
+            #[ignore = "deep twin of every_drawn_list_is_admitted_soundly"]
+            fn deep_every_drawn_list_is_admitted_soundly() {
+                let fresh = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .expect("after the epoch")
+                    .as_nanos() as u64;
+                let failures = list_disagreements::<$version>(cases(4096), seed(fresh));
+                assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+            }
+        }
+    )*};
+}
+
+per_version! {
+    v4_6: V4_6;
+    v4_7: V4_7;
+    v5_0: V5_0;
+    v6_0: V6_0;
+    v7_0: V7_0;
+    v8_0: V8_0;
+    v9_0: V9_0;
+    v10_0: V10_0;
+    v11_0: V11_0;
+    preview: Preview;
 }
 
 /// A type group defining one name twice: F#'s checker refuses it (FS0037),
 /// and so does the tree.
 #[test]
 fn a_type_group_defines_each_name_once() {
-    let twice = types(vec![
+    let twice = types::<DefaultVersion>(vec![
         ("X", vec![], union(&["A"])),
         ("X", vec![], union(&["B"])),
     ]);
@@ -408,7 +872,8 @@ fn a_type_group_defines_each_name_once() {
 #[test]
 fn a_recursive_group_binds_each_name_once() {
     let x = || ValueName::Ident(ident("x"));
-    let twice = LetBindings::<V>::Rec(Vec1::new(function(x(), 1), vec![function(x(), 1)]));
+    let twice =
+        LetBindings::<DefaultVersion>::Rec(Vec1::new(function(x(), 1), vec![function(x(), 1)]));
     assert!(ModuleBindings::new(twice.clone()).is_err());
     assert!(borzoi_print::tree::LocalBindings::new(twice).is_err());
     for source in [
@@ -420,5 +885,121 @@ fn a_recursive_group_binds_each_name_once() {
             errors.iter().any(|(_, code, _)| *code == 37),
             "FCS accepts {source}: {errors:?}"
         );
+    }
+}
+
+/// An attribute whose one argument the tree cannot read may be
+/// `CompiledName` naming anything, so the value or type it marks is refused
+/// even alone, and the declarations after it need not be.
+#[test]
+fn an_unreadable_attribute_refuses_what_it_marks() {
+    let flags = Attribute::<DefaultVersion> {
+        name: LongIdent::single(ident("MethodImpl")),
+        args: AttributeArgs::Value(Expr::Name(LongIdent(Vec1::new(
+            ident("MethodImplOptions"),
+            vec![ident("NoInlining")],
+        )))),
+    };
+    let marked = group(LetBindings::NonRec(Box::new(Binding {
+        attributes: vec![flags.clone()],
+        ..function(ValueName::Ident(ident("f")), 1)
+    })));
+    assert_eq!(
+        ModuleDecls::new(vec![marked]),
+        Err(DeclRefusal::UnreadableName("MethodImpl".to_owned()))
+    );
+    let def = TypeDefn::new(vec![flags], None, entity("T"), Vec::new(), union(&["A"]))
+        .expect("a definition");
+    assert_eq!(
+        ModuleDecls::new(vec![ModuleDecl::Types(Vec1::new(def, Vec::new()))]),
+        Err(DeclRefusal::UnreadableName("MethodImpl".to_owned()))
+    );
+}
+
+/// Every order of a type, a module of its name, and a module of the name F#
+/// gives that one beside the type: the type suffixes the module wherever it
+/// sits in the list, so the two modules clash in each order (FS0037).
+#[test]
+fn a_companion_module_claims_its_suffixed_name() {
+    type V = DefaultVersion;
+    let decls: [(&str, ModuleDecl<V>); 3] = [
+        ("union X", types(vec![("X", vec![], union(&["A"]))])),
+        ("module X", module("X", Vec::new(), "v0")),
+        ("module XModule", module("XModule", Vec::new(), "v1")),
+    ];
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    let failures: Vec<String> = par_map(orders.len(), |n| {
+        let list: Vec<ModuleDecl<V>> = orders[n].iter().map(|&k| decls[k].1.clone()).collect();
+        let names: Vec<&str> = orders[n].iter().map(|&k| decls[k].0).collect();
+        let source = text(&list);
+        let errors = check_standalone_errors(&source, V::LANGUAGE);
+        let refused = errors.iter().any(|(_, code, _)| *code == 37);
+        let verdict = Container::Anon.verdict(list);
+        let agrees = refused && matches!(&verdict, Verdict::Refuses(why) if certain(why));
+        (!agrees).then(|| format!("{names:?}: the tree {verdict:?}\n{source}{errors:?}"))
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A declaration whose values claim each other's names: F#'s checker refuses
+/// it (FS0037), and so does the tree, which reads `x` as claiming `get_x`.
+#[test]
+fn a_declaration_claims_no_name_twice() {
+    let both = group::<DefaultVersion>(LetBindings::NonRec(Box::new(Binding {
+        body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+        ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+            Pat::Name(LongIdent::single(ident("x"))),
+            Pat::Name(LongIdent::single(ident("get_x"))),
+            Vec::new(),
+        ))))
+    })));
+    assert!(ModuleDecls::new(vec![both]).is_err());
+    let source = "let (x, get_x) = (1, 1)\n";
+    let errors = check_standalone_errors(source, DefaultVersion::LANGUAGE);
+    assert!(
+        errors.iter().any(|(_, code, _)| *code == 37),
+        "FCS accepts {source}: {errors:?}"
+    );
+}
+
+/// A pattern's name that is a union case's matches the case rather than
+/// binding, so F#'s checker takes a value of that name beside it, before or
+/// after; the tree cannot see which, and refuses the list as one F# may
+/// refuse.
+#[test]
+fn a_pattern_name_may_match_a_case() {
+    type V = DefaultVersion;
+    let union_y: ModuleDecl<V> = types(vec![("Y", vec![], union(&["X"]))]);
+    let pattern: ModuleDecl<V> = group(LetBindings::NonRec(Box::new(Binding {
+        body: Expr::Name(LongIdent(Vec1::new(ident("Y"), vec![ident("X")]))),
+        ..binding(BindingHead::Pattern(Pat::Name(LongIdent::single(ident(
+            "X",
+        )))))
+    })));
+    let value: ModuleDecl<V> = let_name(ValueName::Ident(ident("X")), false);
+    for list in [
+        vec![union_y.clone(), pattern.clone(), value.clone()],
+        vec![union_y, value, pattern],
+    ] {
+        let source = text(&list);
+        let errors = check_standalone_errors(&source, V::LANGUAGE);
+        assert!(errors.is_empty(), "FCS refuses {source}: {errors:?}");
+        match ModuleDecls::new(list) {
+            Err(why) => assert!(
+                !certain(&why),
+                "the tree refuses certainly: {why:?}\n{source}"
+            ),
+            Ok(_) => panic!("the tree admits a value beside a pattern binding it\n{source}"),
+        }
     }
 }
