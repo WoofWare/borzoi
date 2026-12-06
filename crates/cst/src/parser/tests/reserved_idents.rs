@@ -115,9 +115,9 @@ fn reserved_word_followed_by_bang_warns_over_the_whole_lexeme() {
 
 #[test]
 fn reserved_word_glued_to_multichar_bang_op_warns_over_one_bang() {
-    // Logos lexes `break!!` / `break!=` as `Ident("break")` + `Op("!!")` /
-    // `Op("!=")`, but FCS's `ident '!'` consumes exactly one `!`, so FS0046
-    // spans `break!` (cols 8..14) — verified via fcs-dump for `!!`, `!=`, `!+`.
+    // FCS's `ident '!'` consumes exactly one `!`, and so does our identifier
+    // token: `break!!` is `break!` then `!`, so FS0046 spans `break!` (cols
+    // 8..14) — verified via fcs-dump for `!!`, `!=`, `!+`.
     for src in [
         "let y = break!! x\n",
         "let y = break!= x\n",

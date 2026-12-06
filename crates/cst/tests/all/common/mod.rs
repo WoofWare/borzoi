@@ -869,6 +869,24 @@ pub use borzoi_oracle_harness::fcs_position::LineIndex;
 // raw tokens, plus virtual ones)
 // ============================================================================
 
+/// The non-trivia tokens of `source` from our lexer, named as
+/// [`rust_kind_name`] names them for comparison with FCS's raw stream, or the
+/// lex error.
+pub fn rust_stream(source: &str) -> Result<Vec<NormalisedToken>, String> {
+    let symbols: HashSet<String> = HashSet::new();
+    borzoi_cst::directives::lex_with_symbols(source, &symbols)
+        .filter_map(|(tok, span)| match tok {
+            Ok(tok) if is_trivia(&tok) => None,
+            Ok(tok) => Some(Ok(NormalisedToken {
+                kind: rust_kind_name(&tok),
+                start: span.start,
+                end: span.end,
+            })),
+            Err(e) => Some(Err(format!("{e:?}"))),
+        })
+        .collect()
+}
+
 pub fn is_trivia(tok: &Token<'_>) -> bool {
     matches!(
         tok,

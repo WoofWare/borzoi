@@ -739,9 +739,10 @@ fn parse_tree(
         })
         .collect();
 
-    // FS1161 tabs, FS0046 reserved-identifier warnings and `:`/`$` inside an
-    // operator lexeme: lexer-level diagnostics, scanned off the raw table
-    // before the parser consumes it. The tab and operator errors are merged
+    // FS1161 tabs, FS0046 reserved-identifier warnings, FS1141 suffixed
+    // identifiers and `:`/`$` inside an operator lexeme: lexer-level
+    // diagnostics, scanned off the raw table before the parser consumes it.
+    // The tab, suffixed-identifier and operator errors are merged
     // into `errors` below (and sorted into source order alongside the
     // directive and production errors); the reserved-identifier warnings
     // leave `ParseHadErrors` false, so they never affect the parse-error
@@ -749,6 +750,7 @@ fn parse_tree(
     let [
         tab_errors,
         reserved_warnings,
+        ident_suffix_errors,
         operator_char_errors,
         colon_directive_errors,
     ] = lexical_diagnostics(source, &raw_tokens);
@@ -857,6 +859,7 @@ fn parse_tree(
         .map(ParseError::recovery)
         .collect();
     errors.extend(tab_errors);
+    errors.extend(ident_suffix_errors);
     errors.extend(operator_char_errors);
     errors.extend(colon_directive_errors);
     errors.extend(langversion_errors);
@@ -1126,14 +1129,16 @@ fn extended_interpolation_diagnostics(
 
 /// The lexer-level diagnostics a parse reports beside its tree, scanned off
 /// the raw table: the FS1161 tab errors (`tab_diagnostics`), the FS0046
-/// reserved-identifier warnings (`reserved_ident_diagnostics`), the
+/// reserved-identifier warnings (`reserved_ident_diagnostics`), the FS1141
+/// suffixed-identifier errors (`ident_suffix_diagnostics`), the
 /// operator-character errors (`operator_char_diagnostics`) and the FS3909
 /// misplaced-`#:` errors (`colon_directive_diagnostics`), in that order. All
 /// are [`DiagnosticClass::Recovery`] diagnostics.
-pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 4] {
+pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 5] {
     [
         tab_diagnostics(source, raw_tokens),
         reserved_ident_diagnostics(raw_tokens),
+        ident_suffix_diagnostics(raw_tokens),
         operator_char_diagnostics(raw_tokens),
         colon_directive_diagnostics(source, raw_tokens),
     ]
@@ -1255,21 +1260,61 @@ fn tab_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> Vec<ParseError> 
 /// matching FCS.
 ///
 /// The warning's span mirrors FCS's `LexemeRange`, which covers the *whole*
-/// matched lexeme — and FCS folds a glued `!`/`#` into the identifier lexeme
-/// (both `break!` and `break#` lex as one `Identifier` token spanning the
-/// suffix). So:
-/// * A glued `#` **suppresses** the warning. FCS looks up the full `break#`
-///   lexeme (`lex.fsl:367`); it isn't reserved, so only FS1141 fires, no FS0046.
-/// * A glued `!` **keeps** the warning but **extends its span over the `!`**.
-///   FCS's `ident '!'` rule (`lex.fsl:360`) looks up the *trimmed* `break` (so
-///   FS0046 still fires) while retaining the full `break!` `LexemeRange`.
+/// matched lexeme, and a glued `!` or `#` is part of the identifier lexeme
+/// (`break!`, `break#`; see [`Token::Ident`]). So:
+/// * `break#` does not warn. FCS's `ident '#'` rule looks up the full
+///   `break#`, which is not reserved, so only FS1141 fires.
+/// * `break!` warns over the whole `break!`. FCS's `ident '!'` rule looks up
+///   the identifier without its `!`, so FS0046 fires (named `break`) beside
+///   FS1141, over the rule's `LexemeRange`.
 /// * A space breaks the composite: `break #` / `break !` warn over just `break`.
-///
-/// Our lexer splits both suffixes off as separate `Hash` / `Op("!")` tokens and
-/// doesn't yet emit FS1141 for any identifier (the general `ident '!'`/`ident
-/// '#'` gap — `foo!` and `foo#` diverge too), so the accept/reject signal for
-/// `break!` is not yet faithful; only the FS0046 emission (presence and span) is
-/// matched here.
+fn reserved_ident_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
+    let mut out = Vec::new();
+    for i in 0..raw_tokens.len() {
+        // The kind test comes first: it is all most tokens need.
+        if raw_tokens.kind(i) != RawKind::Lexed(TokenKind::Ident) {
+            continue;
+        }
+        let lexeme = raw_tokens.text(i);
+        let looked_up = lexeme.strip_suffix('!').unwrap_or(lexeme);
+        if crate::lexer::is_reserved_ident(looked_up) {
+            out.push(ParseError {
+                message: format!("The identifier '{looked_up}' is reserved for future use by F#"),
+                span: raw_tokens.span(i),
+            });
+        }
+    }
+    out
+}
+
+/// FS1141 "Identifiers followed by '…' are reserved for future use": FCS's
+/// `ident '!'` and `ident '#'` rules (`lex.fsl`) report it over the identifier
+/// lexeme with its suffix, then hand the parser that lexeme as an identifier.
+/// The lexer folds the suffix into [`Token::Ident`]
+/// as FCS does, and the identifier regex's body holds neither character, so an
+/// identifier token ending in one is exactly such a lexeme. `let!` and `use!`,
+/// FCS's `BINDER`, and the other fixed `!` keywords are tokens of their own.
+fn ident_suffix_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
+    let mut out = Vec::new();
+    for i in 0..raw_tokens.len() {
+        if raw_tokens.kind(i) != RawKind::Lexed(TokenKind::Ident) {
+            continue;
+        }
+        if let Some(suffix) = raw_tokens
+            .text(i)
+            .chars()
+            .next_back()
+            .filter(|c| matches!(c, '!' | '#'))
+        {
+            out.push(ParseError {
+                message: format!("Identifiers followed by '{suffix}' are reserved for future use"),
+                span: raw_tokens.span(i),
+            });
+        }
+    }
+    out
+}
+
 /// FCS's `checkExprOp` (`lex.fsl:110`): an operator lexeme containing `:` or
 /// `$` is an error ("'…' is not permitted as a character in operator names"),
 /// reported once per offending character over the whole lexeme. The
@@ -1300,69 +1345,6 @@ fn operator_char_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
         }
     }
     out
-}
-
-fn reserved_ident_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
-    let mut out = Vec::new();
-    for i in 0..raw_tokens.len() {
-        // The kind test comes first: it is all most tokens need.
-        if raw_tokens.kind(i) != RawKind::Lexed(TokenKind::Ident) {
-            continue;
-        }
-        let s = raw_tokens.text(i);
-        if !crate::lexer::is_reserved_ident(s) {
-            continue;
-        }
-        let span = raw_tokens.span(i);
-        let message = format!("The identifier '{s}' is reserved for future use by F#");
-        match glued_ident_suffix(raw_tokens, i, span.end) {
-            // `break#` — folded into a non-reserved lexeme, no FS0046.
-            Some(GluedSuffix::Hash) => {}
-            // `break!` — FS0046 over the full `break!` lexeme.
-            Some(GluedSuffix::Bang(bang_end)) => out.push(ParseError {
-                message,
-                span: span.start..bang_end,
-            }),
-            // Bare `break` — FS0046 over the word itself.
-            None => out.push(ParseError { message, span }),
-        }
-    }
-    out
-}
-
-/// A `!` or `#` FCS would fold into the identifier lexeme: the token at `i + 1`
-/// begins exactly at `ident_end` (no intervening trivia) and is a `#` (`Hash`)
-/// or an operator whose first char is `!`. See [`reserved_ident_diagnostics`]
-/// for how each shapes the FS0046 warning; the `Bang` variant carries the end of
-/// the single consumed `!` so the warning span reaches the full `break!` lexeme.
-///
-/// FCS's `ident '!'` rule (`lex.fsl:360`) consumes exactly *one* trailing `!`,
-/// but Logos greedily lexes a run of operator chars into one token — `break!!`
-/// and `break!=` yield `Op("!!")` / `Op("!=")`. So any glued operator starting
-/// with `!` extends the span by exactly one byte (`!` is ASCII), matching FCS
-/// (verified via fcs-dump: `break!!`, `break!=`, `break!+` all warn over cols
-/// 8..14, i.e. `break!`).
-enum GluedSuffix {
-    Hash,
-    Bang(usize),
-}
-
-fn glued_ident_suffix(
-    raw_tokens: &RawTokens<'_>,
-    i: usize,
-    ident_end: usize,
-) -> Option<GluedSuffix> {
-    let next = i + 1;
-    if next >= raw_tokens.len() || raw_tokens.span(next).start != ident_end {
-        return None;
-    }
-    match raw_tokens.kind(next) {
-        RawKind::Lexed(TokenKind::Hash) => Some(GluedSuffix::Hash),
-        RawKind::Lexed(TokenKind::Op) if raw_tokens.text(next).starts_with('!') => {
-            Some(GluedSuffix::Bang(ident_end + 1))
-        }
-        _ => None,
-    }
 }
 
 /// Is the whitespace token at `ws_start` on a `#…` directive line — i.e. is the
