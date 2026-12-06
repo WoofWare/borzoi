@@ -19,7 +19,7 @@
 //! mutation (`hostile::source`, the `path_equal_buffers_source` census)
 //! applied to one of them, beside it and beside itself.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -317,6 +317,48 @@ struct Tally {
     declined: usize,
 }
 
+/// One request on one buffer: the URI, its text, the method and the
+/// position.
+type OneBufferRequest = (String, String, String, Option<(u32, u32)>);
+
+/// The answers with one buffer open: one server per URI and text, and each
+/// answer asked once. A text recurs across pairs and opening orders, and a
+/// server's answer to a request is a function of its buffers and the disk,
+/// neither of which the grid moves.
+#[derive(Default)]
+struct Alone {
+    servers: HashMap<(String, String), State>,
+    answers: HashMap<OneBufferRequest, Result<Value, String>>,
+}
+
+impl Alone {
+    fn ask(
+        &mut self,
+        world: &World,
+        uri: &Uri,
+        text: &str,
+        method: &str,
+        position: Option<(u32, u32)>,
+    ) -> Result<Value, String> {
+        let key = (
+            uri.as_str().to_owned(),
+            text.to_owned(),
+            method.to_owned(),
+            position,
+        );
+        if let Some(answer) = self.answers.get(&key) {
+            return answer.clone();
+        }
+        let server = self
+            .servers
+            .entry((uri.as_str().to_owned(), text.to_owned()))
+            .or_insert_with(|| world.state(&[(uri, text)]));
+        let answer = ask(server, method, uri, position);
+        self.answers.insert(key, answer.clone());
+        answer
+    }
+}
+
 /// Hold one pair, with `first_uri` opened first and `later_uri` later, to
 /// the property (module docs), asking each of `methods` (with whether it is
 /// [`whole_document`]).
@@ -324,14 +366,12 @@ fn check(
     world: &World,
     methods: &[(&str, bool)],
     pair: &Pair,
-    first_uri: &Uri,
-    later_uri: &Uri,
+    (first_uri, later_uri): (&Uri, &Uri),
+    alone: &mut Alone,
     tally: &mut Tally,
 ) {
     let (first, later) = (pair.first.as_str(), pair.later.as_str());
     let mut both = world.state(&[(first_uri, first), (later_uri, later)]);
-    let mut later_alone = world.state(&[(later_uri, later)]);
-    let mut first_alone = world.state(&[(first_uri, first)]);
     let case = format!(
         "{} first holding {first:.60?}, {} later holding {later:.60?}",
         first_uri.as_str(),
@@ -350,7 +390,7 @@ fn check(
     for &(method, whole) in methods {
         for position in asked_at(later, whole) {
             let got = ask(&mut both, method, later_uri, position);
-            let alone = ask(&mut later_alone, method, later_uri, position);
+            let alone = alone.ask(world, later_uri, later, method, position);
             let (Ok(got), Ok(alone)) = (got, alone) else {
                 tally.failures.push(format!(
                     "{method} on the later buffer at {position:?}, {case}: a handler panicked"
@@ -378,7 +418,7 @@ fn check(
         }
         for position in asked_at(first, whole) {
             let got = ask(&mut both, method, first_uri, position);
-            let alone = ask(&mut first_alone, method, first_uri, position);
+            let alone = alone.ask(world, first_uri, first, method, position);
             if got.is_err() || alone.is_err() || got != alone {
                 tally.failures.push(format!(
                     "{method} on the first buffer at {position:?}, {case}:\n  both open: {got:?}\n  alone:     {alone:?}"
@@ -399,13 +439,46 @@ fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one
         .collect();
     // Not vacuous: some method takes a position.
     assert!(methods.iter().any(|(_, whole)| !whole), "{methods:?}");
+    // Not vacuous: each spelling, opened alone, is served from the project's
+    // fold, which a single-file fallback cannot stand in for: `x` in `A.fs`
+    // is referenced from `B.fs`.
+    for uri in [&a, &alias] {
+        let mut server = world.state(&[(uri, A_TEXTS[0])]);
+        let references = ask(&mut server, References::METHOD, uri, Some((2, 4)));
+        assert!(
+            references.as_ref().is_ok_and(|locations| locations
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|location| location["uri"]
+                    .as_str()
+                    .is_some_and(|u| u.ends_with("/B.fs")))),
+            "references to `x` from {} alone reach B.fs: {references:?}",
+            uri.as_str()
+        );
+    }
+    let mut alone = Alone::default();
     let mut tally = Tally::default();
     for pair in pairs() {
         let before = tally.failures.len();
         // Either spelling may be opened first: the one the project's
         // `<Compile>` names, or the other.
-        check(&world, &methods, &pair, &a, &alias, &mut tally);
-        check(&world, &methods, &pair, &alias, &a, &mut tally);
+        check(
+            &world,
+            &methods,
+            &pair,
+            (&a, &alias),
+            &mut alone,
+            &mut tally,
+        );
+        check(
+            &world,
+            &methods,
+            &pair,
+            (&alias, &a),
+            &mut alone,
+            &mut tally,
+        );
         let outcome = if tally.failures.len() > before {
             "differs"
         } else if pair.first == pair.later {
