@@ -39,7 +39,7 @@ use crate::fsharp_pickle::repr::{read_exnc_repr, read_tycon_repr, resolve_repr};
 use crate::fsharp_pickle::typar::read_tyar_specs;
 use crate::fsharp_pickle::types::read_ty;
 use crate::fsharp_pickle::val::read_val;
-use crate::fsharp_pickle::vrefs::read_vref;
+use crate::fsharp_pickle::vrefs::{read_augmentation_vref, read_vref};
 
 /// Phase-1 result. Bundles everything `unpickleCcuInfo` produces *other*
 /// than the header — `unpickle_signature` retains ownership of the
@@ -65,20 +65,20 @@ const RESERVED_BIT_FOR_PICKLE_FORMAT_TYCON_REPR_FLAG: i64 = 0b0000_0000_0001_000
 /// with a `None`, but we keep the wire shape.
 pub(crate) fn read_tcaug(state: &mut PhaseOneState<'_>) -> Result<PickledTcAug, ImportError> {
     let compare = state.read_option("u_tcaug compare", |s| {
-        let a = read_vref(s)?;
-        let b = read_vref(s)?;
+        let a = read_augmentation_vref(s)?;
+        let b = read_augmentation_vref(s)?;
         Ok((a, b))
     })?;
-    let compare_withc = state.read_option("u_tcaug compare_withc", read_vref)?;
+    let compare_withc = state.read_option("u_tcaug compare_withc", read_augmentation_vref)?;
     let hash_and_equals_withc = state.read_option("u_tcaug hash_and_equals_withc", |s| {
-        let a = read_vref(s)?;
-        let b = read_vref(s)?;
-        let c = read_vref(s)?;
+        let a = read_augmentation_vref(s)?;
+        let b = read_augmentation_vref(s)?;
+        let c = read_augmentation_vref(s)?;
         Ok((a, b, c))
     })?;
     let equals = state.read_option("u_tcaug equals", |s| {
-        let a = read_vref(s)?;
-        let b = read_vref(s)?;
+        let a = read_augmentation_vref(s)?;
+        let b = read_augmentation_vref(s)?;
         Ok((a, b))
     })?;
     let adhoc = state.read_array("u_tcaug adhoc element", |s| {
@@ -277,7 +277,9 @@ pub(crate) fn walk_ccu_info(mut state: PhaseOneState<'_>) -> Result<PhaseOneResu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fsharp_pickle::model::{PickledExnRepr, PickledHeader, PickledTyconRepr};
+    use crate::fsharp_pickle::model::{
+        PickledExnRepr, PickledHeader, PickledTyconRepr, PickledVRef,
+    };
     use crate::fsharp_pickle::reader::PickleReader;
 
     fn make_state_caps<'a>(
@@ -320,6 +322,67 @@ mod tests {
         assert!(aug.super_type.is_none());
         assert!(!aug.is_abstract);
         assert!(s.reader.is_eof());
+    }
+
+    /// A `u_tcaug` whose equality and comparison fields are as given and
+    /// whose `adhoc` list is `adhoc`, each a byte run (`None` → absent),
+    /// then empty interfaces, no super type, not abstract, the reserved byte.
+    fn tcaug_bytes(fields: [Option<&[u8]>; 4], adhoc: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        for field in fields {
+            match field {
+                None => bytes.push(0),
+                Some(refs) => {
+                    bytes.push(1);
+                    bytes.extend_from_slice(refs);
+                }
+            }
+        }
+        bytes.extend_from_slice(adhoc);
+        bytes.extend_from_slice(&[0, 0, 0, 0]);
+        bytes
+    }
+
+    /// Local val reference 0 (`u_vref` tag 0, stamp 0).
+    const LOCAL0: [u8; 2] = [0, 0];
+
+    /// An unlinked val slot named only from a `u_tcaug` equality or
+    /// comparison field decodes (#1081's shape names two from
+    /// `tcaug_equals`); one an `adhoc` entry names refuses the signature,
+    /// since `adhoc` publishes a member by the name beside the reference.
+    #[test]
+    fn an_unlinked_val_slot_decodes_only_behind_equality_and_comparison_fields() {
+        let strings = vec!["get_P".to_string()];
+        let two = [LOCAL0, LOCAL0].concat();
+        let three = [LOCAL0, LOCAL0, LOCAL0].concat();
+        for (i, field) in [&two[..], &LOCAL0[..], &three[..], &two[..]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut fields = [None; 4];
+            fields[i] = Some(field);
+            let bytes = tcaug_bytes(fields, &[0]);
+            let mut s = make_state_caps(&bytes, &strings, 0, 0, 1);
+            read_tcaug(&mut s).unwrap();
+            assert!(s.reader.is_eof());
+            let tables = s
+                .finalize()
+                .unwrap_or_else(|e| panic!("field {i} names an unlinked slot: {e}"));
+            assert!(tables.vals.get(0).is_err());
+        }
+        // adhoc: one entry, string 0 (`get_P`), local val reference 0.
+        let bytes = tcaug_bytes([None; 4], &[1, 0, 0, 0]);
+        let mut s = make_state_caps(&bytes, &strings, 0, 0, 1);
+        let aug = read_tcaug(&mut s).unwrap();
+        assert_eq!(aug.adhoc, [("get_P".to_string(), PickledVRef::Local(0))]);
+        assert!(s.reader.is_eof());
+        match s.finalize() {
+            Err(ImportError::OsgnSlotNotLinked {
+                kind: "vals",
+                index: 0,
+            }) => {}
+            other => panic!("an adhoc entry naming an unlinked slot must refuse: {other:?}"),
+        }
     }
 
     #[test]

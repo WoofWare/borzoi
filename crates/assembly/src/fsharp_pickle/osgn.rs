@@ -189,6 +189,11 @@ pub(crate) struct PhaseOneState<'a> {
     /// Length of the phase-2 `simpletys` table; see
     /// [`Self::nlerefs_len`].
     pub(crate) simpletys_len: usize,
+    /// One flag per val slot: whether a local val reference outside a
+    /// `u_tcaug` equality or comparison field names it
+    /// ([`crate::fsharp_pickle::vrefs::read_vref`]). Such a slot must be
+    /// linked ([`Self::finalize`]).
+    pub(crate) val_referenced_outside_augmentation: Vec<bool>,
 }
 
 impl<'a> PhaseOneState<'a> {
@@ -238,6 +243,7 @@ impl<'a> PhaseOneState<'a> {
             ccu_refs_len: header.ccu_refs.len(),
             nlerefs_len: header.nlerefs.len(),
             simpletys_len: header.simpletys.len(),
+            val_referenced_outside_augmentation: vec![false; header.nvals as usize],
         })
     }
 
@@ -265,6 +271,7 @@ impl<'a> PhaseOneState<'a> {
             ccu_refs_len: 256,
             nlerefs_len: 256,
             simpletys_len: 256,
+            val_referenced_outside_augmentation: vec![false; nvals],
         }
     }
 
@@ -330,13 +337,30 @@ impl<'a> PhaseOneState<'a> {
         Ok(out)
     }
 
-    /// Finalise the four tables. A val slot may stay unlinked
-    /// ([`PickledVals`] says why); an unlinked slot of any other table is
+    /// Finalise the four tables. A val slot may stay unlinked when no
+    /// reference names it outside a `u_tcaug` equality or comparison field
+    /// ([`PickledVals`] says why); any other unlinked slot is
     /// [`ImportError::OsgnSlotNotLinked`].
     pub(crate) fn finalize(self) -> Result<PickledOsgnTables, ImportError> {
+        let tycons = self.itycons.finalize()?;
+        let typars = self.itypars.finalize()?;
+        for (index, (slot, referenced)) in self
+            .ivals
+            .slots
+            .iter()
+            .zip(&self.val_referenced_outside_augmentation)
+            .enumerate()
+        {
+            if slot.is_none() && *referenced {
+                return Err(ImportError::OsgnSlotNotLinked {
+                    kind: "vals",
+                    index: index as u32,
+                });
+            }
+        }
         Ok(PickledOsgnTables {
-            tycons: self.itycons.finalize()?,
-            typars: self.itypars.finalize()?,
+            tycons,
+            typars,
             vals: PickledVals::new(self.ivals.slots),
             anoninfos: self.ianoninfos.finalize()?,
         })

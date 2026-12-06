@@ -52,9 +52,16 @@ pub struct PickledOsgnTables {
 /// record's `tcaug_equals` pair is two local references to vals no `u_Val`
 /// links (#1081). FCS's reader accepts such a signature: its `check` only
 /// warns (`pickleMissingDefinition`) and leaves the node `NewUnlinked`, so a
-/// later dereference fails there. A slot is therefore read as FCS reads it,
-/// and only [`Self::get`] reads one, so a dereference of an unlinked slot is
-/// an error at the dereference.
+/// later dereference fails there.
+///
+/// A slot may stay unlinked only while every reference naming it sits in a
+/// `u_tcaug` equality or comparison field ([`PickledTcAug::compare`],
+/// [`PickledTcAug::compare_withc`], [`PickledTcAug::hash_and_equals_withc`],
+/// [`PickledTcAug::equals`]), which nothing reads. A reference anywhere else
+/// may be read as evidence without a dereference (`tcaug.adhoc` publishes a
+/// member by the name pickled beside its reference), so an unlinked slot it
+/// names refuses the signature. Only [`Self::get`] reads a slot, so a
+/// dereference of an unlinked one is an error at the dereference.
 ///
 /// Every val a module type lists ([`PickledModulType::vals`]) is linked: the
 /// walker records its index only after linking it.

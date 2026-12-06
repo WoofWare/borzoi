@@ -121,8 +121,10 @@ pub enum ImportError {
     /// index). After phase-1 walk completion, every pre-allocated slot in
     /// `itycons` / `itypars` / `ianoninfos` must have been populated, and the
     /// first unfilled slot raises this; FCS's `check`
-    /// (`TypedTreePickle.fs:1026-1031`) only warns. A val slot may stay
-    /// unlinked, and raises this only when read (`PickledVals::get`).
+    /// (`TypedTreePickle.fs:1026-1031`) only warns. So does a val slot a
+    /// reference names outside a `u_tcaug` equality or comparison field; any
+    /// other val slot may stay unlinked, and raises this only when read
+    /// (`PickledVals::get`).
     OsgnSlotNotLinked { kind: &'static str, index: u32 },
 
     /// Two `u_osgn_decl` calls targeted the same slot with *conflicting*
