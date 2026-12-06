@@ -387,6 +387,9 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::DuplicateEntity(_) => "module: a type, exception or module declared twice",
         DeclRefusal::MayDuplicateValue(_) => "module: a value that may claim another's name",
         DeclRefusal::UnreadableName(_) => "module: an attribute that may rename what it marks",
+        DeclRefusal::UnmodelledName(_) => {
+            "module: a value whose name F# spells as the tree does not"
+        }
         DeclRefusal::MayDuplicateEntity(_) => {
             "module: a type, exception or module that may claim another's name"
         }

@@ -1,6 +1,6 @@
 //! The tree admits a list of declarations only when FCS's checker accepts it
-//! as far as its names go (FS0037), and refuses one certainly only when FCS
-//! refuses it.
+//! as far as its names go, and refuses one certainly only when FCS reports a
+//! clash of names in it (FS0037).
 //!
 //! Two harnesses hold it there. The pair table takes two declarations of
 //! every kind that declares a name, sharing one, in every container a list
@@ -8,10 +8,15 @@
 //! names the cells where the tree refuses a pair FCS accepts. The list
 //! generator draws lists of up to four declarations over a pool of names in
 //! which each is another's derived spelling (`x` and `get_x`, `X` and
-//! `XException` and `XModule`, `+` and `op_Addition`), with the attributes
-//! that rename a declaration (`CompiledName`, `CompilationRepresentation`)
-//! and one that does not, and holds every admission to FCS, and every
-//! certain refusal in a list that is not recursive.
+//! `XException` and `XModule`, `+` and `op_Addition` and `(+)`), with the
+//! attributes that rename a declaration (`CompiledName`,
+//! `CompilationRepresentation`, passed their argument by position or by
+//! name) and one that does not, and holds every admission to FCS, and every
+//! certain refusal in a list that is not recursive. A declaration the tree
+//! declines wherever it is ([`declined`]) claims nothing, and a list whose
+//! container's own rules refuse one of its declarations is graded by none of
+//! its names. The same generator's lists, built by `push`ing their
+//! declarations one by one, must be the lists `new` builds from them.
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, LongIdent, Operator, TyparName, UnionCaseName,
@@ -19,9 +24,10 @@ use borzoi_print::names::{
 };
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal, ExceptionDefn,
-    Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, Namespace,
-    NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn, TypeRepr, UnionCase,
+    Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal,
+    ExceptionDefn, Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl,
+    ModuleDecls, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn, TypeRepr,
+    UnionCase,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -258,6 +264,17 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
             }))),
         ),
         (
+            "CompiledName x value",
+            group(LetBindings::NonRec(Box::new(Binding {
+                attributes: vec![string_attribute(&["CompiledName"], "x")],
+                ..binding(BindingHead::Name {
+                    is_mutable: false,
+                    access: None,
+                    name: ValueName::Ident(ident(&format!("u{i}"))),
+                })
+            }))),
+        ),
+        (
             "union XException",
             types(vec![("XException", vec![], union(&["A"]))]),
         ),
@@ -372,16 +389,27 @@ impl Container {
         )
     }
 
-    /// The tree's verdict on `decls` as this container's body.
+    /// The tree's verdict on `decls` as this container's body. The
+    /// container's own rules are read on each declaration alone too, as F#'s
+    /// checker may report a breach of them in place of a clash.
     fn verdict<V: Version>(self, decls: Vec<ModuleDecl<V>>) -> Verdict {
-        let list = match ModuleDecls::new(decls) {
-            Ok(list) => list,
-            Err(why) => return Verdict::Refuses(why),
-        };
+        let breaks_rules = |d: &ModuleDecl<V>| matches!(ModuleDecls::new(vec![d.clone()]), Ok(list) if !self.holds(list.clone()));
+        if decls.iter().any(breaks_rules) {
+            return Verdict::Elsewhere;
+        }
+        match ModuleDecls::new(decls) {
+            Ok(list) if self.holds(list.clone()) => Verdict::Admits,
+            Ok(_) => Verdict::Elsewhere,
+            Err(why) => Verdict::Refuses(why),
+        }
+    }
+
+    /// Whether the tree takes `list` as this container's body.
+    fn holds<V: Version>(self, list: ModuleDecls<V>) -> bool {
         let body = if self.is_rec() {
             match RecDecls::new(list) {
                 Ok(group) => ModuleBody::Rec(group),
-                Err(_) => return Verdict::Elsewhere,
+                Err(_) => return false,
             }
         } else {
             ModuleBody::NonRec(list)
@@ -389,12 +417,9 @@ impl Container {
         match self {
             Container::Namespace | Container::NamespaceRec => {
                 let name = NamespaceName::Named(EntityPath(Vec1::new(entity("P"), Vec::new())));
-                match Namespace::new(name, body) {
-                    Ok(_) => Verdict::Admits,
-                    Err(_) => Verdict::Elsewhere,
-                }
+                Namespace::new(name, body).is_ok()
             }
-            _ => Verdict::Admits,
+            _ => true,
         }
     }
 
@@ -418,10 +443,30 @@ impl Container {
 fn certain(why: &DeclRefusal) -> bool {
     !matches!(
         why,
-        DeclRefusal::MayDuplicateValue(_)
-            | DeclRefusal::MayDuplicateEntity(_)
-            | DeclRefusal::UnreadableName(_)
+        DeclRefusal::MayDuplicateValue(_) | DeclRefusal::MayDuplicateEntity(_)
+    ) && !declined(why)
+}
+
+/// Whether the tree refuses a declaration wherever it is, claiming nothing
+/// about the list it was to join.
+fn declined(why: &DeclRefusal) -> bool {
+    matches!(
+        why,
+        DeclRefusal::UnreadableName(_) | DeclRefusal::UnmodelledName(_)
     )
+}
+
+/// Whether the tree declines one of `decls` wherever it is: a list holding
+/// it claims nothing, and it prints in no list.
+fn declines_one<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
+    decls
+        .iter()
+        .any(|d| matches!(ModuleDecls::new(vec![d.clone()]), Err(why) if declined(&why)))
+}
+
+/// Whether F#'s checker reports a clash of names (FS0037) among `errors`.
+fn clashes(errors: &[(u64, i64, String)]) -> bool {
+    errors.iter().any(|(_, code, _)| *code == 37)
 }
 
 /// The declarations' text, each printed as a list of its own.
@@ -436,20 +481,19 @@ fn text<V: Version>(decls: &[ModuleDecl<V>]) -> String {
 /// it refuses a pair of it only as one F# may refuse.
 fn uncertain(a: &str, b: &str) -> bool {
     const KINDS: [&str; 9] = [
-        "let ``x y``",
         "let (x, _)",
         "let (_ as x)",
         "let (x as y)",
         "CompiledName x",
+        "CompiledName x value",
         "CompiledName op_Addition",
         "CompiledName X type",
         "ModuleSuffix module X",
         "let x = fun",
     ];
-    let op = |p: &str, q: &str| p == "let (+)" && q.starts_with("let op_");
     // Two modules of one name clash by it, whatever their attributes.
     let modules = a.ends_with("module X") && b.ends_with("module X");
-    !modules && (KINDS.contains(&a) || KINDS.contains(&b) || op(a, b) || op(b, a))
+    !modules && (KINDS.contains(&a) || KINDS.contains(&b))
 }
 
 /// A cell where the tree refuses a pair FCS accepts, sound but losing a
@@ -509,17 +553,8 @@ fn over_refused(
     if values && pair("let x = fun", "let get_x _") {
         return Some("a value F# may compile as a function, with no getter");
     }
-    if values && pair("let ``x y``", "let ``get_x y`` _") {
-        return Some("a value whose display name may be quoted, which its getter's is");
-    }
     if pair("ModuleSuffix module X", "exception X") {
         return Some("a module whose attribute may suffix its name beside an exception of it");
-    }
-    // A namespace refuses both as values (FS0201).
-    if pair("let (+)", "let op_Foo")
-        && !matches!(container, Container::Namespace | Container::NamespaceRec)
-    {
-        return Some("an operator beside a name starting op_, which may be its compiled name");
     }
     None
 }
@@ -538,17 +573,21 @@ fn disagreements<V: Version>() -> Vec<String> {
         let (a, da) = &first[i];
         let (b, db) = &second[j];
         let pair = vec![da.clone(), db.clone()];
+        if declines_one(&pair) {
+            return None;
+        }
+        let verdict = container.verdict(pair.clone());
         let source = container.source(&text(&pair));
         let errors = check_standalone_errors(&source, lang);
         let accepted = errors.is_empty();
-        // Where F# refuses, the tree refuses certainly, but for a kind whose
-        // claims it cannot see; where F# accepts, a refusal is a loss, pinned
-        // in `over_refused`, and one of a list that is not recursive says F#
-        // may refuse.
-        let agrees = match (container.verdict(pair), over_refused(a, b, container, lang)) {
+        // Where F# reports a clash, the tree refuses certainly, but for a
+        // kind whose claims it cannot see; where F# accepts, a refusal is a
+        // loss, pinned in `over_refused`, and one of a list that is not
+        // recursive says F# may refuse.
+        let agrees = match (verdict, over_refused(a, b, container, lang)) {
             (Verdict::Admits, None) => accepted,
             (Verdict::Refuses(why), None) => {
-                !accepted && (container.is_rec() || certain(&why) || uncertain(a, b))
+                clashes(&errors) && (container.is_rec() || certain(&why) || uncertain(a, b))
             }
             (Verdict::Refuses(why), Some(_)) => accepted && (container.is_rec() || !certain(&why)),
             (Verdict::Admits, Some(_)) => false,
@@ -573,8 +612,9 @@ fn every_pair_of_declarations_is_admitted_exactly() {
 }
 
 /// Value names, each another's derived spelling: a value's property getter
-/// and setter (`get_x`, `set_x`), and operators' compiled names, one of them
-/// a name of [`OPERATORS`].
+/// and setter (`get_x`, `set_x`), operators' compiled names, one of them a
+/// name of [`OPERATORS`], and display names, quoted (``` ``x y`` ```, also
+/// holding parentheses) or an operator's (`(+)`), with their getters'.
 const VALUE_NAMES: &[&str] = &[
     "x",
     "get_x",
@@ -586,6 +626,11 @@ const VALUE_NAMES: &[&str] = &[
     "op_Addition",
     "op_PipeRight",
     "op_PlusPlus",
+    "get_op_Addition",
+    "(+)",
+    "get_(+)",
+    "x (y)",
+    "get_x (y)",
 ];
 
 /// Lower-case value names, which no union case or exception of the pools
@@ -610,6 +655,17 @@ fn attribute_target() -> impl Strategy<Value = &'static str> {
     )
 }
 
+/// `[<name(param = arg)>]`
+fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribute<V> {
+    Attribute {
+        name: LongIdent::single(ident(name)),
+        args: AttributeArgs::List(Args::Named {
+            positional: Vec::new(),
+            named: Vec1::new((ident(param), arg), Vec::new()),
+        }),
+    }
+}
+
 fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
     let segments: Vec<Ident> = name.iter().map(|s| ident(s)).collect();
     Attribute {
@@ -618,24 +674,44 @@ fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
     }
 }
 
-/// No attribute, `CompiledName`, which renames, or `Obsolete`, which does
-/// not, each taking a name of the pools.
+/// No attribute, `CompiledName`, which renames, passed a name of the pools
+/// by position or by name, or `Obsolete`, which does not.
 fn value_attributes<V: Version>() -> impl Strategy<Value = Vec<Attribute<V>>> {
+    let string = |n: &str| Expr::Const(Const::String(n.to_owned()));
     prop_oneof![
-        2 => Just(Vec::new()),
+        3 => Just(Vec::new()),
         1 => attribute_target().prop_map(|n| vec![string_attribute(&["CompiledName"], n)]),
+        1 => attribute_target()
+            .prop_map(move |n| vec![named_attribute("CompiledName", "compiledName", string(n))]),
         1 => attribute_target().prop_map(|n| vec![string_attribute(&["System", "Obsolete"], n)]),
     ]
+}
+
+fn module_suffix_flags<V: Version>() -> Expr<V> {
+    Expr::Name(LongIdent(Vec1::new(
+        ident("CompilationRepresentationFlags"),
+        vec![ident("ModuleSuffix")],
+    )))
 }
 
 fn module_suffix<V: Version>() -> Attribute<V> {
     Attribute {
         name: LongIdent::single(ident("CompilationRepresentation")),
-        args: AttributeArgs::Value(Expr::Name(LongIdent(Vec1::new(
-            ident("CompilationRepresentationFlags"),
-            vec![ident("ModuleSuffix")],
-        )))),
+        args: AttributeArgs::Value(module_suffix_flags()),
     }
+}
+
+/// `CompilationRepresentation`, passed `ModuleSuffix` by position or by
+/// name.
+fn module_suffix_attribute<V: Version>() -> impl Strategy<Value = Attribute<V>> {
+    prop_oneof![
+        Just(module_suffix()),
+        Just(named_attribute(
+            "CompilationRepresentation",
+            "flags",
+            module_suffix_flags()
+        )),
+    ]
 }
 
 fn value_name() -> impl Strategy<Value = ValueName> {
@@ -723,14 +799,8 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
         entity_name().prop_map(|n| types(vec![(n, vec![], TypeRepr::Abbrev(int()))])),
         entity_name().prop_map(|n| types(vec![(n, vec!["a"], list_of_a())])),
         entity_name().prop_map(exception),
-        (entity_name(), any::<bool>()).prop_map(|(n, suffixed)| {
-            let attributes = if suffixed {
-                vec![module_suffix()]
-            } else {
-                Vec::new()
-            };
-            module(n, attributes, "v")
-        }),
+        (entity_name(), prop::option::of(module_suffix_attribute()))
+            .prop_map(|(n, suffix)| module(n, suffix.into_iter().collect(), "v")),
         entity_name().prop_map(|n| ModuleDecl::ModuleAbbrev {
             name: ident(n),
             target: LongIdent::single(ident("List")),
@@ -767,16 +837,19 @@ fn list_disagreements<V: Version>(cases: usize, seed: u64) -> Vec<String> {
     let lang = V::LANGUAGE;
     par_map(cases, |i| {
         let (decls, container) = case::<V>(seed, i);
-        let source = container.source(&text(&decls));
-        let verdict = container.verdict(decls);
+        if declines_one(&decls) {
+            return None;
+        }
+        let verdict = container.verdict(decls.clone());
         if matches!(verdict, Verdict::Elsewhere) {
             return None;
         }
+        let source = container.source(&text(&decls));
         let errors = check_standalone_errors(&source, lang);
         let accepted = errors.is_empty();
         let agrees = match &verdict {
             Verdict::Admits => accepted,
-            Verdict::Refuses(why) if certain(why) && !container.is_rec() => !accepted,
+            Verdict::Refuses(why) if certain(why) && !container.is_rec() => clashes(&errors),
             Verdict::Refuses(_) | Verdict::Elsewhere => true,
         };
         (!agrees).then(|| {
@@ -867,18 +940,36 @@ fn a_type_group_defines_each_name_once() {
     );
 }
 
-/// A recursive group binding one name twice: F#'s checker refuses it in a
-/// module and in an expression (FS0037), and so does the tree.
+/// A recursive group binding one name twice, or an operator beside its
+/// compiled name: F#'s checker refuses it in a module and in an expression
+/// (FS0037), and so does the tree.
 #[test]
 fn a_recursive_group_binds_each_name_once() {
     let x = || ValueName::Ident(ident("x"));
-    let twice =
-        LetBindings::<DefaultVersion>::Rec(Vec1::new(function(x(), 1), vec![function(x(), 1)]));
-    assert!(ModuleBindings::new(twice.clone()).is_err());
-    assert!(borzoi_print::tree::LocalBindings::new(twice).is_err());
+    let plus = || ValueName::Operator(Operator::new("+").expect("an operator"));
+    let op_addition = || ValueName::Ident(ident("op_Addition"));
+    for twice in [
+        LetBindings::<DefaultVersion>::Rec(Vec1::new(function(x(), 1), vec![function(x(), 1)])),
+        LetBindings::Rec(Vec1::new(
+            function(plus(), 2),
+            vec![function(op_addition(), 2)],
+        )),
+        LetBindings::Rec(Vec1::new(
+            function(op_addition(), 2),
+            vec![function(plus(), 2)],
+        )),
+    ] {
+        assert!(ModuleBindings::new(twice.clone()).is_err(), "{twice:?}");
+        assert!(
+            borzoi_print::tree::LocalBindings::new(twice.clone()).is_err(),
+            "{twice:?}"
+        );
+    }
     for source in [
         "let rec x _ = 1\nand x _ = 1\n",
         "let f () =\n    let rec x _ = 1\n    and x _ = 1\n    x 1\n",
+        "let rec (+) a b = a\nand op_Addition a b = b\n",
+        "let f () =\n    let rec op_Addition a b = a\n    and (+) a b = b\n    1 + 2\n",
     ] {
         let errors = check_standalone_errors(source, DefaultVersion::LANGUAGE);
         assert!(
@@ -1002,4 +1093,264 @@ fn a_pattern_name_may_match_a_case() {
             Ok(_) => panic!("the tree admits a value beside a pattern binding it\n{source}"),
         }
     }
+}
+
+/// A type after a module of its name suffixes the module from the start
+/// (F# reads the list's type names before checking it), so a clash with the
+/// module's unsuffixed name, which a prefix of the list has, is none in the
+/// whole list: F#'s checker takes it, and so does [`ModuleDecls::new`].
+#[test]
+fn a_later_type_suffixes_an_earlier_module() {
+    type V = DefaultVersion;
+    let list: Vec<ModuleDecl<V>> = vec![
+        module("XException", Vec::new(), "v"),
+        exception("X"),
+        types(vec![("XException", vec![], TypeRepr::Abbrev(int()))]),
+    ];
+    let source = text(&list);
+    let errors = check_standalone_errors(&source, V::LANGUAGE);
+    assert!(errors.is_empty(), "FCS refuses {source}: {errors:?}");
+    let prefix = text(&list[..2]);
+    let errors = check_standalone_errors(&prefix, V::LANGUAGE);
+    assert!(
+        errors.iter().any(|(_, code, _)| *code == 37),
+        "FCS accepts {prefix}: {errors:?}"
+    );
+    if let Err(why) = ModuleDecls::new(list) {
+        panic!("the tree refuses {source}: {why:?}");
+    }
+}
+
+/// `CompiledName` and `CompilationRepresentation` passed their argument by
+/// name rename as they do passed it by position: F#'s checker refuses a name
+/// either gives beside a value or module claiming it (FS0037), and so does
+/// the tree.
+#[test]
+fn a_named_attribute_argument_may_rename() {
+    type V = DefaultVersion;
+    let named = named_attribute::<V>;
+    let renamed = |param: &str| {
+        group(LetBindings::NonRec(Box::new(Binding {
+            attributes: vec![named(
+                "CompiledName",
+                param,
+                Expr::Const(Const::String("X".to_owned())),
+            )],
+            ..function(ValueName::Ident(ident("y")), 1)
+        })))
+    };
+    let suffixed = module(
+        "X",
+        vec![named(
+            "CompilationRepresentation",
+            "flags",
+            module_suffix_flags(),
+        )],
+        "v0",
+    );
+    let big = || {
+        group(LetBindings::NonRec(Box::new(function(
+            ValueName::Ident(ident("X")),
+            1,
+        ))))
+    };
+    for list in [
+        vec![renamed("compiledName"), big()],
+        vec![suffixed, module("XModule", Vec::new(), "v1")],
+    ] {
+        let source = text(&list);
+        let errors = check_standalone_errors(&source, V::LANGUAGE);
+        assert!(
+            errors.iter().any(|(_, code, _)| *code == 37),
+            "FCS accepts {source}: {errors:?}"
+        );
+        assert!(ModuleDecls::new(list).is_err(), "the tree admits {source}");
+    }
+}
+
+/// An attribute passed a string where neither `CompiledName` nor
+/// `CompilationRepresentation` takes its argument, by a name of neither's or
+/// beside another argument by position, gives no name: F#'s checker takes
+/// the value it marks beside a value of that string's name, and so does the
+/// tree.
+#[test]
+fn an_attribute_names_nothing_where_it_cannot_rename() {
+    type V = DefaultVersion;
+    let x = || Expr::Const(Const::String("x".to_owned()));
+    let obsolete = || LongIdent(Vec1::new(ident("System"), vec![ident("Obsolete")]));
+    for attribute in [
+        Attribute::<V> {
+            name: obsolete(),
+            args: AttributeArgs::List(Args::Named {
+                positional: Vec::new(),
+                named: Vec1::new((ident("DiagnosticId"), x()), Vec::new()),
+            }),
+        },
+        Attribute {
+            name: obsolete(),
+            args: AttributeArgs::List(Args::Named {
+                positional: vec![x()],
+                named: Vec1::new(
+                    (
+                        ident("DiagnosticId"),
+                        Expr::Const(Const::String("y".to_owned())),
+                    ),
+                    Vec::new(),
+                ),
+            }),
+        },
+        Attribute {
+            name: obsolete(),
+            args: AttributeArgs::List(Args::Positional(Vec2::new(
+                x(),
+                Expr::Const(Const::Bool(false)),
+                Vec::new(),
+            ))),
+        },
+    ] {
+        let marked = group(LetBindings::NonRec(Box::new(Binding {
+            attributes: vec![attribute],
+            ..binding(BindingHead::Name {
+                is_mutable: false,
+                access: None,
+                name: ValueName::Ident(ident("z")),
+            })
+        })));
+        let list = vec![marked, let_name(ValueName::Ident(ident("x")), false)];
+        let source = text(&list);
+        let errors = check_standalone_errors(&source, V::LANGUAGE);
+        assert!(errors.is_empty(), "FCS refuses {source}: {errors:?}");
+        if let Err(why) = ModuleDecls::new(list) {
+            panic!("the tree refuses {source}: {why:?}");
+        }
+    }
+}
+
+/// A name F# certainly quotes claims only itself, with no getter, though it
+/// holds a parenthesis at one end: F#'s checker takes ``` ``(x`` ``` beside
+/// ``` ``get_(x`` ```, and so does the tree.
+#[test]
+fn a_quoted_name_claims_only_itself() {
+    type V = DefaultVersion;
+    for name in ["(x", "x)", "x y"] {
+        let getter = format!("get_{name}");
+        let list: Vec<ModuleDecl<V>> = vec![
+            let_name(ValueName::Ident(ident(name)), false),
+            group(LetBindings::NonRec(Box::new(function(
+                ValueName::Ident(ident(&getter)),
+                1,
+            )))),
+        ];
+        let source = text(&list);
+        let errors = check_standalone_errors(&source, V::LANGUAGE);
+        assert!(errors.is_empty(), "FCS refuses {source}: {errors:?}");
+        if let Err(why) = ModuleDecls::new(list) {
+            panic!("the tree refuses {source}: {why:?}");
+        }
+    }
+}
+
+/// F#'s checker compares a value's display name, getter and compiled name,
+/// which for a name that may be an operator's display name, or that starts
+/// `op_`, the tree does not spell as F# does: ``` ``(+)`` ``` clashes with
+/// `(+)`, a getter ``` ``get_(+)`` ``` with `let (+) = 1`, and
+/// `get_op_Addition` with no `let op_Addition = 1` (whose display name is
+/// `(+)`). The tree declines every value of such a name, of a keyword's, or
+/// of one holding a letter outside ASCII, alone, so it claims nothing about
+/// them.
+#[test]
+fn a_value_name_the_tree_cannot_spell_is_declined() {
+    type V = DefaultVersion;
+    let witnesses = [
+        ("let (+) x y = x\nlet ``(+)`` x y = x\n", true),
+        ("let (+) = 1\nlet ``get_(+)`` _ = 1\n", true),
+        ("let op_Addition = 1\nlet get_op_Addition _ = 1\n", false),
+    ];
+    for (source, refused) in witnesses {
+        let errors = check_standalone_errors(source, V::LANGUAGE);
+        let clash = errors.iter().any(|(_, code, _)| *code == 37);
+        assert_eq!(clash, refused, "{source}{errors:?}");
+    }
+    for name in ["(+)", "get_(+)", "op_Addition", "type", "é"] {
+        let alone = let_name::<V>(ValueName::Ident(ident(name)), false);
+        let in_pattern = group(LetBindings::NonRec(Box::new(Binding {
+            body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+            ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+                Pat::Name(LongIdent::single(ident(name))),
+                Pat::Wildcard,
+                Vec::new(),
+            ))))
+        })));
+        for decl in [alone, in_pattern] {
+            assert_eq!(
+                ModuleDecls::new(vec![decl]),
+                Err(DeclRefusal::UnmodelledName(ident(name))),
+                "a value named {name:?}"
+            );
+        }
+    }
+}
+
+/// A type with type parameters suffixes no module: F#'s checker takes a
+/// module `X`, a generic type `X`, and a module `XModule` in one list, and
+/// so does the tree.
+#[test]
+fn a_generic_type_suffixes_no_module() {
+    type V = DefaultVersion;
+    let list: Vec<ModuleDecl<V>> = vec![
+        module("X", Vec::new(), "v"),
+        types(vec![("X", vec!["a"], list_of_a())]),
+        module("XModule", Vec::new(), "w"),
+    ];
+    let source = text(&list);
+    let errors = check_standalone_errors(&source, V::LANGUAGE);
+    assert!(errors.is_empty(), "FCS refuses {source}: {errors:?}");
+    if let Err(why) = ModuleDecls::new(list) {
+        panic!("the tree refuses {source}: {why:?}");
+    }
+}
+
+/// `decls` pushed one by one onto an empty list.
+fn pushed<V: Version>(decls: Vec<ModuleDecl<V>>) -> Result<ModuleDecls<V>, DeclRefusal> {
+    let mut list = ModuleDecls::default();
+    for d in decls {
+        list.push(d).map_err(|(why, _)| why)?;
+    }
+    Ok(list)
+}
+
+proptest! {
+    // A failure persisted would be replayed against the next change to the
+    // tree, whatever it was.
+    #![proptest_config(Config {
+        failure_persistence: None,
+        ..Config::with_cases(cases(20_000) as u32)
+    })]
+
+    /// Pushing declarations one by one builds the list [`ModuleDecls::new`]
+    /// builds from them when `new` admits each prefix of them, the lists
+    /// `push` makes on the way, and refuses otherwise: `push` reads the type
+    /// names of the declaration it adds, which suffix a module before it,
+    /// where `new` reads the whole list's first.
+    #[test]
+    fn pushing_each_declaration_builds_what_new_builds(
+        decls in prop::collection::vec(declaration::<DefaultVersion>(), 1..=4),
+    ) {
+        let prefixes_admitted =
+            (1..decls.len()).all(|k| ModuleDecls::new(decls[..k].to_vec()).is_ok());
+        let built = ModuleDecls::new(decls.clone()).ok().filter(|_| prefixes_admitted);
+        let by_push = pushed(decls.clone()).ok();
+        prop_assert_eq!(&built, &by_push, "{:?}", decls);
+    }
+}
+
+/// A namespace holds no value (FS0201), and F#'s checker reports that alone
+/// of two values of one name there, so the pair is the container's to
+/// refuse, and grading it by its names would take FS0201 for FS0037.
+#[test]
+fn a_container_refusing_a_declaration_grades_nothing() {
+    type V = DefaultVersion;
+    let x = || let_name::<V>(ValueName::Ident(ident("x")), false);
+    let verdict = Container::Namespace.verdict(vec![x(), x()]);
+    assert!(matches!(verdict, Verdict::Elsewhere), "{verdict:?}");
 }
