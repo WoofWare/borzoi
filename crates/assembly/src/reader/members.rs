@@ -138,8 +138,8 @@ pub(super) fn ensure_optimized_layout(tables: &Tables) -> Result<(), Error> {
 /// Every `CustomAttribute` row grouped by its parent `(table, rid)`, the
 /// constructor handle resolved once. Consumers [`take`](Self::take) their
 /// position's attributes; each parent is unique, so taking removes the entry.
-/// Once every builder has taken its attributes, [`finish`](Self::finish) fills
-/// the buffer the taken blobs share with exactly the heap bytes they cover.
+/// Once the image is built, [`finish`](Self::finish) fills the buffer its
+/// attributes' blobs share with exactly the heap bytes they cover.
 pub(super) struct CustomAttributeIndex<'a> {
     by_parent: HashMap<(usize, u32), Vec<RawAttribute>>,
     /// The `#Blob` heap the rows' blobs are ranges of.
@@ -147,8 +147,6 @@ pub(super) struct CustomAttributeIndex<'a> {
     /// The buffer every blob of this index is read through, filled by
     /// [`Self::finish`].
     union: Arc<OnceLock<BlobUnion>>,
-    /// The heap ranges of the blobs taken so far.
-    taken: Vec<Range<usize>>,
 }
 
 impl<'a> CustomAttributeIndex<'a> {
@@ -159,8 +157,9 @@ impl<'a> CustomAttributeIndex<'a> {
     /// constructor (`Type` column) is resolved through [`resolve_attribute_ctor`].
     ///
     /// No blob is copied here: each row keeps its heap range, and only the
-    /// blobs some builder takes reach the buffer [`Self::finish`] fills, each
-    /// `#Blob` heap byte once however many rows name it. That bound is this
+    /// blobs of the attributes the built image holds reach the buffer
+    /// [`Self::finish`] fills, each `#Blob` heap byte once however many rows
+    /// name it. That bound is this
     /// index's alone: the reader's other heap reads (names, public keys,
     /// resources, constants, signatures) still materialise an entry once per
     /// row that names it (#1340).
@@ -190,7 +189,6 @@ impl<'a> CustomAttributeIndex<'a> {
             by_parent,
             heap: md.blobs,
             union,
-            taken: Vec::new(),
         })
     }
 
@@ -198,17 +196,16 @@ impl<'a> CustomAttributeIndex<'a> {
     /// the index (each parent is consumed by exactly one builder). Their blobs
     /// can be read once the index is [finished](Self::finish).
     pub(super) fn take(&mut self, table: usize, rid: u32) -> Vec<RawAttribute> {
-        let attributes = self.by_parent.remove(&(table, rid)).unwrap_or_default();
-        self.taken
-            .extend(attributes.iter().map(|a| a.blob.heap_range().clone()));
-        attributes
+        self.by_parent.remove(&(table, rid)).unwrap_or_default()
     }
 
-    /// Fill the buffer the taken blobs share with the union of their heap
-    /// ranges. The rows no builder took are dropped with the index, and none
-    /// of their bytes is copied.
-    pub(super) fn finish(self) {
-        let filled = self.union.set(BlobUnion::fill(self.heap, self.taken));
+    /// Fill the buffer this index's blobs share with the union of `held`: the
+    /// heap ranges of the attributes the built image holds
+    /// ([`HeldBlobs`](super::model::HeldBlobs)). A blob of any other row, whether no builder took it
+    /// or the image dropped what took it, is not copied, and reading one is a
+    /// loud failure.
+    pub(super) fn finish(self, held: Vec<Range<usize>>) {
+        let filled = self.union.set(BlobUnion::fill(self.heap, held));
         assert!(filled.is_ok(), "an index fills its blob union once");
     }
 }

@@ -14,13 +14,13 @@ use std::ops::Range;
 
 use super::Error;
 use super::ids::{MethodId, TypeDefId, TypeRefId};
-use super::members::{CustomAttributeIndex, decode_constant, validate_list_starts};
+use super::members::{decode_constant, validate_list_starts};
 use super::metadata::MetadataFile;
-use super::model::{Constant, MemberHandle, TypeDef};
+use super::model::{Constant, HeldBlobs, MemberHandle, TypeDef};
 use super::signature::{ModifiedType, RetType, TypeScope, TypeSig};
 use super::tables::{Coded, Tables, table};
 use super::test_fixtures::all_dlls;
-use super::typedefs::{read_method_starts, read_types};
+use super::typedefs::read_types;
 
 // ============================================================================
 // Structural property oracles (no external reference; durable)
@@ -480,13 +480,26 @@ fn per_position_attributes_are_captured() {
     assert!(gp_attrs > 0, "no generic-parameter attributes captured");
 }
 
-/// The buffer the attribute blobs of an index share holds exactly the union of
-/// the `#Blob` ranges of the rows some builder took, read here straight off
-/// the `CustomAttribute` table: a row nothing took (on a `Module`, say, or on
-/// a parameter of a method whose signature did not decode) is dropped with
-/// the index, and no byte of its blob is kept.
+/// The buffer an image's attribute blobs share holds exactly the union of the
+/// blobs of the attributes the image holds, every one of which reads back as
+/// its row's blob, and no byte of a blob only a row the image does not hold
+/// names (one on a `Module`, say), which the `CustomAttribute` table read
+/// straight here shows the fixtures have.
 #[test]
-fn attribute_buffer_holds_only_the_taken_blobs() {
+fn attribute_buffer_holds_only_the_image_attributes_blobs() {
+    // The parents whose attributes the model keeps (ECMA-335's
+    // `HasCustomAttribute` targets that have a place in it).
+    const KEPT_PARENTS: [usize; 9] = [
+        table::ASSEMBLY,
+        table::TYPE_DEF,
+        table::METHOD_DEF,
+        table::FIELD,
+        table::PARAM,
+        table::PROPERTY,
+        table::EVENT,
+        table::GENERIC_PARAM,
+        table::GENERIC_PARAM_CONSTRAINT,
+    ];
     // How many heap positions the given blobs cover.
     fn union(heap_len: usize, ranges: &[Range<usize>]) -> usize {
         let mut covered = vec![false; heap_len];
@@ -495,52 +508,56 @@ fn attribute_buffer_holds_only_the_taken_blobs() {
         }
         covered.iter().filter(|&&c| c).count()
     }
-    let (mut compared, mut discriminated) = (false, false);
+    let mut discriminated = false;
     for dll in all_dlls() {
         let bytes = std::fs::read(&dll).expect("fixture");
         let md = MetadataFile::read(&bytes).expect("container parse");
         let tables = Tables::new(&md).expect("tables");
-        // The builders here take the `TypeDef` rows' attributes alone.
-        let (mut taken, mut all) = (Vec::new(), Vec::new());
+        // Every row's blob, and how many rows sit on a parent the image keeps
+        // attributes for: in a well-formed fixture, each such row's
+        // attribute is in the image.
+        let (mut all, mut on_kept_parents) = (Vec::new(), 0);
         for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
             let row = tables.row(table::CUSTOM_ATTRIBUTE, i).expect("row");
-            let Some(parent) = tables
+            all.push(md.blob_range(row.int(2)).expect("blob"));
+            let parent = tables
                 .decode_coded(Coded::HasCustomAttribute, row.coded(0))
                 .expect("parent")
-            else {
-                continue;
-            };
-            let range = md.blob_range(row.int(2)).expect("blob");
-            if parent.table == table::TYPE_DEF {
-                taken.push(range.clone());
-            }
-            all.push(range);
+                .expect("a non-null parent");
+            on_kept_parents += usize::from(KEPT_PARENTS.contains(&parent.table));
         }
-        let method_starts = read_method_starts(&tables).expect("method starts");
-        let mut index = CustomAttributeIndex::build(&md, &tables, &method_starts).expect("index");
-        let kept: Vec<_> = (1..=tables.row_count(table::TYPE_DEF))
-            .flat_map(|rid| index.take(table::TYPE_DEF, rid))
-            .collect();
-        index.finish();
-        let Some(first) = kept.first() else {
-            assert!(taken.is_empty(), "{} took no attribute", dll.display());
-            continue;
-        };
+        let types = read_types(&md).expect("type walk");
+        let mut held = Vec::new();
+        types.type_defs.held_blobs(&mut held);
+        types.assembly_attributes.held_blobs(&mut held);
+        // The walk reaches every attribute the image holds.
+        assert_eq!(
+            held.len(),
+            on_kept_parents,
+            "the attributes the walk reaches in {}",
+            dll.display()
+        );
+        let first = types
+            .assembly_attributes
+            .first()
+            .unwrap_or_else(|| panic!("{} has no assembly attribute", dll.display()));
         let heap_len = md.blobs.len();
         assert_eq!(
             first.blob.union().buffer().len(),
-            union(heap_len, &taken),
+            union(heap_len, &held),
             "the shared attribute buffer of {}",
             dll.display()
         );
-        compared = true;
-        discriminated |= union(heap_len, &taken) < union(heap_len, &all);
+        for range in &held {
+            assert!(all.contains(range), "{range:?} is no row's blob");
+        }
+        discriminated |= union(heap_len, &held) < union(heap_len, &all);
     }
-    // Some fixture has a row nothing took whose blob no taken row covers, so
-    // keeping every row's blob would fail the equality above.
-    assert!(compared, "no fixture takes a type attribute");
+    // Some fixture has a row the image does not hold whose blob no held
+    // attribute covers, so keeping every row's blob would fail the equality
+    // above.
     assert!(
         discriminated,
-        "no fixture has a blob that only an untaken row names"
+        "no fixture has a blob that only an unheld row names"
     );
 }

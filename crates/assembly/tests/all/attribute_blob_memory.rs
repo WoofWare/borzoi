@@ -59,6 +59,11 @@ fn parse_holds_a_shared_attribute_blob_once() {
     );
     let bound = allowance(bytes.len());
     assert!(SHARED_ROWS * SHARED_BLOB_BYTES > 16 * bound);
+    // And a second copy of the blob, even a passing one, is past it.
+    assert!(
+        bound < 2 * SHARED_BLOB_BYTES,
+        "an allowance of {bound} bytes admits two copies of the blob"
+    );
 
     let dir = tempfile::tempdir().expect("temp dir");
     let path = dir.path().join("shared_attribute_blob.dll");

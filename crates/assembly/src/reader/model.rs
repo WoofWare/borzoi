@@ -682,6 +682,187 @@ impl BlobUnion {
     }
 }
 
+/// Where in the `#Blob` heap the blobs of every attribute a value holds lie,
+/// pushed onto `out`: what [`BlobUnion::fill`] must hold for the value's
+/// attributes to be readable.
+///
+/// Each implementation destructures its type with every field named, so a
+/// field added to the model does not compile here until it is placed: an
+/// attribute the walk missed would be one whose blob the union does not hold.
+pub(super) trait HeldBlobs {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>);
+}
+
+impl HeldBlobs for RawAttribute {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self { ctor: _, blob } = self;
+        out.push(blob.heap_range().clone());
+    }
+}
+
+impl<T: HeldBlobs> HeldBlobs for [T] {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        for item in self {
+            item.held_blobs(out);
+        }
+    }
+}
+
+impl HeldBlobs for TypeDef {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            accessibility: _,
+            is_interface: _,
+            is_sealed: _,
+            extends: _,
+            implements: _,
+            generic_params,
+            enclosing: _,
+            nested: _,
+            methods,
+            fields,
+            properties,
+            events,
+            attributes,
+        } = self;
+        generic_params.held_blobs(out);
+        methods.held_blobs(out);
+        fields.held_blobs(out);
+        properties.held_blobs(out);
+        events.held_blobs(out);
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for GenericParam {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            variance: _,
+            reference_type: _,
+            value_type: _,
+            default_ctor: _,
+            allows_ref_struct: _,
+            constraints,
+            attributes,
+        } = self;
+        constraints.held_blobs(out);
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for TypeConstraint {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self { ty: _, attributes } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Method {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            token: _,
+            name: _,
+            accessibility: _,
+            is_static: _,
+            is_abstract: _,
+            is_virtual: _,
+            is_final: _,
+            is_new_slot: _,
+            is_hide_by_sig: _,
+            is_rt_special_name: _,
+            generic_params,
+            signature,
+            attributes,
+            implements: _,
+            unclassified_impls: _,
+            has_other_method_impl: _,
+        } = self;
+        generic_params.held_blobs(out);
+        if let Ok(signature) = signature {
+            signature.held_blobs(out);
+        }
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for MethodSig {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            has_this: _,
+            explicit_this: _,
+            calling_convention: _,
+            return_type: _,
+            return_attributes,
+            parameters,
+        } = self;
+        return_attributes.held_blobs(out);
+        parameters.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Param {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            ty: _,
+            is_in: _,
+            is_out: _,
+            optional: _,
+            default_value: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Field {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            accessibility: _,
+            is_static: _,
+            is_literal: _,
+            is_init_only: _,
+            signature: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Property {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            signature: _,
+            index_parameters: _,
+            has_this: _,
+            getter: _,
+            setter: _,
+            other_accessors: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Event {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            event_type: _,
+            add: _,
+            remove: _,
+            raise: _,
+            other_accessors: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
 /// The parent of a [`MemberRef`] — the scope that declares the referenced
 /// member (`MemberRef.Class`, §II.24.2.6). Only the type parents an
 /// attribute-constructor reference uses are distinguished; the exotic scopes
