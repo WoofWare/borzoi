@@ -21,7 +21,7 @@
 //! normal suite, and every mutation in the `deep_` twin, which CI's
 //! `lsp-parser-corpus` sweep step runs.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -414,41 +414,72 @@ struct Tally {
 /// position.
 type OneBufferRequest = (String, String, String, Option<(u32, u32)>);
 
-/// The answers with one buffer open: one server per URI and text, and each
-/// answer asked once. A text recurs across pairs and opening orders, and a
-/// server's answer to a request is a function of its buffers and the disk,
-/// neither of which the grid moves.
+/// The answers with one buffer open, each asked once. A text recurs across
+/// pairs and opening orders, and a server's answer to a request is a function
+/// of its buffers and the disk, neither of which the grid moves. The first
+/// request on a URI and text (and sampling) asks every request the grid makes
+/// there of one server, which is then dropped: one server is resident at a
+/// time, with the project's assembly environment it loads.
 #[derive(Default)]
 struct Alone {
-    servers: HashMap<(String, String), State>,
+    filled: HashSet<(String, String, bool)>,
     answers: HashMap<OneBufferRequest, Result<Value, String>>,
 }
 
 impl Alone {
+    /// The answer to `method` at `position` on `uri` holding `text`, alone;
+    /// `position` is one of [`positions`]`(text, sampled)`, or `None` for a
+    /// [`whole_document`] method of `methods`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "a request (uri, text, method, position) plus what fills its server's answers"
+    )]
     fn ask(
         &mut self,
         world: &World,
+        methods: &[(&str, bool)],
+        sampled: bool,
         uri: &Uri,
         text: &str,
         method: &str,
         position: Option<(u32, u32)>,
     ) -> Result<Value, String> {
+        if self
+            .filled
+            .insert((uri.as_str().to_owned(), text.to_owned(), sampled))
+        {
+            let mut server = world.state(&[(uri, text)]);
+            let at = positions(text, sampled);
+            for &(asked, whole) in methods {
+                let asked_at: Vec<Option<(u32, u32)>> = if whole {
+                    vec![None]
+                } else {
+                    at.iter().copied().map(Some).collect()
+                };
+                for p in asked_at {
+                    let answer = ask(&mut server, asked, uri, p);
+                    self.answers.insert(
+                        (
+                            uri.as_str().to_owned(),
+                            text.to_owned(),
+                            asked.to_owned(),
+                            p,
+                        ),
+                        answer,
+                    );
+                }
+            }
+        }
         let key = (
             uri.as_str().to_owned(),
             text.to_owned(),
             method.to_owned(),
             position,
         );
-        if let Some(answer) = self.answers.get(&key) {
-            return answer.clone();
-        }
-        let server = self
-            .servers
-            .entry((uri.as_str().to_owned(), text.to_owned()))
-            .or_insert_with(|| world.state(&[(uri, text)]));
-        let answer = ask(server, method, uri, position);
-        self.answers.insert(key, answer.clone());
-        answer
+        self.answers
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| panic!("no one-buffer answer was asked for {key:?}"))
     }
 }
 
@@ -485,7 +516,15 @@ fn check(
     for &(method, whole) in methods {
         for position in asked_at(&later_positions, whole) {
             let got = ask(&mut both, method, later_uri, position);
-            let alone = alone.ask(world, later_uri, later, method, position);
+            let alone = alone.ask(
+                world,
+                methods,
+                pair.sampled,
+                later_uri,
+                later,
+                method,
+                position,
+            );
             let (got, alone) = match (got, alone) {
                 (Ok(got), Ok(alone)) => (got, alone),
                 (got, alone) => {
@@ -517,7 +556,15 @@ fn check(
         }
         for position in asked_at(&first_positions, whole) {
             let got = ask(&mut both, method, first_uri, position);
-            let alone = alone.ask(world, first_uri, first, method, position);
+            let alone = alone.ask(
+                world,
+                methods,
+                pair.sampled,
+                first_uri,
+                first,
+                method,
+                position,
+            );
             if got.is_err() || alone.is_err() || got != alone {
                 tally.failures.push(format!(
                     "{method} on the first buffer at {position:?}, {case}:\n  both open: {got:?}\n  alone:     {alone:?}"
