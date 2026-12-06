@@ -424,12 +424,14 @@ fn rust_tokens_and_errors(source: &str) -> (Vec<NormalisedToken>, Vec<Range<usiz
 }
 
 /// One character's line of a per-character source: the character, the line's
-/// byte range (newline included), and the line's tokens from us and from FCS.
+/// byte range (newline included), the line's tokens from us and from FCS, and
+/// the spans of our lex errors on it.
 struct CharLine {
     c: char,
     line: Range<usize>,
     ours: Vec<NormalisedToken>,
     fcs: Vec<NormalisedToken>,
+    our_errors: Vec<Range<usize>>,
 }
 
 impl CharLine {
@@ -481,7 +483,7 @@ fn per_char_lines(chars: &[char], line: impl Fn(char) -> String) -> Vec<CharLine
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
     tmp.write_all(source.as_bytes()).expect("write source");
     let fcs = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), &source);
-    let (ours, _) = rust_tokens_and_errors(&source);
+    let (ours, our_errors) = rust_tokens_and_errors(&source);
     let mut out: Vec<CharLine> = chars
         .iter()
         .zip(ranges)
@@ -490,19 +492,50 @@ fn per_char_lines(chars: &[char], line: impl Fn(char) -> String) -> Vec<CharLine
             line,
             ours: Vec::new(),
             fcs: Vec::new(),
+            our_errors: Vec::new(),
         })
         .collect();
+    let line_of = |out: &[CharLine], span: &Range<usize>| -> usize {
+        let i = out.partition_point(|l| l.line.end <= span.start);
+        assert!(
+            out.get(i).is_some_and(|l| span.end < l.line.end),
+            "{span:?} straddles a line"
+        );
+        i
+    };
     for (tokens, mine) in [(ours, true), (fcs, false)] {
         for t in tokens {
-            let i = out.partition_point(|l| l.line.end <= t.start);
-            let l = out
-                .get_mut(i)
-                .filter(|l| t.end < l.line.end)
-                .unwrap_or_else(|| panic!("token {} straddles a line", fmt_token(&t)));
+            let i = line_of(&out, &(t.start..t.end));
+            let l = &mut out[i];
             if mine { &mut l.ours } else { &mut l.fcs }.push(t);
         }
     }
+    for e in our_errors {
+        let i = line_of(&out, &e);
+        out[i].our_errors.push(e);
+    }
     out
+}
+
+/// Whether our lexing of a non-ASCII `\Nd` digit `digit` at byte `at`, followed
+/// by a one-letter identifier, is what the identifier class owes there while
+/// FCS reads the digit as a numeric literal and we do not (#1346): no token
+/// over the digit but one lex error exactly over it, then the identifier,
+/// alone, over the letter. An identifier class that took the digit as a start
+/// fails this.
+fn is_our_numeric_start_split(
+    tokens: &[NormalisedToken],
+    errors: &[Range<usize>],
+    at: usize,
+    digit: char,
+) -> bool {
+    let after = at + digit.len_utf8();
+    let from: Vec<&NormalisedToken> = tokens.iter().filter(|t| t.start >= at).collect();
+    matches!(errors, [e] if *e == (at..after))
+        && matches!(
+            from.as_slice(),
+            [t] if t.kind == "Identifier" && t.start == after && t.end == after + 1
+        )
 }
 
 /// Every scalar value of the Basic Multilingual Plane outside ASCII. ASCII's
@@ -551,7 +584,9 @@ fn diff_identifier_body_every_bmp_character() {
 /// there (`٣x` is its malformed `(int | xint | float) ident_char+`), where our
 /// numeric literals take ASCII digits alone (#1346). Those lines are
 /// told apart by FCS's token, an `Int32` at the line's start, over a character
-/// FCS also takes inside an identifier; each must still diverge, so the
+/// FCS also takes inside an identifier. On each, our side is pinned instead
+/// ([`is_our_numeric_start_split`]: the digit an unexpected character, then
+/// the identifier `x`), and each must still diverge from FCS, so the
 /// exception cannot outlive the defect.
 #[test]
 fn diff_identifier_start_every_bmp_character() {
@@ -578,7 +613,15 @@ fn diff_identifier_start_every_bmp_character() {
         let is_numeric = fcs_first(l).as_deref() == Some("Int32") && body.contains(&l.c);
         numeric += usize::from(is_numeric);
         match (l.ours == l.fcs, is_numeric) {
-            (true, false) | (false, true) => {}
+            (true, false) => {}
+            (false, true)
+                if is_our_numeric_start_split(&l.ours, &l.our_errors, l.line.start, l.c) => {}
+            (false, true) => divergent.push(format!(
+                "{}\n  (an FCS numeric start, where we owe a lex error over the digit and \
+                 then the identifier `x`; our lex errors: {:?})",
+                l.show(),
+                l.our_errors,
+            )),
             (true, true) => divergent.push(format!(
                 "{}\n  (an FCS numeric start, listed as divergent, now lexes as FCS does)",
                 l.show()
@@ -662,8 +705,37 @@ const CATEGORY_CONTEXTS: &[&str] = &[
 
 /// The (category, context) cells whose divergence holds for a reason other
 /// than the identifier class, each of which must still diverge: a non-ASCII
-/// `\Nd` digit starting a lexeme is a numeric literal to FCS (#1346).
+/// `\Nd` digit starting a lexeme is a numeric literal to FCS (#1346). On such
+/// a cell [`grade_numeric_start_cell`] grades what the identifier class owes.
 const CATEGORY_KNOWN: &[(&str, &str)] = &[("Nd", "let y = @z\n")];
+
+/// Hold a known cell, a non-ASCII `\Nd` digit `digit` starting a lexeme
+/// before a one-letter identifier, to what our side owes while #1346 stands:
+/// the tokens before the digit are FCS's, and from the digit on our lexing is
+/// [`is_our_numeric_start_split`].
+fn grade_numeric_start_cell(source: &str, digit: char) -> Result<(), String> {
+    let at = source
+        .find(digit)
+        .expect("the cell holds the character it was built from");
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let fcs = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), source);
+    let (tokens, errors) = rust_tokens_and_errors(source);
+    let before = |ts: &[NormalisedToken]| -> Vec<NormalisedToken> {
+        ts.iter().filter(|t| t.start < at).cloned().collect()
+    };
+    if before(&tokens) == before(&fcs) && is_our_numeric_start_split(&tokens, &errors, at, digit) {
+        Ok(())
+    } else {
+        let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
+        Err(format!(
+            "{source:?}: a non-ASCII digit starting a lexeme should be our lex error over \
+             it, then the identifier\n  rust: {} (lex errors {errors:?})\n  fcs:  {}",
+            show(&tokens),
+            show(&fcs),
+        ))
+    }
+}
 
 /// The message of FCS's error for a `LEX_FAILURE` token, which its parser
 /// reports as FS0010 with the grammar's context appended.
@@ -734,18 +806,18 @@ fn grade_category_cell(source: &str) -> Result<CategoryGrade, String> {
 /// each context: lexed, parsed and diagnosed as FCS does.
 #[test]
 fn diff_identifier_class_by_category() {
-    let cells: Vec<(&str, &str, String)> = CATEGORY_CHARS
+    let cells: Vec<(&str, char, &str, String)> = CATEGORY_CHARS
         .iter()
         .flat_map(|&(category, c)| {
             CATEGORY_CONTEXTS
                 .iter()
-                .map(move |&context| (category, context, context.replace('@', &c.to_string())))
+                .map(move |&context| (category, c, context, context.replace('@', &c.to_string())))
         })
         .collect();
-    let graded = crate::common::par_map(cells.len(), |i| grade_category_cell(&cells[i].2));
+    let graded = crate::common::par_map(cells.len(), |i| grade_category_cell(&cells[i].3));
     let (mut rejected, mut trees) = (0, 0);
     let mut failures = Vec::new();
-    for ((category, context, source), result) in cells.iter().zip(graded) {
+    for ((category, c, context, source), result) in cells.iter().zip(graded) {
         let known = CATEGORY_KNOWN.contains(&(*category, *context));
         match result {
             Ok(_) if known => failures.push(format!(
@@ -755,7 +827,11 @@ fn diff_identifier_class_by_category() {
                 rejected += usize::from(g.fcs_rejects);
                 trees += usize::from(g.tree_compared);
             }
-            Err(_) if known => {}
+            Err(_) if known => {
+                if let Err(e) = grade_numeric_start_cell(source, *c) {
+                    failures.push(format!("{category}: {e}"));
+                }
+            }
             Err(e) => failures.push(format!("{category}: {e}")),
         }
     }
