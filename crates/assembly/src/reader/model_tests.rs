@@ -35,7 +35,7 @@ proptest! {
     /// exactly when every position of it is covered, and refused otherwise.
     #[test]
     fn union_holds_the_ranges_once((heap, ranges, query) in heap_ranges_and_query()) {
-        let union = BlobUnion::fill(&heap, &ranges);
+        let union = BlobUnion::fill(&heap, ranges.clone());
         for range in &ranges {
             prop_assert_eq!(union.get(range), &heap[range.clone()]);
         }

@@ -208,7 +208,7 @@ impl<'a> CustomAttributeIndex<'a> {
     /// ranges. The rows no builder took are dropped with the index, and none
     /// of their bytes is copied.
     pub(super) fn finish(self) {
-        let filled = self.union.set(BlobUnion::fill(self.heap, &self.taken));
+        let filled = self.union.set(BlobUnion::fill(self.heap, self.taken));
         assert!(filled.is_ok(), "an index fills its blob union once");
     }
 }

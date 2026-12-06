@@ -600,7 +600,7 @@ impl fmt::Debug for AttributeBlob {
 impl From<Vec<u8>> for AttributeBlob {
     fn from(bytes: Vec<u8>) -> Self {
         let range = 0..bytes.len();
-        let union = BlobUnion::fill(&bytes, std::slice::from_ref(&range));
+        let union = BlobUnion::fill(&bytes, vec![range.clone()]);
         Self::new(Arc::new(OnceLock::from(union)), range)
     }
 }
@@ -615,17 +615,17 @@ pub(crate) struct BlobUnion {
 }
 
 impl BlobUnion {
-    /// The union of `ranges` of `heap`.
+    /// The union of `ranges` of `heap`. The ranges are sorted in place, with
+    /// no scratch of their own: ranges that start together merge in any order.
     ///
     /// # Panics
     ///
     /// If a range does not lie within `heap`.
-    pub(super) fn fill(heap: &[u8], ranges: &[Range<usize>]) -> Self {
-        let mut order: Vec<&Range<usize>> = ranges.iter().collect();
-        order.sort_by_key(|r| r.start);
+    pub(super) fn fill(heap: &[u8], mut ranges: Vec<Range<usize>>) -> Self {
+        ranges.sort_unstable_by_key(|r| r.start);
         let mut runs: Vec<(Range<usize>, usize)> = Vec::new();
         let mut len = 0;
-        for r in order {
+        for r in &ranges {
             assert!(
                 r.start <= r.end && r.end <= heap.len(),
                 "{r:?} outside a heap of {} bytes",
