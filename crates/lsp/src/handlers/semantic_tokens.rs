@@ -54,6 +54,7 @@ use lsp_types::{
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::server::{State, path_extension};
+use std::sync::Arc;
 
 /// The highlight categories this server emits. Declaration order **is** the
 /// legend order: [`Hl::index`] is `self as u32`, which indexes into the
@@ -477,14 +478,14 @@ fn project_tokens(
 /// one buffer in isolation (no project items, no referenced assemblies), so
 /// locals, parameters, and same-file bindings still get classified. Only
 /// implementation files (`.fs` / `.fsx`) — a signature file is not an
-/// [`ImplFile`] and falls through to the lexical layer.
-fn single_file_tokens(state: &mut State, uri: &Uri) -> Option<Vec<SemanticToken>> {
+/// [`ImplFile`] and falls through to the lexical layer. `text` is the
+/// buffer's ([`crate::vfs::Vfs::request_text`]).
+fn single_file_tokens(state: &mut State, uri: &Uri, text: &Arc<str>) -> Option<Vec<SemanticToken>> {
     if !matches!(path_extension(uri).as_deref(), Some("fs" | "fsx")) {
         return None;
     }
-    let text = state.docs.request_text(uri)?;
     // A parse the defines verdict does not decide declines (#1246).
-    let source = state.parse_buffer(uri, &text, FileKind::Impl)?;
+    let source = state.parse_buffer(uri, text, FileKind::Impl)?;
     let recovery = SyntaxRecovery::without_inference();
     let file = ImplFile::cast(source.parse()?.root.clone())?;
     let resolved = resolve_file(
@@ -494,7 +495,7 @@ fn single_file_tokens(state: &mut State, uri: &Uri) -> Option<Vec<SemanticToken>
         &recovery,
     );
     let classify = resolved.token_classifier();
-    Some(sema_tokens(&text, classify))
+    Some(sema_tokens(text, classify))
 }
 
 /// Run the `textDocument/semanticTokens/full` handler. Returns `None` — a
@@ -533,7 +534,7 @@ pub fn handle_watched(
     };
     let data = if let Some(data) = project_tokens(state, &uri, watch)? {
         data
-    } else if let Some(data) = single_file_tokens(state, &uri) {
+    } else if let Some(data) = single_file_tokens(state, &uri, &text) {
         data
     } else {
         semantic_tokens(&text)
