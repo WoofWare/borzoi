@@ -152,6 +152,9 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
     // are the assembly-scoped markers. Empty for a module with no `Assembly` row
     // (no `CustomAttribute` parents that RID, so the index has nothing to give).
     let assembly_attributes = attrs.take(table::ASSEMBLY, 1);
+    // Every position has taken its attributes: fill the buffer their blobs
+    // share. `finish` consumes the index, so nothing can take after it.
+    attrs.finish();
 
     Ok(Types {
         type_defs,

@@ -15,7 +15,7 @@
 
 use std::fmt;
 use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use super::ids::{AssemblyRefId, MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::signature::{CallConv, DecodedMethodSig, ModifiedType, RetType, SigError};
@@ -528,91 +528,56 @@ pub(crate) struct RawAttribute {
     pub(crate) blob: AttributeBlob,
 }
 
-/// A custom attribute's `Value` blob (§II.22.10): a range of a buffer shared
-/// by every attribute of one image.
+/// A custom attribute's `Value` blob (§II.22.10): its range of the image's
+/// `#Blob` heap, read through a buffer shared by every attribute the image
+/// keeps.
 ///
 /// Any number of `CustomAttribute` rows may name one `#Blob` entry, and
 /// entries may overlap, so a copy per row would hold row count × blob size.
-/// [`share`](Self::share) instead copies once each heap byte that some blob
-/// covers, so the attributes of an image hold at most its `#Blob` heap.
+/// The buffer ([`BlobUnion`]) instead holds once each heap byte that some kept
+/// blob covers, so the attributes of an image hold at most its `#Blob` heap,
+/// and nothing of a blob no attribute kept.
+///
+/// The buffer is filled once the image's attributes have all been handed out
+/// ([`BlobUnion::fill`]); the reader never reads a blob before then.
 ///
 /// Equality and `Debug` are over the bytes, never the buffer they sit in.
 #[derive(Clone)]
 pub(crate) struct AttributeBlob {
-    buffer: Arc<Vec<u8>>,
-    /// Within `buffer`, by construction.
-    range: Range<usize>,
+    union: Arc<OnceLock<BlobUnion>>,
+    /// Within the heap, and so within one run of the filled union.
+    heap_range: Range<usize>,
 }
 
 impl AttributeBlob {
+    /// The blob at `heap_range` of a heap whose kept blobs `union` will hold
+    /// once filled.
+    pub(super) fn new(union: Arc<OnceLock<BlobUnion>>, heap_range: Range<usize>) -> Self {
+        Self { union, heap_range }
+    }
+
+    /// Where the blob lies in the image's `#Blob` heap.
+    pub(super) fn heap_range(&self) -> &Range<usize> {
+        &self.heap_range
+    }
+
     /// The blob's bytes.
-    pub(crate) fn bytes(&self) -> &[u8] {
-        &self.buffer[self.range.clone()]
-    }
-
-    /// The buffer the blob is a range of, for tests of what [`Self::share`]
-    /// holds.
-    #[cfg(test)]
-    pub(super) fn buffer(&self) -> &Arc<Vec<u8>> {
-        &self.buffer
-    }
-
-    /// The blobs at `ranges` of `heap`, in order, sharing one buffer that
-    /// holds the union of the ranges: its maximal runs, in heap order, laid end
-    /// to end. Each blob's bytes are its range's bytes of `heap`.
     ///
     /// # Panics
     ///
-    /// If a range does not lie within `heap`.
-    pub(crate) fn share(heap: &[u8], ranges: &[Range<usize>]) -> Vec<Self> {
-        let mut order: Vec<&Range<usize>> = ranges.iter().collect();
-        order.sort_by_key(|r| r.start);
-        // Each run of the union: where it lies in `heap`, and where its copy
-        // starts in the buffer.
-        let mut runs: Vec<(Range<usize>, usize)> = Vec::new();
-        let mut union = 0;
-        for r in order {
-            assert!(
-                r.start <= r.end && r.end <= heap.len(),
-                "{r:?} outside a heap of {} bytes",
-                heap.len()
-            );
-            match runs.last_mut() {
-                Some((run, _)) if r.start <= run.end => {
-                    if r.end > run.end {
-                        union += r.end - run.end;
-                        run.end = r.end;
-                    }
-                }
-                _ => {
-                    runs.push((r.clone(), union));
-                    union += r.len();
-                }
-            }
-        }
-        // Sized exactly before the copy, and shared without another copy: the
-        // buffer is the one allocation of the union's bytes.
-        let mut buffer = Vec::with_capacity(union);
-        for (run, _) in &runs {
-            buffer.extend_from_slice(&heap[run.clone()]);
-        }
-        debug_assert_eq!(buffer.len(), union);
-        let buffer = Arc::new(buffer);
-        ranges
-            .iter()
-            .map(|r| {
-                // The runs are disjoint and sorted, so the one holding `r` is
-                // the last to start at or before it.
-                let i = runs.partition_point(|(run, _)| run.start <= r.start) - 1;
-                let (run, at) = &runs[i];
-                debug_assert!(run.start <= r.start && r.end <= run.end);
-                let start = at + (r.start - run.start);
-                Self {
-                    buffer: Arc::clone(&buffer),
-                    range: start..start + r.len(),
-                }
-            })
-            .collect()
+    /// If the union is not filled yet, or does not hold the blob's range:
+    /// either is the reader handing out a blob it did not account for.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.union
+            .get()
+            .expect("an attribute blob is read only after its union is filled")
+            .get(&self.heap_range)
+    }
+
+    /// The union the blob is read through, for tests of what it holds.
+    #[cfg(test)]
+    pub(super) fn union(&self) -> &BlobUnion {
+        self.union.get().expect("a filled union")
     }
 }
 
@@ -630,15 +595,90 @@ impl fmt::Debug for AttributeBlob {
     }
 }
 
-/// A blob in a buffer of its own, for tests that build attributes by hand.
+/// A blob in a union of its own, for tests that build attributes by hand.
 #[cfg(test)]
 impl From<Vec<u8>> for AttributeBlob {
     fn from(bytes: Vec<u8>) -> Self {
         let range = 0..bytes.len();
-        Self {
-            buffer: Arc::new(bytes),
-            range,
+        let union = BlobUnion::fill(&bytes, std::slice::from_ref(&range));
+        Self::new(Arc::new(OnceLock::from(union)), range)
+    }
+}
+
+/// The union of some ranges of a heap, copied once: its maximal runs, in heap
+/// order, laid end to end in one buffer of exactly their length.
+pub(crate) struct BlobUnion {
+    /// Each run: where it lies in the heap, and where its copy starts in
+    /// `buffer`. Sorted, disjoint and not touching.
+    runs: Vec<(Range<usize>, usize)>,
+    buffer: Vec<u8>,
+}
+
+impl BlobUnion {
+    /// The union of `ranges` of `heap`.
+    ///
+    /// # Panics
+    ///
+    /// If a range does not lie within `heap`.
+    pub(super) fn fill(heap: &[u8], ranges: &[Range<usize>]) -> Self {
+        let mut order: Vec<&Range<usize>> = ranges.iter().collect();
+        order.sort_by_key(|r| r.start);
+        let mut runs: Vec<(Range<usize>, usize)> = Vec::new();
+        let mut len = 0;
+        for r in order {
+            assert!(
+                r.start <= r.end && r.end <= heap.len(),
+                "{r:?} outside a heap of {} bytes",
+                heap.len()
+            );
+            match runs.last_mut() {
+                Some((run, _)) if r.start <= run.end => {
+                    if r.end > run.end {
+                        len += r.end - run.end;
+                        run.end = r.end;
+                    }
+                }
+                _ => {
+                    runs.push((r.clone(), len));
+                    len += r.len();
+                }
+            }
         }
+        // Sized exactly before the copy: the buffer is the one allocation of
+        // the union's bytes.
+        let mut buffer = Vec::with_capacity(len);
+        for (run, _) in &runs {
+            buffer.extend_from_slice(&heap[run.clone()]);
+        }
+        debug_assert_eq!(buffer.len(), len);
+        Self { runs, buffer }
+    }
+
+    /// The bytes of `heap_range` of the heap.
+    ///
+    /// # Panics
+    ///
+    /// If the union does not hold the whole range.
+    pub(crate) fn get(&self, heap_range: &Range<usize>) -> &[u8] {
+        // The runs are disjoint and sorted, so the only one that can hold the
+        // range is the last to start at or before it.
+        let held = self
+            .runs
+            .partition_point(|(run, _)| run.start <= heap_range.start)
+            .checked_sub(1)
+            .map(|i| &self.runs[i])
+            .filter(|(run, _)| heap_range.end <= run.end);
+        let Some((run, at)) = held else {
+            panic!("the blob union does not hold {heap_range:?}");
+        };
+        let start = at + (heap_range.start - run.start);
+        &self.buffer[start..start + heap_range.len()]
+    }
+
+    /// The buffer, for tests of what the union holds.
+    #[cfg(test)]
+    pub(super) fn buffer(&self) -> &Vec<u8> {
+        &self.buffer
     }
 }
 

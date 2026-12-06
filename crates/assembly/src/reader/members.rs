@@ -25,12 +25,14 @@
 //! stored in the data, so one unrepresentable member never aborts the assembly.
 
 use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use super::Error;
 use super::ids::{MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::metadata::MetadataFile;
 use super::model::{
-    AccessDefect, AccessorOwner, AttributeBlob, Constant, DeclSemantics, Event, Field,
+    AccessDefect, AccessorOwner, AttributeBlob, BlobUnion, Constant, DeclSemantics, Event, Field,
     GenericParam, InterfaceMemberImpl, MemberAccess, MemberHandle, MemberRef, MemberRefParent,
     Method, MethodSig, Param, Property, RawAttribute, TypeConstraint, UnclassifiedImpl, Variance,
 };
@@ -133,48 +135,42 @@ pub(super) fn ensure_optimized_layout(tables: &Tables) -> Result<(), Error> {
 // Custom-attribute index
 // ============================================================================
 
-/// The parent tables whose attributes some builder
-/// [`take`](CustomAttributeIndex::take)s. The index keeps the rows on these
-/// alone; [`take`](CustomAttributeIndex::take) refuses any other table.
-pub(super) const TAKEN_PARENTS: [usize; 9] = [
-    table::ASSEMBLY,
-    table::TYPE_DEF,
-    table::METHOD_DEF,
-    table::FIELD,
-    table::PARAM,
-    table::PROPERTY,
-    table::EVENT,
-    table::GENERIC_PARAM,
-    table::GENERIC_PARAM_CONSTRAINT,
-];
-
-/// Every `CustomAttribute` row on a [`TAKEN_PARENTS`] table, grouped by its
-/// parent `(table, rid)`, the
+/// Every `CustomAttribute` row grouped by its parent `(table, rid)`, the
 /// constructor handle resolved once. Consumers [`take`](Self::take) their
 /// position's attributes; each parent is unique, so taking removes the entry.
-pub(super) struct CustomAttributeIndex {
+/// Once every builder has taken its attributes, [`finish`](Self::finish) fills
+/// the buffer the taken blobs share with exactly the heap bytes they cover.
+pub(super) struct CustomAttributeIndex<'a> {
     by_parent: HashMap<(usize, u32), Vec<RawAttribute>>,
+    /// The `#Blob` heap the rows' blobs are ranges of.
+    heap: &'a [u8],
+    /// The buffer every blob of this index is read through, filled by
+    /// [`Self::finish`].
+    union: Arc<OnceLock<BlobUnion>>,
+    /// The heap ranges of the blobs taken so far.
+    taken: Vec<Range<usize>>,
 }
 
-impl CustomAttributeIndex {
+impl<'a> CustomAttributeIndex<'a> {
     /// Walk the `CustomAttribute` table (§II.22.10) once. A null parent is not a
     /// row this reader attaches and is skipped; a parent whose RID dangles past
     /// the end of its table is refused with [`Error::TableIndexOutOfRange`]
     /// rather than stored under an unreachable key and silently dropped. The
     /// constructor (`Type` column) is resolved through [`resolve_attribute_ctor`].
     ///
-    /// The `Value` blobs share one buffer ([`AttributeBlob::share`]), so the
-    /// index holds each `#Blob` heap byte at most once however many rows
-    /// name it. That bound is this index's alone: the reader's other heap
-    /// reads (names, public keys, resources, constants, signatures) still
-    /// materialise an entry once per row that names it (#1340).
+    /// No blob is copied here: each row keeps its heap range, and only the
+    /// blobs some builder takes reach the buffer [`Self::finish`] fills, each
+    /// `#Blob` heap byte once however many rows name it. That bound is this
+    /// index's alone: the reader's other heap reads (names, public keys,
+    /// resources, constants, signatures) still materialise an entry once per
+    /// row that names it (#1340).
     pub(super) fn build(
-        md: &MetadataFile,
+        md: &MetadataFile<'a>,
         tables: &Tables,
         method_starts: &[u32],
     ) -> Result<Self, Error> {
-        let mut rows = Vec::new();
-        let mut blob_ranges = Vec::new();
+        let union = Arc::new(OnceLock::new());
+        let mut by_parent: HashMap<(usize, u32), Vec<RawAttribute>> = HashMap::new();
         for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
             let row = tables.row(table::CUSTOM_ATTRIBUTE, i)?;
             let Some(parent) = tables.decode_coded(Coded::HasCustomAttribute, row.coded(0))? else {
@@ -184,39 +180,36 @@ impl CustomAttributeIndex {
             // table; a dangling parent is a structural defect, refused loudly.
             checked_index(parent.rid, tables.row_count(parent.table))?;
             let ctor = resolve_attribute_ctor(tables, method_starts, row.coded(1))?;
-            let blob = md.blob_range(row.int(2))?;
-            // A row on a parent no builder takes is validated like the rest,
-            // but kept nowhere, so its blob is not copied.
-            if !TAKEN_PARENTS.contains(&parent.table) {
-                continue;
-            }
-            rows.push(((parent.table, parent.rid), ctor));
-            blob_ranges.push(blob);
-        }
-        let blobs = AttributeBlob::share(md.blobs, &blob_ranges);
-        let mut by_parent: HashMap<(usize, u32), Vec<RawAttribute>> = HashMap::new();
-        for ((parent, ctor), blob) in rows.into_iter().zip(blobs) {
+            let blob = AttributeBlob::new(Arc::clone(&union), md.blob_range(row.int(2))?);
             by_parent
-                .entry(parent)
+                .entry((parent.table, parent.rid))
                 .or_default()
                 .push(RawAttribute { ctor, blob });
         }
-        Ok(Self { by_parent })
+        Ok(Self {
+            by_parent,
+            heap: md.blobs,
+            union,
+            taken: Vec::new(),
+        })
     }
 
     /// The attributes on the row at 1-based `rid` of `table`, removing them from
-    /// the index (each parent is consumed by exactly one builder).
-    ///
-    /// # Panics
-    ///
-    /// If `table` is not one of [`TAKEN_PARENTS`], whose rows the index does
-    /// not keep.
+    /// the index (each parent is consumed by exactly one builder). Their blobs
+    /// can be read once the index is [finished](Self::finish).
     pub(super) fn take(&mut self, table: usize, rid: u32) -> Vec<RawAttribute> {
-        assert!(
-            TAKEN_PARENTS.contains(&table),
-            "table {table:#x} is not a parent the attribute index keeps"
-        );
-        self.by_parent.remove(&(table, rid)).unwrap_or_default()
+        let attributes = self.by_parent.remove(&(table, rid)).unwrap_or_default();
+        self.taken
+            .extend(attributes.iter().map(|a| a.blob.heap_range().clone()));
+        attributes
+    }
+
+    /// Fill the buffer the taken blobs share with the union of their heap
+    /// ranges. The rows no builder took are dropped with the index, and none
+    /// of their bytes is copied.
+    pub(super) fn finish(self) {
+        let filled = self.union.set(BlobUnion::fill(self.heap, &self.taken));
+        assert!(filled.is_ok(), "an index fills its blob union once");
     }
 }
 
