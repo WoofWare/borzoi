@@ -288,15 +288,25 @@ fn respond(
     Ok(response.response_result)
 }
 
-/// `answer` with every spelling of `A.fs`'s URI written `<A>`. Only for
-/// buffers that agree: a location in either spelling then names the same
-/// text.
+/// `answer` with each string value that is a spelling of `A.fs`'s URI
+/// written `<A>`: a URI field, whole. Object keys and other strings (a
+/// hover's text, say) are compared as they are. Only for buffers that agree:
+/// a location in either spelling then names the same text.
 fn either_spelling(world: &World, answer: &Value) -> Value {
-    let answer = answer
-        .to_string()
-        .replace(world.a().as_str(), "<A>")
-        .replace(world.alias().as_str(), "<A>");
-    serde_json::from_str(&answer).unwrap()
+    let spellings = [world.a(), world.alias()];
+    match answer {
+        Value::String(s) if spellings.iter().any(|uri| uri.as_str() == s) => json!("<A>"),
+        Value::Array(items) => {
+            Value::Array(items.iter().map(|v| either_spelling(world, v)).collect())
+        }
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(k, v)| (k.clone(), either_spelling(world, v)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 /// The command that regenerates the census's manifest.
