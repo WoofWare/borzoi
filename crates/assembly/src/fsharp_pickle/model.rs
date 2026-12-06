@@ -23,22 +23,104 @@ pub struct PickledCcu {
     pub compile_time_working_dir: String,
     /// FCS's `usesQuotations`.
     pub uses_quotations: bool,
-    /// The finalised OSGN tables. Every slot is populated; the walker
-    /// hard-errors if any slot is left `NewUnlinked`.
+    /// The finalised OSGN tables. Every tycon, typar and anon-info slot is
+    /// populated (the walker hard-errors on one left `NewUnlinked`); a val
+    /// slot may be unlinked ([`PickledVals`]).
     pub tables: PickledOsgnTables,
 }
 
-/// The four OSGN stamp tables emitted by phase-1 decode, dense and
-/// finalised. Produced by `PhaseOneState::finalize` after every slot
-/// has been linked.
+/// The four OSGN stamp tables emitted by phase-1 decode. Produced by
+/// `PhaseOneState::finalize`: the tycon, typar and anon-info tables are
+/// dense, and the val table may hold unlinked slots ([`PickledVals`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickledOsgnTables {
     pub tycons: Vec<PickledEntity>,
     pub typars: Vec<PickledTyparSpecData>,
-    pub vals: Vec<PickledVal>,
+    pub vals: PickledVals,
     /// The anonymous record types the signature mentions, indexed by
     /// [`PickledType::Anon::info`]. Sized by [`PickledHeader::nanoninfos`].
     pub anoninfos: Vec<PickledAnonInfo>,
+}
+
+/// The val OSGN table: one slot per val stamp the header reserved
+/// ([`PickledHeader::nvals`]), each holding the val a `u_Val` declaration
+/// linked into it, or nothing.
+///
+/// FCS's writer allocates a slot for every val it *references*
+/// (`p_osgn_ref`), and can reference a val no pickled module type declares:
+/// in a `module rec` holding an `[<Extension>]` `let` beside a record, the
+/// record's `tcaug_equals` pair is two local references to vals no `u_Val`
+/// links (#1081). FCS's reader accepts such a signature: its `check` only
+/// warns (`pickleMissingDefinition`) and leaves the node `NewUnlinked`, so a
+/// later dereference fails there.
+///
+/// A slot may stay unlinked only while every reference naming it sits in a
+/// `u_tcaug` equality or comparison field ([`PickledTcAug::compare`],
+/// [`PickledTcAug::compare_withc`], [`PickledTcAug::hash_and_equals_withc`],
+/// [`PickledTcAug::equals`]), which nothing reads. A reference anywhere else
+/// may be read as evidence without a dereference (`tcaug.adhoc` publishes a
+/// member by the name pickled beside its reference), so an unlinked slot it
+/// names refuses the signature. Only [`Self::get`] reads a slot, so a
+/// dereference of an unlinked one is an error at the dereference.
+///
+/// Every val a module type lists ([`PickledModulType::vals`]) is linked: the
+/// walker records its index only after linking it.
+///
+/// The other three tables still refuse an unlinked slot
+/// (`PhaseOneState::finalize`), though FCS's `check` warns about them alike:
+/// their slots are dereferenced throughout the projection, which would have to
+/// decline at each such read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickledVals {
+    slots: Vec<Option<PickledVal>>,
+}
+
+impl PickledVals {
+    pub(crate) fn new(slots: Vec<Option<PickledVal>>) -> Self {
+        Self { slots }
+    }
+
+    /// A table whose every slot is linked, in order.
+    #[cfg(test)]
+    pub(crate) fn fully_linked(vals: Vec<PickledVal>) -> Self {
+        Self::new(vals.into_iter().map(Some).collect())
+    }
+
+    /// The number of slots, linked or not: [`PickledHeader::nvals`].
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Whether the table has no slots.
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// The val linked into slot `index`.
+    /// [`ImportError::OsgnIndexOutOfRange`] past the table's end, and
+    /// [`ImportError::OsgnSlotNotLinked`] for a slot no declaration linked.
+    ///
+    /// [`ImportError::OsgnIndexOutOfRange`]: crate::ImportError::OsgnIndexOutOfRange
+    /// [`ImportError::OsgnSlotNotLinked`]: crate::ImportError::OsgnSlotNotLinked
+    pub fn get(&self, index: u32) -> Result<&PickledVal, crate::ImportError> {
+        match self.slots.get(index as usize) {
+            None => Err(crate::ImportError::OsgnIndexOutOfRange {
+                kind: "vals",
+                index,
+                max: self.slots.len(),
+            }),
+            Some(None) => Err(crate::ImportError::OsgnSlotNotLinked {
+                kind: "vals",
+                index,
+            }),
+            Some(Some(val)) => Ok(val),
+        }
+    }
+
+    /// Every linked val, in slot order.
+    pub fn linked(&self) -> impl Iterator<Item = &PickledVal> {
+        self.slots.iter().flatten()
+    }
 }
 
 /// One anonymous record type: FCS's `AnonRecdTypeInfo`, as

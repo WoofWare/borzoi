@@ -118,10 +118,13 @@ pub enum ImportError {
     MalformedPickleHeader { detail: String },
 
     /// An OSGN slot was never linked (`u_osgn_decl` never fired for the
-    /// index). After phase-1 walk completion, every pre-allocated slot
-    /// in `itycons` / `itypars` / `ivals` / `ianoninfos` must have been populated; the
-    /// first unfilled slot raises this. Matches FCS's
-    /// `check` (`TypedTreePickle.fs:1026-1031`).
+    /// index). After phase-1 walk completion, every pre-allocated slot in
+    /// `itycons` / `itypars` / `ianoninfos` must have been populated, and the
+    /// first unfilled slot raises this; FCS's `check`
+    /// (`TypedTreePickle.fs:1026-1031`) only warns. So does a val slot a
+    /// reference names outside a `u_tcaug` equality or comparison field; any
+    /// other val slot may stay unlinked, and raises this only when read
+    /// (`PickledVals::get`).
     OsgnSlotNotLinked { kind: &'static str, index: u32 },
 
     /// Two `u_osgn_decl` calls targeted the same slot with *conflicting*

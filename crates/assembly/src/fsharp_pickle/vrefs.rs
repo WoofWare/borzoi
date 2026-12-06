@@ -70,7 +70,26 @@ pub(crate) fn read_nonlocal_val_ref(
 /// here; the table entry may not be linked yet (the val body
 /// containing this `VRefLocal` could be earlier in walk order than
 /// the val it points at).
+///
+/// A local stamp read here must end up linked
+/// ([`PhaseOneState::val_referenced_outside_augmentation`]); only
+/// [`read_augmentation_vref`] reads one that need not.
 pub(crate) fn read_vref(state: &mut PhaseOneState<'_>) -> Result<PickledVRef, ImportError> {
+    let vref = read_augmentation_vref(state)?;
+    if let PickledVRef::Local(idx) = vref {
+        state.val_referenced_outside_augmentation[idx as usize] = true;
+    }
+    Ok(vref)
+}
+
+/// [`read_vref`] for a `u_tcaug` equality or comparison field
+/// (`tcaug_compare`, `tcaug_compare_withc`, `tcaug_hash_and_equals_withc`,
+/// `tcaug_equals`): a local stamp read here may stay unlinked, as FCS's
+/// writer leaves it for #1081's shape, since nothing reads those fields
+/// ([`crate::fsharp_pickle::model::PickledVals`]).
+pub(crate) fn read_augmentation_vref(
+    state: &mut PhaseOneState<'_>,
+) -> Result<PickledVRef, ImportError> {
     let tag = state.reader.read_byte("u_vref tag")?;
     match tag {
         0 => {

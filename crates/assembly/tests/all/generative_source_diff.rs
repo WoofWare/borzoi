@@ -91,11 +91,14 @@ enum Binding {
     /// exercises the synthetic-unit-parameter strip on the FCS side.
     /// `is_private` exercises the accessibility filter both normalisers
     /// apply (`accessible_from_some_fsharp_code`): a private binding must
-    /// vanish from *both* projections.
+    /// vanish from *both* projections. `is_extension` marks it
+    /// `[<System.Runtime.CompilerServices.Extension>]`, which FCS also copies
+    /// onto the enclosing module; only set when `params` is non-empty.
     Function {
         params: Vec<Ty>,
         ret: Ty,
         is_private: bool,
+        is_extension: bool,
     },
     /// `[<Literal>] let L<i> = <int literal>` — a static literal field on
     /// the module class, which both projectors surface.
@@ -144,6 +147,17 @@ enum ClassMember {
     AutoProperty { ty: Ty, is_private: bool },
 }
 
+/// `type R<j> = { G0: t0; … }` inside a generated module, and its intrinsic
+/// augmentation `type R<j> with <augmentation>` when `augmentation` is
+/// non-empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModuleRecord {
+    /// Non-empty by construction.
+    fields: Vec<Ty>,
+    /// Methods and getter properties with [`CompiledAs::Default`].
+    augmentation: Vec<ClassMember>,
+}
+
 /// One top-level declaration in the generated namespace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Decl {
@@ -182,9 +196,17 @@ enum Decl {
     /// `type T<i> = abstract member M0: t0 * t1 -> ret; …` — an
     /// interface. Empty `methods` renders `interface end`.
     Interface { methods: Vec<(Vec<Ty>, Ty)> },
-    /// `module M<i> = <bindings>`; non-empty by construction (an empty
-    /// module is legal F# but adds nothing).
+    /// `module [rec] M<i> = <records> <bindings> <augmentations>`; `bindings`
+    /// is non-empty by construction (an empty module is legal F# but adds
+    /// nothing). Each record is declared before the bindings and its
+    /// intrinsic augmentation (`type R<j> with …`) after them. A record in a
+    /// recursive module beside an `[<Extension>]` binding is the shape whose
+    /// equality vals FCS pickles without declaring them (#1081). A recursive
+    /// module holds no
+    /// [`Binding::MutableValue`] (FS0874).
     Module {
+        is_rec: bool,
+        records: Vec<ModuleRecord>,
         bindings: Vec<Binding>,
         require_qualified_access: bool,
     },
@@ -254,7 +276,15 @@ fn render_binding(out: &mut String, idx: usize, b: &Binding) {
             params,
             ret,
             is_private,
+            is_extension,
         } => {
+            if *is_extension {
+                assert!(
+                    !params.is_empty(),
+                    "the strategy only marks a function with parameters an extension"
+                );
+                let _ = writeln!(out, "    [<System.Runtime.CompilerServices.Extension>]");
+            }
             let access = if *is_private { "private " } else { "" };
             let params_src = if params.is_empty() {
                 " ()".to_string()
@@ -472,15 +502,61 @@ fn render_decl(out: &mut String, idx: usize, d: &Decl) {
             }
         }
         Decl::Module {
+            is_rec,
+            records,
             bindings,
             require_qualified_access,
         } => {
             if *require_qualified_access {
                 let _ = writeln!(out, "[<RequireQualifiedAccess>]");
             }
-            let _ = writeln!(out, "module M{idx} =");
+            assert!(
+                !is_rec
+                    || !bindings
+                        .iter()
+                        .any(|b| matches!(b, Binding::MutableValue { .. })),
+                "the strategy puts no `let mutable` in a recursive module (FS0874)"
+            );
+            let rec = if *is_rec { "rec " } else { "" };
+            let _ = writeln!(out, "module {rec}M{idx} =");
+            for (ri, r) in records.iter().enumerate() {
+                let fields_src = r
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, ty)| format!("G{i}: {}", render_ty(ty)))
+                    .collect::<Vec<_>>()
+                    .join("; ");
+                let _ = writeln!(out, "    type R{ri} = {{ {fields_src} }}");
+            }
             for (bi, b) in bindings.iter().enumerate() {
                 render_binding(out, bi, b);
+            }
+            for (ri, r) in records.iter().enumerate() {
+                if r.augmentation.is_empty() {
+                    continue;
+                }
+                let _ = writeln!(out, "    type R{ri} with");
+                for (mi, m) in r.augmentation.iter().enumerate() {
+                    assert!(
+                        matches!(
+                            m,
+                            ClassMember::Method {
+                                compiled: CompiledAs::Default,
+                                ..
+                            } | ClassMember::Property {
+                                compiled: CompiledAs::Default,
+                                ..
+                            }
+                        ),
+                        "the strategy only augments with default-compiled methods and properties"
+                    );
+                    let mut member = String::new();
+                    render_class_member(&mut member, mi, m);
+                    for line in member.lines() {
+                        let _ = writeln!(out, "    {line}");
+                    }
+                }
             }
         }
         Decl::Measure => {
@@ -693,19 +769,53 @@ fn smoke_full_vocabulary_agrees() {
                     params: vec![Ty::Int, Ty::Bool],
                     ret: Ty::Float,
                     is_private: false,
+                    is_extension: false,
                 },
                 Binding::Function {
                     params: vec![],
                     ret: Ty::Int,
                     is_private: false,
+                    is_extension: false,
                 },
                 Binding::Function {
                     params: vec![Ty::String],
                     ret: Ty::String,
                     is_private: true,
+                    is_extension: false,
                 },
                 Binding::IntLiteral { value: 42 },
             ],
+            is_rec: false,
+            records: vec![ModuleRecord {
+                fields: vec![Ty::Int],
+                augmentation: vec![ClassMember::Property {
+                    ty: Ty::Int,
+                    is_static: false,
+                    compiled: CompiledAs::Default,
+                }],
+            }],
+            require_qualified_access: false,
+        },
+        // A `module rec` with an `[<Extension>]` `let` beside a record (and,
+        // as in the issue, the record's intrinsic augmentation): FCS pickles
+        // the record's `tcaug_equals` as references to vals it never declares
+        // (#1081).
+        Decl::Module {
+            is_rec: true,
+            records: vec![ModuleRecord {
+                fields: vec![Ty::Int],
+                augmentation: vec![ClassMember::Property {
+                    ty: Ty::Int,
+                    is_static: false,
+                    compiled: CompiledAs::Default,
+                }],
+            }],
+            bindings: vec![Binding::Function {
+                params: vec![Ty::String],
+                ret: Ty::String,
+                is_private: false,
+                is_extension: true,
+            }],
             require_qualified_access: false,
         },
         Decl::Measure,
@@ -750,12 +860,17 @@ fn binding_strategy() -> impl Strategy<Value = Binding> {
         (
             prop::collection::vec(ty_strategy(), 0..3),
             ty_strategy(),
+            any::<bool>(),
             any::<bool>()
         )
-            .prop_map(|(params, ret, is_private)| Binding::Function {
-                params,
-                ret,
-                is_private,
+            .prop_map(|(params, ret, is_private, is_extension)| {
+                let is_extension = is_extension && !params.is_empty();
+                Binding::Function {
+                    params,
+                    ret,
+                    is_private,
+                    is_extension,
+                }
             }),
         any::<i32>().prop_map(|value| Binding::IntLiteral { value }),
     ]
@@ -824,6 +939,49 @@ fn without_byref_receiver_property(m: ClassMember) -> ClassMember {
         },
         other => other,
     }
+}
+
+/// A record inside a module: its fields, and the methods and getter
+/// properties of its intrinsic augmentation (none when empty), each with
+/// [`CompiledAs::Default`].
+fn module_record_strategy() -> impl Strategy<Value = ModuleRecord> {
+    (
+        prop::collection::vec(ty_strategy(), 1..3),
+        prop::collection::vec(method_or_property_strategy(), 0..3),
+    )
+        .prop_map(|(fields, augmentation)| ModuleRecord {
+            fields,
+            augmentation: augmentation
+                .into_iter()
+                .map(|m| match m {
+                    ClassMember::Method {
+                        params,
+                        ret,
+                        is_static,
+                        is_private,
+                        compiled: _,
+                    } => ClassMember::Method {
+                        params,
+                        ret,
+                        is_static,
+                        is_private,
+                        compiled: CompiledAs::Default,
+                    },
+                    ClassMember::Property {
+                        ty,
+                        is_static,
+                        compiled: _,
+                    } => ClassMember::Property {
+                        ty,
+                        is_static,
+                        compiled: CompiledAs::Default,
+                    },
+                    ClassMember::AutoProperty { .. } => {
+                        unreachable!("method_or_property_strategy yields no auto-property")
+                    }
+                })
+                .collect(),
+        })
 }
 
 fn class_member_strategy() -> impl Strategy<Value = ClassMember> {
@@ -900,11 +1058,27 @@ fn decl_strategy() -> impl Strategy<Value = Decl> {
         )
         .prop_map(|methods| Decl::Interface { methods }),
         (
+            any::<bool>(),
+            prop::collection::vec(module_record_strategy(), 0..3),
             prop::collection::vec(binding_strategy(), 1..5),
             any::<bool>()
         )
-            .prop_map(|(bindings, require_qualified_access)| {
+            .prop_map(|(is_rec, records, bindings, require_qualified_access)| {
+                // A recursive module cannot hold a `let mutable` (FS0874).
+                let bindings = if is_rec {
+                    bindings
+                        .into_iter()
+                        .map(|b| match b {
+                            Binding::MutableValue { ty } => Binding::Value { ty },
+                            other => other,
+                        })
+                        .collect()
+                } else {
+                    bindings
+                };
                 Decl::Module {
+                    is_rec,
+                    records,
                     bindings,
                     require_qualified_access,
                 }

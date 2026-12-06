@@ -966,15 +966,7 @@ fn module_extension_member_names(
 ) -> Result<Vec<String>, ImportError> {
     let mut names = Vec::new();
     for &vi in val_indices {
-        let v = pickled
-            .tables
-            .vals
-            .get(vi as usize)
-            .ok_or(ImportError::OsgnIndexOutOfRange {
-                kind: "val (extension-member index)",
-                index: vi,
-                max: pickled.tables.vals.len(),
-            })?;
+        let v = pickled.tables.vals.get(vi)?;
         let is_extension = (v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER) != 0;
         let is_instance = v
             .member_info
@@ -1299,15 +1291,7 @@ fn module_member_vals(
 ) -> Result<Vec<ModuleMemberVal>, ImportError> {
     let mut out = Vec::new();
     for &vi in val_indices {
-        let v = pickled
-            .tables
-            .vals
-            .get(vi as usize)
-            .ok_or(ImportError::OsgnIndexOutOfRange {
-                kind: "val (module-member index)",
-                index: vi,
-                max: pickled.tables.vals.len(),
-            })?;
+        let v = pickled.tables.vals.get(vi)?;
         let is_extension = (v.flags & VAL_FLAGS_IS_EXTENSION_MEMBER) != 0;
         if v.member_info.is_some() && !is_extension {
             continue;
@@ -3876,13 +3860,7 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
         &mut path,
         &mut |stamp, entity, is_root, namespace, type_chain| {
             for &vi in &entity.module_type.vals {
-                let v = pickled.tables.vals.get(vi as usize).ok_or(
-                    ImportError::OsgnIndexOutOfRange {
-                        kind: "val (type member doc keys)",
-                        index: vi,
-                        max: pickled.tables.vals.len(),
-                    },
-                )?;
+                let v = pickled.tables.vals.get(vi)?;
                 if let Some(info) = &v.member_info {
                     member_vals
                         .entry(info.apparent_parent.clone())
@@ -4766,13 +4744,7 @@ pub(crate) fn apply_member_measures(
         &mut path,
         &mut |stamp, entity, is_root, _namespace, _type_chain| {
             for &vi in &entity.module_type.vals {
-                let v = pickled.tables.vals.get(vi as usize).ok_or(
-                    ImportError::OsgnIndexOutOfRange {
-                        kind: "val (member measures)",
-                        index: vi,
-                        max: pickled.tables.vals.len(),
-                    },
-                )?;
+                let v = pickled.tables.vals.get(vi)?;
                 if let Some(info) = &v.member_info {
                     member_vals.push((info.apparent_parent.clone(), vi));
                 }
@@ -4800,7 +4772,7 @@ pub(crate) fn apply_member_measures(
             {
                 let mut scan = MeasureScan::default();
                 for &vi in &entity.module_type.vals {
-                    let v = &pickled.tables.vals[vi as usize];
+                    let v = pickled.tables.vals.get(vi)?;
                     scan.scan(pickled, &local_fqns, &v.ty, v.access.is_empty())?;
                 }
                 targets.insert(
@@ -4896,7 +4868,7 @@ pub(crate) fn apply_member_measures(
         let Some(target) = stamp.and_then(|s| targets.get_mut(&s)) else {
             continue;
         };
-        let v = &pickled.tables.vals[vi as usize];
+        let v = pickled.tables.vals.get(vi)?;
         target
             .scan
             .scan(pickled, &local_fqns, &v.ty, v.access.is_empty())?;
@@ -4933,8 +4905,8 @@ mod tests {
         PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
         PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
         PickledTyconObjModelKind, PickledTyconRepr, PickledTyparReprInfo, PickledTyparSpecData,
-        PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo, PickledXmlDoc, TupleKind,
-        TyparKind,
+        PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo, PickledVals, PickledXmlDoc,
+        TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5249,7 +5221,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, minilibfs, m, kg],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         }
@@ -5322,7 +5294,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, demo, point],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         }
@@ -5825,7 +5797,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, ns, m, kg],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };
@@ -5911,7 +5883,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, myapp, units, m],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };
@@ -5974,7 +5946,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, ns, units, m],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };
@@ -6030,7 +6002,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, ns, m],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };
@@ -6103,7 +6075,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, minilibfs, record],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };
@@ -6228,7 +6200,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons,
                 typars: Vec::new(),
-                vals,
+                vals: PickledVals::fully_linked(vals),
                 anoninfos: Vec::new(),
             },
         }
@@ -6817,7 +6789,7 @@ mod tests {
             matches!(
                 err,
                 ImportError::OsgnIndexOutOfRange {
-                    kind: "val (module-member index)",
+                    kind: "vals",
                     index: 7,
                     max: 0,
                 }
@@ -8139,7 +8111,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, ns, generic],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };
@@ -8671,7 +8643,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, ns, teq, helpers],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         }
@@ -8753,7 +8725,7 @@ mod tests {
             tables: PickledOsgnTables {
                 tycons: vec![root, collision, u],
                 typars: Vec::new(),
-                vals: Vec::new(),
+                vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
             },
         };

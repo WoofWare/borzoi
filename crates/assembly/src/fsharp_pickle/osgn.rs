@@ -8,8 +8,8 @@
 //! entity/typar/val mutual-reference cycle. `LinkNode` overwrites the stub
 //! *unconditionally*, so a stamp may be linked more than once (the same
 //! generalised node pickled inline in several `TType_forall`s); post-walk,
-//! FCS only validates that no stub is left *un*linked (`:1026-1031`), not
-//! that each was linked once.
+//! FCS's `check` (`:1026-1031`) only *warns* about a stub left unlinked
+//! (`pickleMissingDefinition`), and never asks that each was linked once.
 //!
 //! Rust port:
 //!
@@ -28,7 +28,7 @@
 use crate::error::ImportError;
 use crate::fsharp_pickle::model::{
     PickledAnonInfo, PickledEntity, PickledHeader, PickledOsgnTables, PickledTyparSpecData,
-    PickledVal,
+    PickledVal, PickledVals,
 };
 use crate::fsharp_pickle::reader::PickleReader;
 
@@ -138,9 +138,9 @@ impl<T> OsgnTable<T> {
             })
     }
 
-    /// Consume the table and assert every slot was linked. Matches
-    /// FCS's `check` (`:1026-1031`). Returns the dense `Vec<T>` for
-    /// downstream consumers.
+    /// Consume the table and assert every slot was linked: stricter than
+    /// FCS's `check` (`:1026-1031`), which only warns. Returns the dense
+    /// `Vec<T>` for downstream consumers.
     pub(crate) fn finalize(self) -> Result<Vec<T>, ImportError> {
         let kind = self.kind;
         self.slots
@@ -189,6 +189,11 @@ pub(crate) struct PhaseOneState<'a> {
     /// Length of the phase-2 `simpletys` table; see
     /// [`Self::nlerefs_len`].
     pub(crate) simpletys_len: usize,
+    /// One flag per val slot: whether a local val reference outside a
+    /// `u_tcaug` equality or comparison field names it
+    /// ([`crate::fsharp_pickle::vrefs::read_vref`]). Such a slot must be
+    /// linked ([`Self::finalize`]).
+    pub(crate) val_referenced_outside_augmentation: Vec<bool>,
 }
 
 impl<'a> PhaseOneState<'a> {
@@ -238,6 +243,7 @@ impl<'a> PhaseOneState<'a> {
             ccu_refs_len: header.ccu_refs.len(),
             nlerefs_len: header.nlerefs.len(),
             simpletys_len: header.simpletys.len(),
+            val_referenced_outside_augmentation: vec![false; header.nvals as usize],
         })
     }
 
@@ -265,6 +271,7 @@ impl<'a> PhaseOneState<'a> {
             ccu_refs_len: 256,
             nlerefs_len: 256,
             simpletys_len: 256,
+            val_referenced_outside_augmentation: vec![false; nvals],
         }
     }
 
@@ -330,13 +337,31 @@ impl<'a> PhaseOneState<'a> {
         Ok(out)
     }
 
-    /// Finalise the four tables into dense vectors. Errors if any
-    /// slot was never linked.
+    /// Finalise the four tables. A val slot may stay unlinked when no
+    /// reference names it outside a `u_tcaug` equality or comparison field
+    /// ([`PickledVals`] says why); any other unlinked slot is
+    /// [`ImportError::OsgnSlotNotLinked`].
     pub(crate) fn finalize(self) -> Result<PickledOsgnTables, ImportError> {
+        let tycons = self.itycons.finalize()?;
+        let typars = self.itypars.finalize()?;
+        for (index, (slot, referenced)) in self
+            .ivals
+            .slots
+            .iter()
+            .zip(&self.val_referenced_outside_augmentation)
+            .enumerate()
+        {
+            if slot.is_none() && *referenced {
+                return Err(ImportError::OsgnSlotNotLinked {
+                    kind: "vals",
+                    index: index as u32,
+                });
+            }
+        }
         Ok(PickledOsgnTables {
-            tycons: self.itycons.finalize()?,
-            typars: self.itypars.finalize()?,
-            vals: self.ivals.finalize()?,
+            tycons,
+            typars,
+            vals: PickledVals::new(self.ivals.slots),
             anoninfos: self.ianoninfos.finalize()?,
         })
     }
@@ -442,6 +467,57 @@ mod tests {
         tbl.link(1, 12).unwrap();
         tbl.link(2, 13).unwrap();
         assert_eq!(tbl.finalize().unwrap(), vec![11, 12, 13]);
+    }
+
+    /// A state whose tables hold the given numbers of slots, none linked.
+    fn unlinked_state(
+        ntycons: usize,
+        ntypars: usize,
+        nvals: usize,
+        nanoninfos: usize,
+    ) -> PhaseOneState<'static> {
+        let mut state =
+            PhaseOneState::with_capacities(PickleReader::new(&[]), ntycons, ntypars, nvals);
+        state.ianoninfos = OsgnTable::new("anoninfos", nanoninfos);
+        state
+    }
+
+    /// FCS's `check` warns about an unlinked node of any table rather than
+    /// refusing the signature. A val slot decodes unlinked, and reads as
+    /// `OsgnSlotNotLinked`; an unlinked slot of the other three tables still
+    /// refuses the signature.
+    #[test]
+    fn finalize_keeps_an_unlinked_val_slot_and_refuses_any_other() {
+        let tables = unlinked_state(0, 0, 1, 0)
+            .finalize()
+            .expect("an unlinked val slot decodes");
+        assert_eq!(tables.vals.len(), 1);
+        assert_eq!(tables.vals.linked().count(), 0);
+        match tables.vals.get(0) {
+            Err(ImportError::OsgnSlotNotLinked {
+                kind: "vals",
+                index: 0,
+            }) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+        match tables.vals.get(1) {
+            Err(ImportError::OsgnIndexOutOfRange {
+                kind: "vals",
+                index: 1,
+                max: 1,
+            }) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+        for (state, kind) in [
+            (unlinked_state(1, 0, 0, 0), "tycons"),
+            (unlinked_state(0, 1, 0, 0), "typars"),
+            (unlinked_state(0, 0, 0, 1), "anoninfos"),
+        ] {
+            match state.finalize() {
+                Err(ImportError::OsgnSlotNotLinked { kind: k, index: 0 }) if k == kind => {}
+                other => panic!("an unlinked {kind} slot must refuse: {other:?}"),
+            }
+        }
     }
 
     #[test]
