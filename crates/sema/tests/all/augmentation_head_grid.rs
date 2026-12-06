@@ -29,9 +29,11 @@
 //!
 //! Every program checks cleanly in FCS, and its call binds the extension
 //! exactly where the placement brings it into scope, so each cell asks the
-//! question it names. Every commit we make in the calling file, in the
-//! main map and the attribute map, is certain-implies-exact against FCS's
-//! record at its range, except a known commit of the intrinsic at the call
+//! question it names. Every answer but a deferral that we give in the
+//! calling file, in the main map and the attribute map, is
+//! certain-implies-exact against FCS's records at its range, definitions
+//! included (an `Unresolved` agrees with none, since every program is
+//! clean), except a known commit of the intrinsic at the call
 //! in the cells [`unclaimed`] names; every binder FCS declares in any file is
 //! one the walk interns or declines; the qualified same-module control calls
 //! and a same-file `[<AutoOpen>]` must commit, so the grid cannot pass by
@@ -556,25 +558,14 @@ fn every_augmentation_head_agrees_with_fcs() {
                 .collect()
         };
         // Certain-implies-exact at every range we commit in the calling file.
+        // `Unresolved` claims a name is absent, and every program checks
+        // cleanly, so it agrees with nothing and always fails.
         let mut wrong_call = false;
         for (range, res) in proj.file(probe_idx).resolutions() {
             if matches!(res, Resolution::Deferred(_)) {
                 continue;
             }
             let at = records_at(*range);
-            // `Unresolved` claims the name is absent, wrong wherever FCS
-            // resolved it.
-            if matches!(res, Resolution::Unresolved) {
-                if let Some(u) = at.first() {
-                    failures.push(format!(
-                        "  {} [UNRESOLVED at {range:?}]\n    FCS:  {}\n    files: {:?}",
-                        cell.label,
-                        render_fcs(Some(u)),
-                        cell.files
-                    ));
-                }
-                continue;
-            }
             if at
                 .iter()
                 .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u))
@@ -605,13 +596,9 @@ fn every_augmentation_head_agrees_with_fcs() {
             if matches!(res, Resolution::Deferred(_)) {
                 continue;
             }
-            let at = records_at(*range);
-            let agreed = match res {
-                Resolution::Unresolved => at.is_empty(),
-                _ => at
-                    .iter()
-                    .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)),
-            };
+            let agreed = records_at(*range)
+                .iter()
+                .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u));
             if !agreed {
                 failures.push(format!(
                     "  {} [WRONG ATTRIBUTE at {range:?}]\n    ours: {res:?}\n    files: {:?}",
