@@ -1222,18 +1222,20 @@ fn control_source(n: usize) -> (String, Probe) {
 }
 
 /// The cells FCS must bind to the extension: the plain shape of each kind
-/// and style, reached by an `open` of what holds it. A fixture that stops
-/// producing extensions fails here instead of passing vacuously.
+/// and style, under every [`Renamed`], reached by an `open` of what holds it
+/// (or, for a C#-style container in a namespace, from inside that
+/// namespace). A fixture that stops producing extensions fails here instead
+/// of passing vacuously. A `[<CompiledName>]` moves the metadata name off the
+/// one a call spells (#892), so the renamed cells are pinned too.
 fn liveness(cell: Cell) -> bool {
     cell.drop == Drop::No
-        && cell.renamed == Renamed::No
         && cell.target == Target::Receiver
         && cell.container == Container::Plain
         && cell.synth == Synth::No
         && match cell.style {
             Style::CsMarked => {
                 cell.home == Home::Namespace
-                    && cell.reach == Reach::OpenNamespace
+                    && matches!(cell.reach, Reach::OpenNamespace | Reach::Enclosing)
                     && (cell.kind == Kind::Method || cell.attr_on == AttrOn::Accessor)
             }
             Style::FsOptional => cell.home == Home::Module && cell.reach == Reach::OpenModule,
