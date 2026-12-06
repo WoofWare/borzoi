@@ -23,6 +23,7 @@ intrinsic_augmentation	found entities=2 extensions=0 auto-opens=[]; D1 held
 lang_version_9	found entities=2 extensions=0 auto-opens=[]; D1 held
 line_directive	refused LineDirective
 line_directive_shaped_string	found entities=3 extensions=0 auto-opens=[]; D1 held
+literal_attribute_argument	found entities=2 extensions=0 auto-opens=[]; D1 held
 module_abbreviation	found entities=2 extensions=0 auto-opens=[]; D1 held
 module_header	found entities=4 extensions=0 auto-opens=[]; D1 held
 module_nested_deep	found entities=5 extensions=0 auto-opens=[]; D1 held
@@ -39,10 +40,11 @@ namespace_rec	found entities=3 extensions=0 auto-opens=[]; D1 held
 namespace_two_files	found entities=4 extensions=0 auto-opens=[]; D1 held
 rec_augmentation_alone	found entities=3 extensions=0 auto-opens=[]; D1 held
 rec_extension_alone	found entities=2 extensions=1 auto-opens=[]; D1 held
+rec_extension_and_augmentation	found entities=3 extensions=1 auto-opens=[]; D1 held
 reference_library	found entities=3 extensions=0 auto-opens=[]; D1 held
 signature_pair_hiding	found entities=3 extensions=0 auto-opens=[]; D1 held
 type_generic_and_measures	found entities=7 extensions=0 auto-opens=[]; D1 held
 type_kinds	found entities=9 extensions=0 auto-opens=[]; D1 held
 type_provider_assembly	refused ReadsDll
 type_provider_assembly_failing	refused MayReadDll
-undecodable_rec_extension_and_augmentation	unknown undecodable (osgn vals slot 9 was never linked by u_osgn_decl); D1 held
+undecodable_conditional_attribute_argument	unknown undecodable (unsupported pickle expression tag 9 in u_attrib_expr orig (u_expr opcodes are not legal in the signature stream)); D1 held

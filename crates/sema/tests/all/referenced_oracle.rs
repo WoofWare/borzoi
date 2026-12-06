@@ -299,7 +299,17 @@ fn witness_cells() -> Vec<(&'static str, GraphCell)> {
             ),
         ),
         (
-            "undecodable_rec_extension_and_augmentation",
+            "undecodable_conditional_attribute_argument",
+            one(
+                "namespace Cond\n[<System.ComponentModel.DefaultValue(if true then 1 else 2)>]\ntype T = { X: int }\n",
+            ),
+        ),
+        (
+            "literal_attribute_argument",
+            one("namespace Cond\n[<System.ComponentModel.DefaultValue(1)>]\ntype T = { X: int }\n"),
+        ),
+        (
+            "rec_extension_and_augmentation",
             one(
                 "module M\nmodule rec Item =\n    type R = { X: int }\n    [<System.Runtime.CompilerServices.Extension>]\n    let f591 (s: string) = s\n    type R with\n        member x.P = 1\n",
             ),
@@ -406,8 +416,8 @@ fn witnesses(excuse: Excuse) -> (Witness, Witness) {
             (Witness::UnnamedReference, Witness::Cell("namespace"))
         }
         Excuse::Undecodable => (
-            Witness::Cell("undecodable_rec_extension_and_augmentation"),
-            Witness::Cell("rec_extension_alone"),
+            Witness::Cell("undecodable_conditional_attribute_argument"),
+            Witness::Cell("literal_attribute_argument"),
         ),
         Excuse::AutoOpenSplit => (
             Witness::Cell("assembly_auto_open_local_namesake"),

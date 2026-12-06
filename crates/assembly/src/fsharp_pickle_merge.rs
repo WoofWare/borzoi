@@ -6789,7 +6789,7 @@ mod tests {
             matches!(
                 err,
                 ImportError::OsgnIndexOutOfRange {
-                    kind: "val (module-member index)",
+                    kind: "vals",
                     index: 7,
                     max: 0,
                 }
