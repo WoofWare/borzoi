@@ -29,6 +29,7 @@ use borzoi::batch::SHAREABLE;
 use borzoi::inbox::Watch;
 use borzoi::paths::{lexically_normalize, paths_equal};
 use borzoi::position::LineIndex;
+use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::server::{Dispatch, State, handle_request};
 use borzoi::uri::UriExt as _;
 use borzoi_oracle_harness::hostile::{Dimension, coverage, source};
@@ -42,20 +43,27 @@ use lsp_types::request::{
 use serde_json::{Value, json};
 
 use crate::common::host_fs::HostPath as _;
+use crate::common::{ensure_system_runtime_dll, minimal_assets_json, workspace};
 
 /// What `A.fs` can hold, each moving `x` or the text's length, as the
-/// coalescing world's versions do.
+/// coalescing world's versions do. The last gives member completion a
+/// receiver (`x.`, a `System.String`) that the project's referenced
+/// `System.Runtime` resolves.
 const A_TEXTS: [&str; 3] = [
     "module A\n\nlet x = 1\n",
     "module A\n\n// moved\n\nlet x = 1.0\n",
-    "module A\n\nlet x = [ 1 ]\nlet w = x.Length\n",
+    "module A\n\nlet x = \"hi\"\nlet w = x.Length\n",
 ];
 
 const B_TEXT: &str = "module B\n\nlet y = A.x\n";
 
+/// A project `P` compiling `A.fs` then `B.fs`, "restored" against a
+/// framework pack holding the real `System.Runtime.dll`, as
+/// [`crate::common::runtime_project_state_in`] lays one out.
 struct World {
     _dir: tempfile::TempDir,
     project: PathBuf,
+    dotnet_root: PathBuf,
 }
 
 impl World {
@@ -66,7 +74,18 @@ impl World {
             .expect("a temporary directory");
         let root = dir.path().host_canonicalize().expect("canonical root");
         let project = root.join("P");
-        std::fs::create_dir_all(&project).unwrap();
+        std::fs::create_dir_all(project.join("obj")).unwrap();
+        let dotnet_root = root.join("dotnet");
+        let pack = dotnet_root.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0");
+        std::fs::create_dir_all(&pack).unwrap();
+        std::fs::copy(ensure_system_runtime_dll(), pack.join("System.Runtime.dll")).unwrap();
+        let packages = root.join("pkgs");
+        std::fs::create_dir_all(&packages).unwrap();
+        std::fs::write(
+            project.join("obj/project.assets.json"),
+            minimal_assets_json(&packages),
+        )
+        .unwrap();
         std::fs::write(
             project.join("P.fsproj"),
             "<Project>\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n    <Compile Include=\"B.fs\" />\n  </ItemGroup>\n</Project>\n",
@@ -74,7 +93,11 @@ impl World {
         .unwrap();
         std::fs::write(project.join("A.fs"), A_TEXTS[0]).unwrap();
         std::fs::write(project.join("B.fs"), B_TEXT).unwrap();
-        World { _dir: dir, project }
+        World {
+            _dir: dir,
+            project,
+            dotnet_root,
+        }
     }
 
     fn path(&self, file: &str) -> PathBuf {
@@ -113,6 +136,10 @@ impl World {
     /// A server with `buffers` open, in order.
     fn state(&self, buffers: &[(&Uri, &str)]) -> State {
         let mut state = State::new();
+        state.workspace = workspace(SdkDiscoveryEnv {
+            dotnet_root: Some(self.dotnet_root.clone()),
+            ..SdkDiscoveryEnv::default()
+        });
         for (uri, text) in buffers {
             state.docs.insert((*uri).clone(), (*text).to_owned());
         }
@@ -376,8 +403,9 @@ fn pairs(draw: Draw) -> Vec<Pair> {
 #[derive(Default)]
 struct Tally {
     failures: Vec<String>,
-    /// Answers with a result on the later buffer while both are open.
-    answered: usize,
+    /// Answers with a result on the later buffer while both are open, by
+    /// method.
+    answered: BTreeMap<String, usize>,
     /// Declines on the later buffer where it alone has a result.
     declined: usize,
 }
@@ -479,7 +507,8 @@ fn check(
                 got == alone
             };
             if agrees {
-                tally.answered += usize::from(!got.is_null());
+                *tally.answered.entry(method.to_owned()).or_default() +=
+                    usize::from(!got.is_null());
             } else {
                 tally.failures.push(format!(
                     "{method} on the later buffer at {position:?}, {case}:\n  both open: {got:?}\n  alone:     {alone:?}"
@@ -591,11 +620,15 @@ fn run(draw: Draw) {
             .collect::<Vec<_>>()
             .join("\n")
     );
-    // Not vacuous: a later buffer still gets answers, and some request
-    // there declines that has an answer alone.
-    assert!(
-        answered > 0 && declined > 0,
-        "answered {answered}, declined {declined}"
-    );
+    // Not vacuous: every method answers on a later buffer, so its one-buffer
+    // control has an answer to lose, and some request there declines that
+    // has an answer alone.
+    for &(method, _) in &methods {
+        assert!(
+            answered.get(method).is_some_and(|n| *n > 0),
+            "{method} never answered on a later buffer: {answered:?}"
+        );
+    }
+    assert!(declined > 0, "declined {declined}");
     census.finish(REGENERATE);
 }
