@@ -18,10 +18,14 @@
 //! class, a class with a `[<CompiledName>]`, a union case, a value beside
 //! a nested module of the same name, and a value whose quoted name holds a dot
 //! (``` ``Nested.f`` ```) beside a nested module spelling the same path, which
-//! also holds a class named as the innermost module's own; each
+//! also holds a class named as the innermost module's own, and two classes
+//! whose `[<CompiledName>]`s (``Nested`0``, ``Nested`1``) carry an arity
+//! suffix their parameter count does not; each
 //! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
-//! the shape that found the gap) ride along.
+//! the shape that found the gap) ride along. An operator is outside the
+//! grid: the comparator rejects a correct one under a suffixed module, since
+//! FCS's structural leaf is its display name (#1348).
 //!
 //! Every graded record names a [`Target`] the generator knows by construction,
 //! and both sides are held to it before the comparator is: FCS's structural
@@ -274,6 +278,12 @@ impl Cell {
             "module Nested =",
             "    let f = 4",
             "    type T() = class end",
+            "[<CompiledName(\"Nested`0\")>]",
+            "type NestedZero() =",
+            "    static member f = 5",
+            "[<CompiledName(\"Nested`1\")>]",
+            "type NestedOne() =",
+            "    static member f = 6",
         ] {
             writeln!(out, "{indent}{decl}").unwrap();
         }
@@ -426,6 +436,22 @@ impl Cell {
                 ") = x",
             ),
         ]);
+        // Non-generic classes whose compiled names carry a literal arity
+        // suffix: each strips, as a metadata name, to the module `Nested`'s.
+        for (tag, ty, compiled) in [
+            ("z0", "NestedZero", "Nested`0"),
+            ("z1", "NestedOne", "Nested`1"),
+        ] {
+            lines.push(line(
+                &format!("{label}_{tag}"),
+                " = ",
+                &with(&[
+                    (ty, self.target(inner.clone(), ty, Sort::Type)),
+                    ("f", self.target(nested(compiled), "f", Sort::Value)),
+                ]),
+                "",
+            ));
+        }
         lines
     }
 }
@@ -499,7 +525,15 @@ fn fsharp_core_lines() -> Vec<Line> {
 /// `None` for a resolution outside a referenced assembly.
 fn our_target(env: &AssemblyEnv, res: Resolution) -> Option<Target> {
     let names = |chain: &[borzoi_sema::EntityHandle]| -> Vec<String> {
-        chain.iter().map(|h| env.entity(*h).name.clone()).collect()
+        chain
+            .iter()
+            .map(|h| {
+                env.entity(*h)
+                    .compiled_name()
+                    .expect("every entity of the grid is read from a row")
+                    .to_string()
+            })
+            .collect()
     };
     let (enclosing_of, leaf, sort) = match res {
         Resolution::Entity(handle) => {
@@ -726,10 +760,20 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
             failures.push(format!("  {key} [NO FCS RECORD]"));
             continue;
         };
-        if at
-            .iter()
-            .any(|o| o.full_name != u.full_name || o.kind != u.kind || o.start != u.start)
-        {
+        let identity = |o: &NormalisedProjectUse| {
+            (
+                o.start,
+                o.assembly.clone(),
+                o.full_name.clone(),
+                o.kind.clone(),
+                o.name.clone(),
+                o.declaring_namespace.clone(),
+                o.declaring_path.clone(),
+                o.is_constructor,
+                o.generic_arity,
+            )
+        };
+        if at.iter().any(|o| identity(o) != identity(u)) {
             failures.push(format!("  {key} [AMBIGUOUS FCS RECORDS] {at:?}"));
             continue;
         }

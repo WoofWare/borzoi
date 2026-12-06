@@ -5973,7 +5973,10 @@ mod tests {
         let mut outer = fixture_entity("Outer", EntityKind::Class, 1, &[]);
         // A nested type re-declares its encloser's type parameters in ECMA-335,
         // so `Inner` carries arity 1 without spelling one of its own.
-        outer.nested_types = vec![fixture_entity("Inner", EntityKind::Class, 1, &["Empty"])];
+        outer.nested_types = vec![borzoi_assembly::Entity {
+            metadata_name: Some("Inner".to_string()),
+            ..fixture_entity("Inner", EntityKind::Class, 1, &["Empty"])
+        }];
         AssemblyEnv::from_entities(vec![
             generic_holder,
             plain_holder,
@@ -6017,7 +6020,13 @@ mod tests {
             is_struct: false,
             is_auto_open: false,
             is_require_qualified_access: false,
-            metadata_name: Some(name.to_string()),
+            // A top-level row's name, as ECMA-335 mangles it; a nested
+            // fixture whose own parameter count differs sets its own.
+            metadata_name: Some(if arity == 0 {
+                name.to_string()
+            } else {
+                format!("{name}`{arity}")
+            }),
             marker_compiled_name: None,
             is_no_equality: false,
             is_no_comparison: false,
@@ -6335,7 +6344,10 @@ mod tests {
     #[test]
     fn a_nested_constructors_rendering_names_its_type() {
         let mut outer = fixture_entity("Outer", EntityKind::Class, 2, &[]);
-        outer.nested_types = vec![fixture_entity("Inner", EntityKind::Class, 2, &[])];
+        outer.nested_types = vec![borzoi_assembly::Entity {
+            metadata_name: Some("Inner".to_string()),
+            ..fixture_entity("Inner", EntityKind::Class, 2, &[])
+        }];
         let env = AssemblyEnv::from_entities(vec![outer]);
         let outer_handle = fixture_handle(&env, "Outer", 2, false);
         let inner = env
@@ -6377,6 +6389,8 @@ mod tests {
     fn a_compiled_name_still_names_the_entity_we_resolved() {
         let mut renamed = fixture_entity("ClrHolder", EntityKind::Union, 1, &["Case"]);
         renamed.source_name = Some("SourceHolder".to_string());
+        // A `[<CompiledName>]` is the row's name verbatim, with no suffix added.
+        renamed.metadata_name = Some("ClrHolder".to_string());
         let env = AssemblyEnv::from_entities(vec![renamed]);
         // The name index keys on the source spelling, which is how a consumer
         // finds it; the compiled one is what the oracle reports.
@@ -6452,7 +6466,10 @@ mod tests {
     #[test]
     fn nested_arity_is_checked_per_segment_not_in_total() {
         let mut outer = fixture_entity("Outer", EntityKind::Class, 1, &[]);
-        outer.nested_types = vec![fixture_entity("Inner", EntityKind::Class, 2, &["Empty"])];
+        outer.nested_types = vec![borzoi_assembly::Entity {
+            metadata_name: Some("Inner`1".to_string()),
+            ..fixture_entity("Inner", EntityKind::Class, 2, &["Empty"])
+        }];
         let env = AssemblyEnv::from_entities(vec![outer]);
         let outer_handle = fixture_handle(&env, "Outer", 1, false);
         let inner = env
@@ -6502,7 +6519,10 @@ mod tests {
     #[test]
     fn a_nested_types_own_arity_separates_two_same_named_ones() {
         let mut outer = fixture_entity("Outer", EntityKind::Class, 1, &[]);
-        outer.nested_types = vec![fixture_entity("Inner", EntityKind::Class, 2, &[])];
+        outer.nested_types = vec![borzoi_assembly::Entity {
+            metadata_name: Some("Inner`1".to_string()),
+            ..fixture_entity("Inner", EntityKind::Class, 2, &[])
+        }];
         let env = AssemblyEnv::from_entities(vec![outer]);
         let outer_handle = fixture_handle(&env, "Outer", 1, false);
         let inner = env
@@ -6552,9 +6572,9 @@ mod tests {
 
     /// A compiled name that merely *looks* mangled is compared whole. With
     /// `[<CompiledName "C`1">] type A` beside `[<CompiledName "C">] type B`,
-    /// both non-generic, the projection stores `C` for both; stripping the
-    /// suffix unconditionally would let a resolution to one certify against the
-    /// other. The suffix is only dropped when it is that segment's arity delta.
+    /// both non-generic, the projection's `name` is `C` for both; stripping the
+    /// suffix would let a resolution to one certify against the other, so the
+    /// segment is compared with the row's own name, suffix and all.
     #[test]
     fn a_suffix_that_is_not_the_arity_delta_is_part_of_the_name() {
         let env =
@@ -6589,6 +6609,41 @@ mod tests {
             .as_deref(),
             Some("Demo.C.X")
         );
+    }
+
+    /// A literal `` `0 `` is not mangling (ECMA-335 never writes it), so a
+    /// non-generic `[<CompiledName "M`0">] type Other`, whose projected `name`
+    /// is `M`, is a different declaration from the module `M` beside it, in
+    /// both directions.
+    #[test]
+    fn a_literal_zero_suffix_never_certifies_the_unsuffixed_module() {
+        let module = fixture_entity("M", EntityKind::Module, 0, &["f"]);
+        let other = borzoi_assembly::Entity {
+            metadata_name: Some("M`0".to_string()),
+            ..fixture_entity("M", EntityKind::Class, 0, &["f"])
+        };
+        let env = AssemblyEnv::from_entities(vec![module, other]);
+        let member = |module: bool| {
+            let parent = fixture_handle(&env, "M", 0, module);
+            let idx = env.member(parent, "f").expect("M.f");
+            Resolution::Member { parent, idx }
+        };
+        let record = |segment: &str| AssemblyDecl {
+            kind: Some("member".to_string()),
+            ..oracle_decl("Demo.M.f", &[(segment, 0)], "f", false)
+        };
+        for (module, ours, theirs) in [(true, "M", "M`0"), (false, "M`0", "M")] {
+            assert_eq!(
+                certified_expected(&env, member(module), &record(theirs)),
+                None,
+                "{ours} against {theirs}"
+            );
+            assert_eq!(
+                certified_expected(&env, member(module), &record(ours)).as_deref(),
+                Some("Demo.M.f"),
+                "{ours} against itself"
+            );
+        }
     }
 
     /// A use with no declaring entity — a bare type, or an oracle that reported
@@ -6685,7 +6740,15 @@ mod tests {
                 structural: Some(StructuralName {
                     declaring: DeclaringEntity {
                         namespace: vec!["Demo".to_string()],
-                        path: vec![(theirs.name.to_string(), theirs.arity)],
+                        // The compiled name, mangled as ECMA-335 spells it.
+                        path: vec![(
+                            if theirs.arity == 0 {
+                                theirs.name.to_string()
+                            } else {
+                                format!("{}`{}", theirs.name, theirs.arity)
+                            },
+                            theirs.arity,
+                        )],
                         is_constructor: false,
                     },
                     leaf: theirs.member.to_string(),

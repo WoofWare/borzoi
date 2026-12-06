@@ -156,9 +156,11 @@ pub mod names;
 ///
 /// A **path of segments**, not a dotted name: a compiled name may itself contain
 /// a dot (`[<CompiledName "Clr.Holder">]`), so splitting one would read a single
-/// entity as two. Each segment is the entity's *compiled* name — the domain the
-/// assembly projection's `Entity::name` is already in — with the
-/// generic-parameter count ECMA-335 declares for it.
+/// entity as two. Each segment is the entity's *compiled* name as its
+/// `TypeDef` row spells it, arity suffix included (``Holder`1``,
+/// `ArrayModule`) — the name the assembly projection keeps as
+/// `Entity::compiled_name` — with the generic-parameter count ECMA-335
+/// declares for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DeclaringEntity {
     /// The namespace the outermost segment sits in; empty for the global one.
@@ -355,33 +357,27 @@ pub fn certified_expected(
 /// How far along `chain` the oracle's declaring path reaches, or `None` when it
 /// names something our resolution did not.
 ///
-/// Matched in **one** domain: each segment's compiled name against the assembly
-/// projection's `Entity::name`, which is the same name with ECMA-335's arity
-/// mangling stripped — so the suffix is dropped here too, and the arity it
-/// encoded is compared as the count the oracle reports beside it. Matching
-/// either that or our *source* spelling would not be injective: with
-/// `[<CompiledName "C">] type A<'T>` beside `[<CompiledName "A">] type B<'T>`,
-/// the oracle's `A` for a member of `B` would also match `A`'s source name.
+/// Matched in **one** domain: each segment's compiled name, verbatim, against
+/// the compiled name the assembly projection read for that entity
+/// (`Entity::compiled_name`, its `TypeDef` row's name with any arity suffix as
+/// written), and each segment's arity against the entity's parameter count.
+/// The projection's `Entity::name` would not do: it strips any backtick-digits
+/// suffix, so ``M`0`` (a `[<CompiledName>]` on a non-generic type), ``M`1`` on
+/// one with no parameters, and a module `M` all strip to `M`. Our *source*
+/// spelling would not do either: with `[<CompiledName "C">] type A<'T>` beside
+/// `[<CompiledName "A">] type B<'T>`, the oracle's `A` for a member of `B` would
+/// also match `A`'s source name. An entity with no compiled name certifies
+/// nothing.
 ///
-/// The arity comparison is what keeps `Holder<'T>` apart from `Holder<'T,'U>`,
-/// and a companion module — never generic — out of a generic entity's place.
-/// The namespace pins the path to a place rather than to a shape, and is the
-/// *root sentinel* rather than the string `global`, since a namespace can be
-/// called that.
+/// The arity comparison is what keeps a companion module (never generic) out
+/// of a generic entity's place, whatever the names. The namespace pins the
+/// path to a place rather than to a shape, and is the *root sentinel* rather
+/// than the string `global`, since a namespace can be called that.
 ///
 /// A module may stand anywhere on the path, the last segment included: its
 /// compiled name is unique among its siblings, and a suffixed module's
 /// (`ArrayModule`) differs from the same-named type's beside it, so matching
 /// it identifies the module and never its companion.
-///
-/// **Known limit.** Two entities whose compiled names differ only by an arity
-/// suffix that one of them spells explicitly — `[<CompiledName "C">] type A<'T>`
-/// beside `[<CompiledName "C`1">] type B<'T>` — are indistinguishable here,
-/// because the assembly projection stores `C` for both: `Entity::name` has the
-/// suffix stripped and the arity moved to `generic_parameters`, so the
-/// distinction is gone before this comparison sees it. Closing it means giving
-/// the projection a name that remembers its mangling, not tightening this
-/// function; it is filed rather than worked around.
 fn chain_position(
     env: &AssemblyEnv,
     chain: &[EntityHandle],
@@ -391,24 +387,11 @@ fn chain_position(
     if position >= chain.len() || env.entity(*chain.first()?).namespace != declaring.namespace {
         return None;
     }
-    let mut enclosing_parameters = 0usize;
     for (index, (name, arity)) in declaring.path.iter().enumerate() {
         let entity = env.entity(chain[index]);
-        if entity.generic_parameters.len() != *arity {
-            return None;
-        }
-        // The projection strips ECMA-335's arity mangling; strip it here only
-        // when the suffix *is* this segment's arity delta, so that a compiled
-        // name which merely looks mangled — `[<CompiledName "C`1">] type A`
-        // beside `[<CompiledName "C">] type B`, both non-generic — is compared
-        // whole and cannot certify against the other.
-        let delta = arity.checked_sub(enclosing_parameters)?;
-        enclosing_parameters = *arity;
-        let spelling = match name.rsplit_once('`') {
-            Some((head, suffix)) if suffix == delta.to_string() => head,
-            Some(_) | None => name.as_str(),
-        };
-        if spelling != entity.name {
+        if entity.generic_parameters.len() != *arity
+            || entity.compiled_name() != Some(name.as_str())
+        {
             return None;
         }
     }
