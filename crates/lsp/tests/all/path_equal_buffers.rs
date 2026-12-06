@@ -134,12 +134,9 @@ fn positions(text: &str) -> Vec<(u32, u32)> {
     out
 }
 
-/// What `state` answers to `method` on `uri` at `(line, character)`, with
-/// every spelling of `A.fs`'s URI written `<A>` so answers from worlds that
-/// open it under different spellings compare; `Err` with the panic message
-/// when the handler panicked.
+/// What `state` answers to `method` on `uri` at `(line, character)`; `Err`
+/// with the panic message when the handler panicked.
 fn ask(
-    world: &World,
     state: &mut State,
     method: &str,
     uri: &Uri,
@@ -180,7 +177,7 @@ fn ask(
                 .unwrap_or_default());
         }
     };
-    let answer = match response.response_result {
+    Ok(match response.response_result {
         Ok(result) => result,
         Err(error) => {
             assert!(
@@ -194,16 +191,18 @@ fn ask(
             );
             json!({ "error": error.code, "message": error.message })
         }
-    };
+    })
+}
+
+/// `answer` with every spelling of `A.fs`'s URI written `<A>`. Only for
+/// buffers that agree: a location in either spelling then names the same
+/// text.
+fn either_spelling(world: &World, answer: &Value) -> Value {
     let answer = answer
         .to_string()
         .replace(world.a().as_str(), "<A>")
         .replace(world.alias().as_str(), "<A>");
-    Ok(serde_json::from_str(&answer).unwrap())
-}
-
-fn is_decline(answer: &Result<Value, String>) -> bool {
-    matches!(answer, Ok(Value::Null))
+    serde_json::from_str(&answer).unwrap()
 }
 
 #[test]
@@ -222,13 +221,28 @@ fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one
             let mut first_alone = world.state(&[(&a, first)]);
             for method in document_methods() {
                 for position in positions(later) {
-                    let got = ask(&world, &mut both, method, &alias, position);
-                    let alone = ask(&world, &mut later_alone, method, &alias, position);
-                    // Buffers that agree are one text, so nothing declines.
-                    if is_decline(&got) && first != later {
-                        declined += usize::from(!is_decline(&alone));
-                    } else if got == alone {
-                        answered += usize::from(!is_decline(&got));
+                    let got = ask(&mut both, method, &alias, position);
+                    let alone = ask(&mut later_alone, method, &alias, position);
+                    let (Ok(got), Ok(alone)) = (got, alone) else {
+                        failures.push(format!(
+                            "{method} on the later buffer at {position:?}, first {first:?}, later {later:?}: a handler panicked"
+                        ));
+                        continue;
+                    };
+                    let agrees = if first == later {
+                        // One text under either spelling: a location in
+                        // `A.fs` carries the spelling opened first, which
+                        // differs between the two worlds, and nothing
+                        // declines.
+                        either_spelling(&world, &got) == either_spelling(&world, &alone)
+                    } else if got.is_null() {
+                        declined += usize::from(!alone.is_null());
+                        true
+                    } else {
+                        got == alone
+                    };
+                    if agrees {
+                        answered += usize::from(!got.is_null());
                     } else {
                         failures.push(format!(
                             "{method} on the later buffer at {position:?}, first {first:?}, later {later:?}:\n  both open: {got:?}\n  alone:     {alone:?}"
@@ -236,9 +250,9 @@ fn a_request_on_a_shadowed_buffer_declines_or_answers_as_if_it_were_the_only_one
                     }
                 }
                 for position in positions(first) {
-                    let got = ask(&world, &mut both, method, &a, position);
-                    let alone = ask(&world, &mut first_alone, method, &a, position);
-                    if got != alone {
+                    let got = ask(&mut both, method, &a, position);
+                    let alone = ask(&mut first_alone, method, &a, position);
+                    if got.is_err() || alone.is_err() || got != alone {
                         failures.push(format!(
                             "{method} on the first buffer at {position:?}, first {first:?}, later {later:?}:\n  both open: {got:?}\n  alone:     {alone:?}"
                         ));
