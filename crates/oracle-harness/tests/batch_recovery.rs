@@ -26,6 +26,39 @@ fn responder() -> Command {
     c
 }
 
+/// A fake oracle whose first spawn reads one request, writes it to `record`,
+/// and then runs `then` under `sh -c`, and whose later spawns are
+/// [`responder`]s.
+///
+/// The record shows that the first child started and was handed the request;
+/// an `ok:` answer to the same request then comes from a respawned child. The
+/// driver's own spawn count picks each child, and the record is only evidence:
+/// a marker file written by the first child to pick its successor would make
+/// the choice depend on how far that child got before the driver killed it.
+fn first_spawn_then_responder(
+    then: &str,
+    record: &std::path::Path,
+) -> impl FnMut() -> Command + Send + 'static {
+    let first = format!(r#"IFS= read -r l; printf '%s\n' "$l" > "$R"; {then}"#);
+    let record = record.to_owned();
+    let mut spawns = 0u32;
+    move || {
+        spawns += 1;
+        if spawns == 1 {
+            let mut c = Command::new("sh");
+            c.arg("-c").arg(&first).env("R", &record);
+            c
+        } else {
+            responder()
+        }
+    }
+}
+
+/// The request the first [`first_spawn_then_responder`] child wrote down.
+fn recorded(record: &std::path::Path) -> String {
+    std::fs::read_to_string(record).expect("the first child recorded its request")
+}
+
 /// The happy path: one request, one response line.
 #[test]
 fn batch_happy_path_returns_response() {
@@ -55,62 +88,39 @@ fn batch_pairs_each_response_with_its_request() {
     }
 }
 
-/// A *transient* wedge recovers: the first spawn wedges, the request times out,
-/// the child is respawned, and the second (healthy) child answers — exactly the
-/// flake observed in the wild, which passed on a fresh process.
+/// A *transient* wedge recovers: the first spawn reads the request and never
+/// answers, the request times out, the child is respawned, and the second
+/// (healthy) child answers — exactly the flake observed in the wild, which
+/// passed on a fresh process.
+///
+/// The budget is the 5 s that the healthy children elsewhere in this file get,
+/// not a short one to make the wedge cheap: the healthy successor answers
+/// within the same budget the wedge exhausts, so a short budget fails whenever
+/// the machine is slow to schedule a fresh `sh`.
 #[test]
 fn batch_recovers_from_a_transient_wedge() {
-    // The marker file makes only the *first* spawn wedge; the second responds.
     let dir = tempdir().unwrap();
-    let marker = dir.path().join("spawned-once");
-    let marker_s = marker.to_str().unwrap().to_string();
-    let factory = move || {
-        let mut c = Command::new("sh");
-        c.arg("-c")
-            .arg(
-                r#"if [ -e "$M" ]; then
-                       while IFS= read -r line; do printf 'ok:%s\n' "$line"; done
-                   else
-                       : > "$M"; IFS= read -r l; IFS= read -r x
-                   fi"#,
-            )
-            .env("M", &marker_s);
-        c
-    };
-    let mut child = BatchChild::with_factory(
-        Box::new(factory),
-        "fake-oracle",
-        Duration::from_millis(300),
-        2,
-    );
+    let record = dir.path().join("first-request");
+    let factory = first_spawn_then_responder("IFS= read -r x", &record);
+    let mut child =
+        BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 2);
     assert_eq!(child.request("/tmp/bar.fs").trim_end(), "ok:/tmp/bar.fs");
+    assert_eq!(recorded(&record), "/tmp/bar.fs\n");
 }
 
 /// A crash (stdout closed without answering) is also recovered from: the first
-/// spawn exits immediately, the second responds.
+/// spawn reads the request and exits, the second responds. Reading first
+/// makes the failure the closed stdout, never a write into a pipe that a faster
+/// crash already closed.
 #[test]
 fn batch_recovers_from_a_crash() {
     let dir = tempdir().unwrap();
-    let marker = dir.path().join("crashed-once");
-    let marker_s = marker.to_str().unwrap().to_string();
-    let factory = move || {
-        let mut c = Command::new("sh");
-        c.arg("-c")
-            .arg(
-                // First spawn exits 1 immediately (closes stdout → crash);
-                // second spawn is a healthy responder.
-                r#"if [ -e "$M" ]; then
-                       while IFS= read -r line; do printf 'ok:%s\n' "$line"; done
-                   else
-                       : > "$M"; exit 1
-                   fi"#,
-            )
-            .env("M", &marker_s);
-        c
-    };
+    let record = dir.path().join("first-request");
+    let factory = first_spawn_then_responder("exit 1", &record);
     let mut child =
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 2);
     assert_eq!(child.request("/tmp/qux.fs").trim_end(), "ok:/tmp/qux.fs");
+    assert_eq!(recorded(&record), "/tmp/qux.fs\n");
 }
 
 /// The *write* has to be bounded too, not just the read.
@@ -165,34 +175,14 @@ fn batch_gives_up_loudly_on_a_permanent_wedge() {
     child.request("/tmp/never.fs");
 }
 
-/// A fake oracle whose first spawn crashes (reads its request, then exits
-/// without answering) and whose later spawns answer `ok:<request>`. Reading
-/// first makes the failure the closed stdout, never a write into a pipe that
-/// a faster crash already closed.
-fn crashes_once(marker: &std::path::Path) -> impl FnMut() -> Command + Send + 'static {
-    let marker_s = marker.to_str().unwrap().to_string();
-    move || {
-        let mut c = Command::new("sh");
-        c.arg("-c")
-            .arg(
-                r#"if [ -e "$M" ]; then
-                       while IFS= read -r line; do printf 'ok:%s\n' "$line"; done
-                   else
-                       : > "$M"; IFS= read -r l; exit 1
-                   fi"#,
-            )
-            .env("M", &marker_s);
-        c
-    }
-}
-
 /// `try_request` reports exhausted attempts as a value instead of panicking, so
 /// a caller can treat one unanswerable request as that request's failure.
 #[test]
 fn batch_try_request_reports_exhausted_attempts() {
     let factory = || {
         let mut c = Command::new("sh");
-        // Reads the request before exiting, as `crashes_once` does.
+        // Reads the request before exiting, for the reason
+        // `batch_recovers_from_a_crash` gives.
         c.arg("-c").arg("IFS= read -r l; exit 1");
         c
     };
@@ -209,12 +199,9 @@ fn batch_try_request_reports_exhausted_attempts() {
 #[test]
 fn batch_serves_the_next_request_after_giving_up() {
     let dir = tempdir().unwrap();
-    let mut child = BatchChild::with_factory(
-        Box::new(crashes_once(&dir.path().join("crashed-once"))),
-        "fake-oracle",
-        Duration::from_secs(5),
-        1,
-    );
+    let factory = first_spawn_then_responder("exit 1", &dir.path().join("first-request"));
+    let mut child =
+        BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
     assert!(matches!(
         child.try_request("/tmp/a.fs"),
         Err(BatchFailure::Crashed)

@@ -217,10 +217,3 @@ bash tools/ci/project-corpus-gate.sh xml-doc-source     # just one; --list names
 
 The script's header covers the shared corpus cache and what to do after a run
 that was killed.
-
-### Known flake
-
-`oracle-harness`'s `batch_recovers_from_a_transient_wedge` hardcodes a
-300 ms child deadline and flakes on a loaded machine (e.g. sibling worktrees
-building concurrently). If it is the *only* failure, check `uptime` before
-blaming your diff: it fails on `main` too under load.
