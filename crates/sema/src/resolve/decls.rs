@@ -2093,13 +2093,15 @@ impl<'a> Resolver<'a> {
     /// matches nothing written; the local form is what fires there.
     ///
     /// A [rooted](AugmentationHead::Rooted) head names its path from the root
-    /// whatever the container, so both forms are that path, recorded in an
-    /// anonymous file too.
+    /// whatever the container, so its local form is that path, and it records
+    /// no file-wide form: the local one already covers the declaring module
+    /// and the modules nested in it, where the extension is in scope, and a
+    /// file-wide one would also withhold in a sibling module, where it is not.
+    /// Later files read [`Self::augmentation_head_decl_path`].
     pub(super) fn record_augmentation_head_shadow(&mut self, head: &AugmentationHead) {
         let names = self.assemblies.names();
         match head {
             AugmentationHead::Rooted(segs) => {
-                self.index.augmentation_head_exports.insert(names, segs);
                 self.lexical.augmentation_head_locals.insert(names, segs);
             }
             AugmentationHead::Relative(segs) => {
@@ -2120,8 +2122,14 @@ impl<'a> Resolver<'a> {
 
     /// The path of the `TypeAugmentation` decl `head` exports to later files
     /// ([`ProjectItems::is_rooted_at_augmentation_head`](super::model::ProjectItems::is_rooted_at_augmentation_head)):
-    /// the qualified form [`Self::record_augmentation_head_shadow`] records.
-    /// `None` for a nameless head.
+    /// a relative head's container-qualified form, and a rooted head's path
+    /// from the root. `None` for a nameless head.
+    ///
+    /// Later files read the decl whatever they open, so a rooted head's
+    /// withholds a call to the augmented type from a later file that does
+    /// not open the declaring module, where FCS binds the intrinsic member: a
+    /// sound decline (#1329), pinned by `augmentation_head_grid`'s
+    /// `LaterFileUnopened` cells.
     fn augmentation_head_decl_path(&self, head: &AugmentationHead) -> Option<DeclPath> {
         match head {
             AugmentationHead::Rooted(segs) => Some(DeclPath::new(self.assemblies.names(), segs)),

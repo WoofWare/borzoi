@@ -8,36 +8,40 @@
 //! method group and `Demo.Calc.Zero 5` binds it, so committing the
 //! assembly's `Zero ()` there is a wrong target; the resolver withholds that
 //! commit through the value-namespace shadow its head records
-//! (`Resolver::record_augmentation_head_shadow`). The grid crosses:
+//! (`Resolver::record_augmentation_head_shadow`). Where it is not in scope
+//! `Demo.Calc.Zero ()` binds the intrinsic. The grid crosses:
 //!
 //! - the **head**: written qualified (`Demo.Calc`), rooted
 //!   (`global.Demo.Calc`), bare after `open Demo`, and bare inside
 //!   `namespace Demo`, with no augmentation as the control;
 //! - the **container**, always a module, since an optional extension may not
 //!   sit directly in a namespace (FS0644): a top-level `module` and
-//!   `module rec`, a header-less file, and a nested module in a `namespace`,
-//!   a `namespace rec`, and `namespace Demo` and `namespace rec Demo`, and an
+//!   `module rec`, a header-less file, a nested module in a `namespace`, a
+//!   `namespace rec`, and `namespace Demo` and `namespace rec Demo`, and an
 //!   `[<AutoOpen>]` module, top-level and in a `namespace`;
-//! - the **placement** of the call: after the augmentation in its own
-//!   module, or in a later namespace block of the file or a later file, either
-//!   opening the module (an `[<AutoOpen>]` one's namespace, or nothing);
+//! - the **placement** of the call ([`Placement`]): in the declaring module
+//!   or one nested in it, in a sibling module, in a later namespace block of
+//!   the file, or in a later file, with and without the `open` that brings
+//!   the extension into scope;
 //! - the **call**: `Demo.Calc.Zero`, and `global.Demo.Calc.Zero`.
 //!
-//! Every program checks cleanly in FCS, and every augmented cell's call binds
-//! the extension, so each cell asks the question it names. Every commit we
-//! make in the calling file is certain-implies-exact against FCS's record at
-//! its range, outside the cells [`unclaimed`] names; the qualified same-file
-//! control calls must commit, so the grid cannot pass by declining; and each
-//! cell's two answers are pinned in `tests/manifests/augmentation_head_grid.txt`,
-//! so a cell that starts or stops committing, or stops committing wrongly,
-//! moves a line.
+//! Every program checks cleanly in FCS, and its call binds the extension
+//! exactly where the placement brings it into scope, so each cell asks the
+//! question it names. Every commit we make in the calling file is
+//! certain-implies-exact against FCS's record at its range, except a known
+//! wrong commit at the call in the cells [`unclaimed`] names; every binder
+//! FCS declares in any file is one the walk interns or declines; the
+//! qualified same-module control calls must commit, so the grid cannot pass
+//! by declining; and each cell's two answers are pinned in
+//! `tests/manifests/augmentation_head_grid.txt`, so a cell that starts or
+//! stops committing, or stops committing wrongly, moves a line.
 
 use std::path::{Path, PathBuf};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
     ensure_assembly_fixture_built, ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree,
+    parse_fcs_uses_project, temp_fs_tree, unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -81,12 +85,6 @@ impl Head {
         .into_iter()
         .chain((self != Head::None).then_some("    static member Zero (x : int) = x"))
         .collect()
-    }
-
-    /// The call's argument: the extension's where there is one, else the
-    /// intrinsic's, so every program checks cleanly.
-    fn argument(self) -> &'static str {
-        if self == Head::None { "()" } else { "5" }
     }
 }
 
@@ -144,9 +142,9 @@ impl Container {
         }
     }
 
-    /// The `open` lines a later file needs to bring the extension into
-    /// scope, or `None` where there is no later file (a header-less file
-    /// must be last).
+    /// The `open` lines code outside the declaring module needs to bring the
+    /// extension into scope, or `None` where there is no later file (a
+    /// header-less file must be last).
     fn later_opens(self) -> Option<&'static str> {
         match self {
             Container::Module | Container::ModuleRec => Some("open M\n"),
@@ -158,8 +156,8 @@ impl Container {
         }
     }
 
-    /// Whether the module sits in a namespace, so the file can go on to
-    /// another namespace block.
+    /// Whether the module sits in a namespace, so the file can go on to a
+    /// sibling module or another namespace block.
     fn in_namespace(self) -> bool {
         !matches!(
             self,
@@ -170,21 +168,68 @@ impl Container {
         )
     }
 
+    fn is_rec(self) -> bool {
+        matches!(
+            self,
+            Container::ModuleRec | Container::InNamespaceRec | Container::InRecDemo
+        )
+    }
+
     fn is_demo(self) -> bool {
         matches!(self, Container::InDemo | Container::InRecDemo)
     }
 }
 
-/// Where the call sits.
+/// Where the call sits, relative to the module declaring the augmentation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Placement {
-    /// After the augmentation, in its own module.
+    /// After the augmentation, in the declaring module.
     SameModule,
+    /// In a module nested in the declaring one, after the augmentation
+    /// ([`Self::sees_extension`] has where that sees it).
+    NestedModule,
+    /// In a later sibling module of the same namespace, which opens nothing.
+    SiblingModule,
     /// In a later `namespace B` block of the same file, opening what a later
     /// file would.
     LaterBlock,
-    /// In a later file.
+    /// In a later file that opens what brings the extension into scope.
     LaterFile,
+    /// In a later file that opens nothing.
+    LaterFileUnopened,
+}
+
+impl Placement {
+    const ALL: [Placement; 6] = [
+        Placement::SameModule,
+        Placement::NestedModule,
+        Placement::SiblingModule,
+        Placement::LaterBlock,
+        Placement::LaterFile,
+        Placement::LaterFileUnopened,
+    ];
+
+    /// Whether the placement can be written for `container`.
+    fn applies_to(self, container: Container) -> bool {
+        match self {
+            Placement::SameModule | Placement::NestedModule => true,
+            Placement::SiblingModule | Placement::LaterBlock => container.in_namespace(),
+            Placement::LaterFile => container.later_opens().is_some(),
+            // Where nothing needs opening, this is `LaterFile`.
+            Placement::LaterFileUnopened => container.later_opens().is_some_and(|o| !o.is_empty()),
+        }
+    }
+
+    /// Whether an augmentation in `container` is in scope at the call. A
+    /// module nested in a `rec` module or namespace does not see its
+    /// parent's extension (FCS reports the intrinsic's arity error there).
+    fn sees_extension(self, container: Container) -> bool {
+        match self {
+            Placement::NestedModule => !container.is_rec(),
+            Placement::SiblingModule | Placement::LaterFileUnopened => false,
+            Placement::SameModule | Placement::LaterBlock | Placement::LaterFile => true,
+        }
+    }
 }
 
 /// How the call is spelled.
@@ -206,7 +251,8 @@ impl Call {
 
 struct Cell {
     label: String,
-    head: Head,
+    /// Whether FCS binds the call to the extension.
+    binds_extension: bool,
     /// `(relative path, source)` in Compile order, the calling file last.
     files: Vec<(String, String)>,
     probe: TextRange,
@@ -217,19 +263,79 @@ struct Cell {
     unclaimed: bool,
 }
 
-/// Whether a wrong commit in the cell is a known defect rather than a
+/// Whether a wrong commit at the call is a known defect rather than a
 /// failure: the head names its type through a scope the recorded shadow does
 /// not follow (#1320). A bare head reaches `Demo.Calc` through an `open` or
-/// the enclosing namespace, and a qualified head is exported to later files
-/// only under its container (`M.Demo.Calc`), not as the root path it may
-/// name. A rooted head names one path in every container, which is what the
-/// grid holds exact.
+/// the enclosing namespace, and a qualified head is recorded outside its own
+/// module only under its container (`M.Demo.Calc`), not as the root path it
+/// may name. A rooted head names one path in every container, which is what
+/// the grid holds exact.
 fn unclaimed(head: Head, placement: Placement) -> bool {
     match head {
         Head::Opened | Head::Enclosing => true,
-        Head::Qualified => placement != Placement::SameModule,
+        Head::Qualified => !matches!(placement, Placement::SameModule | Placement::NestedModule),
         Head::None | Head::Rooted => false,
     }
+}
+
+/// One cell's files and probe.
+fn write_cell(
+    head: Head,
+    container: Container,
+    placement: Placement,
+    call: Call,
+    binds_extension: bool,
+) -> (Vec<(String, String)>, TextRange) {
+    let (header, indent) = container.header();
+    let mut aug: Vec<String> = header.into_iter().map(str::to_string).collect();
+    aug.extend(head.lines().into_iter().map(|l| format!("{indent}{l}")));
+    let argument = if binds_extension { "5" } else { "()" };
+    let call_line = format!("let a = {} {argument}", call.path());
+    let opens = container.later_opens().unwrap_or_default();
+    let (earlier, caller) = match placement {
+        Placement::SameModule => {
+            aug.push(format!("{indent}{call_line}"));
+            (None, aug)
+        }
+        Placement::NestedModule => {
+            aug.push(format!("{indent}module Inner ="));
+            aug.push(format!("{indent}    {call_line}"));
+            (None, aug)
+        }
+        Placement::SiblingModule => {
+            aug.push(format!("{indent}let placeholder = 0"));
+            aug.extend(["module U =".to_string(), format!("    {call_line}")]);
+            (None, aug)
+        }
+        Placement::LaterBlock => {
+            aug.push(format!("{indent}let placeholder = 0"));
+            aug.extend(["namespace B".to_string(), "module U =".to_string()]);
+            aug.extend(opens.lines().map(|l| format!("    {l}")));
+            aug.push(format!("    {call_line}"));
+            (None, aug)
+        }
+        Placement::LaterFile | Placement::LaterFileUnopened => {
+            aug.push(format!("{indent}let placeholder = 0"));
+            let mut caller = vec!["module Caller".to_string()];
+            if placement == Placement::LaterFile {
+                caller.extend(opens.lines().map(str::to_string));
+            }
+            caller.push(call_line);
+            (Some(aug), caller)
+        }
+    };
+    let caller = caller.join("\n") + "\n";
+    let start = caller.rfind(call.path()).expect("the call");
+    let probe = TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(start + call.path().len()).unwrap().into(),
+    );
+    let mut files: Vec<(String, String)> = earlier
+        .map(|aug| ("Augment.fs".to_string(), aug.join("\n") + "\n"))
+        .into_iter()
+        .collect();
+    files.push(("Caller.fs".to_string(), caller));
+    (files, probe)
 }
 
 fn cells() -> Vec<Cell> {
@@ -239,59 +345,17 @@ fn cells() -> Vec<Cell> {
             if head == Head::Enclosing && !container.is_demo() {
                 continue;
             }
-            for placement in [
-                Placement::SameModule,
-                Placement::LaterBlock,
-                Placement::LaterFile,
-            ] {
-                let applies = match placement {
-                    Placement::SameModule => true,
-                    Placement::LaterBlock => container.in_namespace(),
-                    Placement::LaterFile => container.later_opens().is_some(),
-                };
-                if !applies {
+            for placement in Placement::ALL {
+                if !placement.applies_to(container) {
                     continue;
                 }
                 for call in [Call::Qualified, Call::Rooted] {
-                    let (header, indent) = container.header();
-                    let mut aug: Vec<String> = header.into_iter().map(str::to_string).collect();
-                    aug.extend(head.lines().into_iter().map(|l| format!("{indent}{l}")));
-                    let call_line = format!("{} {}", call.path(), head.argument());
-                    let (earlier, caller) = match placement {
-                        Placement::SameModule => {
-                            aug.push(format!("{indent}let a = {call_line}"));
-                            (None, aug.join("\n") + "\n")
-                        }
-                        Placement::LaterBlock => {
-                            aug.push(format!("{indent}let placeholder = 0"));
-                            aug.extend(["namespace B".to_string(), "module U =".to_string()]);
-                            let opens = container.later_opens().expect("a block can see it");
-                            aug.extend(opens.lines().map(|l| format!("    {l}")));
-                            aug.push(format!("    let a = {call_line}"));
-                            (None, aug.join("\n") + "\n")
-                        }
-                        Placement::LaterFile => {
-                            aug.push(format!("{indent}let placeholder = 0"));
-                            let caller = format!(
-                                "module Caller\n{}let a = {call_line}\n",
-                                container.later_opens().expect("a later file can see it")
-                            );
-                            (
-                                Some(("Augment.fs".to_string(), aug.join("\n") + "\n")),
-                                caller,
-                            )
-                        }
-                    };
-                    let start = caller.rfind(call.path()).expect("the call");
-                    let probe = TextRange::new(
-                        u32::try_from(start).unwrap().into(),
-                        u32::try_from(start + call.path().len()).unwrap().into(),
-                    );
-                    let mut files: Vec<(String, String)> = earlier.into_iter().collect();
-                    files.push(("Caller.fs".to_string(), caller));
+                    let binds_extension = head != Head::None && placement.sees_extension(container);
+                    let (files, probe) =
+                        write_cell(head, container, placement, call, binds_extension);
                     cells.push(Cell {
                         label: format!("{head:?} / {container:?} / {placement:?} / {call:?}"),
-                        head,
+                        binds_extension,
                         files,
                         probe,
                         control: head == Head::None
@@ -362,10 +426,10 @@ fn every_augmentation_head_agrees_with_fcs() {
         let theirs = fcs_at(fu, cell.probe);
         let rendered = render_fcs(theirs);
 
-        // The premise: a clean program, whose call binds the extension where
-        // there is one and the intrinsic where there is not.
+        // The premise: a clean program, whose call binds the extension
+        // exactly where the cell says it is in scope.
         let binds_extension = theirs.is_some_and(|u| u.decl.is_some());
-        if !errors.is_empty() || binds_extension == (cell.head == Head::None) {
+        if !errors.is_empty() || theirs.is_none() || binds_extension != cell.binds_extension {
             failures.push(format!(
                 "  {} [PREMISE]\n    FCS:  {rendered}\n    errors: {errors:?}\n    files: {:?}",
                 cell.label, cell.files
@@ -374,10 +438,16 @@ fn every_augmentation_head_agrees_with_fcs() {
         }
 
         let proj = resolve_project_files(&project(&rel), &env);
+        failures.extend(unmodelled_project_binder_failures(
+            &cell.label,
+            &proj,
+            &written,
+            &fcs,
+        ));
         let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
         // Certain-implies-exact at every use we commit in the calling file. A
         // binder's own range is a definition, which FCS records apart.
-        let mut wrong = false;
+        let mut wrong_call = false;
         for (range, res) in proj.file(probe_idx).resolutions() {
             if matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
                 continue;
@@ -391,25 +461,26 @@ fn every_augmentation_head_agrees_with_fcs() {
                 continue;
             }
             let at = fcs_at(fu, *range);
-            if !at.is_some_and(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)) {
-                wrong = true;
-                if cell.unclaimed {
-                    continue;
-                }
-                failures.push(format!(
-                    "  {} [WRONG at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {:?}",
-                    cell.label,
-                    render_fcs(at),
-                    cell.files
-                ));
+            if at.is_some_and(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u)) {
+                continue;
             }
+            if cell.unclaimed && *range == cell.probe {
+                wrong_call = true;
+                continue;
+            }
+            failures.push(format!(
+                "  {} [WRONG at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {:?}",
+                cell.label,
+                render_fcs(at),
+                cell.files
+            ));
         }
 
         let ours = proj
             .file(probe_idx)
             .resolution_at(cell.probe)
             .filter(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved));
-        let verdict = if wrong {
+        let verdict = if wrong_call {
             "wrong (#1320)"
         } else if ours.is_some() {
             "commit"
