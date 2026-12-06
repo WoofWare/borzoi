@@ -1226,12 +1226,18 @@ fn control_source(n: usize) -> (String, Probe) {
 /// (or, for a C#-style container in a namespace, from inside that
 /// namespace). A fixture that stops producing extensions fails here instead
 /// of passing vacuously. A `[<CompiledName>]` moves the metadata name off the
-/// one a call spells (#892), so the renamed cells are pinned too.
+/// one a call spells (#892), so the renamed cells are pinned too. A
+/// [`Renamed::Shared`] cell exists only under `[<CompilerGenerated>]` (its
+/// extension is the one the reader hides), so it is pinned there.
 fn liveness(cell: Cell) -> bool {
+    let plain_synth = match cell.renamed {
+        Renamed::Shared => Synth::Yes,
+        Renamed::No | Renamed::Yes | Renamed::Witness => Synth::No,
+    };
     cell.drop == Drop::No
         && cell.target == Target::Receiver
         && cell.container == Container::Plain
-        && cell.synth == Synth::No
+        && cell.synth == plain_synth
         && match cell.style {
             Style::CsMarked => {
                 cell.home == Home::Namespace
