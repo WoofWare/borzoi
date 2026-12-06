@@ -15,22 +15,17 @@
 //!
 //! # What this oracle cannot see
 //!
-//! Our lexer's identifier rule is `[\p{L}\p{Nl}_][\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*`,
-//! whose *part* class is `\p{N}` — every number category. F# admits only
-//! `DecimalDigitNumber` and `LetterNumber`, so F# rejects `A²`
-//! (`OtherNumber`) where our lexer accepts it. Two implementations sharing an
-//! approximation agree vacuously, so this oracle is blind on exactly the axis
-//! review round 3 found. That is why `format_fsharp_name` confines its bare
-//! spelling to ASCII instead of matching the categories.
+//! Our lexer's identifier classes are F#'s (`lexer_diff` in `borzoi-cst`
+//! holds them to FCS over every BMP character), so the oracle sees the
+//! Unicode-category axis review round 3 found: `A²` (`OtherNumber`) does not
+//! lex back ([`the_oracle_sees_the_unicode_category_difference`]).
+//! `format_fsharp_name` still confines its bare spelling to ASCII.
 //!
-//! Our lexer also has no `__token_…` entries, so it reads the compiler's
-//! synthetic offside words as ordinary identifiers.
-//!
-//! Both blind spots are *pinned*
-//! ([`the_oracle_is_blind_to_the_unicode_category_difference`],
-//! [`the_oracle_is_blind_to_the_synthetic_lexer_words`]) so a later reader
-//! cannot mistake this test's silence for coverage, and so the parts of
-//! `format_fsharp_name` that cover them are not mistaken for redundancy.
+//! Our lexer has no `__token_…` entries, though, so it reads the compiler's
+//! synthetic offside words as ordinary identifiers. That blind spot is
+//! *pinned* ([`the_oracle_is_blind_to_the_synthetic_lexer_words`]) so a later
+//! reader cannot mistake this test's silence for coverage, and so the part of
+//! `format_fsharp_name` that covers it is not mistaken for redundancy.
 
 use borzoi_assembly::format_fsharp_name;
 use borzoi_cst::lexer::{Token, lex};
@@ -186,23 +181,21 @@ fn the_oracle_is_blind_to_the_synthetic_lexer_words() {
     );
 }
 
-/// The blindness, pinned. Our lexer accepts `A²` as an identifier because its
-/// part class is `\p{N}`; F# rejects `OtherNumber`, so a bare `A²` is not a
-/// legal F# identifier and the round-trip property above would nonetheless pass
-/// on it. `format_fsharp_name` covers the gap by confining bare spellings to
-/// ASCII — this test exists so that anyone tempted to widen that rule back to
-/// the Unicode categories, on the grounds that the oracle is green, sees why the
-/// oracle cannot be the authority here.
+/// The Unicode categories, seen. F# rejects `A²` (`OtherNumber`) and `A𝐀` (a
+/// supplementary-plane letter, two surrogate code units to F#'s lexer) as bare
+/// identifiers, and so does our lexer, whose identifier classes `borzoi-cst`'s
+/// `lexer_diff` holds to FCS over every BMP character. The renderer quotes
+/// every non-ASCII name regardless.
 #[test]
-fn the_oracle_is_blind_to_the_unicode_category_difference() {
-    assert_eq!(
-        lexes_as_one_identifier("A\u{b2}").as_deref(),
-        Some("A\u{b2}"),
-        "our lexer takes `A²` bare; if this ever fails, the lexer has been \
-         tightened to F#'s categories and the oracle now covers this axis"
-    );
-    // The renderer does not rely on that: it quotes every non-ASCII name.
-    assert_eq!(format_fsharp_name("A\u{b2}"), "``A\u{b2}``");
+fn the_oracle_sees_the_unicode_category_difference() {
+    for name in ["A\u{b2}", "A\u{1d400}"] {
+        assert_eq!(
+            lexes_as_one_identifier(name),
+            None,
+            "F# does not read {name:?} as one identifier, and neither does our lexer"
+        );
+        assert_eq!(format_fsharp_name(name), format!("``{name}``"));
+    }
 }
 
 /// The one shape with no faithful spelling, kept out of the property above and
