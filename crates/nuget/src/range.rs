@@ -591,36 +591,41 @@ mod tests {
 
     /// The message is part of the messages of the declines that wrap it
     /// (`DgSpecDecline`, and `PackageNuspecParseError`, which the LSP's B₁
-    /// shadow logs inside a `DgSpecResolveDecline`), so each variant must say
+    /// shadow logs inside a `DgSpecResolveDecline`), so each variant must name
     /// what went wrong, distinctly, and `BadVersion` must carry its bound's
     /// own reason.
     #[test]
     fn each_parse_error_renders_its_own_cause() {
         let cases = [
-            ("", RangeParseError::Empty),
-            ("[1.0", RangeParseError::Malformed),
+            ("", RangeParseError::Empty, "empty"),
+            ("[1.0", RangeParseError::Malformed, "malformed"),
             (
                 "banana",
                 RangeParseError::BadVersion(VersionParseError::BadNumericPart),
+                "bad version bound",
             ),
             (
                 "1.0-",
                 RangeParseError::BadVersion(VersionParseError::BadReleaseLabel),
+                "bad version bound",
             ),
-            ("1.+2.*", RangeParseError::BadFloat),
+            ("1.+2.*", RangeParseError::BadFloat, "floating-version"),
         ];
         let mut rendered = Vec::new();
-        for (input, expected) in cases {
+        for (input, expected, cause) in cases {
             let error = VersionRange::parse(input).expect_err(input);
             assert_eq!(error, expected, "{input:?}");
             let message = error.to_string();
+            assert!(
+                message.contains(cause),
+                "{input:?}: {message:?} does not name its cause, {cause:?}"
+            );
             if let RangeParseError::BadVersion(inner) = error {
                 assert!(
                     message.contains(&inner.to_string()),
                     "{input:?}: {message:?} omits the bound's reason {inner}"
                 );
             }
-            assert!(!message.is_empty(), "{input:?} renders no message");
             assert!(
                 !rendered.contains(&message),
                 "{input:?} renders {message:?}, as an earlier variant does"
