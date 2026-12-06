@@ -136,9 +136,11 @@ fn document_methods() -> Vec<&'static str> {
 fn whole_document(method: &str) -> bool {
     let world = World::new();
     let mut state = State::new();
-    ask(&mut state, method, &world.a(), None).is_ok_and(|answer| {
-        answer.get("error") != Some(&json!(lsp_server::ErrorCode::InvalidParams as i32))
-    })
+    match respond(&mut state, method, &world.a(), None) {
+        Ok(Err(error)) => error.code != lsp_server::ErrorCode::InvalidParams as i32,
+        Ok(Ok(_)) => true,
+        Err(panic) => panic!("{method} with no position panicked: {panic}"),
+    }
 }
 
 /// The positions of `text` the grid asks at, by the server's own line
@@ -188,14 +190,31 @@ fn positions(text: &str, sampled: bool) -> Vec<(u32, u32)> {
 }
 
 /// What `state` answers to `method` on `uri` at `position` (a request with
-/// no position when `None`); `Err` with the panic message when the handler
-/// panicked.
+/// no position when `None`): its result, or `Err` saying why there is none,
+/// the protocol error it replied with or the panic its handler raised. A
+/// graded request has a result, `null` when it declines.
 fn ask(
     state: &mut State,
     method: &str,
     uri: &Uri,
     position: Option<(u32, u32)>,
 ) -> Result<Value, String> {
+    respond(state, method, uri, position)?.map_err(|error| {
+        format!(
+            "{method} replied with error {}: {}",
+            error.code, error.message
+        )
+    })
+}
+
+/// The reply `state` sends to `method` on `uri` at `position`, or `Err`
+/// with the panic message when the handler panicked.
+fn respond(
+    state: &mut State,
+    method: &str,
+    uri: &Uri,
+    position: Option<(u32, u32)>,
+) -> Result<Result<Value, lsp_server::ResponseError>, String> {
     let mut params = json!({ "textDocument": { "uri": uri.as_str() } });
     if let Some((line, character)) = position {
         params["position"] = json!({ "line": line, "character": character });
@@ -224,29 +243,15 @@ fn ask(
         Ok(Ok(Dispatch::Sweep { .. })) => panic!("{method} started a sweep"),
         Ok(Err(_)) => panic!("an unwatched request was superseded"),
         Err(panic) => {
-            return Err(panic
+            let message = panic
                 .downcast_ref::<String>()
                 .cloned()
                 .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()))
-                .unwrap_or_default());
+                .unwrap_or_default();
+            return Err(format!("{method} panicked: {message}"));
         }
     };
-    Ok(match response.response_result {
-        Ok(result) => result,
-        Err(error) => {
-            assert_ne!(
-                error.code,
-                lsp_server::ErrorCode::MethodNotFound as i32,
-                "{method} is a method the dispatcher answers"
-            );
-            assert!(
-                position.is_none() || error.code != lsp_server::ErrorCode::InvalidParams as i32,
-                "{method} takes these parameters: {}",
-                error.message
-            );
-            json!({ "error": error.code, "message": error.message })
-        }
-    })
+    Ok(response.response_result)
 }
 
 /// `answer` with every spelling of `A.fs`'s URI written `<A>`. Only for
@@ -409,11 +414,14 @@ fn check(
         for position in asked_at(&later_positions, whole) {
             let got = ask(&mut both, method, later_uri, position);
             let alone = alone.ask(world, later_uri, later, method, position);
-            let (Ok(got), Ok(alone)) = (got, alone) else {
-                tally.failures.push(format!(
-                    "{method} on the later buffer at {position:?}, {case}: a handler panicked"
-                ));
-                continue;
+            let (got, alone) = match (got, alone) {
+                (Ok(got), Ok(alone)) => (got, alone),
+                (got, alone) => {
+                    tally.failures.push(format!(
+                        "{method} on the later buffer at {position:?}, {case}: no result\n  both open: {got:?}\n  alone:     {alone:?}"
+                    ));
+                    continue;
+                }
             };
             let agrees = if first == later {
                 // One text under either spelling: a location in `A.fs`
