@@ -315,21 +315,34 @@ fn respond(
     Ok(response.response_result)
 }
 
-/// `answer` with each string value that is a spelling of `A.fs`'s URI
-/// written `<A>`: a URI field, whole. Object keys and other strings (a
-/// hover's text, say) are compared as they are. Only for buffers that agree:
-/// a location in either spelling then names the same text.
+/// The fields by which the protocol names a location's document: a
+/// `Location`'s `uri` and a `LocationLink`'s `targetUri`.
+const LOCATION_URI_FIELDS: [&str; 2] = ["uri", "targetUri"];
+
+/// `answer` with each [`LOCATION_URI_FIELDS`] value that is a spelling of
+/// `A.fs`'s URI written `<A>`. Every other string (a hover's text, a label,
+/// a message) and every object key is compared as it is. Only for buffers
+/// that agree: a location in either spelling then names the same text.
 fn either_spelling(world: &World, answer: &Value) -> Value {
     let spellings = [world.a(), world.alias()];
     match answer {
-        Value::String(s) if spellings.iter().any(|uri| uri.as_str() == s) => json!("<A>"),
         Value::Array(items) => {
             Value::Array(items.iter().map(|v| either_spelling(world, v)).collect())
         }
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
-                .map(|(k, v)| (k.clone(), either_spelling(world, v)))
+                .map(|(k, v)| {
+                    let names_a = LOCATION_URI_FIELDS.contains(&k.as_str())
+                        && v.as_str()
+                            .is_some_and(|s| spellings.iter().any(|uri| uri.as_str() == s));
+                    let v = if names_a {
+                        json!("<A>")
+                    } else {
+                        either_spelling(world, v)
+                    };
+                    (k.clone(), v)
+                })
                 .collect(),
         ),
         other => other.clone(),
