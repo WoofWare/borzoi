@@ -45,11 +45,17 @@ use common::{
 /// parentheses, `!`s or chained `And`s).
 const DEEP: usize = 100_000;
 
+/// How long one deep input may take. The slowest, the rejection judgement's
+/// search in [`deep_project_text_evaluates_without_aborting`], is linear in
+/// the depth but takes about a minute at [`DEEP`] levels in a debug build on
+/// an idle machine, and this binary runs it beside every other group's cases,
+/// which can cost it several times that on a 4-core CI runner. A quadratic
+/// scan of [`DEEP`] levels runs for hours, so the deadline still catches one.
+const DEADLINE: Duration = Duration::from_secs(600);
+
 /// Run `f` on a thread with a 2 MiB stack and wait for it. A stack overflow
 /// aborts the process (the failure this file exists to catch); a scan that is
-/// super-linear in the depth instead blows the deadline, which is generous
-/// enough for a loaded machine and still far short of a quadratic scan of
-/// [`DEEP`] levels, which runs for hours.
+/// super-linear in the depth instead blows [`DEADLINE`].
 fn on_small_stack<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 'static) -> T {
     let (tx, rx) = mpsc::channel();
     let handle = std::thread::Builder::new()
@@ -59,13 +65,13 @@ fn on_small_stack<T: Send + 'static>(what: &str, f: impl FnOnce() -> T + Send + 
             let _ = tx.send(f());
         })
         .expect("spawn a 2 MiB thread");
-    match rx.recv_timeout(Duration::from_secs(120)) {
+    match rx.recv_timeout(DEADLINE) {
         Ok(value) => {
             handle.join().expect("thread finished");
             value
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
-            panic!("{what}: still running after 120 s on deep input")
+            panic!("{what}: still running after {DEADLINE:?} on deep input")
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
             // The closure panicked; surface its message.
