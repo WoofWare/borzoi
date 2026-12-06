@@ -2098,6 +2098,12 @@ impl<'a> Resolver<'a> {
     /// and the modules nested in it, where the extension is in scope, and a
     /// file-wide one would also withhold in a sibling module, where it is not.
     /// Later files read [`Self::augmentation_head_decl_path`].
+    ///
+    /// Either form starts at the head and is inherited by nested modules,
+    /// which a `rec` group scopes otherwise (#1334): a call ahead of the head
+    /// in the group is not withheld, a wrong commit, and a nested module of
+    /// the group, which does not see the extension, is withheld, a sound
+    /// decline.
     pub(super) fn record_augmentation_head_shadow(&mut self, head: &AugmentationHead) {
         let names = self.assemblies.names();
         match head {
