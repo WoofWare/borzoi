@@ -58,7 +58,7 @@ fn print_file<V: Version>(file: &ImplFile<V>) -> Printer {
         scanned: 0,
     };
     match file {
-        ImplFile::AnonModule(decls) => p.decls(decls, 0),
+        ImplFile::AnonModule(decls) => p.decls(decls.decls(), 0),
         ImplFile::NamedModule(m) => {
             p.attribute_line(&m.attributes, 0);
             p.out.push_str("module");
@@ -1295,7 +1295,9 @@ mod tests {
     }
 
     fn file(decls: Vec<ModuleDecl>) -> String {
-        print_impl_file(&ImplFile::AnonModule(decls))
+        print_impl_file(&ImplFile::AnonModule(
+            crate::tree::ModuleDecls::new(decls).expect("one list"),
+        ))
     }
 
     fn let_x(body: Expr) -> String {
@@ -1627,7 +1629,9 @@ mod tests {
         // Each computation asks for its column, on one ever longer line.
         let items: Vec<Expr> = (0..20_000).map(|_| computation(ret("a"))).collect();
         let tuple = Expr::Tuple(Vec2::from_vec(items).expect("two or more"));
-        let file = ImplFile::AnonModule(vec![ModuleDecl::Expr(tuple)]);
+        let file = ImplFile::AnonModule(
+            crate::tree::ModuleDecls::new(vec![ModuleDecl::Expr(tuple)]).expect("one list"),
+        );
         let p = super::print_file(&file);
         assert!(p.scanned <= p.out.len(), "{} of {}", p.scanned, p.out.len());
     }
@@ -1656,16 +1660,19 @@ mod tests {
             attributes: Vec::new(),
             access: None,
             name: EntityName::new(id("N")).unwrap(),
-            body: ModuleBody::NonRec(Vec::new()),
+            body: ModuleBody::NonRec(crate::tree::ModuleDecls::default()),
         };
         let outer = NestedModule {
             attributes: Vec::new(),
             access: None,
             name: EntityName::new(id("M")).unwrap(),
-            body: ModuleBody::NonRec(vec![
-                ModuleDecl::NestedModule(inner),
-                ModuleDecl::Expr(Expr::Const(Const::Unit)),
-            ]),
+            body: ModuleBody::NonRec(
+                crate::tree::ModuleDecls::new(vec![
+                    ModuleDecl::NestedModule(inner),
+                    ModuleDecl::Expr(Expr::Const(Const::Unit)),
+                ])
+                .expect("one list"),
+            ),
         };
         assert_eq!(
             file(vec![ModuleDecl::NestedModule(outer)]),

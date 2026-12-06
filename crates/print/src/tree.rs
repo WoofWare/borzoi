@@ -27,7 +27,7 @@ use crate::version::{Available, Gate, LanguageFeature, Unavailable, Version};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImplFile<V: Version> {
     /// A file with no `module` or `namespace` header.
-    AnonModule(Vec<ModuleDecl<V>>),
+    AnonModule(ModuleDecls<V>),
     /// `module A.B` followed by its declarations.
     NamedModule(NamedModule<V>),
     /// One or more `namespace` sections.
@@ -169,7 +169,7 @@ pub struct NestedModule<V: Version> {
 /// recursive group (`module rec`, `namespace rec`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ModuleBody<V: Version> {
-    NonRec(Vec<ModuleDecl<V>>),
+    NonRec(ModuleDecls<V>),
     Rec(RecDecls<V>),
 }
 
@@ -180,8 +180,162 @@ impl<V: Version> ModuleBody<V> {
 
     pub fn decls(&self) -> &[ModuleDecl<V>] {
         match self {
-            ModuleBody::NonRec(decls) => decls,
+            ModuleBody::NonRec(decls) => decls.decls(),
             ModuleBody::Rec(group) => group.decls(),
+        }
+    }
+}
+
+/// One list of declarations: an anonymous module's, or a module's or
+/// namespace's body. F#'s checker refuses two declarations in one list that
+/// declare one name (FS0037), so [`ModuleDecls::new`] and
+/// [`ModuleDecls::push`] refuse them. Values clash with values, by the name
+/// F# compiles them to; types and exceptions with each other, by name and
+/// number of type parameters (an exception has none); modules with modules
+/// and with exceptions. A module abbreviation declares nothing that clashes,
+/// a union case clashes with nothing, and a type and a module of one name
+/// are taken, as F# names the module `XModule`.
+///
+/// Four refusals are wider than F#'s, and so lose programs but admit none it
+/// refuses: a module and an exception of one name, which a `module rec`
+/// takes; two modules of one name in a recursive group, which the compilers
+/// before F# 8.0 take; an operator beside a value whose name starts `op_`, which clash
+/// only when that is the operator's compiled name; and a single name in a
+/// pattern, which counts as a value though F# reads it as a union case or
+/// exception, binding nothing, when one of that name is in scope.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModuleDecls<V: Version>(Vec<ModuleDecl<V>>);
+
+impl<V: Version> Default for ModuleDecls<V> {
+    fn default() -> Self {
+        ModuleDecls(Vec::new())
+    }
+}
+
+impl<V: Version> ModuleDecls<V> {
+    /// `decls` as one list, or why F#'s checker refuses them as one.
+    pub fn new(decls: Vec<ModuleDecl<V>>) -> Result<Self, DeclRefusal> {
+        let mut list = ModuleDecls::default();
+        for d in decls {
+            list.push(d).map_err(|(why, _)| why)?;
+        }
+        Ok(list)
+    }
+
+    /// Adds `decl` to the end of the list, or hands it back with why F#'s
+    /// checker refuses it there.
+    pub fn push(&mut self, decl: ModuleDecl<V>) -> Result<(), (DeclRefusal, Box<ModuleDecl<V>>)> {
+        let earlier: Vec<Declared> = self.0.iter().flat_map(ModuleDecl::declared).collect();
+        let mut new: Vec<Declared> = Vec::new();
+        for d in decl.declared() {
+            if let Some(clash) = earlier.iter().chain(&new).find_map(|e| e.clash(&d)) {
+                return Err((clash, Box::new(decl)));
+            }
+            new.push(d);
+        }
+        self.0.push(decl);
+        Ok(())
+    }
+
+    pub fn decls(&self) -> &[ModuleDecl<V>] {
+        &self.0
+    }
+
+    pub fn into_decls(self) -> Vec<ModuleDecl<V>> {
+        self.0
+    }
+}
+
+/// A name a declaration declares, in the space F#'s checker keys it in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Declared {
+    Value(ValueName),
+    Type { name: String, arity: usize },
+    Exception(String),
+    Module(String),
+}
+
+impl Declared {
+    /// Why F#'s checker refuses `self` and `other` in one list, if it does.
+    fn clash(&self, other: &Declared) -> Option<DeclRefusal> {
+        use Declared::{Exception, Module, Type, Value};
+        let entity = |name: &str| Some(DeclRefusal::DuplicateEntity(name.to_owned()));
+        match (self, other) {
+            (Value(a), Value(b)) => {
+                values_clash(a, b).then(|| DeclRefusal::DuplicateValue(b.clone()))
+            }
+            (Type { name: a, arity: m }, Type { name: b, arity: n }) if a == b && m == n => {
+                entity(b)
+            }
+            (Type { name: a, arity: 0 }, Exception(b))
+            | (Exception(a), Type { name: b, arity: 0 })
+                if a == b =>
+            {
+                entity(b)
+            }
+            (Exception(a), Exception(b)) | (Module(a), Module(b)) if a == b => entity(b),
+            (Module(a), Exception(b)) | (Exception(a), Module(b)) if a == b => entity(b),
+            (Value(_), _) | (_, Value(_)) => None,
+            (Type { .. } | Exception(_) | Module(_), Type { .. } | Exception(_) | Module(_)) => {
+                None
+            }
+        }
+    }
+}
+
+/// Whether F# may compile two values' names to one: the same name, or an
+/// operator beside an identifier starting `op_`, which is how F# spells an
+/// operator's compiled name (`op_Addition` for `+`).
+fn values_clash(a: &ValueName, b: &ValueName) -> bool {
+    match (a, b) {
+        (ValueName::Ident(x), ValueName::Ident(y)) => x == y,
+        (ValueName::Operator(x), ValueName::Operator(y)) => x == y,
+        (ValueName::Ident(i), ValueName::Operator(_))
+        | (ValueName::Operator(_), ValueName::Ident(i)) => i.as_str().starts_with("op_"),
+    }
+}
+
+impl<V: Version> ModuleDecl<V> {
+    /// The names the declaration declares, each once.
+    fn declared(&self) -> Vec<Declared> {
+        let mut out: Vec<Declared> = Vec::new();
+        match self {
+            ModuleDecl::Let(group) => {
+                for b in group.bindings().as_slice() {
+                    b.head.bound(&mut out);
+                }
+            }
+            ModuleDecl::Types(defs) => out.extend(defs.as_slice().iter().map(|t| Declared::Type {
+                name: t.name.as_str().to_owned(),
+                arity: t.typars.len(),
+            })),
+            ModuleDecl::Exception(e) => out.push(Declared::Exception(e.name().as_str().to_owned())),
+            ModuleDecl::NestedModule(m) => out.push(Declared::Module(m.name.as_str().to_owned())),
+            ModuleDecl::Expr(_) | ModuleDecl::Open(_) | ModuleDecl::ModuleAbbrev { .. } => {}
+        }
+        out
+    }
+}
+
+impl<V: Version> BindingHead<V> {
+    /// Adds the values the head binds to `out`. A single name in a pattern
+    /// counts as one, though it may match a union case instead.
+    fn bound(&self, out: &mut Vec<Declared>) {
+        match self {
+            BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => {
+                out.push(Declared::Value(name.clone()));
+            }
+            BindingHead::Pattern(p) => {
+                let mut names: Vec<Ident> = Vec::new();
+                p.names(&mut names);
+                let mut seen = HashSet::new();
+                out.extend(
+                    names
+                        .into_iter()
+                        .filter(|n| seen.insert(n.clone()))
+                        .map(|n| Declared::Value(ValueName::Ident(n))),
+                );
+            }
         }
     }
 }
@@ -193,13 +347,13 @@ impl<V: Version> ModuleBody<V> {
 /// other than `_` (FS3521). [`RecDecls::new`] refuses declarations that break
 /// a rule.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RecDecls<V: Version>(Vec<ModuleDecl<V>>);
+pub struct RecDecls<V: Version>(ModuleDecls<V>);
 
 impl<V: Version> RecDecls<V> {
     /// `decls` as a recursive group, or `decls` back if F# refuses them as
     /// one.
-    pub fn new(decls: Vec<ModuleDecl<V>>) -> Result<Self, Vec<ModuleDecl<V>>> {
-        if rec_group_admits(&decls) {
+    pub fn new(decls: ModuleDecls<V>) -> Result<Self, ModuleDecls<V>> {
+        if rec_group_admits(decls.decls()) {
             Ok(RecDecls(decls))
         } else {
             Err(decls)
@@ -207,10 +361,10 @@ impl<V: Version> RecDecls<V> {
     }
 
     pub fn decls(&self) -> &[ModuleDecl<V>] {
-        &self.0
+        self.0.decls()
     }
 
-    pub fn into_decls(self) -> Vec<ModuleDecl<V>> {
+    pub fn into_decls(self) -> ModuleDecls<V> {
         self.0
     }
 }
@@ -233,7 +387,7 @@ fn rec_group_admits<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
                 BindingHead::Pattern(p) => matches!(p, Pat::Wildcard),
             }),
             ModuleDecl::NestedModule(m) => match &m.body {
-                ModuleBody::NonRec(inner) => rec_group_admits(inner),
+                ModuleBody::NonRec(inner) => rec_group_admits(inner.decls()),
                 ModuleBody::Rec(_) => true,
             },
             _ => true,
@@ -261,14 +415,24 @@ impl<V: Version> LetBindings<V> {
     /// Whether F# admits the group wherever a `let` group goes: an inline
     /// binding must be a function (FS0832, and FS0829 for a mutable one),
     /// and a recursive group must bind neither a mutable (FS0874) nor a
-    /// pattern other than `_`, which is printed parenthesised (FS3521).
+    /// pattern other than `_`, which is printed parenthesised (FS3521), nor
+    /// one name twice (FS0037).
     fn admitted_anywhere(&self) -> bool {
         let is_rec = matches!(self, LetBindings::Rec(_));
-        self.as_slice().iter().all(|b| match &b.head {
-            BindingHead::Name { is_mutable, .. } => !b.is_inline && !(*is_mutable && is_rec),
-            BindingHead::Function { .. } => true,
-            BindingHead::Pattern(p) => !b.is_inline && !(is_rec && !matches!(p, Pat::Wildcard)),
-        })
+        let mut bound = Vec::new();
+        for b in self.as_slice() {
+            b.head.bound(&mut bound);
+        }
+        let distinct = bound
+            .iter()
+            .enumerate()
+            .all(|(i, d)| bound[..i].iter().all(|e| e.clash(d).is_none()));
+        distinct
+            && self.as_slice().iter().all(|b| match &b.head {
+                BindingHead::Name { is_mutable, .. } => !b.is_inline && !(*is_mutable && is_rec),
+                BindingHead::Function { .. } => true,
+                BindingHead::Pattern(p) => !b.is_inline && !(is_rec && !matches!(p, Pat::Wildcard)),
+            })
     }
 }
 
@@ -413,6 +577,12 @@ pub enum DeclRefusal {
     /// `Item`, `Item1`, … in a union case, `Data0`, … in an exception
     /// (FS3176).
     FieldNamedAsGenerated(Ident),
+    /// Two values of one list may compile to this name (FS0037)
+    /// ([`ModuleDecls`]).
+    DuplicateValue(ValueName),
+    /// Two types or exceptions, two modules, or a module and an exception, of
+    /// one list are named this (FS0037) ([`ModuleDecls`]).
+    DuplicateEntity(String),
 }
 
 impl<V: Version> TypeDefn<V> {
@@ -1347,6 +1517,40 @@ pub enum Pat<V: Version> {
 }
 
 impl<V: Version> Pat<V> {
+    /// Adds every single name in `self` to `out`: each binds a variable unless
+    /// it resolves to a union case, an active pattern or a literal, which
+    /// only name resolution can tell.
+    fn names(&self, out: &mut Vec<Ident>) {
+        match self {
+            Pat::Name(path) => {
+                if let [only] = path.segments() {
+                    out.push(only.clone());
+                }
+            }
+            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+            Pat::Ctor { args, .. } => args.as_slice().iter().for_each(|p| p.names(out)),
+            Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| p.names(out)),
+            Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| p.names(out)),
+            Pat::Cons { head, tail } => {
+                head.names(out);
+                tail.names(out);
+            }
+            Pat::Typed { pat, .. } => pat.names(out),
+            Pat::As { pat, alias } => {
+                pat.names(out);
+                match alias {
+                    AsAlias::Var(v) => out.push(v.ident().clone()),
+                    AsAlias::Pat(a) => a.pat().names(out),
+                }
+            }
+            Pat::Or(l, r) => {
+                l.names(out);
+                r.names(out);
+            }
+            Pat::Record(fields) => fields.as_slice().iter().for_each(|(_, p)| p.names(out)),
+        }
+    }
+
     /// Whether a single name in `self` is spelled as an active pattern's, or
     /// starts with a letter whose case Unicode versions disagree on, which
     /// FCS and our parser may read differently (#1053).

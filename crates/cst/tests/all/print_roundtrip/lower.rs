@@ -25,9 +25,9 @@ use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
     Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, ListBody, ListComp,
-    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NamedModule, Namespace,
-    NamespaceName, NestedModule, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn,
-    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
+    Namespace, NamespaceName, NestedModule, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr,
+    Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -150,8 +150,8 @@ fn decls_lossy<'a, V: Version>(
     decls: impl IntoIterator<Item = &'a NormalisedDecl>,
     tally: &mut Tally,
     in_rec: bool,
-) -> Vec<ModuleDecl<V>> {
-    let mut out = Vec::new();
+) -> ModuleDecls<V> {
+    let mut out = ModuleDecls::default();
     // In a recursive group, the rank of the last declaration kept: opens
     // first, then module abbreviations, then the rest.
     let mut rank = 0;
@@ -175,17 +175,18 @@ fn decls_lossy<'a, V: Version>(
             let mut inner = Tally::default();
             let body = decls_lossy(decls, &mut inner, in_rec || *is_rec);
             let module = header.and_then(|(name, attributes)| {
-                Ok(NestedModule {
+                let m = NestedModule {
                     attributes,
                     access: access.map(lower_access),
                     name,
                     body: module_body(*is_rec, body)?,
-                })
+                };
+                out.push(ModuleDecl::NestedModule(m))
+                    .map_err(|(why, _)| refused(why))
             });
             match module {
-                Ok(m) => {
+                Ok(()) => {
                     tally.kept += inner.kept;
-                    out.push(ModuleDecl::NestedModule(m));
                     // A module is of a recursive group's last rank.
                     rank = 2;
                 }
@@ -203,15 +204,19 @@ fn decls_lossy<'a, V: Version>(
             tally.dropped.extend(inner.dropped);
             continue;
         }
-        match decl(d, in_rec).and_then(|d| {
-            if in_rec {
-                rank = rec_rank_after(&d, rank)?;
-            }
-            Ok(d)
-        }) {
-            Ok(d) => {
+        let kept = decl(d, in_rec).and_then(|d| {
+            let after = if in_rec {
+                rec_rank_after(&d, rank)?
+            } else {
+                rank
+            };
+            out.push(d).map_err(|(why, _)| refused(why))?;
+            Ok(after)
+        });
+        match kept {
+            Ok(after) => {
                 tally.kept += 1;
-                out.push(d);
+                rank = after;
             }
             Err(d) => tally.dropped.push(d),
         }
@@ -355,7 +360,7 @@ fn type_defn<V: Version>(d: &NormalisedTypeDefn) -> L<TypeDefn<V>> {
 }
 
 /// `decls` as a module's body, recursive if `is_rec`.
-fn module_body<V: Version>(is_rec: bool, decls: Vec<ModuleDecl<V>>) -> L<ModuleBody<V>> {
+fn module_body<V: Version>(is_rec: bool, decls: ModuleDecls<V>) -> L<ModuleBody<V>> {
     if !is_rec {
         return Ok(ModuleBody::NonRec(decls));
     }
@@ -378,6 +383,8 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::CaseNamedAsTester(_) => "type: a union case named as a tester",
         DeclRefusal::UndeclaredTypar(_) => "type: an undeclared type parameter",
         DeclRefusal::DuplicateTester(_) => "type: two union cases with one tester",
+        DeclRefusal::DuplicateValue(_) => "module: a value declared twice",
+        DeclRefusal::DuplicateEntity(_) => "module: a type, exception or module declared twice",
     })
 }
 
@@ -1628,6 +1635,42 @@ mod tests {
         assert_eq!(
             (tally.kept, tally.dropped.len()),
             (2, 1),
+            "{:?}",
+            tally.dropped
+        );
+    }
+
+    #[test]
+    fn a_declaration_that_redeclares_a_name_drops_alone() {
+        let tally = lossy(
+            "let x = 1
+let x = 2
+type T = int
+let y = 3
+",
+        );
+        assert_eq!(
+            (tally.kept, tally.dropped.len()),
+            (3, 1),
+            "{:?}",
+            tally.dropped
+        );
+    }
+
+    #[test]
+    fn a_module_that_redeclares_a_name_drops_with_its_declarations() {
+        let tally = lossy(
+            "module M =
+    let a = 1
+module M =
+    let b = 2
+    let c = 3
+let d = 4
+",
+        );
+        assert_eq!(
+            (tally.kept, tally.dropped.len()),
+            (2, 2),
             "{:?}",
             tally.dropped
         );

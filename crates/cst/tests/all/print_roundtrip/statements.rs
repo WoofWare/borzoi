@@ -323,7 +323,7 @@ fn nestings<V: Version, K: Context>() -> Vec<Comp<V, K>> {
 /// `let x () = e`: a function, so a body that never yields, whose element
 /// type is generic, is not a value the checker must generalise.
 fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
-    ImplFile::AnonModule(vec![ModuleDecl::Let(
+    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
         ModuleBindings::new(LetBindings::NonRec(Box::new(Binding {
             attributes: Vec::new(),
             is_inline: false,
@@ -335,7 +335,7 @@ fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
             body: e,
         })))
         .expect("a module's group"),
-    )])
+    )]))
 }
 
 /// The table's files at `V`: each nesting in `builder { }`, `[ ]` and
