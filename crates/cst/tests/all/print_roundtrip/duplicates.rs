@@ -15,8 +15,9 @@
 //! certain refusal in a list that is not recursive. A declaration the tree
 //! declines wherever it is ([`declined`]) claims nothing, and a list whose
 //! container's own rules refuse one of its declarations is graded by none of
-//! its names. The same generator's lists, built by `push`ing their
-//! declarations one by one, must be the lists `new` builds from them.
+//! its names. Every list the generator draws that the tree builds must print
+//! and read back as itself, and, built by `push`ing its declarations one by
+//! one, must be the list `new` builds from them.
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, LongIdent, Operator, TyparName, UnionCaseName,
@@ -39,6 +40,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 
 use super::check::check_standalone_errors;
+use super::round_trips;
 use crate::common::par_map;
 
 fn ident(s: &str) -> Ident {
@@ -493,7 +495,10 @@ fn uncertain(a: &str, b: &str) -> bool {
     ];
     // Two modules of one name clash by it, whatever their attributes.
     let modules = a.ends_with("module X") && b.ends_with("module X");
-    !modules && (KINDS.contains(&a) || KINDS.contains(&b))
+    // A value claims its getter and setter only as F# may, which spells the
+    // value's name by rules the tree does not model.
+    let accessor = |k: &str| matches!(k, "let get_x _" | "let set_x _");
+    accessor(a) != accessor(b) || !modules && (KINDS.contains(&a) || KINDS.contains(&b))
 }
 
 /// A cell where the tree refuses a pair FCS accepts, sound but losing a
@@ -559,21 +564,51 @@ fn over_refused(
     None
 }
 
-/// Each pair of [`kinds`] in each [`Container`], at `V`: the cells where the
-/// tree's verdict is not FCS's.
-fn disagreements<V: Version>() -> Vec<String> {
+/// The kinds the tree declines wherever they are ([`declined`]), so that a
+/// pair holding one is no cell: each names what F# spells by rules the tree
+/// does not model.
+const DECLINED_KINDS: [&str; 2] = ["let op_Addition", "let op_Foo"];
+
+/// Whether what [`over_refused`] expects of a cell differs between language
+/// versions.
+fn depends_on_version(a: &str, b: &str, container: Container) -> bool {
+    let at = |lang| over_refused(a, b, container, lang);
+    let first = at(LanguageVersion::V4_6);
+    LanguageVersion::NUMBERED
+        .into_iter()
+        .chain([LanguageVersion::Preview])
+        .any(|lang| at(lang) != first)
+}
+
+/// Each pair of [`kinds`] in each [`Container`] that `cell` selects, at `V`:
+/// the cells where the tree's verdict is not FCS's, and each kind the tree
+/// declines on its own that [`DECLINED_KINDS`] does not name, or the
+/// reverse.
+fn disagreements<V: Version>(cell: fn(&str, &str, Container) -> bool) -> Vec<String> {
     let lang = V::LANGUAGE;
     let first = kinds::<V>(0);
     let second = kinds::<V>(1);
+    let misdeclined: Vec<String> = first
+        .iter()
+        .chain(&second)
+        .filter(|(k, d)| declines_one(std::slice::from_ref(d)) != DECLINED_KINDS.contains(k))
+        .map(|(k, d)| {
+            format!(
+                "{k} at {lang:?}: the tree's verdict on it alone is {:?}",
+                ModuleDecls::new(vec![d.clone()])
+            )
+        })
+        .collect();
     let cells: Vec<(usize, usize, Container)> = (0..first.len())
         .flat_map(|a| (0..second.len()).flat_map(move |b| Container::ALL.map(|c| (a, b, c))))
+        .filter(|&(a, b, c)| cell(first[a].0, second[b].0, c))
         .collect();
     par_map(cells.len(), |n| {
         let (i, j, container) = cells[n];
         let (a, da) = &first[i];
         let (b, db) = &second[j];
         let pair = vec![da.clone(), db.clone()];
-        if declines_one(&pair) {
+        if DECLINED_KINDS.contains(a) || DECLINED_KINDS.contains(b) {
             return None;
         }
         let verdict = container.verdict(pair.clone());
@@ -602,12 +637,13 @@ fn disagreements<V: Version>() -> Vec<String> {
     })
     .into_iter()
     .flatten()
+    .chain(misdeclined)
     .collect()
 }
 
 #[test]
 fn every_pair_of_declarations_is_admitted_exactly() {
-    let failures = disagreements::<DefaultVersion>();
+    let failures = disagreements::<DefaultVersion>(|_, _, _| true);
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
@@ -852,6 +888,12 @@ fn list_disagreements<V: Version>(cases: usize, seed: u64) -> Vec<String> {
         let source = container.source(&text(&decls));
         let errors = check_standalone_errors(&source, lang);
         let accepted = errors.is_empty();
+        // A list the tree builds prints, and reads back, as itself.
+        if let Ok(list) = ModuleDecls::new(decls.clone())
+            && let Err(why) = round_trips(&ImplFile::AnonModule(list))
+        {
+            return Some(format!("list {i} of seed {seed} does not round-trip: {why}"));
+        }
         let agrees = match &verdict {
             Verdict::Admits => accepted,
             Verdict::Refuses(why) if certain(why) && !container.is_rec() => clashes(&errors),
@@ -897,7 +939,21 @@ macro_rules! per_version {
             #[test]
             #[ignore = "deep twin of every_pair_of_declarations_is_admitted_exactly"]
             fn deep_every_pair_of_declarations_is_admitted_exactly() {
-                let failures = disagreements::<$version>();
+                let failures = disagreements::<$version>(|_, _, _| true);
+                assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+            }
+
+            /// The cells whose expectation depends on the version, at this
+            /// one: the few CI runs at every version.
+            #[test]
+            fn each_version_dependent_pair_is_admitted_exactly() {
+                let some = kinds::<$version>(0).iter().any(|(a, _)| {
+                    kinds::<$version>(1).iter().any(|(b, _)| {
+                        Container::ALL.into_iter().any(|c| depends_on_version(a, b, c))
+                    })
+                });
+                assert!(some, "no cell's expectation depends on the version");
+                let failures = disagreements::<$version>(depends_on_version);
                 assert!(failures.is_empty(), "{}", failures.join("\n\n"));
             }
 
@@ -1121,8 +1177,13 @@ fn a_later_type_suffixes_an_earlier_module() {
         errors.iter().any(|(_, code, _)| *code == 37),
         "FCS accepts {prefix}: {errors:?}"
     );
-    if let Err(why) = ModuleDecls::new(list) {
-        panic!("the tree refuses {source}: {why:?}");
+    match ModuleDecls::new(list) {
+        Ok(list) => {
+            if let Err(why) = round_trips(&ImplFile::AnonModule(list)) {
+                panic!("{source} does not round-trip: {why}");
+            }
+        }
+        Err(why) => panic!("the tree refuses {source}: {why:?}"),
     }
 }
 
@@ -1296,13 +1357,17 @@ fn a_value_name_the_tree_cannot_spell_is_declined() {
 }
 
 /// F# quotes a value's display name by its own keyword list and identifier
-/// rules, and a getter it derives from a quoted one is no other value's name.
-/// F#'s checker takes some such names beside the getter from them and
-/// refuses others (FS0037), so the tree refuses each as a pair F# may refuse.
+/// rules, which are not the printer's, and a getter it derives from a quoted
+/// one is no other value's name. F#'s checker takes some values beside the
+/// getter from their names and refuses others (FS0037), even a constant
+/// with a name the printer writes plainly (`not`), so the tree refuses each
+/// as a pair F# may refuse.
 #[test]
-fn a_name_f_sharp_may_quote_may_claim_its_getter() {
+fn a_value_claims_its_getter_only_as_f_sharp_may() {
     type V = DefaultVersion;
     let witnesses = [
+        ("x", true),
+        ("not", false),
         ("type", false),
         ("params", true),
         ("__LINE__", true),
@@ -1328,6 +1393,43 @@ fn a_name_f_sharp_may_quote_may_claim_its_getter() {
             "{source}"
         );
     }
+}
+
+/// A named `flags` argument may suffix a module, so the tree reads it on
+/// every attribute, and one it cannot read refuses what it marks: F#'s
+/// checker takes a type marked so, but the tree declines it. The loss is
+/// pinned here until the tree reads each named argument only where its
+/// name may rename the declaration.
+#[test]
+fn a_flags_argument_the_tree_cannot_read_declines_a_type() {
+    type V = DefaultVersion;
+    let flags = Expr::Name(LongIdent(Vec1::new(
+        ident("CompilationRepresentationFlags"),
+        vec![ident("None")],
+    )));
+    let marked = TypeDefn::new(
+        vec![named_attribute::<V>(
+            "CompilationRepresentation",
+            "flags",
+            flags,
+        )],
+        None,
+        entity("T"),
+        Vec::new(),
+        union(&["A"]),
+    )
+    .expect("a definition");
+    let list: Vec<ModuleDecl<V>> = vec![ModuleDecl::Types(Vec1::new(marked, Vec::new()))];
+    let source = "[<CompilationRepresentation(flags = CompilationRepresentationFlags.None)>]\ntype T = | A\n";
+    let errors = check_standalone_errors(source, V::LANGUAGE);
+    assert!(errors.is_empty(), "FCS refuses {source}: {errors:?}");
+    assert_eq!(
+        ModuleDecls::new(list),
+        Err(DeclRefusal::UnreadableName(
+            "CompilationRepresentation".to_owned()
+        )),
+        "{source}"
+    );
 }
 
 /// A type with type parameters suffixes no module: F#'s checker takes a

@@ -146,82 +146,119 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
 
 /// `decls` as a module's declarations, dropping each that does not lower;
 /// `in_rec` if the module is recursive, itself or in a recursive group.
+///
+/// The list as a whole is tried first, as F#'s checker judges it whole: a
+/// prefix the list refuses may belong to a list it takes. Only a list that
+/// is refused whole is built a declaration at a time, each the list refuses
+/// dropped.
 fn decls_lossy<'a, V: Version>(
     decls: impl IntoIterator<Item = &'a NormalisedDecl>,
     tally: &mut Tally,
     in_rec: bool,
 ) -> ModuleDecls<V> {
-    let mut out = ModuleDecls::default();
+    let lowered: Vec<(L<ModuleDecl<V>>, Option<Tally>)> =
+        decls.into_iter().map(|d| lower_one(d, in_rec)).collect();
     // In a recursive group, the rank of the last declaration kept: opens
     // first, then module abbreviations, then the rest.
-    let mut rank = 0;
-    for d in decls {
-        if let NormalisedDecl::NestedModule {
-            long_id,
-            is_rec,
-            attributes,
-            access,
-            decls,
-        } = d
-        {
-            let header = (|| {
-                let [name] = long_id.as_slice() else {
-                    return decline("dotted nested module name");
-                };
-                Ok((entity_name(name)?, attributes_of(attributes)?))
-            })();
-            // The module's declarations count as kept only if it is, and
-            // as dropped with it otherwise, its header's refusal included.
-            let mut inner = Tally::default();
-            let body = decls_lossy(decls, &mut inner, in_rec || *is_rec);
-            let module = header.and_then(|(name, attributes)| {
-                let m = NestedModule {
-                    attributes,
-                    access: access.map(lower_access),
-                    name,
-                    body: module_body(*is_rec, body)?,
-                };
-                out.push(ModuleDecl::NestedModule(m))
-                    .map_err(|(why, _)| refused(why))
-            });
-            match module {
-                Ok(()) => {
-                    tally.kept += inner.kept;
-                    // A module is of a recursive group's last rank.
-                    rank = 2;
-                }
-                // Each declaration the module would have kept is lost with it;
-                // a module with none to keep or drop is one loss.
-                Err(d) => {
-                    let lost = if inner.kept == 0 && inner.dropped.is_empty() {
-                        1
-                    } else {
-                        inner.kept
-                    };
-                    tally.dropped.extend(std::iter::repeat_n(d, lost));
-                }
-            }
-            tally.dropped.extend(inner.dropped);
-            continue;
+    let rank_after = |d: &ModuleDecl<V>, rank: u8| {
+        if in_rec {
+            rec_rank_after(d, rank)
+        } else {
+            Ok(rank)
         }
-        let kept = decl(d, in_rec).and_then(|d| {
-            let after = if in_rec {
-                rec_rank_after(&d, rank)?
-            } else {
-                rank
-            };
+    };
+    let whole = lowered
+        .iter()
+        .map(|(d, _)| d.as_ref().ok().cloned())
+        .collect::<Option<Vec<_>>>()
+        .filter(|all| {
+            all.iter()
+                .try_fold(0, |rank, d| rank_after(d, rank))
+                .is_ok()
+        })
+        .and_then(|all| ModuleDecls::new(all).ok());
+    if let Some(list) = whole {
+        for (_, inner) in lowered {
+            keep(tally, inner);
+        }
+        return list;
+    }
+    let mut out = ModuleDecls::default();
+    let mut rank = 0;
+    for (d, inner) in lowered {
+        let kept = d.and_then(|d| {
+            let after = rank_after(&d, rank)?;
             out.push(d).map_err(|(why, _)| refused(why))?;
             Ok(after)
         });
         match kept {
             Ok(after) => {
-                tally.kept += 1;
+                keep(tally, inner);
                 rank = after;
             }
-            Err(d) => tally.dropped.push(d),
+            Err(d) => lose(tally, d, inner),
         }
     }
     out
+}
+
+/// `d` lowered on its own, with, for a nested module, the tally of its own
+/// declarations.
+fn lower_one<V: Version>(d: &NormalisedDecl, in_rec: bool) -> (L<ModuleDecl<V>>, Option<Tally>) {
+    let NormalisedDecl::NestedModule {
+        long_id,
+        is_rec,
+        attributes,
+        access,
+        decls,
+    } = d
+    else {
+        return (decl(d, in_rec), None);
+    };
+    let mut inner = Tally::default();
+    let body = decls_lossy(decls, &mut inner, in_rec || *is_rec);
+    let module = (|| {
+        let [name] = long_id.as_slice() else {
+            return decline("dotted nested module name");
+        };
+        Ok(ModuleDecl::NestedModule(NestedModule {
+            attributes: attributes_of(attributes)?,
+            access: access.map(lower_access),
+            name: entity_name(name)?,
+            body: module_body(*is_rec, body)?,
+        }))
+    })();
+    (module, Some(inner))
+}
+
+/// Count a kept declaration: a nested module's own declarations in its
+/// place.
+fn keep(tally: &mut Tally, inner: Option<Tally>) {
+    match inner {
+        Some(inner) => {
+            tally.kept += inner.kept;
+            tally.dropped.extend(inner.dropped);
+        }
+        None => tally.kept += 1,
+    }
+}
+
+/// Count a dropped declaration, for `why`. A nested module loses each
+/// declaration it would have kept, and is one loss if it had none to keep
+/// or drop.
+fn lose(tally: &mut Tally, why: Decline, inner: Option<Tally>) {
+    match inner {
+        Some(inner) => {
+            let lost = if inner.kept == 0 && inner.dropped.is_empty() {
+                1
+            } else {
+                inner.kept
+            };
+            tally.dropped.extend(std::iter::repeat_n(why, lost));
+            tally.dropped.extend(inner.dropped);
+        }
+        None => tally.dropped.push(why),
+    }
 }
 
 /// Whether a namespace takes `d` as written: anything but a `let` or an
