@@ -124,7 +124,7 @@ impl Ecma335Assembly {
     }
 
     /// The decoded image, for test support that reads the reader's own model
-    /// of this very parse (`crate::test_support::type_attribute_blob_lengths`).
+    /// of this very parse (`crate::test_support::type_attribute_blobs`).
     #[cfg(feature = "test-support")]
     pub(crate) fn image(&self) -> &Image {
         &self.image

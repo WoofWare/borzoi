@@ -24,7 +24,7 @@
 use std::time::Duration;
 
 use borzoi_assembly::Ecma335Assembly;
-use borzoi_assembly::test_support::{held_attribute_bytes, type_attribute_blob_lengths};
+use borzoi_assembly::test_support::{held_attribute_bytes, type_attribute_blobs};
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Limited};
 
@@ -49,9 +49,14 @@ fn allowance(file_len: usize) -> usize {
 const CASE_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// What the emitter's `shared_attribute_blob` shape writes: this many rows
-/// whose one shared blob is at least this long.
+/// sharing the blob of an `Example.Opaque` whose string is this many `x`s.
 const SHARED_ROWS: usize = 256;
 const SHARED_BLOB_BYTES: usize = 256 * 1024;
+
+/// The encoded blob every row of the `shared_attribute_blob` shape names.
+fn shared_blob() -> Vec<u8> {
+    string_attribute_blob(&[b'x'; SHARED_BLOB_BYTES])
+}
 
 #[test]
 fn parse_holds_a_shared_attribute_blob_once() {
@@ -85,17 +90,16 @@ fn parse_holds_a_shared_attribute_blob_once() {
                 "parsing held {} bytes past the file, more than {bound}",
                 report.peak
             );
-            // The measured parse kept every row, each with the whole blob: a
-            // reader that dropped or merged rows would hold less without
-            // sharing anything.
+            // The measured parse kept every row, each reading back as exactly
+            // the shared blob: a reader that dropped or merged rows, or kept
+            // part of the blob, would hold less without sharing anything.
             assert_eq!(
                 report.rows, SHARED_ROWS,
                 "the attribute rows the parse kept"
             );
-            assert!(
-                report.shortest > SHARED_BLOB_BYTES,
-                "each kept attribute holds the shared blob; the shortest is {} bytes",
-                report.shortest
+            assert_eq!(
+                report.exact, SHARED_ROWS,
+                "the kept attributes whose blob is exactly the shared one"
             );
         }
         Limited::OutOfMemory => panic!(
@@ -121,30 +125,28 @@ fn probe_child() {
     let view = Ecma335Assembly::parse(&bytes).expect("the fixture parses");
     let peak = alloc_limit::peak_bytes() - baseline;
     alloc_limit::limit_live_bytes(usize::MAX);
-    let kept = type_attribute_blob_lengths(&view, "", "Subject");
+    let kept = type_attribute_blobs(&view, "", "Subject");
+    let expected = shared_blob();
     let report = Report {
         peak,
         rows: kept.len(),
-        shortest: kept.iter().copied().min().unwrap_or(0),
+        exact: kept.iter().filter(|&&b| b == expected.as_slice()).count(),
     };
     stack_probe::report(&report.spell());
 }
 
-/// What the child saw: the most it held past the file while parsing, and the
-/// attribute rows that parse kept on `Subject`, with the shortest blob among
-/// them.
+/// What the child saw: the most it held past the file while parsing, the
+/// attribute rows that parse kept on `Subject`, and how many of them read back
+/// as exactly the shared blob.
 struct Report {
     peak: usize,
     rows: usize,
-    shortest: usize,
+    exact: usize,
 }
 
 impl Report {
     fn spell(&self) -> String {
-        format!(
-            "peak={} rows={} shortest={}",
-            self.peak, self.rows, self.shortest
-        )
+        format!("peak={} rows={} exact={}", self.peak, self.rows, self.exact)
     }
 
     fn read(facts: &str) -> Self {
@@ -157,7 +159,7 @@ impl Report {
         Self {
             peak: field("peak"),
             rows: field("rows"),
-            shortest: field("shortest"),
+            exact: field("exact"),
         }
     }
 }
@@ -169,13 +171,17 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
 
 /// The `CustomAttribute` value blob (II.23.3) of a constructor taking one
 /// string, called with `arg` and no named arguments: the prolog, `arg` as a
-/// `SerString`, and a zero `NumNamed`.
+/// `SerString` (its length compressed as II.23.2 says), and a zero
+/// `NumNamed`.
 fn string_attribute_blob(arg: &[u8]) -> Vec<u8> {
-    let len = u8::try_from(arg.len())
-        .ok()
-        .filter(|&l| l < 0x80)
-        .expect("a one-byte compressed length");
-    let mut blob = vec![0x01, 0x00, len];
+    let len = u32::try_from(arg.len()).expect("a length under 2^29");
+    let mut blob = vec![0x01, 0x00];
+    match len {
+        0..0x80 => blob.push(len as u8),
+        0x80..0x4000 => blob.extend_from_slice(&(0x8000 | len as u16).to_be_bytes()),
+        0x4000..0x2000_0000 => blob.extend_from_slice(&(0xC000_0000 | len).to_be_bytes()),
+        _ => panic!("no compressed length for {len}"),
+    }
     blob.extend_from_slice(arg);
     blob.extend_from_slice(&[0x00, 0x00]);
     blob
