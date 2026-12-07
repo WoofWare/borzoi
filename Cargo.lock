@@ -302,6 +302,7 @@ dependencies = [
  "borzoi-stats",
  "ena",
  "foldhash",
+ "proc-macro2",
  "proptest",
  "serde",
  "serde_json",

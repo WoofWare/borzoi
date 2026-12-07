@@ -16,22 +16,19 @@ use super::model::{
 };
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
-use super::rooting::{Rooting, split_root};
+use super::rooting::{Rooting, is_root_marker, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
 
 /// The path from the root a `type global.Demo.Calc with` head names: its
-/// identifiers after a leading `global` keyword, when any follow. The check
-/// is on the raw spelling, so an escaped ``` ``global`` ``` head, a genuine
-/// identifier, is not rooted.
+/// identifiers after a leading `global` marker, when any follow
+/// ([`split_root`]).
 fn rooted_head_path(li: &LongIdent) -> Option<Vec<String>> {
     let idents: Vec<SyntaxToken> = li.idents().collect();
-    match idents.split_first() {
-        Some((first, rest)) if first.text() == "global" && !rest.is_empty() => {
-            Some(rest.iter().map(|t| id_text(t).to_string()).collect())
-        }
-        _ => None,
+    match split_root(&idents) {
+        (Rooting::Rooted, read) => Some(read.iter().map(|t| id_text(t).to_string()).collect()),
+        (Rooting::Relative, _) => None,
     }
 }
 
@@ -510,7 +507,9 @@ impl<'a> Resolver<'a> {
                         let idents: Vec<SyntaxToken> = li.idents().collect();
                         let mut rhs: Vec<String> =
                             idents.iter().map(|t| id_text(t).to_string()).collect();
-                        let rooted = idents.first().is_some_and(|t| t.text() == "global");
+                        // A bare `global` is the marker here too, so the
+                        // target is the root's empty path (#1375).
+                        let rooted = idents.first().is_some_and(is_root_marker);
                         if rooted {
                             rhs.remove(0);
                         }
@@ -1042,12 +1041,11 @@ impl<'a> Resolver<'a> {
                         .and_then(|t| type_long_ident_path(&t))
                         .unwrap_or_default()
                 } else if let Some(li) = open.long_ident() {
-                    // Drop a leading `global` root qualifier (matching the raw
-                    // keyword, not an escaped ``global`` ident) so the traced
-                    // path is the namespace/module actually opened — the same
-                    // normalisation the plain-open branch below applies.
+                    // Drop a leading `global` marker ([`is_root_marker`]) so the
+                    // traced path is the namespace/module actually opened — the
+                    // same normalisation the plain-open branch below applies.
                     let idents: Vec<SyntaxToken> = li.idents().collect();
-                    let rooted = idents.first().is_some_and(|t| t.text() == "global");
+                    let rooted = idents.first().is_some_and(is_root_marker);
                     idents
                         .iter()
                         .skip(usize::from(rooted))
@@ -1171,14 +1169,14 @@ impl<'a> Resolver<'a> {
                         idents.iter().map(|t| id_text(t).to_string()).collect();
                     // `open global.Demo` ≡ `open Demo` *from the root*: `global` is
                     // F#'s root-namespace qualifier, surfaced by the parser as a
-                    // leading ident. Strip it (matching the raw keyword, not an
-                    // escaped ``global`` identifier). `open global` alone strips to
-                    // empty — the root namespace is already the direct case. A
+                    // leading ident. Strip it ([`is_root_marker`]: the raw keyword,
+                    // not an escaped ``global`` identifier). `open global` alone
+                    // strips to empty and opens nothing (#1375). A
                     // `global`-qualified path is *fully rooted*: it must not be
                     // shortened through the enclosing namespace or a prior open, so
                     // `open global.Root` in `namespace N` opens the root `Root`, not
                     // `N.Root`.
-                    let rooted = idents.first().is_some_and(|t| t.text() == "global");
+                    let rooted = idents.first().is_some_and(is_root_marker);
                     if rooted {
                         path.remove(0);
                     }
