@@ -832,6 +832,7 @@ fn an_unmodelled_operand_on_a_name_the_walk_holds_none_of_may_throw() {
         for c in [
             "'$(B.Contains(null))'",
             "'$(B[9])$(B.Contains(null))'",
+            "'$(B.Split(`;`)[1].Contains(null))' == ''",
             "'$(B.Contains(NULL))' &lt;= '1'",
             "'$(B.Contains(null))' == ''",
             "'x' == '$(B.Substring(2))'",

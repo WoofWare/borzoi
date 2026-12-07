@@ -1538,7 +1538,9 @@ fn project_sweep(
             // struck by none: struck, it would excuse a throw no value avoids
             // (`$(B.Contains(NULL))`, #1352). Asked of MSBuild with each such
             // name holding each value tried and [`RESCUING`], every other
-            // name as the site reads it.
+            // name as the site reads it. One that returns is still struck to
+            // every value tried, some it cannot return (`$(X[2])` to `true`),
+            // as the walk's judgement strikes it: #1377.
             let site_value = |name: &str| match name {
                 "A" => read_at_site("A", &a).value,
                 "B" => read_at_site("B", &b).value,
@@ -1818,8 +1820,8 @@ fn project_sweep_soak() {
 }
 
 /// A condition's operand the walk does not model, on a name it holds no value
-/// of, graded against MSBuild (#1352): where MSBuild rejects the project
-/// whatever that name holds, the walk commits nothing; where it evaluates the
+/// of, graded against MSBuild (#1352): where MSBuild rejects the project, the
+/// walk commits nothing; where it evaluates the
 /// project, every value the walk commits is MSBuild's. `B` is refused two
 /// ways: an item metadata reference in a property body, and a function the
 /// walk does not model. Each cell pins whether MSBuild rejects it whatever
@@ -1840,6 +1842,13 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
         ("'$(B.Contains(null))'", REJECTED, REJECTED),
         // Beside a modelled throw on `B`, which a long `B` avoids.
         ("'$(B[9])$(B.Contains(null))'", REJECTED, REJECTED),
+        // After a modelled throw on `B` in the same chain, which a `B` with
+        // a second field gets past.
+        (
+            "'$(B.Split(`;`)[1].Contains(null))' == ''",
+            REJECTED,
+            REJECTED,
+        ),
         ("'$(B.Contains(NULL))' <= '1'", REJECTED, REJECTED),
         ("'$(B.Contains(null))' == ''", REJECTED, REJECTED),
         ("!(true And '$(B.Contains(null))')", REJECTED, REJECTED),
@@ -1924,7 +1933,7 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
                     ));
                 }
                 match &theirs {
-                    None if rejects_whatever && !ours.is_empty() => {
+                    None if !ours.is_empty() => {
                         wrong.push(format!(
                             "MSBuild rejects it, and the walk committed {ours:?}"
                         ));

@@ -844,7 +844,8 @@ fn doubted_failures(
         };
         failing.extend(issues.into_iter().filter_map(|issue| match issue {
             Issue::Throws { expression, reads } => {
-                let doubted = reads.iter().any(|name| uncertain(name));
+                let doubted = reads.iter().any(|name| uncertain(name))
+                    && modelled_past_the_throw(&expression, props, fs, uncertain);
                 Some((expression, doubted))
             }
             Issue::Unsupported { expression } => Some((expression, false)),
@@ -859,6 +860,54 @@ fn doubted_failures(
             .into_iter()
             .map(|(expression, _)| expression)
             .collect()
+    })
+}
+
+/// The values a doubted name is tried as holding in
+/// [`modelled_past_the_throw`]: [`RETURNED`], and [`PAST_EVERY_INDEX`].
+fn past_a_throw() -> impl Iterator<Item = &'static str> {
+    RETURNED.iter().copied().chain([PAST_EVERY_INDEX])
+}
+
+/// A value long enough for any index a project writes into it, split or not,
+/// with a version in each field.
+const PAST_EVERY_INDEX: &str = "1.2.3.4\t1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;\
+     1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4";
+
+/// Whether `expression`, which throws on the values `props` holds at a step
+/// that reads a name `doubted` names, is one we model past that step: with
+/// each such name holding some value of [`past_a_throw`], the expansion
+/// returns, neither throwing nor reaching what we do not model. The
+/// expansion stops at the throw, so what comes after it is unseen on the
+/// value held: `$(B.Split(';')[1].Contains(null))` throws at the index on an
+/// empty `B` and at `Contains(null)`, which we do not model, on every `B`
+/// that has a second field, so on no value does it return (#1352). Which
+/// steps an expansion takes turns on the types its steps return, not on the
+/// values, so one that returns on some value models every step. One that
+/// returns on none is a failure that rests on no value. Asked on a copy of
+/// `props`, made only here.
+fn modelled_past_the_throw(
+    expression: &str,
+    props: &PropertyMap,
+    fs: Ctx<'_>,
+    doubted: &dyn Fn(&str) -> bool,
+) -> bool {
+    let mut names = Vec::new();
+    explicit_references(expression, &mut names);
+    implicit_references(expression, &mut names);
+    names.retain(|name| doubted(name));
+    let mut tried = props.clone();
+    past_a_throw().any(|value| {
+        for name in &names {
+            tried.insert(name.clone(), value);
+        }
+        let (_, issues) = match fs.observer() {
+            Some(observer) => substitute_with_fs(expression, &tried, observer),
+            None => substitute(expression, &tried),
+        };
+        !issues
+            .iter()
+            .any(|issue| matches!(issue, Issue::Unsupported { .. } | Issue::Throws { .. }))
     })
 }
 
