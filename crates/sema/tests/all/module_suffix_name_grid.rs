@@ -20,11 +20,11 @@
 //! (``` ``Nested.f`` ```) beside a nested module spelling the same path, which
 //! also holds a class named as the innermost module's own, and two classes
 //! whose `[<CompiledName>]`s (``Nested`0``, ``Nested`1``) carry an arity
-//! suffix their parameter count does not, a function beside an extension
-//! member of its name, an operator beside an extension member whose quoted
-//! name is the operator's display name (``` ``(+++)`` ```), and a module
-//! holding a `[<Literal; CompiledName>]` value (which the projection skips)
-//! beside an extension member of its name; each
+//! suffix their parameter count does not, an operator, a module `Ext`
+//! holding a function beside two extension members (one of its name, one
+//! whose quoted name is the operator's display name, ``` ``(+++)`` ```), and
+//! a module `Lit` holding a `[<Literal; CompiledName>]` value (which the
+//! projection skips) beside an extension member of its name; each
 //! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
 //! the shape that found the gap) ride along.
@@ -299,11 +299,12 @@ impl Cell {
             "module Nested =",
             "    let f = 4",
             "    type T() = class end",
-            "let Foo (n: int) = n",
-            "type System.String with",
-            "    member x.Foo(n: int) = n",
-            "    member x.``(+++)``(n: int) = n",
             "let (+++) (a: int) (b: int) = a + b",
+            "module Ext =",
+            "    let Foo (n: int) = n",
+            "    type System.String with",
+            "        member x.Foo(n: int) = n",
+            "        member x.``(+++)``(n: int) = n",
             "module Lit =",
             "    [<Literal; CompiledName(\"Other\")>]",
             "    let Bar = 1",
@@ -470,7 +471,10 @@ impl Cell {
         lines.push(line(
             &format!("{label}_ef"),
             " = ",
-            &with(&[("Foo", self.target(inner.clone(), "Foo", Sort::Value))]),
+            &with(&[
+                ("Ext", self.target(inner.clone(), "Ext", Sort::Module)),
+                ("Foo", self.target(nested("Ext"), "Foo", Sort::Value)),
+            ]),
             " 1",
         ));
         lines.push(line(
@@ -835,6 +839,7 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 o.declaring_path.clone(),
                 o.is_constructor,
                 o.generic_arity,
+                o.logical_name.clone(),
             )
         };
         if at.iter().any(|o| identity(o) != identity(u)) {
@@ -954,6 +959,22 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
         })
         .collect();
     unanswered.sort();
+    // Every extension member the fixture declares is an answer, or the pairs
+    // meant to tell it from the value of its name are never graded.
+    for cell in &cells {
+        let inner = cell.compiled_chain(cell.chain.len());
+        for (module, leaf) in [("Ext", "Foo"), ("Ext", "(+++)"), ("Lit", "Bar")] {
+            let mut enclosing = inner.clone();
+            enclosing.push(module.to_string());
+            let expected = cell.target(enclosing, leaf, Sort::Extension);
+            if !answers.iter().any(|(t, _)| *t == expected) {
+                failures.push(format!(
+                    "  {} [EXTENSION MEMBER NOT AN ANSWER]",
+                    expected.describe()
+                ));
+            }
+        }
+    }
 
     // The comparator accepts a pairing exactly when the answer and the record
     // name the same target.
@@ -1015,21 +1036,19 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 }
                 continue;
             }
-            // The structural route certifies no member of a module whose name
-            // another member of it shares, so the module function beside an
-            // extension member of its name is refused where its rendering is
-            // not ours: a known decline, pinned (#1367).
-            let shares_its_name = || {
+            // The structural route certifies no member of a module holding an
+            // extension member, so the module function beside one is refused
+            // where its rendering is not ours: a known decline, pinned (#1367).
+            let beside_an_extension = || {
                 answers.iter().any(|(other, _)| {
                     other.sort == Sort::Extension
-                        && other.leaf == target.leaf
                         && other.enclosing == target.enclosing
                         && other.namespace == target.namespace
                 })
             };
-            if same && !agrees && shares_its_name() {
+            if same && !agrees && target.sort == Sort::Value && beside_an_extension() {
                 rendered_only_pairs.push(format!(
-                    "~ declined, its name shared in its module: {} against {}\t#1367",
+                    "~ declined, its module holds an extension member: {} against {}\t#1367",
                     target.describe(),
                     record.key
                 ));

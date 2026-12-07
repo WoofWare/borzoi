@@ -6117,7 +6117,7 @@ mod tests {
                     is_constructor,
                 },
                 leaf: leaf.to_string(),
-                logical_leaf: None,
+                logical_leaf: Some(leaf.to_string()),
                 leaf_arity: None,
             }),
         }
@@ -6164,6 +6164,13 @@ mod tests {
             );
             assert!(assembly_full_name_agrees_for(&env, res, &ours, &expected));
         }
+        // A member record without a logical name certifies nothing: its
+        // display name may be another member's quoted name.
+        let mut unnamed = oracle_decl("Demo.Holder<_>.Empty", &[("Holder`1", 1)], "Empty", false);
+        if let Some(structural) = unnamed.structural.as_mut() {
+            structural.logical_leaf = None;
+        }
+        assert_eq!(certified_expected(&env, res, &unnamed), None);
     }
 
     /// `ImmutableArray<Probe.A,B>` is *one* argument whose type is named
@@ -6413,7 +6420,7 @@ mod tests {
                     is_constructor: false,
                 },
                 leaf: "Case".to_string(),
-                logical_leaf: None,
+                logical_leaf: Some("Case".to_string()),
                 leaf_arity: None,
             }),
         };
@@ -6797,7 +6804,7 @@ mod tests {
                         is_constructor: false,
                     },
                     leaf: theirs.member.to_string(),
-                    logical_leaf: None,
+                    logical_leaf: Some(theirs.member.to_string()),
                     leaf_arity: None,
                 }),
             };

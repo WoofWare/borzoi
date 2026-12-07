@@ -12,7 +12,7 @@
 //! Gated behind the `test-support` feature: nothing at runtime compares against
 //! an oracle.
 
-use crate::{AssemblyEnv, EntityHandle, GateInput, Resolution, ResolvedFile};
+use crate::{AssemblyEnv, EntityHandle, GateInput, MemberIndex, Resolution, ResolvedFile};
 
 /// What the extension-name pass reads off a member head's long-identifier
 /// pattern ([`member_head_name`]).
@@ -265,17 +265,25 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   a path, since a quoted identifier may hold a dot (``` ``Nested.f`` ```
 ///   beside a module `Nested` holding `f`).
 ///
-///   A member's name is compared with the record's *logical* name where it
-///   has one (`op_Addition`, not `(+)`), the domain our members are named in.
-///   For a member of a module, the record's place, leaf and sort must also
-///   pick out our answer alone: no other member of the module may share its
-///   name, and the projection must have skipped none of the module's members,
-///   since a skipped one (by its IL name alone) may be the one FCS saw. A module function and an extension member declared beside
-///   it (`let Foo` and `type String with member x.Foo`), or two extension
-///   members of one name, agree in all three. A type's overloads share a name
-///   too, but both routes compare a member by its name and so count its
-///   overloads as one; and two entities in one place never share a display
-///   name and sort, F# refusing a duplicate type name, but by their arity.
+///   A member's name is compared with the record's *logical* name
+///   (`op_Addition`, not `(+)`), the domain our members are named in; a
+///   member record without one certifies nothing, since its display name may
+///   be another member's quoted name (``` ``(+)`` ```).
+///
+///   For a member of a module, the place, logical name and sort identify one
+///   declaration only because F# allows a module one value of each name
+///   (FS0037). Extension members break that: an extension member declared in
+///   the module beside a value of its name (`let Foo` and `type String with
+///   member x.Foo`), or two of one name, agree in all three, and the
+///   projection may name one by its accessor (`get_Foo`) or its quoted name.
+///   So a module holding any extension member certifies none of its members,
+///   and neither does a module the projection skipped a member of, since a
+///   skipped member, known by its IL name alone, may be the one FCS saw.
+///
+///   A type's overloads share a name too, but both routes compare a member by
+///   its name and so count its overloads as one; and two entities in one place
+///   never share a display name and sort, F# refusing a duplicate type name,
+///   but by their arity.
 /// - **a declaration directly below our entity**, named as our entity's full
 ///   name, a dot and the leaf: the declaring path ends at the entity we
 ///   resolved. No exact comparison can accept it (it is strictly longer than
@@ -347,17 +355,18 @@ pub fn certified_expected(
             }
             // Our members are named logically (`op_Addition`), FCS's display
             // name is not (`(+)`), so the leaf is compared in our domain.
-            let leaf = structural
-                .logical_leaf
-                .as_deref()
-                .unwrap_or(&structural.leaf);
+            let leaf = structural.logical_leaf.as_deref()?;
+            let is_extension = |i: MemberIndex| {
+                matches!(
+                    env.member_at(parent, i),
+                    borzoi_assembly::Member::Method(m)
+                        if m.augmentation != borzoi_assembly::Augmentation::No
+                            || m.is_extension_method
+                )
+            };
             if env.is_module(parent)
                 && (!env.entity(parent).skipped_members.is_empty()
-                    || env
-                        .member_indices(parent)
-                        .filter(|i| unquote(env.member_display_name(parent, *i)) == unquote(leaf))
-                        .count()
-                        != 1)
+                    || env.member_indices(parent).any(is_extension))
             {
                 return None;
             }
