@@ -3872,10 +3872,37 @@ mod tests {
             census.finish(REGENERATE);
         }
 
-        /// A name: a known name or extension (each in some case, so the
-        /// classifiers' lower-casing is drawn on), or bytes of
-        /// [`NAME_BYTES`].
-        fn name() -> impl Strategy<Value = Vec<u8>> {
+        /// A name, with a choice of which of its bytes to escape: one in
+        /// `hostile::RATE` a hostile name (or its twin) with an extension a
+        /// classifier knows, else one of [`own_name`]'s.
+        fn spellable_name() -> impl Strategy<Value = (Vec<u8>, Vec<bool>)> {
+            use borzoi_oracle_harness::hostile::name;
+            let extension = prop::sample::select(vec![".fs", ".fsproj", ".dll", ".md"]);
+            (any::<u64>(), extension, any::<bool>(), own_name())
+                .prop_map(
+                    |(entropy, ext, twin, own)| match name::alphabet().sample(entropy) {
+                        Some(entry) => {
+                            let rendered = entry.value.render("Lib", ext);
+                            let rendered = if twin {
+                                entry.value.twin("Lib", ext).unwrap_or(rendered)
+                            } else {
+                                rendered
+                            };
+                            rendered.bytes().to_vec()
+                        }
+                        None => own,
+                    },
+                )
+                .prop_flat_map(|name| {
+                    let len = name.len();
+                    (Just(name), prop::collection::vec(any::<bool>(), len))
+                })
+        }
+
+        /// A name of the harness's own: a known name or extension (each in
+        /// some case, so the classifiers' lower-casing is drawn on), or bytes
+        /// of [`NAME_BYTES`].
+        fn own_name() -> impl Strategy<Value = Vec<u8>> {
             let known = prop::sample::select(vec![
                 "global.json",
                 "project.assets.json",
@@ -3956,7 +3983,7 @@ mod tests {
             #[test]
             fn name_extension_is_paths(
                 name in prop_oneof![
-                    name(),
+                    spellable_name().prop_map(|(name, _)| name),
                     prop::sample::select(vec![".", "..", "...", ".a", "a."])
                         .prop_map(|name| name.as_bytes().to_vec()),
                 ],
@@ -3971,33 +3998,31 @@ mod tests {
                 );
             }
 
-            /// For every name, the URI spelling it with each escapable byte
-            /// escaped and with any other choice of escapes classify alike,
-            /// after each of [`PREFIXES`].
+            /// For every name, the URI spelling it with every byte escaped
+            /// and with any other choice of escapes classify alike, after
+            /// each of [`PREFIXES`].
             #[test]
             fn a_name_classifies_alike_however_it_is_spelt(
-                name in name(),
-                escape in prop::collection::vec(any::<bool>(), 20),
+                (name, escape) in spellable_name(),
                 upper in any::<bool>(),
                 prefix in prop::sample::select(PREFIXES.to_vec()),
             ) {
-                let all = wire(&format!("{prefix}{}", spelt(&name, &[true; 20], true)));
+                let all = wire(&format!("{prefix}{}", spelt(&name, &vec![true; name.len()], true)));
                 let some = wire(&format!("{prefix}{}", spelt(&name, &escape, upper)));
                 prop_assert_eq!(classified(&some), classified(&all), "{} vs {}", some.as_str(), all.as_str());
             }
 
             /// The extension is the one `Path` reads off the decoded name,
-            /// lower-cased, for a name that is UTF-8 and is a dot segment
-            /// in no spelling.
+            /// lower-cased, for a name that is UTF-8 and one path component
+            /// (no `/`).
             #[test]
-            fn the_extension_is_the_decoded_names(
-                name in name(),
-                escape in prop::collection::vec(any::<bool>(), 20),
-            ) {
+            fn the_extension_is_the_decoded_names((name, escape) in spellable_name()) {
                 let Ok(text) = std::str::from_utf8(&name) else {
                     return Ok(());
                 };
-                prop_assume!(text != "." && text != "..");
+                if text.contains('/') {
+                    return Ok(());
+                }
                 let uri = wire(&format!("file:///p/{}", spelt(&name, &escape, true)));
                 let by_path = Path::new(text)
                     .extension()
