@@ -115,7 +115,7 @@ fn searches_the_whole_project_when_only_one_file_is_open() {
     // `bar` is reported against B.fs's on-disk URI even though B isn't open.
     assert_eq!(symbols[0].location.uri, b_uri);
     // Sanity: A.fs is the open buffer driving project discovery.
-    assert!(state.docs.contains_key(&a_uri));
+    assert!(state.docs.keys().any(|uri| *uri == a_uri));
 }
 
 #[test]

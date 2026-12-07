@@ -66,6 +66,15 @@ disallowed-methods = [
     { path = "borzoi_msbuild::ParsedProject::define_constants", reason = "read the served build's defines from the ProjectEvaluation workspace::served_evaluation forms — see crates/lsp/clippy.toml" },
     { path = "borzoi_msbuild::ParsedProject::project_references", reason = "read the served build's references from the ProjectEvaluation workspace::served_evaluation forms — see crates/lsp/clippy.toml" },
     { path = "borzoi_msbuild::ParsedProject::best_guess", reason = "the walk's values whether or not the build holds them; say why with #[expect] — see crates/lsp/clippy.toml" },
+    # A request's positions count in the buffer of the URI it names, and a
+    # handler looks them up in trees a project fold parsed from the text it
+    # reads for the path (`Vfs::text_of`). Two path-equal URIs can hold two
+    # texts (#754), so a handler takes the request's text from
+    # `Vfs::request_text`, which answers only when they are one text. A reader
+    # that parses the URI's own text alone, and reads no fold, carries
+    # `#[expect(clippy::disallowed_methods, reason = "…")]` saying so.
+    { path = "borzoi::vfs::Vfs::get", reason = "the buffer under this exact URI need not be the text a fold read; take Vfs::request_text — see crates/lsp/clippy.toml" },
+    { path = "borzoi::vfs::Vfs::document_text", reason = "the buffer under this exact URI need not be the text a fold read; take Vfs::request_text — see crates/lsp/clippy.toml" },
 ]
 
 # `lsp_types::Uri` wraps a `fluent_uri::Uri`, which caches its parsed

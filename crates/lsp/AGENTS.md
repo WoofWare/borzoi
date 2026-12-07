@@ -39,6 +39,11 @@ source rewritten with no watch event is still seen
 everywhere else; test code reaches them through `host_fs` (the lib's
 `observed::host_fs`, `tests/all/common/host_fs.rs`), never through a
 wholesale allow, which would also lift the spawn ban.
+A handler reads its request's text through `Vfs::request_text`, which answers
+only when the buffer under the request's URI is the text every fold reads for
+its path: two path-equal URIs can hold two texts (#754). The same
+`clippy.toml` bans the exact-URI readers, so a reader that parses that text
+alone, and reads no fold, carries an `#[expect]` saying so.
 A project's `<LangVersion>` is read as the F# compiler of its resolved SDK
 reads it (`crates/lsp/src/sdk_language.rs`: default, aliases, newest
 recognised and oldest supported version, per feature band). Only bands

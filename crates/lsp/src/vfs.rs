@@ -502,13 +502,45 @@ impl<D: Disk> Vfs<D> {
     }
 
     /// The client's text for `uri`, if it has the document open under exactly
-    /// that URI.
+    /// that URI. It need not be the text a project fold reads for the path
+    /// ([`Self::text_of`]), so `crates/lsp/clippy.toml` bans it outside this
+    /// module: a reader that parses this text alone carries an `#[expect]`
+    /// saying so, and every other reader takes [`Self::request_text`].
     pub fn get(&self, uri: &Uri) -> Option<&Arc<str>> {
         self.buffers.get(uri)
     }
 
-    pub fn contains_key(&self, uri: &Uri) -> bool {
-        self.buffers.contains_key(uri)
+    /// The text a request on `uri` reads: the buffer open under exactly
+    /// `uri`, provided it is also the text every project fold reads for its
+    /// path ([`Self::text_of`]). A request's positions count in the buffer of
+    /// the URI it names, and a handler looks them up in trees a fold parsed,
+    /// so the two must be one text.
+    ///
+    /// `None` when nothing is open under `uri`, or when a path-equal
+    /// document opened earlier under another spelling holds another text
+    /// (`A.fs` and `a.fs` on a case-insensitive file system): no answer is
+    /// in both texts' coordinates, so the request declines (#754).
+    ///
+    /// Path equality here is [`path_dedup_key`]'s, which is lossy for a name
+    /// that is not UTF-8: two such distinct files share a key, so the later
+    /// one declines too (an over-decline), and [`Self::text_of`] reads the
+    /// other's buffer for it (#1341).
+    pub fn request_text(&self, uri: &Uri) -> Option<Arc<str>> {
+        let text = self.buffers.get(uri)?;
+        let folded = file_key(uri)
+            .and_then(|key| self.buffer_paths.get(&key))
+            .and_then(|uris| uris.first())
+            .and_then(|first| self.buffers.get(first));
+        match folded {
+            Some(folded) if !Arc::ptr_eq(folded, text) && **folded != **text => None,
+            _ => Some(Arc::clone(text)),
+        }
+    }
+
+    /// The buffer [`Self::text_of`] reads for `path`, if a path-equal
+    /// document is open ([`Self::buffer_uri`]).
+    pub fn path_buffer(&self, path: &Path) -> Option<&Arc<str>> {
+        self.buffer_uri(path).and_then(|uri| self.buffers.get(uri))
     }
 
     /// The open documents and their text.
@@ -531,7 +563,7 @@ impl<D: Disk> Vfs<D> {
     /// [`crate::workspace::Workspace::owning_project`] uses, so an open buffer
     /// that decides project ownership also supplies the text that is folded.
     pub fn text_of(&self, path: &Path) -> Option<Arc<str>> {
-        if let Some(text) = self.buffer_uri(path).and_then(|uri| self.buffers.get(uri)) {
+        if let Some(text) = self.path_buffer(path) {
             return Some(Arc::clone(text));
         }
         self.disk_text(path)
@@ -548,6 +580,9 @@ impl<D: Disk> Vfs<D> {
     /// A document's current text: the buffer the client has open under
     /// exactly `uri`, else its path's text on disk ([`Self::disk_text`]).
     /// `None` for a non-`file:` URI that is not open, or an unreadable path.
+    ///
+    /// Like [`Self::get`], it need not be the text a fold reads for the path,
+    /// and `crates/lsp/clippy.toml` bans it outside this module.
     pub fn document_text(&self, uri: &Uri) -> Option<Arc<str>> {
         if let Some(text) = self.buffers.get(uri) {
             return Some(Arc::clone(text));

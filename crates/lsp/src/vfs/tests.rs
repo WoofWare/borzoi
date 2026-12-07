@@ -560,3 +560,83 @@ fn text_and_uri_agree_on_which_spelling_is_read() {
     vfs.remove(&second);
     assert_eq!(vfs.buffer_uri(&path(0)), None);
 }
+
+/// Path-equal spellings of one file, each its own URI, and a file of its own.
+const SPELLINGS: [&str; 4] = ["/w/A.fs", "/w/sub/../A.fs", "/w/x/../A.fs", "/w/B.fs"];
+
+#[test]
+fn the_spellings_are_distinct_uris() {
+    let uris: BTreeSet<String> = SPELLINGS
+        .iter()
+        .map(|path| Uri::from_file_path(path).unwrap().as_str().to_owned())
+        .collect();
+    assert_eq!(uris.len(), SPELLINGS.len(), "{uris:?}");
+}
+
+proptest! {
+    /// For all sequences of opens, edits and closes under path-equal
+    /// spellings, [`Vfs::request_text`] answers a URI's buffer exactly when
+    /// it is open and is the text [`Vfs::text_of`] reads for its path, so a
+    /// position counted in the one is looked up in trees parsed from the
+    /// other only when they are one text (#754).
+    #[test]
+    fn request_text_is_the_buffer_only_where_folds_read_it(
+        ops in proptest::collection::vec((0..SPELLINGS.len(), proptest::option::of(0..2usize)), 0..12),
+    ) {
+        let model = Rc::new(RefCell::new(Model::new(1)));
+        let mut vfs = Vfs::with_disk(Rc::clone(&model));
+        let spelling = |i: usize| Uri::from_file_path(SPELLINGS[i]).unwrap();
+        let mut buffers: BTreeMap<usize, String> = BTreeMap::new();
+        for (i, text) in ops {
+            match text {
+                Some(t) => {
+                    let text = format!("let v = {t}\n");
+                    vfs.insert(spelling(i), text.clone());
+                    buffers.insert(i, text);
+                }
+                None => {
+                    vfs.remove(&spelling(i));
+                    buffers.remove(&i);
+                }
+            }
+            for (j, path) in SPELLINGS.iter().enumerate() {
+                let folds_read = vfs.text_of(Path::new(path));
+                let expected = buffers
+                    .get(&j)
+                    .filter(|buffer| folds_read.as_deref() == Some(buffer.as_str()));
+                let got = vfs.request_text(&spelling(j));
+                prop_assert_eq!(
+                    got.as_deref(),
+                    expected.map(String::as_str),
+                    "{} with {:?} open",
+                    path,
+                    buffers
+                );
+            }
+        }
+    }
+}
+
+/// Pinned, and wrong (#1341): [`path_dedup_key`] keys a path by its lossy
+/// text, so two distinct file names that are not UTF-8 share a buffer key.
+/// [`Vfs::text_of`] then reads the first-opened file's buffer for the other,
+/// and [`Vfs::request_text`] declines the other when their texts differ.
+#[cfg(unix)]
+#[test]
+fn distinct_non_utf8_file_names_share_a_buffer_key() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt as _;
+    let first = PathBuf::from(OsStr::from_bytes(b"/w/A\xff.fs"));
+    let later = PathBuf::from(OsStr::from_bytes(b"/w/A\xfe.fs"));
+    let (first_uri, later_uri) = (
+        Uri::from_file_path(&first).unwrap(),
+        Uri::from_file_path(&later).unwrap(),
+    );
+    assert_ne!(first_uri, later_uri);
+    assert_eq!(later_uri.to_file_path().unwrap(), later);
+    let mut vfs = Vfs::with_disk(Rc::new(RefCell::new(Model::new(1))));
+    vfs.insert(first_uri, "let first = 1\n".to_string());
+    vfs.insert(later_uri.clone(), "let later = 2\n".to_string());
+    assert_eq!(vfs.text_of(&later).as_deref(), Some("let first = 1\n"));
+    assert_eq!(vfs.request_text(&later_uri), None);
+}

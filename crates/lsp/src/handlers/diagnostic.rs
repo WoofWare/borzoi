@@ -85,6 +85,10 @@ pub(crate) fn diagnose_file(
     // The open buffer, else the disk (D5): an agent can write a file and pull
     // its diagnostics with no `didOpen`, and `workspace/diagnostic` relies on
     // it for the (mostly unopened) files it enumerates.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the diagnostics are this text's own parse or evaluation, and read no fold"
+    )]
     let Some(text) = state.docs.document_text(uri) else {
         return FileOutcome::Full {
             groups: Vec::new(),

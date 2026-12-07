@@ -127,7 +127,13 @@ run_step() { # name
         infer_incremental_diff::incremental_equals_batch_over_a_corpus_sample
       ;;
     infer-extension-damage) ignored --test all infer_extension_damage_sweep::full_sweep ;;
-    lsp-parser-corpus) ignored --test all parser_corpus_sweep:: ;;
+    lsp-parser-corpus)
+      # Both keep the server alive whatever the user opens: the parser on
+      # real F#, and every document request on two path-equal buffers under
+      # every hostile source mutation (`path_equal_buffers`' `deep_` twin; the
+      # normal suite draws one mutation of each kind).
+      ignored_filters parser_corpus_sweep:: path_equal_buffers::deep_
+      ;;
     xml-doc-shipped) ignored --test all xml_doc_shipped_sweep:: ;;
     xml-doc-source) ignored --test all xml_doc_source_diff::corpus:: ;;
     inheritdoc)

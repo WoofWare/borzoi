@@ -47,6 +47,7 @@ mod lsp_msbuild_user_extensions_e2e;
 mod observed_counts;
 mod parse_cache;
 mod parser_corpus_sweep;
+mod path_equal_buffers;
 mod project_assets_integration;
 mod project_check_records;
 mod project_deferral_e2e;
