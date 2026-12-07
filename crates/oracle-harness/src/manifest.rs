@@ -1061,7 +1061,7 @@ mod tests {
     #[test]
     fn every_merge_driver_manifest_is_keyed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let files = listed_files(&root, None);
+        let files = listed_files(&root);
         let mut named = 0;
         for (path, value) in merge_attributes(&root, &files) {
             if value != "borzoi-manifest" {
@@ -1079,48 +1079,129 @@ mod tests {
         assert!(named >= 2, "the driver names only {named} manifests");
     }
 
+    /// The one wildcard pattern `.gitattributes` may give the driver. What it
+    /// reaches is held by
+    /// [`every_hostile_census_manifest_goes_to_the_merge_driver`].
+    const HOSTILE_CENSUS_PATTERN: &str = "crates/*/tests/manifests/hostile/*.txt";
+
+    /// The `.gitattributes` lines in `attributes` that give the driver a
+    /// pattern which reaches no file, read against the checkout at `root`. A
+    /// literal pattern must name a file there, by its path from the root; the
+    /// only wildcard pattern allowed is [`HOSTILE_CENSUS_PATTERN`]. Every other
+    /// line naming the driver is reported: a pattern this cannot match the way
+    /// Git does is refused rather than approximated.
+    fn dead_driver_lines(root: &Path, attributes: &str) -> Vec<String> {
+        driver_lines(attributes)
+            .into_iter()
+            .filter(|(_, pattern)| {
+                let reaches = *pattern == HOSTILE_CENSUS_PATTERN
+                    || (!pattern.starts_with(['/', '"', '!'])
+                        && !pattern.contains(['*', '?', '[', '\\'])
+                        && pattern.contains('/')
+                        && root.join(pattern).is_file());
+                !reaches
+            })
+            .map(|(line, _)| line.to_string())
+            .collect()
+    }
+
+    /// Each line of `attributes` that sets `merge=borzoi-manifest`, with its
+    /// pattern (the line's first field).
+    fn driver_lines(attributes: &str) -> Vec<(&str, &str)> {
+        attributes
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let pattern = fields.next()?;
+                (!pattern.starts_with('#') && fields.any(|a| a == "merge=borzoi-manifest"))
+                    .then_some((line, pattern))
+            })
+            .collect()
+    }
+
     /// Every `.gitattributes` line that names the driver reaches a file. A
     /// literal path left behind by a typo or a rename routes nothing, and the
     /// manifest it meant goes back to Git's text merge unseen by
-    /// [`every_merge_driver_manifest_is_keyed`]. Each line's pattern is matched
-    /// as a `:(glob)` pathspec, which Git matches with the same wildcard rules
-    /// as an attribute pattern holding a `/` before its last character.
+    /// [`every_merge_driver_manifest_is_keyed`].
     #[test]
     fn every_merge_driver_line_reaches_a_file() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let attributes =
             std::fs::read_to_string(root.join(".gitattributes")).expect(".gitattributes");
-        let mut lines = 0;
-        for line in attributes.lines() {
-            let mut fields = line.split_whitespace();
-            let Some(pattern) = fields.next() else {
-                continue;
-            };
-            if pattern.starts_with('#') || !fields.any(|a| a == "merge=borzoi-manifest") {
-                continue;
-            }
-            assert!(
-                !pattern.ends_with('/'),
-                "`{line}` in .gitattributes names a directory, which routes no file"
-            );
-            assert!(
-                !pattern.starts_with(['/', '"']) && pattern.contains('/'),
-                "`{line}` in .gitattributes: name a driver manifest by its unquoted path \
-                 from the repository root, so this check can match it"
-            );
-            let reached = listed_files(&root, Some(&format!(":(glob){pattern}")));
-            assert!(
-                !reached.is_empty(),
-                "`{line}` in .gitattributes reaches no file"
-            );
-            lines += 1;
-        }
+        let dead = dead_driver_lines(&root, &attributes);
+        assert!(
+            dead.is_empty(),
+            "these .gitattributes lines give the merge driver no file (name each \
+             manifest by its path from the repository root):\n{}",
+            dead.join("\n")
+        );
+        let lines = driver_lines(&attributes).len();
         assert!(lines >= 2, "only {lines} lines name the driver");
     }
 
+    /// [`dead_driver_lines`] reports a directory, a missing file, an unknown
+    /// wildcard and a spelling it does not match, and passes a file named by
+    /// its path and the census pattern.
+    #[test]
+    fn dead_driver_lines_reports_each_line_that_names_no_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let dead = [
+            "crates/cst/tests/manifests merge=borzoi-manifest",
+            "crates/cst/tests/manifests/ merge=borzoi-manifest",
+            "crates/cst/tests/manifests/parser_corpus_renamed.txt merge=borzoi-manifest",
+            "crates/cst/tests/manifests/*.txt merge=borzoi-manifest",
+            "/crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
+            "\"crates/cst/tests/manifests/parser_corpus.txt\" merge=borzoi-manifest",
+            "parser_corpus.txt merge=borzoi-manifest",
+        ];
+        let live = [
+            "crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
+            "crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest",
+            "# crates/cst/tests/manifests merge=borzoi-manifest",
+            "crates/cst/tests/manifests -diff",
+        ];
+        let text: String = dead.iter().chain(&live).map(|l| format!("{l}\n")).collect();
+        assert_eq!(dead_driver_lines(&root, &text), dead);
+
+        // Git does not read these patterns as the file they spell (a wildcard
+        // character, an unanchored name, a quoted or negated pattern, a path
+        // from the file system's root), so each is refused even where that
+        // file exists.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let files = [
+            "m/plain.txt",
+            "m/p*.txt",
+            "m/p?.txt",
+            "m/p[1].txt",
+            "m/p\\q.txt",
+            "top.txt",
+            "\"m/plain.txt\"",
+            "!m/plain.txt",
+        ];
+        for name in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
+            std::fs::write(path, "").expect("fixture file");
+        }
+        let absolute = format!("{}/m/plain.txt", dir.path().display());
+        assert!(absolute.starts_with('/') && Path::new(&absolute).is_file());
+        let refused: Vec<&str> = files[1..]
+            .iter()
+            .copied()
+            .chain([absolute.as_str()])
+            .collect();
+        let line = |p: &str| format!("{p} merge=borzoi-manifest");
+        let text: String = std::iter::once(files[0])
+            .chain(refused.iter().copied())
+            .map(|p| line(p) + "\n")
+            .collect();
+        let want: Vec<String> = refused.iter().map(|p| line(p)).collect();
+        assert_eq!(dead_driver_lines(dir.path(), &text), want);
+    }
+
     /// The files `git ls-files` lists in the checkout at `root`, tracked or
-    /// not yet added (ignored ones left out), limited to `pathspec` if given.
-    fn listed_files(root: &Path, pathspec: Option<&str>) -> Vec<String> {
+    /// not yet added (ignored ones left out).
+    fn listed_files(root: &Path) -> Vec<String> {
         let mut cmd = std::process::Command::new("git");
         cmd.arg("-C").arg(root).args([
             "ls-files",
@@ -1128,9 +1209,7 @@ mod tests {
             "--cached",
             "--others",
             "--exclude-standard",
-            "--",
         ]);
-        cmd.args(pathspec);
         let out = borzoi_spawn::BoundedCommand::new(cmd).run_ok("git ls-files");
         String::from_utf8(out.stdout)
             .expect("git ls-files: UTF-8")

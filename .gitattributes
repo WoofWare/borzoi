@@ -3,12 +3,13 @@
 # (AGENTS.md) Git merges them as ordinary text. A manifest without keys stays
 # on Git's text merge: merged as a set, a line both sides rewrote would come out
 # twice rather than conflict. `every_merge_driver_manifest_is_keyed` checks,
-# through `git check-attr`, that every file a line here reaches is keyed, and
-# `every_merge_driver_line_reaches_a_file` that each line reaches a file.
+# through `git check-attr`, that every file a line here reaches is keyed.
 #
 # Every hostile census manifest is keyed by construction (one line per
 # dimension); `every_hostile_census_manifest_goes_to_the_merge_driver` checks
-# this glob reaches each.
+# this glob reaches each. Name every other manifest by its literal path from
+# the repository root: `every_merge_driver_line_reaches_a_file` checks each
+# names a file, and refuses any other wildcard.
 crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest
 crates/corpus-diff/manifests/project_corpus.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/fsproj_msbuild_corpus_diff.txt merge=borzoi-manifest
