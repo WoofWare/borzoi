@@ -63,7 +63,8 @@ use std::ops::Range;
 use super::observed::Observer;
 use super::properties::escaping::Escaped;
 use super::properties::{
-    Issue, MAX_EXPRESSION_NESTING, PropertyMap, path_fixup, substitute, substitute_with_fs,
+    Issue, MAX_EXPRESSION_NESTING, PropertyMap, path_fixup, substitute, substitute_overriding,
+    substitute_with_fs,
 };
 
 /// MSBuild's `Exists` of its expanded argument `value`, each entry asked of
@@ -816,7 +817,10 @@ fn judge_expr(
 /// of the operand reads. `None` where one of them reads no uncertain name
 /// (the failure is on values MSBuild may hold), or where one is a function we
 /// do not model, whose failure rests on no value: MSBuild may throw there
-/// whatever the names it reads hold (#1352). Otherwise those that throw,
+/// whatever the names it reads hold (#1352). A throw nested in a function's
+/// argument reaches here as one we do not model, and so declines though some
+/// value may get past it (#1393). Otherwise those that throw, past which some
+/// value gets ([`modelled_past_the_throw`]),
 /// none where the leaf failed on its operands' values together (a comparison
 /// of their types, an item expression their substitution forms), which rests
 /// on every name they read.
@@ -888,9 +892,9 @@ const PAST_EVERY_INDEX: &str = "1.2.3.4\t1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4
 /// whose throw only a value outside the sample gets past
 /// (``$(B.Split(`/`)[1])``, #1388).
 ///
-/// Asked on a table of the names the expression reads alone (the evaluator
-/// reads no other: [`explicit_references`], [`implicit_references`]), so each
-/// value tried costs the expression, not the project's whole table.
+/// Asked of `props` itself, the doubted names it names read as each value
+/// ([`substitute_overriding`]): every other read, an intrinsic's implicit one
+/// among them, is as the walk holds it, and no table is copied.
 fn modelled_past_the_throw(
     expression: &str,
     props: &PropertyMap,
@@ -900,21 +904,19 @@ fn modelled_past_the_throw(
     let mut names = Vec::new();
     explicit_references(expression, &mut names);
     implicit_references(expression, &mut names);
-    let mut tried = PropertyMap::new();
-    for name in names.iter().filter(|name| !doubted(name)) {
-        if let Some(value) = props.get_ignoring_trust(name) {
-            tried.insert_escaped(name.clone(), value.clone());
-        }
-    }
-    names.retain(|name| doubted(name));
+    let mut names: Vec<String> = names
+        .into_iter()
+        .filter(|name| doubted(name))
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    names.sort();
+    names.dedup();
     past_a_throw().any(|value| {
-        for name in &names {
-            tried.insert(name.clone(), value);
-        }
-        let (_, issues) = match fs.observer() {
-            Some(observer) => substitute_with_fs(expression, &tried, observer),
-            None => substitute(expression, &tried),
-        };
+        let overrides: Vec<(String, Escaped)> = names
+            .iter()
+            .map(|name| (name.clone(), Escaped::from_xml(value)))
+            .collect();
+        let (_, issues) = substitute_overriding(expression, props, fs.observer(), &overrides);
         !issues
             .iter()
             .any(|issue| matches!(issue, Issue::Unsupported { .. } | Issue::Throws { .. }))
