@@ -595,15 +595,17 @@ impl<D: Probe> ReadChecks<D> {
             .iter()
             .filter_map(|path| path.parent().map(Path::to_path_buf))
             .collect();
-        let spellings = |paths: &[PathBuf]| -> std::collections::HashSet<String> {
+        let spellings = |paths: &[PathBuf]| -> std::collections::HashSet<crate::paths::PathKey> {
             paths
                 .iter()
                 .map(|path| crate::paths::path_dedup_key(path))
                 .collect()
         };
         let (named_spellings, holding_spellings) = (spellings(&named), spellings(&holding));
-        let named_keys: std::collections::HashSet<&Path> =
-            named_spellings.iter().map(Path::new).collect();
+        let named_keys: std::collections::HashSet<&Path> = named_spellings
+            .iter()
+            .map(crate::paths::PathKey::as_path)
+            .collect();
         // What a named path names, not following it: an event names what
         // changed, a symlink and not its target.
         let named_identities: std::collections::HashSet<(u64, u64)> = named
@@ -641,7 +643,8 @@ impl<D: Probe> ReadChecks<D> {
             // spelling) is matched by where it leads. Each of the path's
             // ancestors is looked up, so a batch of events costs the cached
             // paths' depth, not their count times the batch's.
-            let below_named = Path::new(&key)
+            let below_named = key
+                .as_path()
                 .ancestors()
                 .any(|ancestor| named_keys.contains(ancestor));
             if below_named

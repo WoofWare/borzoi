@@ -3,6 +3,7 @@
 //! ([`crate::publish`]) and in code that must compare paths to files that may
 //! not exist on disk ([`crate::workspace`]).
 
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 /// Collapse `.` and `..` path segments lexically, without touching the
@@ -60,30 +61,56 @@ pub fn paths_equal(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// A hashable canonical key for a *pre-normalised* path that agrees with
-/// [`paths_equal`]: two paths share a key **iff** `paths_equal` holds. The key
-/// is the path's text, ASCII-lowercased on case-insensitive platforms
-/// (Windows/macOS) and left as-is elsewhere (Linux). Use it to drive a
+/// A path's identity under [`paths_equal`], to key a `HashSet`/`HashMap` by
+/// ([`path_dedup_key`]). It holds the platform's own encoding of the path,
+/// folded as `paths_equal` folds, so two names that are not UTF-8 key apart
+/// exactly when `paths_equal` tells them apart.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PathKey(OsString);
+
+impl PathKey {
+    /// The folded spelling as a path: for a lexical walk over it (its
+    /// ancestors), never to open, since its case may not be the file's.
+    pub fn as_path(&self) -> &Path {
+        Path::new(&self.0)
+    }
+}
+
+/// A hashable key that agrees with [`paths_equal`]: for every two paths, they
+/// share a key **iff** `paths_equal` holds. Use it to drive a
 /// `HashSet`/`HashMap` dedup where an O(n²) pairwise `paths_equal` scan would be
 /// too slow — e.g. de-duplicating the workspace-wide file set
 /// ([`crate::handlers::workspace_diagnostic`]).
 ///
-/// Like `paths_equal`, folding is ASCII-only and the platform-default
-/// case-sensitivity heuristic applies. The text is taken via
-/// `to_string_lossy`, so a path with invalid UTF-8 keys on its lossy form;
-/// for the F# project paths this serves that never arises in practice.
-pub fn path_dedup_key(path: &Path) -> String {
-    let text = path.to_string_lossy();
+/// The key applies `paths_equal`'s own fold to the path's bytes, never to a
+/// text: on case-insensitive platforms (Windows/macOS) the bytes,
+/// ASCII-lowercased, as `eq_ignore_ascii_case` compares them; elsewhere
+/// (Linux) the path rebuilt from its components, which `Path`'s `==`
+/// compares (so `a//b`, `a/./b` and `a/b/` key as `a/b`).
+pub fn path_dedup_key(path: &Path) -> PathKey {
     if cfg!(any(windows, target_os = "macos")) {
-        text.to_ascii_lowercase()
+        PathKey(ascii_case_fold(path))
     } else {
-        text.into_owned()
+        PathKey(component_fold(path))
     }
+}
+
+/// The key where [`paths_equal`] compares the bytes ignoring ASCII case:
+/// equal for two paths exactly when `eq_ignore_ascii_case` holds.
+fn ascii_case_fold(path: &Path) -> OsString {
+    path.as_os_str().to_ascii_lowercase()
+}
+
+/// The key where [`paths_equal`] is `Path`'s `==`: equal for two paths
+/// exactly when their components are.
+fn component_fold(path: &Path) -> OsString {
+    path.components().collect::<PathBuf>().into_os_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::{OsStr, OsString};
 
     /// The defining property: `path_dedup_key` agrees with `paths_equal` for
     /// every pair — same key exactly when the paths are equal under the
@@ -108,6 +135,144 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The command that regenerates the `path_dedup_key_names` census's
+    /// manifest.
+    const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+                              paths::tests::dedup_key_agrees_with_paths_equal_on_every_hostile_name";
+
+    /// The spellings of `name` under a directory that the test compares: a
+    /// plain path, the ones `Path`'s own equality reads apart from their
+    /// bytes (a doubled separator, a `.`, a trailing separator), a relative
+    /// one, one through a `..`, and each of those lexically normalised.
+    fn placements(name: &OsStr) -> Vec<PathBuf> {
+        let join = |prefix: &str, suffix: &str| {
+            let mut path = OsString::from(prefix);
+            path.push(name);
+            path.push(suffix);
+            PathBuf::from(path)
+        };
+        let spelt = [
+            join("/proj/", ""),
+            join("/proj//", ""),
+            join("/proj/./", ""),
+            join("/proj/", "/"),
+            join("/proj/", "/."),
+            join("proj/", ""),
+            join("./proj/", ""),
+            join("/proj/sub/../", ""),
+            join("", ""),
+        ];
+        let normalised = spelt.iter().map(|path| lexically_normalize(path));
+        let mut all: Vec<PathBuf> = spelt.iter().cloned().chain(normalised).collect();
+        all.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
+        all.dedup_by(|a, b| a.as_os_str() == b.as_os_str());
+        all
+    }
+
+    /// The key's contract over every hostile file name
+    /// (`borzoi_oracle_harness::hostile::name`), its twin (another case,
+    /// another normal form) and the plain name, each in every
+    /// [`placements`] spelling: for every pair, the two share a key exactly
+    /// when [`paths_equal`] holds. A name that is not UTF-8 is among them, so
+    /// two such names that differ (`Lib\xff.fs`, `Lib\xe9.fs`) must key apart.
+    /// Each platform's fold is held to its relation on every platform too, so
+    /// the one this platform does not use is checked here as well.
+    #[test]
+    fn dedup_key_agrees_with_paths_equal_on_every_hostile_name() {
+        use borzoi_oracle_harness::hostile::name::{self, PLAIN};
+        use borzoi_oracle_harness::hostile::{Dimension, coverage};
+        use std::collections::BTreeSet;
+        const STEM: &str = "Lib";
+        const EXT: &str = ".fs";
+        let census = coverage::open(file!(), "path_dedup_key_names", &[]);
+        let plain = name::Name {
+            parts: PLAIN,
+            twin: None,
+        };
+        // Each name, with the dimension it was drawn for (none for the
+        // harness's own).
+        let mut names: Vec<(OsString, Option<Dimension>)> =
+            vec![(plain.render(STEM, EXT).to_os_string(), None)];
+        for entry in name::alphabet().entries() {
+            if !entry.value.varies(STEM, EXT) {
+                continue;
+            }
+            let rendered =
+                std::iter::once(entry.value.render(STEM, EXT)).chain(entry.value.twin(STEM, EXT));
+            names.extend(rendered.map(|r| (r.to_os_string(), Some(entry.dimension))));
+        }
+        let paths: Vec<(PathBuf, usize)> = names
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (name, _))| placements(name).into_iter().map(move |p| (p, i)))
+            .collect();
+        let keys: Vec<_> = paths.iter().map(|(path, _)| path_dedup_key(path)).collect();
+        let ascii: Vec<_> = paths
+            .iter()
+            .map(|(path, _)| ascii_case_fold(path))
+            .collect();
+        let components: Vec<_> = paths.iter().map(|(path, _)| component_fold(path)).collect();
+        let mut failures = Vec::new();
+        // Per name, whether one of its spellings shares a key with a
+        // spelling of other bytes.
+        let mut shares = vec![false; names.len()];
+        for (i, (a, name_a)) in paths.iter().enumerate() {
+            for (j, (b, name_b)) in paths.iter().enumerate().skip(i + 1) {
+                let same_key = keys[i] == keys[j];
+                let checks = [
+                    ("path_dedup_key", same_key, paths_equal(a, b)),
+                    (
+                        "ascii_case_fold",
+                        ascii[i] == ascii[j],
+                        a.as_os_str().eq_ignore_ascii_case(b.as_os_str()),
+                    ),
+                    ("component_fold", components[i] == components[j], a == b),
+                ];
+                for (fold, same, equal) in checks {
+                    if same != equal {
+                        failures.push(format!("{a:?} vs {b:?}: {fold} same {same}, equal {equal}"));
+                    }
+                }
+                if same_key {
+                    shares[*name_a] = true;
+                    shares[*name_b] = true;
+                }
+            }
+        }
+        for ((_, dimension), shares) in names.iter().zip(&shares) {
+            let outcome = if *shares {
+                "shares a key with another spelling"
+            } else {
+                "keyed apart from every other spelling"
+            };
+            census.reached(&dimension.iter().copied().collect::<BTreeSet<_>>(), outcome);
+        }
+        assert!(
+            failures.is_empty(),
+            "{} pairs disagree, among them:\n{}",
+            failures.len(),
+            failures
+                .iter()
+                .step_by(failures.len().div_ceil(12).max(1))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
+        // Not vacuous: some pair of distinct spellings shares a key (a
+        // doubled separator, or a case twin), and the names that are not
+        // UTF-8 are compared.
+        assert!(shares.iter().any(|s| *s), "no two spellings share a key");
+        assert!(
+            names
+                .iter()
+                .filter(|(name, _)| name.to_str().is_none())
+                .count()
+                >= 2,
+            "fewer than two names that are not UTF-8"
+        );
+        census.finish(REGENERATE);
     }
 
     #[test]

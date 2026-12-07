@@ -58,7 +58,7 @@ use lsp_types::{
 
 use crate::handlers::diagnostic::{FileOutcome, diagnose_file};
 use crate::handlers::preferred_uri;
-use crate::paths::{lexically_normalize, path_dedup_key};
+use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 use crate::pull::{workspace_entry, workspace_unchanged};
 use crate::server::State;
 use crate::workspace::{ProjectsGeneration, ShownBuffers};
@@ -104,14 +104,14 @@ enum Phase {
     Enumerate {
         projects: std::vec::IntoIter<PathBuf>,
         files: Vec<PathBuf>,
-        linking: HashMap<String, PathBuf>,
+        linking: HashMap<PathKey, PathBuf>,
     },
     /// Diagnosing each file (sorted, de-duplicated).
     Diagnose {
         files: std::vec::IntoIter<PathBuf>,
-        linking: HashMap<String, PathBuf>,
+        linking: HashMap<PathKey, PathBuf>,
         /// The [`path_dedup_key`]s already reported.
-        seen: HashSet<String>,
+        seen: HashSet<PathKey>,
         items: Vec<WorkspaceDocumentDiagnosticReport>,
         /// What `items`' diagnostics read for open `.fsproj` buffers.
         shown: ShownBuffers,
@@ -273,8 +273,8 @@ impl Sweep {
 fn diagnose(
     state: &mut State,
     previous: &HashMap<String, String>,
-    linking: &HashMap<String, PathBuf>,
-    seen: &mut HashSet<String>,
+    linking: &HashMap<PathKey, PathBuf>,
+    seen: &mut HashSet<PathKey>,
     path: &Path,
 ) -> Option<(WorkspaceDocumentDiagnosticReport, ShownBuffers)> {
     // One report per physical file: a file linked into several projects (or
@@ -325,7 +325,7 @@ fn enumerate_project(
     state: &mut State,
     project: &Path,
     files: &mut Vec<PathBuf>,
-    linking: &mut HashMap<String, PathBuf>,
+    linking: &mut HashMap<PathKey, PathBuf>,
 ) {
     files.push(lexically_normalize(project));
     if let Some(parsed) = state.workspace.project(project) {
@@ -958,7 +958,7 @@ mod tests {
                 .map(|p| (p.uri.as_str(), p.value.as_str()))
                 .collect();
             let mut items: Vec<WorkspaceDocumentDiagnosticReport> = Vec::new();
-            let mut seen: HashSet<String> = HashSet::new();
+            let mut seen: HashSet<PathKey> = HashSet::new();
             for path in files {
                 let dedup_key = path_dedup_key(&path);
                 if !seen.insert(dedup_key.clone()) {
@@ -987,9 +987,9 @@ mod tests {
         fn enumerate_files(
             state: &mut State,
             projects: &[PathBuf],
-        ) -> (Vec<PathBuf>, HashMap<String, PathBuf>) {
+        ) -> (Vec<PathBuf>, HashMap<PathKey, PathBuf>) {
             let mut files: Vec<PathBuf> = Vec::new();
-            let mut linking: HashMap<String, PathBuf> = HashMap::new();
+            let mut linking: HashMap<PathKey, PathBuf> = HashMap::new();
             for proj in projects {
                 files.push(lexically_normalize(proj));
                 if let Some(parsed) = state.workspace.project(proj) {

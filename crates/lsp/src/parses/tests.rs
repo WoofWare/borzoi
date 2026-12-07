@@ -152,8 +152,8 @@ fn run(lookups: &[Lookup], exercised: &mut Exercised) -> Result<(), TestCaseErro
     let mut memo = ParseMemo::default();
     // The model: per file key and inputs, the last text parsed, and every
     // text ever parsed.
-    let mut last: HashMap<(String, Inputs), usize> = HashMap::new();
-    let mut ever: HashMap<(String, Inputs), BTreeSet<usize>> = HashMap::new();
+    let mut last: HashMap<(crate::paths::PathKey, Inputs), usize> = HashMap::new();
+    let mut ever: HashMap<(crate::paths::PathKey, Inputs), BTreeSet<usize>> = HashMap::new();
     for l in lookups {
         let text = if l.fresh {
             Arc::from(TEXTS[l.text])

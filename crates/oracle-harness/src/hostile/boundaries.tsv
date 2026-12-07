@@ -99,6 +99,7 @@ crates/lsp/src/handlers/definition_availability.rs	pending	3
 crates/lsp/src/handlers/semantic_tokens.rs	pending	3
 crates/lsp/src/handlers/workspace_diagnostic.rs	pending	3
 crates/lsp/src/parses/tests.rs	pending	3
+crates/lsp/src/paths.rs	draws	path_dedup_key_names=name
 crates/lsp/src/position.rs	pending	3
 crates/lsp/src/project_assets/closure.rs	pending	3
 crates/lsp/src/project_assets/enumerate.rs	pending	3
