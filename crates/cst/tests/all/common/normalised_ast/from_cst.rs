@@ -2440,11 +2440,12 @@ fn normalise_expr(e: &Expr, counter: &mut u32) -> NormalisedExpr {
                 // source-written forms (`yield`/`return`/`yield!`/`return!`).
                 flags: (is_yield, !is_yield),
                 from: y.is_from(),
-                inner: Box::new(normalise_expr(
-                    &y.inner()
-                        .expect("YIELD_OR_RETURN[_FROM]_EXPR must contain an inner Expr child"),
-                    counter,
-                )),
+                // An operand-less keyword at the end of the file is FCS's
+                // `YIELD recover` through `recover: EOF`, whose operand is an
+                // `ArbitraryAfterError`.
+                inner: Box::new(y.inner().map_or(NormalisedExpr::Error, |inner| {
+                    normalise_expr(&inner, counter)
+                })),
             }
         }
         Expr::DoBang(d) => NormalisedExpr::DoBang(Box::new(normalise_expr(

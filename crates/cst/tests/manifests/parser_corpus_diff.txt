@@ -365,7 +365,7 @@ tests/service/data/SyntaxTree/Expression/Lambda - Missing expr 01.fs	both-reject
 tests/service/data/SyntaxTree/Expression/Lambda - Missing expr 02.fs	both-reject exact 0/0/2
 tests/service/data/SyntaxTree/Expression/Lazy 03.fs	both-reject outside-damage 1/1/3
 tests/service/data/SyntaxTree/Expression/Let 02.fs	both-reject exact 1/1/3
-tests/service/data/SyntaxTree/Expression/List - Comprehension 02.fs	both-reject outside-damage 1/1/2
+tests/service/data/SyntaxTree/Expression/List - Comprehension 02.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Expression/Match - When 02.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Expression/Match - When 03.fs	both-reject exact 1/1/2
 tests/service/data/SyntaxTree/Expression/Match - When 04.fs	both-reject exact 2/2/3

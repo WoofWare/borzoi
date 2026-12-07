@@ -595,7 +595,7 @@ tests/service/data/SyntaxTree/SynType/Tuple 02.fs@7 token	outside-damage 0/0/2
 tests/service/data/SyntaxTree/SynType/Typed LetBang 03.fs@83 token	exact 2/2/2
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 04.fs@67 token	divergent 1/1/2 at:module[0]/Expr@91,module[0]/Expr@127
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 13.fs@0 token	exact 2/2/2
-tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 17.fs@114 token	outside-damage 1/1/2
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 17.fs@114 token	exact 1/1/2
 tests/service/data/SyntaxTree/Type/MultipleSynEnumCaseContainsRangeOfConstant.fs@42 token	outside-damage 1/1/1
 tests/service/data/SyntaxTree/Type/SingleSynEnumCaseContainsRangeOfConstant.fs@18 token	outside-damage 1/1/2
 tests/service/data/SyntaxTree/Type/With 04.fs@28 token	exact 3/3/3
