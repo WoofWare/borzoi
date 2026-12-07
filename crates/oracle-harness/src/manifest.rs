@@ -1084,8 +1084,9 @@ mod tests {
     /// literal pattern must be, character for character, the path of a routed
     /// file as `git ls-files` spells it; the only wildcard pattern allowed is
     /// [`HOSTILE_CENSUS_PATTERN`]. Every other line naming the driver is
-    /// reported: a pattern Git does not read as the path it spells (a
-    /// wildcard character, a quoted or negated pattern) is refused rather than
+    /// reported: a pattern Git does not read as just the path it spells (a
+    /// wildcard character, a quoted or negated pattern, or one with no `/`,
+    /// which Git matches as a file name at every depth) is refused rather than
     /// approximated.
     fn dead_driver_lines(attributes: &str, routed: &BTreeSet<String>) -> Vec<String> {
         driver_lines(attributes)
@@ -1094,6 +1095,7 @@ mod tests {
                 let reaches = *pattern == HOSTILE_CENSUS_PATTERN
                     || (!pattern.starts_with(['"', '!'])
                         && !pattern.contains(['*', '?', '[', '\\'])
+                        && pattern.contains('/')
                         && routed.contains(*pattern));
                 !reaches
             })
@@ -1171,11 +1173,11 @@ mod tests {
             "m/p\\q.txt",
             "\"m/plain.txt\"",
             "!m/plain.txt",
+            "top.txt",
         ]
         .map(|p| format!("{p} merge=borzoi-manifest"));
         let live = [
             "crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
-            "top.txt merge=borzoi-manifest",
             "crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest",
             "# crates/cst/tests/manifests merge=borzoi-manifest",
             "crates/cst/tests/manifests -diff",

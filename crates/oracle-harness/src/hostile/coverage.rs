@@ -604,9 +604,9 @@ pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
     }
 }
 
-/// A problem for each `<name>.txt` under a crate's `tests/manifests/hostile/`
-/// that is not the manifest of a census in `declared` (keyed by crate and
-/// census). `.gitattributes` gives every such file to the keyed merge driver,
+/// A problem for each `.txt` file (in any case) under a crate's
+/// `tests/manifests/hostile/` that is not, by its exact name, the manifest of a
+/// census in `declared` (keyed by crate and census). `.gitattributes` gives every such file to the keyed merge driver,
 /// and [`check`] holds only a declared census's manifest to being keyed.
 fn undeclared_census_manifests(
     workspace: &Path,
@@ -633,10 +633,13 @@ fn undeclared_census_manifests(
             .collect();
         names.sort();
         for name in names {
-            let Some(census) = name.strip_suffix(".txt") else {
+            // Where the checkout folds case (macOS), Git matches the glob's
+            // `*.txt` to `.TXT` too, with ASCII case folding.
+            if !name.to_ascii_lowercase().ends_with(".txt") {
                 continue;
-            };
-            if !declared.contains_key(&(krate.clone(), census.to_owned())) {
+            }
+            let census = name.strip_suffix(".txt");
+            if !census.is_some_and(|c| declared.contains_key(&(krate.clone(), c.to_owned()))) {
                 problems.push(format!(
                     "crates/{krate}/tests/manifests/hostile/{name} is the manifest of no census \
                      boundaries.tsv declares, and .gitattributes gives it to the keyed merge \
@@ -851,15 +854,23 @@ mod tests {
             ("tests/manifests/hostile/demo_changes.txt", &manifest),
             ("tests/manifests/hostile/renamed.txt", "plain\n"),
             ("tests/manifests/hostile/notes.md", "not a census\n"),
+            ("tests/manifests/hostile/settings.txt~", "a backup\n"),
+            // Git matches the glob without regard to case where the checkout
+            // folds it (macOS), so these reach the driver there.
+            ("tests/manifests/hostile/notes.TXT", "plain\tv\n"),
+            ("tests/manifests/hostile/other.Txt", "plain\tv\n"),
         ]);
         let problems = check(orphan.path(), table).unwrap_err();
+        let orphan = |name: &str| {
+            format!(
+                "crates/demo/tests/manifests/hostile/{name} is the manifest of no census \
+                 boundaries.tsv declares, and .gitattributes gives it to the keyed merge driver: \
+                 delete it, or declare its census."
+            )
+        };
         assert_eq!(
             problems,
-            [
-                "crates/demo/tests/manifests/hostile/renamed.txt is the manifest of no census \
-              boundaries.tsv declares, and .gitattributes gives it to the keyed merge driver: \
-              delete it, or declare its census."
-            ]
+            ["notes.TXT", "other.Txt", "renamed.txt"].map(orphan)
         );
 
         // An entry whose whole text is an owed key is unkeyed, though its
