@@ -1602,9 +1602,18 @@ impl PathFixture {
                     "{op}: a fresh child checks the file: {answer}"
                 );
                 let unresolved = match *op {
-                    "attrs-batch" => value["Errors"].as_array().is_some_and(|e| !e.is_empty()),
+                    "attrs-batch" => value["Errors"]
+                        .as_array()
+                        .is_some_and(|errors| errors.iter().any(|e| e["Code"] == 39)),
                     "uses-census-batch" => value["HasCheckErrors"] == Value::Bool(true),
-                    "types-census-batch" => !answer.contains(REFERENCE_ASSEMBLY_NAME),
+                    "types-census-batch" => value["Exprs"].as_array().is_some_and(|exprs| {
+                        !exprs.is_empty()
+                            && exprs.iter().all(|e| {
+                                e["Type"]
+                                    .as_str()
+                                    .is_some_and(|t| !t.starts_with(REFERENCE_ASSEMBLY_NAME))
+                            })
+                    }),
                     other => panic!("no reading of a {other} answer"),
                 };
                 assert!(

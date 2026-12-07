@@ -345,8 +345,24 @@ fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_refere
         let alone = answers(op, &[&uses]).remove(0);
         let record: Value = serde_json::from_str(&alone).expect("JSON");
         assert!(!declined(&record), "{op}: the file is checked: {alone}");
+        // What each op reports of a type it could not resolve: FS0039, an
+        // error, or no expression of the type.
+        let unresolved = match op {
+            "attrs-batch" => record["Errors"]
+                .as_array()
+                .is_some_and(|errors| errors.iter().any(|e| e["Code"] == 39)),
+            "uses-census-batch" => record["HasCheckErrors"] == Value::Bool(true),
+            _ => record["Exprs"].as_array().is_some_and(|exprs| {
+                !exprs.is_empty()
+                    && exprs.iter().all(|e| {
+                        e["Type"]
+                            .as_str()
+                            .is_some_and(|t| !t.starts_with("System.CommandLine"))
+                    })
+            }),
+        };
         assert!(
-            !alone.contains("System.CommandLine.RootCommand"),
+            unresolved,
             "{op}: the type is unresolved when nothing references its assembly: {alone}"
         );
         let after = answers(op, &[&script, &uses]);
