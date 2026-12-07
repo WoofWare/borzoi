@@ -49,6 +49,7 @@ use crate::lexfilter::{
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
 use dual_keyword::{DualKeyword, KeywordForm};
+pub use expr::DeclExprKeyword;
 use expr::decl_expr_keyword;
 use filtered_cursor::FilteredCursor;
 

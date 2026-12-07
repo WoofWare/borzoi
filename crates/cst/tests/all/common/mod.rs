@@ -18,6 +18,7 @@
 
 pub mod accessor_coverage;
 pub mod corpus_manifest;
+pub mod fcs_grammar;
 pub mod fcs_record;
 pub mod normalised_ast;
 pub mod oracle;

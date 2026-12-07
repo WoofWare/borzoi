@@ -658,21 +658,22 @@ fn do_as_infix_operand_rejects_without_panicking() {
 }
 
 /// `do e` as a bare *prefix operand* (`- do f`, `& do f`). FCS rejects these
-/// (`do` is a `declExpr`, not a `minusExpr` operand), but `do` reaches the
-/// dispatch as `Virtual::Do`, so — exactly like `- fun y -> y` / `& fun …`
-/// already do — the prefix-operand path accepts it leniently rather than
-/// emitting the `maybe_warn_keyword_after_prefix` diagnostic (which only fires
-/// for *raw* keyword tokens like `if`/`while`). `do` always has unit type, so
-/// these are never meaningful code; the contract is the established one for the
-/// virtual-expr-starter class — **lossless, never a panic**. Diagnosing the
-/// virtual prefix operands generally is the deferred `expr_op.rs` follow-up.
+/// (`do` is a `declExpr`, not a `minusExpr` operand), so the prefix-operand
+/// path reports the `maybe_warn_keyword_after_prefix` diagnostic at the `do`
+/// and keeps the tree lossless. `parser_diff_prefix_keyword_grid` holds every
+/// such keyword after every prefix to FCS.
 #[test]
-fn do_as_prefix_operand_is_lenient_lossless() {
+fn do_as_prefix_operand_records_diagnostic() {
     for source in ["let x = - do f\n", "let x = & do f\n"] {
         let parse = parse(source);
-        // Lenient (no diagnostic), exactly like the existing `- fun …` handling;
-        // the invariant pinned here is losslessness + no panic.
         assert_lossless(source, &parse);
+        assert!(
+            parse.errors.iter().any(|e| e.span == (10..12)
+                && e.message
+                    .contains("`do` cannot appear directly after a prefix operator")),
+            "expected the prefix-keyword diagnostic at the `do` of {source:?}, got: {:?}",
+            parse.errors,
+        );
     }
 }
 
