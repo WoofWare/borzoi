@@ -946,7 +946,12 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     let mut unanswered: Vec<String> = targets
         .iter()
         .filter(|target| !answers.iter().any(|(t, _)| t == **target))
-        .map(|target| format!("~ no answer in the environment: {}", target.describe()))
+        .map(|target| {
+            format!(
+                "~ no answer in the environment: {}\tthe projection holds none",
+                target.describe()
+            )
+        })
         .collect();
     unanswered.sort();
 

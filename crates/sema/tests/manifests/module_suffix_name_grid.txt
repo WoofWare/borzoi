@@ -2814,45 +2814,45 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ declined, its name shared in its module: Lib.M36aModule.M36bModule.M36c::Foo (Value) against c36iip_ef Lib.M36a.M36b.M36c.Foo	#1367
 ~ declined, its name shared in its module: Lib.M37aModule.M37bModule.M37cModule::Foo (Value) against c37iie_ef Lib.M37a.M37b.M37c.Foo	#1367
 ~ declined, its name shared in its module: Lib.M38aModule.M38bModule.M38cModule::Foo (Value) against c38iii_ef Lib.M38a.M38b.M38c.Foo	#1367
-~ no answer in the environment: Lib.M00a.Lit::Bar (Value)
-~ no answer in the environment: Lib.M01aModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M02aModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M03a.M03b.Lit::Bar (Value)
-~ no answer in the environment: Lib.M04a.M04bModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M05a.M05bModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M06aModule.M06b.Lit::Bar (Value)
-~ no answer in the environment: Lib.M07aModule.M07bModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M08aModule.M08bModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M09aModule.M09b.Lit::Bar (Value)
-~ no answer in the environment: Lib.M10aModule.M10bModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M11aModule.M11bModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M12a.M12b.M12c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M13a.M13b.M13cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M14a.M14b.M14cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M15a.M15bModule.M15c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M16a.M16bModule.M16cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M17a.M17bModule.M17cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M18a.M18bModule.M18c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M19a.M19bModule.M19cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M20a.M20bModule.M20cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M21aModule.M21b.M21c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M22aModule.M22b.M22cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M23aModule.M23b.M23cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M24aModule.M24bModule.M24c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M25aModule.M25bModule.M25cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M26aModule.M26bModule.M26cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M27aModule.M27bModule.M27c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M28aModule.M28bModule.M28cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M29aModule.M29bModule.M29cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M30aModule.M30b.M30c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M31aModule.M31b.M31cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M32aModule.M32b.M32cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M33aModule.M33bModule.M33c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M34aModule.M34bModule.M34cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M35aModule.M35bModule.M35cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M36aModule.M36bModule.M36c.Lit::Bar (Value)
-~ no answer in the environment: Lib.M37aModule.M37bModule.M37cModule.Lit::Bar (Value)
-~ no answer in the environment: Lib.M38aModule.M38bModule.M38cModule.Lit::Bar (Value)
+~ no answer in the environment: Lib.M00a.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M01aModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M02aModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M03a.M03b.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M04a.M04bModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M05a.M05bModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M06aModule.M06b.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M07aModule.M07bModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M08aModule.M08bModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M09aModule.M09b.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M10aModule.M10bModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M11aModule.M11bModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M12a.M12b.M12c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M13a.M13b.M13cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M14a.M14b.M14cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M15a.M15bModule.M15c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M16a.M16bModule.M16cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M17a.M17bModule.M17cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M18a.M18bModule.M18c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M19a.M19bModule.M19cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M20a.M20bModule.M20cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M21aModule.M21b.M21c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M22aModule.M22b.M22cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M23aModule.M23b.M23cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M24aModule.M24bModule.M24c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M25aModule.M25bModule.M25cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M26aModule.M26bModule.M26cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M27aModule.M27bModule.M27c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M28aModule.M28bModule.M28cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M29aModule.M29bModule.M29cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M30aModule.M30b.M30c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M31aModule.M31b.M31cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M32aModule.M32b.M32cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M33aModule.M33bModule.M33c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M34aModule.M34bModule.M34cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M35aModule.M35bModule.M35cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M36aModule.M36bModule.M36c.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M37aModule.M37bModule.M37cModule.Lit::Bar (Value)	the projection holds none
+~ no answer in the environment: Lib.M38aModule.M38bModule.M38cModule.Lit::Bar (Value)	the projection holds none
 ~ only the rendered route accepts Lib.M00a.Lit::Bar (Extension) against c00p_lit Lib.M00a.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M00a.Nested::f (Value) against c00p_qd Lib.M00a.``Nested.f``	#1344
 ~ only the rendered route accepts Lib.M00a::Foo (Extension) against c00p_ef Lib.M00a.Foo	#1367
