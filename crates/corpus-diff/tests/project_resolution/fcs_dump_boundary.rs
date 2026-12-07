@@ -1690,17 +1690,14 @@ fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, Strin
             again.trim_end()
         ));
     }
-    let first: Value = serde_json::from_str(&first).expect("an answer is JSON");
-    let declined = first["Ok"] != Value::Bool(true) || first["Error"] != "";
-    // A script that names code by an active `#r` or `#load` (one under `#if`
-    // is in no branch fsc reads) is checked against the SDK's references
-    // alone, which is not how fsc compiles it: the op must decline it.
+    let declined = path_answer_declines(&first)?;
+    // A script that names code by a `#r` or `#load` active in the check (which
+    // defines `EDITING`, so the alphabet's `#if EDITING` reference is active
+    // too) is checked against the SDK's references alone, which is not how
+    // fsc compiles it: the op must decline it.
     let names_code = match case.previous {
         Previous::ReferenceState(_) => true,
-        Previous::Mutation(e) => {
-            e.dimension == Dimension::ScriptDirective
-                && !e.value.apply("").windows(3).any(|w| w == b"#if")
-        }
+        Previous::Mutation(e) => e.dimension == Dimension::ScriptDirective,
     };
     if names_code && !declined {
         return Err(format!(
@@ -1713,6 +1710,18 @@ fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, Strin
     } else {
         "after-an-answered-request"
     }))
+}
+
+/// Whether `line`, a path op's answer, declines its path: `Ok` false with an
+/// `Error` that names a reason. An answer is `Ok` true with an empty `Error`;
+/// anything else is neither, and an error.
+fn path_answer_declines(line: &str) -> Result<bool, String> {
+    let value: Value = serde_json::from_str(line).map_err(|e| format!("not JSON ({e}): {line}"))?;
+    match (&value["Ok"], value["Error"].as_str()) {
+        (Value::Bool(false), Some(error)) if !error.trim().is_empty() => Ok(true),
+        (Value::Bool(true), Some("")) => Ok(false),
+        _ => Err(format!("neither an answer nor a refusal: {line}")),
+    }
 }
 
 /// One worker's resident children, one per op the cases are put to.

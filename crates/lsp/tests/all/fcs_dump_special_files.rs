@@ -352,7 +352,10 @@ fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_refere
         let after = answers(op, &[&script, &uses]);
         let first: Value = serde_json::from_str(&after[0]).expect("JSON");
         assert!(
-            declined(&first),
+            first["Ok"] == Value::Bool(false)
+                && first["Error"]
+                    .as_str()
+                    .is_some_and(|e| e.contains("holds #r")),
             "{op}: a script whose #r its check does not read is declined: {first}"
         );
         assert_eq!(after[1], alone, "{op}: after the script, the file's answer");

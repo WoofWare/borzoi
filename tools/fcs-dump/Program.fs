@@ -6520,32 +6520,53 @@ let private projectScriptOptions
     =
     scriptOptionsAs checker (sharedScriptPath firstPath firstText) firstText otherFlags
 
+/// The file name the empty script of [`singleFileOptions`] stands under.
+let private sdkScriptName = "fcs-dump-sdk.fsx"
+
 /// The options of a path batch's check of the file `absolute` alone, as the
 /// project `projectFile` beside it, or why there are none: the compiler
-/// switches of script resolution of an empty script at `absolute`
-/// ([`projectScriptOptions`]), which are the SDK's references and flags, plus
-/// `BORZOI_FCS_EXTRA_REFS`. Made from the path alone, reading no source, so a
-/// batch's answer for one path depends on no other path it was given. A check
-/// with these options reads nothing a script's `#r`, `#load` or `#I` names,
-/// so each path batch refuses a source that holds one
+/// switches of script resolution of an empty script named [`sdkScriptName`]
+/// in `absolute`'s SDK-resolution directory ([`sdkResolutionDir`]), which are
+/// the SDK's references and flags, plus `BORZOI_FCS_EXTRA_REFS`.
+///
+/// Made from that directory alone, reading no source, so a batch's answer for
+/// one path depends on no other path it was given. `sdkOptions` holds the
+/// resolutions this child made, by directory: a resolution is a function of
+/// the directory and nothing a request holds, so a held one is the one a
+/// fresh child would make. A failed resolution is not held.
+///
+/// A check with these options reads nothing a script's `#r`, `#load` or `#I`
+/// names, so each path batch refuses a source that holds one
 /// ([`refuseReferenceDirectives`]).
 let private singleFileOptions
     (checker: FSharpChecker)
+    (sdkOptions: System.Collections.Generic.Dictionary<string, FSharpProjectOptions>)
     (absolute: string)
     (projectFile: string)
     : Result<FSharpProjectOptions, string> =
-    let scriptOpts, scriptDiags = projectScriptOptions checker absolute "" [||]
-    let blocking =
-        scriptDiags
-        |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
-    if not (List.isEmpty blocking) then
-        blocking
-        |> List.map (fun d -> sprintf "FS%04d: %s" d.ErrorNumber d.Message)
-        |> String.concat "; "
-        |> sprintf "reference resolution failed: %s"
-        |> Error
-    else
-        let dir = Option.ofObj (Path.GetDirectoryName absolute) |> Option.defaultValue "."
+    let dir = Option.ofObj (Path.GetDirectoryName absolute) |> Option.defaultValue "."
+    let resolutionDir = sdkResolutionDir dir
+    let resolved =
+        match sdkOptions.TryGetValue resolutionDir with
+        | true, held -> Ok held
+        | false, _ ->
+            let scriptOpts, scriptDiags =
+                scriptOptionsAs checker (Path.Combine(resolutionDir, sdkScriptName)) "" [||]
+            let blocking =
+                scriptDiags
+                |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+            if List.isEmpty blocking then
+                sdkOptions[resolutionDir] <- scriptOpts
+                Ok scriptOpts
+            else
+                blocking
+                |> List.map (fun d -> sprintf "FS%04d: %s" d.ErrorNumber d.Message)
+                |> String.concat "; "
+                |> sprintf "reference resolution failed: %s"
+                |> Error
+    match resolved with
+    | Error message -> Error message
+    | Ok scriptOpts ->
         Ok
             { scriptOpts with
                 ProjectFileName = Path.Combine(dir, projectFile)
@@ -6602,6 +6623,7 @@ let private refuseReferenceDirectives (path: string) (input: ParsedInput) =
 let private dumpAttrsBatchCore () =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create())
+    let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
 
@@ -6613,7 +6635,7 @@ let private dumpAttrsBatchCore () =
 
             let json =
                 try
-                    match singleFileOptions checker absolute "fcs-dump-attrs.fsproj" with
+                    match singleFileOptions checker sdkOptions absolute "fcs-dump-attrs.fsproj" with
                     | Error message ->
                         JsonSerializer.Serialize(
                             {| Path = path
@@ -8082,6 +8104,7 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
 let private dumpUsesCensusBatchCore () =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create())
+    let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
@@ -8090,7 +8113,7 @@ let private dumpUsesCensusBatchCore () =
             let absolute = Path.GetFullPath path
             let json =
                 try
-                    match singleFileOptions checker absolute "fcs-dump-census.fsproj" with
+                    match singleFileOptions checker sdkOptions absolute "fcs-dump-census.fsproj" with
                     | Error message ->
                         JsonSerializer.Serialize(
                             {| Path = path
@@ -9963,6 +9986,7 @@ let private fileBatch () =
 let private dumpTypesCensusBatchCore () =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create(keepAssemblyContents = true))
+    let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
@@ -9971,7 +9995,7 @@ let private dumpTypesCensusBatchCore () =
             let absolute = Path.GetFullPath path
             let json =
                 try
-                    match singleFileOptions checker absolute "fcs-dump-types-census.fsproj" with
+                    match singleFileOptions checker sdkOptions absolute "fcs-dump-types-census.fsproj" with
                     | Error message ->
                         JsonSerializer.Serialize(
                             {| Path = path
