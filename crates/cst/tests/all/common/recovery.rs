@@ -1000,8 +1000,23 @@ pub fn recovered_verdict(source: &str) -> Verdict {
 /// by damaging everything. Returns the verdict for further assertions.
 #[track_caller]
 pub fn assert_recovered_trees_agree(source: &str, min_compared: usize) -> Verdict {
+    let mut tmp = tempfile::NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    std::io::Write::write_all(&mut tmp, source.as_bytes()).expect("write source");
+    let json = super::fcs_ast_batch(tmp.path());
     let parse = borzoi_cst::parser::parse(source);
-    let verdict = recovered_verdict(source);
+    assert_graded_trees_agree(&parse, &json, source, min_compared)
+}
+
+/// [`assert_recovered_trees_agree`] for a caller that already holds our
+/// `parse` of `source` and FCS's `json` record of it.
+#[track_caller]
+pub fn assert_graded_trees_agree(
+    parse: &Parse,
+    json: &str,
+    source: &str,
+    min_compared: usize,
+) -> Verdict {
+    let verdict = grade(parse, &HashSet::new(), json, source);
     assert!(
         verdict.relation != Relation::Divergent,
         "recovered trees diverge for {source:?}: {}\n{}\n  our errors: {:?}",

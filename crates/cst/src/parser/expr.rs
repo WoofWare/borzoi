@@ -1619,8 +1619,10 @@ impl<'src> Parser<'src> {
 
 /// The keyword `tok` spells if it heads a construct that FCS's grammar has
 /// only at `declExpr` level, never as a `minusExpr`: `fixed`, `lazy`, `assert`,
-/// `if`, `match`/`match!`, `try`, `while`/`while!`, `for`, `let … in`, and a
-/// lambda (`fun`/`function`, either spelling — [`DualKeyword::lambda_head`]).
+/// `if`, `match`/`match!`, `try`, `while`/`while!`, `for`, `let … in`,
+/// `yield`/`return` and `yield!`/`return!` (FCS's `YIELD declExpr` and
+/// `YIELD_BANG declExpr`), and a lambda (`fun`/`function`, either spelling —
+/// [`DualKeyword::lambda_head`]).
 /// `lazy`, `assert` and `let` count in both their raw and offside spellings.
 ///
 /// Such a construct is neither a `<-` assignment target
@@ -1646,6 +1648,10 @@ pub(super) fn decl_expr_keyword(tok: &FilteredToken<'_>) -> Option<&'static str>
         FilteredToken::Raw(Token::WhileBang) => "while!",
         FilteredToken::Raw(Token::For) => "for",
         FilteredToken::Raw(Token::Let) | FilteredToken::Virtual(Virtual::Let) => "let",
+        FilteredToken::Raw(Token::Yield) => "yield",
+        FilteredToken::Raw(Token::Return) => "return",
+        FilteredToken::Raw(Token::YieldBang) => "yield!",
+        FilteredToken::Raw(Token::ReturnBang) => "return!",
         _ => return None,
     })
 }
