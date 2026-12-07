@@ -22,6 +22,7 @@ mod assembly_env;
 mod assembly_union_case_table;
 mod attr_resolution_diff;
 mod attr_resolution_sweep;
+mod augmentation_head_grid;
 mod augmentation_scope_diff;
 mod auto_open_fold_back;
 mod auto_open_member_sweep;

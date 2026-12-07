@@ -2,8 +2,8 @@
 
 use crate::FcsRange as _;
 use borzoi_cst::syntax::{
-    AstNode, Attribute, Expr, ModuleDecl, NestedModuleDecl, SyntaxToken, Type, TypeAbbrev,
-    TypeDefn, TypeDefnRepr,
+    AstNode, Attribute, Expr, LongIdent, ModuleDecl, NestedModuleDecl, SyntaxToken, Type,
+    TypeAbbrev, TypeDefn, TypeDefnRepr,
 };
 
 use crate::def::{DefId, DefKind};
@@ -19,6 +19,20 @@ use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
+
+/// The path from the root a `type global.Demo.Calc with` head names: its
+/// identifiers after a leading `global` keyword, when any follow. The check
+/// is on the raw spelling, so an escaped ``` ``global`` ``` head, a genuine
+/// identifier, is not rooted.
+fn rooted_head_path(li: &LongIdent) -> Option<Vec<String>> {
+    let idents: Vec<SyntaxToken> = li.idents().collect();
+    match idents.split_first() {
+        Some((first, rest)) if first.text() == "global" && !rest.is_empty() => {
+            Some(rest.iter().map(|t| id_text(t).to_string()).collect())
+        }
+        _ => None,
+    }
+}
 
 /// Whether `defn` carries a **type-header** `private` modifier (`type private
 /// Color` — the `ACCESS_TOK` *before* the name's `LONG_IDENT`). FCS does not
@@ -589,8 +603,12 @@ impl<'a> Resolver<'a> {
                     if let Some(li) = defn.long_id() {
                         let segs: Vec<String> =
                             li.idents().map(|t| id_text(&t).to_string()).collect();
+                        let rooted = augmentation.then(|| rooted_head_path(&li)).flatten();
                         if augmentation {
                             self.record_augmentation_head_shadow(segs.clone());
+                            if let Some(root) = &rooted {
+                                self.record_rooted_augmentation_head_shadow(root);
+                            }
                         } else {
                             self.record_project_name_shadow(segs.clone());
                         }
@@ -615,6 +633,27 @@ impl<'a> Resolver<'a> {
                                 }
                             };
                             self.push_export_decl(path, pos, kind);
+                        }
+                        // A rooted head's path from the root, for later files.
+                        // The path is absolute, so it is not stamped as
+                        // anonymous: a script's implicit module may precede
+                        // other Compile items, and they see its extension.
+                        // The decl also counts as one under the augmented
+                        // type's module, whose names then stop being
+                        // enumerable in this file: a sound decline (#1351).
+                        if let Some(root) = rooted {
+                            let path = DeclPath::new(self.assemblies.names(), &root);
+                            let pos = li
+                                .idents()
+                                .next()
+                                .map(|t| t.fcs_range().start())
+                                .unwrap_or_else(|| defn.syntax().text_range().start());
+                            self.push_export_decl_stamped(
+                                path,
+                                pos,
+                                ExportDeclKind::TypeAugmentation,
+                                false,
+                            );
                         }
                     }
                     if !augmentation && let Some(name) = defn.long_id().and_then(single_ident) {
@@ -2077,6 +2116,26 @@ impl<'a> Resolver<'a> {
         self.lexical
             .augmentation_head_locals
             .insert(self.assemblies.names(), &segs);
+    }
+
+    /// What a `global.`-rooted head ([`rooted_head_path`]) records beside
+    /// [`Self::record_augmentation_head_shadow`]'s forms of its identifiers
+    /// as written: its path from the root, which names the augmented type
+    /// whatever the container, in the file-wide set, in an anonymous file
+    /// too. Later files read the matching `TypeAugmentation` decl.
+    ///
+    /// The written forms stay, so the shadows only grow. The file-wide set
+    /// covers the declaring module, and reaches every later module of the
+    /// file, as an `[<AutoOpen>]` module's extension does; in a sibling module
+    /// that cannot see the extension it withholds a call FCS binds to the
+    /// intrinsic member, and so does the decl in a later file that does not
+    /// open the module, sound declines (#1329). The shadow starts at the head
+    /// and reaches nested modules, which a `rec` group scopes otherwise
+    /// (#1334).
+    pub(super) fn record_rooted_augmentation_head_shadow(&mut self, root: &[String]) {
+        self.index
+            .augmentation_head_exports
+            .insert(self.assemblies.names(), root);
     }
 
     /// Note `name` as a *module-like* declaration (nested module / abbreviation)

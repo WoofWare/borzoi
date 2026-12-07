@@ -2271,10 +2271,24 @@ impl<'a> Resolver<'a> {
         pos: borzoi_cst::syntax::TextSize,
         kind: model::ExportDeclKind,
     ) {
+        self.push_export_decl_stamped(path, pos, kind, self.lexical.anonymous_root);
+    }
+
+    /// [`Self::push_export_decl`] with the
+    /// [`ExportDecl::anonymous_root`](model::ExportDecl::anonymous_root) stamp
+    /// given: `false` for a decl whose path is absolute, so later files can
+    /// address it from an anonymous file too.
+    pub(super) fn push_export_decl_stamped(
+        &mut self,
+        path: DeclPath,
+        pos: borzoi_cst::syntax::TextSize,
+        kind: model::ExportDeclKind,
+        anonymous_root: bool,
+    ) {
         let decl = model::ExportDecl {
             path,
             pos,
-            anonymous_root: self.lexical.anonymous_root,
+            anonymous_root,
             kind,
         };
         // The walk is never screened: a signature replaces this file's own
