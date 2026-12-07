@@ -260,6 +260,15 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   so the sort is what tells those apart; and the leaf is never composed onto
 ///   a path, since a quoted identifier may hold a dot (``` ``Nested.f`` ```
 ///   beside a module `Nested` holding `f`).
+///
+///   For a member of a module, the record's place, leaf and sort must also
+///   pick out our answer alone: no other member of the module may share its
+///   display name. A module function and an extension member declared beside
+///   it (`let Foo` and `type String with member x.Foo`), or two extension
+///   members of one name, agree in all three. A type's overloads share a name
+///   too, but both routes compare a member by its name and so count its
+///   overloads as one; and two entities in one place never share a display
+///   name and sort, F# refusing a duplicate type name, but by their arity.
 /// - **a declaration directly below our entity**, named as our entity's full
 ///   name, a dot and the leaf: the declaring path ends at the entity we
 ///   resolved. No exact comparison can accept it (it is strictly longer than
@@ -328,6 +337,17 @@ pub fn certified_expected(
             }
             if structural.declaring.is_constructor {
                 return Some(env.entity_full_name(parent));
+            }
+            if env.is_module(parent)
+                && env
+                    .member_indices(parent)
+                    .filter(|i| {
+                        unquote(env.member_display_name(parent, *i)) == unquote(&structural.leaf)
+                    })
+                    .count()
+                    != 1
+            {
+                return None;
             }
             (env.member_display_name(parent, idx), !is_entity_kind)
         }

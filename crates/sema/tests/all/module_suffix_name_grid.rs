@@ -20,7 +20,8 @@
 //! (``` ``Nested.f`` ```) beside a nested module spelling the same path, which
 //! also holds a class named as the innermost module's own, and two classes
 //! whose `[<CompiledName>]`s (``Nested`0``, ``Nested`1``) carry an arity
-//! suffix their parameter count does not; each
+//! suffix their parameter count does not, and a function beside an extension
+//! member of its name; each
 //! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
 //! the shape that found the gap) ride along. An operator is outside the
@@ -38,14 +39,16 @@
 //! every record of the grid, the comparator must accept exactly the pairs that
 //! name the same target.
 //!
-//! Three exceptions are known and pinned rather than failed, each with its
+//! Four exceptions are known and pinned rather than failed, each with its
 //! issue: we commit the type beside an implied-suffix module where FCS binds
 //! the module (#1336); the comparator's *rendered* route accepts a
 //! declaration for another of the same name and a different sort in the same
 //! place (a type and the module beside it, a value and a nested module), since
 //! the two render the same full name (#1337); and it accepts the quoted dotted
 //! value for the nested one, since it compares names with the quotes dropped
-//! (#1344). The structural route must refuse those pairs all the same.
+//! (#1344); and an extension member for the module function of its name
+//! beside it (#1367). The structural route must refuse those pairs all the
+//! same.
 //!
 //! What a cursor is served is graded as the LSP serves it: inference's member
 //! answer stands in where the resolver defers. Every binder FCS reports in the
@@ -64,7 +67,7 @@ use crate::common::{
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
     unmodelled_project_binder_failures,
 };
-use borzoi_assembly::Ecma335Assembly;
+use borzoi_assembly::{Augmentation, Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
@@ -109,6 +112,10 @@ enum Sort {
     Module,
     Type,
     Value,
+    /// An extension member (`type String with member x.Foo`), declared in a
+    /// module beside its values: FCS reports it as a `member`, as it does a
+    /// module value.
+    Extension,
     Case,
 }
 
@@ -117,7 +124,7 @@ impl Sort {
         match self {
             Sort::Module => "module",
             Sort::Type => "type",
-            Sort::Value => "member",
+            Sort::Value | Sort::Extension => "member",
             Sort::Case => "unioncase",
         }
     }
@@ -291,6 +298,9 @@ impl Cell {
             "module Nested =",
             "    let f = 4",
             "    type T() = class end",
+            "let Foo (n: int) = n",
+            "type System.String with",
+            "    member x.Foo(n: int) = n",
             "[<CompiledName(\"Nested`0\")>]",
             "type NestedZero() =",
             "    static member f = 5",
@@ -449,6 +459,12 @@ impl Cell {
                 ") = x",
             ),
         ]);
+        lines.push(line(
+            &format!("{label}_ef"),
+            " = ",
+            &with(&[("Foo", self.target(inner.clone(), "Foo", Sort::Value))]),
+            " 1",
+        ));
         // Non-generic classes whose compiled names carry a literal arity
         // suffix: each strips, as a metadata name, to the module `Nested`'s.
         for (tag, ty, compiled) in [
@@ -570,7 +586,14 @@ fn our_target(env: &AssemblyEnv, res: Resolution) -> Option<Target> {
         Resolution::Member { parent, idx } => (
             env.enclosing_chain(parent),
             env.member_display_name(parent, idx).to_string(),
-            Sort::Value,
+            if !matches!(
+                env.member_at(parent, idx),
+                Member::Method(m) if m.augmentation != Augmentation::No
+            ) {
+                Sort::Value
+            } else {
+                Sort::Extension
+            },
         ),
         Resolution::UnionCase { union, case } => (
             env.enclosing_chain(union),
@@ -876,7 +899,17 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                     }),
             );
         for res in candidates {
-            if let Some(target) = our_target(&env, res).filter(|t| targets.contains(t)) {
+            // An extension member is never a record's target here, and is an
+            // answer beside the module value of its name.
+            let graded_or_twin = |t: &Target| {
+                targets.contains(t)
+                    || (t.sort == Sort::Extension
+                        && targets.contains(&Target {
+                            sort: Sort::Value,
+                            ..t.clone()
+                        }))
+            };
+            if let Some(target) = our_target(&env, res).filter(graded_or_twin) {
                 answers.push((target, res));
             }
         }
@@ -898,7 +931,9 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     //   comparator compares no sort on the rendered route (#1337);
     // - a value whose one quoted name holds a dot (``` ``Nested.f`` ```) and a
     //   value of the plain name in a nested module (`Nested.f`), since the
-    //   rendered comparison drops the quotes (#1344).
+    //   rendered comparison drops the quotes (#1344);
+    // - an extension member and the module function of its name beside it,
+    //   which agree in place, name and FCS's kind (#1367).
     //
     // Each such pair the comparator accepts is pinned by its answer and its
     // record, and the structural route alone must still refuse it.
@@ -924,7 +959,11 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                         "~ only the rendered route accepts {} against {}\t{}",
                         target.describe(),
                         record.key,
-                        if twin { "#1337" } else { "#1344" }
+                        match (twin, target.sort, record.target.sort) {
+                            (true, Sort::Extension, _) | (true, _, Sort::Extension) => "#1367",
+                            (true, _, _) => "#1337",
+                            (false, _, _) => "#1344",
+                        }
                     ));
                 }
                 // The record with its rendering withheld, so that only the
@@ -939,6 +978,25 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                         target.sort, record.key
                     ));
                 }
+                continue;
+            }
+            // The structural route certifies no member of a module whose name
+            // another member of it shares, so the module function beside an
+            // extension member of its name is refused where its rendering is
+            // not ours: a known decline, pinned (#1367).
+            let shares_its_name = answers.iter().any(|(other, _)| {
+                other.sort == Sort::Extension
+                    && Target {
+                        sort: target.sort,
+                        ..other.clone()
+                    } == *target
+            });
+            if same && !agrees && shares_its_name {
+                rendered_only_pairs.push(format!(
+                    "~ declined, its name shared in its module: {} against {}\t#1367",
+                    target.describe(),
+                    record.key
+                ));
                 continue;
             }
             if agrees != same {
