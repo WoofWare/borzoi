@@ -863,10 +863,14 @@ fn doubted_failures(
 }
 
 /// Whether one of `texts`, expanded in full on the values `props` holds,
-/// may fail whatever the names `doubted` names hold: a property function that
-/// throws on what it reads of no such name, on values MSBuild may hold as
-/// held, or one we do not model, whatever it reads, as in
-/// [`doubted_failures`] (#1352).
+/// fails on what it reads of no name `doubted` names: a property function
+/// that throws, or that we do not model, on values MSBuild may hold as held.
+///
+/// A doubted name reads `""`, which decides nothing, so what let the leaf
+/// skip an operand is other text, there whatever the name holds
+/// (`'a$(B.Contains(null))' == ''`, which the literal `a` decides in the item
+/// pass). A function we do not model in it, on a doubted name, is therefore
+/// no failure, unlike one the leaf reaches ([`doubted_failures`]).
 fn fails_on_held(
     texts: &[String],
     props: &PropertyMap,
@@ -880,7 +884,12 @@ fn fails_on_held(
         };
         issues.into_iter().any(|issue| match issue {
             Issue::Throws { reads, .. } => !reads.iter().any(|name| doubted(name)),
-            Issue::Unsupported { .. } => true,
+            Issue::Unsupported { expression } => {
+                let mut names = Vec::new();
+                explicit_references(&expression, &mut names);
+                implicit_references(&expression, &mut names);
+                !names.iter().any(|name| doubted(name))
+            }
             _ => false,
         })
     })
