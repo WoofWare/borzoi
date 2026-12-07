@@ -634,8 +634,8 @@ mod tests {
     }
 
     /// `Uri::parse` respells `s` as a URI that `url` reads as it reads `s`,
-    /// or refuses it, and refuses it only where `url`'s own spelling of what
-    /// it read is read otherwise too.
+    /// or refuses it, and refuses it only where `url` reads both that
+    /// respelling and its own spelling of what it read otherwise.
     fn check_parse(s: &str) -> Result<(), TestCaseError> {
         let Ok(reference) = url::Url::parse(s) else {
             return Ok(());
@@ -653,6 +653,13 @@ mod tests {
                 );
             }
             Err(UriParseError::Reread(spelled)) => {
+                let respelt = url::Url::parse(&spelled).ok();
+                prop_assert!(
+                    respelt.is_none_or(|respelt| reading(&respelt) != reading(&reference)),
+                    "{} was refused, though its spelling {} reads as it",
+                    s,
+                    spelled
+                );
                 let own = url::Url::parse(reference.as_str()).ok();
                 prop_assert!(
                     own.is_none_or(|own| reading(&own) != reading(&reference)),
@@ -690,7 +697,7 @@ mod tests {
         let segment = prop_oneof![
             4 => Just(String::new()),
             2 => prop::sample::select(vec![".", "..", "%2e", ".%2E"]).prop_map(str::to_string),
-            3 => prop::sample::select(vec!["C:", "C:", "c|", "C%3A"]).prop_map(str::to_string),
+            4 => prop::sample::select(vec!["C:", "C:", "c|", "c|", "C%3A"]).prop_map(str::to_string),
             1 => prop::sample::select(vec!["a", "a:", "1:"]).prop_map(str::to_string),
             1 => "\\PC{0,3}",
         ];
@@ -708,28 +715,43 @@ mod tests {
         })
     }
 
-    /// [`url_at_rereading_boundaries`] draws both shapes whose re-reading
-    /// moves, each in about one draw in 60 of a run's 256: a `file:` URL
-    /// whose host `url` drops, refused, and a URL without an authority
-    /// whose path starts with an empty segment, spelt with `/.`.
+    /// [`url_at_rereading_boundaries`] draws each shape whose re-reading
+    /// moves often enough that a run of 256 meets it: a `file:` URL whose
+    /// host `url` drops, refused; a URL without an authority whose path
+    /// starts with an empty segment, spelt with `/.`; and a URL that `url`
+    /// re-reads otherwise from its own spelling but not from ours (a host
+    /// before a drive letter spelt with `|`), accepted.
     #[test]
-    fn rereading_boundaries_draw_both_moving_shapes() {
+    fn rereading_boundaries_draw_every_moving_shape() {
         use proptest::strategy::ValueTree;
         let mut runner = proptest::test_runner::TestRunner::deterministic();
         let strategy = url_at_rereading_boundaries();
-        let (mut refused, mut dot_prefixed) = (0, 0);
+        let (mut refused, mut dot_prefixed, mut kept_where_url_moves) = (0, 0, 0);
         for _ in 0..2560 {
             let s = strategy.new_tree(&mut runner).unwrap().current();
+            let Ok(reference) = url::Url::parse(&s) else {
+                continue;
+            };
             match Uri::parse(&s) {
                 Err(UriParseError::Reread(_)) => refused += 1,
-                Ok(uri) if uri.as_str().split_once(':').unwrap().1.starts_with("/.//") => {
-                    dot_prefixed += 1;
+                Ok(uri) => {
+                    if uri.as_str().split_once(':').unwrap().1.starts_with("/.//") {
+                        dot_prefixed += 1;
+                    }
+                    let own = url::Url::parse(reference.as_str()).unwrap();
+                    if reading(&own) != reading(&reference) {
+                        kept_where_url_moves += 1;
+                    }
                 }
-                _ => {}
+                Err(_) => {}
             }
         }
         assert!(refused >= 10, "{refused} refused");
         assert!(dot_prefixed >= 10, "{dot_prefixed} spelt with `/.`");
+        assert!(
+            kept_where_url_moves >= 10,
+            "{kept_where_url_moves} kept where url's own spelling moves"
+        );
     }
 
     proptest! {
