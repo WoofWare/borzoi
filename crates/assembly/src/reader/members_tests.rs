@@ -10,13 +10,14 @@
 //!   [`super::typedefs_tests`]; the member-signature decoders' own fuzz lives in
 //!   [`super::signature_tests`].
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use super::Error;
 use super::ids::{MethodId, TypeDefId, TypeRefId};
 use super::members::{decode_constant, validate_list_starts};
 use super::metadata::MetadataFile;
-use super::model::{Constant, HeldBlobs, MemberHandle, TypeDef};
+use super::model::{Constant, HeldBlobs, MemberHandle, RawAttribute, TypeDef};
 use super::signature::{ModifiedType, RetType, TypeScope, TypeSig};
 use super::tables::{Coded, Tables, table};
 use super::test_fixtures::all_dlls;
@@ -481,8 +482,8 @@ fn per_position_attributes_are_captured() {
 }
 
 /// The buffer an image's attribute blobs share holds exactly the union of the
-/// blobs of the attributes the image holds, every one of which reads back as
-/// its row's blob, and no byte of a blob only a row the image does not hold
+/// blobs of the attributes the image holds, each of which reads back as its
+/// own row's blob, and no byte of a blob only a row the image does not hold
 /// names (one on a `Module`, say), which the `CustomAttribute` table read
 /// straight here shows the fixtures have.
 #[test]
@@ -513,23 +514,60 @@ fn attribute_buffer_holds_only_the_image_attributes_blobs() {
         let bytes = std::fs::read(&dll).expect("fixture");
         let md = MetadataFile::read(&bytes).expect("container parse");
         let tables = Tables::new(&md).expect("tables");
-        // Every row's blob, and how many rows sit on a parent the image keeps
-        // attributes for: in a well-formed fixture, each such row's
-        // attribute is in the image.
-        let (mut all, mut on_kept_parents) = (Vec::new(), 0);
+        // Every row's blob; each parent's blobs, in row order; and how many
+        // rows sit on a parent the model keeps attributes for. These fixtures
+        // are well formed, so each such row's attribute is in the image.
+        let (mut all, mut by_parent, mut on_kept_parents) = (Vec::new(), HashMap::new(), 0);
         for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
             let row = tables.row(table::CUSTOM_ATTRIBUTE, i).expect("row");
-            all.push(md.blob_range(row.int(2)).expect("blob"));
+            let blob = md.blob_range(row.int(2)).expect("blob");
             let parent = tables
                 .decode_coded(Coded::HasCustomAttribute, row.coded(0))
                 .expect("parent")
                 .expect("a non-null parent");
             on_kept_parents += usize::from(KEPT_PARENTS.contains(&parent.table));
+            by_parent
+                .entry((parent.table, parent.rid))
+                .or_insert_with(Vec::new)
+                .push(&md.blobs[blob.clone()]);
+            all.push(blob);
         }
+        // Each attribute reads back as its own row's blob, for the parents
+        // whose rows the model names: the assembly, every type and every
+        // method. The index pairs a row with its blob the same way whatever
+        // the parent's table.
+        let expect = |key: (usize, u32), attributes: &[RawAttribute], what: &str| {
+            let read: Vec<&[u8]> = attributes.iter().map(|a| a.blob.bytes()).collect();
+            let rows = by_parent.get(&key).cloned().unwrap_or_default();
+            assert_eq!(
+                read,
+                rows,
+                "the attribute blobs of {what} in {}",
+                dll.display()
+            );
+        };
         let types = read_types(&md).expect("type walk");
         let mut held = Vec::new();
         types.type_defs.held_blobs(&mut held);
         types.assembly_attributes.held_blobs(&mut held);
+        expect(
+            (table::ASSEMBLY, 1),
+            &types.assembly_attributes,
+            "the assembly",
+        );
+        for (i, td) in types.type_defs.iter().enumerate() {
+            let rid = u32::try_from(i + 1).expect("a type RID");
+            expect((table::TYPE_DEF, rid), &td.attributes, "a type");
+            for m in &td.methods {
+                assert_eq!(m.token >> 24, 0x06, "a MethodDef token");
+                let what = format!("method {:#x}", m.token);
+                expect(
+                    (table::METHOD_DEF, m.token & 0x00FF_FFFF),
+                    &m.attributes,
+                    &what,
+                );
+            }
+        }
         // The walk reaches every attribute the image holds.
         assert_eq!(
             held.len(),
@@ -548,9 +586,6 @@ fn attribute_buffer_holds_only_the_image_attributes_blobs() {
             "the shared attribute buffer of {}",
             dll.display()
         );
-        for range in &held {
-            assert!(all.contains(range), "{range:?} is no row's blob");
-        }
         discriminated |= union(heap_len, &held) < union(heap_len, &all);
     }
     // Some fixture has a row the image does not hold whose blob no held

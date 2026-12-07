@@ -97,6 +97,7 @@ internal static class Program
             "unmanaged_modreq_without_struct" => EmitUnmanagedModreqWithoutStruct(),
             "unmanaged_modreq_behind_modopt" => EmitUnmanagedModreqBehindModopt(),
             "shared_attribute_blob" => EmitSharedAttributeBlob(),
+            "omitted_param_attribute" => EmitOmittedParamAttribute(),
             _ => throw new ArgumentException($"unknown shape: {shape}"),
         };
         using var stdout = Console.OpenStandardOutput();
@@ -3168,6 +3169,53 @@ internal static class Program
         {
             mb.AddCustomAttribute(td, ctor, shared);
         }
+        return Finish(mb);
+    }
+
+    // A public interface `Host` carrying an `Example.Opaque("retained-type-
+    // attribute")`, with one abstract method `Broken` whose signature is cut
+    // short (one parameter declared, none written), so the reader stores a
+    // `SigError` and builds no parameters for it. Its parameter row carries an
+    // `Example.Opaque("omitted-parameter-attribute")`: an attribute on a
+    // supported parent table that never reaches the image.
+    private static BlobBuilder EmitOmittedParamAttribute()
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "OmittedParamAttributeFixture", "omitparam");
+
+        MemberReferenceHandle ctor =
+            AddAttrCtor(mb, "Example", "Opaque", new[] { new[] { ELEMENT_TYPE_STRING } });
+        var sig = new BlobBuilder();
+        sig.WriteByte(HASTHIS);
+        sig.WriteByte(0x01); // one parameter, which never follows
+        sig.WriteByte(ELEMENT_TYPE_VOID);
+        mb.AddMethodDefinition(
+            AbstractPublic,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("Broken"),
+            mb.GetOrAddBlob(sig),
+            bodyOffset: -1,
+            parameterList: MetadataTokens.ParameterHandle(1));
+        ParameterHandle param = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("x"), 1);
+        mb.AddCustomAttribute(param, ctor, CaBlob(mb, b =>
+        {
+            WriteSerString(b, "omitted-parameter-attribute");
+            b.WriteUInt16(0); // NumNamed
+        }));
+
+        AddModuleType(mb);
+        TypeDefinitionHandle td = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            default,
+            mb.GetOrAddString("Host"),
+            baseType: default,
+            fieldList: MetadataTokens.FieldDefinitionHandle(1),
+            methodList: MetadataTokens.MethodDefinitionHandle(1));
+        mb.AddCustomAttribute(td, ctor, CaBlob(mb, b =>
+        {
+            WriteSerString(b, "retained-type-attribute");
+            b.WriteUInt16(0); // NumNamed
+        }));
         return Finish(mb);
     }
 }

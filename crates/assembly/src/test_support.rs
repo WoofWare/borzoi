@@ -174,6 +174,24 @@ pub fn type_attribute_blob_lengths(
     ty.attributes.iter().map(|a| a.blob.bytes().len()).collect()
 }
 
+/// The bytes of the buffer that every attribute blob of the parse `view`
+/// shares: the union of the `#Blob` heap ranges of the attributes the image
+/// holds. It is for a test that must see which blobs a parse kept.
+///
+/// # Panics
+///
+/// If the image holds no assembly or type attribute to reach the buffer by.
+pub fn held_attribute_bytes(view: &crate::Ecma335Assembly) -> Vec<u8> {
+    let image = view.image();
+    let attribute = image
+        .assembly_attributes
+        .iter()
+        .chain(image.type_defs.iter().flat_map(|t| &t.attributes))
+        .next()
+        .expect("an assembly or type attribute");
+    attribute.blob.union().buffer().clone()
+}
+
 // ============================================================================
 // Rust-side projection: Vec<Entity> -> NormalisedAssembly
 // ============================================================================

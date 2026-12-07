@@ -575,8 +575,8 @@ impl AttributeBlob {
     }
 
     /// The union the blob is read through, for tests of what it holds.
-    #[cfg(test)]
-    pub(super) fn union(&self) -> &BlobUnion {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn union(&self) -> &BlobUnion {
         self.union.get().expect("a filled union")
     }
 }
@@ -676,8 +676,8 @@ impl BlobUnion {
     }
 
     /// The buffer, for tests of what the union holds.
-    #[cfg(test)]
-    pub(super) fn buffer(&self) -> &Vec<u8> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn buffer(&self) -> &Vec<u8> {
         &self.buffer
     }
 }

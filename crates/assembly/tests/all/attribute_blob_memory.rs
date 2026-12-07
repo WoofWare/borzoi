@@ -13,11 +13,16 @@
 //! allocations reach the count, and the child refuses to hold more than the
 //! bound, so a reader that copies per row fails as an allocation past it
 //! rather than by taking the memory.
+//!
+//! The buffer the blobs share holds the blobs of the attributes the image
+//! holds and no others: an attribute row whose parent never reaches the image
+//! (the parameter of a method whose signature did not decode) keeps nothing
+//! of its blob alive.
 
 use std::time::Duration;
 
 use borzoi_assembly::Ecma335Assembly;
-use borzoi_assembly::test_support::type_attribute_blob_lengths;
+use borzoi_assembly::test_support::{held_attribute_bytes, type_attribute_blob_lengths};
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Limited};
 
@@ -153,4 +158,25 @@ impl Report {
             shortest: field("shortest"),
         }
     }
+}
+
+/// Whether `needle` occurs in `haystack`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
+}
+
+#[test]
+fn parse_keeps_no_blob_of_an_attribute_the_image_drops() {
+    let bytes = common::emit_metadata_fixture("omitted_param_attribute");
+    let (kept, dropped) = (b"retained-type-attribute", b"omitted-parameter-attribute");
+    // Both blobs are in the file's heap, so a buffer of every row's blob would
+    // hold the dropped one.
+    assert!(contains(&bytes, kept) && contains(&bytes, dropped));
+    let view = Ecma335Assembly::parse(&bytes).expect("the fixture parses");
+    let held = held_attribute_bytes(&view);
+    assert!(contains(&held, kept), "the type's attribute blob is held");
+    assert!(
+        !contains(&held, dropped),
+        "the blob of the parameter attribute the image dropped is held"
+    );
 }
