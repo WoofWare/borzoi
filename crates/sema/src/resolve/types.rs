@@ -25,7 +25,7 @@ use super::model::{
     ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
 };
 use super::open_scope::PrefixRef;
-use super::rooting::{Rooting, is_root_marker, split_root};
+use super::rooting::{BareMarker, Rooting, split_root};
 use super::state::{
     ActivePatternShape, MemberEntry, Resolver, ScopeEntry, ShadowVeto, TieredResolution,
 };
@@ -1971,10 +1971,17 @@ impl<'a> Resolver<'a> {
         // path two references may complete differently, takes a type over its
         // companion module, and FCS reads the first identifier after the
         // marker as a namespace or module only (#1362), or a single one past
-        // any type of that name in scope (#1358). It declines.
-        if split_root(segs).0 == Rooting::Rooted {
-            self.defer_shadowable_type(segs, DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead));
-            return;
+        // any type of that name in scope (#1358). It declines, and so does a
+        // bare `global`, which names no type.
+        match split_root(segs) {
+            Ok((Rooting::Relative, _)) => {}
+            Ok((Rooting::Rooted, _)) | Err(BareMarker) => {
+                self.defer_shadowable_type(
+                    segs,
+                    DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead),
+                );
+                return;
+            }
         }
         let names: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
         match self.decide_type_path(&names, arity) {
@@ -2480,9 +2487,10 @@ impl<'a> Resolver<'a> {
         // range), so key the verdict the same way.
         let range = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
 
-        // A **multi-segment** candidate defers wholesale, as does a bare
-        // `global` marker ([`is_root_marker`] — a quoted ``global`` is an
-        // ordinary segment, not the root marker). Qualified
+        // Only a relative single identifier is read below ([`split_root`]):
+        // a **multi-segment** candidate defers wholesale, as does a bare
+        // `global` marker (a quoted ``global`` is an ordinary segment, not
+        // the root marker). Qualified
         // attribute paths are rare in real code, and committing them soundly
         // means every qualifier segment participating in every shadow guard
         // (a project abbreviation supplying the head redirects the whole
@@ -2490,7 +2498,7 @@ impl<'a> Resolver<'a> {
         // per-segment enumeration the abandoned classifiers drowned in.
         // Deferral deletes that class; the single-segment path below is where
         // the gate's value lives (review on stage 4).
-        if toks.len() > 1 || is_root_marker(first) {
+        if !matches!(split_root(&toks), Ok((Rooting::Relative, [_]))) {
             self.out
                 .attribute_resolutions
                 .insert(range, Resolution::Deferred(DeferredReason::ShadowableType));
@@ -3127,9 +3135,9 @@ impl<'a> Resolver<'a> {
     /// recorded. An assembly lookup would be unsound here — the augmented
     /// type's generic arity is not on the `long_id`, so a keyed assembly lookup
     /// could pick the wrong arity (`type Demo.Pair<'T> with …` is ``Pair`1``,
-    /// not `Pair`).
+    /// not `Pair`). A bare `global` names no type ([`split_root`]).
     pub(super) fn resolve_in_file_type_path(&mut self, segs: &[SyntaxToken], arity: usize) -> bool {
-        if let [only] = segs
+        if let Ok((Rooting::Relative, [only])) = split_root(segs)
             && let Some(Ok(id)) = self.in_file_type_at(&id_text(only), arity)
         {
             self.record(only.fcs_range(), Resolution::Local(id));
