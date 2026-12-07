@@ -19,8 +19,8 @@ use tempfile::NamedTempFile;
 
 use crate::common::{
     NormalisedToken, fcs_all_diagnostics, fcs_ast_batch, fcs_parse_had_errors,
-    fcs_tokens_raw_batch, fmt_token, is_trivia, normalised_ast, parse_fcs_dump, project_dir,
-    report_divergence, rust_kind_name,
+    fcs_tokens_parser_stream_batch, fcs_tokens_raw_batch, fmt_token, is_trivia, normalised_ast,
+    parse_fcs_dump, project_dir, report_divergence, rust_kind_name,
 };
 
 #[test]
@@ -423,18 +423,29 @@ fn rust_tokens_and_errors(source: &str) -> (Vec<NormalisedToken>, Vec<Range<usiz
     (tokens, errors)
 }
 
-/// One character's line of a per-character source: the character, the line's
-/// byte range (newline included), the line's tokens from us and from FCS, and
-/// the spans of our lex errors on it.
-struct CharLine {
-    c: char,
-    line: Range<usize>,
-    ours: Vec<NormalisedToken>,
-    fcs: Vec<NormalisedToken>,
-    our_errors: Vec<Range<usize>>,
+/// Where a swept character stands: after an identifier's letter (`x{c}`) or
+/// before it (`{c}x`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Position {
+    Body,
+    Start,
 }
 
-impl CharLine {
+/// One line of the sweep's source: the character and where it stands, the
+/// line's byte range (newline included), and, from each side, the line's
+/// tokens and its lex failures (our lex errors; FCS's `LEX_FAILURE` tokens,
+/// which its public token stream drops and its parser-facing stream keeps).
+struct SweepLine {
+    c: char,
+    position: Position,
+    line: Range<usize>,
+    ours: Vec<NormalisedToken>,
+    our_errors: Vec<Range<usize>>,
+    fcs: Vec<NormalisedToken>,
+    fcs_failures: Vec<Range<usize>>,
+}
+
+impl SweepLine {
     /// Whether FCS's first token on the line is an identifier over the whole
     /// line but its newline.
     fn fcs_identifier_is_whole_line(&self) -> bool {
@@ -444,58 +455,68 @@ impl CharLine {
     }
 
     fn show(&self) -> String {
-        let show = |tokens: &[NormalisedToken]| {
+        let at = |r: &Range<usize>| {
+            format!(
+                "[{}..{})",
+                r.start - self.line.start,
+                r.end - self.line.start
+            )
+        };
+        let show = |tokens: &[NormalisedToken], failures: &[Range<usize>]| {
             tokens
                 .iter()
-                .map(|t| {
-                    format!(
-                        "{} [{}..{})",
-                        t.kind,
-                        t.start - self.line.start,
-                        t.end - self.line.start
-                    )
-                })
+                .map(|t| format!("{} {}", t.kind, at(&(t.start..t.end))))
+                .chain(failures.iter().map(|f| format!("failure {}", at(f))))
                 .collect::<Vec<_>>()
                 .join(" ")
         };
         format!(
-            "U+{:04X}\n  rust: {}\n  fcs:  {}",
+            "U+{:04X} {:?}\n  rust: {}\n  fcs:  {}",
             self.c as u32,
-            show(&self.ours),
-            show(&self.fcs)
+            self.position,
+            show(&self.ours, &self.our_errors),
+            show(&self.fcs, &self.fcs_failures)
         )
     }
 }
 
-/// Lex one source holding a line for each of `chars`, spelt by `line`, both
-/// ways, and split the two token streams by line. A non-ASCII character opens
-/// no string, comment or other multi-line lexeme in either lexer, so one line
-/// cannot disturb the next; the split asserts as much.
-fn per_char_lines(chars: &[char], line: impl Fn(char) -> String) -> Vec<CharLine> {
+/// Lex one source holding two lines for each of `chars`, `x{c}` and `{c}x`,
+/// both ways, and split each side's tokens and lex failures by line (each
+/// line's range is into that source). A non-ASCII character opens no string,
+/// comment or other multi-line lexeme in either lexer, so one line cannot
+/// disturb the next; the split asserts as much.
+fn sweep_lines(chars: &[char]) -> Vec<SweepLine> {
     let mut source = String::new();
-    let mut ranges = Vec::with_capacity(chars.len());
+    let mut out = Vec::with_capacity(2 * chars.len());
     for &c in chars {
-        let start = source.len();
-        source.push_str(&line(c));
-        source.push('\n');
-        ranges.push(start..source.len());
+        for position in [Position::Body, Position::Start] {
+            let start = source.len();
+            match position {
+                Position::Body => source.push_str(&format!("x{c}\n")),
+                Position::Start => source.push_str(&format!("{c}x\n")),
+            }
+            out.push(SweepLine {
+                c,
+                position,
+                line: start..source.len(),
+                ours: Vec::new(),
+                our_errors: Vec::new(),
+                fcs: Vec::new(),
+                fcs_failures: Vec::new(),
+            });
+        }
     }
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
     tmp.write_all(source.as_bytes()).expect("write source");
     let fcs = parse_fcs_dump(&fcs_tokens_raw_batch(tmp.path()), &source);
+    let fcs_failures: Vec<Range<usize>> =
+        parse_fcs_dump(&fcs_tokens_parser_stream_batch(tmp.path()), &source)
+            .into_iter()
+            .filter(|t| t.kind == "LEX_FAILURE")
+            .map(|t| t.start..t.end)
+            .collect();
     let (ours, our_errors) = rust_tokens_and_errors(&source);
-    let mut out: Vec<CharLine> = chars
-        .iter()
-        .zip(ranges)
-        .map(|(&c, line)| CharLine {
-            c,
-            line,
-            ours: Vec::new(),
-            fcs: Vec::new(),
-            our_errors: Vec::new(),
-        })
-        .collect();
-    let line_of = |out: &[CharLine], span: &Range<usize>| -> usize {
+    let line_of = |out: &[SweepLine], span: &Range<usize>| -> usize {
         let i = out.partition_point(|l| l.line.end <= span.start);
         assert!(
             out.get(i).is_some_and(|l| span.end < l.line.end),
@@ -506,13 +527,24 @@ fn per_char_lines(chars: &[char], line: impl Fn(char) -> String) -> Vec<CharLine
     for (tokens, mine) in [(ours, true), (fcs, false)] {
         for t in tokens {
             let i = line_of(&out, &(t.start..t.end));
-            let l = &mut out[i];
-            if mine { &mut l.ours } else { &mut l.fcs }.push(t);
+            if mine {
+                &mut out[i].ours
+            } else {
+                &mut out[i].fcs
+            }
+            .push(t);
         }
     }
-    for e in our_errors {
-        let i = line_of(&out, &e);
-        out[i].our_errors.push(e);
+    for (spans, mine) in [(our_errors, true), (fcs_failures, false)] {
+        for s in spans {
+            let i = line_of(&out, &s);
+            if mine {
+                &mut out[i].our_errors
+            } else {
+                &mut out[i].fcs_failures
+            }
+            .push(s);
+        }
     }
     out
 }
@@ -540,109 +572,113 @@ fn is_our_numeric_start_split(
 
 /// Every scalar value of the Basic Multilingual Plane outside ASCII. ASCII's
 /// identifier characters are `lex.fsl`'s literal `[A-Za-z0-9_']`; above it
-/// a BMP character is classed by its general category alone, so the sweeps
-/// take every one, against the categories of the runtime FCS runs on.
+/// a BMP character is classed by its general category alone, so the sweep
+/// takes every one, against the categories of the runtime FCS runs on.
 fn non_ascii_bmp() -> Vec<char> {
     (0x80u32..=0xFFFF).filter_map(char::from_u32).collect()
 }
 
-/// Every non-ASCII BMP character after an identifier's first letter continues
-/// the identifier, or ends it, exactly where FCS's lexer does, and what
-/// follows lexes as FCS lexes it.
-#[test]
-fn diff_identifier_body_every_bmp_character() {
-    let lines = per_char_lines(&non_ascii_bmp(), |c| format!("x{c}"));
-    let continued = lines
-        .iter()
-        .filter(|l| l.fcs_identifier_is_whole_line())
-        .count();
-    let divergent: Vec<String> = lines
-        .iter()
-        .filter(|l| l.ours != l.fcs)
-        .map(CharLine::show)
-        .collect();
-    assert!(
-        divergent.is_empty(),
-        "{} of {} non-ASCII BMP characters continue or end an identifier differently \
-         from FCS (first 40):\n{}",
-        divergent.len(),
-        lines.len(),
-        divergent[..divergent.len().min(40)].join("\n"),
-    );
-    assert!(
-        continued > 0 && continued < lines.len(),
-        "the sweep should both continue and end identifiers, but FCS continued \
-         {continued} of {}",
-        lines.len(),
-    );
-}
+/// The one non-ASCII character our lexer reads as trivia: `Token::Whitespace`
+/// takes a byte-order mark anywhere, where FCS's lexer takes it only as the
+/// file's first character (the reader strips it there) and elsewhere reads it
+/// as `\Cf`: an identifier character, and before an identifier an unexpected
+/// one (#1381).
+const MID_FILE_BOM: char = '\u{feff}';
 
-/// Every non-ASCII BMP character before an identifier's letter starts the
-/// identifier, or does not, exactly where FCS's lexer does.
+/// Every non-ASCII BMP character after an identifier's letter continues the
+/// identifier, or ends it, and before an identifier's letter starts it, or
+/// does not, exactly where FCS's lexer does: each line's tokens are FCS's, and
+/// its lex errors are FCS's `LEX_FAILURE`s, span for span.
 ///
-/// A non-ASCII `\Nd` digit is FCS's `digit`, so FCS starts a numeric literal
-/// there (`٣x` is its malformed `(int | xint | float) ident_char+`), where our
-/// numeric literals take ASCII digits alone (#1346). Those lines are
-/// told apart by FCS's token, an `Int32` at the line's start, over a character
-/// FCS also takes inside an identifier. On each, our side is pinned instead
-/// ([`is_our_numeric_start_split`]: the digit an unexpected character, then
-/// the identifier `x`), and each must still diverge from FCS, so the
-/// exception cannot outlive the defect.
+/// Two kinds of line diverge for a reason other than the identifier class, and
+/// on each our side is pinned instead and must still diverge from FCS, so the
+/// exception cannot outlive the defect:
+///
+/// * a non-ASCII `\Nd` digit before the letter is FCS's `digit`, so FCS starts
+///   a numeric literal there (`٣x` is its malformed `(int | xint | float)
+///   ident_char+`), where our numeric literals take ASCII digits alone
+///   (#1346). Such a line is told apart by FCS's token, an `Int32` at the
+///   line's start, over a character FCS also continues an identifier with,
+///   and our side is [`is_our_numeric_start_split`];
+/// * [`MID_FILE_BOM`] before the letter: our tokens are FCS's, and we report
+///   no lex error where FCS reports its unexpected character.
 #[test]
-fn diff_identifier_start_every_bmp_character() {
+fn diff_identifier_class_every_bmp_character() {
+    // In sources of a bounded size, so no one oracle request nears its
+    // deadline, and graded in parallel across the oracle pool.
     let chars = non_ascii_bmp();
-    let body: HashSet<char> = per_char_lines(&chars, |c| format!("x{c}"))
+    let chunks: Vec<&[char]> = chars.chunks(2048).collect();
+    let lines: Vec<SweepLine> = crate::common::par_map(chunks.len(), |i| sweep_lines(chunks[i]))
         .into_iter()
-        .filter(CharLine::fcs_identifier_is_whole_line)
+        .flatten()
+        .collect();
+    assert_eq!(
+        lines.len(),
+        2 * chars.len(),
+        "every character is swept twice"
+    );
+    let continues: HashSet<char> = lines
+        .iter()
+        .filter(|l| l.position == Position::Body && l.fcs_identifier_is_whole_line())
         .map(|l| l.c)
         .collect();
-    let lines = per_char_lines(&chars, |c| format!("{c}x"));
-    let fcs_first = |l: &CharLine| -> Option<String> {
-        l.fcs
-            .first()
-            .filter(|t| t.start == l.line.start)
-            .map(|t| t.kind.clone())
-    };
-    let started = lines
-        .iter()
-        .filter(|l| l.fcs_identifier_is_whole_line())
-        .count();
-    let mut numeric = 0;
+    let (mut started, mut numeric, mut failures) = (0, 0, 0);
     let mut divergent = Vec::new();
     for l in &lines {
-        let is_numeric = fcs_first(l).as_deref() == Some("Int32") && body.contains(&l.c);
-        numeric += usize::from(is_numeric);
-        match (l.ours == l.fcs, is_numeric) {
-            (true, false) => {}
-            (false, true)
-                if is_our_numeric_start_split(&l.ours, &l.our_errors, l.line.start, l.c) => {}
-            (false, true) => divergent.push(format!(
-                "{}\n  (an FCS numeric start, where we owe a lex error over the digit and \
-                 then the identifier `x`; our lex errors: {:?})",
-                l.show(),
-                l.our_errors,
-            )),
-            (true, true) => divergent.push(format!(
-                "{}\n  (an FCS numeric start, listed as divergent, now lexes as FCS does)",
+        let agrees = l.ours == l.fcs && l.our_errors == l.fcs_failures;
+        failures += usize::from(!l.fcs_failures.is_empty());
+        let start = l.position == Position::Start;
+        started += usize::from(start && l.fcs_identifier_is_whole_line());
+        let fcs_numeric = start
+            && continues.contains(&l.c)
+            && l.fcs
+                .first()
+                .is_some_and(|t| t.kind == "Int32" && t.start == l.line.start);
+        numeric += usize::from(fcs_numeric);
+        let pinned = if fcs_numeric {
+            Some(is_our_numeric_start_split(
+                &l.ours,
+                &l.our_errors,
+                l.line.start,
+                l.c,
+            ))
+        } else if start && l.c == MID_FILE_BOM {
+            Some(l.ours == l.fcs && l.our_errors.is_empty())
+        } else {
+            None
+        };
+        match (agrees, pinned) {
+            (true, None) | (false, Some(true)) => {}
+            (false, None) => divergent.push(l.show()),
+            (false, Some(false)) => divergent.push(format!(
+                "{}\n  (a known divergence, where our side is not what it is pinned to)",
                 l.show()
             )),
-            (false, false) => divergent.push(l.show()),
+            (true, Some(_)) => divergent.push(format!(
+                "{}\n  (listed as divergent, but now lexes as FCS does)",
+                l.show()
+            )),
         }
     }
     assert!(
         divergent.is_empty(),
-        "{} of {} non-ASCII BMP characters start an identifier differently from FCS \
-         (first 40):\n{}",
+        "{} of {} lines of non-ASCII BMP characters around an identifier lex \
+         differently from FCS (first 40):\n{}",
         divergent.len(),
         lines.len(),
         divergent[..divergent.len().min(40)].join("\n"),
     );
+    let per_position = lines.len() / 2;
     assert!(
-        started > 0 && started < lines.len() && numeric > 0,
-        "the sweep should start identifiers, not start them, and meet FCS's non-ASCII \
-         digits, but FCS started {started} identifiers of {} and {numeric} numeric \
-         literals",
-        lines.len(),
+        (1..per_position).contains(&continues.len())
+            && (1..per_position).contains(&started)
+            && numeric > 0
+            && failures > 0,
+        "the sweep should continue and end identifiers, start and not start them, \
+         and meet FCS's non-ASCII digits and its lex failures, but of {per_position} \
+         characters FCS continued {} and started {started}, with {numeric} numeric \
+         starts and {failures} lines with a lex failure",
+        continues.len(),
     );
 }
 
