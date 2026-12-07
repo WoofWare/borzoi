@@ -2259,6 +2259,28 @@ pub fn ensure_qualifier_fixture_built() -> &'static Path {
         .as_path()
 }
 
+/// Build the **rooted-path** fixture (`tests/fixtures/global_root_env`,
+/// `SemaGlobalRootFixture.dll`) once per test binary and return its `.dll`
+/// path: the same types at `Demo`, `global.Demo` and `Outer.global.Demo`, a
+/// C# namespace spelled `@global` (`tests/all/global_root_grid.rs`). Behind
+/// the shared [`BUILD_LOCK`] like the other fixtures.
+pub fn ensure_global_root_fixture_built() -> &'static Path {
+    static BUILT: OnceLock<PathBuf> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let project =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/global_root_env");
+            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            dotnet_build(&project, "dotnet build global-root fixture");
+            project
+                .join("bin")
+                .join("Release")
+                .join("net10.0")
+                .join("SemaGlobalRootFixture.dll")
+        })
+        .as_path()
+}
+
 /// Build the **unmodelled-contributor** fixture
 /// (`tests/fixtures/contributor_env`, `SemaContributorFixture.dll`) once per
 /// test binary and return its `.dll` path: referenced statics reaching bare

@@ -21,6 +21,7 @@ use super::model::{
     TypeSlot,
 };
 use super::open_scope::{OpacityLevels, PrefixRef};
+use super::rooting::{Rooting, split_root};
 use super::state::{
     ActivePatternShape, AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation,
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
@@ -3757,6 +3758,18 @@ impl<'a> Resolver<'a> {
         // fallback, whose head lookup skips the stale entry and defers.
         let head_staled = self.head_entry_staled(&id_text(first));
 
+        // A `global.`-rooted path is read past its marker, from the root
+        // alone, so no lookup of its head in scope applies: not the in-file
+        // type qualifiers just below, and not the relative readings further
+        // on. Past the project module prefix (read from the root), every
+        // reading of it declines: the earlier-file member and case lookups and
+        // the referenced-assembly tiers each meet a candidate at the root that
+        // FCS may order otherwise (a namespace over a type, an extension
+        // member joining a group, #1362), and FCS reads a single identifier
+        // after the marker as the name in scope (#1358).
+        let (rooting, read) = split_root(segments);
+        let rooted = rooting == Rooting::Rooted;
+
         // A qualified in-file enum case `Color.Red`. The qualifier `Color`
         // resolves **latest-wins across the value and type namespaces** (FCS): the
         // enum case is the answer when the enum type is the latest `Color` — no
@@ -3780,6 +3793,7 @@ impl<'a> Resolver<'a> {
         // the open lacks such a `Color`, so defer (sound; an availability gap
         // matching the cross-file branch below).
         if let [case_seg] = rest
+            && !rooted
             && !self.scope.opacity.any()
             && !head_staled
             && !self.head_contested_by_project_module(first, case_seg)
@@ -3860,6 +3874,7 @@ impl<'a> Resolver<'a> {
         // evicted it from the unqualified slot, when the member emits; a
         // contest the slot cannot order defers the whole path.
         if let [member_seg] = rest
+            && !rooted
             && !self.scope.opacity.any()
             && !head_staled
             && !self.head_contested_by_project_module(first, member_seg)
@@ -4036,17 +4051,20 @@ impl<'a> Resolver<'a> {
             // they are skipped and the reference defers (the assembly tier
             // repeats the veto internally). See
             // [`Self::sig_screens_reading_of`].
-            let written_path: Vec<String> =
-                segments.iter().map(|t| id_text(t).to_string()).collect();
+            //
+            // A rooted path is read past its marker by every lookup below. Its
+            // screen still asks every reading the relative path would, the
+            // opens' and the enclosing namespace's as well as the root's, so a
+            // signature exposing a relative reading declines a rooted path
+            // that reads only the root (#1366).
+            let written_path: Vec<String> = read.iter().map(|t| id_text(t).to_string()).collect();
             let sig_screened = self.sig_screens_reading_of(&written_path);
 
-            if let Some((value_seg, prefix_segs)) = segments.split_last() {
-                let mut prefix: Vec<String> =
-                    prefix_segs.iter().map(|t| id_text(t).to_string()).collect();
-                let rooted = prefix_segs.first().is_some_and(|t| t.text() == "global");
-                if rooted {
-                    prefix.remove(0);
-                }
+            if let Some((value_seg, prefix_segs)) = segments.split_last()
+                && let Some((_, read_prefix)) = read.split_last()
+            {
+                let prefix: Vec<String> =
+                    read_prefix.iter().map(|t| id_text(t).to_string()).collect();
                 if !sig_screened
                     && !prefix.is_empty()
                     // An `open type T` / `open <assembly type>` whose nested types we
@@ -4108,12 +4126,10 @@ impl<'a> Resolver<'a> {
             // only adds the enclosing-namespace-qualified case. A *same-file* such
             // reference still misses here (`preceding` lacks it) and so defers,
             // matching FCS (FS0039 — same-file, the namespace's own name is not yet
-            // in scope). (The root-qualified form `global.Demo.Target.foo` does not
-            // parse in expression position yet — see the parser's
-            // `global_headed_app_source_does_not_panic` — so it never reaches here;
-            // it can be handled when the parser supports `global` as an expr atom.)
+            // in scope). A rooted path declines here (#1362).
             if let Some(last) = rest.last()
                 && !sig_screened
+                && !rooted
                 && let found @ (QualifiedMember::Bound(_) | QualifiedMember::Declined) =
                     self.earlier_file_qualified_member(&written_path)
             {
@@ -4158,11 +4174,12 @@ impl<'a> Resolver<'a> {
             // qualified-value resolution above. The whole dotted span resolves to the
             // case; the qualifier segments defer (we do not export project *types* as
             // defs, so the head has no cross-file target — a sound nav gap, never a
-            // wrong resolution). A leading `global.` does not parse in expression
-            // position yet, so `rooted` is always false here (matching the
-            // qualified-export block above).
+            // wrong resolution). A rooted path declines here: FCS reads
+            // `global.Color.Red` through a root namespace `Color` ahead of an
+            // earlier file's union `Color` (#1362).
             if !rest.is_empty()
                 && !value_evicted
+                && !rooted
                 // The CASE flavour of the veto: an exactly-exported
                 // type-qualified case path is exempt here (this lookup
                 // commits the signature's own case — FCS's binding), while
@@ -4236,6 +4253,16 @@ impl<'a> Resolver<'a> {
                 // The assembly tiers are type-side too — the evicting type
                 // shadows them the same way (see the M20t/M20u note above).
                 declined_at = Some(DeclineSite::pre_walk(DeclineCause::ValueEvicted));
+                None
+            } else if rooted {
+                // A rooted path's root reading names the right type, but not
+                // its member group: an extension member joins the group of its
+                // name, through an intermediate segment as well as at the
+                // leaf, wherever its module is in scope, and the shadows the
+                // relative readings meet are recorded at the paths an
+                // augmentation's head spells, which a rooted path need not
+                // read (#1320). So the reading declines (#1362).
+                declined_at = Some(DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead));
                 None
             } else if self.scope.opacity.qualified_paths_unmodelled() {
                 match self.assembly_path_records(self.root_prefix(), segments, &source) {

@@ -319,6 +319,7 @@ crates/sema/tests/all/companion_module_case_matrix.rs	pending	3
 crates/sema/tests/all/contributor_name_oracle.rs	pending	3
 crates/sema/tests/all/entity_placement.rs	pending	3
 crates/sema/tests/all/extension_visibility_matrix.rs	pending	3
+crates/sema/tests/all/global_root_grid.rs	not-applicable	a closed table of the positions where a long identifier reaches a referenced-assembly or namespace lookup, crossed with the rooted, plain and escaped `global` spellings, the scopes and the earlier files that read them differently, each held to FCS; the keyword/identifier collision is the table's own dimension, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/implicit_namespace_matrix.rs	pending	3
 crates/sema/tests/all/infer_annotation_shape_gen_diff.rs	pending	3
 crates/sema/tests/all/infer_assembly_extension_grid.rs	pending	3

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Fixture for crates/sema's rooted-path grid (tests/all/global_root_grid.rs).
+       C#, because it spells a namespace literally named `global` (`@global`),
+       which F# reads as the root marker wherever it is written unescaped: the
+       same types sit at `Demo`, at `global.Demo` and at `Outer.global.Demo`,
+       so a lookup that reads a path's leading `global` as a namespace segment
+       lands on a different type from FCS's. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>SemaGlobalRootFixture</AssemblyName>
+    <Deterministic>true</Deterministic>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <DebugType>none</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+  </PropertyGroup>
+
+</Project>

@@ -95,6 +95,7 @@ mod open_scope;
 mod output;
 mod path_set;
 mod prescan;
+mod rooting;
 mod state;
 #[cfg(feature = "surface-reference")]
 mod surface_reference;

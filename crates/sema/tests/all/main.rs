@@ -47,6 +47,7 @@ mod fcs_dump_refs_absolute;
 mod fcs_dump_sdk_resolution;
 mod fcs_dump_tolerance;
 mod fsharp_member_diff;
+mod global_root_grid;
 mod il_type_definition;
 mod implicit_namespace_matrix;
 mod infer_annotation_entity_diff;
