@@ -698,7 +698,8 @@ mod tests {
 
         /// A string `url` parses becomes a URI denoting the same components,
         /// or is refused only where `url` reads that URI and its own
-        /// spelling otherwise ([`super::reread_tests::check_parse`]).
+        /// spelling without the host it read
+        /// ([`super::reread_tests::check_parse`]).
         #[test]
         fn parse_denotes_what_url_reads(s in "(https?|file|ftp|x-y):(//([a-z0-9.@:]|\\PC){0,10}/)?\\PC{0,32}") {
             super::reread_tests::check_parse(&s)?;

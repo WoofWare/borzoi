@@ -46,9 +46,20 @@ fn reading(url: &url::Url) -> Reading {
     }
 }
 
+/// Whether `back` has no host, and reads as `reference` in every other
+/// component, the path segment by segment.
+fn loses_only_the_host(back: &url::Url, reference: &url::Url) -> bool {
+    let without_host = |url| Reading {
+        host: None,
+        ..reading(url)
+    };
+    back.host_str().is_none_or(str::is_empty) && without_host(back) == without_host(reference)
+}
+
 /// `Uri::parse` respells `s` as a URI that `url` reads as it reads `s`,
 /// or refuses it, and refuses it only where `url` reads both that
-/// respelling and its own spelling of what it read otherwise.
+/// respelling and its own spelling of what it read as `s` without its host
+/// ([`loses_only_the_host`]).
 pub(super) fn check_parse(s: &str) -> Result<(), TestCaseError> {
     let Ok(reference) = url::Url::parse(s) else {
         return Ok(());
@@ -66,33 +77,35 @@ pub(super) fn check_parse(s: &str) -> Result<(), TestCaseError> {
             );
         }
         Err(UriParseError::Reread(spelled)) => {
-            // The refusal names the respelling: a URI that denotes the bytes
-            // `s` does, which `url` parses and reads otherwise.
+            // The one refusal claimed: `url` read a host that it loses, and
+            // nothing else, when it re-reads the respelling, and its own
+            // spelling too.
             prop_assert!(
                 spelled.parse::<Uri>().is_ok(),
                 "{} was refused with {}, which is not a URI",
                 s,
                 spelled
             );
-            prop_assert_eq!(decoded(&spelled), decoded(reference.as_str()));
-            let respelt = url::Url::parse(&spelled);
             prop_assert!(
-                respelt
-                    .as_ref()
-                    .is_ok_and(|respelt| reading(respelt) != reading(&reference)),
-                "{} was refused, though url reads its spelling {} as it ({:?})",
-                s,
-                spelled,
-                respelt.map(|respelt| reading(&respelt))
+                reference.host_str().is_some_and(|host| !host.is_empty()),
+                "{} was refused, though url read no host in it",
+                s
             );
-            let own = url::Url::parse(reference.as_str()).ok();
-            prop_assert!(
-                own.is_none_or(|own| reading(&own) != reading(&reference)),
-                "{} was refused (spelt {}), though url's own spelling {} reads as it",
-                s,
-                spelled,
-                reference.as_str()
-            );
+            for (whose, spelling) in [
+                ("the respelling", spelled.as_str()),
+                ("url's own spelling", reference.as_str()),
+            ] {
+                let back = url::Url::parse(spelling);
+                prop_assert!(
+                    back.as_ref()
+                        .is_ok_and(|back| loses_only_the_host(back, &reference)),
+                    "{} was refused, though url reads {} {} as {:?}",
+                    s,
+                    whose,
+                    spelling,
+                    back.map(|back| reading(&back))
+                );
+            }
         }
         Err(e) => prop_assert!(false, "{} was refused: {}", s, e),
     }
