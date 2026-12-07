@@ -155,6 +155,20 @@ impl UriExt for Uri {
     }
 }
 
+/// The name `uri`'s path ends in, decoded: the last `/`-separated piece of
+/// the path `url` reads (dot segments removed from a hierarchical one), each
+/// `%XX` escape decoded as `url` decodes one. So `App%2Efsproj` is named
+/// `App.fsproj`. Any scheme has one (`untitled:Untitled-1.fsx` is named
+/// `Untitled-1.fsx`), and a path ending in `/` ends in the empty name.
+///
+/// `None` where `url` refuses the URI. This names no file on disk
+/// ([`UriExt::to_file_path`] does): it is for classifying a URI by its name.
+pub(crate) fn file_name(uri: &Uri) -> Option<Vec<u8>> {
+    let url = url::Url::parse(uri.as_str()).ok()?;
+    let last = url.path().rsplit('/').next().unwrap_or("");
+    Some(percent_decoded(last).collect())
+}
+
 /// The bytes no file name on this platform holds: a path separator, or NUL.
 #[cfg(not(windows))]
 const NOT_IN_A_FILE_NAME: &[u8] = b"/\0";

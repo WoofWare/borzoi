@@ -622,13 +622,12 @@ enum ChangeClass {
 /// extension arm. A source file's create/delete is `Structural` (it moves a
 /// glob-expanded `<Compile>` set); a source content change is `Source`.
 fn classify_change(uri: &Uri, typ: FileChangeType) -> ChangeClass {
-    let name = uri
-        .path()
-        .as_str()
-        .rsplit('/')
-        .next()
-        .unwrap_or("")
-        .to_ascii_lowercase();
+    // The decoded name (`global%2Ejson` is `global.json`); a URI `url`
+    // refuses names nothing, and is ignored.
+    let Some(mut name) = crate::uri::file_name(uri) else {
+        return ChangeClass::Ignored;
+    };
+    name.make_ascii_lowercase();
     // `packages.lock.json` is an input to the on-demand restore decision
     // (`crate::restore` declines when one exists); `nuget.config` (any casing —
     // `name` is lowercased) steers restore through its `globalPackagesFolder`,
@@ -636,14 +635,14 @@ fn classify_change(uri: &Uri, typ: FileChangeType) -> ChangeClass {
     // (`crate::sdk_discovery`), and its `fallbackPackageFolders`. Both feed
     // the project evaluations and the assembly env, so treat them
     // structurally like the assets file they sit beside.
-    if name == "global.json"
-        || name == "project.assets.json"
-        || name == "packages.lock.json"
-        || name == "nuget.config"
+    if name == b"global.json"
+        || name == b"project.assets.json"
+        || name == b"packages.lock.json"
+        || name == b"nuget.config"
     {
         return ChangeClass::Structural;
     }
-    match Path::new(&name).extension().and_then(OsStr::to_str) {
+    match name_extension(&name) {
         Some("fsproj" | "props" | "targets") => ChangeClass::Structural,
         // A source file's creation or deletion changes a project's
         // glob-expanded `<Compile>` set (`Include="*.fs"`), so it is
@@ -2495,19 +2494,30 @@ fn implicit_symbols_for_uri(uri: &Uri) -> HashSet<String> {
     crate::workspace::implicit_symbols(is_script)
 }
 
-/// Best-effort extension extraction from the URL's path portion. We
-/// avoid `to_file_path` here so non-`file://` URIs still get their
-/// extension checked (and dispatch to the lexer for `.fs` content
-/// served from, e.g., a virtual filesystem). Lowercased so
-/// `.FsProj` and `.fsproj` are equivalent. `pub(crate)` so the diagnostic
-/// handler can gate `result_id` caching on the file type.
+/// The extension of the name `uri`'s path ends in ([`crate::uri::file_name`],
+/// decoded, so `App%2Efsproj` has `fsproj`), lower-cased so `.FsProj` and
+/// `.fsproj` are equivalent. Taken from the name rather than through
+/// `to_file_path`, so a non-`file:` buffer still gets its extension checked
+/// (and dispatches to the lexer for `.fs` content served from, e.g., a
+/// virtual filesystem). `None` for an extension that is not UTF-8, which is
+/// none an LSP request dispatches on.
 pub(crate) fn path_extension(uri: &Uri) -> Option<String> {
-    let path = uri.path().as_str();
-    let last = path.rsplit('/').next()?;
-    let ext = std::path::Path::new(last)
-        .extension()
-        .and_then(OsStr::to_str)?;
-    Some(ext.to_ascii_lowercase())
+    let name = crate::uri::file_name(uri)?;
+    Some(name_extension(&name)?.to_ascii_lowercase())
+}
+
+/// The extension of a file name, as [`Path::extension`] reads it: what
+/// follows its last `.`, unless that `.` begins the name or the name is
+/// `..`. `None` too for an extension that is not UTF-8.
+fn name_extension(name: &[u8]) -> Option<&str> {
+    if name == b".." {
+        return None;
+    }
+    let dot = name.iter().rposition(|&b| b == b'.')?;
+    if dot == 0 {
+        return None;
+    }
+    std::str::from_utf8(&name[dot + 1..]).ok()
 }
 
 /// The filesystem roots to enumerate for `workspace/diagnostic`, from the
@@ -3707,6 +3717,248 @@ mod tests {
             classify_change(&url("file:///p/README.md"), T::DELETED),
             Ignored
         );
+    }
+
+    /// The URI classifiers read the file name a URI denotes, decoded, so a
+    /// name classifies alike however its bytes are spelt (#1285).
+    mod file_name_classifiers {
+        use super::*;
+        use proptest::prelude::*;
+
+        /// `s` as the server reads it off the wire, without respelling.
+        fn wire(s: &str) -> Uri {
+            serde_json::from_value(serde_json::Value::String(s.to_string()))
+                .expect("a generated URI is a URI")
+        }
+
+        /// Every classification a URI gets from its name.
+        fn classified(uri: &Uri) -> (Vec<ChangeClass>, Option<String>) {
+            let changes = [
+                FileChangeType::CREATED,
+                FileChangeType::CHANGED,
+                FileChangeType::DELETED,
+            ]
+            .into_iter()
+            .map(|typ| classify_change(uri, typ))
+            .collect();
+            (changes, path_extension(uri))
+        }
+
+        #[test]
+        fn an_encoded_dot_is_a_dot() {
+            use ChangeClass::*;
+            let c = |s: &str| classify_change(&wire(s), FileChangeType::CHANGED);
+            assert_eq!(c("file:///p/global%2Ejson"), Structural);
+            assert_eq!(c("file:///p/App%2efsproj"), Structural);
+            assert_eq!(c("file:///p/%4Euget%2Econfig"), Structural);
+            assert_eq!(c("file:///p/Lib%2Efs"), Source);
+            assert_eq!(c("file:///p/Lib%2Edll"), AssemblyInput);
+            assert_eq!(
+                path_extension(&wire("file:///p/App%2EFsProj")).as_deref(),
+                Some("fsproj")
+            );
+            assert_eq!(
+                path_extension(&wire("untitled:Untitled%2D1%2Efsx")).as_deref(),
+                Some("fsx")
+            );
+        }
+
+        /// The bytes a generated name draws on: letters of the extensions
+        /// the classifiers know, in both cases, a dot, the escape's `%`, a
+        /// space and a byte that is not UTF-8.
+        const NAME_BYTES: &[u8] = b"aAbcCdDefFgGijJlLnNoOpPrRsStTuUxX.% \xff";
+
+        /// The command that regenerates the `uri_classifier_names` census's
+        /// manifest.
+        const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --lib \
+             server::tests::file_name_classifiers::every_hostile_name_classifies_as_it_is_named";
+
+        /// Every hostile file name (`borzoi_oracle_harness::hostile::name`),
+        /// and its twin, with each extension a classifier dispatches on a
+        /// kind of: spelt in a URI with every byte escaped, and with only
+        /// the bytes RFC 3986 needs escaped (in lower-case hex), it
+        /// classifies alike in a `file:`, a host-less `git:` and an opaque
+        /// `untitled:` URI; and where the name is one path component, its
+        /// extension is the one [`Path::extension`] reads off it.
+        #[test]
+        fn every_hostile_name_classifies_as_it_is_named() {
+            use borzoi_oracle_harness::hostile::coverage;
+            use borzoi_oracle_harness::hostile::name;
+            use std::collections::BTreeSet;
+            let census = coverage::open(file!(), "uri_classifier_names", &[]);
+            let mut failures = Vec::new();
+            for ext in [".fs", ".fsproj", ".dll", ".md"] {
+                // Each name, with the dimension it was drawn for (none for
+                // the plain one).
+                let plain = name::Name {
+                    parts: name::PLAIN,
+                    twin: None,
+                };
+                let mut names = vec![(plain.render("Lib", ext), BTreeSet::new())];
+                for entry in name::alphabet().entries() {
+                    if !entry.value.varies("Lib", ext) {
+                        continue;
+                    }
+                    let rendered = std::iter::once(entry.value.render("Lib", ext))
+                        .chain(entry.value.twin("Lib", ext));
+                    names.extend(rendered.map(|r| (r, BTreeSet::from([entry.dimension]))));
+                }
+                for (name, dimensions) in names {
+                    let bytes = name.bytes();
+                    let mut outcome = None;
+                    for prefix in ["file:///p/", "git:/p/", "untitled:"] {
+                        let all = wire(&format!(
+                            "{prefix}{}",
+                            spelt(bytes, &vec![true; bytes.len()], true)
+                        ));
+                        let needed = wire(&format!("{prefix}{}", spelt(bytes, &[], false)));
+                        let (by_all, by_needed) = (classified(&all), classified(&needed));
+                        if by_all != by_needed {
+                            failures.push(format!(
+                                "{} gives {by_all:?}, {} gives {by_needed:?}",
+                                all.as_str(),
+                                needed.as_str()
+                            ));
+                        }
+                        if let Ok(component) = name.component() {
+                            let by_path = Path::new(component)
+                                .extension()
+                                .and_then(OsStr::to_str)
+                                .map(str::to_ascii_lowercase);
+                            if by_all.1 != by_path {
+                                failures.push(format!(
+                                    "{} has extension {:?}, its name {by_path:?}",
+                                    all.as_str(),
+                                    by_all.1
+                                ));
+                            }
+                        }
+                        outcome.get_or_insert_with(|| format!("{:?}", by_all.0[1]));
+                    }
+                    census.reached(&dimensions, &outcome.expect("three prefixes"));
+                }
+            }
+            assert!(
+                failures.is_empty(),
+                "{} spellings disagree:\n{}",
+                failures.len(),
+                failures.join("\n")
+            );
+            census.finish(REGENERATE);
+        }
+
+        /// A name: a known name or extension (each in some case, so the
+        /// classifiers' lower-casing is drawn on), or bytes of
+        /// [`NAME_BYTES`].
+        fn name() -> impl Strategy<Value = Vec<u8>> {
+            let known = prop::sample::select(vec![
+                "global.json",
+                "project.assets.json",
+                "packages.lock.json",
+                "nuget.config",
+                "A.fs",
+                "A.fsi",
+                "A.fsx",
+                "A.fsproj",
+                "A.props",
+                "A.targets",
+                "A.csproj",
+                "A.dll",
+                "A.cs",
+                "A.md",
+                ".fs",
+                "..fs",
+                "A.",
+                "A.b.fs",
+            ]);
+            let cased =
+                (known, prop::collection::vec(any::<bool>(), 20)).prop_map(|(name, upper)| {
+                    name.bytes()
+                        .zip(upper.into_iter().cycle())
+                        .map(|(b, upper)| if upper { b.to_ascii_uppercase() } else { b })
+                        .collect()
+                });
+            prop_oneof![
+                cased,
+                prop::collection::vec(prop::sample::select(NAME_BYTES), 1..10),
+            ]
+        }
+
+        /// `name` spelt in a URI segment: each byte as it is where RFC 3986
+        /// allows that, else escaped, and where `escape` says so escaped
+        /// anyway, in upper- or lower-case hex.
+        fn spelt(name: &[u8], escape: &[bool], upper: bool) -> String {
+            name.iter()
+                .zip(escape.iter().copied().chain(std::iter::repeat(false)))
+                .map(|(&b, escape)| {
+                    if !escape && (b.is_ascii_alphanumeric() || b == b'.') {
+                        char::from(b).to_string()
+                    } else if upper {
+                        format!("%{b:02X}")
+                    } else {
+                        format!("%{b:02x}")
+                    }
+                })
+                .collect()
+        }
+
+        proptest! {
+            /// A UTF-8 name's extension is the one [`Path::extension`]
+            /// reads, `.` and `..` included.
+            #[test]
+            fn name_extension_is_paths(
+                name in prop_oneof![
+                    name(),
+                    prop::sample::select(vec![".", "..", "...", ".a", "a."])
+                        .prop_map(|name| name.as_bytes().to_vec()),
+                ],
+            ) {
+                let Ok(text) = std::str::from_utf8(&name) else {
+                    return Ok(());
+                };
+                prop_assert_eq!(
+                    name_extension(&name),
+                    Path::new(text).extension().and_then(OsStr::to_str),
+                    "{:?}", text
+                );
+            }
+
+            /// For every name, the URI spelling it with each escapable byte
+            /// escaped and with any other choice of escapes classify alike,
+            /// in a `file:` URI, a host-less `git:` one and an opaque
+            /// `untitled:` one.
+            #[test]
+            fn a_name_classifies_alike_however_it_is_spelt(
+                name in name(),
+                escape in prop::collection::vec(any::<bool>(), 20),
+                upper in any::<bool>(),
+                prefix in prop::sample::select(vec!["file:///p/", "git:/p/", "untitled:"]),
+            ) {
+                let all = wire(&format!("{prefix}{}", spelt(&name, &[true; 20], true)));
+                let some = wire(&format!("{prefix}{}", spelt(&name, &escape, upper)));
+                prop_assert_eq!(classified(&some), classified(&all), "{} vs {}", some.as_str(), all.as_str());
+            }
+
+            /// The extension is the one `Path` reads off the decoded name,
+            /// lower-cased, for a name that is UTF-8 and is a dot segment
+            /// in no spelling.
+            #[test]
+            fn the_extension_is_the_decoded_names(
+                name in name(),
+                escape in prop::collection::vec(any::<bool>(), 20),
+            ) {
+                let Ok(text) = std::str::from_utf8(&name) else {
+                    return Ok(());
+                };
+                prop_assume!(text != "." && text != "..");
+                let uri = wire(&format!("file:///p/{}", spelt(&name, &escape, true)));
+                let by_path = Path::new(text)
+                    .extension()
+                    .and_then(OsStr::to_str)
+                    .map(str::to_ascii_lowercase);
+                prop_assert_eq!(path_extension(&uri), by_path, "{}", uri.as_str());
+            }
+        }
     }
 
     /// A `.fsproj` edited on disk is re-evaluated after the watched-file

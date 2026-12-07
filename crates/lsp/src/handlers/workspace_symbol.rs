@@ -38,7 +38,7 @@ use lsp_types::{SymbolInformation, Uri, WorkspaceSymbolParams, WorkspaceSymbolRe
 use crate::handlers::{file_export_symbols, symbol_information};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
-use crate::server::State;
+use crate::server::{State, path_extension};
 
 /// An open source buffer the search considers. `path` is `None` for non-`file:`
 /// buffers (unsaved `untitled:` / in-memory docs): they can't name an owning
@@ -235,13 +235,9 @@ fn collect_matching(
     }
 }
 
-/// Whether `uri`'s path names an F# source file (`.fs` / `.fsi` / `.fsx`),
-/// case-insensitively. Works on the URI path directly so non-`file:` buffers
-/// (in-memory / unsaved) are classified too — mirrors `server::path_extension`.
+/// Whether `uri`'s name is an F# source file's (`.fs` / `.fsi` / `.fsx`),
+/// case-insensitively ([`path_extension`]), so non-`file:` buffers
+/// (in-memory / unsaved) are classified too.
 fn is_source_uri(uri: &Uri) -> bool {
-    let last = uri.path().as_str().rsplit('/').next().unwrap_or("");
-    std::path::Path::new(last)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| matches!(e.to_ascii_lowercase().as_str(), "fs" | "fsi" | "fsx"))
+    matches!(path_extension(uri).as_deref(), Some("fs" | "fsi" | "fsx"))
 }
