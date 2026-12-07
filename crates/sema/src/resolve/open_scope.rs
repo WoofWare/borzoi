@@ -22,6 +22,7 @@ use crate::names::{NameTable, PathId, PathKey};
 
 use super::contributors::RecBlock;
 use super::model::{ItemId, OpenOpacity};
+use super::path_set::PathSet;
 use super::state::{AutoOpenTypeShadow, DottedOpacity, OpenGroup, ShorteningPrefix};
 #[cfg(doc)]
 use super::state::{DeclKinds, OpenInterpretation, Resolver, ScopeEntry};
@@ -176,6 +177,16 @@ pub(super) struct OpenScope {
     /// [`type_path_descends_into_nested_module`](super::Resolver), which only
     /// sees modules already walked. Empty outside `rec` blocks.
     pub(super) rec_module_names: Rc<HashSet<String>>,
+    /// While [`Self::recursive_module_active`]: what the current module's
+    /// own augmentation heads shadow, pre-scanned when the walk enters it
+    /// ([`Resolver::rec_module_augmentation_heads`]). FCS checks a `rec`
+    /// group's extension members with the group, so the extension is in
+    /// scope throughout the module declaring it, ahead of its head. Not
+    /// inherited: a module nested in it does not see its parent's extension,
+    /// and reads only the shadow the head itself records once the walk
+    /// reaches it, which is a sound decline there (#1334). Empty outside
+    /// `rec` blocks.
+    pub(super) rec_augmentation_heads: Rc<PathSet>,
     /// The **access-floor** of the current walk position: the access-root
     /// length imposed by the deepest enclosing `module private …`, or `None` if
     /// no `private` module encloses here. A `module private M` (M at `[…P, M]`)
@@ -305,6 +316,7 @@ impl OpenScope {
             opacity: OpenOpacityState::default(),
             auto_open_type_shadow_names: header.auto_open_type_shadow_names,
             rec_module_names: Rc::new(header.rec_module_names),
+            rec_augmentation_heads: Rc::default(),
             access_floor: header.access_floor,
             in_exporting_module: header.in_exporting_module,
             attributed_module: header.attributed_module,

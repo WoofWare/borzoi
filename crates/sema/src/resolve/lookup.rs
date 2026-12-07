@@ -4728,7 +4728,9 @@ impl<'a> Resolver<'a> {
 
     /// Whether `names` is rooted at a `type … with` **augmentation head** — this
     /// file's ([`Lexical::augmentation_head_locals`](crate::resolve::lexical::Lexical::augmentation_head_locals),
-    /// which explains the rule) or an earlier Compile-order one's
+    /// which explains the rule, and, ahead of the head in a `rec` module,
+    /// [`OpenScope::rec_augmentation_heads`](crate::resolve::open_scope::OpenScope::rec_augmentation_heads))
+    /// or an earlier Compile-order one's
     /// ([`ProjectItems::is_rooted_at_augmentation_head`](super::model::ProjectItems::is_rooted_at_augmentation_head)).
     ///
     /// **Value namespace only**, and deliberately absent from
@@ -4739,6 +4741,7 @@ impl<'a> Resolver<'a> {
         self.lexical
             .augmentation_head_locals
             .has_prefix_of(names, path)
+            || self.scope.rec_augmentation_heads.has_prefix_of(names, path)
             || self
                 .index
                 .augmentation_head_exports
