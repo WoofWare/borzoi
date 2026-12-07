@@ -123,10 +123,9 @@ impl<'src> Parser<'src> {
         // this dispatch — `parse_do_block_body` claims that `Virtual::Do`
         // directly, after the condition's `parse_expr` has already stopped.)
         // FCS rejects `- do …` / `& do …` at the grammar level (a `declExpr`,
-        // not a `minusExpr` operand); like `do!` above, the prefix-operand path
-        // accepts it leniently (an error-recovery tree, no panic), since `do` is
-        // not among the [`decl_expr_keyword`]s that
-        // `maybe_warn_keyword_after_prefix` reports.
+        // not a `minusExpr` operand); like `do!` above, `do` is a
+        // [`decl_expr_keyword`], so `maybe_warn_keyword_after_prefix` reports it
+        // at the prefix sites and this builds the recovery tree.
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::Do)), _))
@@ -382,22 +381,7 @@ impl<'src> Parser<'src> {
         if self.op_is_minus_expr_prefix() {
             let cp = self.builder.checkpoint();
             self.emit_prefix_op_as_long_ident();
-            self.maybe_warn_keyword_after_prefix();
-            // The operand is a `minusExpr`, which excludes the open-lower range
-            // `..e` (a `declExpr` only) — FCS rejects `- ..3`. Guarding on
-            // `!peek_is_range_op` keeps a leading `..` out of the recursion, so
-            // it lands as a clean missing-operand error instead of the atomic
-            // const parser's stray-token one. The bare `*` wildcard is an
-            // atom (`parse_index_wildcard`), so it flows through as an operand
-            // (`- *` → `App(~-, IndexRange(None,None))`); FCS offside-rejects the
-            // top-level form, a lenient divergence (see the plan).
-            if self.peek_is_expr_start() && !self.peek_is_range_op() {
-                // The recursive operand is counted by this function's own body
-                // guard (it re-enters the public `parse_minus_expr`).
-                self.parse_minus_expr();
-            } else {
-                self.push_missing_operand_error();
-            }
+            self.parse_prefix_operand();
             self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
             self.builder.finish_node();
             return;
@@ -429,18 +413,41 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_address_of(&mut self, op_kind: SyntaxKind) {
         self.builder.start_node(SyntaxKind::ADDRESS_OF_EXPR);
         self.bump_into(op_kind);
-        self.maybe_warn_keyword_after_prefix();
-        // As with the `-`/`+`/`%` prefixes, the `&`/`&&` operand is a
-        // `minusExpr`, so the open-lower range `..e` is excluded (FCS rejects
-        // `& ..3`) — guard it out of the recursion so the leading `..` records a
-        // missing operand rather than the atomic const parser's stray token. The `*` wildcard is an
-        // atom and flows through (lenient on the FCS-offside-rejected `& *`).
-        if self.peek_is_expr_start() && !self.peek_is_range_op() {
-            self.parse_minus_expr();
-        } else {
-            self.push_missing_operand_error();
-        }
+        self.parse_prefix_operand();
         self.builder.finish_node();
+    }
+
+    /// The operand of a `minusExpr` prefix operator, which is itself a
+    /// `minusExpr` (FCS's `MINUS minusExpr`, `AMP minusExpr`, …), after the
+    /// operator has been emitted.
+    ///
+    /// A [`decl_expr_keyword`] there is reported
+    /// ([`Self::maybe_warn_keyword_after_prefix`]) and its construct parsed as
+    /// the operand, so the recovery tree keeps the construct's blocks and its
+    /// `in` inside the operand. Most such constructs start an expression
+    /// ([`Self::peek_is_expr_start`]); a non-block `use`, `let!` or `use!`,
+    /// which LexFilter leaves raw, does not, but it still opens a binding
+    /// whose `in` would otherwise close the enclosing `let`, so it is parsed
+    /// as that binding here. The open-lower range `..e` is a `declExpr` only
+    /// (FCS rejects `- ..3`), so it records a missing operand rather than
+    /// reaching the atomic const parser's stray-token arm. The bare `*`
+    /// wildcard is an atom (`parse_index_wildcard`), so it flows through
+    /// (`- *` → `App(~-, IndexRange(None,None))`); FCS offside-rejects the
+    /// top-level form, a lenient divergence.
+    fn parse_prefix_operand(&mut self) {
+        self.maybe_warn_keyword_after_prefix();
+        if self.peek_is_expr_start() && !self.peek_is_range_op() {
+            // Counted by `parse_minus_expr`'s own body guard.
+            self.parse_minus_expr();
+            return;
+        }
+        match self.peek() {
+            Some((Ok(FilteredToken::Raw(Token::Use)), _)) => self.parse_let_or_use_expr(),
+            Some((Ok(FilteredToken::Raw(Token::LetBang | Token::UseBang)), _)) => {
+                self.parse_let_or_use_bang();
+            }
+            _ => self.push_missing_operand_error(),
+        }
     }
 
     /// `^expr` — the from-end index/slice prefix (FCS's `minusExpr:
@@ -456,15 +463,7 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_from_end_expr(&mut self) {
         self.builder.start_node(SyntaxKind::INDEX_FROM_END_EXPR);
         self.bump_into(SyntaxKind::HAT_TOK);
-        // Like the other `minusExpr` prefixes, a `declExpr`-level keyword operand
-        // (`^ if …`, `^ match …`) is an FCS error (FS0010); surface the same
-        // diagnostic before recursing.
-        self.maybe_warn_keyword_after_prefix();
-        if self.peek_is_expr_start() && !self.peek_is_range_op() {
-            self.parse_minus_expr();
-        } else {
-            self.push_missing_operand_error();
-        }
+        self.parse_prefix_operand();
         self.builder.finish_node();
     }
 
@@ -486,18 +485,7 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_inferred_cast(&mut self, expr_kind: SyntaxKind, kw_kind: SyntaxKind) {
         self.builder.start_node(expr_kind);
         self.bump_into(kw_kind);
-        self.maybe_warn_keyword_after_prefix();
-        // Like the `-`/`&`/`%` prefixes, the `upcast`/`downcast` operand is a
-        // `minusExpr`, so the open-lower range `..e` is excluded — guard it out
-        // of the recursion so `upcast ..3` lands as a clean missing-operand error
-        // rather than feeding the leaf to the atomic const parser's
-        // `unreachable!`. The `*` wildcard is an atom and flows through (lenient
-        // on the FCS-offside-rejected `upcast *`).
-        if self.peek_is_expr_start() && !self.peek_is_range_op() {
-            self.parse_minus_expr();
-        } else {
-            self.push_missing_operand_error();
-        }
+        self.parse_prefix_operand();
         self.builder.finish_node();
     }
 
@@ -865,9 +853,11 @@ impl<'src> Parser<'src> {
         // Every keyword construct FCS has only at `declExpr` level, in either
         // spelling: the same-line raw `Token::Lazy` and the offside `OLAZY`
         // relabel (`- lazy⏎ …`) alike, so neither slips through.
-        let Some(keyword) = decl_expr_keyword(&ft) else {
+        if decl_expr_keyword(&ft).is_none() {
             return;
-        };
+        }
+        // The keyword as written: an offside relabel spans its raw keyword.
+        let keyword = &self.source[span.clone()];
         self.errors.push(ParseError {
             message: format!(
                 "`{keyword}` cannot appear directly after a prefix operator; \

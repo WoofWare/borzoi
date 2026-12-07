@@ -75,8 +75,8 @@ crates/cst/tests/all/parser_diff_module_recover_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_offside_utf16_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_operandless_yield_grid.rs	not-applicable	a closed table of the positions, expression contexts and file frames around a `yield` or `return` with no operand, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_operator_matrix.rs	pending	3
+crates/cst/tests/all/parser_diff_prefix_keyword_grid.rs	not-applicable	a closed grid of the prefix operators, the keywords FCS's grammar has only at declExpr level (both read from pars.fsy), their bodies and the contexts around them, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_prefix_typars.rs	pending	3
-crates/cst/tests/all/parser_diff_prefix_yield_grid.rs	not-applicable	a closed table of the prefix operators, keywords, operands and contexts around a `yield` or `return`, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_raw_keyword_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_recovery.rs	pending	3
 crates/cst/tests/all/parser_diff_seq_separators.rs	pending	3

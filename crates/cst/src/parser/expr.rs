@@ -1617,41 +1617,120 @@ impl<'src> Parser<'src> {
     }
 }
 
-/// The keyword `tok` spells if it heads a construct that FCS's grammar has
-/// only at `declExpr` level, never as a `minusExpr`: `fixed`, `lazy`, `assert`,
-/// `if`, `match`/`match!`, `try`, `while`/`while!`, `for`, `let … in`,
-/// `yield`/`return` and `yield!`/`return!` (FCS's `YIELD declExpr` and
-/// `YIELD_BANG declExpr`), and a lambda (`fun`/`function`, either spelling —
-/// [`DualKeyword::lambda_head`]).
-/// `lazy`, `assert` and `let` count in both their raw and offside spellings.
-///
-/// Such a construct is neither a `<-` assignment target
-/// ([`Parser::at_decl_expr_construct_head`]) nor a prefix operator's operand
-/// ([`Parser::maybe_warn_keyword_after_prefix`]); both ask this one function,
-/// so the two cannot disagree about which keywords these are.
-pub(super) fn decl_expr_keyword(tok: &FilteredToken<'_>) -> Option<&'static str> {
+/// Declares [`DeclExprKeyword`] from its variants and their FCS tokens, so
+/// [`DeclExprKeyword::ALL`] and [`DeclExprKeyword::fcs_token`] cover every
+/// variant by construction.
+macro_rules! decl_expr_keywords {
+    ($($(#[$doc:meta])* $variant:ident = $token:literal,)*) => {
+        /// A keyword construct that FCS's grammar has only at `declExpr`
+        /// level, never as a `minusExpr`, named by the FCS token its keyword
+        /// lexes to (an offside relabel, such as `OLET` or `ODO`, counts as
+        /// the raw token it relabels). The set is FIRST(`declExpr`) minus
+        /// FIRST(`minusExpr`) in FCS's `pars.fsy`, restricted to the tokens
+        /// spelt as keywords; `tests/all/parser_diff_prefix_keyword_grid.rs`
+        /// computes that set from the grammar and holds this enum to it.
+        ///
+        /// Such a construct is neither a `<-` assignment target
+        /// (`Parser::at_decl_expr_construct_head`) nor a prefix operator's
+        /// operand (`Parser::maybe_warn_keyword_after_prefix`); both ask
+        /// `decl_expr_keyword`, so the two cannot disagree about which
+        /// keywords these are.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum DeclExprKeyword {
+            $($(#[$doc])* $variant,)*
+        }
+
+        impl DeclExprKeyword {
+            /// Every variant.
+            pub const ALL: &'static [DeclExprKeyword] = &[$(DeclExprKeyword::$variant,)*];
+
+            /// The name of the FCS token (in `pars.fsy`) the keyword lexes to.
+            pub fn fcs_token(self) -> &'static str {
+                match self {
+                    $(DeclExprKeyword::$variant => $token,)*
+                }
+            }
+        }
+    };
+}
+
+decl_expr_keywords! {
+    /// `fixed`.
+    Fixed = "FIXED",
+    /// `lazy`, raw or offside (`OLAZY`).
+    Lazy = "LAZY",
+    /// `assert`, raw or offside (`OASSERT`).
+    Assert = "ASSERT",
+    /// `if`.
+    If = "IF",
+    /// `match`.
+    Match = "MATCH",
+    /// `match!`.
+    MatchBang = "MATCH_BANG",
+    /// `try`.
+    Try = "TRY",
+    /// `while`.
+    While = "WHILE",
+    /// `while!`.
+    WhileBang = "WHILE_BANG",
+    /// `for`.
+    For = "FOR",
+    /// `let … in` and `use … in`, raw or offside (`OLET`).
+    Let = "LET",
+    /// `let!` and `use!`, raw or offside (`OBINDER`).
+    Binder = "BINDER",
+    /// `do`, which LexFilter always relabels (`ODO`).
+    Do = "DO",
+    /// `do!`, which LexFilter always relabels (`ODO_BANG`).
+    DoBang = "DO_BANG",
+    /// `extern`, which heads a `defnBindings` (`cPrototype`) and so a
+    /// `defnBindings IN …` expression.
+    Extern = "EXTERN",
+    /// `yield` and `return` (FCS's `YIELD declExpr`).
+    Yield = "YIELD",
+    /// `yield!` and `return!` (FCS's `YIELD_BANG declExpr`).
+    YieldBang = "YIELD_BANG",
+    /// `fun`, raw or offside (`OFUN`).
+    Fun = "FUN",
+    /// `function`, raw or offside (`OFUNCTION`).
+    Function = "FUNCTION",
+}
+
+/// The [`DeclExprKeyword`] `tok` heads, if any: a lambda in either spelling
+/// ([`DualKeyword::lambda_head`]), and each other keyword in its raw spelling
+/// and, where LexFilter relabels it, its offside one.
+pub(super) fn decl_expr_keyword(tok: &FilteredToken<'_>) -> Option<DeclExprKeyword> {
     if let Some(lambda) = DualKeyword::lambda_head(tok) {
         return Some(match lambda {
-            DualKeyword::Function => "function",
-            _ => "fun",
+            DualKeyword::Function => DeclExprKeyword::Function,
+            _ => DeclExprKeyword::Fun,
         });
     }
     Some(match tok {
-        FilteredToken::Raw(Token::Fixed) => "fixed",
-        FilteredToken::Raw(Token::Lazy) | FilteredToken::Virtual(Virtual::Lazy) => "lazy",
-        FilteredToken::Raw(Token::Assert) | FilteredToken::Virtual(Virtual::Assert) => "assert",
-        FilteredToken::Raw(Token::If) => "if",
-        FilteredToken::Raw(Token::Match) => "match",
-        FilteredToken::Raw(Token::MatchBang) => "match!",
-        FilteredToken::Raw(Token::Try) => "try",
-        FilteredToken::Raw(Token::While) => "while",
-        FilteredToken::Raw(Token::WhileBang) => "while!",
-        FilteredToken::Raw(Token::For) => "for",
-        FilteredToken::Raw(Token::Let) | FilteredToken::Virtual(Virtual::Let) => "let",
-        FilteredToken::Raw(Token::Yield) => "yield",
-        FilteredToken::Raw(Token::Return) => "return",
-        FilteredToken::Raw(Token::YieldBang) => "yield!",
-        FilteredToken::Raw(Token::ReturnBang) => "return!",
+        FilteredToken::Raw(Token::Fixed) => DeclExprKeyword::Fixed,
+        FilteredToken::Raw(Token::Lazy) | FilteredToken::Virtual(Virtual::Lazy) => {
+            DeclExprKeyword::Lazy
+        }
+        FilteredToken::Raw(Token::Assert) | FilteredToken::Virtual(Virtual::Assert) => {
+            DeclExprKeyword::Assert
+        }
+        FilteredToken::Raw(Token::If) => DeclExprKeyword::If,
+        FilteredToken::Raw(Token::Match) => DeclExprKeyword::Match,
+        FilteredToken::Raw(Token::MatchBang) => DeclExprKeyword::MatchBang,
+        FilteredToken::Raw(Token::Try) => DeclExprKeyword::Try,
+        FilteredToken::Raw(Token::While) => DeclExprKeyword::While,
+        FilteredToken::Raw(Token::WhileBang) => DeclExprKeyword::WhileBang,
+        FilteredToken::Raw(Token::For) => DeclExprKeyword::For,
+        FilteredToken::Raw(Token::Let | Token::Use) | FilteredToken::Virtual(Virtual::Let) => {
+            DeclExprKeyword::Let
+        }
+        FilteredToken::Raw(Token::LetBang | Token::UseBang)
+        | FilteredToken::Virtual(Virtual::Binder) => DeclExprKeyword::Binder,
+        FilteredToken::Virtual(Virtual::Do) => DeclExprKeyword::Do,
+        FilteredToken::Virtual(Virtual::DoBang) => DeclExprKeyword::DoBang,
+        FilteredToken::Raw(Token::Extern) => DeclExprKeyword::Extern,
+        FilteredToken::Raw(Token::Yield | Token::Return) => DeclExprKeyword::Yield,
+        FilteredToken::Raw(Token::YieldBang | Token::ReturnBang) => DeclExprKeyword::YieldBang,
         _ => return None,
     })
 }
