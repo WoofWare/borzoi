@@ -27,7 +27,7 @@ use borzoi_cst::directives::{Preprocessed, preprocess};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::parser::{FileKind, Parse};
 
-use crate::paths::{lexically_normalize, path_dedup_key};
+use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 
 /// One parse of one text under one set of inputs, as the memo hands it out.
 #[derive(Debug)]
@@ -137,7 +137,7 @@ pub struct ParseMemo {
     /// each other project setting a file linked into two projects is read
     /// under. A parse of a new text replaces the one under the same inputs,
     /// so editing a file does not grow its list.
-    files: HashMap<String, Vec<Arc<SourceParse>>>,
+    files: HashMap<PathKey, Vec<Arc<SourceParse>>>,
     counts: ParseCounts,
 }
 

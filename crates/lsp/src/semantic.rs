@@ -4791,7 +4791,7 @@ fn canonicalise(path: &Path, observer: &Observer) -> PathBuf {
 #[derive(Debug, Clone)]
 pub struct ProjectId {
     path: PathBuf,
-    identity: String,
+    identity: crate::paths::PathKey,
 }
 
 impl PartialEq for ProjectId {
@@ -4827,8 +4827,8 @@ impl ProjectId {
         }
     }
 
-    /// The platform-folded identity, as text.
-    pub fn identity(&self) -> &str {
+    /// The platform-folded identity.
+    pub fn identity(&self) -> &crate::paths::PathKey {
         &self.identity
     }
 

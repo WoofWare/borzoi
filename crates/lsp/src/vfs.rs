@@ -66,7 +66,7 @@ use crate::observed::{
     EnvCounts, EvaluationCounts, GENERATION_EVENT, Generation, HostDisk, ReadCounts,
 };
 use crate::parses::ParseCounts;
-use crate::paths::{lexically_normalize, path_dedup_key};
+use crate::paths::{PathKey, lexically_normalize, path_dedup_key};
 use crate::uri::UriExt as _;
 
 /// A moment, in nanoseconds since the Unix epoch: a file's mtime or ctime, or
@@ -352,7 +352,7 @@ impl<D: Disk> DiskCache<D> {
     /// Forget what the disk held at every remembered spelling path-equal to
     /// one of `paths`, so the next read re-reads it whatever its stamp says.
     pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
-        let keys: std::collections::HashSet<String> = paths
+        let keys: std::collections::HashSet<PathKey> = paths
             .into_iter()
             .map(|path| path_dedup_key(&lexically_normalize(path)))
             .collect();
@@ -403,7 +403,7 @@ impl<D: Disk> DiskCache<D> {
 
 /// The [`Vfs::buffer_paths`] key of a `file:` URI: its lexically normalised
 /// path under the platform's case rule ([`path_dedup_key`]).
-fn file_key(uri: &Uri) -> Option<String> {
+fn file_key(uri: &Uri) -> Option<PathKey> {
     let path = uri.to_file_path().ok()?;
     Some(path_dedup_key(&lexically_normalize(&path)))
 }
@@ -417,7 +417,7 @@ fn file_key(uri: &Uri) -> Option<String> {
 pub enum DocumentKey {
     /// A `file:` URI, by its lexically normalised path under the platform's
     /// case rule.
-    Path(String),
+    Path(PathKey),
     /// Any other URI, by its spelling.
     Uri(String),
 }
@@ -441,7 +441,7 @@ pub struct Vfs<D: Disk = HostDisk> {
     /// The open `file:` documents by [`path_dedup_key`] of their lexically
     /// normalised path, in the order they were opened: the buffer a path
     /// reads is the first of them.
-    buffer_paths: HashMap<String, Vec<Uri>>,
+    buffer_paths: HashMap<PathKey, Vec<Uri>>,
     /// What every unopened source read held on disk.
     disk: DiskCache<D>,
     /// Where each ended generation is sent, if a caller asked for them
@@ -520,11 +520,6 @@ impl<D: Disk> Vfs<D> {
     /// document opened earlier under another spelling holds another text
     /// (`A.fs` and `a.fs` on a case-insensitive file system): no answer is
     /// in both texts' coordinates, so the request declines (#754).
-    ///
-    /// Path equality here is [`path_dedup_key`]'s, which is lossy for a name
-    /// that is not UTF-8: two such distinct files share a key, so the later
-    /// one declines too (an over-decline), and [`Self::text_of`] reads the
-    /// other's buffer for it (#1341).
     pub fn request_text(&self, uri: &Uri) -> Option<Arc<str>> {
         let text = self.buffers.get(uri)?;
         let folded = file_key(uri)

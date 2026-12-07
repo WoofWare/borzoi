@@ -194,7 +194,7 @@ pub struct State {
     /// a **different** reason says so. A project with nothing to report is
     /// removed, so one that is fixed and later re-broken reports again. See
     /// [`report_deferral`].
-    warned_uncertain_projects: HashMap<String, ProjectReport>,
+    warned_uncertain_projects: HashMap<crate::paths::PathKey, ProjectReport>,
     /// Which project each open source buffer belongs to — the scope
     /// [`refresh_project_deferrals`] reports on, as a per-document map so it can
     /// be maintained **incrementally**.
@@ -2116,10 +2116,10 @@ fn recompute_deferral_scope(state: &mut State) {
 }
 
 fn forget_projects_out_of_scope(state: &mut State) {
-    let in_scope: HashSet<String> = state
+    let in_scope: HashSet<crate::paths::PathKey> = state
         .doc_projects
         .values()
-        .map(|p| p.identity().to_string())
+        .map(|p| p.identity().clone())
         .collect();
     state
         .warned_uncertain_projects
@@ -2213,7 +2213,7 @@ fn report_deferral(
     } else {
         state
             .warned_uncertain_projects
-            .insert(project.identity().to_string(), report);
+            .insert(project.identity().clone(), report);
     }
     if resend && let Some(message) = project_deferral::deferral_message(project.as_path(), &stated)
     {

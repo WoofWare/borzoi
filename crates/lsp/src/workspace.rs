@@ -763,7 +763,7 @@ pub struct EnvChecks {
     exempt: Vec<Check>,
     /// Every path whose stamp the resolution read (a DLL), as [`path_key`]
     /// spells it.
-    stamped: HashSet<String>,
+    stamped: HashSet<crate::paths::PathKey>,
 }
 
 impl EnvChecks {
@@ -791,7 +791,7 @@ impl EnvChecks {
 
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
-fn path_key(path: &Path) -> String {
+fn path_key(path: &Path) -> crate::paths::PathKey {
     crate::paths::path_dedup_key(&lexically_normalize(path))
 }
 

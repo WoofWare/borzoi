@@ -617,26 +617,37 @@ proptest! {
     }
 }
 
-/// Pinned, and wrong (#1341): [`path_dedup_key`] keys a path by its lossy
-/// text, so two distinct file names that are not UTF-8 share a buffer key.
-/// [`Vfs::text_of`] then reads the first-opened file's buffer for the other,
-/// and [`Vfs::request_text`] declines the other when their texts differ.
+/// Two distinct file names that are not UTF-8 (`A\xff.fs`, `A\xfe.fs`, one
+/// lossy text) are two documents (#1341): each path reads its own buffer, and
+/// a request on either answers with it.
 #[cfg(unix)]
 #[test]
-fn distinct_non_utf8_file_names_share_a_buffer_key() {
+fn distinct_non_utf8_file_names_keep_their_own_buffers() {
     use std::ffi::OsStr;
     use std::os::unix::ffi::OsStrExt as _;
     let first = PathBuf::from(OsStr::from_bytes(b"/w/A\xff.fs"));
     let later = PathBuf::from(OsStr::from_bytes(b"/w/A\xfe.fs"));
+    assert_eq!(first.to_string_lossy(), later.to_string_lossy());
     let (first_uri, later_uri) = (
         Uri::from_file_path(&first).unwrap(),
         Uri::from_file_path(&later).unwrap(),
     );
     assert_ne!(first_uri, later_uri);
+    assert_eq!(first_uri.to_file_path().unwrap(), first);
     assert_eq!(later_uri.to_file_path().unwrap(), later);
+    assert_ne!(DocumentKey::of(&first_uri), DocumentKey::of(&later_uri));
     let mut vfs = Vfs::with_disk(Rc::new(RefCell::new(Model::new(1))));
-    vfs.insert(first_uri, "let first = 1\n".to_string());
+    vfs.insert(first_uri.clone(), "let first = 1\n".to_string());
     vfs.insert(later_uri.clone(), "let later = 2\n".to_string());
-    assert_eq!(vfs.text_of(&later).as_deref(), Some("let first = 1\n"));
-    assert_eq!(vfs.request_text(&later_uri), None);
+    assert_eq!(vfs.text_of(&first).as_deref(), Some("let first = 1\n"));
+    assert_eq!(vfs.text_of(&later).as_deref(), Some("let later = 2\n"));
+    assert_eq!(vfs.buffer_uri(&later), Some(&later_uri));
+    assert_eq!(
+        vfs.request_text(&first_uri).as_deref(),
+        Some("let first = 1\n")
+    );
+    assert_eq!(
+        vfs.request_text(&later_uri).as_deref(),
+        Some("let later = 2\n")
+    );
 }
