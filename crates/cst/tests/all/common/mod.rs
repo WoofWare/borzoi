@@ -38,7 +38,7 @@ use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::Token;
 use borzoi_cst::lexfilter::{FilteredToken, OffsideSeverity, Virtual, filter_collect};
 use borzoi_cst::parser::{
-    FileKind, ParseOptions, parse, parse_sig, parse_with_options, parse_with_symbols,
+    FileKind, Parse, ParseOptions, parse, parse_sig, parse_with_options, parse_with_symbols,
 };
 use borzoi_cst::tokens::lex_full_trivia_at;
 use borzoi_oracle_harness::{BatchChild, BoundedCommand};
@@ -1321,10 +1321,31 @@ pub fn assert_asts_match_projecting(source: &str) -> normalised_ast::NormalisedR
 pub fn assert_parse_verdicts_match(source: &str) -> bool {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
-
     let json = fcs_ast_batch(tmp.path());
-    let fcs_rejects = fcs_parse_had_errors(&json);
     let parse = parse(source);
+    assert_verdicts_match_on(source, &json, &parse)
+}
+
+/// [`assert_parse_verdicts_match`], and where both reject, the recovered trees
+/// graded as [`recovery::assert_recovered_trees_agree`] grades them (with no
+/// floor on the units compared), from one FCS record and one parse of
+/// `source`.
+pub fn assert_parse_verdicts_and_recovery_match(source: &str) -> bool {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let parse = parse(source);
+    let fcs_accepts = assert_verdicts_match_on(source, &json, &parse);
+    if !fcs_accepts {
+        recovery::assert_graded_trees_agree(&parse, &json, source, 0);
+    }
+    fcs_accepts
+}
+
+/// The body of [`assert_parse_verdicts_match`], over FCS's `json` record of
+/// `source` and our `parse` of it.
+fn assert_verdicts_match_on(source: &str, json: &str, parse: &Parse) -> bool {
+    let fcs_rejects = fcs_parse_had_errors(json);
     let we_reject = !parse.errors.is_empty();
 
     assert_eq!(
@@ -1343,8 +1364,8 @@ pub fn assert_parse_verdicts_match(source: &str) -> bool {
     // A shared verdict of "reject" says nothing about the tree (FCS's recovery
     // AST is not modelled), so only compare structure when both accepted.
     if !fcs_rejects {
-        let fcs = normalised_ast::normalise_fcs_dump(&json);
-        let rust = normalised_ast::normalise_parse(&parse);
+        let fcs = normalised_ast::normalise_fcs_dump(json);
+        let rust = normalised_ast::normalise_parse(parse);
         assert_eq!(
             rust, fcs,
             "AST divergence for source {source:?}\n  rust: {rust:#?}\n  fcs:  {fcs:#?}",

@@ -11,12 +11,11 @@
 //! so FCS rejects `yield x : int <- 1` at the `<-`. The cells without a prefix
 //! are the neighbours, most of which FCS accepts.
 //!
-//! Each cell goes to [`assert_parse_verdicts_match`], so FCS decides whether it
-//! parses, and a cell both accept has its tree compared. A cell both reject
-//! has its recovered trees graded ([`assert_recovered_trees_agree`]).
+//! Each cell goes to [`assert_parse_verdicts_and_recovery_match`], so FCS
+//! decides whether it parses, a cell both accept has its tree compared, and a
+//! cell both reject has its recovered trees graded.
 
-use crate::common::assert_parse_verdicts_match;
-use crate::common::recovery::assert_recovered_trees_agree;
+use crate::common::assert_parse_verdicts_and_recovery_match;
 use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
 /// The hole a template's filler goes in.
@@ -88,13 +87,7 @@ fn sweep(cells: impl IntoIterator<Item = String>) {
     let mut failures = Vec::new();
     for source in cells {
         total += 1;
-        let graded = catch_unwind_silent(|| {
-            let fcs_accepts = assert_parse_verdicts_match(&source);
-            if !fcs_accepts {
-                assert_recovered_trees_agree(&source, 0);
-            }
-            fcs_accepts
-        });
+        let graded = catch_unwind_silent(|| assert_parse_verdicts_and_recovery_match(&source));
         match graded {
             Ok(true) => accepted += 1,
             Ok(false) => {}
