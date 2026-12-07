@@ -183,7 +183,7 @@ mod tests {
     fn dedup_key_agrees_with_paths_equal_on_every_hostile_name() {
         use borzoi_oracle_harness::hostile::name::{self, PLAIN};
         use borzoi_oracle_harness::hostile::{Dimension, coverage};
-        use std::collections::BTreeSet;
+        use std::collections::{BTreeMap, BTreeSet};
         const STEM: &str = "Lib";
         const EXT: &str = ".fs";
         let census = coverage::open(file!(), "path_dedup_key_names", &[]);
@@ -216,10 +216,15 @@ mod tests {
         let components: Vec<_> = paths.iter().map(|(path, _)| component_fold(path)).collect();
         let mut failures = Vec::new();
         // Per name, whether one of its spellings shares a key with a
-        // spelling of other bytes.
+        // spelling of other bytes. Two entries can render the same bytes
+        // (`Libé.fs` is a case-fold and a normalisation entry), and such a
+        // pair witnesses no fold.
         let mut shares = vec![false; names.len()];
+        // Per fold, the byte-distinct pairs it keys together.
+        let mut merged = BTreeMap::<&str, usize>::new();
         for (i, (a, name_a)) in paths.iter().enumerate() {
             for (j, (b, name_b)) in paths.iter().enumerate().skip(i + 1) {
+                let distinct = a.as_os_str() != b.as_os_str();
                 let same_key = keys[i] == keys[j];
                 let checks = [
                     ("path_dedup_key", same_key, paths_equal(a, b)),
@@ -234,8 +239,9 @@ mod tests {
                     if same != equal {
                         failures.push(format!("{a:?} vs {b:?}: {fold} same {same}, equal {equal}"));
                     }
+                    *merged.entry(fold).or_default() += usize::from(same && distinct);
                 }
-                if same_key {
+                if same_key && distinct {
                     shares[*name_a] = true;
                     shares[*name_b] = true;
                 }
@@ -260,17 +266,23 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         );
-        // Not vacuous: some pair of distinct spellings shares a key (a
-        // doubled separator, or a case twin), and the names that are not
-        // UTF-8 are compared.
-        assert!(shares.iter().any(|s| *s), "no two spellings share a key");
+        // Not vacuous: each fold keys together some pair of byte-distinct
+        // spellings (a case twin, a doubled separator), and byte-distinct
+        // names that are not UTF-8 are compared.
+        for fold in ["path_dedup_key", "ascii_case_fold", "component_fold"] {
+            assert!(
+                merged.get(fold).is_some_and(|n| *n > 0),
+                "{fold} keys no two byte-distinct spellings together: {merged:?}"
+            );
+        }
+        let not_utf8: BTreeSet<&OsString> = names
+            .iter()
+            .map(|(name, _)| name)
+            .filter(|name| name.to_str().is_none())
+            .collect();
         assert!(
-            names
-                .iter()
-                .filter(|(name, _)| name.to_str().is_none())
-                .count()
-                >= 2,
-            "fewer than two names that are not UTF-8"
+            not_utf8.len() >= 2,
+            "fewer than two distinct names that are not UTF-8"
         );
         census.finish(REGENERATE);
     }
