@@ -46,6 +46,41 @@ fn reading(url: &url::Url) -> Reading {
     }
 }
 
+/// The components RFC 3986 reads a URI as, decoded as [`reading`] decodes
+/// `url`'s. It removes no dot segment, so it is the reading of a URI whose
+/// path holds none, as a respelling of a URL with an authority does.
+fn rfc_reading(uri: &Uri) -> Reading {
+    let authority = uri.authority();
+    let userinfo = authority
+        .and_then(|authority| authority.userinfo())
+        .map(|userinfo| userinfo.as_str());
+    let (username, password) = match userinfo {
+        None => (Vec::new(), None),
+        Some(userinfo) => match userinfo.split_once(':') {
+            Some((username, password)) => (decoded(username), Some(decoded(password))),
+            None => (decoded(userinfo), None),
+        },
+    };
+    let path = uri.path().as_str();
+    Reading {
+        scheme: uri
+            .scheme()
+            .map_or(String::new(), |scheme| scheme.as_str().to_string()),
+        username,
+        password,
+        host: authority.map(|authority| decoded(authority.host().as_str())),
+        port: authority
+            .and_then(|authority| authority.port())
+            .and_then(|port| port.parse().ok()),
+        path: decoded(path),
+        segments: path
+            .strip_prefix('/')
+            .map(|segments| segments.split('/').map(decoded).collect()),
+        query: uri.query().map(|query| decoded(query.as_str())),
+        fragment: uri.fragment().map(|fragment| decoded(fragment.as_str())),
+    }
+}
+
 /// Whether `back` has no host, and reads as `reference` in every other
 /// component, the path segment by segment.
 fn loses_only_the_host(back: &url::Url, reference: &url::Url) -> bool {
@@ -57,8 +92,9 @@ fn loses_only_the_host(back: &url::Url, reference: &url::Url) -> bool {
 }
 
 /// `Uri::parse` respells `s` as a URI that `url` reads as it reads `s`,
-/// or refuses it, and refuses it only where `url` reads both that
-/// respelling and its own spelling of what it read as `s` without its host
+/// or refuses it, and refuses it only with a respelling that denotes, as
+/// RFC 3986 reads it ([`rfc_reading`]), what `url` read, and that `url`
+/// reads, as it does its own spelling, without the host it read
 /// ([`loses_only_the_host`]).
 pub(super) fn check_parse(s: &str) -> Result<(), TestCaseError> {
     let Ok(reference) = url::Url::parse(s) else {
@@ -77,14 +113,18 @@ pub(super) fn check_parse(s: &str) -> Result<(), TestCaseError> {
             );
         }
         Err(UriParseError::Reread(spelled)) => {
-            // The one refusal claimed: `url` read a host that it loses, and
-            // nothing else, when it re-reads the respelling, and its own
-            // spelling too.
+            // The one refusal claimed: the respelling denotes, as RFC 3986
+            // reads it, what `url` read, a host included, and `url` re-reads
+            // it, and its own spelling, without that host and otherwise alike.
+            let respelt = spelled.parse::<Uri>();
             prop_assert!(
-                spelled.parse::<Uri>().is_ok(),
-                "{} was refused with {}, which is not a URI",
+                respelt
+                    .as_ref()
+                    .is_ok_and(|respelt| rfc_reading(respelt) == reading(&reference)),
+                "{} was refused with {}, which RFC 3986 reads as {:?}",
                 s,
-                spelled
+                spelled,
+                respelt.as_ref().map(rfc_reading)
             );
             prop_assert!(
                 reference.host_str().is_some_and(|host| !host.is_empty()),
