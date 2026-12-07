@@ -865,7 +865,7 @@ fn doubted_failures(
 
 /// The values a doubted name is tried as holding in
 /// [`modelled_past_the_throw`]: [`RETURNED`], and [`PAST_EVERY_INDEX`].
-fn past_a_throw() -> impl Iterator<Item = &'static str> {
+pub(crate) fn past_a_throw() -> impl Iterator<Item = &'static str> {
     RETURNED.iter().copied().chain([PAST_EVERY_INDEX])
 }
 

@@ -207,6 +207,15 @@ pub fn substitute(input: &str, props: &PropertyMap) -> (String, Vec<Issue>) {
     (value.into_ignoring_trust().unescape(), issues)
 }
 
+/// The values the rejection judgement tries a name it holds no value of as
+/// holding, to see past a step that throws on its held value. A differential
+/// that asks MSBuild whether such an expression returns on no value must ask
+/// on these among its own, or it may count one the walk saw return as one
+/// that never does.
+pub fn values_tried_past_a_throw() -> Vec<&'static str> {
+    crate::condition::past_a_throw().collect()
+}
+
 /// Names MSBuild computes for itself as initial properties — the predicate the
 /// walker uses to decide that an undefined read of such a name is *not* exact.
 ///
