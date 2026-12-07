@@ -45,8 +45,9 @@ use std::path::{Path, PathBuf};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    ensure_assembly_fixture_built, ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree, unmodelled_project_binder_failures,
+    FileUses, ensure_assembly_fixture_built, ensure_fsharp_core_dll,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree,
+    unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -440,6 +441,81 @@ fn cells() -> Vec<Cell> {
     cells
 }
 
+/// Grades the last file of a project, the calling file: every answer but a
+/// deferral, in the main map and the attribute map, must agree with one of
+/// FCS's records at its range, definitions included (a binder's own
+/// declaration resolves to itself, and an augmentation head, which FCS marks
+/// as a definition, names the assembly type). An `Unresolved` claims a name
+/// is absent and agrees with no record, which every program here, checking
+/// cleanly, makes wrong. Every binder FCS declares in any file must be one
+/// the walk interns or declines.
+///
+/// A disagreeing main-map answer that `excused` accepts is a known wrong,
+/// not a failure. Returns the failures and whether any answer was excused.
+fn grade_calling_file(
+    label: &str,
+    env: &AssemblyEnv,
+    proj: &borzoi_sema::ResolvedProject,
+    written: &[(PathBuf, String)],
+    fcs: &[FileUses],
+    excused: impl Fn(TextRange, Resolution) -> bool,
+) -> (Vec<String>, bool) {
+    let probe_idx = written.len() - 1;
+    let probe_path = &written[probe_idx].0;
+    let fu = fcs
+        .iter()
+        .find(|f| f.path.file_name() == probe_path.file_name())
+        .unwrap_or_else(|| panic!("no FCS uses for {label}"));
+    let mut failures = unmodelled_project_binder_failures(label, proj, written, fcs);
+    let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let files: Vec<&str> = written.iter().map(|(_, s)| s.as_str()).collect();
+    let records_at = |range: TextRange| -> Vec<_> {
+        let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+        fu.uses
+            .iter()
+            .filter(|u| u.start == start && u.end == end)
+            .collect()
+    };
+    let mut any_excused = false;
+    for (range, res) in proj.file(probe_idx).resolutions() {
+        if matches!(res, Resolution::Deferred(_)) {
+            continue;
+        }
+        let at = records_at(*range);
+        if at
+            .iter()
+            .any(|u| agrees(env, proj, &file_paths, probe_idx, *res, u))
+        {
+            continue;
+        }
+        if excused(*range, *res) {
+            any_excused = true;
+            continue;
+        }
+        failures.push(format!(
+            "  {label} [WRONG at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {files:?}",
+            render_fcs(at.first().copied()),
+        ));
+    }
+    // FCS may record an attribute both as its type and as the type's
+    // constructor at one span, each naming the type, so any record there may
+    // agree.
+    for (range, res) in proj.file(probe_idx).attribute_resolutions() {
+        if matches!(res, Resolution::Deferred(_)) {
+            continue;
+        }
+        let agreed = records_at(*range)
+            .iter()
+            .any(|u| agrees(env, proj, &file_paths, probe_idx, *res, u));
+        if !agreed {
+            failures.push(format!(
+                "  {label} [WRONG ATTRIBUTE at {range:?}]\n    ours: {res:?}\n    files: {files:?}"
+            ));
+        }
+    }
+    (failures, any_excused)
+}
+
 /// Every augmentation head spelling, in every container, crossed with every
 /// placement and spelling of a call to the augmented type's static, graded
 /// against FCS.
@@ -540,72 +616,14 @@ fn every_augmentation_head_agrees_with_fcs() {
         }
 
         let proj = resolve_project_files(&project(&rel), &env);
-        failures.extend(unmodelled_project_binder_failures(
-            &cell.label,
-            &proj,
-            &written,
-            &fcs,
-        ));
-        let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-        // FCS's records at `range` in the calling file, definitions included:
-        // a binder's own declaration resolves to itself, and an augmentation
-        // head, which FCS marks as a definition, names the assembly type.
-        let records_at = |range: TextRange| -> Vec<_> {
-            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            fu.uses
-                .iter()
-                .filter(|u| u.start == start && u.end == end)
-                .collect()
-        };
-        // Certain-implies-exact at every range we commit in the calling file.
-        // `Unresolved` claims a name is absent, and every program checks
-        // cleanly, so it agrees with nothing and always fails.
-        let mut wrong_call = false;
-        for (range, res) in proj.file(probe_idx).resolutions() {
-            if matches!(res, Resolution::Deferred(_)) {
-                continue;
-            }
-            let at = records_at(*range);
-            if at
-                .iter()
-                .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u))
-            {
-                continue;
-            }
-            let at = at.first().copied();
-            if cell.unclaimed.is_some()
-                && cell.binds_extension
-                && *range == cell.probe
-                && is_intrinsic_zero(&env, *res)
-            {
-                wrong_call = true;
-                continue;
-            }
-            failures.push(format!(
-                "  {} [WRONG at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {:?}",
-                cell.label,
-                render_fcs(at),
-                cell.files
-            ));
-        }
-
-        // The attribute map, held to the same rule. FCS may record an
-        // attribute both as its type and as the type's constructor at one
-        // span, each naming the type, so any record there may agree.
-        for (range, res) in proj.file(probe_idx).attribute_resolutions() {
-            if matches!(res, Resolution::Deferred(_)) {
-                continue;
-            }
-            let agreed = records_at(*range)
-                .iter()
-                .any(|u| agrees(&env, &proj, &file_paths, probe_idx, *res, u));
-            if !agreed {
-                failures.push(format!(
-                    "  {} [WRONG ATTRIBUTE at {range:?}]\n    ours: {res:?}\n    files: {:?}",
-                    cell.label, cell.files
-                ));
-            }
-        }
+        let (graded, wrong_call) =
+            grade_calling_file(&cell.label, &env, &proj, &written, &fcs, |range, res| {
+                cell.unclaimed.is_some()
+                    && cell.binds_extension
+                    && range == cell.probe
+                    && is_intrinsic_zero(&env, res)
+            });
+        failures.extend(graded);
         // A same-file `[<AutoOpen>]` must commit, so the grading above is
         // never vacuous.
         let caller_src = &cell.files[probe_idx].1;
@@ -701,26 +719,17 @@ fn a_rooted_head_declines_names_of_the_augmented_module() {
         assert_eq!(theirs.full_name.as_deref(), Some("P.Shade.Red"), "{head}");
 
         let proj = resolve_project_files(&project(&rel), &env);
-        let binders = unmodelled_project_binder_failures(head, &proj, &written, &fcs);
-        assert!(binders.is_empty(), "{head}: {binders:?}");
-        let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let (failures, _) = grade_calling_file(head, &env, &proj, &written, &fcs, |_, _| false);
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
         let ours = proj
             .file(1)
             .resolution_at(use_range)
             .filter(|r| !matches!(r, Resolution::Deferred(_)));
-        match ours {
-            Some(res) => {
-                assert!(
-                    commits,
-                    "{head}: committed {res:?}, pinned as a decline (#1351)"
-                );
-                assert!(
-                    agrees(&env, &proj, &file_paths, 1, res, theirs),
-                    "{head}: {res:?} disagrees with FCS {}",
-                    render_fcs(Some(theirs))
-                );
-            }
-            None => assert!(!commits, "{head}: declined, but must commit"),
-        }
+        assert_eq!(
+            ours.is_some(),
+            commits,
+            "{head}: {ours:?} at the use, pinned as {} (#1351)",
+            if commits { "a commit" } else { "a decline" }
+        );
     }
 }
