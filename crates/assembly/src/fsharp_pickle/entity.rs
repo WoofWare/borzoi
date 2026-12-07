@@ -569,6 +569,6 @@ mod tests {
         assert_eq!(res.compile_time_working_dir, "/tmp/work");
         assert!(!res.uses_quotations);
         assert_eq!(res.tables.tycons.len(), 1);
-        assert_eq!(res.tables.tycons[0].logical_name, "M");
+        assert_eq!(res.tables.tycons.get(0).unwrap().logical_name, "M");
     }
 }

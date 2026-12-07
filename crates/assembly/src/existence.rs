@@ -343,9 +343,9 @@ pub fn pickled_rows(
     // assembly itself declares (a `Local` tcref, as FSharp.Core's own
     // `[<AutoOpen>]` is) is read as surely as a non-local one.
     let mut paths: Vec<Option<Vec<String>>> = vec![None; pickled.tables.tycons.len()];
-    // (stamp, namespace, enclosing) of each entity, depth first, the root
+    // (entity, namespace, enclosing) of each entity, depth first, the root
     // excluded.
-    let mut order: Vec<(u32, Vec<String>, Vec<String>)> = Vec::new();
+    let mut order: Vec<(&PickledEntity, Vec<String>, Vec<String>)> = Vec::new();
     let mut stack: Vec<Frame> = vec![Frame {
         stamp: pickled.root_entity,
         is_root: true,
@@ -371,11 +371,13 @@ pub fn pickled_rows(
                 "the pickle's entity graph is cyclic or deeper than {MAX_NESTING_DEPTH} at stamp {stamp}"
             ));
         }
+        // The walker links every entity of the tree before recording its
+        // stamp, so a stamp that does not read is a malformed pickle.
         let entity = pickled
             .tables
             .tycons
-            .get(stamp as usize)
-            .ok_or_else(|| format!("entity stamp {stamp} out of range"))?;
+            .get(stamp)
+            .map_err(|error| error.to_string())?;
         let (child_namespace, child_enclosing) = if is_root {
             (namespace.clone(), enclosing.clone())
         } else {
@@ -383,7 +385,7 @@ pub fn pickled_rows(
             full.extend(enclosing.iter().cloned());
             full.push(entity.logical_name.clone());
             paths[stamp as usize] = Some(full);
-            order.push((stamp, namespace.clone(), enclosing.clone()));
+            order.push((entity, namespace.clone(), enclosing.clone()));
             if kind_of(entity) == PickledEntityKind::Namespace {
                 let mut ns = namespace.clone();
                 ns.push(entity.logical_name.clone());
@@ -428,8 +430,7 @@ pub fn pickled_rows(
     // Each module's or type's place as a declaring entity, by its full
     // logical path: its namespace, and its enclosers with itself.
     let mut declaring: HashMap<Vec<String>, (Vec<String>, Vec<String>)> = HashMap::new();
-    for (stamp, namespace, enclosing) in &order {
-        let entity = &pickled.tables.tycons[*stamp as usize];
+    for (entity, namespace, enclosing) in &order {
         if kind_of(entity) != PickledEntityKind::Namespace {
             let mut chain = enclosing.clone();
             chain.push(entity.logical_name.clone());
@@ -454,14 +455,19 @@ pub fn pickled_rows(
     };
     let mut extensions = Vec::new();
     // The CCU root holds the vals declared under `namespace global`; the
-    // walk's `order` leaves the root out, so it is read here first.
-    let root_vals = std::iter::once((pickled.root_entity, Vec::new(), Vec::new(), true));
-    let entities_vals = order
-        .iter()
-        .map(|(stamp, namespace, enclosing)| (*stamp, namespace.clone(), enclosing.clone(), false));
-    for (stamp, namespace, enclosing, is_root) in root_vals.chain(entities_vals) {
-        let (stamp, namespace, enclosing) = (&stamp, &namespace, &enclosing);
-        let entity = &pickled.tables.tycons[*stamp as usize];
+    // walk's `order` leaves the root out, so it is read here first (the walk
+    // already read it once).
+    let root = pickled
+        .tables
+        .tycons
+        .get(pickled.root_entity)
+        .map_err(|error| error.to_string())?;
+    let root_vals = std::iter::once((root, Vec::new(), Vec::new(), true));
+    let entities_vals = order.iter().map(|(entity, namespace, enclosing)| {
+        (*entity, namespace.clone(), enclosing.clone(), false)
+    });
+    for (entity, namespace, enclosing, is_root) in root_vals.chain(entities_vals) {
+        let (namespace, enclosing) = (&namespace, &enclosing);
         // The vals of a namespace fragment sit in it; a module's or a type's
         // inside the entity.
         let (namespace, enclosing) = if is_root {
@@ -534,21 +540,18 @@ pub fn pickled_rows(
     }
     let entities = order
         .into_iter()
-        .map(|(stamp, namespace, enclosing)| {
-            let entity = &pickled.tables.tycons[stamp as usize];
-            PickledEntityRow {
-                namespace,
-                enclosing,
-                logical_name: entity.logical_name.clone(),
-                compiled_name: entity
-                    .compiled_name
-                    .clone()
-                    .unwrap_or_else(|| entity.logical_name.clone()),
-                kind: kind_of(entity),
-                public: entity.access.is_empty(),
-                auto_open: carries(&entity.attribs, &AUTO_OPEN),
-                extension: carries(&entity.attribs, &EXTENSION),
-            }
+        .map(|(entity, namespace, enclosing)| PickledEntityRow {
+            namespace,
+            enclosing,
+            logical_name: entity.logical_name.clone(),
+            compiled_name: entity
+                .compiled_name
+                .clone()
+                .unwrap_or_else(|| entity.logical_name.clone()),
+            kind: kind_of(entity),
+            public: entity.access.is_empty(),
+            auto_open: carries(&entity.attribs, &AUTO_OPEN),
+            extension: carries(&entity.attribs, &EXTENSION),
         })
         .collect();
     Ok((entities, extensions))

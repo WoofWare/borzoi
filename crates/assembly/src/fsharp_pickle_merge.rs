@@ -152,13 +152,9 @@ fn walk_entity_tree(
             stamp: entity_stamp,
         });
     }
-    let entity = pickled.tables.tycons.get(entity_stamp as usize).ok_or(
-        ImportError::OsgnIndexOutOfRange {
-            kind: "tycon (entity walk)",
-            index: entity_stamp,
-            max: pickled.tables.tycons.len(),
-        },
-    )?;
+    // The walker links every entity of the tree before recording its stamp,
+    // so a stamp that does not read is a malformed pickle.
+    let entity = pickled.tables.tycons.get(entity_stamp)?;
 
     // Report this entity with its *container* position — the prefix that
     // precedes it, not including its own name. A visitor that records this
@@ -1357,19 +1353,19 @@ fn module_member_vals(
 /// logical names, which carry a generic type's arity as a `` `N `` suffix
 /// (`List`1`, and for a nested IL type each level its own:
 /// `Dictionary`2` / `KeyCollection` is two). `None` for a val with no member
-/// info, an index that does not resolve, or a val generic over a unit of
-/// measure: IL erases the measure, so the pickled count is not the IL one.
+/// info, an index that does not resolve (a local one out of range or
+/// unlinked), or a val generic over a unit of measure: IL erases the measure,
+/// so the pickled count is not the IL one.
 fn augmentation_target_typars(pickled: &PickledCcu, v: &PickledVal) -> Option<usize> {
     let info = v.member_info.as_ref()?;
     if measure_typar_count(v) > 0 {
         return None;
     }
     match info.apparent_parent {
-        PickledTcRef::Local(stamp) => pickled
-            .tables
-            .tycons
-            .get(stamp as usize)
-            .map(|parent| parent.typars.len()),
+        PickledTcRef::Local(stamp) => match pickled.tables.tycons.get(stamp) {
+            Ok(parent) => Some(parent.typars.len()),
+            Err(_) => None,
+        },
         PickledTcRef::NonLocal(index) => {
             let nle = pickled.header.nlerefs.get(index as usize)?;
             nle.path
@@ -3553,11 +3549,9 @@ impl<'a> FslibAttributes<'a> {
     const FSLIB: &'static str = "FSharp.Core";
 
     fn new(pickled: &'a PickledCcu) -> Result<Self, ImportError> {
-        let is_fslib = pickled
-            .tables
-            .tycons
-            .get(pickled.root_entity as usize)
-            .is_some_and(|root| root.logical_name == Self::FSLIB);
+        // The walker links the root before recording its stamp, so a root
+        // that does not read is a malformed pickle.
+        let is_fslib = pickled.tables.tycons.get(pickled.root_entity)?.logical_name == Self::FSLIB;
         Ok(Self {
             pickled,
             local_paths: if is_fslib {
@@ -3920,11 +3914,13 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
             Ok(())
         },
     )?;
+    // The walk above read the root.
     let host = pickled
         .tables
         .tycons
-        .get(pickled.root_entity as usize)
-        .map(|root| root.logical_name.as_str());
+        .get(pickled.root_entity)?
+        .logical_name
+        .as_str();
     let by_path: HashMap<&[String], u32> = logical_paths
         .iter()
         .map(|(stamp, path)| (path.as_slice(), *stamp))
@@ -3943,7 +3939,7 @@ fn type_member_targets(pickled: &PickledCcu) -> Result<Vec<TypeMemberTarget>, Im
                         .header
                         .ccu_refs
                         .get(nle.ccu as usize)
-                        .is_some_and(|ccu| Some(ccu.name.as_str()) == host)
+                        .is_some_and(|ccu| ccu.name == host)
                 })
                 .and_then(|nle| {
                     nle.path
@@ -4830,11 +4826,13 @@ pub(crate) fn apply_member_measures(
             Ok(())
         },
     )?;
+    // The walk above read the root.
     let host = pickled
         .tables
         .tycons
-        .get(pickled.root_entity as usize)
-        .map(|root| root.logical_name.as_str());
+        .get(pickled.root_entity)?
+        .logical_name
+        .as_str();
     let by_path: HashMap<&[String], u32> = logical_paths
         .iter()
         .map(|(stamp, path)| (path.as_slice(), *stamp))
@@ -4853,7 +4851,7 @@ pub(crate) fn apply_member_measures(
                         .header
                         .ccu_refs
                         .get(nle.ccu as usize)
-                        .is_some_and(|ccu| Some(ccu.name.as_str()) == host)
+                        .is_some_and(|ccu| ccu.name == host)
                 })
                 .and_then(|nle| {
                     nle.path
@@ -4904,9 +4902,9 @@ mod tests {
         PickledILScopeRef, PickledIdent, PickledMemberFlags, PickledMemberInfo, PickledMemberKind,
         PickledModulType, PickledNleRef, PickledOsgnTables, PickledParentRef, PickledPos,
         PickledRange, PickledTcAug, PickledTcRef, PickledTyconObjModelData,
-        PickledTyconObjModelKind, PickledTyconRepr, PickledTyparReprInfo, PickledTyparSpecData,
-        PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo, PickledVals, PickledXmlDoc,
-        TupleKind, TyparKind,
+        PickledTyconObjModelKind, PickledTyconRepr, PickledTycons, PickledTyparReprInfo,
+        PickledTyparSpecData, PickledType, PickledUCaseRef, PickledVal, PickledValReprInfo,
+        PickledVals, PickledXmlDoc, TupleKind, TyparKind,
     };
     use crate::model::{
         AbbreviationTarget, Access, AssemblyIdentity, EntityKind, Member, MethodLike,
@@ -5219,7 +5217,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, minilibfs, m, kg],
+                tycons: PickledTycons::fully_linked(vec![root, minilibfs, m, kg]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -5292,7 +5290,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, demo, point],
+                tycons: PickledTycons::fully_linked(vec![root, demo, point]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -5795,7 +5793,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, ns, m, kg],
+                tycons: PickledTycons::fully_linked(vec![root, ns, m, kg]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -5828,7 +5826,12 @@ mod tests {
         // looking up `MiniLibFs.MiniLibFs.m` which doesn't exist in
         // the ECMA tree, and the merge would error.
         assert_eq!(
-            pickled.tables.tycons[pickled.root_entity as usize].logical_name,
+            pickled
+                .tables
+                .tycons
+                .get(pickled.root_entity)
+                .unwrap()
+                .logical_name,
             "MiniLibFs"
         );
         let mut entities = vec![
@@ -5881,7 +5884,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, myapp, units, m],
+                tycons: PickledTycons::fully_linked(vec![root, myapp, units, m]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -5944,7 +5947,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, ns, units, m],
+                tycons: PickledTycons::fully_linked(vec![root, ns, units, m]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -6000,7 +6003,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, ns, m],
+                tycons: PickledTycons::fully_linked(vec![root, ns, m]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -6073,7 +6076,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, minilibfs, record],
+                tycons: PickledTycons::fully_linked(vec![root, minilibfs, record]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -6198,7 +6201,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons,
+                tycons: PickledTycons::fully_linked(tycons),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(vals),
                 anoninfos: Vec::new(),
@@ -8109,7 +8112,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, ns, generic],
+                tycons: PickledTycons::fully_linked(vec![root, ns, generic]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -8641,7 +8644,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, ns, teq, helpers],
+                tycons: PickledTycons::fully_linked(vec![root, ns, teq, helpers]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
@@ -8723,7 +8726,7 @@ mod tests {
             compile_time_working_dir: String::new(),
             uses_quotations: false,
             tables: PickledOsgnTables {
-                tycons: vec![root, collision, u],
+                tycons: PickledTycons::fully_linked(vec![root, collision, u]),
                 typars: Vec::new(),
                 vals: PickledVals::fully_linked(Vec::new()),
                 anoninfos: Vec::new(),
