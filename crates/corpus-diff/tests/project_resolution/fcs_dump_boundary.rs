@@ -32,7 +32,12 @@
 //!   each record under its own source's path ([`check_records`]). The requests
 //!   are fixture requests: a request whose inputs may change
 //!   (`inputsMayChange`) is served only as a fresh child's first, so a warm
-//!   child refuses it by design.
+//!   child refuses it by design. The census also puts each path op
+//!   ([`PATH_OPS`]) a hostile first request, a script whose `#r` names a
+//!   file in each state or a script under each source-text mutation, and
+//!   then a file that uses an assembly no request to it names: the child
+//!   must answer that file, twice, as a fresh child answers it alone
+//!   ([`run_path_case`]).
 //!
 //! Both are `#[ignore]`d because they drive FCS, as this crate's other FCS
 //! tests are; the whole-project gate runs them.
@@ -591,6 +596,14 @@ const SCRIPT_REFERENCING: &[u8] =
     b"#r \"Hostile.dll\"\nlet t = typeof<System.CommandLine.RootCommand>\n";
 /// A source beside a hostile name's twin.
 const TWIN_FS: &[u8] = b"module Twin\nlet z = 0\n";
+/// The ops that read one bare path per line and check that file alone.
+const PATH_OPS: &[&str] = &["attrs-batch", "uses-census-batch", "types-census-batch"];
+/// The script a [`Previous::Mutation`] mutates.
+const PREVIOUS_FSX: &[u8] = b"let z = 1\n";
+/// The file each path case asks about after its first request: it uses a
+/// type of the [`reference_assembly`], which no request to a path op names,
+/// so that an answer shows whether the check read the assembly.
+const USES_REFERENCE_FS: &[u8] = b"module Uses\nlet r = System.CommandLine.RootCommand(\"d\")\n";
 /// What follows each source mutation: a declaration FCS reports an error in.
 /// Text before it that moves the positions FCS reports (a line directive)
 /// moves the error out of the file's record or past its last line, which
@@ -711,6 +724,26 @@ enum Case {
     /// A script whose `#r` names a file in a state, checked by `file-batch`,
     /// which resolves a script's references itself (so FCS opens the file).
     ScriptReferenceState(State),
+    /// A path op asked about [`USES_REFERENCE_FS`] after a hostile first
+    /// request ([`run_path_case`]).
+    Path(PathCase),
+}
+
+/// A path op, and the first request a child of it is asked.
+#[derive(Debug, Clone, Copy)]
+struct PathCase {
+    op: &'static str,
+    previous: Previous,
+}
+
+/// The first request of a [`PathCase`]: a script beside `Hostile.dll`.
+#[derive(Debug, Clone, Copy)]
+enum Previous {
+    /// [`SCRIPT_REFERENCING`], whose `#r` names `Hostile.dll`, the assembly
+    /// in a state.
+    ReferenceState(State),
+    /// [`PREVIOUS_FSX`] mutated, the assembly readable.
+    Mutation(&'static Entry<Mutation>),
 }
 
 impl Case {
@@ -725,6 +758,10 @@ impl Case {
             Case::SourceName(e) | Case::SourceTwins(e) => one(e.dimension),
             Case::SourceSpelling(e) | Case::ReferenceSpelling(e) => one(e.dimension),
             Case::SourceMutation(e) | Case::ScriptMutation(e) => one(e.dimension),
+            Case::Path(PathCase { previous, .. }) => match previous {
+                Previous::ReferenceState(s) => one(s.dimension()),
+                Previous::Mutation(e) => one(e.dimension),
+            },
         }
     }
 
@@ -761,6 +798,22 @@ impl Case {
         };
         cases.extend(varying().map(Case::SourceMutation));
         cases.extend(varying().map(Case::ScriptMutation));
+        let previous_fsx = std::str::from_utf8(PREVIOUS_FSX).expect("text");
+        for &op in PATH_OPS {
+            let path = |previous| Case::Path(PathCase { op, previous });
+            cases.extend(
+                State::ALL
+                    .iter()
+                    .map(|s| path(Previous::ReferenceState(*s))),
+            );
+            cases.extend(
+                source::alphabet()
+                    .entries()
+                    .iter()
+                    .filter(|e| e.value.varies(previous_fsx))
+                    .map(|e| path(Previous::Mutation(e))),
+            );
+        }
         cases
     }
 }
@@ -1037,6 +1090,7 @@ fn build(case: Case) -> Result<(World, Option<Mutate>), Unmakeable> {
                 None,
             )
         }
+        Case::Path(_) => unreachable!("run_path_case makes a path case's files"),
     };
     let op = match case {
         Case::ScriptReferenceState(_) => "file-batch",
@@ -1509,6 +1563,140 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
     })))
 }
 
+/// The file every path case asks about after its first request, and each
+/// path op's answer to it from a fresh child, which no earlier request can
+/// have influenced.
+struct PathFixture {
+    /// Holds the file for as long as the census runs.
+    _fs: HostileFs,
+    /// The request: [`USES_REFERENCE_FS`]'s path.
+    request: String,
+    /// A fresh child's answer to `request`, by op, in [`PATH_OPS`]'s order.
+    fresh: Vec<String>,
+}
+
+impl PathFixture {
+    /// The file, and each op's fresh answer, which must check the file and
+    /// find the type it uses unresolved: otherwise an answer that read the
+    /// assembly a first request named would look like any other.
+    fn new() -> Self {
+        let fs = HostileFs::new();
+        let placed = fs
+            .place(
+                "src",
+                &plain("Uses", ".fs"),
+                State::Regular,
+                USES_REFERENCE_FS,
+            )
+            .expect("a plain source");
+        let request = text_of(&placed.path);
+        let fresh = PATH_OPS
+            .iter()
+            .map(|op| {
+                let answer = fresh_answer(op, &request)
+                    .unwrap_or_else(|e| panic!("{op}: a fresh child: {e}"));
+                let value: Value = serde_json::from_str(&answer).expect("an answer is JSON");
+                assert!(
+                    value["Ok"] == Value::Bool(true) && value["Error"] == "",
+                    "{op}: a fresh child checks the file: {answer}"
+                );
+                let unresolved = match *op {
+                    "attrs-batch" => value["Errors"].as_array().is_some_and(|e| !e.is_empty()),
+                    "uses-census-batch" => value["HasCheckErrors"] == Value::Bool(true),
+                    "types-census-batch" => !answer.contains(REFERENCE_ASSEMBLY_NAME),
+                    other => panic!("no reading of a {other} answer"),
+                };
+                assert!(
+                    unresolved,
+                    "{op}: a fresh child finds the type of {REFERENCE_ASSEMBLY_NAME} unresolved, \
+                     since no request names the assembly: {answer}"
+                );
+                answer
+            })
+            .collect();
+        PathFixture {
+            _fs: fs,
+            request,
+            fresh,
+        }
+    }
+
+    /// A fresh `op` child's answer to the request.
+    fn fresh(&self, op: &str) -> &str {
+        let i = PATH_OPS
+            .iter()
+            .position(|o| *o == op)
+            .unwrap_or_else(|| panic!("{op} is no path op"));
+        &self.fresh[i]
+    }
+}
+
+/// Ask a new `case.op` child the case's first request, then the fixture's
+/// request twice: both answers must be the fresh child's. The first request
+/// is the child's first, which is where an oracle that keeps what one request
+/// resolved for the next would take it from.
+fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, String> {
+    let fs = HostileFs::new();
+    let (state, script) = match case.previous {
+        Previous::ReferenceState(state) => (state, SCRIPT_REFERENCING.to_vec()),
+        Previous::Mutation(entry) => (
+            State::Regular,
+            entry
+                .value
+                .apply(std::str::from_utf8(PREVIOUS_FSX).expect("text")),
+        ),
+    };
+    if let Err(refusal) = fs.place(
+        "src",
+        &plain("Hostile", ".dll"),
+        state,
+        reference_assembly(),
+    ) {
+        return Ok(Verdict::Unmakeable(refusal));
+    }
+    let previous = match fs.place("src", &plain("Previous", ".fsx"), State::Regular, &script) {
+        Ok(placed) => text_of(&placed.path),
+        Err(refusal) => return Ok(Verdict::Unmakeable(refusal)),
+    };
+    let mut child = driver(case.op);
+    let mut ask = |what: &str, request: &str| {
+        child
+            .try_request(request)
+            .map_err(|e| format!("the child, asked {what}: {e}"))
+    };
+    let answers = ask("the first request", &previous).and_then(|first| {
+        Ok((
+            first,
+            ask("the request", &fixture.request)?,
+            ask("the request again", &fixture.request)?,
+        ))
+    });
+    child.finish(EXIT_GRACE);
+    let (first, answer, again) = answers?;
+    let fresh = fixture.fresh(case.op);
+    if answer != fresh {
+        return Err(format!(
+            "after its first request, the child answered\n    {}\n  and a fresh child\n    {}",
+            answer.trim_end(),
+            fresh.trim_end()
+        ));
+    }
+    if again != answer {
+        return Err(format!(
+            "the child answered\n    {}\n  and, asked again,\n    {}",
+            answer.trim_end(),
+            again.trim_end()
+        ));
+    }
+    let first: Value = serde_json::from_str(&first).expect("an answer is JSON");
+    let declined = first["Ok"] != Value::Bool(true) || first["Error"] != "";
+    Ok(Verdict::Reached(if declined {
+        "after-a-declined-request"
+    } else {
+        "after-an-answered-request"
+    }))
+}
+
 /// One worker's resident children, one per op the cases are put to.
 struct Residents {
     project: BatchChild,
@@ -1572,14 +1760,19 @@ fn every_hostile_project_is_answered_as_a_fresh_oracle_answers_it() {
     if let Some(filter) = &narrowed {
         cases.retain(|c| format!("{c:?}").contains(filter));
     }
+    let fixture = PathFixture::new();
     let failures = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for worker in 0..RESIDENTS {
-            let (cases, census, failures) = (&cases, &census, &failures);
+            let (cases, census, failures, fixture) = (&cases, &census, &failures, &fixture);
             scope.spawn(move || {
                 let mut residents = Residents::new();
                 for case in cases.iter().skip(worker).step_by(RESIDENTS) {
-                    match run_case(&mut residents, *case) {
+                    let verdict = match case {
+                        Case::Path(path) => run_path_case(fixture, *path),
+                        _ => run_case(&mut residents, *case),
+                    };
+                    match verdict {
                         Ok(Verdict::Reached(outcome)) => census.reached(&case.hostile(), outcome),
                         Ok(Verdict::Unmakeable(refusal)) => census.unmakeable(&refusal),
                         Err(why) => {

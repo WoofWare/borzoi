@@ -55,7 +55,9 @@ wire mutation of a good request to `file-batch`, `uses-project-batch`,
 straight to the oracle (census `fcs_dump_wire`), and every file-system
 state, change, name, spelling and source mutation of a small project to
 `uses-project-batch`, where a resident child must answer as a fresh one
-does (census `fcs_dump_project`). `BORZOI_HOSTILE_CASES=<text>` narrows the
+does (census `fcs_dump_project`). The same census puts each path op
+(`attrs-batch`, `uses-census-batch`, `types-census-batch`) a hostile first
+request, after which the child must answer the next as a fresh child does. `BORZOI_HOSTILE_CASES=<text>` narrows the
 project census to the cases whose description holds the text, for
 iterating; such a run fails once it is done, whatever it reached.
 

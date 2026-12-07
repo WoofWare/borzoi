@@ -297,6 +297,58 @@ fn a_check_fcs_was_refused_a_file_for_is_refused_every_time_in_every_mode() {
     }
 }
 
+/// A path batch checks each file against the references a fresh child checks
+/// it against, whatever its earlier paths named: a script's `#r` reaches no
+/// later file's check (#1088).
+#[test]
+fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_reference() {
+    let sdk = Path::new(&std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT (nix develop)"))
+        .join("sdk");
+    let mut found: Vec<_> = std::fs::read_dir(&sdk)
+        .expect("list the SDKs")
+        .map(|e| e.expect("an entry").path().join("System.CommandLine.dll"))
+        .filter(|p| p.is_file())
+        .collect();
+    found.sort();
+    let dll = found.first().expect("an SDK holds System.CommandLine.dll");
+    let dir = tempfile::tempdir().expect("temp dir");
+    std::fs::copy(dll, dir.path().join("Lib.dll")).expect("copy the assembly");
+    let script = dir.path().join("Refs.fsx");
+    std::fs::write(&script, "#r \"Lib.dll\"\nlet z = 1\n").expect("write");
+    // No framework reference holds `System.CommandLine`.
+    let uses = dir.path().join("Uses.fs");
+    std::fs::write(
+        &uses,
+        "module Uses\nlet r = System.CommandLine.RootCommand(\"d\")\n",
+    )
+    .expect("write");
+    let answers = |op: &str, paths: &[&Path]| -> Vec<String> {
+        let input: String = paths.iter().map(|p| format!("{}\n", p.display())).collect();
+        let out = BoundedCommand::new(fcs_dump_command(op))
+            .stdin_bytes(input.into_bytes())
+            .timeout(Duration::from_secs(120))
+            .run_ok(format_args!("fcs-dump {op}"));
+        let lines: Vec<String> = String::from_utf8(out.stdout)
+            .expect("UTF-8")
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        assert_eq!(lines.len(), paths.len(), "{op}: one line per path: {lines:?}");
+        lines
+    };
+    for op in ["attrs-batch", "uses-census-batch", "types-census-batch"] {
+        let alone = answers(op, &[&uses]).remove(0);
+        let record: Value = serde_json::from_str(&alone).expect("JSON");
+        assert!(!declined(&record), "{op}: the file is checked: {alone}");
+        assert!(
+            !alone.contains("System.CommandLine.RootCommand"),
+            "{op}: the type is unresolved when nothing references its assembly: {alone}"
+        );
+        let after = answers(op, &[&script, &uses]).remove(1);
+        assert_eq!(after, alone, "{op}: after the script, the file's answer");
+    }
+}
+
 /// The binary reads outside FCS refuse a FIFO too: the parse benchmark counts
 /// it as unreadable, and `entities` passes over a FIFO beside its target.
 #[test]
