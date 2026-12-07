@@ -21,7 +21,7 @@
 //! normal suite, and every mutation in the `deep_` twin, which CI's
 //! `lsp-parser-corpus` sweep step runs.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -315,37 +315,114 @@ fn respond(
     Ok(response.response_result)
 }
 
-/// The fields by which the protocol names a location's document: a
-/// `Location`'s `uri` and a `LocationLink`'s `targetUri`.
-const LOCATION_URI_FIELDS: [&str; 2] = ["uri", "targetUri"];
-
-/// `answer` with each [`LOCATION_URI_FIELDS`] value that is a spelling of
-/// `A.fs`'s URI written `<A>`. Every other string (a hover's text, a label,
-/// a message) and every object key is compared as it is. Only for buffers
-/// that agree: a location in either spelling then names the same text.
-fn either_spelling(world: &World, answer: &Value) -> Value {
-    let spellings = [world.a(), world.alias()];
-    match answer {
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|v| either_spelling(world, v)).collect())
+/// `answer` to `method` with each location URI that is one of `spellings`
+/// written `<A>`: a `Location`'s `uri` in a references answer, and a
+/// `Location`'s `uri` or a `LocationLink`'s `targetUri` in a definition
+/// answer. Nothing else is touched, so any other difference (a hover's text,
+/// a completion item's `data`, a diagnostic) compares as it is. Only for
+/// buffers that agree: a location in either spelling then names the same
+/// text. `answer` is one [`result_type_admits`] passed.
+fn either_spelling(spellings: [&str; 2], method: &str, answer: &Value) -> Value {
+    let mut answer = answer.clone();
+    let respell = |location: &mut Value, field: &str| {
+        // `get_mut`, not indexing, which would add a missing field.
+        if let Some(slot) = location.get_mut(field)
+            && slot.as_str().is_some_and(|uri| spellings.contains(&uri))
+        {
+            *slot = json!("<A>");
         }
-        Value::Object(fields) => Value::Object(
-            fields
-                .iter()
-                .map(|(k, v)| {
-                    let names_a = LOCATION_URI_FIELDS.contains(&k.as_str())
-                        && v.as_str()
-                            .is_some_and(|s| spellings.iter().any(|uri| uri.as_str() == s));
-                    let v = if names_a {
-                        json!("<A>")
-                    } else {
-                        either_spelling(world, v)
-                    };
-                    (k.clone(), v)
-                })
-                .collect(),
+    };
+    match (method, &mut answer) {
+        (References::METHOD, Value::Array(locations)) => {
+            for location in locations {
+                respell(location, "uri");
+            }
+        }
+        (GotoDefinition::METHOD, Value::Array(targets)) => {
+            for target in targets {
+                let field = if target.get("targetUri").is_some() {
+                    "targetUri"
+                } else {
+                    "uri"
+                };
+                respell(target, field);
+            }
+        }
+        (GotoDefinition::METHOD, location @ Value::Object(_)) => respell(location, "uri"),
+        _ => {}
+    }
+    answer
+}
+
+/// [`either_spelling`] writes `<A>` for a spelling of `A.fs` in a location's
+/// URI field of a references or definition answer, and nowhere else.
+#[test]
+fn either_spelling_respells_only_location_uris() {
+    let spellings = ["file:///w/A.fs", "file:///w/a.fs"];
+    let same = |method: &str, one: Value, other: Value| {
+        either_spelling(spellings, method, &one) == either_spelling(spellings, method, &other)
+    };
+    let range =
+        json!({ "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 1 } });
+    let location = |uri: &str| json!({ "uri": uri, "range": range });
+    let link = |uri: &str| json!({ "targetUri": uri, "targetRange": range, "targetSelectionRange": range });
+    for (method, one, other) in [
+        (
+            References::METHOD,
+            json!([location(spellings[0])]),
+            json!([location(spellings[1])]),
         ),
-        other => other.clone(),
+        (
+            GotoDefinition::METHOD,
+            location(spellings[0]),
+            location(spellings[1]),
+        ),
+        (
+            GotoDefinition::METHOD,
+            json!([location(spellings[0])]),
+            json!([location(spellings[1])]),
+        ),
+        (
+            GotoDefinition::METHOD,
+            json!([link(spellings[0])]),
+            json!([link(spellings[1])]),
+        ),
+    ] {
+        assert!(
+            same(method, one.clone(), other.clone()),
+            "{method}: {one} ~ {other}"
+        );
+    }
+    for (method, one, other) in [
+        // Another document's location keeps its spelling.
+        (
+            References::METHOD,
+            json!([location("file:///w/B.fs")]),
+            json!([location("file:///w/b.fs")]),
+        ),
+        // A completion item's opaque data is not a location.
+        (
+            Completion::METHOD,
+            json!([{ "label": "Length", "data": { "uri": spellings[0] } }]),
+            json!([{ "label": "Length", "data": { "uri": spellings[1] } }]),
+        ),
+        // A hover's text showing either spelling is text.
+        (
+            HoverRequest::METHOD,
+            json!({ "contents": { "kind": "markdown", "value": spellings[0] } }),
+            json!({ "contents": { "kind": "markdown", "value": spellings[1] } }),
+        ),
+        // A `uri` field outside a references answer is not respelled.
+        (
+            DocumentDiagnosticRequest::METHOD,
+            json!({ "kind": "full", "items": [{ "uri": spellings[0] }] }),
+            json!({ "kind": "full", "items": [{ "uri": spellings[1] }] }),
+        ),
+    ] {
+        assert!(
+            !same(method, one.clone(), other.clone()),
+            "{method}: {one} !~ {other}"
+        );
     }
 }
 
@@ -423,20 +500,19 @@ struct Tally {
     declined: usize,
 }
 
-/// One request on one buffer: the URI, its text, the method and the
-/// position.
-type OneBufferRequest = (String, String, String, Option<(u32, u32)>);
+/// One buffer's one-buffer answers, by method and position.
+type BufferAnswers = HashMap<(String, Option<(u32, u32)>), Result<Value, String>>;
 
 /// The answers with one buffer open, each asked once. A text recurs across
 /// pairs and opening orders, and a server's answer to a request is a function
 /// of its buffers and the disk, neither of which the grid moves. The first
 /// request on a URI and text (and sampling) asks every request the grid makes
 /// there of one server, which is then dropped: one server is resident at a
-/// time, with the project's assembly environment it loads.
+/// time, with the project's assembly environment it loads. Answers are held
+/// by text, then URI and sampling, so each text is held once.
 #[derive(Default)]
 struct Alone {
-    filled: HashSet<(String, String, bool)>,
-    answers: HashMap<OneBufferRequest, Result<Value, String>>,
+    answers: HashMap<String, HashMap<(String, bool), BufferAnswers>>,
 }
 
 impl Alone {
@@ -457,42 +533,37 @@ impl Alone {
         method: &str,
         position: Option<(u32, u32)>,
     ) -> Result<Value, String> {
-        if self
-            .filled
-            .insert((uri.as_str().to_owned(), text.to_owned(), sampled))
-        {
-            let mut server = world.state(&[(uri, text)]);
-            let at = positions(text, sampled);
-            for &(asked, whole) in methods {
-                let asked_at: Vec<Option<(u32, u32)>> = if whole {
-                    vec![None]
-                } else {
-                    at.iter().copied().map(Some).collect()
-                };
-                for p in asked_at {
-                    let answer = ask(&mut server, asked, uri, p);
-                    self.answers.insert(
-                        (
-                            uri.as_str().to_owned(),
-                            text.to_owned(),
-                            asked.to_owned(),
-                            p,
-                        ),
-                        answer,
-                    );
-                }
-            }
+        if !self.answers.contains_key(text) {
+            self.answers.insert(text.to_owned(), HashMap::new());
         }
-        let key = (
-            uri.as_str().to_owned(),
-            text.to_owned(),
-            method.to_owned(),
-            position,
-        );
-        self.answers
-            .get(&key)
+        let by_buffer = self.answers.get_mut(text).expect("inserted above");
+        let answers = by_buffer
+            .entry((uri.as_str().to_owned(), sampled))
+            .or_insert_with(|| {
+                let mut server = world.state(&[(uri, text)]);
+                let at = positions(text, sampled);
+                let mut answers = BufferAnswers::new();
+                for &(asked, whole) in methods {
+                    let asked_at: Vec<Option<(u32, u32)>> = if whole {
+                        vec![None]
+                    } else {
+                        at.iter().copied().map(Some).collect()
+                    };
+                    for p in asked_at {
+                        answers.insert((asked.to_owned(), p), ask(&mut server, asked, uri, p));
+                    }
+                }
+                answers
+            });
+        answers
+            .get(&(method.to_owned(), position))
             .cloned()
-            .unwrap_or_else(|| panic!("no one-buffer answer was asked for {key:?}"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "no one-buffer answer was asked for {method} at {position:?} on {}",
+                    uri.as_str()
+                )
+            })
     }
 }
 
@@ -551,7 +622,10 @@ fn check(
                 // One text under either spelling: a location in `A.fs`
                 // carries the spelling opened first, which differs between
                 // the two worlds, and nothing declines.
-                either_spelling(world, &got) == either_spelling(world, &alone)
+                let spellings = [world.a(), world.alias()];
+                let spellings = [spellings[0].as_str(), spellings[1].as_str()];
+                either_spelling(spellings, method, &got)
+                    == either_spelling(spellings, method, &alone)
             } else if got.is_null() {
                 tally.declined += usize::from(!alone.is_null());
                 true
