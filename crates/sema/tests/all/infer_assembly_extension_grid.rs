@@ -1385,6 +1385,15 @@ fn the_gate_declines_every_extension_fcs_binds_through_an_assembly() {
         cells.len()
     );
     assert!(controls > 0, "no control call was graded");
+    // The hard assertions run before the manifest is compared, so a
+    // regeneration cannot write a partly graded grid.
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(verdicts.len(), cells.len(), "a verdict for every cell");
     let manifest = Manifest::from_entries(verdicts).expect("one verdict per cell");
     if let Err(moved) = compare_described(
         &manifest_path("infer_assembly_extension_grid"),
@@ -1397,14 +1406,8 @@ fn the_gate_declines_every_extension_fcs_binds_through_an_assembly() {
         ),
         update_requested(),
     ) {
-        failures.push(moved);
+        panic!("{moved}");
     }
-    assert!(
-        failures.is_empty(),
-        "{} failures:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
 }
 
 #[test]
