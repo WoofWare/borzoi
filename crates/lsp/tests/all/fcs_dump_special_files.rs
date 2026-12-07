@@ -299,7 +299,8 @@ fn a_check_fcs_was_refused_a_file_for_is_refused_every_time_in_every_mode() {
 
 /// A path batch checks each file against the references a fresh child checks
 /// it against, whatever its earlier paths named: a script's `#r` reaches no
-/// later file's check (#1088).
+/// later file's check, and the script itself, whose `#r` its check does not
+/// read, is declined (#1088).
 #[test]
 fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_reference() {
     let sdk = Path::new(&std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT (nix develop)"))
@@ -344,8 +345,13 @@ fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_refere
             !alone.contains("System.CommandLine.RootCommand"),
             "{op}: the type is unresolved when nothing references its assembly: {alone}"
         );
-        let after = answers(op, &[&script, &uses]).remove(1);
-        assert_eq!(after, alone, "{op}: after the script, the file's answer");
+        let after = answers(op, &[&script, &uses]);
+        let first: Value = serde_json::from_str(&after[0]).expect("JSON");
+        assert!(
+            declined(&first),
+            "{op}: a script whose #r its check does not read is declined: {first}"
+        );
+        assert_eq!(after[1], alone, "{op}: after the script, the file's answer");
     }
 }
 

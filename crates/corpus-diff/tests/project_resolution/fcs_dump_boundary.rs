@@ -36,8 +36,9 @@
 //!   ([`PATH_OPS`]) a hostile first request, a script whose `#r` names a
 //!   file in each state or a script under each source-text mutation, and
 //!   then a file that uses an assembly no request to it names: the child
-//!   must answer that file, twice, as a fresh child answers it alone
-//!   ([`run_path_case`]).
+//!   must answer that file, twice, as a fresh child answers it alone, and
+//!   must decline a first request that names code by an active `#r` or
+//!   `#load`, which its check does not read ([`run_path_case`]).
 //!
 //! Both are `#[ignore]`d because they drive FCS, as this crate's other FCS
 //! tests are; the whole-project gate runs them.
@@ -1634,7 +1635,8 @@ impl PathFixture {
 /// Ask a new `case.op` child the case's first request, then the fixture's
 /// request twice: both answers must be the fresh child's. The first request
 /// is the child's first, which is where an oracle that keeps what one request
-/// resolved for the next would take it from.
+/// resolved for the next would take it from. A first request that names code
+/// by an active `#r` or `#load` must be declined.
 fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, String> {
     let fs = HostileFs::new();
     let (state, script) = match case.previous {
@@ -1690,6 +1692,22 @@ fn run_path_case(fixture: &PathFixture, case: PathCase) -> Result<Verdict, Strin
     }
     let first: Value = serde_json::from_str(&first).expect("an answer is JSON");
     let declined = first["Ok"] != Value::Bool(true) || first["Error"] != "";
+    // A script that names code by an active `#r` or `#load` (one under `#if`
+    // is in no branch fsc reads) is checked against the SDK's references
+    // alone, which is not how fsc compiles it: the op must decline it.
+    let names_code = match case.previous {
+        Previous::ReferenceState(_) => true,
+        Previous::Mutation(e) => {
+            e.dimension == Dimension::ScriptDirective
+                && !e.value.apply("").windows(3).any(|w| w == b"#if")
+        }
+    };
+    if names_code && !declined {
+        return Err(format!(
+            "the first request is a script that names code its check does not read, and was \
+             answered: {first}"
+        ));
+    }
     Ok(Verdict::Reached(if declined {
         "after-a-declined-request"
     } else {
