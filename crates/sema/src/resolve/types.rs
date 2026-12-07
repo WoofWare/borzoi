@@ -25,6 +25,7 @@ use super::model::{
     ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
 };
 use super::open_scope::PrefixRef;
+use super::rooting::{Rooting, split_root};
 use super::state::{
     ActivePatternShape, MemberEntry, Resolver, ScopeEntry, ShadowVeto, TieredResolution,
 };
@@ -1965,6 +1966,16 @@ impl<'a> Resolver<'a> {
     /// the path is project-shadowed. The `resolve_assembly_diff.rs` completeness
     /// property measures the remaining gap.
     pub(super) fn resolve_type_path(&mut self, segs: &[SyntaxToken], arity: usize) {
+        // A `global`-rooted path is read from the root alone, which the walk
+        // below does not model exactly: the root tier picks one split of a
+        // path two references may complete differently, takes a type over its
+        // companion module, and FCS reads the first identifier after the
+        // marker as a namespace or module only (#1362), or a single one past
+        // any type of that name in scope (#1358). It declines.
+        if split_root(segs).0 == Rooting::Rooted {
+            self.defer_shadowable_type(segs, DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead));
+            return;
+        }
         let names: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
         match self.decide_type_path(&names, arity) {
             // A single-segment in-file `type` shadows any assembly type of that

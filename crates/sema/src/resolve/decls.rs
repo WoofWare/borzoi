@@ -16,6 +16,7 @@ use super::model::{
 };
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
+use super::rooting::{Rooting, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
@@ -1097,12 +1098,20 @@ impl<'a> Resolver<'a> {
                     .max(open.syntax().text_range().start().into());
                 if open.is_type() {
                     // The opened type is the `ty()` child (a `Type`), not
-                    // `long_ident()`. (Our parser does not accept a `global`-
-                    // qualified `open type global.Demo.Calc`, so unlike the plain-
-                    // open branch below there is no leading `global` to strip.)
-                    // `opened_type_target` resolves it through the active opens.
+                    // `long_ident()`. `opened_type_target` resolves it through
+                    // the active opens. A `global`-rooted target is read from
+                    // the root alone, where tier 3's one-type pick checks
+                    // neither that the target is a type rather than a module
+                    // nor that one reference alone exports it, so it declines
+                    // (#1362).
                     match open
                         .ty()
+                        .filter(|t| {
+                            !matches!(t, Type::LongIdent(t) if t.long_ident().is_some_and(|li| {
+                                let idents: Vec<SyntaxToken> = li.idents().collect();
+                                split_root(&idents).0 == Rooting::Rooted
+                            }))
+                        })
                         .and_then(|t| type_long_ident_path(&t))
                         .and_then(|path| self.opened_type_target(&path))
                         // An abbreviation *marker*: FCS opens the
