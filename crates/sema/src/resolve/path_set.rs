@@ -23,7 +23,7 @@ use crate::names::{Name, NameKey, NameTable, PathId, PathKey};
 ///
 /// In a debug build it asserts that it is only ever used with one table's
 /// ids.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct PathSet {
     /// Every insertion, in order: what [`Self::rollback`] undoes, and what
     /// [`Self::iter`] walks.

@@ -912,9 +912,12 @@ impl Resolver<'_> {
 
     /// Entering a `rec` block's module: everything it declares is in scope
     /// from here (`TcMutRecDefns_Phase1` adds the block's binders before
-    /// checking any of it).
+    /// checking any of it), its augmentations' extension members included
+    /// ([`OpenScope::rec_augmentation_heads`]).
     pub(super) fn enter_rec_block(&mut self, decls: impl Iterator<Item = ModuleDecl>, pos: u32) {
         let decls: Vec<ModuleDecl> = decls.collect();
+        self.scope.rec_augmentation_heads =
+            std::rc::Rc::new(self.rec_module_augmentation_heads(&decls));
         let all = self.decls_contribution(decls.iter().cloned());
         let modules = self.decls_contribution(
             decls

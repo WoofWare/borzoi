@@ -16,6 +16,7 @@ use super::model::{
 };
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
+use super::path_set::PathSet;
 use super::rooting::{Rooting, is_root_marker, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
@@ -2125,6 +2126,40 @@ impl<'a> Resolver<'a> {
             .insert(self.assemblies.names(), &segs);
     }
 
+    /// What the augmentation heads among a `rec` module's own `decls` shadow
+    /// ([`OpenScope::rec_augmentation_heads`](super::open_scope::OpenScope::rec_augmentation_heads)):
+    /// the paths [`Self::record_augmentation_head_shadow`] and
+    /// [`Self::record_rooted_augmentation_head_shadow`] record when the walk
+    /// reaches each head, read from the head as written, so no `open` the module
+    /// processes later changes them. A head that reaches its type through an
+    /// `open` or the enclosing namespace is missed here as it is there
+    /// (#1320).
+    pub(super) fn rec_module_augmentation_heads(&self, decls: &[ModuleDecl]) -> PathSet {
+        let names = self.assemblies.names();
+        let mut heads = PathSet::default();
+        for decl in decls {
+            let ModuleDecl::Types(types) = decl else {
+                continue;
+            };
+            for defn in types.defns() {
+                if !is_type_augmentation(&defn) {
+                    continue;
+                }
+                let Some(li) = defn.long_id() else {
+                    continue;
+                };
+                let segs: Vec<String> = li.idents().map(|t| id_text(&t).to_string()).collect();
+                if !segs.is_empty() {
+                    heads.insert(names, &segs);
+                }
+                if let Some(root) = rooted_head_path(&li) {
+                    heads.insert(names, &root);
+                }
+            }
+        }
+        heads
+    }
+
     /// What a `global.`-rooted head ([`rooted_head_path`]) records beside
     /// [`Self::record_augmentation_head_shadow`]'s forms of its identifiers
     /// as written: its path from the root, which names the augmented type
@@ -2136,9 +2171,11 @@ impl<'a> Resolver<'a> {
     /// file, as an `[<AutoOpen>]` module's extension does; in a sibling module
     /// that cannot see the extension it withholds a call FCS binds to the
     /// intrinsic member, and so does the decl in a later file that does not
-    /// open the module, sound declines (#1329). The shadow starts at the head
-    /// and reaches nested modules, which a `rec` group scopes otherwise
-    /// (#1334).
+    /// open the module, sound declines (#1329). In a `rec` module the shadow
+    /// is in force from the module's start
+    /// ([`Self::rec_module_augmentation_heads`]); from the head on it also
+    /// reaches the module's nested modules, which do not see the extension,
+    /// a sound decline (#1334).
     pub(super) fn record_rooted_augmentation_head_shadow(&mut self, root: &[String]) {
         self.index
             .augmentation_head_exports

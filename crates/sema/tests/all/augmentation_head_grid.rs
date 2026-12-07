@@ -18,11 +18,14 @@
 //!   sit directly in a namespace (FS0644): a top-level `module` and
 //!   `module rec`, a header-less file (a script, where a later file follows),
 //!   a nested module in a `namespace`, a
-//!   `namespace rec`, and `namespace Demo` and `namespace rec Demo`, and an
+//!   `namespace rec`, and `namespace Demo` and `namespace rec Demo`, a nested
+//!   `module rec` in a `namespace`, and an
 //!   `[<AutoOpen>]` module, top-level and in a `namespace`;
 //! - the **placement** of the call ([`Placement`]): in the declaring module,
-//!   before the head or after it,
-//!   or one nested in it, in a sibling module, in a later namespace block of
+//!   before the head (directly, or in a type's member with a declaration
+//!   between) or after it,
+//!   or one nested in it (before the head or after it), in a sibling module,
+//!   in a later namespace block of
 //!   the file, or in a later file, with and without the `open` that brings
 //!   the extension into scope;
 //! - the **call**: `Demo.Calc.Zero`, and `global.Demo.Calc.Zero`.
@@ -116,6 +119,8 @@ enum Container {
     InDemo,
     /// `module Ext =` in `namespace rec Demo`.
     InRecDemo,
+    /// `module rec Ext =` in `namespace N`.
+    NestedRecInNamespace,
     /// `[<AutoOpen>] module M`, which a later file sees without an `open`.
     AutoOpenModule,
     /// `[<AutoOpen>] module Ext =` in `namespace N`, which a later file sees
@@ -124,7 +129,7 @@ enum Container {
 }
 
 impl Container {
-    const ALL: [Container; 9] = [
+    const ALL: [Container; 10] = [
         Container::Module,
         Container::ModuleRec,
         Container::Anonymous,
@@ -132,6 +137,7 @@ impl Container {
         Container::InNamespaceRec,
         Container::InDemo,
         Container::InRecDemo,
+        Container::NestedRecInNamespace,
         Container::AutoOpenModule,
         Container::AutoOpenInNamespace,
     ];
@@ -146,6 +152,7 @@ impl Container {
             Container::InNamespaceRec => (vec!["namespace rec N", "module Ext ="], "    "),
             Container::InDemo => (vec!["namespace Demo", "module Ext ="], "    "),
             Container::InRecDemo => (vec!["namespace rec Demo", "module Ext ="], "    "),
+            Container::NestedRecInNamespace => (vec!["namespace N", "module rec Ext ="], "    "),
             Container::AutoOpenModule => (vec!["[<AutoOpen>]", "module M"], ""),
             Container::AutoOpenInNamespace => {
                 (vec!["namespace N", "[<AutoOpen>]", "module Ext ="], "    ")
@@ -160,7 +167,9 @@ impl Container {
             Container::Module | Container::ModuleRec => Some("open M\n"),
             // The implicit module of `Foo.Augment.fsx` ([`Self::earlier_file`]).
             Container::Anonymous => Some("open Foo\nopen Augment\n"),
-            Container::InNamespace | Container::InNamespaceRec => Some("open N.Ext\n"),
+            Container::InNamespace
+            | Container::InNamespaceRec
+            | Container::NestedRecInNamespace => Some("open N.Ext\n"),
             Container::InDemo | Container::InRecDemo => Some("open Demo.Ext\n"),
             Container::AutoOpenModule => Some(""),
             Container::AutoOpenInNamespace => Some("open N\n"),
@@ -192,7 +201,10 @@ impl Container {
     fn is_rec(self) -> bool {
         matches!(
             self,
-            Container::ModuleRec | Container::InNamespaceRec | Container::InRecDemo
+            Container::ModuleRec
+                | Container::InNamespaceRec
+                | Container::InRecDemo
+                | Container::NestedRecInNamespace
         )
     }
 
@@ -207,6 +219,13 @@ enum Placement {
     /// Before the augmentation, in the declaring module: in scope only in a
     /// `rec` one.
     BeforeHead,
+    /// In a static member of a type declared before the augmentation, with a
+    /// `let` between them, in the declaring module: in scope only in a `rec`
+    /// one.
+    BeforeHeadInType,
+    /// In a module nested in the declaring one, before the augmentation: in
+    /// scope in none.
+    NestedBeforeHead,
     /// After the augmentation, in the declaring module.
     SameModule,
     /// In a module nested in the declaring one, after the augmentation
@@ -224,8 +243,10 @@ enum Placement {
 }
 
 impl Placement {
-    const ALL: [Placement; 7] = [
+    const ALL: [Placement; 9] = [
         Placement::BeforeHead,
+        Placement::BeforeHeadInType,
+        Placement::NestedBeforeHead,
         Placement::SameModule,
         Placement::NestedModule,
         Placement::SiblingModule,
@@ -237,7 +258,11 @@ impl Placement {
     /// Whether the placement can be written for `container`.
     fn applies_to(self, container: Container) -> bool {
         match self {
-            Placement::BeforeHead | Placement::SameModule | Placement::NestedModule => true,
+            Placement::BeforeHead
+            | Placement::BeforeHeadInType
+            | Placement::NestedBeforeHead
+            | Placement::SameModule
+            | Placement::NestedModule => true,
             Placement::SiblingModule | Placement::LaterBlock => container.in_namespace(),
             Placement::LaterFile => container.later_opens().is_some(),
             // Where nothing needs opening, this is `LaterFile`.
@@ -246,12 +271,14 @@ impl Placement {
     }
 
     /// Whether an augmentation in `container` is in scope at the call. A
-    /// module nested in a `rec` module or namespace does not see its
-    /// parent's extension, and a sibling module sees an `[<AutoOpen>]` one's.
+    /// `rec` module or namespace sees its extension throughout, ahead of the
+    /// head, but a module nested in it does not see its parent's extension,
+    /// and a sibling module sees an `[<AutoOpen>]` one's.
     /// The grid checks the prediction both ways ([`Cell::absence`]).
     fn sees_extension(self, container: Container) -> bool {
         match self {
-            Placement::BeforeHead => container.is_rec(),
+            Placement::BeforeHead | Placement::BeforeHeadInType => container.is_rec(),
+            Placement::NestedBeforeHead => false,
             Placement::NestedModule => !container.is_rec(),
             Placement::SiblingModule => container == Container::AutoOpenInNamespace,
             Placement::LaterFileUnopened => false,
@@ -300,8 +327,6 @@ struct Cell {
 /// call, where FCS binds the extension, is a known defect rather than a
 /// failure, or `None` where it is a failure.
 ///
-/// - #1334: a call before the head in a `rec` module, where the extension is
-///   in scope throughout but the shadow starts at the head.
 /// - #1320: the head names its type through a scope the recorded shadow does
 ///   not follow. A bare head reaches `Demo.Calc` through an `open` or the
 ///   enclosing namespace, and a qualified head is recorded outside its own
@@ -309,13 +334,20 @@ struct Cell {
 ///   it may name.
 ///
 /// A rooted head names one path in every container, which is what the grid
-/// holds exact after the head.
+/// holds exact after the head; a `rec` module's own heads are in force from
+/// its start, which is what it holds exact before the head.
 fn unclaimed(head: Head, placement: Placement) -> Option<u32> {
     match (head, placement) {
         (Head::None, _) => None,
-        (_, Placement::BeforeHead) => Some(1334),
         (Head::Opened | Head::Enclosing, _) => Some(1320),
-        (Head::Qualified, Placement::SameModule | Placement::NestedModule) => None,
+        (
+            Head::Qualified,
+            Placement::BeforeHead
+            | Placement::BeforeHeadInType
+            | Placement::NestedBeforeHead
+            | Placement::SameModule
+            | Placement::NestedModule,
+        ) => None,
         (Head::Qualified, _) => Some(1320),
         (Head::Rooted, _) => None,
     }
@@ -352,13 +384,26 @@ fn write_cell(
     let call_line = format!("let a = {} {argument}", call.path());
     let mut aug: Vec<String> = header.into_iter().map(str::to_string).collect();
     aug.extend(head.prelude().map(|l| format!("{indent}{l}")));
-    if placement == Placement::BeforeHead {
-        aug.push(format!("{indent}{call_line}"));
+    match placement {
+        Placement::BeforeHead => aug.push(format!("{indent}{call_line}")),
+        Placement::BeforeHeadInType => aug.extend([
+            format!("{indent}type U ="),
+            format!(
+                "{indent}    static member F () = {} {argument}",
+                call.path()
+            ),
+            format!("{indent}let early = 0"),
+        ]),
+        Placement::NestedBeforeHead => aug.extend([
+            format!("{indent}module Inner ="),
+            format!("{indent}    {call_line}"),
+        ]),
+        _ => {}
     }
     aug.extend(head.lines().into_iter().map(|l| format!("{indent}{l}")));
     let opens = container.later_opens().unwrap_or_default();
     let (earlier, caller) = match placement {
-        Placement::BeforeHead => {
+        Placement::BeforeHead | Placement::BeforeHeadInType | Placement::NestedBeforeHead => {
             aug.push(format!("{indent}let placeholder = 0"));
             (None, aug)
         }
