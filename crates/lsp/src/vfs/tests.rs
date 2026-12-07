@@ -561,6 +561,28 @@ fn text_and_uri_agree_on_which_spelling_is_read() {
     assert_eq!(vfs.buffer_uri(&path(0)), None);
 }
 
+/// A buffer under another scheme whose path is a file's (a diff view's
+/// `git:` buffer of an older revision) is a document of its own: it is not
+/// the text a fold reads for that file, and a request on the file's own
+/// buffer reads that buffer (#1285).
+#[test]
+fn a_non_file_buffer_is_not_the_text_of_its_path() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    let mut vfs = Vfs::with_disk(Rc::clone(&model));
+    let revision: Uri = "git:/w/A.fs?%7B%22ref%22:%22HEAD%22%7D".parse().unwrap();
+    vfs.insert(revision.clone(), "let old = 0\n".to_string());
+    assert_eq!(vfs.buffer_uri(&path(0)), None);
+    assert_ne!(DocumentKey::of(&revision), DocumentKey::of(&uri(0)));
+    vfs.insert(uri(0), "let now = 1\n".to_string());
+    assert_eq!(vfs.buffer_uri(&path(0)), Some(&uri(0)));
+    assert_eq!(vfs.text_of(&path(0)).as_deref(), Some("let now = 1\n"));
+    assert_eq!(vfs.request_text(&uri(0)).as_deref(), Some("let now = 1\n"));
+    assert_eq!(
+        vfs.request_text(&revision).as_deref(),
+        Some("let old = 0\n")
+    );
+}
+
 /// Path-equal spellings of one file, each its own URI, and a file of its own.
 const SPELLINGS: [&str; 4] = ["/w/A.fs", "/w/sub/../A.fs", "/w/x/../A.fs", "/w/B.fs"];
 
