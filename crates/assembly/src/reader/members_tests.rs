@@ -501,23 +501,29 @@ fn attribute_buffer_holds_only_the_image_attributes_blobs() {
         table::GENERIC_PARAM,
         table::GENERIC_PARAM_CONSTRAINT,
     ];
-    // How many heap positions the given blobs cover.
-    fn union(heap_len: usize, ranges: &[Range<usize>]) -> usize {
-        let mut covered = vec![false; heap_len];
+    // The heap bytes the given blobs cover, each position once, in heap
+    // order.
+    fn packed(heap: &[u8], ranges: &[Range<usize>]) -> Vec<u8> {
+        let mut covered = vec![false; heap.len()];
         for r in ranges {
             covered[r.clone()].fill(true);
         }
-        covered.iter().filter(|&&c| c).count()
+        heap.iter()
+            .zip(&covered)
+            .filter_map(|(&b, &c)| c.then_some(b))
+            .collect()
     }
     let mut discriminated = false;
     for dll in all_dlls() {
         let bytes = std::fs::read(&dll).expect("fixture");
         let md = MetadataFile::read(&bytes).expect("container parse");
         let tables = Tables::new(&md).expect("tables");
-        // Every row's blob; each parent's blobs, in row order; and how many
-        // rows sit on a parent the model keeps attributes for. These fixtures
-        // are well formed, so each such row's attribute is in the image.
-        let (mut all, mut by_parent, mut on_kept_parents) = (Vec::new(), HashMap::new(), 0);
+        // Every row's blob; each parent's blobs, in row order; and the blobs
+        // of the rows on a parent the model keeps attributes for. These
+        // fixtures are well formed, so each such row's attribute is in the
+        // image.
+        let (mut all, mut by_parent, mut on_kept_parents) =
+            (Vec::new(), HashMap::new(), Vec::new());
         for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
             let row = tables.row(table::CUSTOM_ATTRIBUTE, i).expect("row");
             let blob = md.blob_range(row.int(2)).expect("blob");
@@ -525,7 +531,9 @@ fn attribute_buffer_holds_only_the_image_attributes_blobs() {
                 .decode_coded(Coded::HasCustomAttribute, row.coded(0))
                 .expect("parent")
                 .expect("a non-null parent");
-            on_kept_parents += usize::from(KEPT_PARENTS.contains(&parent.table));
+            if KEPT_PARENTS.contains(&parent.table) {
+                on_kept_parents.push(blob.clone());
+            }
             by_parent
                 .entry((parent.table, parent.rid))
                 .or_insert_with(Vec::new)
@@ -568,25 +576,28 @@ fn attribute_buffer_holds_only_the_image_attributes_blobs() {
                 );
             }
         }
-        // The walk reaches every attribute the image holds.
+        // The walk reaches every attribute the image holds, each with its
+        // own row's blob range, and no other.
+        held.sort_unstable_by_key(|r| (r.start, r.end));
+        on_kept_parents.sort_unstable_by_key(|r| (r.start, r.end));
         assert_eq!(
-            held.len(),
+            held,
             on_kept_parents,
-            "the attributes the walk reaches in {}",
+            "the blob ranges the walk reaches in {}",
             dll.display()
         );
         let first = types
             .assembly_attributes
             .first()
             .unwrap_or_else(|| panic!("{} has no assembly attribute", dll.display()));
-        let heap_len = md.blobs.len();
+        let expected = packed(md.blobs, &on_kept_parents);
         assert_eq!(
-            first.blob.union().buffer().len(),
-            union(heap_len, &held),
+            first.blob.union().buffer(),
+            &expected,
             "the shared attribute buffer of {}",
             dll.display()
         );
-        discriminated |= union(heap_len, &held) < union(heap_len, &all);
+        discriminated |= expected.len() < packed(md.blobs, &all).len();
     }
     // Some fixture has a row the image does not hold whose blob no held
     // attribute covers, so keeping every row's blob would fail the equality
