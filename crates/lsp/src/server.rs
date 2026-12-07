@@ -622,11 +622,8 @@ enum ChangeClass {
 /// extension arm. A source file's create/delete is `Structural` (it moves a
 /// glob-expanded `<Compile>` set); a source content change is `Source`.
 fn classify_change(uri: &Uri, typ: FileChangeType) -> ChangeClass {
-    // The decoded name (`global%2Ejson` is `global.json`); a URI `url`
-    // refuses names nothing, and is ignored.
-    let Some(mut name) = crate::uri::file_name(uri) else {
-        return ChangeClass::Ignored;
-    };
+    // The decoded name: `global%2Ejson` is `global.json`.
+    let mut name = crate::uri::file_name(uri);
     name.make_ascii_lowercase();
     // `packages.lock.json` is an input to the on-demand restore decision
     // (`crate::restore` declines when one exists); `nuget.config` (any casing —
@@ -2502,7 +2499,7 @@ fn implicit_symbols_for_uri(uri: &Uri) -> HashSet<String> {
 /// virtual filesystem). `None` for an extension that is not UTF-8, which is
 /// none an LSP request dispatches on.
 pub(crate) fn path_extension(uri: &Uri) -> Option<String> {
-    let name = crate::uri::file_name(uri)?;
+    let name = crate::uri::file_name(uri);
     Some(name_extension(&name)?.to_ascii_lowercase())
 }
 
@@ -3763,10 +3760,38 @@ mod tests {
             );
         }
 
+        /// A URI has a name whatever its authority: one `url` refuses (a
+        /// port out of range) still names its buffer's kind.
+        #[test]
+        fn a_uri_url_refuses_has_a_name() {
+            let uri = wire("memfs://project:70000/Lib.fs");
+            assert!(
+                url::Url::parse(uri.as_str()).is_err(),
+                "precondition: url refuses {}",
+                uri.as_str()
+            );
+            assert_eq!(path_extension(&uri).as_deref(), Some("fs"));
+            assert_eq!(
+                classify_change(&uri, FileChangeType::CHANGED),
+                ChangeClass::Source
+            );
+        }
+
         /// The bytes a generated name draws on: letters of the extensions
-        /// the classifiers know, in both cases, a dot, the escape's `%`, a
-        /// space and a byte that is not UTF-8.
-        const NAME_BYTES: &[u8] = b"aAbcCdDefFgGijJlLnNoOpPrRsStTuUxX.% \xff";
+        /// the classifiers know, in both cases, a dot, the escape's `%`,
+        /// every other `pchar` punctuation byte, a space and a byte that is
+        /// not UTF-8.
+        const NAME_BYTES: &[u8] = b"aAbcCdDefFgGijJlLnNoOpPrRsStTuUxX.% \xff-_~!$&'()*+,;=:@";
+
+        /// What a name follows in the URIs the classifiers are asked about: a
+        /// `file:` directory, a host-less `git:` one, an authority `url`
+        /// refuses (its port is out of range) and an opaque `untitled:` path.
+        const PREFIXES: [&str; 4] = [
+            "file:///p/",
+            "git:/p/",
+            "memfs://project:70000/",
+            "untitled:",
+        ];
 
         /// The command that regenerates the `uri_classifier_names` census's
         /// manifest.
@@ -3777,9 +3802,9 @@ mod tests {
         /// and its twin, with each extension a classifier dispatches on a
         /// kind of: spelt in a URI with every byte escaped, and with only
         /// the bytes RFC 3986 needs escaped (in lower-case hex), it
-        /// classifies alike in a `file:`, a host-less `git:` and an opaque
-        /// `untitled:` URI; and where the name is one path component, its
-        /// extension is the one [`Path::extension`] reads off it.
+        /// classifies alike after each of [`PREFIXES`]; and where the name
+        /// is one path component, its extension is the one
+        /// [`Path::extension`] reads off it.
         #[test]
         fn every_hostile_name_classifies_as_it_is_named() {
             use borzoi_oracle_harness::hostile::coverage;
@@ -3806,7 +3831,7 @@ mod tests {
                 for (name, dimensions) in names {
                     let bytes = name.bytes();
                     let mut outcome = None;
-                    for prefix in ["file:///p/", "git:/p/", "untitled:"] {
+                    for prefix in PREFIXES {
                         let all = wire(&format!(
                             "{prefix}{}",
                             spelt(bytes, &vec![true; bytes.len()], true)
@@ -3835,7 +3860,7 @@ mod tests {
                         }
                         outcome.get_or_insert_with(|| format!("{:?}", by_all.0[1]));
                     }
-                    census.reached(&dimensions, &outcome.expect("three prefixes"));
+                    census.reached(&dimensions, &outcome.expect("a prefix"));
                 }
             }
             assert!(
@@ -3885,13 +3910,36 @@ mod tests {
         }
 
         /// `name` spelt in a URI segment: each byte as it is where RFC 3986
-        /// allows that, else escaped, and where `escape` says so escaped
-        /// anyway, in upper- or lower-case hex.
+        /// allows that (a `pchar`: unreserved, a sub-delimiter, `:` or `@`),
+        /// else escaped (a `%` included, which is a literal one), and where
+        /// `escape` says so escaped anyway, in upper- or lower-case hex.
         fn spelt(name: &[u8], escape: &[bool], upper: bool) -> String {
+            let pchar = |b: u8| {
+                b.is_ascii_alphanumeric()
+                    || matches!(
+                        b,
+                        b'-' | b'.'
+                            | b'_'
+                            | b'~'
+                            | b'!'
+                            | b'$'
+                            | b'&'
+                            | b'\''
+                            | b'('
+                            | b')'
+                            | b'*'
+                            | b'+'
+                            | b','
+                            | b';'
+                            | b'='
+                            | b':'
+                            | b'@'
+                    )
+            };
             name.iter()
                 .zip(escape.iter().copied().chain(std::iter::repeat(false)))
                 .map(|(&b, escape)| {
-                    if !escape && (b.is_ascii_alphanumeric() || b == b'.') {
+                    if !escape && pchar(b) {
                         char::from(b).to_string()
                     } else if upper {
                         format!("%{b:02X}")
@@ -3925,14 +3973,13 @@ mod tests {
 
             /// For every name, the URI spelling it with each escapable byte
             /// escaped and with any other choice of escapes classify alike,
-            /// in a `file:` URI, a host-less `git:` one and an opaque
-            /// `untitled:` one.
+            /// after each of [`PREFIXES`].
             #[test]
             fn a_name_classifies_alike_however_it_is_spelt(
                 name in name(),
                 escape in prop::collection::vec(any::<bool>(), 20),
                 upper in any::<bool>(),
-                prefix in prop::sample::select(vec!["file:///p/", "git:/p/", "untitled:"]),
+                prefix in prop::sample::select(PREFIXES.to_vec()),
             ) {
                 let all = wire(&format!("{prefix}{}", spelt(&name, &[true; 20], true)));
                 let some = wire(&format!("{prefix}{}", spelt(&name, &escape, upper)));
