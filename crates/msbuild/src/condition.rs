@@ -63,8 +63,7 @@ use std::ops::Range;
 use super::observed::Observer;
 use super::properties::escaping::Escaped;
 use super::properties::{
-    Issue, MAX_EXPRESSION_NESTING, PropertyMap, path_fixup, substitute, substitute_overriding,
-    substitute_with_fs,
+    Issue, MAX_EXPRESSION_NESTING, PropertyMap, path_fixup, substitute, substitute_with_fs,
 };
 
 /// MSBuild's `Exists` of its expanded argument `value`, each entry asked of
@@ -892,9 +891,11 @@ const PAST_EVERY_INDEX: &str = "1.2.3.4\t1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4
 /// whose throw only a value outside the sample gets past
 /// (``$(B.Split(`/`)[1])``, #1388).
 ///
-/// Asked of `props` itself, the doubted names it names read as each value
-/// ([`substitute_overriding`]): every other read, an intrinsic's implicit one
-/// among them, is as the walk holds it, and no table is copied.
+/// Asked on a copy of the walk's whole table, the doubted names it names
+/// bound to each value: every other read, an intrinsic's implicit one among
+/// them (the one-argument `GetPathOfFileAbove` reads
+/// `MSBuildThisFileDirectory`), is as the walk holds it. The copy costs the
+/// table once per such expression, quadratic in a contrived project (#1396).
 fn modelled_past_the_throw(
     expression: &str,
     props: &PropertyMap,
@@ -904,19 +905,16 @@ fn modelled_past_the_throw(
     let mut names = Vec::new();
     explicit_references(expression, &mut names);
     implicit_references(expression, &mut names);
-    let mut names: Vec<String> = names
-        .into_iter()
-        .filter(|name| doubted(name))
-        .map(|name| name.to_ascii_lowercase())
-        .collect();
-    names.sort();
-    names.dedup();
+    names.retain(|name| doubted(name));
+    let mut tried = props.clone();
     past_a_throw().any(|value| {
-        let overrides: Vec<(String, Escaped)> = names
-            .iter()
-            .map(|name| (name.clone(), Escaped::from_xml(value)))
-            .collect();
-        let (_, issues) = substitute_overriding(expression, props, fs.observer(), &overrides);
+        for name in &names {
+            tried.insert(name.clone(), value);
+        }
+        let (_, issues) = match fs.observer() {
+            Some(observer) => substitute_with_fs(expression, &tried, observer),
+            None => substitute(expression, &tried),
+        };
         !issues
             .iter()
             .any(|issue| matches!(issue, Issue::Unsupported { .. } | Issue::Throws { .. }))

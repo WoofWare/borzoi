@@ -430,9 +430,6 @@ impl PropertyMap {
 /// state, scoped to a single expansion.
 pub(crate) struct Reads<'m> {
     map: &'m PropertyMap,
-    /// Names read as bound to these values, certain, whatever `map` holds:
-    /// lowercase, each once ([`substitute_overriding`]).
-    overrides: &'m [(String, Escaped)],
     joined: std::cell::RefCell<Trust>,
     /// Every name looked up, bound or not, in order.
     names: std::cell::RefCell<Vec<String>>,
@@ -442,7 +439,6 @@ impl<'m> Reads<'m> {
     pub(crate) fn of(map: &'m PropertyMap) -> Self {
         Reads {
             map,
-            overrides: &[],
             joined: std::cell::RefCell::new(Trust::CERTAIN),
             names: std::cell::RefCell::new(Vec::new()),
         }
@@ -467,11 +463,7 @@ impl<'m> Reads<'m> {
     /// [`Self::get`], with how the value was stored.
     fn get_with_origin(&self, key: &str) -> Option<(&'m Escaped, Origin)> {
         self.names.borrow_mut().push(key.to_owned());
-        let lower = key.to_ascii_lowercase();
-        if let Some((_, value)) = self.overrides.iter().find(|(name, _)| *name == lower) {
-            return Some((value, Origin::Seed));
-        }
-        let entry = self.map.inner.get(&lower)?;
+        let entry = self.map.inner.get(&key.to_ascii_lowercase())?;
         self.joined.borrow_mut().join_in(&entry.trust);
         Some((entry.value.as_ref()?, entry.origin))
     }
@@ -719,39 +711,13 @@ pub(crate) fn substitute_in_target(
     substitute_adjusting(input, props, None, Relative::Undecided)
 }
 
-/// [`substitute`] (or [`substitute_with_fs`], given an `observer`) with each
-/// name of `overrides` read as bound to its value, certain, whatever `props`
-/// holds of it, and every other name as `props` holds it: an expansion asked
-/// what it does were some names to hold other values, without a copy of the
-/// table. Each name is lowercase, and given once.
-pub(crate) fn substitute_overriding(
-    input: &str,
-    props: &PropertyMap,
-    observer: Option<&Observer>,
-    overrides: &[(String, Escaped)],
-) -> (Provenanced<Escaped>, Vec<Issue>) {
-    let reads = Reads {
-        overrides,
-        ..Reads::of(props)
-    };
-    substitute_reading(input, reads, observer, Relative::MissForProjectText)
-}
-
 fn substitute_adjusting(
     input: &str,
     props: &PropertyMap,
     observer: Option<&Observer>,
     relative: Relative,
 ) -> (Provenanced<Escaped>, Vec<Issue>) {
-    substitute_reading(input, Reads::of(props), observer, relative)
-}
-
-fn substitute_reading(
-    input: &str,
-    reads: Reads<'_>,
-    observer: Option<&Observer>,
-    relative: Relative,
-) -> (Provenanced<Escaped>, Vec<Issue>) {
+    let reads = Reads::of(props);
     let (value, issues) = substitute_impl(
         input,
         &reads,
