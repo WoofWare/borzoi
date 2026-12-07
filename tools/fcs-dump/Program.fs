@@ -6426,6 +6426,122 @@ let private dumpAttrs (absolute: string) =
     Console.Out.Write(json)
     Console.Out.WriteLine()
 
+/// The directory whose SDK resolution is the same as `dir`'s, chosen so that
+/// unrelated project directories share one.
+///
+/// Script resolution (`GetProjectOptionsFromScript` with `useSdkRefs`) picks
+/// its SDK by running `dotnet --version` with the script's directory as the
+/// working directory, and FCS caches the answer per directory string
+/// (`FxResolver`'s `desiredDotNetSdkVersionForDirectoryCache`). Each fresh
+/// directory therefore costs a `dotnet` process: two-thirds of a small
+/// `uses-project-batch` request, whose callers give every project its own
+/// temporary directory.
+///
+/// `dotnet --version` reads the directory only through the SDK resolver's
+/// search for `global.json`, which walks upward from the working directory,
+/// that is, from the directory's *real* path. If a directory `d` holds no
+/// entry named `global.json` and is not itself a link, then `d`'s real path is
+/// its parent's real path plus one component, and the search from `d` reaches
+/// the parent having found nothing. So `d` and its parent get the same
+/// answer. Walking up while that holds ends at the first directory that holds
+/// a `global.json`, or is a link, or is the root. A directory that cannot be
+/// inspected stops the walk, as does one that does not exist, for which FCS
+/// runs `dotnet` in the current directory instead.
+let private sdkResolutionDir (dir: string) : string =
+    let rec walk (d: DirectoryInfo) =
+        let marker = Path.Combine(d.FullName, "global.json")
+        let stops =
+            try
+                not d.Exists
+                || File.Exists marker
+                || Directory.Exists marker
+                || not (isNull d.LinkTarget)
+            with _ ->
+                true
+        match Option.ofObj d.Parent with
+        | Some parent when not stops -> walk parent
+        | _ -> d.FullName
+    walk (DirectoryInfo(Path.GetFullPath dir))
+
+/// Whether every hash directive `text` could hold is one that names no path:
+/// each `#` must open its line (after indentation) as `#if`, `#else`,
+/// `#endif`, `#nowarn`, `#warnon`, `#light` or `#indent`. A `#` anywhere else,
+/// in a string or a flexible type included, answers `false`; that costs only
+/// the sharing in [`projectScriptOptions`], never its answer.
+let private onlyPathFreeDirectives (text: string) : bool =
+    let safe = set [ "if"; "else"; "endif"; "nowarn"; "warnon"; "light"; "indent" ]
+    text.Split('\n')
+    |> Array.forall (fun line ->
+        let trimmed = line.TrimStart()
+        match line.IndexOf '#' with
+        | -1 -> true
+        | first when line.LastIndexOf '#' = first && trimmed.StartsWith "#" ->
+            let word =
+                trimmed.Substring 1
+                |> Seq.takeWhile Char.IsLetter
+                |> Seq.toArray
+                |> String
+            safe.Contains word
+        | _ -> false)
+
+/// Where [`projectScriptOptions`] resolves a project whose first file is
+/// `firstPath`.
+let private sharedScriptPath (firstPath: string) (firstText: string) : string =
+    match Option.ofObj (Path.GetDirectoryName firstPath), Option.ofObj (Path.GetFileName firstPath) with
+    | Some dir, Some name when onlyPathFreeDirectives firstText -> Path.Combine(sdkResolutionDir dir, name)
+    | _ -> firstPath
+
+/// Script resolution of `text` as though it were the file `path`.
+let private scriptOptionsAs (checker: FSharpChecker) (path: string) (text: string) (otherFlags: string[]) =
+    checker.GetProjectOptionsFromScript(
+        path,
+        SourceText.ofString text,
+        assumeDotNetFramework = false,
+        useSdkRefs = true,
+        otherFlags = otherFlags)
+    |> Async.RunSynchronously
+
+/// Script resolution for a project whose first file is `firstPath`, run where
+/// it can share FCS's per-directory SDK resolution with other projects
+/// ([`sdkResolutionDir`]).
+///
+/// The script stands in that directory under its own file name. Besides the
+/// SDK, the script's directory reaches the result through the `#r`, `#I` and
+/// `#load` paths it resolves, so a text with any directive that might name a
+/// path ([`onlyPathFreeDirectives`]) resolves in its own directory. It reaches
+/// the result through the returned options' `ProjectFileName` and
+/// `SourceFiles` too, and through the text of the diagnostics. **Callers must
+/// replace both fields**; the diagnostics may name the shared directory.
+let private projectScriptOptions
+    (checker: FSharpChecker)
+    (firstPath: string)
+    (firstText: string)
+    (otherFlags: string[])
+    =
+    scriptOptionsAs checker (sharedScriptPath firstPath firstText) firstText otherFlags
+
+/// The hash directives fsc acts on in a source (`ProcessMetaCommandsFromInput`):
+/// in a script, those at the top of the file and at the top of each module
+/// or namespace. One in a nested module is ignored (FS0236), and in a source
+/// that is not a script each is an error (FS0076) the check reports too.
+let private processedHashDirectives (input: ParsedInput) : ParsedHashDirective list =
+    let topLevel (SynModuleOrNamespace(decls = decls)) =
+        decls
+        |> List.choose (fun decl ->
+            match decl with
+            | SynModuleDecl.HashDirective(directive, _) -> Some directive
+            | _ -> None)
+    match input with
+    | ParsedInput.ImplFile(ParsedImplFileInput(isScript = true; hashDirectives = top; contents = modules)) ->
+        top @ List.collect topLevel modules
+    | _ -> []
+
+/// The directives by which a script names other code to compile against:
+/// `#r` (`#reference`), `#load`, `#I` and `#i`. FCS's project check reads the
+/// references and sources its options name and no others, so a project whose
+/// build reads one of these is outside what the check describes.
+let private sourceReferenceDirectives = set [ "r"; "reference"; "load"; "I"; "i" ]
+
 /// Tolerant batch sibling of [`dumpAttrs`], for the generative and corpus
 /// attribute differentials (one resident child, many snippets — .NET startup
 /// paid once). Reads source paths from stdin, one per line; for each,
@@ -6576,100 +6692,6 @@ let private dumpAttrsBatch () =
     | Some ex -> raise ex
     | None -> ()
 
-/// The directory whose SDK resolution is the same as `dir`'s, chosen so that
-/// unrelated project directories share one.
-///
-/// Script resolution (`GetProjectOptionsFromScript` with `useSdkRefs`) picks
-/// its SDK by running `dotnet --version` with the script's directory as the
-/// working directory, and FCS caches the answer per directory string
-/// (`FxResolver`'s `desiredDotNetSdkVersionForDirectoryCache`). Each fresh
-/// directory therefore costs a `dotnet` process: two-thirds of a small
-/// `uses-project-batch` request, whose callers give every project its own
-/// temporary directory.
-///
-/// `dotnet --version` reads the directory only through the SDK resolver's
-/// search for `global.json`, which walks upward from the working directory,
-/// that is, from the directory's *real* path. If a directory `d` holds no
-/// entry named `global.json` and is not itself a link, then `d`'s real path is
-/// its parent's real path plus one component, and the search from `d` reaches
-/// the parent having found nothing. So `d` and its parent get the same
-/// answer. Walking up while that holds ends at the first directory that holds
-/// a `global.json`, or is a link, or is the root. A directory that cannot be
-/// inspected stops the walk, as does one that does not exist, for which FCS
-/// runs `dotnet` in the current directory instead.
-let private sdkResolutionDir (dir: string) : string =
-    let rec walk (d: DirectoryInfo) =
-        let marker = Path.Combine(d.FullName, "global.json")
-        let stops =
-            try
-                not d.Exists
-                || File.Exists marker
-                || Directory.Exists marker
-                || not (isNull d.LinkTarget)
-            with _ ->
-                true
-        match Option.ofObj d.Parent with
-        | Some parent when not stops -> walk parent
-        | _ -> d.FullName
-    walk (DirectoryInfo(Path.GetFullPath dir))
-
-/// Whether every hash directive `text` could hold is one that names no path:
-/// each `#` must open its line (after indentation) as `#if`, `#else`,
-/// `#endif`, `#nowarn`, `#warnon`, `#light` or `#indent`. A `#` anywhere else,
-/// in a string or a flexible type included, answers `false`; that costs only
-/// the sharing in [`projectScriptOptions`], never its answer.
-let private onlyPathFreeDirectives (text: string) : bool =
-    let safe = set [ "if"; "else"; "endif"; "nowarn"; "warnon"; "light"; "indent" ]
-    text.Split('\n')
-    |> Array.forall (fun line ->
-        let trimmed = line.TrimStart()
-        match line.IndexOf '#' with
-        | -1 -> true
-        | first when line.LastIndexOf '#' = first && trimmed.StartsWith "#" ->
-            let word =
-                trimmed.Substring 1
-                |> Seq.takeWhile Char.IsLetter
-                |> Seq.toArray
-                |> String
-            safe.Contains word
-        | _ -> false)
-
-/// Where [`projectScriptOptions`] resolves a project whose first file is
-/// `firstPath`.
-let private sharedScriptPath (firstPath: string) (firstText: string) : string =
-    match Option.ofObj (Path.GetDirectoryName firstPath), Option.ofObj (Path.GetFileName firstPath) with
-    | Some dir, Some name when onlyPathFreeDirectives firstText -> Path.Combine(sdkResolutionDir dir, name)
-    | _ -> firstPath
-
-/// Script resolution of `text` as though it were the file `path`.
-let private scriptOptionsAs (checker: FSharpChecker) (path: string) (text: string) (otherFlags: string[]) =
-    checker.GetProjectOptionsFromScript(
-        path,
-        SourceText.ofString text,
-        assumeDotNetFramework = false,
-        useSdkRefs = true,
-        otherFlags = otherFlags)
-    |> Async.RunSynchronously
-
-/// Script resolution for a project whose first file is `firstPath`, run where
-/// it can share FCS's per-directory SDK resolution with other projects
-/// ([`sdkResolutionDir`]).
-///
-/// The script stands in that directory under its own file name. Besides the
-/// SDK, the script's directory reaches the result through the `#r`, `#I` and
-/// `#load` paths it resolves, so a text with any directive that might name a
-/// path ([`onlyPathFreeDirectives`]) resolves in its own directory. It reaches
-/// the result through the returned options' `ProjectFileName` and
-/// `SourceFiles` too, and through the text of the diagnostics. **Callers must
-/// replace both fields**; the diagnostics may name the shared directory.
-let private projectScriptOptions
-    (checker: FSharpChecker)
-    (firstPath: string)
-    (firstText: string)
-    (otherFlags: string[])
-    =
-    scriptOptionsAs checker (sharedScriptPath firstPath firstText) firstText otherFlags
-
 /// `script-options-batch`: for each absolute path on stdin, the script
 /// resolution [`projectScriptOptions`] makes and the one made in the file's own
 /// directory, as `{ "ResolvedAs", "Shared", "Direct" }`, each side its
@@ -6748,28 +6770,6 @@ let private lineDirective =
 /// a comment, a string or an inactive `#if` branch refuses too, which costs
 /// only a decline.
 let private mayHoldLineDirective (text: string) : bool = lineDirective.IsMatch text
-
-/// The hash directives fsc acts on in a source (`ProcessMetaCommandsFromInput`):
-/// in a script, those at the top of the file and at the top of each module
-/// or namespace. One in a nested module is ignored (FS0236), and in a source
-/// that is not a script each is an error (FS0076) the check reports too.
-let private processedHashDirectives (input: ParsedInput) : ParsedHashDirective list =
-    let topLevel (SynModuleOrNamespace(decls = decls)) =
-        decls
-        |> List.choose (fun decl ->
-            match decl with
-            | SynModuleDecl.HashDirective(directive, _) -> Some directive
-            | _ -> None)
-    match input with
-    | ParsedInput.ImplFile(ParsedImplFileInput(isScript = true; hashDirectives = top; contents = modules)) ->
-        top @ List.collect topLevel modules
-    | _ -> []
-
-/// The directives by which a script names other code to compile against:
-/// `#r` (`#reference`), `#load`, `#I` and `#i`. FCS's project check reads the
-/// references and sources its options name and no others, so a project whose
-/// build reads one of these is outside what the check describes.
-let private sourceReferenceDirectives = set [ "r"; "reference"; "load"; "I"; "i" ]
 
 /// A refusal the project-graph oracle's `referenced` op reports in its
 /// answer, as `{ Refused: { Cause, Detail } }`, rather than as a
