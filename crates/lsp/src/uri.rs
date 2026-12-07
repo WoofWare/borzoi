@@ -8,11 +8,18 @@
 //! WHATWG and RFC 3986 disagree about which characters may appear unescaped.
 //! `url` leaves `[`, `]`, `^`, `|`, `` ` ``, `{`, `}` (and, in a query or
 //! fragment, a second `#`; anywhere, a malformed `%` escape) in a path, query
-//! or fragment, where RFC 3986 requires them percent-encoded. `rfc3986`
-//! encodes exactly those, so the conversion is total: a file named `A[1].fs`
-//! still has a URI. Percent-encoding a character does not change what a URI
-//! denotes once decoded, so [`UriExt::to_file_path`] returns the same path for
-//! the encoded spelling as `url` does for its own.
+//! or fragment, where RFC 3986 requires them percent-encoded. `Respelt`
+//! encodes exactly those, so a file named `A[1].fs` still has a URI.
+//! Percent-encoding a character does not change what a URI denotes once
+//! decoded, so [`UriExt::to_file_path`] returns the same path for the encoded
+//! spelling as `url` does for its own.
+//!
+//! [`UriExt::parse`] refuses a string whose respelling `url` reads as another
+//! URL than the string. One such is a `file:` URL with a host whose first
+//! path segment became a Windows drive letter only once an empty or dot
+//! segment before it was removed (`file://h//C:`): `url` drops a host before
+//! a drive letter when it re-reads a spelling of those components, its own
+//! included (#766).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -25,8 +32,11 @@ pub enum UriParseError {
     /// `url` refused it as an absolute URL.
     Url(url::ParseError),
     /// `url` accepted it, but its RFC 3986 respelling is not a URI. The
-    /// respelling is built to be one, so this marks a bug in `rfc3986`.
+    /// respelling is built to be one, so this marks a bug in `Respelt`.
     Respelling(String),
+    /// `url` accepted it, but does not read the same components back from
+    /// its respelling (#766).
+    Reread(String),
 }
 
 impl fmt::Display for UriParseError {
@@ -35,6 +45,12 @@ impl fmt::Display for UriParseError {
             UriParseError::Url(e) => e.fmt(f),
             UriParseError::Respelling(spelled) => {
                 write!(f, "RFC 3986 respelling is not a URI: {spelled}")
+            }
+            UriParseError::Reread(spelled) => {
+                write!(
+                    f,
+                    "`url` reads the RFC 3986 respelling {spelled} as another URL"
+                )
             }
         }
     }
@@ -48,7 +64,8 @@ impl std::error::Error for UriParseError {}
 /// there is one way each can fail, and callers match on it as they did there.
 #[allow(clippy::result_unit_err)]
 pub trait UriExt: Sized {
-    /// Parse `s` as an absolute URL with `url`'s (lenient, normalising) rules.
+    /// Parse `s` as an absolute URL with `url`'s (lenient, normalising)
+    /// rules, refusing it where `url` reads its respelling as another URL.
     fn parse(s: &str) -> Result<Self, UriParseError>;
     /// The `file:` URI of an absolute path; `Err` for a relative one.
     fn from_file_path(path: impl AsRef<Path>) -> Result<Self, ()>;
@@ -72,7 +89,18 @@ pub trait UriExt: Sized {
 impl UriExt for Uri {
     fn parse(s: &str) -> Result<Self, UriParseError> {
         let url = url::Url::parse(s).map_err(UriParseError::Url)?;
-        from_url(&url).map_err(UriParseError::Respelling)
+        let respelt = Respelt::of(&url);
+        let spelled = respelt.spelling();
+        // `url` need not read back the components it read (see the module
+        // docs), so whatever the cause, the URI stands only if `url` reads
+        // the same components back from it.
+        match url::Url::parse(&spelled) {
+            Ok(back) if Respelt::of(&back) == respelt => {}
+            _ => return Err(UriParseError::Reread(spelled)),
+        }
+        spelled
+            .parse()
+            .map_err(|_| UriParseError::Respelling(spelled))
     }
 
     fn from_file_path(path: impl AsRef<Path>) -> Result<Self, ()> {
@@ -164,61 +192,114 @@ fn hex_digit(c: u8) -> Option<u8> {
 /// The [`Uri`] spelling of a parsed `url::Url`, or the respelling that
 /// failed to parse (see [`UriParseError::Respelling`]).
 fn from_url(url: &url::Url) -> Result<Uri, String> {
-    let spelled = rfc3986(url);
+    let spelled = Respelt::of(url).spelling();
     spelled.parse().map_err(|_| spelled)
 }
 
-/// `url`'s serialisation re-encoded to RFC 3986, component by component.
+/// A URL's components as `url` reads them, each re-encoded to what RFC 3986
+/// allows in its position.
 ///
 /// The scheme, port and IP-literal hosts are already RFC-valid. A domain host
 /// keeps `reg-name` characters, userinfo keeps those plus `:` inside the
-/// password, and everything from the path on keeps `pchar`, `/` and `?`, plus
-/// the first `#` (the fragment delimiter: `url` writes it unescaped and only
-/// where a fragment starts). Any other byte becomes `%XX`, as does a `%` that
-/// does not start a two-hex-digit escape.
-fn rfc3986(url: &url::Url) -> String {
-    let mut out = String::with_capacity(url.as_str().len());
-    out.push_str(url.scheme());
-    out.push(':');
-    if url.has_authority() {
-        out.push_str("//");
-        if !url.username().is_empty() || url.password().is_some() {
-            escape_into(&mut out, url.username(), |_| false);
-            if let Some(password) = url.password() {
-                out.push(':');
-                escape_into(&mut out, password, |b| b == b':');
-            }
-            out.push('@');
-        }
-        match url.host() {
-            Some(url::Host::Domain(domain)) => escape_into(&mut out, domain, |_| false),
-            Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) => {
-                out.push_str(&url[url::Position::BeforeHost..url::Position::AfterHost]);
-            }
-            None => {}
-        }
-        if let Some(port) = url.port() {
-            out.push(':');
-            out.push_str(&port.to_string());
-        }
-    }
-    let mut fragment_pending = url.fragment().is_some();
-    escape_into(&mut out, &url[url::Position::BeforePath..], |b| match b {
-        b':' | b'@' | b'/' | b'?' => true,
-        b'#' if fragment_pending => {
-            fragment_pending = false;
-            true
-        }
-        _ => false,
-    });
-    out
+/// password, the path keeps `pchar` and `/`, and the query and fragment keep
+/// those and `?`. Any other byte becomes `%XX`, as does a `%` that does not
+/// start a two-hex-digit escape. Re-encoding a respelt component leaves it as
+/// it is, so two URLs respell alike exactly when their components differ at
+/// most in which characters are percent-encoded.
+#[derive(Debug, PartialEq, Eq)]
+struct Respelt {
+    scheme: String,
+    authority: Option<Authority>,
+    path: String,
+    query: Option<String>,
+    fragment: Option<String>,
 }
 
-/// Append `s` to `out`, keeping RFC 3986 `unreserved`, `sub-delims`, valid
-/// `%XX` escapes, and any byte `extra` admits; every other byte is
-/// percent-encoded.
-fn escape_into(out: &mut String, s: &str, mut extra: impl FnMut(u8) -> bool) {
+/// A [`Respelt`] URL's authority.
+#[derive(Debug, PartialEq, Eq)]
+struct Authority {
+    /// The username and password, when either is present.
+    userinfo: Option<(String, Option<String>)>,
+    host: String,
+    port: Option<u16>,
+}
+
+impl Respelt {
+    fn of(url: &url::Url) -> Respelt {
+        let authority = url.has_authority().then(|| Authority {
+            userinfo: (!url.username().is_empty() || url.password().is_some()).then(|| {
+                (
+                    escaped(url.username(), |_| false),
+                    url.password()
+                        .map(|password| escaped(password, |b| b == b':')),
+                )
+            }),
+            host: match url.host() {
+                Some(url::Host::Domain(domain)) => escaped(domain, |_| false),
+                Some(url::Host::Ipv4(_) | url::Host::Ipv6(_)) => {
+                    url[url::Position::BeforeHost..url::Position::AfterHost].to_string()
+                }
+                None => String::new(),
+            },
+            port: url.port(),
+        });
+        let in_path = |b| matches!(b, b':' | b'@' | b'/');
+        let in_query = |b| in_path(b) || b == b'?';
+        Respelt {
+            scheme: url.scheme().to_string(),
+            authority,
+            path: escaped(url.path(), in_path),
+            query: url.query().map(|query| escaped(query, in_query)),
+            fragment: url.fragment().map(|fragment| escaped(fragment, in_query)),
+        }
+    }
+
+    /// The URI the components spell.
+    ///
+    /// A path that starts with an empty segment, in a URL without an
+    /// authority, gets `/.` before it, as WHATWG's serialiser writes it, so
+    /// that the segment is not read as an authority: `x-y:/.//p` has path
+    /// `//p`, where `x-y://p` has host `p`.
+    fn spelling(&self) -> String {
+        let mut out = format!("{}:", self.scheme);
+        match &self.authority {
+            Some(authority) => {
+                out.push_str("//");
+                if let Some((username, password)) = &authority.userinfo {
+                    out.push_str(username);
+                    if let Some(password) = password {
+                        out.push(':');
+                        out.push_str(password);
+                    }
+                    out.push('@');
+                }
+                out.push_str(&authority.host);
+                if let Some(port) = authority.port {
+                    out.push(':');
+                    out.push_str(&port.to_string());
+                }
+            }
+            None if self.path.starts_with("//") => out.push_str("/."),
+            None => {}
+        }
+        out.push_str(&self.path);
+        if let Some(query) = &self.query {
+            out.push('?');
+            out.push_str(query);
+        }
+        if let Some(fragment) = &self.fragment {
+            out.push('#');
+            out.push_str(fragment);
+        }
+        out
+    }
+}
+
+/// `s`, keeping RFC 3986 `unreserved`, `sub-delims`, valid `%XX` escapes, and
+/// any byte `extra` admits; every other byte is percent-encoded.
+fn escaped(s: &str, extra: impl Fn(u8) -> bool) -> String {
     let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
     for (i, &b) in bytes.iter().enumerate() {
         let keep = match b {
             b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => true,
@@ -234,6 +315,7 @@ fn escape_into(out: &mut String, s: &str, mut extra: impl FnMut(u8) -> bool) {
             out.push_str(&format!("%{b:02X}"));
         }
     }
+    out
 }
 
 #[cfg(test)]
@@ -294,6 +376,72 @@ mod tests {
     fn malformed_percent_escape_is_encoded() {
         let uri = Uri::parse("https://h/a%zz%4").unwrap();
         assert_eq!(uri.as_str(), "https://h/a%25zz%254");
+    }
+
+    /// `url` reads a host in a `file:` URL whose first path segment became a
+    /// Windows drive letter only once an empty or dot segment before it was
+    /// removed, and drops that host when it re-reads the URL's spelling, its
+    /// own included, as it drops any host before a drive letter. So `parse`
+    /// refuses the URL (#766).
+    #[test]
+    fn file_url_whose_host_a_reread_drops_is_refused() {
+        for s in [
+            "file://!/\\a:",
+            "file://h//C:",
+            "file://h/.//C:",
+            "file://h/a/..//C:",
+            "file://h/%2e//C:/x",
+        ] {
+            let reference = url::Url::parse(s).unwrap();
+            assert!(
+                reference.host_str().is_some_and(|h| !h.is_empty()),
+                "precondition: url reads a host in {s}"
+            );
+            assert_eq!(
+                url::Url::parse(reference.as_str()).unwrap().host_str(),
+                None,
+                "precondition: url's own spelling of {s} loses it"
+            );
+            let parsed = Uri::parse(s);
+            assert!(
+                matches!(parsed, Err(UriParseError::Reread(_))),
+                "{s}: {parsed:?}"
+            );
+        }
+    }
+
+    /// A drive letter spelt with `|` is no drive letter once the `|` is
+    /// encoded, so that respelling keeps the host, where `url`'s own
+    /// spelling loses it.
+    #[test]
+    fn host_before_a_pipe_drive_letter_is_kept() {
+        let reference = url::Url::parse("file://h//C|").unwrap();
+        assert_eq!(
+            url::Url::parse(reference.as_str()).unwrap().host_str(),
+            None,
+            "precondition: url's own spelling loses the host"
+        );
+        let uri = Uri::parse("file://h//C|").unwrap();
+        assert_eq!(uri.as_str(), "file://h/C%7C");
+        assert_eq!(url::Url::parse(uri.as_str()).unwrap().host_str(), Some("h"));
+    }
+
+    /// A URL without an authority whose path starts with an empty segment is
+    /// spelt with `/.` before the path, as `url` spells it, so that the
+    /// segment is not read as an authority.
+    #[test]
+    fn hostless_path_starting_with_an_empty_segment_is_not_an_authority() {
+        for (s, spelt) in [
+            ("x-y:/.//p", "x-y:/.//p"),
+            ("x-y:/a/..//p?q#f", "x-y:/.//p?q#f"),
+            ("x-y:/.//", "x-y:/.//"),
+        ] {
+            let uri = Uri::parse(s).unwrap();
+            assert_eq!(uri.as_str(), spelt);
+            let back = url::Url::parse(uri.as_str()).unwrap();
+            assert_eq!(back.host_str(), None, "{s}");
+            assert_eq!(back.path(), url::Url::parse(s).unwrap().path(), "{s}");
+        }
     }
 
     /// `url` keeps a path's dot segments when spelling it but resolves
@@ -450,6 +598,140 @@ mod tests {
         ]
     }
 
+    /// The components `url` reads a URL as, each percent-decoded, and the
+    /// path segment by segment too, so that a `%2F` in a segment stays apart
+    /// from a separator.
+    ///
+    /// The host is compared decoded, like the path: `url` keeps a
+    /// non-special scheme's host opaque, neither decoding nor encoding
+    /// characters RFC 3986 forbids in a `reg-name`, so ``x-y://`0`` has host
+    /// `` `0 `` and its respelling `x-y://%600` has host `%600`.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Reading {
+        scheme: String,
+        username: Vec<u8>,
+        password: Option<Vec<u8>>,
+        host: Option<Vec<u8>>,
+        port: Option<u16>,
+        path: Vec<u8>,
+        segments: Option<Vec<Vec<u8>>>,
+        query: Option<Vec<u8>>,
+        fragment: Option<Vec<u8>>,
+    }
+
+    fn reading(url: &url::Url) -> Reading {
+        Reading {
+            scheme: url.scheme().to_string(),
+            username: decoded(url.username()),
+            password: url.password().map(decoded),
+            host: url.host_str().map(decoded),
+            port: url.port(),
+            path: decoded(url.path()),
+            segments: url.path_segments().map(|s| s.map(decoded).collect()),
+            query: url.query().map(decoded),
+            fragment: url.fragment().map(decoded),
+        }
+    }
+
+    /// `Uri::parse` respells `s` as a URI that `url` reads as it reads `s`,
+    /// or refuses it, and refuses it only where `url`'s own spelling of what
+    /// it read is read otherwise too.
+    fn check_parse(s: &str) -> Result<(), TestCaseError> {
+        let Ok(reference) = url::Url::parse(s) else {
+            return Ok(());
+        };
+        match Uri::parse(s) {
+            Ok(uri) => {
+                prop_assert_eq!(decoded(uri.as_str()), decoded(reference.as_str()));
+                let back = url::Url::parse(uri.as_str()).expect("respelling still parses");
+                prop_assert_eq!(
+                    reading(&back),
+                    reading(&reference),
+                    "{} is spelt {}",
+                    s,
+                    uri.as_str()
+                );
+            }
+            Err(UriParseError::Reread(spelled)) => {
+                let own = url::Url::parse(reference.as_str()).ok();
+                prop_assert!(
+                    own.is_none_or(|own| reading(&own) != reading(&reference)),
+                    "{} was refused (spelt {}), though url's own spelling {} reads as it",
+                    s,
+                    spelled,
+                    reference.as_str()
+                );
+            }
+            Err(e) => prop_assert!(false, "{} was refused: {}", s, e),
+        }
+        Ok(())
+    }
+
+    /// A URL at the boundary of what `url` re-reads as it first read it: a
+    /// `file:`, other special or non-special scheme; an authority or none,
+    /// its host empty, `localhost`, sub-delims, a drive letter, an escape, an
+    /// IP literal, or beside userinfo or a port; a path of segments after
+    /// `/` or `\` (a separator only in a special scheme) that are often
+    /// empty, dot segments or drive letters, so that removing one leaves a
+    /// drive letter or an empty segment first; then a query or fragment.
+    fn url_at_rereading_boundaries() -> impl Strategy<Value = String> {
+        let scheme = prop::sample::select(vec![
+            "file", "file", "file", "x-y", "x-y", "x-y", "http", "ftp",
+        ]);
+        let host = prop_oneof![
+            3 => prop::sample::select(vec!["h", "!", "$&'()*+,;=", "a.b", "%41", "1.2.3.4", "[::1]"]),
+            1 => prop::sample::select(vec!["", "localhost", "C:", "c|", "`0", "u@h", "u:p@h", "h:1"]),
+        ];
+        let authority = prop_oneof![
+            6 => host.prop_map(|h| format!("//{h}")),
+            2 => Just(String::new()),
+            2 => Just("/.".to_string()),
+        ];
+        let segment = prop_oneof![
+            4 => Just(String::new()),
+            2 => prop::sample::select(vec![".", "..", "%2e", ".%2E"]).prop_map(str::to_string),
+            3 => prop::sample::select(vec!["C:", "C:", "c|", "C%3A"]).prop_map(str::to_string),
+            1 => prop::sample::select(vec!["a", "a:", "1:"]).prop_map(str::to_string),
+            1 => "\\PC{0,3}",
+        ];
+        let separator = prop::sample::select(vec!["/", "/", "/", "\\"]);
+        let path = prop::collection::vec((separator, segment), 0..6);
+        let tail = prop::sample::select(vec!["", "?", "?q", "#f", "?q#f#g"]);
+        (scheme, authority, path, tail).prop_map(|(scheme, authority, path, tail)| {
+            let mut s = format!("{scheme}:{authority}");
+            for (separator, segment) in path {
+                s.push_str(separator);
+                s.push_str(&segment);
+            }
+            s.push_str(tail);
+            s
+        })
+    }
+
+    /// [`url_at_rereading_boundaries`] draws both shapes whose re-reading
+    /// moves, each in about one draw in 60 of a run's 256: a `file:` URL
+    /// whose host `url` drops, refused, and a URL without an authority
+    /// whose path starts with an empty segment, spelt with `/.`.
+    #[test]
+    fn rereading_boundaries_draw_both_moving_shapes() {
+        use proptest::strategy::ValueTree;
+        let mut runner = proptest::test_runner::TestRunner::deterministic();
+        let strategy = url_at_rereading_boundaries();
+        let (mut refused, mut dot_prefixed) = (0, 0);
+        for _ in 0..2560 {
+            let s = strategy.new_tree(&mut runner).unwrap().current();
+            match Uri::parse(&s) {
+                Err(UriParseError::Reread(_)) => refused += 1,
+                Ok(uri) if uri.as_str().split_once(':').unwrap().1.starts_with("/.//") => {
+                    dot_prefixed += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(refused >= 10, "{refused} refused");
+        assert!(dot_prefixed >= 10, "{dot_prefixed} spelt with `/.`");
+    }
+
     proptest! {
         /// A `file:` URI a client sends denotes one path component per
         /// segment, each that segment decoded, or nothing when a segment
@@ -545,24 +827,20 @@ mod tests {
             prop_assert_eq!(decoded(uri.as_str()), decoded(reference.as_str()));
         }
 
-        /// Every string `url` parses becomes a URI denoting the same bytes.
-        ///
-        /// The host is compared decoded, like the path: `url` keeps a
-        /// non-special scheme's host opaque, neither decoding nor encoding
-        /// characters RFC 3986 forbids in a `reg-name`, so ``x-y://`0`` has
-        /// host `` `0 `` and its respelling `x-y://%600` has host `%600`.
+        /// A string `url` parses becomes a URI denoting the same components,
+        /// or is refused only where `url` re-reads its own spelling otherwise
+        /// ([`check_parse`]).
         #[test]
-        fn parse_is_total_over_url(s in "(https?|file|ftp|x-y):(//([a-z0-9.@:]|\\PC){0,10}/)?\\PC{0,32}") {
-            let Ok(reference) = url::Url::parse(&s) else {
-                return Ok(());
-            };
-            let uri = Uri::parse(&s).expect("url accepted the string");
-            prop_assert_eq!(decoded(uri.as_str()), decoded(reference.as_str()));
-            let back = url::Url::parse(uri.as_str()).expect("respelling still parses");
-            prop_assert_eq!(back.scheme(), reference.scheme());
-            prop_assert_eq!(back.host_str().map(decoded), reference.host_str().map(decoded));
-            prop_assert_eq!(back.port(), reference.port());
-            prop_assert_eq!(decoded(back.path()), decoded(reference.path()));
+        fn parse_denotes_what_url_reads(s in "(https?|file|ftp|x-y):(//([a-z0-9.@:]|\\PC){0,10}/)?\\PC{0,32}") {
+            check_parse(&s)?;
+        }
+
+        /// As [`parse_denotes_what_url_reads`], over the URLs whose re-reading
+        /// a removed segment or a host can move
+        /// ([`url_at_rereading_boundaries`]).
+        #[test]
+        fn parse_denotes_what_url_reads_at_rereading_boundaries(s in url_at_rereading_boundaries()) {
+            check_parse(&s)?;
         }
     }
 }
