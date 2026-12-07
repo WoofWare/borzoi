@@ -840,14 +840,19 @@ impl BarePosition {
         BarePosition::TypeAbbrev,
     ];
 
-    /// The lines that write the marker, which is the last `global` in them.
+    /// The lines that write the marker, the last `global` in them that is not
+    /// escaped ([`marker_range`]).
     fn lines(self) -> &'static [&'static str] {
         match self {
             BarePosition::Annotation => &["let f (t : global) = t"],
             BarePosition::Typeof => &["let t = typeof<global>"],
             BarePosition::New => &["let t = new global ()"],
             BarePosition::Inherit => &["type D () =", "    inherit global ()"],
-            BarePosition::Augmentation => &["type global with", "    member _.Extra = 1"],
+            BarePosition::Augmentation => &[
+                "type global with",
+                "    static member Extra = 1",
+                "let e = ``global``.Extra",
+            ],
             BarePosition::Value => &["let v = global"],
             BarePosition::Applied => &["let v = global ()"],
             BarePosition::OpenType => &["open type global", "let v = Zero 5"],
@@ -884,6 +889,7 @@ impl BarePosition {
         match self {
             BarePosition::OpenType | BarePosition::Open => Some("Zero"),
             BarePosition::ModuleAbbrev => Some("A.Zero"),
+            BarePosition::Augmentation => Some("``global``.Extra"),
             _ => None,
         }
     }
@@ -897,6 +903,9 @@ enum BareBinder {
     /// A class ``` ``global`` ``` with a constructor and a static `Zero`,
     /// which is also an attribute.
     Type,
+    /// The same class inheriting nothing, whose statics the walk files by
+    /// its name (an `inherit` suppresses that).
+    Class,
     /// A module ``` ``global`` ``` with a `Zero`.
     Module,
     /// A mutable value ``` ``global`` ```.
@@ -908,9 +917,10 @@ enum BareBinder {
 }
 
 impl BareBinder {
-    const ALL: [BareBinder; 6] = [
+    const ALL: [BareBinder; 7] = [
         BareBinder::None,
         BareBinder::Type,
+        BareBinder::Class,
         BareBinder::Module,
         BareBinder::Value,
         BareBinder::Case,
@@ -924,6 +934,10 @@ impl BareBinder {
             BareBinder::Type => &[
                 "type ``global`` () =",
                 "    inherit System.Attribute ()",
+                "    static member Zero (x : int) = x",
+            ],
+            BareBinder::Class => &[
+                "type ``global`` () =",
                 "    static member Zero (x : int) = x",
             ],
             BareBinder::Module => &["module ``global`` =", "    let Zero (x : int) = x"],
@@ -955,6 +969,19 @@ fn last_range(source: &str, text: &str) -> TextRange {
     )
 }
 
+/// The range of the last `global` in `source` that is not escaped: the raw
+/// keyword, not a ``` ``global`` ``` binder or use.
+fn marker_range(source: &str) -> TextRange {
+    let (start, _) = source
+        .rmatch_indices("global")
+        .find(|(at, _)| !source[..*at].ends_with('`'))
+        .expect("the marker");
+    TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(start + "global".len()).unwrap().into(),
+    )
+}
+
 /// A bare `global`, in every position a long identifier is read, with each
 /// kind of ``` ``global`` ``` binder in scope, in the same file or an earlier
 /// one, graded against FCS.
@@ -965,13 +992,14 @@ fn last_range(source: &str, text: &str) -> TextRange {
 /// is that FCS reports that diagnostic and keeps no use at the marker, so a
 /// cell FCS binds fails here rather than grading vacuously.
 ///
-/// What is graded is the marker and the later use that reads what its line
-/// brought into scope ([`BarePosition::follow_up`]): every answer we give
-/// there but a deferral must agree with one of FCS's records at its range,
-/// which at the marker there is none of. The rest of the file is not: FCS
-/// abandons the declaration that holds the error, so it keeps no record of
-/// its other names (the `typeof` in `typeof<global>`), which says nothing of
-/// what they name.
+/// What is graded is the marker, where every answer but a deferral fails,
+/// and the later use that reads what its line brought into scope
+/// ([`BarePosition::follow_up`]), where every answer but a deferral must
+/// agree with one of FCS's records at its range. The rest of the file is
+/// not: FCS abandons the declaration that holds the error, so it keeps no
+/// record of its other names (the `typeof` in `typeof<global>`), which says
+/// nothing of what they name. Every binder FCS declares, in every file, must
+/// be one the walk interns or declines.
 #[test]
 fn every_bare_marker_declines() {
     let fixture = ensure_global_root_fixture_built();
@@ -997,7 +1025,7 @@ fn every_bare_marker_declines() {
                 }
                 graded.extend(position.lines());
                 let source = graded.join("\n") + "\n";
-                let probe = last_range(&source, "global");
+                let probe = marker_range(&source);
                 let follow_up = position.follow_up().map(|text| last_range(&source, text));
                 files.push(("M.fs".to_string(), source));
                 cells.push((
@@ -1038,17 +1066,31 @@ fn every_bare_marker_declines() {
         }
 
         let proj = resolve_project_files(&project(&rel), &env);
+        failures.extend(unmodelled_project_binder_failures(
+            label, &proj, &written, &fcs,
+        ));
         let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
         let file = proj.file(probe_idx);
+        let overlaps = |range: TextRange, span: TextRange| {
+            range.intersect(span).is_some_and(|i| !i.is_empty())
+        };
         for (range, res) in file
             .resolutions()
             .iter()
             .chain(file.attribute_resolutions())
         {
-            let graded = std::iter::once(probe)
-                .chain(follow_up)
-                .any(|span| range.intersect(*span).is_some_and(|i| !i.is_empty()));
-            if !graded || matches!(res, Resolution::Deferred(_)) {
+            if matches!(res, Resolution::Deferred(_)) {
+                continue;
+            }
+            // Whatever FCS keeps at the marker in recovery, a definition
+            // included, no answer of ours there is right.
+            if overlaps(*range, *probe) {
+                failures.push(format!(
+                    "  {label} [COMMITS THE MARKER at {range:?}]\n    ours: {res:?}\n    files: {files:?}"
+                ));
+                continue;
+            }
+            if !follow_up.is_some_and(|span| overlaps(*range, span)) {
                 continue;
             }
             let (start, end) = (usize::from(range.start()), usize::from(range.end()));

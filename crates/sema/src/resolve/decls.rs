@@ -2229,6 +2229,12 @@ impl Resolver<'_> {
     /// requires qualified access, a declining mark for its name enters scope
     /// here, in both namespaces a case occupies, and an `open` of the module,
     /// here or in a later file, declines the name.
+    ///
+    /// A bare `global` target names no type, so it always takes this path,
+    /// and its mark is published under `global`, the name an escaped
+    /// ``` ``global`` ``` also has, where FCS names the case `` `global` ``:
+    /// a later ``` ``global`` ``` use in its scope declines where FCS binds
+    /// it, a sound over-decline in a file FCS rejects (#1397).
     fn decline_abbreviation_case(&mut self, defn: &TypeDefn) {
         let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr() else {
             return;

@@ -4499,9 +4499,10 @@ impl<'a> Resolver<'a> {
     /// **single-ident head naming a type of the current container** is filed —
     /// with the augmentation's own position as the entries' visibility start
     /// (its members do not exist before it: FCS `FS0039`, probe M4a). Any other
-    /// head — dotted (`type A.B with …`), or a module-housed optional extension
-    /// of an outer type (whose visibility is scope-dependent, probes M5a/M5b) —
-    /// lands in [`Indexes::unindexed_augmented_names`](crate::resolve::indexes::Indexes::unindexed_augmented_names) instead, suppressing member
+    /// head — dotted (`type A.B with …`), a bare `global`, which names no type
+    /// ([`split_root`]), or a module-housed optional extension of an outer
+    /// type (whose visibility is scope-dependent, probes M5a/M5b) — lands in
+    /// [`Indexes::unindexed_augmented_names`](crate::resolve::indexes::Indexes::unindexed_augmented_names) instead, suppressing member
     /// *emission* for that type name file-wide (the unfiled members could
     /// overload an indexed one).
     pub(super) fn index_augmentation_members(&mut self, defn: &TypeDefn) {
@@ -4510,7 +4511,7 @@ impl<'a> Resolver<'a> {
         };
         let segs: Vec<SyntaxToken> = li.idents().collect();
         let visible_from = defn.syntax().text_range().start();
-        if let [seg] = segs.as_slice() {
+        if let Ok((Rooting::Relative, [seg])) = split_root(&segs) {
             let type_key = id_text(seg).to_string();
             if self
                 .index
