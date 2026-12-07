@@ -14,17 +14,20 @@
 //! bound, so a reader that copies per row fails as an allocation past it
 //! rather than by taking the memory.
 //!
-//! The buffer the blobs share holds the blobs of the attributes the image
-//! holds and no others: an attribute row whose parent never reaches the image
-//! keeps nothing of its blob alive, whether no builder takes it (the parameter
-//! of a method whose signature did not decode) or a builder takes it and the
-//! image then drops what holds it (the generic parameter of a method no type
-//! owns).
+//! What each fixture's parse retains is held to [`check_retained`]: every
+//! kept row reads back as exactly its encoded blob, and the buffer the blobs
+//! share is exactly the kept blobs, so an attribute row whose parent never
+//! reaches the image keeps nothing of its blob alive, whether no builder takes
+//! it (the parameter of a method whose signature did not decode) or a builder
+//! takes it and the image then drops what holds it (the generic parameter of a
+//! method no type owns).
 
 use std::time::Duration;
 
 use borzoi_assembly::Ecma335Assembly;
-use borzoi_assembly::test_support::{held_attribute_bytes, type_attribute_blobs};
+use borzoi_assembly::test_support::{
+    assembly_attribute_blobs, held_attribute_bytes, type_attribute_blobs,
+};
 use borzoi_oracle_harness::alloc_limit;
 use borzoi_oracle_harness::stack_probe::{self, Limited};
 
@@ -53,9 +56,67 @@ const CASE_TIMEOUT: Duration = Duration::from_secs(300);
 const SHARED_ROWS: usize = 256;
 const SHARED_BLOB_BYTES: usize = 256 * 1024;
 
-/// The encoded blob every row of the `shared_attribute_blob` shape names.
-fn shared_blob() -> Vec<u8> {
-    string_attribute_blob(&[b'x'; SHARED_BLOB_BYTES])
+/// The `CustomAttribute` value blob (II.23.3) of a constructor taking one
+/// string, called with `arg` and no named arguments: the prolog, `arg` as a
+/// `SerString` (its length compressed as II.23.2 says), and a zero
+/// `NumNamed`. Every fixture here encodes its attributes this way.
+fn string_attribute_blob(arg: &[u8]) -> Vec<u8> {
+    let len = u32::try_from(arg.len()).expect("a length under 2^29");
+    let mut blob = vec![0x01, 0x00];
+    match len {
+        0..0x80 => blob.push(len as u8),
+        0x80..0x4000 => blob.extend_from_slice(&(0x8000 | len as u16).to_be_bytes()),
+        0x4000..0x2000_0000 => blob.extend_from_slice(&(0xC000_0000 | len).to_be_bytes()),
+        _ => panic!("no compressed length for {len}"),
+    }
+    blob.extend_from_slice(arg);
+    blob.extend_from_slice(&[0x00, 0x00]);
+    blob
+}
+
+/// What a parse retained of its attribute blobs, against what it should:
+/// `kept` are the blobs of the rows the image holds, as the parse reads them
+/// back, and `expected` their encoded blobs, row for row; `buffer` is the
+/// buffer every blob is read through. It holds when
+///
+/// - each kept row reads back as exactly its expected blob, and
+/// - the buffer is exactly the concatenation of the distinct expected blobs,
+///   each once, so it holds no byte of any other row's blob.
+///
+/// The second reading is exact for these fixtures, whose kept rows name one
+/// blob each and no two blobs overlap or sit out of row order in the heap.
+fn check_retained(kept: &[&[u8]], expected: &[&[u8]], buffer: &[u8]) -> Result<(), String> {
+    if kept.len() != expected.len() {
+        return Err(format!(
+            "{} rows kept, {} expected",
+            kept.len(),
+            expected.len()
+        ));
+    }
+    for (row, (&k, &e)) in kept.iter().zip(expected).enumerate() {
+        if k != e {
+            return Err(format!(
+                "row {row} reads back {} bytes that are not its {}-byte blob",
+                k.len(),
+                e.len()
+            ));
+        }
+    }
+    let mut distinct: Vec<&[u8]> = Vec::new();
+    for &e in expected {
+        if !distinct.contains(&e) {
+            distinct.push(e);
+        }
+    }
+    let concatenated = distinct.concat();
+    if buffer != concatenated {
+        return Err(format!(
+            "the shared buffer holds {} bytes that are not the {} of the kept blobs",
+            buffer.len(),
+            concatenated.len()
+        ));
+    }
+    Ok(())
 }
 
 #[test]
@@ -90,17 +151,10 @@ fn parse_holds_a_shared_attribute_blob_once() {
                 "parsing held {} bytes past the file, more than {bound}",
                 report.peak
             );
-            // The measured parse kept every row, each reading back as exactly
-            // the shared blob: a reader that dropped or merged rows, or kept
-            // part of the blob, would hold less without sharing anything.
-            assert_eq!(
-                report.rows, SHARED_ROWS,
-                "the attribute rows the parse kept"
-            );
-            assert_eq!(
-                report.exact, SHARED_ROWS,
-                "the kept attributes whose blob is exactly the shared one"
-            );
+            // The measured parse is the one whose retention is checked: a
+            // reader that dropped or merged rows, or kept part of the blob,
+            // would hold less without sharing anything.
+            assert_eq!(report.retained, "ok", "what the measured parse retained");
         }
         Limited::OutOfMemory => panic!(
             "parsing a {}-byte assembly whose {SHARED_ROWS} attribute rows share one blob \
@@ -125,41 +179,42 @@ fn probe_child() {
     let view = Ecma335Assembly::parse(&bytes).expect("the fixture parses");
     let peak = alloc_limit::peak_bytes() - baseline;
     alloc_limit::limit_live_bytes(usize::MAX);
-    let kept = type_attribute_blobs(&view, "", "Subject");
-    let expected = shared_blob();
+    let blob = string_attribute_blob(&[b'x'; SHARED_BLOB_BYTES]);
+    let retained = check_retained(
+        &type_attribute_blobs(&view, "", "Subject"),
+        &[blob.as_slice(); SHARED_ROWS],
+        &held_attribute_bytes(&view),
+    );
     let report = Report {
         peak,
-        rows: kept.len(),
-        exact: kept.iter().filter(|&&b| b == expected.as_slice()).count(),
+        retained: retained.err().unwrap_or_else(|| "ok".to_owned()),
     };
     stack_probe::report(&report.spell());
 }
 
-/// What the child saw: the most it held past the file while parsing, the
-/// attribute rows that parse kept on `Subject`, and how many of them read back
-/// as exactly the shared blob.
+/// What the child saw: the most it held past the file while parsing, and
+/// what [`check_retained`] made of what that parse retained (`ok`, or why
+/// not).
 struct Report {
     peak: usize,
-    rows: usize,
-    exact: usize,
+    retained: String,
 }
 
 impl Report {
     fn spell(&self) -> String {
-        format!("peak={} rows={} exact={}", self.peak, self.rows, self.exact)
+        format!("peak={} retained={}", self.peak, self.retained)
     }
 
     fn read(facts: &str) -> Self {
-        let field = |key: &str| -> usize {
-            facts
-                .split(' ')
-                .find_map(|kv| kv.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
-                .unwrap_or_else(|| panic!("no {key} in the report {facts:?}"))
-        };
+        let (peak, retained) = facts
+            .strip_prefix("peak=")
+            .and_then(|rest| rest.split_once(" retained="))
+            .unwrap_or_else(|| panic!("a malformed report {facts:?}"));
         Self {
-            peak: field("peak"),
-            rows: field("rows"),
-            exact: field("exact"),
+            peak: peak
+                .parse()
+                .unwrap_or_else(|_| panic!("a malformed peak in {facts:?}")),
+            retained: retained.to_owned(),
         }
     }
 }
@@ -169,43 +224,31 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// The `CustomAttribute` value blob (II.23.3) of a constructor taking one
-/// string, called with `arg` and no named arguments: the prolog, `arg` as a
-/// `SerString` (its length compressed as II.23.2 says), and a zero
-/// `NumNamed`.
-fn string_attribute_blob(arg: &[u8]) -> Vec<u8> {
-    let len = u32::try_from(arg.len()).expect("a length under 2^29");
-    let mut blob = vec![0x01, 0x00];
-    match len {
-        0..0x80 => blob.push(len as u8),
-        0x80..0x4000 => blob.extend_from_slice(&(0x8000 | len as u16).to_be_bytes()),
-        0x4000..0x2000_0000 => blob.extend_from_slice(&(0xC000_0000 | len).to_be_bytes()),
-        _ => panic!("no compressed length for {len}"),
-    }
-    blob.extend_from_slice(arg);
-    blob.extend_from_slice(&[0x00, 0x00]);
-    blob
-}
-
 /// Parse the MetadataEmitter's `shape`, whose image holds one attribute, an
-/// `Example.Opaque(kept)`, and whose heap also holds the blob of an
-/// `Example.Opaque(dropped)` on a parent the image does not hold. The buffer
-/// the attribute blobs share is the kept blob, byte for byte.
-fn assert_holds_only_kept(shape: &str, kept: &[u8], dropped: &[u8]) {
+/// `Example.Opaque(kept)` that `read_kept` reads back, and whose heap also
+/// holds the blob of an `Example.Opaque(dropped)` on a parent the image does
+/// not hold; hold the parse to [`check_retained`].
+fn assert_holds_only_kept(
+    shape: &str,
+    read_kept: fn(&Ecma335Assembly) -> Vec<&[u8]>,
+    kept: &[u8],
+    dropped: &[u8],
+) {
     let bytes = common::emit_metadata_fixture(shape);
-    let (kept, dropped) = (string_attribute_blob(kept), string_attribute_blob(dropped));
-    // Both blobs are in the file's heap, so a buffer of every row's blob would
-    // hold the dropped one.
+    // The dropped blob is in the file's heap, so a buffer of every row's blob
+    // would hold it.
     assert!(
-        contains(&bytes, &kept) && contains(&bytes, &dropped),
-        "{shape}"
+        contains(&bytes, &string_attribute_blob(dropped)),
+        "{shape}: the fixture has no dropped blob to keep out"
     );
     let view = Ecma335Assembly::parse(&bytes).expect("the fixture parses");
-    assert_eq!(
-        held_attribute_bytes(&view),
-        kept,
-        "{shape}: the buffer holds the kept attribute's blob and nothing else"
+    let kept = string_attribute_blob(kept);
+    let retained = check_retained(
+        &read_kept(&view),
+        &[kept.as_slice()],
+        &held_attribute_bytes(&view),
     );
+    assert_eq!(retained, Ok(()), "{shape}");
 }
 
 /// No builder takes the attribute: its parameter belongs to a method whose
@@ -214,6 +257,7 @@ fn assert_holds_only_kept(shape: &str, kept: &[u8], dropped: &[u8]) {
 fn parse_keeps_no_blob_of_an_attribute_no_builder_takes() {
     assert_holds_only_kept(
         "omitted_param_attribute",
+        |view| type_attribute_blobs(view, "", "Host"),
         b"retained-type-attribute",
         b"omitted-parameter-attribute",
     );
@@ -225,6 +269,7 @@ fn parse_keeps_no_blob_of_an_attribute_no_builder_takes() {
 fn parse_keeps_no_blob_of_an_attribute_taken_then_dropped() {
     assert_holds_only_kept(
         "ownerless_generic_param_attribute",
+        assembly_attribute_blobs,
         b"retained-assembly-attribute",
         b"dropped-generic-parameter-attribute",
     );

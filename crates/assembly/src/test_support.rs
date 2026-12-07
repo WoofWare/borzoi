@@ -174,6 +174,17 @@ pub fn type_attribute_blobs<'a>(
     ty.attributes.iter().map(|a| a.blob.bytes()).collect()
 }
 
+/// The custom-attribute `Value` blobs that the parse `view` keeps on its
+/// assembly, in row order. It is for a test that must see which attribute
+/// rows the reader kept, which the projection does not show.
+pub fn assembly_attribute_blobs(view: &crate::Ecma335Assembly) -> Vec<&[u8]> {
+    view.image()
+        .assembly_attributes
+        .iter()
+        .map(|a| a.blob.bytes())
+        .collect()
+}
+
 /// The bytes of the buffer that every attribute blob of the parse `view`
 /// shares: the union of the `#Blob` heap ranges of the attributes the image
 /// holds. It is for a test that must see which blobs a parse kept.
