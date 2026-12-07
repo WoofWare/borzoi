@@ -55,11 +55,15 @@
 //! 3. **The certified domain.** The gate reads a cell's `open` as enumerated
 //!    exactly when its form is certified ([`certified`]).
 //!
-//! [`liveness`] pins the cells FCS must bind, so a fixture that stops
-//! producing extensions fails rather than passing vacuously.
+//! FCS's verdict on every cell's call (it binds the extension, picks the
+//! intrinsic, or types nothing) is pinned in the exact manifest
+//! `tests/manifests/infer_assembly_extension_grid.txt`, so a fixture that
+//! stops producing extensions on any cell fails rather than passing
+//! vacuously.
 
 use std::path::Path;
 
+use crate::common::corpus_manifest::{manifest_path, regenerate};
 use crate::common::ext_scope::{Probe, check_files};
 use crate::common::{
     ensure_ext_assembly_grid_auto_built, ensure_ext_assembly_grid_auto_internal_built,
@@ -73,6 +77,7 @@ use borzoi_assembly::{
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_oracle_harness::manifest::{Manifest, compare_described, update_requested};
 use borzoi_oracle_harness::par_map::par_map;
 use borzoi_sema::{
     AssemblyEnv, ProjectFile, SourceFile, SyntaxRecovery, qualified_names, resolve_project_files,
@@ -1221,32 +1226,35 @@ fn control_source(n: usize) -> (String, Probe) {
     )
 }
 
-/// The cells FCS must bind to the extension: the plain shape of each kind
-/// and style, under every [`Renamed`], reached by an `open` of what holds it
-/// (or, for a C#-style container in a namespace, from inside that
-/// namespace). A fixture that stops producing extensions fails here instead
-/// of passing vacuously. A `[<CompiledName>]` moves the metadata name off the
-/// one a call spells (#892), so the renamed cells are pinned too. A
-/// [`Renamed::Shared`] cell exists only under `[<CompilerGenerated>]` (its
-/// extension is the one the reader hides), so it is pinned there.
-fn liveness(cell: Cell) -> bool {
-    let plain_synth = match cell.renamed {
-        Renamed::Shared => Synth::Yes,
-        Renamed::No | Renamed::Yes | Renamed::Witness => Synth::No,
-    };
-    cell.drop == Drop::No
-        && cell.target == Target::Receiver
-        && cell.container == Container::Plain
-        && cell.synth == plain_synth
-        && match cell.style {
-            Style::CsMarked => {
-                cell.home == Home::Namespace
-                    && matches!(cell.reach, Reach::OpenNamespace | Reach::Enclosing)
-                    && (cell.kind == Kind::Method || cell.attr_on == AttrOn::Accessor)
-            }
-            Style::FsOptional => cell.home == Home::Module && cell.reach == Reach::OpenModule,
-            Style::CsUnmarked => false,
-        }
+/// The manifest key of `cell`: its variant of each dimension, in [`Cell`]'s
+/// field order (the pattern names every field, so a new dimension must join
+/// the key).
+fn cell_key(cell: Cell) -> String {
+    let Cell {
+        style,
+        kind,
+        attr_on,
+        renamed,
+        target,
+        container,
+        synth,
+        home,
+        reach,
+        drop,
+    } = cell;
+    format!(
+        "{style:?}/{kind:?}/{attr_on:?}/{renamed:?}/{target:?}/{container:?}/{synth:?}/{home:?}/{reach:?}/{drop:?}"
+    )
+}
+
+/// FCS's verdict on a cell's call, from the type it gives the call: the
+/// intrinsic's `System.Boolean`, another type (the extension's), or none.
+fn fcs_verdict(fcs: Option<&str>) -> String {
+    match fcs {
+        None => "untyped".to_string(),
+        Some("System.Boolean") => "intrinsic".to_string(),
+        Some(t) => format!("binds {t}"),
+    }
 }
 
 #[test]
@@ -1274,6 +1282,7 @@ fn the_gate_declines_every_extension_fcs_binds_through_an_assembly() {
     let mut bound = 0usize;
     let mut graded = 0usize;
     let mut controls = 0usize;
+    let mut verdicts = Vec::new();
     let chunks = fcs_projects(&cells);
     let results = par_map(chunks.len(), |i| {
         let ((assembly, drop), mine) = &chunks[i];
@@ -1346,10 +1355,12 @@ fn the_gate_declines_every_extension_fcs_binds_through_an_assembly() {
             .map(|(_, outcome)| outcome);
         for (&(n, cell), outcome) in mine.iter().zip(cells_calls) {
             let label = format!("C{n} {cell:?}");
+            verdicts.push(format!(
+                "{}\t{}",
+                cell_key(cell),
+                fcs_verdict(outcome.fcs.as_deref())
+            ));
             let Some(fcs) = outcome.fcs.as_deref() else {
-                if liveness(cell) {
-                    failures.push(format!("{label}: FCS typed nothing at a cell it must bind"));
-                }
                 continue;
             };
             if outcome.opens_unenumerated == certified(cell) {
@@ -1367,11 +1378,6 @@ fn the_gate_declines_every_extension_fcs_binds_through_an_assembly() {
                     outcome.ours
                 ));
             }
-            if liveness(cell) && !binds {
-                failures.push(format!(
-                    "{label}: FCS must bind the extension, and types `{fcs}`"
-                ));
-            }
         }
     }
     eprintln!(
@@ -1379,6 +1385,20 @@ fn the_gate_declines_every_extension_fcs_binds_through_an_assembly() {
         cells.len()
     );
     assert!(controls > 0, "no control call was graded");
+    let manifest = Manifest::from_entries(verdicts).expect("one verdict per cell");
+    if let Err(moved) = compare_described(
+        &manifest_path("infer_assembly_extension_grid"),
+        &manifest,
+        "FCS's verdict on each cell's call: `binds <type>` (the extension), `intrinsic`\n\
+         (the receiver's `System.Boolean` method) or `untyped`. A cell's key is its\n\
+         style/kind/attr_on/renamed/target/container/synth/home/reach/drop.",
+        &regenerate(
+            "infer_assembly_extension_grid::the_gate_declines_every_extension_fcs_binds_through_an_assembly",
+        ),
+        update_requested(),
+    ) {
+        failures.push(moved);
+    }
     assert!(
         failures.is_empty(),
         "{} failures:\n{}",
