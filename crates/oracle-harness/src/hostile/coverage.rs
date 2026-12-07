@@ -563,6 +563,16 @@ pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
                             path.display()
                         )),
                         Ok(pinned) => {
+                            if let Some(e) =
+                                pinned.entries().iter().find(|e| manifest::key_of(e) == *e)
+                            {
+                                problems.push(format!(
+                                    "{}'s census {:?} has an unkeyed entry {e:?}, and \
+                                     .gitattributes gives its manifest to the keyed merge \
+                                     driver: rerun the census.",
+                                    row.path, declared.census
+                                ));
+                            }
                             let keys: BTreeSet<String> = pinned
                                 .entries()
                                 .iter()
@@ -586,11 +596,56 @@ pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
             }
         }
     }
+    problems.extend(undeclared_census_manifests(workspace, &census_owner));
     if problems.is_empty() {
         Ok(coverage)
     } else {
         Err(problems)
     }
+}
+
+/// A problem for each `<name>.txt` under a crate's `tests/manifests/hostile/`
+/// that is not the manifest of a census in `declared` (keyed by crate and
+/// census). `.gitattributes` gives every such file to the keyed merge driver,
+/// and [`check`] holds only a declared census's manifest to being keyed.
+fn undeclared_census_manifests(
+    workspace: &Path,
+    declared: &BTreeMap<(String, String), &str>,
+) -> Vec<String> {
+    let crates = workspace.join("crates");
+    let mut problems = Vec::new();
+    let mut krates: Vec<_> = std::fs::read_dir(&crates)
+        .unwrap_or_else(|e| panic!("read {}: {e}", crates.display()))
+        .map(|entry| entry.expect("crates/ entry").file_name())
+        .collect();
+    krates.sort();
+    for krate in krates {
+        let krate = krate.into_string().expect("UTF-8 crate name");
+        let dir = crates.join(&krate).join("tests/manifests/hostile");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .map(|entry| {
+                let name = entry.expect("hostile manifest entry").file_name();
+                name.into_string().expect("UTF-8 manifest name")
+            })
+            .collect();
+        names.sort();
+        for name in names {
+            let Some(census) = name.strip_suffix(".txt") else {
+                continue;
+            };
+            if !declared.contains_key(&(krate.clone(), census.to_owned())) {
+                problems.push(format!(
+                    "crates/{krate}/tests/manifests/hostile/{name} is the manifest of no census \
+                     boundaries.tsv declares, and .gitattributes gives it to the keyed merge \
+                     driver: delete it, or declare its census."
+                ));
+            }
+        }
+    }
+    problems
 }
 
 #[cfg(test)]
@@ -782,6 +837,51 @@ mod tests {
             problems[1].contains("never names its census"),
             "{problems:?}"
         );
+    }
+
+    /// `.gitattributes` gives every `.txt` under a crate's
+    /// `tests/manifests/hostile/` to the keyed merge driver, so each must be a
+    /// declared census's manifest, every entry keyed.
+    #[test]
+    fn every_census_manifest_is_a_declared_census_keyed() {
+        let table = "crates/demo/tests/x.rs\tdraws\tdemo_changes=change\n";
+        let manifest = manifest_for(&[Kind::FsChange]);
+        let orphan = workspace_of(&[
+            ("tests/x.rs", DRAWING),
+            ("tests/manifests/hostile/demo_changes.txt", &manifest),
+            ("tests/manifests/hostile/renamed.txt", "plain\n"),
+            ("tests/manifests/hostile/notes.md", "not a census\n"),
+        ]);
+        let problems = check(orphan.path(), table).unwrap_err();
+        assert_eq!(
+            problems,
+            [
+                "crates/demo/tests/manifests/hostile/renamed.txt is the manifest of no census \
+              boundaries.tsv declares, and .gitattributes gives it to the keyed merge driver: \
+              delete it, or declare its census."
+            ]
+        );
+
+        // An entry whose whole text is an owed key is unkeyed, though its
+        // key set matches.
+        let unkeyed = format!(
+            "{}\n",
+            manifest_keys(&Declared {
+                harness: "crates/demo/tests/x.rs".into(),
+                census: "demo_changes".into(),
+                kinds: [Kind::FsChange].into_iter().collect(),
+            })
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join("\n")
+        );
+        let bare = workspace_of(&[
+            ("tests/x.rs", DRAWING),
+            ("tests/manifests/hostile/demo_changes.txt", &unkeyed),
+        ]);
+        let problems = check(bare.path(), table).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("has an unkeyed entry"), "{problems:?}");
     }
 
     #[test]

@@ -1056,17 +1056,12 @@ mod tests {
     /// The merge driver only knows an item by its key, so every manifest
     /// `.gitattributes` gives it must key every entry: an unkeyed line both
     /// sides rewrote would merge to both new lines rather than conflict.
-    /// Which files it gives the driver is Git's answer, over every file
-    /// `git ls-files` lists, tracked or not yet added.
+    /// Which files it gives the driver is Git's answer ([`routed_manifests`]).
     #[test]
     fn every_merge_driver_manifest_is_keyed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let files = listed_files(&root);
         let mut named = 0;
-        for (path, value) in merge_attributes(&root, &files) {
-            if value != "borzoi-manifest" {
-                continue;
-            }
+        for path in routed_manifests(&root) {
             let text = std::fs::read_to_string(root.join(&path))
                 .unwrap_or_else(|e| panic!("{path}, named in .gitattributes: {e}"));
             let manifest =
@@ -1085,20 +1080,21 @@ mod tests {
     const HOSTILE_CENSUS_PATTERN: &str = "crates/*/tests/manifests/hostile/*.txt";
 
     /// The `.gitattributes` lines in `attributes` that give the driver a
-    /// pattern which reaches no file, read against the checkout at `root`. A
-    /// literal pattern must name a file there, by its path from the root; the
-    /// only wildcard pattern allowed is [`HOSTILE_CENSUS_PATTERN`]. Every other
-    /// line naming the driver is reported: a pattern this cannot match the way
-    /// Git does is refused rather than approximated.
-    fn dead_driver_lines(root: &Path, attributes: &str) -> Vec<String> {
+    /// pattern which reaches no file, given the files Git `routed` to it. A
+    /// literal pattern must be, character for character, the path of a routed
+    /// file as `git ls-files` spells it; the only wildcard pattern allowed is
+    /// [`HOSTILE_CENSUS_PATTERN`]. Every other line naming the driver is
+    /// reported: a pattern Git does not read as the path it spells (a
+    /// wildcard character, a quoted or negated pattern) is refused rather than
+    /// approximated.
+    fn dead_driver_lines(attributes: &str, routed: &BTreeSet<String>) -> Vec<String> {
         driver_lines(attributes)
             .into_iter()
             .filter(|(_, pattern)| {
                 let reaches = *pattern == HOSTILE_CENSUS_PATTERN
-                    || (!pattern.starts_with(['/', '"', '!'])
+                    || (!pattern.starts_with(['"', '!'])
                         && !pattern.contains(['*', '?', '[', '\\'])
-                        && pattern.contains('/')
-                        && root.join(pattern).is_file());
+                        && routed.contains(*pattern));
                 !reaches
             })
             .map(|(line, _)| line.to_string())
@@ -1128,7 +1124,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let attributes =
             std::fs::read_to_string(root.join(".gitattributes")).expect(".gitattributes");
-        let dead = dead_driver_lines(&root, &attributes);
+        let dead = dead_driver_lines(&attributes, &routed_manifests(&root));
         assert!(
             dead.is_empty(),
             "these .gitattributes lines give the merge driver no file (name each \
@@ -1139,64 +1135,68 @@ mod tests {
         assert!(lines >= 2, "only {lines} lines name the driver");
     }
 
-    /// [`dead_driver_lines`] reports a directory, a missing file, an unknown
-    /// wildcard and a spelling it does not match, and passes a file named by
-    /// its path and the census pattern.
+    /// [`dead_driver_lines`] passes the census pattern and a routed file's
+    /// exact path, and reports every other line naming the driver: one that
+    /// spells a routed file another way, names a directory or a file Git did
+    /// not route, or that Git does not read as the path it spells, even where
+    /// a file of that literal name was routed.
     #[test]
-    fn dead_driver_lines_reports_each_line_that_names_no_file() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let dead = [
-            "crates/cst/tests/manifests merge=borzoi-manifest",
-            "crates/cst/tests/manifests/ merge=borzoi-manifest",
-            "crates/cst/tests/manifests/parser_corpus_renamed.txt merge=borzoi-manifest",
-            "crates/cst/tests/manifests/*.txt merge=borzoi-manifest",
-            "/crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
-            "\"crates/cst/tests/manifests/parser_corpus.txt\" merge=borzoi-manifest",
-            "parser_corpus.txt merge=borzoi-manifest",
-        ];
-        let live = [
-            "crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
-            "crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest",
-            "# crates/cst/tests/manifests merge=borzoi-manifest",
-            "crates/cst/tests/manifests -diff",
-        ];
-        let text: String = dead.iter().chain(&live).map(|l| format!("{l}\n")).collect();
-        assert_eq!(dead_driver_lines(&root, &text), dead);
-
-        // Git does not read these patterns as the file they spell (a wildcard
-        // character, an unanchored name, a quoted or negated pattern, a path
-        // from the file system's root), so each is refused even where that
-        // file exists.
-        let dir = tempfile::tempdir().expect("tempdir");
-        let files = [
-            "m/plain.txt",
+    fn dead_driver_lines_reports_each_line_that_names_no_routed_file() {
+        let routed: BTreeSet<String> = [
+            "crates/cst/tests/manifests/parser_corpus.txt",
+            "top.txt",
             "m/p*.txt",
             "m/p?.txt",
             "m/p[1].txt",
             "m/p\\q.txt",
-            "top.txt",
             "\"m/plain.txt\"",
             "!m/plain.txt",
+        ]
+        .map(str::to_string)
+        .into();
+        let dead = [
+            "./crates/cst/tests/manifests/parser_corpus.txt",
+            "crates//cst/tests/manifests/parser_corpus.txt",
+            "crates/cst/tests/./manifests/parser_corpus.txt",
+            "crates/cst/../cst/tests/manifests/parser_corpus.txt",
+            "/crates/cst/tests/manifests/parser_corpus.txt",
+            "crates/cst/tests/manifests",
+            "crates/cst/tests/manifests/",
+            "crates/cst/tests/manifests/parser_corpus_renamed.txt",
+            "crates/cst/tests/manifests/debris_grid.txt",
+            "crates/cst/tests/manifests/*.txt",
+            "m/p*.txt",
+            "m/p?.txt",
+            "m/p[1].txt",
+            "m/p\\q.txt",
+            "\"m/plain.txt\"",
+            "!m/plain.txt",
+        ]
+        .map(|p| format!("{p} merge=borzoi-manifest"));
+        let live = [
+            "crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
+            "top.txt merge=borzoi-manifest",
+            "crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest",
+            "# crates/cst/tests/manifests merge=borzoi-manifest",
+            "crates/cst/tests/manifests -diff",
         ];
-        for name in files {
-            let path = dir.path().join(name);
-            std::fs::create_dir_all(path.parent().expect("parent")).expect("dir");
-            std::fs::write(path, "").expect("fixture file");
-        }
-        let absolute = format!("{}/m/plain.txt", dir.path().display());
-        assert!(absolute.starts_with('/') && Path::new(&absolute).is_file());
-        let refused: Vec<&str> = files[1..]
+        let text: String = dead
             .iter()
-            .copied()
-            .chain([absolute.as_str()])
+            .map(String::as_str)
+            .chain(live)
+            .map(|l| format!("{l}\n"))
             .collect();
-        let line = |p: &str| format!("{p} merge=borzoi-manifest");
-        let text: String = std::iter::once(files[0])
-            .chain(refused.iter().copied())
-            .map(|p| line(p) + "\n")
-            .collect();
-        let want: Vec<String> = refused.iter().map(|p| line(p)).collect();
-        assert_eq!(dead_driver_lines(dir.path(), &text), want);
+        assert_eq!(dead_driver_lines(&text, &routed), dead);
+    }
+
+    /// The files Git gives the merge driver in the checkout at `root`: each
+    /// [`listed_files`] path whose `merge` attribute is `borzoi-manifest`.
+    fn routed_manifests(root: &Path) -> BTreeSet<String> {
+        merge_attributes(root, &listed_files(root))
+            .into_iter()
+            .filter(|(_, value)| value == "borzoi-manifest")
+            .map(|(path, _)| path)
+            .collect()
     }
 
     /// The files `git ls-files` lists in the checkout at `root`, tracked or
