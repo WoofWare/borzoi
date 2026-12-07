@@ -104,7 +104,26 @@ fn nullness_from_b_var(tag_b: u8, context: &'static str) -> Result<Nullness, Imp
 /// rejects out-of-range stamps before the linked body is reached — and
 /// `ERefNonLocal` (tag 1) checks its index against the phase-2 `nlerefs`
 /// table, so a `PickledTcRef::NonLocal` always dereferences safely.
+///
+/// A local stamp read here must end up linked
+/// ([`PhaseOneState::tycon_must_link`]); only [`read_attribute_class_tcref`]
+/// reads one that need not.
 pub(crate) fn read_tcref(state: &mut PhaseOneState<'_>) -> Result<PickledTcRef, ImportError> {
+    let tcref = read_attribute_class_tcref(state)?;
+    if let PickledTcRef::Local(stamp) = tcref {
+        state.tycon_must_link[stamp as usize] = true;
+    }
+    Ok(tcref)
+}
+
+/// [`read_tcref`] for an attribute's class (`u_attrib`'s first field). A
+/// local stamp read here may stay unlinked, as fsc writes for an
+/// assembly-level attribute whose class the same assembly declares; a reader
+/// of an attribute takes an unlinked class for no class it recognises
+/// ([`crate::fsharp_pickle::model::PickledTycons`]).
+pub(crate) fn read_attribute_class_tcref(
+    state: &mut PhaseOneState<'_>,
+) -> Result<PickledTcRef, ImportError> {
     let tag = state.reader.read_byte("u_tcref tag")?;
     match tag {
         0 => {
@@ -725,6 +744,23 @@ mod tests {
         let mut s = PhaseOneState::with_capacities(PickleReader::new(&bytes), 16, 0, 0);
         assert_eq!(read_tcref(&mut s).unwrap(), PickledTcRef::Local(7));
         assert!(s.reader.is_eof());
+    }
+
+    /// A local entity reference anywhere but an attribute's class must name a
+    /// linked slot: one left unlinked refuses the signature, since its readers
+    /// (types, member parents, val references) would follow it.
+    #[test]
+    fn a_followed_tcref_to_an_unlinked_slot_refuses() {
+        let bytes = [b(0), b(0)];
+        let mut s = PhaseOneState::with_capacities(PickleReader::new(&bytes), 1, 0, 0);
+        assert_eq!(read_tcref(&mut s).unwrap(), PickledTcRef::Local(0));
+        match s.finalize() {
+            Err(ImportError::OsgnSlotNotLinked {
+                kind: "tycons",
+                index: 0,
+            }) => {}
+            other => panic!("expected an unlinked-tycon refusal, got {other:?}"),
+        }
     }
 
     #[test]

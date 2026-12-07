@@ -339,6 +339,19 @@ const VAL_IS_EXTENSION_MEMBER: i64 = 0b1_0000_0000;
 pub fn pickled_rows(
     pickled: &PickledCcu,
 ) -> Result<(Vec<PickledEntityRow>, Vec<ExtensionRow>), String> {
+    // An unlinked tycon slot is an attribute's class (the decoder refuses one
+    // any other reference names), whose path this scan cannot give. Rather
+    // than tell which rows' facts would need that path, the whole layer
+    // declines. That is more than it must: FCS's census lists every entity of
+    // an assembly whose only unlinked class is an assembly-level attribute's
+    // (the F# fact matrix's DLL) without error. #1365 tracks the narrowing.
+    if let Some(index) =
+        (0..pickled.tables.tycons.len() as u32).find(|&i| pickled.tables.tycons.get(i).is_err())
+    {
+        return Err(format!(
+            "the pickle's tycon slot {index} is an attribute class no declaration links"
+        ));
+    }
     // Every entity's full logical path, so an attribute whose type the
     // assembly itself declares (a `Local` tcref, as FSharp.Core's own
     // `[<AutoOpen>]` is) is read as surely as a non-local one.

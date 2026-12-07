@@ -96,8 +96,9 @@ const PICKLE_WALK_STACK_BYTES: usize = 64 * 1024 * 1024;
 /// Phase 6b4 returns a fully-walked `PickledCcu`: the phase-2 header is
 /// decoded, the phase-1 body is then walked depth-first against four
 /// OSGN tables (`tycons` / `typars` / `vals` / `anoninfos`), and every reserved
-/// tycon, typar and anon-info slot must end up linked (a val slot need not:
-/// [`model::PickledVals`]). The caller receives the `PickledOsgnTables` plus
+/// typar and anon-info slot must end up linked (a tycon or val slot need not:
+/// [`model::PickledTycons`], [`model::PickledVals`]). The caller receives the
+/// `PickledOsgnTables` plus
 /// the root entity index, the CCU's mangled name, and the `usesQuotations`
 /// flag.
 pub fn unpickle_signature(

@@ -39,7 +39,7 @@ use crate::fsharp_pickle::repr::{read_exnc_repr, read_tycon_repr, resolve_repr};
 use crate::fsharp_pickle::typar::read_tyar_specs;
 use crate::fsharp_pickle::types::read_ty;
 use crate::fsharp_pickle::val::read_val;
-use crate::fsharp_pickle::vrefs::{read_augmentation_vref, read_vref};
+use crate::fsharp_pickle::vrefs::{read_unfollowed_vref, read_vref};
 
 /// Phase-1 result. Bundles everything `unpickleCcuInfo` produces *other*
 /// than the header — `unpickle_signature` retains ownership of the
@@ -65,20 +65,20 @@ const RESERVED_BIT_FOR_PICKLE_FORMAT_TYCON_REPR_FLAG: i64 = 0b0000_0000_0001_000
 /// with a `None`, but we keep the wire shape.
 pub(crate) fn read_tcaug(state: &mut PhaseOneState<'_>) -> Result<PickledTcAug, ImportError> {
     let compare = state.read_option("u_tcaug compare", |s| {
-        let a = read_augmentation_vref(s)?;
-        let b = read_augmentation_vref(s)?;
+        let a = read_unfollowed_vref(s)?;
+        let b = read_unfollowed_vref(s)?;
         Ok((a, b))
     })?;
-    let compare_withc = state.read_option("u_tcaug compare_withc", read_augmentation_vref)?;
+    let compare_withc = state.read_option("u_tcaug compare_withc", read_unfollowed_vref)?;
     let hash_and_equals_withc = state.read_option("u_tcaug hash_and_equals_withc", |s| {
-        let a = read_augmentation_vref(s)?;
-        let b = read_augmentation_vref(s)?;
-        let c = read_augmentation_vref(s)?;
+        let a = read_unfollowed_vref(s)?;
+        let b = read_unfollowed_vref(s)?;
+        let c = read_unfollowed_vref(s)?;
         Ok((a, b, c))
     })?;
     let equals = state.read_option("u_tcaug equals", |s| {
-        let a = read_augmentation_vref(s)?;
-        let b = read_augmentation_vref(s)?;
+        let a = read_unfollowed_vref(s)?;
+        let b = read_unfollowed_vref(s)?;
         Ok((a, b))
     })?;
     let adhoc = state.read_array("u_tcaug adhoc element", |s| {
