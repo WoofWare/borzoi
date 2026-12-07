@@ -167,26 +167,38 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Parse the MetadataEmitter's `shape`, and check that the buffer its
-/// attribute blobs share holds the blob spelling `kept` and nothing of the one
-/// spelling `dropped`, an attribute whose parent the image does not hold.
+/// The `CustomAttribute` value blob (II.23.3) of a constructor taking one
+/// string, called with `arg` and no named arguments: the prolog, `arg` as a
+/// `SerString`, and a zero `NumNamed`.
+fn string_attribute_blob(arg: &[u8]) -> Vec<u8> {
+    let len = u8::try_from(arg.len())
+        .ok()
+        .filter(|&l| l < 0x80)
+        .expect("a one-byte compressed length");
+    let mut blob = vec![0x01, 0x00, len];
+    blob.extend_from_slice(arg);
+    blob.extend_from_slice(&[0x00, 0x00]);
+    blob
+}
+
+/// Parse the MetadataEmitter's `shape`, whose image holds one attribute, an
+/// `Example.Opaque(kept)`, and whose heap also holds the blob of an
+/// `Example.Opaque(dropped)` on a parent the image does not hold. The buffer
+/// the attribute blobs share is the kept blob, byte for byte.
 fn assert_holds_only_kept(shape: &str, kept: &[u8], dropped: &[u8]) {
     let bytes = common::emit_metadata_fixture(shape);
+    let (kept, dropped) = (string_attribute_blob(kept), string_attribute_blob(dropped));
     // Both blobs are in the file's heap, so a buffer of every row's blob would
     // hold the dropped one.
     assert!(
-        contains(&bytes, kept) && contains(&bytes, dropped),
+        contains(&bytes, &kept) && contains(&bytes, &dropped),
         "{shape}"
     );
     let view = Ecma335Assembly::parse(&bytes).expect("the fixture parses");
-    let held = held_attribute_bytes(&view);
-    assert!(
-        contains(&held, kept),
-        "{shape}: the kept attribute's blob is held"
-    );
-    assert!(
-        !contains(&held, dropped),
-        "{shape}: the blob of the attribute the image dropped is held"
+    assert_eq!(
+        held_attribute_bytes(&view),
+        kept,
+        "{shape}: the buffer holds the kept attribute's blob and nothing else"
     );
 }
 
