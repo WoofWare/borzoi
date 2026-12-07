@@ -27,8 +27,8 @@
 
 use crate::error::ImportError;
 use crate::fsharp_pickle::model::{
-    PickledAnonInfo, PickledEntity, PickledHeader, PickledOsgnTables, PickledTyparSpecData,
-    PickledVal, PickledVals,
+    PickledAnonInfo, PickledEntity, PickledHeader, PickledOsgnTables, PickledSlots,
+    PickledTyparSpecData, PickledVal,
 };
 use crate::fsharp_pickle::reader::PickleReader;
 
@@ -339,10 +339,11 @@ impl<'a> PhaseOneState<'a> {
 
     /// Finalise the four tables. A val slot may stay unlinked when no
     /// reference names it outside a `u_tcaug` equality or comparison field
-    /// ([`PickledVals`] says why); any other unlinked slot is
+    /// ([`PickledVals`](crate::fsharp_pickle::model::PickledVals) says why);
+    /// any other unlinked slot is
     /// [`ImportError::OsgnSlotNotLinked`].
     pub(crate) fn finalize(self) -> Result<PickledOsgnTables, ImportError> {
-        let tycons = self.itycons.finalize()?;
+        let tycons = PickledSlots::new(self.itycons.finalize()?.into_iter().map(Some).collect());
         let typars = self.itypars.finalize()?;
         for (index, (slot, referenced)) in self
             .ivals
@@ -361,7 +362,7 @@ impl<'a> PhaseOneState<'a> {
         Ok(PickledOsgnTables {
             tycons,
             typars,
-            vals: PickledVals::new(self.ivals.slots),
+            vals: PickledSlots::new(self.ivals.slots),
             anoninfos: self.ianoninfos.finalize()?,
         })
     }
@@ -380,6 +381,30 @@ mod tests {
         let mut tbl: OsgnTable<u32> = OsgnTable::new("vals", 4);
         tbl.link(2, 99).expect("link ok");
         assert_eq!(*tbl.get(2).unwrap(), 99);
+    }
+
+    /// A finalised tycon table reads an unlinked slot, and one past its end,
+    /// as an error naming the table, never as an entity.
+    #[test]
+    fn a_finalised_tycon_table_refuses_an_unlinked_or_absent_slot() {
+        let tycons = PickledSlots::<PickledEntity>::new(vec![None]);
+        assert_eq!(tycons.len(), 1);
+        assert_eq!(tycons.linked().count(), 0);
+        match tycons.get(0) {
+            Err(ImportError::OsgnSlotNotLinked {
+                kind: "tycons",
+                index: 0,
+            }) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
+        match tycons.get(1) {
+            Err(ImportError::OsgnIndexOutOfRange {
+                kind: "tycons",
+                index: 1,
+                max: 1,
+            }) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
     }
 
     #[test]

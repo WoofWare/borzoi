@@ -348,7 +348,7 @@ fn fsharp_core_intrinsic_tycons_are_exactly_its_asm_reprs() {
     let mut found: Vec<(Vec<String>, String)> = Vec::new();
     let mut stack: Vec<(u32, Vec<String>)> = vec![(ccu.root_entity, Vec::new())];
     while let Some((stamp, path)) = stack.pop() {
-        let entity = &ccu.tables.tycons[stamp as usize];
+        let entity = ccu.tables.tycons.get(stamp).unwrap();
         if matches!(entity.repr, PickledTyconRepr::AsmRepr(_)) && entity.type_abbrev.is_none() {
             found.push((path.clone(), entity.logical_name.clone()));
         }

@@ -563,16 +563,9 @@ fn walk(
     if descent.contains(&stamp) {
         return Err(ImportError::PickleEntityCycle { stamp });
     }
-    let entity =
-        pickled
-            .tables
-            .tycons
-            .get(stamp as usize)
-            .ok_or(ImportError::OsgnIndexOutOfRange {
-                kind: "tycon (pickle join)",
-                index: stamp,
-                max: pickled.tables.tycons.len(),
-            })?;
+    // The walker links every entity of the tree before recording its stamp,
+    // so a stamp that does not read is a malformed pickle.
+    let entity = pickled.tables.tycons.get(stamp)?;
     let inner = match &at {
         Walk::Root => Walk::Namespace(Vec::new()),
         _ if is_namespace(entity) => match &at {

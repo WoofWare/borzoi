@@ -289,7 +289,7 @@ fn full_walk_decodes_fsharp_core() {
     let pickled = unpickle_signature(&sig.payload, stream_b).expect("full walk FSharp.Core");
 
     assert_eq!(
-        pickled.tables.tycons.len() as u32,
+        pickled.tables.tycons.linked().count() as u32,
         pickled.header.ntycons,
         "tycon OSGN table must be fully populated",
     );
@@ -304,10 +304,9 @@ fn full_walk_decodes_fsharp_core() {
         "val OSGN table must be fully populated",
     );
 
-    let root_idx = pickled.root_entity as usize;
     assert!(
-        root_idx < pickled.tables.tycons.len(),
-        "root_entity index out of range",
+        pickled.tables.tycons.get(pickled.root_entity).is_ok(),
+        "root_entity must read",
     );
 
     // The pickle's `root_entity` is a synthetic CCU wrapper whose
@@ -323,7 +322,7 @@ fn full_walk_decodes_fsharp_core() {
         if !seen.insert(idx) {
             continue;
         }
-        let ent = &pickled.tables.tycons[idx as usize];
+        let ent = pickled.tables.tycons.get(idx).unwrap();
         names.insert(ent.logical_name.clone());
         for &child in &ent.module_type.entities {
             stack.push(child);
@@ -359,7 +358,7 @@ fn full_walk_decodes_minilib_fs() {
 
     // Every OSGN slot the header reserved must be linked.
     assert_eq!(
-        pickled.tables.tycons.len() as u32,
+        pickled.tables.tycons.linked().count() as u32,
         pickled.header.ntycons,
         "tycon OSGN table must be fully populated",
     );
@@ -375,12 +374,10 @@ fn full_walk_decodes_minilib_fs() {
     );
 
     // Root entity points into the tycon table.
-    let root_idx = pickled.root_entity as usize;
     assert!(
-        root_idx < pickled.tables.tycons.len(),
-        "root_entity index {} out of range (table length {})",
-        root_idx,
-        pickled.tables.tycons.len(),
+        pickled.tables.tycons.get(pickled.root_entity).is_ok(),
+        "root_entity {} must read",
+        pickled.root_entity,
     );
 
     // Collect every entity logical-name reachable from the root via the
@@ -392,7 +389,7 @@ fn full_walk_decodes_minilib_fs() {
         if !seen.insert(idx) {
             continue;
         }
-        let ent = &pickled.tables.tycons[idx as usize];
+        let ent = pickled.tables.tycons.get(idx).unwrap();
         names.insert(ent.logical_name.clone());
         for &child in &ent.module_type.entities {
             stack.push(child);
@@ -464,7 +461,7 @@ fn dangling_val_references_decode_as_unlinked_slots() {
 
     assert_eq!(pickled.tables.vals.len() as u32, pickled.header.nvals);
     let mut declared = Vec::new();
-    for entity in pickled.tables.tycons.iter() {
+    for entity in pickled.tables.tycons.linked() {
         declared.extend(entity.module_type.vals.iter().copied());
     }
     for &index in &declared {
@@ -478,7 +475,7 @@ fn dangling_val_references_decode_as_unlinked_slots() {
     let record = pickled
         .tables
         .tycons
-        .iter()
+        .linked()
         .find(|e| e.logical_name == "R")
         .expect("the record is pickled");
     let Some((PickledVRef::Local(hash), PickledVRef::Local(equals))) = &record.tcaug.equals else {

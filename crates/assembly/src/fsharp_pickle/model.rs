@@ -30,16 +30,93 @@ pub struct PickledCcu {
 }
 
 /// The four OSGN stamp tables emitted by phase-1 decode. Produced by
-/// `PhaseOneState::finalize`: the tycon, typar and anon-info tables are
-/// dense, and the val table may hold unlinked slots ([`PickledVals`]).
+/// `PhaseOneState::finalize`: the typar and anon-info tables are dense, every
+/// tycon slot is linked though the table is read only through
+/// [`PickledSlots::get`] ([`PickledTycons`]), and the val table may hold
+/// unlinked slots ([`PickledVals`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickledOsgnTables {
-    pub tycons: Vec<PickledEntity>,
+    pub tycons: PickledTycons,
     pub typars: Vec<PickledTyparSpecData>,
     pub vals: PickledVals,
     /// The anonymous record types the signature mentions, indexed by
     /// [`PickledType::Anon::info`]. Sized by [`PickledHeader::nanoninfos`].
     pub anoninfos: Vec<PickledAnonInfo>,
+}
+
+/// The node an OSGN table holds, named as the table's errors name it.
+pub trait OsgnNode {
+    /// The table's name in [`ImportError::OsgnIndexOutOfRange`] and
+    /// [`ImportError::OsgnSlotNotLinked`].
+    ///
+    /// [`ImportError::OsgnIndexOutOfRange`]: crate::ImportError::OsgnIndexOutOfRange
+    /// [`ImportError::OsgnSlotNotLinked`]: crate::ImportError::OsgnSlotNotLinked
+    const KIND: &'static str;
+}
+
+impl OsgnNode for PickledVal {
+    const KIND: &'static str = "vals";
+}
+
+impl OsgnNode for PickledEntity {
+    const KIND: &'static str = "tycons";
+}
+
+/// An OSGN table after the walk: one slot per stamp the header reserved, each
+/// holding the node a declaration linked into it, or nothing. Only
+/// [`Self::get`] reads a slot, so a dereference of an unlinked one is an error
+/// at the dereference, which each reader must handle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PickledSlots<T> {
+    slots: Vec<Option<T>>,
+}
+
+impl<T: OsgnNode> PickledSlots<T> {
+    pub(crate) fn new(slots: Vec<Option<T>>) -> Self {
+        Self { slots }
+    }
+
+    /// A table whose every slot is linked, in order.
+    #[cfg(test)]
+    pub(crate) fn fully_linked(nodes: Vec<T>) -> Self {
+        Self::new(nodes.into_iter().map(Some).collect())
+    }
+
+    /// The number of slots, linked or not: the header's count for the table.
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Whether the table has no slots.
+    pub fn is_empty(&self) -> bool {
+        self.slots.is_empty()
+    }
+
+    /// The node linked into slot `index`.
+    /// [`ImportError::OsgnIndexOutOfRange`] past the table's end, and
+    /// [`ImportError::OsgnSlotNotLinked`] for a slot no declaration linked.
+    ///
+    /// [`ImportError::OsgnIndexOutOfRange`]: crate::ImportError::OsgnIndexOutOfRange
+    /// [`ImportError::OsgnSlotNotLinked`]: crate::ImportError::OsgnSlotNotLinked
+    pub fn get(&self, index: u32) -> Result<&T, crate::ImportError> {
+        match self.slots.get(index as usize) {
+            None => Err(crate::ImportError::OsgnIndexOutOfRange {
+                kind: T::KIND,
+                index,
+                max: self.slots.len(),
+            }),
+            Some(None) => Err(crate::ImportError::OsgnSlotNotLinked {
+                kind: T::KIND,
+                index,
+            }),
+            Some(Some(node)) => Ok(node),
+        }
+    }
+
+    /// Every linked node, in slot order.
+    pub fn linked(&self) -> impl Iterator<Item = &T> {
+        self.slots.iter().flatten()
+    }
 }
 
 /// The val OSGN table: one slot per val stamp the header reserved
@@ -60,68 +137,24 @@ pub struct PickledOsgnTables {
 /// [`PickledTcAug::equals`]), which nothing reads. A reference anywhere else
 /// may be read as evidence without a dereference (`tcaug.adhoc` publishes a
 /// member by the name pickled beside its reference), so an unlinked slot it
-/// names refuses the signature. Only [`Self::get`] reads a slot, so a
-/// dereference of an unlinked one is an error at the dereference.
+/// names refuses the signature.
 ///
 /// Every val a module type lists ([`PickledModulType::vals`]) is linked: the
 /// walker records its index only after linking it.
+pub type PickledVals = PickledSlots<PickledVal>;
+
+/// The tycon (entity) OSGN table: one slot per entity stamp the header
+/// reserved ([`PickledHeader::ntycons`]).
 ///
-/// The other three tables still refuse an unlinked slot
-/// (`PhaseOneState::finalize`), though FCS's `check` warns about them alike:
-/// their slots are dereferenced throughout the projection, which would have to
-/// decline at each such read.
-#[derive(Debug, Clone, PartialEq)]
-pub struct PickledVals {
-    slots: Vec<Option<PickledVal>>,
-}
-
-impl PickledVals {
-    pub(crate) fn new(slots: Vec<Option<PickledVal>>) -> Self {
-        Self { slots }
-    }
-
-    /// A table whose every slot is linked, in order.
-    #[cfg(test)]
-    pub(crate) fn fully_linked(vals: Vec<PickledVal>) -> Self {
-        Self::new(vals.into_iter().map(Some).collect())
-    }
-
-    /// The number of slots, linked or not: [`PickledHeader::nvals`].
-    pub fn len(&self) -> usize {
-        self.slots.len()
-    }
-
-    /// Whether the table has no slots.
-    pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
-    }
-
-    /// The val linked into slot `index`.
-    /// [`ImportError::OsgnIndexOutOfRange`] past the table's end, and
-    /// [`ImportError::OsgnSlotNotLinked`] for a slot no declaration linked.
-    ///
-    /// [`ImportError::OsgnIndexOutOfRange`]: crate::ImportError::OsgnIndexOutOfRange
-    /// [`ImportError::OsgnSlotNotLinked`]: crate::ImportError::OsgnSlotNotLinked
-    pub fn get(&self, index: u32) -> Result<&PickledVal, crate::ImportError> {
-        match self.slots.get(index as usize) {
-            None => Err(crate::ImportError::OsgnIndexOutOfRange {
-                kind: "vals",
-                index,
-                max: self.slots.len(),
-            }),
-            Some(None) => Err(crate::ImportError::OsgnSlotNotLinked {
-                kind: "vals",
-                index,
-            }),
-            Some(Some(val)) => Ok(val),
-        }
-    }
-
-    /// Every linked val, in slot order.
-    pub fn linked(&self) -> impl Iterator<Item = &PickledVal> {
-        self.slots.iter().flatten()
-    }
-}
+/// `PhaseOneState::finalize` refuses a signature that leaves any slot
+/// unlinked, though FCS's `check` only warns, so every slot is linked; the
+/// table is read only through [`PickledSlots::get`] all the same, and each
+/// reader handles an unlinked slot as it would any other slot it cannot read.
+///
+/// The root ([`PickledCcu::root_entity`]) and every entity a module type lists
+/// ([`PickledModulType::entities`]) are linked: the walker records an index
+/// only after linking it.
+pub type PickledTycons = PickledSlots<PickledEntity>;
 
 /// One anonymous record type: FCS's `AnonRecdTypeInfo`, as
 /// `u_anonInfo_data` (`TypedTreePickle.fs:2170-2172`) reads it.

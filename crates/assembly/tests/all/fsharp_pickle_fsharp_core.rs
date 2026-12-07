@@ -72,16 +72,19 @@ fn unpickles_real_fsharp_core_end_to_end() {
     // already proves those; an unlinked val slot decodes, so the last assertion
     // checks it).
     assert!(
-        ccu.tables.tycons.len() > 50,
+        ccu.tables.tycons.linked().count() > 50,
         "expected >50 tycons; got {}",
-        ccu.tables.tycons.len()
+        ccu.tables.tycons.linked().count()
     );
     assert!(
         ccu.tables.vals.len() > 200,
         "expected >200 vals; got {}",
         ccu.tables.vals.len()
     );
-    assert_eq!(ccu.tables.tycons.len() as u32, ccu.header.ntycons);
+    assert_eq!(
+        ccu.tables.tycons.linked().count() as u32,
+        ccu.header.ntycons
+    );
     assert_eq!(ccu.tables.typars.len() as u32, ccu.header.ntypars);
     assert_eq!(ccu.tables.vals.linked().count() as u32, ccu.header.nvals);
 }
