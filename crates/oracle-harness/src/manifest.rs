@@ -1061,21 +1061,7 @@ mod tests {
     #[test]
     fn every_merge_driver_manifest_is_keyed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C").arg(&root).args([
-            "ls-files",
-            "-z",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-        ]);
-        let out = borzoi_spawn::BoundedCommand::new(cmd).run_ok("git ls-files");
-        let listed = String::from_utf8(out.stdout).expect("git ls-files: UTF-8");
-        let files: Vec<String> = listed
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect();
+        let files = listed_files(&root, None);
         let mut named = 0;
         for (path, value) in merge_attributes(&root, &files) {
             if value != "borzoi-manifest" {
@@ -1091,6 +1077,67 @@ mod tests {
             named += 1;
         }
         assert!(named >= 2, "the driver names only {named} manifests");
+    }
+
+    /// Every `.gitattributes` line that names the driver reaches a file. A
+    /// literal path left behind by a typo or a rename routes nothing, and the
+    /// manifest it meant goes back to Git's text merge unseen by
+    /// [`every_merge_driver_manifest_is_keyed`]. Each line's pattern is matched
+    /// as a `:(glob)` pathspec, which Git matches with the same wildcard rules
+    /// as an attribute pattern holding a `/` before its last character.
+    #[test]
+    fn every_merge_driver_line_reaches_a_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let attributes =
+            std::fs::read_to_string(root.join(".gitattributes")).expect(".gitattributes");
+        let mut lines = 0;
+        for line in attributes.lines() {
+            let mut fields = line.split_whitespace();
+            let Some(pattern) = fields.next() else {
+                continue;
+            };
+            if pattern.starts_with('#') || !fields.any(|a| a == "merge=borzoi-manifest") {
+                continue;
+            }
+            assert!(
+                !pattern.ends_with('/'),
+                "`{line}` in .gitattributes names a directory, which routes no file"
+            );
+            assert!(
+                !pattern.starts_with(['/', '"']) && pattern.contains('/'),
+                "`{line}` in .gitattributes: name a driver manifest by its unquoted path \
+                 from the repository root, so this check can match it"
+            );
+            let reached = listed_files(&root, Some(&format!(":(glob){pattern}")));
+            assert!(
+                !reached.is_empty(),
+                "`{line}` in .gitattributes reaches no file"
+            );
+            lines += 1;
+        }
+        assert!(lines >= 2, "only {lines} lines name the driver");
+    }
+
+    /// The files `git ls-files` lists in the checkout at `root`, tracked or
+    /// not yet added (ignored ones left out), limited to `pathspec` if given.
+    fn listed_files(root: &Path, pathspec: Option<&str>) -> Vec<String> {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C").arg(root).args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+        ]);
+        cmd.args(pathspec);
+        let out = borzoi_spawn::BoundedCommand::new(cmd).run_ok("git ls-files");
+        String::from_utf8(out.stdout)
+            .expect("git ls-files: UTF-8")
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect()
     }
 
     /// Each path's `merge` attribute as Git resolves it in the checkout at
@@ -1153,6 +1200,12 @@ mod tests {
             for entry in entries {
                 let entry = entry.expect("entry");
                 let name = entry.file_name().into_string().expect("UTF-8 file name");
+                // `hostile::coverage::manifest_path` names each census
+                // `<census>.txt`; anything else here (an editor's backup) is
+                // not one.
+                if !name.ends_with(".txt") {
+                    continue;
+                }
                 censuses.push(format!(
                     "crates/{}/tests/manifests/hostile/{name}",
                     krate.file_name().into_string().expect("UTF-8 crate name")
