@@ -572,22 +572,16 @@ impl From<SigFile> for SourceFile {
     }
 }
 
-/// The dotted `idText` path of a top-level header's `LongIdent`, with a
-/// leading `global` **keyword** segment stripped (FCS's post-parse drops the
-/// mangled global-namespace head). The check is on the *raw* token spelling:
-/// `global` is a keyword, so an ordinary module cannot be named it without
-/// backticks, and an escaped `` ``global`` `` head is a genuine identifier
-/// that must survive (codex round 4 — `id_text` conflates the two). `None`
-/// for a header with no (or an empty) name.
+/// The dotted `idText` path of a top-level header's `LongIdent`, read past a
+/// leading `global` marker ([`rooting::split_root`]; FCS's post-parse drops
+/// the mangled global-namespace head). An escaped `` ``global`` `` head is a
+/// genuine identifier and survives. `None` for a header with no (or an
+/// empty) name.
 fn header_long_id_path(fragment: &ModuleOrNamespace) -> Option<Vec<String>> {
     let li = fragment.long_id()?;
     let idents: Vec<SyntaxToken> = li.idents().collect();
-    let strip_global = idents.len() > 1 && idents[0].text() == "global";
-    let segments: Vec<String> = idents
-        .iter()
-        .skip(usize::from(strip_global))
-        .map(|t| id_text(t).to_string())
-        .collect();
+    let (_, read) = rooting::split_root(&idents);
+    let segments: Vec<String> = read.iter().map(|t| id_text(t).to_string()).collect();
     (!segments.is_empty()).then_some(segments)
 }
 

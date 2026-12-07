@@ -25,7 +25,7 @@ use super::model::{
     ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
 };
 use super::open_scope::PrefixRef;
-use super::rooting::{Rooting, split_root};
+use super::rooting::{Rooting, is_root_marker, split_root};
 use super::state::{
     ActivePatternShape, MemberEntry, Resolver, ScopeEntry, ShadowVeto, TieredResolution,
 };
@@ -2480,9 +2480,9 @@ impl<'a> Resolver<'a> {
         // range), so key the verdict the same way.
         let range = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
 
-        // A **multi-segment** candidate defers wholesale, as does a
-        // `global.`-rooted one (checked on the RAW token text — a quoted
-        // ``global`` is an ordinary segment, not the root marker). Qualified
+        // A **multi-segment** candidate defers wholesale, as does a bare
+        // `global` marker ([`is_root_marker`] — a quoted ``global`` is an
+        // ordinary segment, not the root marker). Qualified
         // attribute paths are rare in real code, and committing them soundly
         // means every qualifier segment participating in every shadow guard
         // (a project abbreviation supplying the head redirects the whole
@@ -2490,7 +2490,7 @@ impl<'a> Resolver<'a> {
         // per-segment enumeration the abandoned classifiers drowned in.
         // Deferral deletes that class; the single-segment path below is where
         // the gate's value lives (review on stage 4).
-        if toks.len() > 1 || first.text() == "global" {
+        if toks.len() > 1 || is_root_marker(first) {
             self.out
                 .attribute_resolutions
                 .insert(range, Resolution::Deferred(DeferredReason::ShadowableType));

@@ -25,9 +25,20 @@ pub(super) enum Rooting {
 /// bare `global`, which roots nothing.
 pub(super) fn split_root(tokens: &[SyntaxToken]) -> (Rooting, &[SyntaxToken]) {
     match tokens.split_first() {
-        Some((first, rest)) if first.text() == "global" && !rest.is_empty() => {
-            (Rooting::Rooted, rest)
-        }
+        Some((first, rest)) if is_root_marker(first) && !rest.is_empty() => (Rooting::Rooted, rest),
         _ => (Rooting::Relative, tokens),
     }
+}
+
+/// Whether `token`, heading a long identifier, is the root marker: the raw
+/// keyword `global`, and not an escaped ``` ``global`` ```, whose `id_text`
+/// is also `global`.
+///
+/// This reads the one token, whatever follows it. A site that asks it rather
+/// than [`split_root`] treats a bare `global` as the marker too, so never as
+/// a name, where [`split_root`] reads it as relative. FCS rejects a bare
+/// `global` in every position (FS1126, `nrGlobalUsedOnlyAsFirstName`); the
+/// two readings are not yet one (#1375).
+pub(super) fn is_root_marker(token: &SyntaxToken) -> bool {
+    token.text() == "global"
 }

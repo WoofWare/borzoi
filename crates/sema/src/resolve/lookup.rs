@@ -21,7 +21,7 @@ use super::model::{
     TypeSlot,
 };
 use super::open_scope::{OpacityLevels, PrefixRef};
-use super::rooting::{Rooting, split_root};
+use super::rooting::{Rooting, is_root_marker, split_root};
 use super::state::{
     ActivePatternShape, AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation,
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
@@ -3975,7 +3975,7 @@ impl<'a> Resolver<'a> {
         // `global` (a `` ``global`` `` *use* carries backticks, a distinct
         // identifier), mirroring the `base` guard above.
         let head_is_definite_value =
-            first.text() != "global" && self.head_case_classification(head) == Some(false);
+            !is_root_marker(first) && self.head_case_classification(head) == Some(false);
         // …but a definite value takes that total priority only while it still
         // HOLDS FCS's unqualified-name slot: a `type Color` entering the slot
         // later EVICTS it (latest-wins across the value and type namespaces —
@@ -3998,7 +3998,7 @@ impl<'a> Resolver<'a> {
         // head first.
         if !head_is_definite_value
             && !head_staled
-            && first.text() != "global"
+            && !is_root_marker(first)
             && self.scope.opacity.dotted().any()
             && let Some(id) = self.type_qualified_case_past_project_opens(
                 &segments
@@ -4377,7 +4377,7 @@ impl<'a> Resolver<'a> {
         // unorderable contest with one (`head_value_slot`) — likewise defers:
         // FCS reads the path as module/type-qualified, so recording member
         // access on the value would be a wrong target (probes M20a/M20e).
-        if head_is_case || first.text() == "global" || !matches!(head_slot, HeadSlot::Held) {
+        if head_is_case || is_root_marker(first) || !matches!(head_slot, HeadSlot::Held) {
             // Name the guard, so the census does not read a guarded decline as
             // a clean miss. An opaque head is checked first because it is what
             // kept the assembly walk from running at all; the other three are
@@ -4387,7 +4387,7 @@ impl<'a> Resolver<'a> {
                 DeclineCause::OpaqueValueHead
             } else if head_is_case {
                 DeclineCause::CaseQualifierHead
-            } else if first.text() == "global" {
+            } else if is_root_marker(first) {
                 DeclineCause::GlobalMarkerHead
             } else {
                 DeclineCause::HeadSlotUnordered
@@ -4902,7 +4902,7 @@ impl<'a> Resolver<'a> {
         // A raw `global` head is the namespace-root marker, never a lexical
         // module (an escaped ``global`` one reads the same through `id_text`):
         // the rooted handling owns the path.
-        if head_seg.text() == "global" {
+        if is_root_marker(head_seg) {
             return SameFileQualified::Miss;
         }
         let mids: Vec<String> = quals.iter().map(|t| id_text(t).to_string()).collect();
@@ -5931,7 +5931,7 @@ impl<'a> Resolver<'a> {
         if self.scope.opacity.any() {
             // Enumerable project-module opens are checked against the head
             // instead (a pattern head is never a value, so no value test).
-            if segs.first().is_some_and(|t| t.text() != "global") {
+            if segs.first().is_some_and(|t| !is_root_marker(t)) {
                 let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
                 if let Some(id) = self.type_qualified_case_past_project_opens(&written) {
                     self.record_qualified_item(segs, id);
@@ -5952,7 +5952,7 @@ impl<'a> Resolver<'a> {
         // as ``global`` here and is unaffected). Follow-up: real rooted lookup,
         // threading rooting through these helpers as the module path does in
         // `decls.rs`.
-        if segs.first().is_some_and(|t| t.text() == "global") {
+        if segs.first().is_some_and(is_root_marker) {
             self.record_path_decline(segs, DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead));
             return false;
         }

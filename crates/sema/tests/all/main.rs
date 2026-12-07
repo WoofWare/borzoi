@@ -158,6 +158,7 @@ mod resolve_type_parameters;
 mod resolve_type_qualified_cases;
 mod resolve_types;
 mod resolve_union_cases;
+mod root_marker_reads;
 mod sig_namespace_fold_diff;
 mod silent_region_sweep;
 mod tier_order_diff;
