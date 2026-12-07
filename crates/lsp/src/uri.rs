@@ -79,10 +79,11 @@ pub trait UriExt: Sized {
     /// and `:` or `|` (`file:///a/b:` gives `/a/b:/`), as it ends a Windows
     /// drive letter.
     ///
-    /// Beyond that, the rule is `url`'s, whatever the scheme: `Err` for a URI
-    /// without a `/` path or (outside Windows) with a host other than
-    /// `localhost`. So a URI of another scheme with a host-less `/` path
-    /// (`git:/a/b.fs`) is not refused, and maps to that path (#1285).
+    /// `Err` for a URI of any other scheme, in any case: a `git:` buffer (a
+    /// diff view's older revision) or a notebook cell holds other text than
+    /// the file of its path (#1285). Beyond that, the rule is `url`'s: `Err`
+    /// for a URI without a `/` path or (outside Windows) with a host other
+    /// than `localhost`.
     fn to_file_path(&self) -> Result<PathBuf, ()>;
 }
 
@@ -113,6 +114,11 @@ impl UriExt for Uri {
 
     fn to_file_path(&self) -> Result<PathBuf, ()> {
         let url = url::Url::parse(self.as_str()).map_err(|_| ())?;
+        // `url` lower-cases the scheme, and its `to_file_path` reads the path
+        // of a URL of any scheme.
+        if url.scheme() != "file" {
+            return Err(());
+        }
         // `url` percent-decodes each path segment and joins the decoded
         // bytes with `/`, so a separator a segment encodes (`%2F`) comes out
         // indistinguishable from one between segments, and after dot-segment
@@ -471,6 +477,38 @@ mod tests {
         );
     }
 
+    /// A URI of another scheme names no file, though `url` decodes a path
+    /// from each of these (#1285): a `git:` buffer (an older revision in a
+    /// diff view) or a notebook cell holds other text than the file of the
+    /// same path.
+    #[test]
+    fn non_file_scheme_with_a_hostless_path_is_refused() {
+        let wire = |s: &str| -> Uri {
+            serde_json::from_value(serde_json::Value::String(s.to_string())).unwrap()
+        };
+        for s in [
+            "foo:/a/b",
+            "vscode-notebook-cell:/a/b.fsx#c",
+            "git:/a/b.fs?x",
+            "git:/w/A.fs?%7B%22path%22:%22/w/A.fs%22,%22ref%22:%22HEAD%22%7D",
+            "x-y:/.//p",
+            "x-y://localhost/a",
+        ] {
+            assert!(
+                url::Url::parse(s).unwrap().to_file_path().is_ok(),
+                "precondition: url decodes a path from {s}"
+            );
+            assert_eq!(wire(s).to_file_path(), Err(()), "{s}");
+        }
+        for s in ["untitled:Untitled-1", "ftp:///a"] {
+            assert_eq!(wire(s).to_file_path(), Err(()), "{s}");
+        }
+        assert_eq!(
+            wire("FILE:///a/b.fs").to_file_path(),
+            Ok(PathBuf::from("/a/b.fs"))
+        );
+    }
+
     /// A segment that decodes to a separator or NUL names no file, so the URI
     /// denotes none; an ordinary escape still decodes.
     #[test]
@@ -601,6 +639,98 @@ mod tests {
         ]
     }
 
+    /// An RFC 3986 scheme that is not `file` in any case: the schemes of
+    /// buffers a client opens that are no file (a diff view's `git:`, a
+    /// notebook cell, an untitled buffer), WHATWG's special schemes, near
+    /// misses of `file`, and any other.
+    fn non_file_scheme() -> impl Strategy<Value = String> {
+        prop_oneof![
+            prop::sample::select(vec![
+                "git",
+                "vscode-notebook-cell",
+                "untitled",
+                "vscode-remote",
+                "foo",
+                "x-y",
+                "http",
+                "https",
+                "ftp",
+                "ws",
+                "wss",
+                "files",
+                "fil",
+                "file+x",
+                "file.",
+                "File1",
+            ])
+            .prop_map(str::to_string),
+            "[a-zA-Z][a-zA-Z0-9+.-]{0,8}",
+        ]
+        .prop_filter("not the file scheme", |scheme| {
+            !scheme.eq_ignore_ascii_case("file")
+        })
+    }
+
+    /// What follows a URI's scheme and `:`: a path of [`uri_segment`]s that
+    /// is host-less (spelt with `/.` before it if it starts with an empty
+    /// segment, so that is not read as an authority), after an authority, or
+    /// opaque (not starting with `/`); then perhaps a query and a fragment.
+    fn after_scheme() -> impl Strategy<Value = String> {
+        let path = prop_oneof![
+            prop::collection::vec(uri_segment(), 1..6).prop_map(|segments| {
+                let path = format!("/{}", segments.join("/"));
+                if path.starts_with("//") {
+                    format!("/.{path}")
+                } else {
+                    path
+                }
+            }),
+            (
+                prop::sample::select(vec!["", "localhost", "LOCALHOST", "h", "127.0.0.1"]),
+                prop::collection::vec(uri_segment(), 0..6),
+            )
+                .prop_map(|(host, segments)| {
+                    segments.iter().fold(format!("//{host}"), |mut s, segment| {
+                        s.push('/');
+                        s.push_str(segment);
+                        s
+                    })
+                }),
+            (
+                "[A-Za-z0-9-]{1,8}",
+                prop::collection::vec(uri_segment(), 0..3)
+            )
+                .prop_map(|(first, segments)| {
+                    segments.iter().fold(first, |mut s, segment| {
+                        s.push('/');
+                        s.push_str(segment);
+                        s
+                    })
+                }),
+        ];
+        let component = prop_oneof![
+            "[a-zA-Z0-9=&/?:@.-]{0,8}",
+            Just("%7B%22path%22:%22/a/b.fs%22,%22ref%22:%22HEAD%22%7D".to_string()),
+        ];
+        (
+            path,
+            prop::option::of(component.clone()),
+            prop::option::of(component),
+        )
+            .prop_map(|(path, query, fragment)| {
+                let mut s = path;
+                if let Some(query) = query {
+                    s.push('?');
+                    s.push_str(&query);
+                }
+                if let Some(fragment) = fragment {
+                    s.push('#');
+                    s.push_str(&fragment);
+                }
+                s
+            })
+    }
+
     proptest! {
         /// A `file:` URI a client sends denotes one path component per
         /// segment, each that segment decoded, or nothing when a segment
@@ -694,6 +824,40 @@ mod tests {
                 );
             }
             prop_assert_eq!(decoded(uri.as_str()), decoded(reference.as_str()));
+        }
+
+        /// A URI whose scheme is not `file`, in any case, names no file,
+        /// whatever follows the scheme: a host-less path (as `/` and the
+        /// segments, or `/.` before a path starting with an empty segment),
+        /// an authority (empty, `localhost`, or another host), or an opaque
+        /// path; a query and a fragment or not.
+        #[test]
+        fn non_file_scheme_names_no_file(
+            scheme in non_file_scheme(),
+            rest in after_scheme(),
+        ) {
+            let s = format!("{scheme}:{rest}");
+            let uri: Uri = serde_json::from_value(serde_json::Value::String(s.clone()))
+                .expect("a generated URI is a URI");
+            prop_assert_eq!(uri.to_file_path(), Err(()), "{}", s);
+        }
+
+        /// The scheme is case-insensitive: a URI whose scheme is `file` in
+        /// any case denotes what the lower-case spelling does.
+        #[test]
+        fn file_scheme_is_case_insensitive(
+            scheme in "[fF][iI][lL][eE]",
+            rest in after_scheme(),
+        ) {
+            let wire = |s: String| -> Uri {
+                serde_json::from_value(serde_json::Value::String(s))
+                    .expect("a generated URI is a URI")
+            };
+            prop_assert_eq!(
+                wire(format!("{scheme}:{rest}")).to_file_path(),
+                wire(format!("file:{rest}")).to_file_path(),
+                "{}", rest
+            );
         }
 
         /// A string `url` parses becomes a URI denoting the same components,
