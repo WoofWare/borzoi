@@ -194,6 +194,30 @@ fn batch_try_request_reports_exhausted_attempts() {
     ));
 }
 
+/// A child that reads the request and then neither answers nor exits is
+/// reported as [`BatchFailure::Wedged`], carrying the per-attempt budget it
+/// blew, not as a crash.
+///
+/// Nothing here races the clock: the child never answers, so the attempt ends
+/// at the deadline however loaded the machine is, and `after` is the budget
+/// the driver was given, not a measured time. The child blocks reading a
+/// second line rather than in a `sleep`, so killing it leaves no grandchild
+/// behind.
+#[test]
+fn batch_try_request_reports_a_silent_child_as_wedged() {
+    let budget = Duration::from_millis(700);
+    let factory = || {
+        let mut c = Command::new("sh");
+        c.arg("-c").arg("IFS= read -r l; IFS= read -r x");
+        c
+    };
+    let mut child = BatchChild::with_factory(Box::new(factory), "silent-oracle", budget, 1);
+    match child.try_request("/tmp/a.fs") {
+        Err(BatchFailure::Wedged { after }) => assert_eq!(after, budget),
+        other => panic!("a silent child must be reported as Wedged, got {other:?}"),
+    }
+}
+
 /// Giving up on one request does not give up on the child: the next request
 /// is put to a fresh process, not to the one killed for the last.
 #[test]
