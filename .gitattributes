@@ -6,10 +6,10 @@
 # through `git check-attr`, that every file a line here reaches is keyed.
 #
 # Every hostile census manifest is keyed by construction (one line per
-# dimension); `every_hostile_census_manifest_goes_to_the_merge_driver` checks
-# this glob reaches each. Name every other manifest by its literal path from
-# the repository root: `every_merge_driver_line_reaches_a_file` checks each
-# names a file, and refuses any other wildcard.
+# dimension); `hostile::coverage` checks this glob reaches each, and that
+# nothing else under those directories does. Name every other manifest by its
+# literal path from the repository root: `every_merge_driver_line_reaches_a_file`
+# checks each names a file, and refuses any other wildcard.
 crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest
 crates/corpus-diff/manifests/project_corpus.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/fsproj_msbuild_corpus_diff.txt merge=borzoi-manifest

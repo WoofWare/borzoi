@@ -636,6 +636,50 @@ fn without(m: &Manifest, keys: &BTreeSet<&str>) -> Manifest {
     .expect("a subset of a valid manifest")
 }
 
+/// Each path's `merge` attribute as Git resolves it in the checkout at
+/// `root`, from `git check-attr` (`unspecified` when no line sets it). The
+/// merge driver's tests here and `hostile::coverage`'s census check ask it
+/// which files `.gitattributes` gives the driver.
+#[cfg(test)]
+pub(crate) fn merge_attributes(root: &Path, paths: &BTreeSet<String>) -> BTreeMap<String, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(root)
+        .args(["check-attr", "-z", "--stdin", "merge"]);
+    let stdin: Vec<u8> = paths
+        .iter()
+        .flat_map(|p| [p.as_bytes(), b"\0"])
+        .flatten()
+        .copied()
+        .collect();
+    let out = borzoi_spawn::BoundedCommand::new(cmd)
+        .stdin_bytes(stdin)
+        .run_ok("git check-attr merge");
+    let text = String::from_utf8(out.stdout).expect("git check-attr: UTF-8");
+    let fields: Vec<&str> = text
+        .strip_suffix('\0')
+        .unwrap_or(&text)
+        .split('\0')
+        .collect();
+    assert_eq!(
+        fields.len(),
+        3 * paths.len(),
+        "git check-attr: expected a <path, attribute, value> triple per path, got {fields:?}"
+    );
+    let resolved: BTreeMap<String, String> = fields
+        .chunks(3)
+        .map(|t| {
+            assert_eq!(t[1], "merge", "git check-attr: {t:?}");
+            (t[0].to_string(), t[2].to_string())
+        })
+        .collect();
+    assert!(
+        resolved.keys().eq(paths.iter()),
+        "git check-attr answered for other paths than it was asked about"
+    );
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1076,7 +1120,7 @@ mod tests {
 
     /// The one wildcard pattern `.gitattributes` may give the driver. What it
     /// reaches is held by
-    /// [`every_hostile_census_manifest_goes_to_the_merge_driver`].
+    /// `hostile::coverage`'s `every_census_manifest_goes_to_the_merge_driver`.
     const HOSTILE_CENSUS_PATTERN: &str = "crates/*/tests/manifests/hostile/*.txt";
 
     /// The `.gitattributes` lines in `attributes` that give the driver a
@@ -1202,8 +1246,9 @@ mod tests {
     }
 
     /// The files `git ls-files` lists in the checkout at `root`, tracked or
-    /// not yet added (ignored ones left out).
-    fn listed_files(root: &Path) -> Vec<String> {
+    /// not yet added (ignored ones left out), each once (an unmerged path is
+    /// listed once per stage).
+    fn listed_files(root: &Path) -> BTreeSet<String> {
         let mut cmd = std::process::Command::new("git");
         cmd.arg("-C").arg(root).args([
             "ls-files",
@@ -1219,96 +1264,6 @@ mod tests {
             .filter(|p| !p.is_empty())
             .map(str::to_string)
             .collect()
-    }
-
-    /// Each path's `merge` attribute as Git resolves it in the checkout at
-    /// `root`, from `git check-attr` (`unspecified` when no line sets it).
-    fn merge_attributes(root: &Path, paths: &[String]) -> BTreeMap<String, String> {
-        let mut cmd = std::process::Command::new("git");
-        cmd.arg("-C")
-            .arg(root)
-            .args(["check-attr", "-z", "--stdin", "merge"]);
-        let stdin: Vec<u8> = paths
-            .iter()
-            .flat_map(|p| [p.as_bytes(), b"\0"])
-            .flatten()
-            .copied()
-            .collect();
-        let out = borzoi_spawn::BoundedCommand::new(cmd)
-            .stdin_bytes(stdin)
-            .run_ok("git check-attr merge");
-        let text = String::from_utf8(out.stdout).expect("git check-attr: UTF-8");
-        let fields: Vec<&str> = text
-            .strip_suffix('\0')
-            .unwrap_or(&text)
-            .split('\0')
-            .collect();
-        assert_eq!(
-            fields.len(),
-            3 * paths.len(),
-            "git check-attr: expected a <path, attribute, value> triple per path, got {fields:?}"
-        );
-        let resolved: BTreeMap<String, String> = fields
-            .chunks(3)
-            .map(|t| {
-                assert_eq!(t[1], "merge", "git check-attr: {t:?}");
-                (t[0].to_string(), t[2].to_string())
-            })
-            .collect();
-        assert_eq!(
-            resolved.len(),
-            paths.len(),
-            "git check-attr: a path twice or missing"
-        );
-        resolved
-    }
-
-    /// Every hostile census manifest (`crates/<crate>/tests/manifests/hostile/`)
-    /// goes to the merge driver. Each is keyed by construction
-    /// (`hostile::census::Census`), one line per dimension, so two branches
-    /// that move different dimensions of one census merge cleanly through it,
-    /// and conflict as text without it.
-    #[test]
-    fn every_hostile_census_manifest_goes_to_the_merge_driver() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let mut censuses = Vec::new();
-        for krate in std::fs::read_dir(root.join("crates")).expect("crates/") {
-            let krate = krate.expect("entry");
-            let dir = krate.path().join("tests/manifests/hostile");
-            let Ok(entries) = std::fs::read_dir(&dir) else {
-                continue;
-            };
-            for entry in entries {
-                let entry = entry.expect("entry");
-                let name = entry.file_name().into_string().expect("UTF-8 file name");
-                // `hostile::coverage::manifest_path` names each census
-                // `<census>.txt`; anything else here (an editor's backup) is
-                // not one.
-                if !name.ends_with(".txt") {
-                    continue;
-                }
-                censuses.push(format!(
-                    "crates/{}/tests/manifests/hostile/{name}",
-                    krate.file_name().into_string().expect("UTF-8 crate name")
-                ));
-            }
-        }
-        assert!(
-            censuses.len() > 20,
-            "found only {} hostile census manifests; did the layout move?",
-            censuses.len()
-        );
-        let unrouted: Vec<String> = merge_attributes(&root, &censuses)
-            .into_iter()
-            .filter(|(_, value)| value != "borzoi-manifest")
-            .map(|(path, value)| format!("{path} (merge: {value})"))
-            .collect();
-        assert!(
-            unrouted.is_empty(),
-            ".gitattributes gives these hostile census manifests no \
-             `merge=borzoi-manifest`:\n{}",
-            unrouted.join("\n")
-        );
     }
 
     #[test]

@@ -842,6 +842,52 @@ mod tests {
         );
     }
 
+    /// Every census manifest goes to the keyed merge driver, as Git resolves
+    /// the checkout's attributes (`.gitattributes` at any depth included).
+    /// Each is keyed (one line per dimension, as [`check`] holds), so two
+    /// branches that move different dimensions of one census merge cleanly
+    /// through it, and conflict as text without it. This module's tests run
+    /// in CI on every change, so a change to any attribute file is checked.
+    #[test]
+    fn every_census_manifest_goes_to_the_merge_driver() {
+        let root = workspace();
+        let mut censuses = BTreeSet::new();
+        for krate in std::fs::read_dir(root.join("crates")).expect("crates/") {
+            let krate = krate.expect("entry");
+            let Ok(entries) = std::fs::read_dir(krate.path().join("tests/manifests/hostile"))
+            else {
+                continue;
+            };
+            for entry in entries {
+                let name = entry.expect("entry").file_name();
+                let name = name.into_string().expect("UTF-8 file name");
+                // [`manifest_path`] names each census `<census>.txt`; anything
+                // else here (an editor's backup) is not one.
+                if name.ends_with(".txt") {
+                    censuses.insert(format!(
+                        "crates/{}/tests/manifests/hostile/{name}",
+                        krate.file_name().into_string().expect("UTF-8 crate name")
+                    ));
+                }
+            }
+        }
+        assert!(
+            censuses.len() > 20,
+            "found only {} census manifests; did the layout move?",
+            censuses.len()
+        );
+        let unrouted: Vec<String> = manifest::merge_attributes(&root, &censuses)
+            .into_iter()
+            .filter(|(_, value)| value != "borzoi-manifest")
+            .map(|(path, value)| format!("{path} (merge: {value})"))
+            .collect();
+        assert!(
+            unrouted.is_empty(),
+            "Git gives these census manifests no `merge=borzoi-manifest`:\n{}",
+            unrouted.join("\n")
+        );
+    }
+
     /// `.gitattributes` gives every `.txt` under a crate's
     /// `tests/manifests/hostile/` to the keyed merge driver, so each must be a
     /// declared census's manifest, every entry keyed.
