@@ -1482,3 +1482,157 @@ fn a_screened_path_is_censused_as_the_screen_and_not_as_a_project_shadow() {
         );
     }
 }
+
+/// A `global.`-rooted expression path has one reading, the root's (FCS looks
+/// it up `FullyQualified`, past every open and the enclosing namespace), so
+/// the signature screen asks that reading alone (#1366). A signature naming
+/// the path's residual under an enclosing namespace or an open does not stand
+/// in front of it; one naming it at the root does.
+///
+/// Each row is graded against FCS: FCS checks the program cleanly and binds
+/// the probe to a declaration in the file the row names, every answer we give
+/// in the graded (last) file agrees with FCS's record at its range, every
+/// binder FCS declares is one the walk interns or declines, and the probe
+/// commits or declines as the row says.
+///
+/// The root-screened row declines with or without the screen: the paired
+/// implementation's values are dropped, so a clean program leaves no project
+/// candidate at the root path for the screen to withhold (one needs a second
+/// `module Lib`, which FCS rejects).
+#[test]
+fn a_rooted_path_is_screened_at_its_root_reading_alone() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Probe {
+        Commits,
+        Declines,
+    }
+    // A root module `Lib`, and a signatured `Outer.Lib` whose `.fsi` names
+    // `x` (as a type), so it screens every reading of `Outer.Lib.x`.
+    let relative_screen = |user: &'static str| {
+        vec![
+            ("Lib.fs", "module Lib\n\nlet x = 1\n"),
+            ("OuterLib.fsi", "module Outer.Lib\n\ntype x = A\n"),
+            ("OuterLib.fs", "module Outer.Lib\n\ntype x = A\n"),
+            ("Use.fs", user),
+        ]
+    };
+    // Each row: its label, the project's files (the graded one last), the
+    // probe, the file FCS binds it into, and what we must do there.
+    let rows = [
+        (
+            "a relative screen through the enclosing namespace",
+            relative_screen("namespace Outer\n\nmodule Use =\n    let y = global.Lib.x\n"),
+            "global.Lib.x",
+            "Lib.fs",
+            Probe::Commits,
+        ),
+        (
+            "a relative screen through an open",
+            relative_screen("module Use\n\nopen Outer\n\nlet y = global.Lib.x\n"),
+            "global.Lib.x",
+            "Lib.fs",
+            Probe::Commits,
+        ),
+        // The root signature exports `x` exactly, so its own screen is
+        // exempt there and the path commits the `.fsi` identity.
+        (
+            "a root signature's exact export",
+            vec![
+                ("Lib.fsi", "module Lib\n\nval x: int\n"),
+                ("Lib.fs", "module Lib\n\nlet x = 1\n"),
+                (
+                    "Use.fs",
+                    "namespace Outer\n\nmodule Use =\n    let y = global.Lib.x\n",
+                ),
+            ],
+            "global.Lib.x",
+            "Lib.fsi",
+            Probe::Commits,
+        ),
+        // A nested module in a signature has no modelled export, so the
+        // root signature screens `Lib.Sub.x`.
+        (
+            "a root screen",
+            vec![
+                ("Lib.fsi", "module Lib\n\nmodule Sub =\n    val x: int\n"),
+                ("Lib.fs", "module Lib\n\nmodule Sub =\n    let x = 1\n"),
+                ("Use.fs", "module Use\n\nlet y = global.Lib.Sub.x\n"),
+            ],
+            "global.Lib.Sub.x",
+            "Lib.fsi",
+            Probe::Declines,
+        ),
+    ];
+    let mut failures = Vec::new();
+    for (label, files, probe, fcs_declares_in, expected) in rows {
+        let (root, written) = temp_fs_tree("rooted_sig_screen", &files);
+        let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
+        let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
+        let _ = std::fs::remove_dir_all(&root);
+        let errors: Vec<_> = fcs.iter().flat_map(|f| &f.errors).collect();
+        assert!(
+            errors.is_empty(),
+            "{label}: FCS rejects the program: {errors:?}"
+        );
+
+        let last = files.len() - 1;
+        let source = files[last].1;
+        let start = source.find(probe).expect("the probe");
+        let probe_range = span(start, start + probe.len());
+        let uses = &fcs
+            .iter()
+            .find(|f| f.path.file_name() == written[last].0.file_name())
+            .expect("FCS's uses of the graded file")
+            .uses;
+        assert!(
+            uses.iter().any(|u| {
+                span(u.start, u.end) == probe_range
+                    && u.decl.as_ref().is_some_and(|d| {
+                        d.file.file_name() == Some(std::ffi::OsStr::new(fcs_declares_in))
+                    })
+            }),
+            "{label}: FCS does not bind {probe:?} into {fcs_declares_in}: {uses:?}"
+        );
+
+        let proj = resolve_project_files(&project(&files), &AssemblyEnv::default());
+        failures.extend(crate::common::unmodelled_project_binder_failures(
+            label, &proj, &written, &fcs,
+        ));
+        let file = proj.file(last);
+        for (range, res) in file.resolutions() {
+            let def = match res {
+                Resolution::Deferred(_) => continue,
+                Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj
+                    .item_def(*res)
+                    .map(|(idx, def)| (written[idx].0.file_name(), def.range)),
+                _ => file
+                    .resolved_def(*res)
+                    .map(|def| (written[last].0.file_name(), def.range)),
+            };
+            let agrees = uses.iter().any(|u| {
+                span(u.start, u.end) == *range
+                    && u.decl
+                        .as_ref()
+                        .is_some_and(|d| def == Some((d.file.file_name(), span(d.start, d.end))))
+            });
+            if !agrees {
+                failures.push(format!("{label}: {res:?} at {range:?} disagrees with FCS"));
+            }
+        }
+        let committed = !matches!(
+            file.resolution_at(probe_range),
+            None | Some(Resolution::Deferred(_))
+        );
+        let actual = if committed {
+            Probe::Commits
+        } else {
+            Probe::Declines
+        };
+        if actual != expected {
+            failures.push(format!(
+                "{label}: {probe:?} {actual:?}, expected {expected:?}"
+            ));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
