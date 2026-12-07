@@ -115,6 +115,7 @@ crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
 crates/lsp/src/semantic.rs	pending	3
+crates/lsp/src/server.rs	draws	uri_classifier_names=name
 crates/lsp/src/uri.rs	pending	3
 crates/lsp/src/uri/reread_tests.rs	not-applicable	its inputs are URL strings, a grammar no hostile kind describes; the file names a file: URI carries are the inputs of crates/lsp/src/uri.rs's own generators
 crates/lsp/src/vfs/tests.rs	pending	3
