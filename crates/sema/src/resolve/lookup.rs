@@ -4052,13 +4052,10 @@ impl<'a> Resolver<'a> {
             // repeats the veto internally). See
             // [`Self::sig_screens_reading_of`].
             //
-            // A rooted path is read past its marker by every lookup below. Its
-            // screen still asks every reading the relative path would, the
-            // opens' and the enclosing namespace's as well as the root's, so a
-            // signature exposing a relative reading declines a rooted path
-            // that reads only the root (#1366).
+            // A rooted path is read past its marker by every lookup below, and
+            // screened at the one reading it has, the root's.
             let written_path: Vec<String> = read.iter().map(|t| id_text(t).to_string()).collect();
-            let sig_screened = self.sig_screens_reading_of(&written_path);
+            let sig_screened = self.sig_screens_reading_of(rooting, &written_path);
 
             if let Some((value_seg, prefix_segs)) = segments.split_last()
                 && let Some((_, read_prefix)) = read.split_last()
@@ -4675,8 +4672,17 @@ impl<'a> Resolver<'a> {
     /// the veto internally ([`ProjectItems::sig_screened_path`](super::model::ProjectItems::sig_screened_path) via
     /// [`Self::path_is_project_type_shadowed`]); this is the check the
     /// *project*-side commit sites run before binding.
-    pub(super) fn sig_screens_reading_of(&self, written: &[String]) -> bool {
-        self.sig_screens_reading_impl(written, false)
+    ///
+    /// `read` is the path past any root marker ([`split_root`]). A
+    /// [`Rooting::Rooted`] path has one reading, the root's (FCS looks it up
+    /// `FullyQualified`, past every open and the enclosing namespace), so
+    /// only that reading is screened: a signature exposing a relative reading
+    /// does not stand in front of it (#1366).
+    pub(super) fn sig_screens_reading_of(&self, rooting: Rooting, read: &[String]) -> bool {
+        match rooting {
+            Rooting::Rooted => self.preceding.sig_screened_path(read),
+            Rooting::Relative => self.sig_screens_reading_impl(read, false),
+        }
     }
 
     /// The **case-lookup** flavour of [`Self::sig_screens_reading_of`], for
@@ -4687,6 +4693,9 @@ impl<'a> Resolver<'a> {
     /// value-namespace lookups must keep the plain flavour: on such a path
     /// FCS resolves the signature's case ahead of a same-path
     /// earlier-fragment value, so a value commit would be wrong.
+    ///
+    /// It screens every reading of a relative path: a rooted path declines
+    /// before each case lookup that asks it.
     pub(super) fn sig_screens_case_reading_of(&self, written: &[String]) -> bool {
         self.sig_screens_reading_impl(written, true)
     }
