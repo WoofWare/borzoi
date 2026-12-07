@@ -3582,6 +3582,9 @@ impl<'a> FslibAttributes<'a> {
                         header.strings.get(i as usize).map(String::as_str) == Some(want)
                     })
             }),
+            // An unlinked slot is in no walked path, and is no well-known
+            // class: FCS compares the class by identity, and the unlinked node
+            // is not the one it compares against.
             PickledTcRef::Local(stamp) => self
                 .local_paths
                 .as_ref()
@@ -5589,6 +5592,57 @@ mod tests {
             decode_abbreviation_target(&ccu, &entity, &ns_ref, &local).unwrap(),
             None,
         );
+    }
+
+    /// [`abbrev_test_ccu`] with a fourth tycon slot, stamp 3, that no
+    /// declaration linked.
+    fn ccu_with_unlinked_slot() -> PickledCcu {
+        let mut ccu = abbrev_test_ccu();
+        let slots: Vec<Option<PickledEntity>> = (0..3)
+            .map(|i| Some(ccu.tables.tycons.get(i).unwrap().clone()))
+            .chain([None])
+            .collect();
+        ccu.tables.tycons = PickledTycons::new(slots);
+        ccu.header.ntycons = 4;
+        ccu
+    }
+
+    const UNLINKED: u32 = 3;
+
+    const AUTO_OPEN_PATH: [&str; 4] = ["Microsoft", "FSharp", "Core", "AutoOpenAttribute"];
+
+    /// An attribute whose class is an unlinked slot is no attribute the
+    /// projection recognises, as in FCS, where the unlinked node is not the
+    /// class it compares against: not FSharp.Core's own `[<AutoOpen>]` even in
+    /// FSharp.Core's pickle. The existence rows decline.
+    #[test]
+    fn an_attribute_naming_an_unlinked_slot_is_no_recognised_attribute() {
+        let mut ccu = ccu_with_unlinked_slot();
+        let attribute = PickledAttribute {
+            tcref: PickledTcRef::Local(UNLINKED),
+            kind: crate::fsharp_pickle::model::PickledAttribKind::FSAttrib(
+                crate::fsharp_pickle::model::PickledVRef::Local(0),
+            ),
+            args_unnamed: Vec::new(),
+            args_named: Vec::new(),
+            applied_to_getter_or_setter: false,
+        };
+        let mut slots: Vec<Option<PickledEntity>> = (0..4)
+            .map(|i| ccu.tables.tycons.get(i).ok().cloned())
+            .collect();
+        slots[0].as_mut().unwrap().logical_name = "FSharp.Core".to_string();
+        slots[2].as_mut().unwrap().attribs = vec![attribute.clone()];
+        ccu.tables.tycons = PickledTycons::new(slots);
+        let fslib = FslibAttributes::new(&ccu).unwrap();
+        assert!(fslib.local_paths.is_some(), "the host is FSharp.Core");
+        let attribs = std::slice::from_ref(&attribute);
+        assert!(fslib.find(attribs, "AutoOpenAttribute").is_none());
+        assert!(!has_pickled_attribute(&ccu, attribs, &AUTO_OPEN_PATH));
+        assert!(pickled_attribute(&ccu, attribs, &AUTO_OPEN_PATH).is_none());
+        // FCS's census of the entity reads the class's path, which an
+        // unlinked node cannot give, so the existence rows decline.
+        let err = crate::existence::pickled_rows(&ccu).unwrap_err();
+        assert!(err.contains("no declaration links"), "{err}");
     }
 
     fn arb_nullness() -> impl Strategy<Value = Nullness> {

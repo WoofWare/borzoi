@@ -23,17 +23,16 @@ pub struct PickledCcu {
     pub compile_time_working_dir: String,
     /// FCS's `usesQuotations`.
     pub uses_quotations: bool,
-    /// The finalised OSGN tables. Every tycon, typar and anon-info slot is
-    /// populated (the walker hard-errors on one left `NewUnlinked`); a val
-    /// slot may be unlinked ([`PickledVals`]).
+    /// The finalised OSGN tables. Every typar and anon-info slot is populated
+    /// (the walker hard-errors on one left `NewUnlinked`); a tycon or val
+    /// slot may be unlinked ([`PickledTycons`], [`PickledVals`]).
     pub tables: PickledOsgnTables,
 }
 
 /// The four OSGN stamp tables emitted by phase-1 decode. Produced by
-/// `PhaseOneState::finalize`: the typar and anon-info tables are dense, every
-/// tycon slot is linked though the table is read only through
-/// [`PickledSlots::get`] ([`PickledTycons`]), and the val table may hold
-/// unlinked slots ([`PickledVals`]).
+/// `PhaseOneState::finalize`: the typar and anon-info tables are dense, and
+/// the tycon and val tables may hold unlinked slots ([`PickledTycons`],
+/// [`PickledVals`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickledOsgnTables {
     pub tycons: PickledTycons,
@@ -127,29 +126,43 @@ impl<T: OsgnNode> PickledSlots<T> {
 /// (`p_osgn_ref`), and can reference a val no pickled module type declares:
 /// in a `module rec` holding an `[<Extension>]` `let` beside a record, the
 /// record's `tcaug_equals` pair is two local references to vals no `u_Val`
-/// links (#1081). FCS's reader accepts such a signature: its `check` only
-/// warns (`pickleMissingDefinition`) and leaves the node `NewUnlinked`, so a
-/// later dereference fails there.
+/// links (#1081), and an assembly-level attribute whose class the same
+/// assembly declares names its constructor by a local reference no `u_Val`
+/// links. FCS's reader accepts such a signature: its `check` only warns
+/// (`pickleMissingDefinition`) and leaves the node `NewUnlinked`, so a later
+/// dereference fails there.
 ///
-/// A slot may stay unlinked only while every reference naming it sits in a
-/// `u_tcaug` equality or comparison field ([`PickledTcAug::compare`],
-/// [`PickledTcAug::compare_withc`], [`PickledTcAug::hash_and_equals_withc`],
-/// [`PickledTcAug::equals`]), which nothing reads. A reference anywhere else
-/// may be read as evidence without a dereference (`tcaug.adhoc` publishes a
-/// member by the name pickled beside its reference), so an unlinked slot it
-/// names refuses the signature.
+/// A slot may stay unlinked only while every reference naming it is one no
+/// reader follows: a `u_tcaug` equality or comparison field
+/// ([`PickledTcAug::compare`], [`PickledTcAug::compare_withc`],
+/// [`PickledTcAug::hash_and_equals_withc`], [`PickledTcAug::equals`]), or an
+/// attribute's constructor ([`PickledAttribKind::FSAttrib`]). A reference
+/// anywhere else may be read as evidence without a dereference (`tcaug.adhoc`
+/// publishes a member by the name pickled beside its reference), so an
+/// unlinked slot it names refuses the signature.
 ///
 /// Every val a module type lists ([`PickledModulType::vals`]) is linked: the
 /// walker records its index only after linking it.
 pub type PickledVals = PickledSlots<PickledVal>;
 
 /// The tycon (entity) OSGN table: one slot per entity stamp the header
-/// reserved ([`PickledHeader::ntycons`]).
+/// reserved ([`PickledHeader::ntycons`]), each holding the entity a
+/// `u_entity_spec` declaration linked into it, or nothing.
 ///
-/// `PhaseOneState::finalize` refuses a signature that leaves any slot
-/// unlinked, though FCS's `check` only warns, so every slot is linked; the
-/// table is read only through [`PickledSlots::get`] all the same, and each
-/// reader handles an unlinked slot as it would any other slot it cannot read.
+/// FCS's writer allocates a slot for every entity it *references*: an
+/// assembly-level attribute whose class the same assembly declares names that
+/// class by a local reference no `u_entity_spec` links. FCS's reader accepts
+/// such a signature (its `check` only warns).
+///
+/// A slot may stay unlinked only while every reference naming it is an
+/// attribute's class ([`PickledAttribute::tcref`]); an unlinked slot any other
+/// local [`PickledTcRef`] names (in a type, a member's apparent parent, a
+/// non-local val reference's enclosing entity) refuses the signature
+/// (`PhaseOneState::finalize`). A reader of an attribute takes an unlinked
+/// class for no class it recognises, as FCS does where it compares the class
+/// by identity (the unlinked node is not the class it compares against), and
+/// declines where FCS reads the class's path, which the node cannot give
+/// (`existence::pickled_rows`).
 ///
 /// The root ([`PickledCcu::root_entity`]) and every entity a module type lists
 /// ([`PickledModulType::entities`]) are linked: the walker records an index
@@ -793,7 +806,8 @@ pub enum PickledAttribKind {
     /// inline footprint everywhere.
     ILAttrib(Box<PickledILMethodRef>),
     /// `FSAttrib (ValRef)` — tag 1. The attribute's `.ctor` is
-    /// identified by an F# `vref` (F#-defined attribute classes).
+    /// identified by an F# `vref` (F#-defined attribute classes). No reader
+    /// follows it, so a local one may name an unlinked slot ([`PickledVals`]).
     FSAttrib(PickledVRef),
 }
 

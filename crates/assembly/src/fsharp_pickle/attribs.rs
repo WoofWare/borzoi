@@ -27,8 +27,8 @@ use crate::fsharp_pickle::model::{
     PickledAttribExpr, PickledAttribKind, PickledAttribNamedArg, PickledAttribute,
 };
 use crate::fsharp_pickle::osgn::PhaseOneState;
-use crate::fsharp_pickle::types::{read_tcref, read_ty};
-use crate::fsharp_pickle::vrefs::read_vref;
+use crate::fsharp_pickle::types::{read_attribute_class_tcref, read_ty};
+use crate::fsharp_pickle::vrefs::read_unfollowed_vref;
 
 /// `u_attrib_expr` (`TypedTreePickle.fs:3238-3240`). Two `u_expr`
 /// reads back-to-back: the original expression as it appeared in
@@ -65,7 +65,9 @@ pub(crate) fn read_attrib_arg(
 }
 
 /// `u_attribkind` (`:3224-3230`). Tag 0 → `ILAttrib` carrying a CLR
-/// method ref; tag 1 → `FSAttrib` carrying an F# `vref`.
+/// method ref; tag 1 → `FSAttrib` carrying an F# `vref`, the constructor,
+/// which no reader follows (a local one may name an unlinked val slot:
+/// [`crate::fsharp_pickle::model::PickledVals`]).
 pub(crate) fn read_attribkind(
     state: &mut PhaseOneState<'_>,
 ) -> Result<PickledAttribKind, ImportError> {
@@ -74,7 +76,7 @@ pub(crate) fn read_attribkind(
         0 => Ok(PickledAttribKind::ILAttrib(Box::new(read_il_method_ref(
             &mut state.reader,
         )?))),
-        1 => Ok(PickledAttribKind::FSAttrib(read_vref(state)?)),
+        1 => Ok(PickledAttribKind::FSAttrib(read_unfollowed_vref(state)?)),
         other => Err(ImportError::UnsupportedPickleTag {
             context: "u_attribkind tag",
             tag: u32::from(other),
@@ -94,7 +96,7 @@ pub(crate) fn read_attribkind(
 /// is `AttributeTargets`, which is intentionally not preserved by
 /// the pickler (`:3236`); we drop it.
 pub(crate) fn read_attrib(state: &mut PhaseOneState<'_>) -> Result<PickledAttribute, ImportError> {
-    let tcref = read_tcref(state)?;
+    let tcref = read_attribute_class_tcref(state)?;
     let kind = read_attribkind(state)?;
     let args_unnamed = state.read_array("u_attrib args_unnamed element", read_attrib_expr)?;
     let args_named = state.read_array("u_attrib args_named element", read_attrib_arg)?;
@@ -207,6 +209,35 @@ mod tests {
             other => panic!("unexpected: {other:?}"),
         }
         assert!(s.reader.is_eof());
+    }
+
+    /// An attribute's local class and constructor references may name slots
+    /// no declaration links, as fsc writes for an assembly-level attribute
+    /// whose class the same assembly declares: the signature still decodes,
+    /// and both slots read as unlinked.
+    #[test]
+    fn an_attribute_may_name_an_unlinked_class_and_constructor() {
+        let strings: Vec<String> = vec![];
+        let bytes = [
+            0u8, 0u8, // u_tcref tag = Local, stamp 0
+            1u8, // u_attribkind tag = FSAttrib
+            0u8, 0u8, // u_vref tag = Local, stamp 0
+            0u8, // args_unnamed: empty
+            0u8, // args_named: empty
+            0u8, // appliedToGetterOrSetter = false
+        ];
+        let mut r = PickleReader::new(&bytes);
+        r.attach_tables(&strings, &[]);
+        let mut s = PhaseOneState::with_capacities(r, 1, 0, 1);
+        let a = read_attrib(&mut s).unwrap();
+        assert_eq!(a.tcref, PickledTcRef::Local(0));
+        assert_eq!(a.kind, PickledAttribKind::FSAttrib(PickledVRef::Local(0)));
+        assert!(s.reader.is_eof());
+        let tables = s
+            .finalize()
+            .expect("the unlinked class and constructor decode");
+        assert!(tables.tycons.get(0).is_err());
+        assert!(tables.vals.get(0).is_err());
     }
 
     #[test]

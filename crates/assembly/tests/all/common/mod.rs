@@ -795,19 +795,7 @@ pub struct Agreement {
 /// a skipped type or F# overlay changes the tree without failing, so it is a
 /// failure here. On disagreement, the message shows the divergent region.
 pub fn diff_dll(dll: &Path, obligation: ArgGroupObligation) -> Result<Agreement, String> {
-    diff_dll_inner(dll, obligation, None, false)
-}
-
-/// [`diff_dll`] for an assembly whose host signature pickle is known not to
-/// decode: exactly one overlay skip, with a reason containing
-/// `expected_reason`, is required (so the test goes red, and says why, once the
-/// decoder handles the shape).
-pub fn diff_dll_expecting_overlay_skip(
-    dll: &Path,
-    obligation: ArgGroupObligation,
-    expected_reason: &str,
-) -> Result<Agreement, String> {
-    diff_dll_inner(dll, obligation, Some(expected_reason), false)
+    diff_dll_inner(dll, obligation, false)
 }
 
 /// [`diff_dll`] for an F# assembly without signature data, which FCS imports
@@ -816,13 +804,12 @@ pub fn diff_dll_expecting_overlay_skip(
 /// source, and they are not public, so no use can reach them. They are elided
 /// from FCS's side.
 pub fn diff_il_imported_dll(dll: &Path) -> Result<Agreement, String> {
-    diff_dll_inner(dll, ArgGroupObligation::AllCommit, None, true)
+    diff_dll_inner(dll, ArgGroupObligation::AllCommit, true)
 }
 
 fn diff_dll_inner(
     dll: &Path,
     obligation: ArgGroupObligation,
-    expected_skip: Option<&str>,
     elide_startup_code: bool,
 ) -> Result<Agreement, String> {
     let bytes = std::fs::read(dll).map_err(|e| format!("read {}: {e}", dll.display()))?;
@@ -830,22 +817,10 @@ fn diff_dll_inner(
         .map_err(|e| format!("Ecma335Assembly::parse {}: {e:?}", dll.display()))?;
     let (ours, skips) =
         normalise_view(&view).map_err(|e| format!("normalise {}: {e:?}", dll.display()))?;
-    let skip_ok = skips.dropped_types.is_empty()
-        && match expected_skip {
-            None => skips.skipped_fsharp_overlays.is_empty(),
-            Some(reason) => matches!(
-                skips.skipped_fsharp_overlays.as_slice(),
-                [only] if only.reason.contains(reason)
-            ),
-        };
-    if !skip_ok {
+    if !(skips.dropped_types.is_empty() && skips.skipped_fsharp_overlays.is_empty()) {
         return Err(format!(
-            "{}: projection skips {skips:#?}, expected {}",
+            "{}: projection skips {skips:#?}, expected none",
             dll.display(),
-            match expected_skip {
-                None => "none".to_string(),
-                Some(r) => format!("one overlay skip containing `{r}`"),
-            },
         ));
     }
     let mut fcs = parse_fcs_dump(&invoke_fcs_dump("entities", dll));

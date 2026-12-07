@@ -189,11 +189,17 @@ pub(crate) struct PhaseOneState<'a> {
     /// Length of the phase-2 `simpletys` table; see
     /// [`Self::nlerefs_len`].
     pub(crate) simpletys_len: usize,
-    /// One flag per val slot: whether a local val reference outside a
-    /// `u_tcaug` equality or comparison field names it
-    /// ([`crate::fsharp_pickle::vrefs::read_vref`]). Such a slot must be
-    /// linked ([`Self::finalize`]).
-    pub(crate) val_referenced_outside_augmentation: Vec<bool>,
+    /// One flag per val slot: whether a local val reference some reader
+    /// follows names it ([`crate::fsharp_pickle::vrefs::read_vref`], as
+    /// against [`crate::fsharp_pickle::vrefs::read_unfollowed_vref`]). Such a
+    /// slot must be linked ([`Self::finalize`]).
+    pub(crate) val_must_link: Vec<bool>,
+    /// One flag per tycon slot: whether a local entity reference other than
+    /// an attribute's class names it ([`crate::fsharp_pickle::types::read_tcref`],
+    /// as against
+    /// [`crate::fsharp_pickle::types::read_attribute_class_tcref`]). Such a
+    /// slot must be linked ([`Self::finalize`]).
+    pub(crate) tycon_must_link: Vec<bool>,
 }
 
 impl<'a> PhaseOneState<'a> {
@@ -243,7 +249,8 @@ impl<'a> PhaseOneState<'a> {
             ccu_refs_len: header.ccu_refs.len(),
             nlerefs_len: header.nlerefs.len(),
             simpletys_len: header.simpletys.len(),
-            val_referenced_outside_augmentation: vec![false; header.nvals as usize],
+            val_must_link: vec![false; header.nvals as usize],
+            tycon_must_link: vec![false; header.ntycons as usize],
         })
     }
 
@@ -271,7 +278,8 @@ impl<'a> PhaseOneState<'a> {
             ccu_refs_len: 256,
             nlerefs_len: 256,
             simpletys_len: 256,
-            val_referenced_outside_augmentation: vec![false; nvals],
+            val_must_link: vec![false; nvals],
+            tycon_must_link: vec![false; ntycons],
         }
     }
 
@@ -337,34 +345,36 @@ impl<'a> PhaseOneState<'a> {
         Ok(out)
     }
 
-    /// Finalise the four tables. A val slot may stay unlinked when no
-    /// reference names it outside a `u_tcaug` equality or comparison field
-    /// ([`PickledVals`](crate::fsharp_pickle::model::PickledVals) says why);
-    /// any other unlinked slot is
-    /// [`ImportError::OsgnSlotNotLinked`].
+    /// Finalise the four tables. A tycon slot only attribute classes name
+    /// ([`PickledTycons`](crate::fsharp_pickle::model::PickledTycons)), and a
+    /// val slot only references no reader follows name
+    /// ([`PickledVals`](crate::fsharp_pickle::model::PickledVals)), may stay
+    /// unlinked, as FCS's `check` (`:1026-1031`) only warns about them; any
+    /// other unlinked slot is [`ImportError::OsgnSlotNotLinked`].
     pub(crate) fn finalize(self) -> Result<PickledOsgnTables, ImportError> {
-        let tycons = PickledSlots::new(self.itycons.finalize()?.into_iter().map(Some).collect());
-        let typars = self.itypars.finalize()?;
-        for (index, (slot, referenced)) in self
-            .ivals
-            .slots
-            .iter()
-            .zip(&self.val_referenced_outside_augmentation)
-            .enumerate()
-        {
-            if slot.is_none() && *referenced {
+        Ok(PickledOsgnTables {
+            tycons: PickledSlots::new(self.itycons.keep_unlinked(&self.tycon_must_link)?),
+            typars: self.itypars.finalize()?,
+            vals: PickledSlots::new(self.ivals.keep_unlinked(&self.val_must_link)?),
+            anoninfos: self.ianoninfos.finalize()?,
+        })
+    }
+}
+
+impl<T> OsgnTable<T> {
+    /// Consume the table, keeping an unlinked slot unless `must_link` flags
+    /// it, which is [`ImportError::OsgnSlotNotLinked`].
+    fn keep_unlinked(self, must_link: &[bool]) -> Result<Vec<Option<T>>, ImportError> {
+        debug_assert_eq!(self.slots.len(), must_link.len());
+        for (index, (slot, must)) in self.slots.iter().zip(must_link).enumerate() {
+            if slot.is_none() && *must {
                 return Err(ImportError::OsgnSlotNotLinked {
-                    kind: "vals",
+                    kind: self.kind,
                     index: index as u32,
                 });
             }
         }
-        Ok(PickledOsgnTables {
-            tycons,
-            typars,
-            vals: PickledSlots::new(self.ivals.slots),
-            anoninfos: self.ianoninfos.finalize()?,
-        })
+        Ok(self.slots)
     }
 }
 
@@ -508,11 +518,11 @@ mod tests {
     }
 
     /// FCS's `check` warns about an unlinked node of any table rather than
-    /// refusing the signature. A val slot decodes unlinked, and reads as
-    /// `OsgnSlotNotLinked`; an unlinked slot of the other three tables still
-    /// refuses the signature.
+    /// refusing the signature. A tycon slot, and a val slot no followed
+    /// reference names, decode unlinked and read as `OsgnSlotNotLinked`; an
+    /// unlinked slot of the other two tables still refuses the signature.
     #[test]
-    fn finalize_keeps_an_unlinked_val_slot_and_refuses_any_other() {
+    fn finalize_keeps_unlinked_tycon_and_val_slots_and_refuses_any_other() {
         let tables = unlinked_state(0, 0, 1, 0)
             .finalize()
             .expect("an unlinked val slot decodes");
@@ -533,8 +543,18 @@ mod tests {
             }) => {}
             other => panic!("unexpected: {other:?}"),
         }
+        let tables = unlinked_state(1, 0, 0, 0)
+            .finalize()
+            .expect("an unlinked tycon slot decodes");
+        assert_eq!(tables.tycons.len(), 1);
+        match tables.tycons.get(0) {
+            Err(ImportError::OsgnSlotNotLinked {
+                kind: "tycons",
+                index: 0,
+            }) => {}
+            other => panic!("unexpected: {other:?}"),
+        }
         for (state, kind) in [
-            (unlinked_state(1, 0, 0, 0), "tycons"),
             (unlinked_state(0, 1, 0, 0), "typars"),
             (unlinked_state(0, 0, 0, 1), "anoninfos"),
         ] {

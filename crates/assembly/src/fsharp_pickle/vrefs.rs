@@ -72,22 +72,24 @@ pub(crate) fn read_nonlocal_val_ref(
 /// the val it points at).
 ///
 /// A local stamp read here must end up linked
-/// ([`PhaseOneState::val_referenced_outside_augmentation`]); only
-/// [`read_augmentation_vref`] reads one that need not.
+/// ([`PhaseOneState::val_must_link`]); only
+/// [`read_unfollowed_vref`] reads one that need not.
 pub(crate) fn read_vref(state: &mut PhaseOneState<'_>) -> Result<PickledVRef, ImportError> {
-    let vref = read_augmentation_vref(state)?;
+    let vref = read_unfollowed_vref(state)?;
     if let PickledVRef::Local(idx) = vref {
-        state.val_referenced_outside_augmentation[idx as usize] = true;
+        state.val_must_link[idx as usize] = true;
     }
     Ok(vref)
 }
 
-/// [`read_vref`] for a `u_tcaug` equality or comparison field
-/// (`tcaug_compare`, `tcaug_compare_withc`, `tcaug_hash_and_equals_withc`,
-/// `tcaug_equals`): a local stamp read here may stay unlinked, as FCS's
-/// writer leaves it for #1081's shape, since nothing reads those fields
+/// [`read_vref`] for a reference no reader follows: a `u_tcaug` equality or
+/// comparison field (`tcaug_compare`, `tcaug_compare_withc`,
+/// `tcaug_hash_and_equals_withc`, `tcaug_equals`), or an F# attribute's
+/// constructor (`u_attribkind`'s `FSAttrib`). A local stamp read here may stay
+/// unlinked, as FCS's writer leaves it for #1081's shape and for an attribute
+/// whose class the same assembly declares
 /// ([`crate::fsharp_pickle::model::PickledVals`]).
-pub(crate) fn read_augmentation_vref(
+pub(crate) fn read_unfollowed_vref(
     state: &mut PhaseOneState<'_>,
 ) -> Result<PickledVRef, ImportError> {
     let tag = state.reader.read_byte("u_vref tag")?;
