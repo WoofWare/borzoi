@@ -1495,10 +1495,11 @@ fn a_screened_path_is_censused_as_the_screen_and_not_as_a_project_shadow() {
 /// binder FCS declares is one the walk interns or declines, and the probe
 /// commits or declines as the row says.
 ///
-/// The root-screened row declines with or without the screen: the paired
-/// implementation's values are dropped, so a clean program leaves no project
-/// candidate at the root path for the screen to withhold (one needs a second
-/// `module Lib`, which FCS rejects).
+/// The nested-module root screen declines with or without the screen, since
+/// the paired implementation's values are dropped and nothing else sits at
+/// that path. The namespace-direct case row is the one with a project
+/// candidate behind the screen, so it is the row a bypassed root screen
+/// fails.
 #[test]
 fn a_rooted_path_is_screened_at_its_root_reading_alone() {
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1560,6 +1561,28 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
             ],
             "global.Lib.Sub.x",
             "Lib.fsi",
+            Probe::Declines,
+        ),
+        // A root screen in front of a project candidate: the signature's
+        // namespace-direct case `N.M` owns the path, and FCS binds its
+        // member `x` ahead of the earlier module `N.M`'s value, which a
+        // bypassed screen would commit.
+        (
+            "a root screen over an earlier module",
+            vec![
+                ("M.fs", "module N.M\n\nlet x = 1\n"),
+                (
+                    "U.fsi",
+                    "namespace N\n\ntype U =\n    | M\n    member x: int\n",
+                ),
+                (
+                    "U.fs",
+                    "namespace N\n\ntype U =\n    | M\n    member this.x = 2\n",
+                ),
+                ("Use.fs", "module Use\n\nlet y = global.N.M.x\n"),
+            ],
+            "global.N.M.x",
+            "U.fsi",
             Probe::Declines,
         ),
     ];
