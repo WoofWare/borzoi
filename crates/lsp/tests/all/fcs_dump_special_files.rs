@@ -303,12 +303,12 @@ fn a_check_fcs_was_refused_a_file_for_is_refused_every_time_in_every_mode() {
 /// read, is declined (#1088).
 #[test]
 fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_reference() {
-    let sdk = Path::new(&std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT (nix develop)"))
-        .join("sdk");
-    let mut found: Vec<_> = std::fs::read_dir(&sdk)
+    let sdk =
+        Path::new(&std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT (nix develop)")).join("sdk");
+    let mut found: Vec<_> = crate::common::host_fs::read_dir(&sdk)
         .expect("list the SDKs")
         .map(|e| e.expect("an entry").path().join("System.CommandLine.dll"))
-        .filter(|p| p.is_file())
+        .filter(|p| crate::common::host_fs::metadata(p).is_ok_and(|m| m.is_file()))
         .collect();
     found.sort();
     let dll = found.first().expect("an SDK holds System.CommandLine.dll");
@@ -334,7 +334,11 @@ fn a_path_batch_checks_a_file_as_it_checks_it_alone_after_a_script_with_a_refere
             .lines()
             .map(str::to_owned)
             .collect();
-        assert_eq!(lines.len(), paths.len(), "{op}: one line per path: {lines:?}");
+        assert_eq!(
+            lines.len(),
+            paths.len(),
+            "{op}: one line per path: {lines:?}"
+        );
         lines
     };
     for op in ["attrs-batch", "uses-census-batch", "types-census-batch"] {
