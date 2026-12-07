@@ -598,16 +598,19 @@ impl<'src> Parser<'src> {
                 self.parse_type();
                 self.builder.finish_node();
             }
-        } else {
-            let span = self
-                .peek()
-                .map(|(_, s)| s.clone())
-                .unwrap_or_else(|| self.source.len()..self.source.len());
+        } else if let Some((_, span)) = self.peek() {
+            // `YIELD recover` / `YIELD_BANG recover` through `recover: error`:
+            // FCS reports the token that stops the operand.
+            let span = span.clone();
             self.errors.push(ParseError {
                 message: "expected expression after `yield` / `return`".to_string(),
                 span,
             });
         }
+        // Otherwise the keyword is the last token of the filtered stream:
+        // `YIELD recover` / `YIELD_BANG recover` through `recover: EOF`, which
+        // reports nothing and leaves the operand an `ArbitraryAfterError`, an
+        // absent child here.
         self.builder.finish_node();
     }
 
