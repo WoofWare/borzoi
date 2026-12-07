@@ -4576,6 +4576,7 @@ fn assembly_decl(use_: &ProjectUse) -> Option<AssemblyDecl> {
             structural: use_.declaring.as_ref().map(|declaring| StructuralName {
                 declaring: declaring.clone(),
                 leaf: use_.name.clone(),
+                logical_leaf: use_.logical_name.clone(),
                 leaf_arity: use_.generic_arity,
             }),
         }),
@@ -6116,6 +6117,7 @@ mod tests {
                     is_constructor,
                 },
                 leaf: leaf.to_string(),
+                logical_leaf: None,
                 leaf_arity: None,
             }),
         }
@@ -6370,6 +6372,7 @@ mod tests {
                     is_constructor: true,
                 },
                 leaf: "Inner".to_string(),
+                logical_leaf: None,
                 leaf_arity: None,
             }),
         };
@@ -6410,6 +6413,7 @@ mod tests {
                     is_constructor: false,
                 },
                 leaf: "Case".to_string(),
+                logical_leaf: None,
                 leaf_arity: None,
             }),
         };
@@ -6543,6 +6547,7 @@ mod tests {
                     is_constructor: false,
                 },
                 leaf: "Inner".to_string(),
+                logical_leaf: None,
                 leaf_arity: Some(leaf_arity),
             }),
         };
@@ -6792,6 +6797,7 @@ mod tests {
                         is_constructor: false,
                     },
                     leaf: theirs.member.to_string(),
+                    logical_leaf: None,
                     leaf_arity: None,
                 }),
             };

@@ -841,6 +841,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                                 is_constructor: u.is_constructor.unwrap_or(false),
                             },
                             leaf: u.symbol_name.clone(),
+                            logical_leaf: u.logical_name.clone(),
                             leaf_arity: u.generic_arity,
                         }),
                         Some(_) | None => None,

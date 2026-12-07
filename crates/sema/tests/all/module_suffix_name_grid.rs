@@ -20,13 +20,14 @@
 //! (``` ``Nested.f`` ```) beside a nested module spelling the same path, which
 //! also holds a class named as the innermost module's own, and two classes
 //! whose `[<CompiledName>]`s (``Nested`0``, ``Nested`1``) carry an arity
-//! suffix their parameter count does not, and a function beside an extension
-//! member of its name; each
+//! suffix their parameter count does not, a function beside an extension
+//! member of its name, an operator beside an extension member whose quoted
+//! name is the operator's display name (``` ``(+++)`` ```), and a module
+//! holding a `[<Literal; CompiledName>]` value (which the projection skips)
+//! beside an extension member of its name; each
 //! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
-//! the shape that found the gap) ride along. An operator is outside the
-//! grid: the comparator rejects a correct one under a suffixed module, since
-//! FCS's structural leaf is its display name (#1348).
+//! the shape that found the gap) ride along.
 //!
 //! Every graded record names a [`Target`] the generator knows by construction,
 //! and both sides are held to it before the comparator is: FCS's structural
@@ -301,6 +302,13 @@ impl Cell {
             "let Foo (n: int) = n",
             "type System.String with",
             "    member x.Foo(n: int) = n",
+            "    member x.``(+++)``(n: int) = n",
+            "let (+++) (a: int) (b: int) = a + b",
+            "module Lit =",
+            "    [<Literal; CompiledName(\"Other\")>]",
+            "    let Bar = 1",
+            "    type System.String with",
+            "        member x.Bar(n: int) = n",
             "[<CompiledName(\"Nested`0\")>]",
             "type NestedZero() =",
             "    static member f = 5",
@@ -464,6 +472,25 @@ impl Cell {
             " = ",
             &with(&[("Foo", self.target(inner.clone(), "Foo", Sort::Value))]),
             " 1",
+        ));
+        lines.push(line(
+            &format!("{label}_op"),
+            " = ",
+            // FCS's record for the operator ends before its closing paren.
+            &with(&[(
+                "(+++",
+                self.target(inner.clone(), "op_PlusPlusPlus", Sort::Value),
+            )]),
+            ") 1 2",
+        ));
+        lines.push(line(
+            &format!("{label}_lit"),
+            " = ",
+            &with(&[
+                ("Lit", self.target(inner.clone(), "Lit", Sort::Module)),
+                ("Bar", self.target(nested("Lit"), "Bar", Sort::Value)),
+            ]),
+            "",
         ));
         // Non-generic classes whose compiled names carry a literal arity
         // suffix: each strips, as a metadata name, to the module `Nested`'s.
@@ -632,7 +659,7 @@ fn assembly_decl(u: &NormalisedProjectUse) -> Option<AssemblyDecl> {
     let (assembly, full_name) = (u.assembly.as_ref()?, u.full_name.as_ref()?);
     Some(AssemblyDecl {
         assembly: assembly.clone(),
-        full_name: logical_full_name(full_name, &u.name, None),
+        full_name: logical_full_name(full_name, &u.name, u.logical_name.as_deref()),
         kind: u.kind.clone(),
         structural: u
             .declaring_path
@@ -650,6 +677,7 @@ fn assembly_decl(u: &NormalisedProjectUse) -> Option<AssemblyDecl> {
                     is_constructor: u.is_constructor,
                 },
                 leaf: u.name.clone(),
+                logical_leaf: u.logical_name.clone(),
                 leaf_arity: u.generic_arity,
             }),
     })
@@ -823,11 +851,17 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 .unwrap_or_default(),
             u.declaring_path.clone().unwrap_or_default(),
             u.kind.as_deref(),
-            // FCS quotes a display name that is not an identifier.
-            u.name
-                .strip_prefix("``")
-                .and_then(|n| n.strip_suffix("``"))
-                .unwrap_or(&u.name),
+            // A value's leaf is its logical name (`op_PlusPlusPlus`), the
+            // domain our members are named in; FCS quotes a display name that
+            // is not an identifier.
+            match (target.sort, u.logical_name.as_deref()) {
+                (Sort::Value, Some(logical)) => logical,
+                _ => u
+                    .name
+                    .strip_prefix("``")
+                    .and_then(|n| n.strip_suffix("``"))
+                    .unwrap_or(&u.name),
+            },
         );
         let expected = (
             Some(target.assembly),
@@ -900,25 +934,21 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
             );
         for res in candidates {
             // An extension member is never a record's target here, and is an
-            // answer beside the module value of its name.
-            let graded_or_twin = |t: &Target| {
-                targets.contains(t)
-                    || (t.sort == Sort::Extension
-                        && targets.contains(&Target {
-                            sort: Sort::Value,
-                            ..t.clone()
-                        }))
-            };
+            // answer against every record.
+            let graded_or_twin = |t: &Target| targets.contains(t) || t.sort == Sort::Extension;
             if let Some(target) = our_target(&env, res).filter(graded_or_twin) {
                 answers.push((target, res));
             }
         }
     }
-    for target in &targets {
-        if !answers.iter().any(|(t, _)| t == *target) {
-            failures.push(format!("  {target:?} [NO ANSWER IN THE ENVIRONMENT]"));
-        }
-    }
+    // A target with no answer is one the projection does not hold: pinned,
+    // since a lost answer is a lost check (the skipped literal `Lit.Bar`).
+    let mut unanswered: Vec<String> = targets
+        .iter()
+        .filter(|target| !answers.iter().any(|(t, _)| t == **target))
+        .map(|target| format!("~ no answer in the environment: {}", target.describe()))
+        .collect();
+    unanswered.sort();
 
     // The comparator accepts a pairing exactly when the answer and the record
     // name the same target.
@@ -984,14 +1014,15 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
             // another member of it shares, so the module function beside an
             // extension member of its name is refused where its rendering is
             // not ours: a known decline, pinned (#1367).
-            let shares_its_name = answers.iter().any(|(other, _)| {
-                other.sort == Sort::Extension
-                    && Target {
-                        sort: target.sort,
-                        ..other.clone()
-                    } == *target
-            });
-            if same && !agrees && shares_its_name {
+            let shares_its_name = || {
+                answers.iter().any(|(other, _)| {
+                    other.sort == Sort::Extension
+                        && other.leaf == target.leaf
+                        && other.enclosing == target.enclosing
+                        && other.namespace == target.namespace
+                })
+            };
+            if same && !agrees && shares_its_name() {
                 rendered_only_pairs.push(format!(
                     "~ declined, its name shared in its module: {} against {}\t#1367",
                     target.describe(),
@@ -1078,7 +1109,8 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                 }
             )
         })
-        .chain(rendered_only_pairs);
+        .chain(rendered_only_pairs)
+        .chain(unanswered);
     check_manifest(
         "module_suffix_name_grid",
         &Manifest::from_entries(entries).expect("manifest entries"),

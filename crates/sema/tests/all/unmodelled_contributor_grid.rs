@@ -1289,6 +1289,7 @@ pub(crate) fn agrees(
                     is_constructor: false,
                 },
                 leaf: u.name.clone(),
+                logical_leaf: None,
                 leaf_arity: None,
             };
             let ours = format!(

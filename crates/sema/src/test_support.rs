@@ -182,6 +182,10 @@ pub struct StructuralName {
     pub declaring: DeclaringEntity,
     /// The used symbol's own display name.
     pub leaf: String,
+    /// The used symbol's logical name, where the oracle reports one: the name
+    /// a member is compiled and keyed by on our side (`op_Addition` for the
+    /// display name `(+)`). A member's name is compared in this domain.
+    pub logical_leaf: Option<String>,
     /// The used symbol's own generic-parameter count, when it is an entity.
     ///
     /// The declaring path names the *enclosing* entity, so a nested type's own
@@ -261,9 +265,12 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   a path, since a quoted identifier may hold a dot (``` ``Nested.f`` ```
 ///   beside a module `Nested` holding `f`).
 ///
+///   A member's name is compared with the record's *logical* name where it
+///   has one (`op_Addition`, not `(+)`), the domain our members are named in.
 ///   For a member of a module, the record's place, leaf and sort must also
 ///   pick out our answer alone: no other member of the module may share its
-///   display name. A module function and an extension member declared beside
+///   name, and the projection must have skipped none of the module's members,
+///   since a skipped one (by its IL name alone) may be the one FCS saw. A module function and an extension member declared beside
 ///   it (`let Foo` and `type String with member x.Foo`), or two extension
 ///   members of one name, agree in all three. A type's overloads share a name
 ///   too, but both routes compare a member by its name and so count its
@@ -338,18 +345,25 @@ pub fn certified_expected(
             if structural.declaring.is_constructor {
                 return Some(env.entity_full_name(parent));
             }
+            // Our members are named logically (`op_Addition`), FCS's display
+            // name is not (`(+)`), so the leaf is compared in our domain.
+            let leaf = structural
+                .logical_leaf
+                .as_deref()
+                .unwrap_or(&structural.leaf);
             if env.is_module(parent)
-                && env
-                    .member_indices(parent)
-                    .filter(|i| {
-                        unquote(env.member_display_name(parent, *i)) == unquote(&structural.leaf)
-                    })
-                    .count()
-                    != 1
+                && (!env.entity(parent).skipped_members.is_empty()
+                    || env
+                        .member_indices(parent)
+                        .filter(|i| unquote(env.member_display_name(parent, *i)) == unquote(leaf))
+                        .count()
+                        != 1)
             {
                 return None;
             }
-            (env.member_display_name(parent, idx), !is_entity_kind)
+            return (!is_entity_kind
+                && unquote(env.member_display_name(parent, idx)) == unquote(leaf))
+            .then(|| assembly_resolution_decl(env, res).full_name);
         }
         // A case's declaring entity is its union, exactly as a member's is its
         // parent.

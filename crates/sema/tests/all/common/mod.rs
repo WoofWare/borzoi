@@ -1241,6 +1241,7 @@ impl CensusUse {
                         is_constructor: id.is_constructor,
                     },
                     leaf: self.symbol_name.clone(),
+                    logical_leaf: id.logical_name.clone(),
                     leaf_arity: id.generic_arity,
                 }),
         })
@@ -3814,6 +3815,9 @@ pub struct NormalisedProjectUse {
     pub value_kind: Option<String>,
     /// Whether FCS made the value rather than the author writing it.
     pub is_compiler_generated: bool,
+    /// FCS's logical name for the symbol (`op_Addition` for `(+)`), when it
+    /// reported one.
+    pub logical_name: Option<String>,
 }
 
 /// All symbol uses FCS reported for one project file.
@@ -3927,6 +3931,7 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
                         is_constructor: u.is_constructor,
                         value_kind: u.value.and_then(|v| v.kind),
                         is_compiler_generated: u.is_compiler_generated,
+                        logical_name: u.logical_name,
                     }
                 })
                 .collect();
