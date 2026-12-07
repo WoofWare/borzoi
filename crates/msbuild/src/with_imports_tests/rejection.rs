@@ -833,6 +833,7 @@ fn an_unmodelled_operand_on_a_name_the_walk_holds_none_of_may_throw() {
             "'$(B.Contains(null))'",
             "'$(B[9])$(B.Contains(null))'",
             "'$(B.Split(`;`)[1].Contains(null))' == ''",
+            "'$(U)' == 'a$(B.Contains(null))'",
             "'$(B.Contains(NULL))' &lt;= '1'",
             "'$(B.Contains(null))' == ''",
             "'x' == '$(B.Substring(2))'",
@@ -844,7 +845,10 @@ fn an_unmodelled_operand_on_a_name_the_walk_holds_none_of_may_throw() {
                 format!("<PropertyGroup Condition=\"{c}\"><R>x</R></PropertyGroup>"),
                 format!("<ItemGroup><I Include=\"x\" Condition=\"{c}\" /></ItemGroup>"),
             ] {
-                let body = format!("<PropertyGroup>{write}</PropertyGroup>{site}");
+                let body = format!(
+                    "<PropertyGroup>{write}<U></U><U Condition=\"{UNDECIDED_TRUE}\">yes</U>\
+                     </PropertyGroup>{site}"
+                );
                 for parsed in both_walkers(&format!("  {body}")) {
                     assert_withdrawn(&parsed, &["Before", "After"]);
                 }

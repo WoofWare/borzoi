@@ -884,8 +884,13 @@ const PAST_EVERY_INDEX: &str = "1.2.3.4\t1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4
 /// that has a second field, so on no value does it return (#1352). Which
 /// steps an expansion takes turns on the types its steps return, not on the
 /// values, so one that returns on some value models every step. One that
-/// returns on none is a failure that rests on no value. Asked on a copy of
-/// `props`, made only here.
+/// returns on none is a failure that rests on no value, which declines one
+/// whose throw only a value outside the sample gets past
+/// (``$(B.Split(`/`)[1])``, #1388).
+///
+/// Asked on a table of the names the expression reads alone (the evaluator
+/// reads no other: [`explicit_references`], [`implicit_references`]), so each
+/// value tried costs the expression, not the project's whole table.
 fn modelled_past_the_throw(
     expression: &str,
     props: &PropertyMap,
@@ -895,8 +900,13 @@ fn modelled_past_the_throw(
     let mut names = Vec::new();
     explicit_references(expression, &mut names);
     implicit_references(expression, &mut names);
+    let mut tried = PropertyMap::new();
+    for name in names.iter().filter(|name| !doubted(name)) {
+        if let Some(value) = props.get_ignoring_trust(name) {
+            tried.insert_escaped(name.clone(), value.clone());
+        }
+    }
     names.retain(|name| doubted(name));
-    let mut tried = props.clone();
     past_a_throw().any(|value| {
         for name in &names {
             tried.insert(name.clone(), value);
@@ -911,15 +921,19 @@ fn modelled_past_the_throw(
     })
 }
 
-/// Whether one of `texts`, expanded in full on the values `props` holds,
-/// fails on what it reads of no name `doubted` names: a property function
-/// that throws, or that we do not model, on values MSBuild may hold as held.
+/// Whether one of `texts`, expanded in full on the values `props` holds, may
+/// fail on MSBuild's values: a property function that throws on what it reads
+/// of no name `doubted` names, on values MSBuild may hold as held, or past a
+/// throw on such a name that we do not model ([`modelled_past_the_throw`]), or
+/// one we do not model, whatever it reads.
 ///
-/// A doubted name reads `""`, which decides nothing, so what let the leaf
-/// skip an operand is other text, there whatever the name holds
-/// (`'a$(B.Contains(null))' == ''`, which the literal `a` decides in the item
-/// pass). A function we do not model in it, on a doubted name, is therefore
-/// no failure, unlike one the leaf reaches ([`doubted_failures`]).
+/// The leaf skipped these texts on the values held, and MSBuild may not: what
+/// skipped them may read a name the walk is not sure of
+/// (`'$(U)' == 'a$(B.Contains(null))'`, whose `U` the walk holds empty, expands
+/// both sides wherever `U` is not, and `Contains(null)` throws on every `B`).
+/// So a failure in them is judged as in an operand the leaf reaches
+/// ([`doubted_failures`]). That declines one a literal skips whatever any name
+/// holds (`'a$(B.Contains(null))' == ''` in the item pass, #1387).
 fn fails_on_held(
     texts: &[String],
     props: &PropertyMap,
@@ -932,13 +946,11 @@ fn fails_on_held(
             None => substitute(text, props),
         };
         issues.into_iter().any(|issue| match issue {
-            Issue::Throws { reads, .. } => !reads.iter().any(|name| doubted(name)),
-            Issue::Unsupported { expression } => {
-                let mut names = Vec::new();
-                explicit_references(&expression, &mut names);
-                implicit_references(&expression, &mut names);
-                !names.iter().any(|name| doubted(name))
+            Issue::Throws { expression, reads } => {
+                !reads.iter().any(|name| doubted(name))
+                    || !modelled_past_the_throw(&expression, props, fs, doubted)
             }
+            Issue::Unsupported { .. } => true,
             _ => false,
         })
     })

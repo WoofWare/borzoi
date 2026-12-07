@@ -1857,8 +1857,12 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
         ("'$(B.Contains(null))' == '' Or true", REJECTED, REJECTED),
         // The item pass decides an equality with an empty side from the
         // other's literal `a`, never calling the function; the property pass
-        // expands both sides.
-        ("'a$(B.Contains(null))' == ''", REJECTED, (false, true)),
+        // expands both sides. The walk declines in the item pass, telling no
+        // literal's skip from one an uncertain name's emptiness makes (#1387).
+        ("'a$(B.Contains(null))' == ''", REJECTED, (false, false)),
+        // That skip: `U` is empty as the walk holds it, `yes` as MSBuild does,
+        // and then MSBuild expands both sides.
+        ("'$(U)' == 'a$(B.Contains(null))'", REJECTED, REJECTED),
         // A modelled function that never throws: the walk commits.
         ("'$(B.Contains(`ab`))' == 'x'", (false, true), (false, true)),
         // One the walk does not model, which throws only on a short `B`:
@@ -1892,7 +1896,7 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
                     property_pass
                 };
                 let site = template.replace("{c}", &xml_attribute(condition));
-                let cell = grader.grade(write, &site);
+                let cell = grader.grade("1", write, &site);
                 let mut wrong = cell.wrong();
                 if cell.rejects_whatever != *always_rejects {
                     wrong.push(format!(
@@ -1915,12 +1919,37 @@ fn an_unmodelled_operand_on_a_refused_name_is_graded() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// The project [`RefusedGrader`] grades: `A` certain, `B` written as `b`
-/// (refused, or a literal tried for it), the items, then `site`.
-fn refused_document(b: &str, site: &str) -> String {
+/// A modelled chain whose throw on the refused `B`'s held value no value the
+/// walk tries gets past (none holds a `/`) is declined though MSBuild
+/// evaluates the project: the walk cannot see what follows the throw (#1388).
+#[test]
+fn a_split_on_a_separator_no_tried_value_holds_is_declined() {
+    let mut grader = RefusedGrader::new();
+    let site = format!(
+        "<PropertyGroup><R Condition=\"{}\">x</R></PropertyGroup>",
+        xml_attribute("'$(B.Split(`/`)[1])' == 'b'")
+    );
+    let cell = grader.grade("1", "$([System.String]::Copy('a/b'))", &site);
+    assert!(cell.theirs.is_some(), "{}", cell.describe(&[]));
+    assert_eq!(
+        cell.rejection.as_ref().map(|r| r.certainty),
+        Some(RejectionCertainty::Possible),
+        "{}",
+        cell.describe(&[])
+    );
+    assert!(cell.wrong().is_empty(), "{}", cell.describe(&cell.wrong()));
+}
+
+/// The project [`RefusedGrader`] grades: `A` certain, holding `a`; `B`
+/// written as `b` (refused, or a literal tried for it); `U` empty, then `yes`
+/// under a gate the walk cannot decide; the items, then `site`.
+fn refused_document(a: &str, b: &str, site: &str) -> String {
     format!(
-        "<Project>\n  <PropertyGroup><A>1</A><B>{b}</B></PropertyGroup>\n  {ITEMS}\n  \
-         {site}\n  <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n"
+        "<Project>\n  <PropertyGroup><A>{}</A><B>{b}</B><U></U><U Condition=\"{}\">yes</U>\
+         </PropertyGroup>\n  {ITEMS}\n  {site}\n  \
+         <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n",
+        xml_text(a),
+        xml_attribute(UNDECIDED_TRUE),
     )
 }
 
@@ -1973,8 +2002,8 @@ impl RefusedGrader {
             .project_design_time(xml, &names, Some(&self.project_path), &[])
     }
 
-    fn grade(&mut self, write: &str, site: &str) -> RefusedCell {
-        let xml = refused_document(write, site);
+    fn grade(&mut self, a: &str, write: &str, site: &str) -> RefusedCell {
+        let xml = refused_document(a, write, site);
         std::fs::write(&self.project_path, &xml).unwrap();
         let parsed = parse_fsproj_with_imports(
             &borzoi_msbuild::ProjectFile::buffer(&self.project_path, &xml).unwrap(),
@@ -1994,7 +2023,7 @@ impl RefusedGrader {
         let theirs = self.msbuild(&xml);
         let rejects_whatever = theirs.is_none()
             && values_tried_for_b().all(|value| {
-                self.msbuild(&refused_document(&xml_text(value), site))
+                self.msbuild(&refused_document(a, &xml_text(value), site))
                     .is_none()
             });
         RefusedCell {
@@ -2006,12 +2035,15 @@ impl RefusedGrader {
         }
     }
 
-    /// Whether MSBuild returns from `expression` with `B` holding some value
-    /// of [`values_tried_for_b`].
-    fn returns_on_some_value(&mut self, expression: &str) -> bool {
+    /// Whether MSBuild returns from `expression` with `A` holding `a`, `U`
+    /// either value it may hold, and `B` some value of [`values_tried_for_b`].
+    fn returns_on_some_value(&mut self, a: &str, expression: &str) -> bool {
         values_tried_for_b().any(|value| {
-            let props = [("A", "1"), ("B", value)].map(|(n, v)| (n.to_owned(), v.to_owned()));
-            self.oracle.expand(expression, &props).is_some()
+            ["", "yes"].into_iter().any(|u| {
+                let props =
+                    [("A", a), ("B", value), ("U", u)].map(|(n, v)| (n.to_owned(), v.to_owned()));
+                self.oracle.expand(expression, &props).is_some()
+            })
         })
     }
 }
@@ -2084,7 +2116,7 @@ fn refused_chain(rng: &mut SplitMix64) -> String {
     const ARGS: &[&str] = &[
         "null", "NULL", "\"ab\"", "`;`", "\"$(A)\"", "\"$(B)\"", "\"%(M)\"",
     ];
-    let receiver = *rng.pick(&["B", "B", "B", "A"]);
+    let receiver = *rng.pick(&["B", "B", "A"]);
     let mut chain = format!("$({receiver}");
     for _ in 0..=rng.below(3) {
         chain.push_str(&rng.pick(STEPS).replace("{arg}", rng.pick(ARGS)));
@@ -2101,6 +2133,9 @@ const CHAIN_OPERANDS: &[&str] = &[
     "'{e}' < '1'",
     "!('{e}' == 'x')",
     "true And '{e}' != ''",
+    // Skipped by the literal where `U` is empty, as the walk holds it, and
+    // expanded where it is `yes`, as MSBuild may hold it.
+    "'$(U)' == 'a{e}'",
 ];
 
 /// What [`refused_chain_sweep`] saw.
@@ -2123,44 +2158,81 @@ struct ChainCensus {
     metadata_in_condition_committed: usize,
 }
 
+/// The hostile values [`refused_chain_sweep`] does not draw for `A`, nor its
+/// census credit: [`PROJECT_EXCLUDED`]'s, and the overwritten-later
+/// dimension, since `A` is written once.
+const CHAIN_EXCLUDED: &[(Dimension, &str)] = &[
+    PROJECT_EXCLUDED[0],
+    (
+        Dimension::OverwrittenLater,
+        "`A` is written once, so no later write replaces what the chain read",
+    ),
+];
+
 /// Generated chains on a refused `B` in a condition at each site, graded
 /// against MSBuild: certain-implies-exact everywhere, and where MSBuild
 /// rejects the project whatever `B` holds and never returns from the chain on
 /// any `B`, the walk commits nothing (#1352). Commits that rest on what the
-/// walk leaves to other judgements are counted by cause.
-fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> ChainCensus {
+/// walk leaves to other judgements are counted by cause, and each is returned
+/// (`case-NNNN`, its document's hash and its cause) for a fixed seed to pin.
+/// `A`, which a chain reads as its receiver or in an argument, holds a hostile
+/// value (`borzoi_oracle_harness::hostile`), credited where the condition
+/// reads it.
+fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<(String, String)>) {
     const WRITES: &[&str] = &[
         "%(M)",
         "x%(M)",
         "$([System.String]::Copy('abc'))",
         "$([System.String]::Copy('a;b;c;d'))",
     ];
+    let coverage = coverage::open(
+        "crates/msbuild/tests/all/rejection_generative_diff.rs",
+        "refused_chains",
+        CHAIN_EXCLUDED,
+    );
+    let excluded: BTreeSet<Dimension> = CHAIN_EXCLUDED.iter().map(|(d, _)| *d).collect();
     let mut grader = RefusedGrader::new();
     let mut census = ChainCensus::default();
+    let mut gaps = Vec::new();
     let mut failures = Vec::new();
     while census.cases < cases {
+        // Every other case draws until it holds a hostile value, so that a
+        // census as short as the fixed seed's reaches each dimension.
+        let mut a = draw_final_value(rng);
+        while census.cases % 2 == 1 && a.hostile.is_empty() {
+            a = draw_final_value(rng);
+        }
+        if a.hostile.iter().any(|d| excluded.contains(d)) {
+            continue;
+        }
         census.cases += 1;
         let chain = refused_chain(rng);
         let condition = rng.pick(CHAIN_OPERANDS).replace("{e}", &chain);
         let site = rng
             .pick(CHAIN_SITES)
             .replace("{c}", &xml_attribute(&condition));
-        let cell = grader.grade(rng.pick(WRITES), &site);
+        let cell = grader.grade(&a.value, rng.pick(WRITES), &site);
         let mut wrong = cell.wrong();
-        if cell.theirs.is_some() {
+        let mut gap = None;
+        let outcome = if cell.theirs.is_some() {
             census.evaluated += 1;
+            "evaluated"
         } else if cell.ours.is_empty() {
             census.rejected_withdrawn += usize::from(cell.rejects_whatever);
+            "withdrawn"
         } else {
             // Committed, and MSBuild rejects: wrong, unless the rejection
             // rests on what another judgement owns.
             wrong.clear();
             if !cell.rejects_whatever {
                 census.rejected_on_a_value_committed += 1;
+                gap = Some("rejected-on-a-value");
             } else if condition.contains("%(") {
                 census.metadata_in_condition_committed += 1;
-            } else if grader.returns_on_some_value(&chain) {
+                gap = Some("metadata-in-condition");
+            } else if grader.returns_on_some_value(&a.value, &chain) {
                 census.rejected_on_what_returns_committed += 1;
+                gap = Some("rejected-on-what-returns");
             } else {
                 wrong.push(format!(
                     "MSBuild rejects it whatever `B` holds and returns from `{chain}` on no `B`, \
@@ -2168,13 +2240,30 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> ChainCensus {
                     cell.ours
                 ));
             }
+            "committed"
+        };
+        if let Some(gap) = gap {
+            gaps.push((
+                format!("case-{:04}", census.cases),
+                format!("{} {gap}", fnv1a(&cell.xml)),
+            ));
         }
+        let hostile: BTreeSet<Dimension> = if property_references(&condition).contains(&"A") {
+            a.hostile.iter().copied().collect()
+        } else {
+            BTreeSet::new()
+        };
+        coverage.reached(&hostile, outcome);
         if !wrong.is_empty() {
             failures.push(cell.describe(&wrong));
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    census
+    coverage.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+         rejection_generative_diff::refused_chain_sweep_fixed_seed",
+    );
+    (census, gaps)
 }
 
 /// The sites [`refused_chain_sweep`] puts a condition in: a property's, a
@@ -2190,13 +2279,28 @@ fn the_chain_sweep_draws_from_the_generator_sites() {
     assert!(CHAIN_SITES.iter().all(|site| SITES.contains(site)));
 }
 
-/// [`refused_chain_sweep`] at a fixed seed, each class of verdict reached.
+/// [`refused_chain_sweep`] at a fixed seed, each class of verdict reached,
+/// and each commit it leaves to another judgement pinned in
+/// `manifests/rejection_chains_wrong.txt`, so that one opening, or closing,
+/// shows there.
 #[test]
 fn refused_chain_sweep_fixed_seed() {
-    let census = refused_chain_sweep(&mut SplitMix64(0x1352_c4a1), 120);
+    let (census, gaps) = refused_chain_sweep(&mut SplitMix64(0x1352_c4a1), 600);
     eprintln!("refused chain sweep: {census:?}");
     assert!(census.evaluated > 0, "{census:?}");
     assert!(census.rejected_withdrawn > 0, "{census:?}");
+    let manifest = Manifest::from_keyed(gaps).expect("well-formed entries");
+    manifest::check(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/manifests/rejection_chains_wrong.txt"),
+        &manifest,
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+         rejection_generative_diff::refused_chain_sweep_fixed_seed\n\
+         Gaps: `rejected-on-a-value`, a throw on some value of a name the walk holds none of \
+         (#1201); `rejected-on-what-returns`, a chain struck to a value it cannot return \
+         (#1377); `metadata-in-condition`, a condition outside the grammar the walk parses \
+         (#1095).",
+    );
 }
 
 /// Fresh-seed twin of [`refused_chain_sweep_fixed_seed`].
@@ -2204,7 +2308,7 @@ fn refused_chain_sweep_fixed_seed() {
 #[ignore = "fresh-seed soak; run it when touching the rejection judgement"]
 fn refused_chain_sweep_soak() {
     let (seed, cases) = soak_parameters("refused chain", 2_000);
-    let census = refused_chain_sweep(&mut SplitMix64(seed), cases);
+    let (census, _) = refused_chain_sweep(&mut SplitMix64(seed), cases);
     eprintln!("refused chain soak: {census:?}");
 }
 
