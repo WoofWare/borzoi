@@ -2302,15 +2302,35 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
             // MSBuild evaluates with `B` holding some value tried (#1201); one
             // that reads `B` or `U`, from whose chain MSBuild returns on some
             // `B` (#1201 or #1377). None excuses a value the walk commits of
-            // `B` or `U` themselves, the names the excuse rests on.
+            // `B` or `U` themselves, the names the excuse rests on, nor a
+            // chain the walk's own evaluator returns from on none of the
+            // values it tries for `B`, which the claim under test says the
+            // walk withdraws (`Substring`, which it does not model, on every
+            // `B`): asking the walk's evaluator here can only remove an
+            // excuse, never grant one.
             let reads = property_references(&condition);
             let claims_uncertain = cell.ours.iter().any(|(name, _)| name == "B" || name == "U");
+            let walk_returns = reads.contains(&"B")
+                && values_tried_past_a_throw().into_iter().any(|value| {
+                    let props = property_map(&[
+                        ("A".to_owned(), A.to_owned()),
+                        ("B".to_owned(), value.to_owned()),
+                    ]);
+                    !substitute(&chain, &props).1.iter().any(|issue| {
+                        matches!(issue, Issue::Unsupported { .. } | Issue::Throws { .. })
+                    })
+                });
             if claims_uncertain {
                 // `wrong` holds certain-implies-exact's verdict.
             } else if condition.contains("%(") {
                 wrong.clear();
                 census.metadata_in_condition_committed += 1;
                 gap = Some("metadata-in-condition");
+            } else if reads.contains(&"B") && !walk_returns {
+                wrong.push(format!(
+                    "the walk's evaluator returns from `{chain}` on no value it tries for `B`, \
+                     so the walk withdraws the project (#1352)"
+                ));
             } else if !cell.rejects_whatever {
                 wrong.clear();
                 census.rejected_on_a_value_committed += 1;
