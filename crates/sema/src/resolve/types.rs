@@ -25,7 +25,7 @@ use super::model::{
     ExportDeclKind, ExportedItem, ItemId, Resolution, SlotClass,
 };
 use super::open_scope::PrefixRef;
-use super::rooting::{BareMarker, Rooting, split_root};
+use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{
     ActivePatternShape, MemberEntry, Resolver, ScopeEntry, ShadowVeto, TieredResolution,
 };
@@ -1205,11 +1205,10 @@ impl<'a> Resolver<'a> {
         if !(clean && ordered) {
             return None;
         }
-        // A single-segment, non-generic header.
+        // A single-identifier, relative, non-generic header: a bare `global`
+        // names no type ([`relative_single`]).
         let segs: Vec<SyntaxToken> = defn.long_id()?.idents().collect();
-        let [head] = segs.as_slice() else {
-            return None;
-        };
+        let head = relative_single(&segs)?;
         if header != 0 {
             return None;
         }
@@ -2498,7 +2497,7 @@ impl<'a> Resolver<'a> {
         // per-segment enumeration the abandoned classifiers drowned in.
         // Deferral deletes that class; the single-segment path below is where
         // the gate's value lives (review on stage 4).
-        if !matches!(split_root(&toks), Ok((Rooting::Relative, [_]))) {
+        if relative_single(&toks).is_none() {
             self.out
                 .attribute_resolutions
                 .insert(range, Resolution::Deferred(DeferredReason::ShadowableType));
@@ -3137,7 +3136,7 @@ impl<'a> Resolver<'a> {
     /// could pick the wrong arity (`type Demo.Pair<'T> with …` is ``Pair`1``,
     /// not `Pair`). A bare `global` names no type ([`split_root`]).
     pub(super) fn resolve_in_file_type_path(&mut self, segs: &[SyntaxToken], arity: usize) -> bool {
-        if let Ok((Rooting::Relative, [only])) = split_root(segs)
+        if let Some(only) = relative_single(segs)
             && let Some(Ok(id)) = self.in_file_type_at(&id_text(only), arity)
         {
             self.record(only.fcs_range(), Resolution::Local(id));
@@ -4513,7 +4512,7 @@ impl<'a> Resolver<'a> {
         };
         let segs: Vec<SyntaxToken> = li.idents().collect();
         let visible_from = defn.syntax().text_range().start();
-        if let Ok((Rooting::Relative, [seg])) = split_root(&segs) {
+        if let Some(seg) = relative_single(&segs) {
             let type_key = id_text(seg).to_string();
             if self
                 .index

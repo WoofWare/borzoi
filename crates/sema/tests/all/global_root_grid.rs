@@ -60,10 +60,45 @@ use crate::common::{
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
-use borzoi_cst::syntax::{TextRange, TextSize};
+use borzoi_cst::parser::parse;
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
+use borzoi_sema::{
+    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
+    qualified_names, resolve_project_files,
+};
 use std::path::PathBuf;
+
+/// The fold input for implementation files `files`, each carrying what its
+/// parse recovered from ([`SyntaxRecovery::of`]), as the LSP hands them over:
+/// the walk takes the paths a clean parse admits, which
+/// [`SyntaxRecovery::Unretained`] closes.
+fn retained_project(files: &[(&str, &str)]) -> Vec<ProjectFile> {
+    let parsed: Vec<_> = files
+        .iter()
+        .map(|(_, src)| {
+            let p = parse(src);
+            assert!(
+                p.errors.is_empty(),
+                "parse errors in {src:?}: {:?}",
+                p.errors
+            );
+            let recovery = SyntaxRecovery::of(&p);
+            (
+                SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
+                recovery,
+            )
+        })
+        .collect();
+    let srcs: Vec<SourceFile> = parsed.iter().map(|(file, _)| file.clone()).collect();
+    let paths: Vec<PathBuf> = files.iter().map(|(p, _)| PathBuf::from(p)).collect();
+    let qnofs = qualified_names(&srcs, &paths);
+    parsed
+        .into_iter()
+        .zip(qnofs)
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+        .collect()
+}
 
 /// Where the path is written. `{P}` stands for the [`Spelling`]'s qualifier
 /// of `Demo`, and `{M}` for its marker alone, which heads a root-namespace
@@ -853,6 +888,7 @@ impl BarePosition {
             BarePosition::Augmentation => &[
                 "type global with",
                 "    static member Extra = 1",
+                "    static member Inside () = Hit ()",
                 "let e = ``global``.Extra",
             ],
             BarePosition::Value => &["let v = global"],
@@ -885,14 +921,16 @@ impl BarePosition {
         }
     }
 
-    /// The later use that reads what the marker's line brought into scope,
-    /// if the position has one.
-    fn follow_up(self) -> Option<&'static str> {
+    /// The later uses that read what the marker's line brought into scope:
+    /// the names an open imports, an abbreviation's member, and an
+    /// augmentation's member and the case its body would see as intrinsic to
+    /// a ``` ``global`` ``` union.
+    fn follow_ups(self) -> &'static [&'static str] {
         match self {
-            BarePosition::OpenType | BarePosition::Open => Some("Zero"),
-            BarePosition::ModuleAbbrev => Some("A.Zero"),
-            BarePosition::Augmentation => Some("``global``.Extra"),
-            _ => None,
+            BarePosition::OpenType | BarePosition::Open => &["Zero"],
+            BarePosition::ModuleAbbrev => &["A.Zero"],
+            BarePosition::Augmentation => &["Hit", "``global``.Extra"],
+            _ => &[],
         }
     }
 }
@@ -916,6 +954,9 @@ enum BareBinder {
     Case,
     /// A record field ``` ``global`` ```.
     Field,
+    /// A union ``` ``global`` ``` requiring qualified access, whose case
+    /// `Hit` only its own members see bare.
+    Union,
     /// The fixture's class `Bare.global`, with a static `Zero`, put in scope
     /// by an `open Bare` in the graded file: the referenced type an
     /// `open type` imports statics from.
@@ -923,7 +964,7 @@ enum BareBinder {
 }
 
 impl BareBinder {
-    const ALL: [BareBinder; 8] = [
+    const ALL: [BareBinder; 9] = [
         BareBinder::None,
         BareBinder::Type,
         BareBinder::Class,
@@ -931,6 +972,7 @@ impl BareBinder {
         BareBinder::Value,
         BareBinder::Case,
         BareBinder::Field,
+        BareBinder::Union,
         BareBinder::Referenced,
     ];
 
@@ -955,6 +997,10 @@ impl BareBinder {
             ],
             BareBinder::Case => &["type U = ``global`` of unit"],
             BareBinder::Field => &["type R = { ``global`` : int }"],
+            BareBinder::Union => &[
+                "[<RequireQualifiedAccess>]",
+                "type ``global`` = Hit of unit",
+            ],
             BareBinder::Referenced => &["open Bare"],
         }
     }
@@ -1009,13 +1055,15 @@ fn marker_range(source: &str) -> TextRange {
 /// cell FCS binds fails here rather than grading vacuously.
 ///
 /// What is graded is the marker, where every answer but a deferral fails,
-/// and the later use that reads what its line brought into scope
-/// ([`BarePosition::follow_up`]), where every answer but a deferral must
+/// and the later uses that read what its line brought into scope
+/// ([`BarePosition::follow_ups`]), where every answer but a deferral must
 /// agree with one of FCS's records at its range. The rest of the file is
 /// not: FCS abandons the declaration that holds the error, so it keeps no
 /// record of its other names (the `typeof` in `typeof<global>`), which says
 /// nothing of what they name. Every binder FCS declares, in every file, must
-/// be one the walk interns or declines.
+/// be one the walk interns or declines. Each file carries what its parse
+/// recovered from ([`retained_project`]), as the LSP's do, so the paths a
+/// clean parse admits are walked.
 #[test]
 fn every_bare_marker_declines() {
     let fixture = ensure_global_root_fixture_built();
@@ -1039,21 +1087,25 @@ fn every_bare_marker_declines() {
                 graded.extend(position.lines());
                 let source = graded.join("\n") + "\n";
                 let probe = marker_range(&source);
-                let follow_up = position.follow_up().map(|text| last_range(&source, text));
+                let follow_ups: Vec<TextRange> = position
+                    .follow_ups()
+                    .iter()
+                    .map(|text| last_range(&source, text))
+                    .collect();
                 files.push(("M.fs".to_string(), source));
                 cells.push((
                     position,
                     format!("{position:?} / {binder:?} / {place:?}"),
                     files,
                     probe,
-                    follow_up,
+                    follow_ups,
                 ));
             }
         }
     }
 
     let mut failures = Vec::new();
-    for (position, label, files, probe, follow_up) in &cells {
+    for (position, label, files, probe, follow_ups) in &cells {
         let rel: Vec<(&str, &str)> = files
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
@@ -1078,7 +1130,7 @@ fn every_bare_marker_declines() {
             continue;
         }
 
-        let proj = resolve_project_files(&project(&rel), &env);
+        let proj = resolve_project_files(&retained_project(&rel), &env);
         failures.extend(unmodelled_project_binder_failures(
             label, &proj, &written, &fcs,
         ));
@@ -1103,7 +1155,7 @@ fn every_bare_marker_declines() {
                 ));
                 continue;
             }
-            if !follow_up.is_some_and(|span| overlaps(*range, span)) {
+            if !follow_ups.iter().any(|span| overlaps(*range, *span)) {
                 continue;
             }
             let (start, end) = (usize::from(range.start()), usize::from(range.end()));
@@ -1142,7 +1194,7 @@ fn every_bare_marker_declines() {
     let zero = last_range(source, "Zero");
     let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
     assert!(errors.is_empty(), "FCS rejects the control: {errors:?}");
-    let proj = resolve_project_files(&project(&rel), &env);
+    let proj = resolve_project_files(&retained_project(&rel), &env);
     let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
     let committed = proj.file(0).resolutions().get(&zero).copied();
     let (start, end) = (usize::from(zero.start()), usize::from(zero.end()));

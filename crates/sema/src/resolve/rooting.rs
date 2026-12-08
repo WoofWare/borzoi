@@ -46,3 +46,14 @@ pub(super) fn split_root(tokens: &[SyntaxToken]) -> Result<(Rooting, &[SyntaxTok
         _ => Ok((Rooting::Relative, tokens)),
     }
 }
+
+/// The one identifier of a long identifier that is a single relative name,
+/// read in scope: not a path, not one rooted after the marker, and not a
+/// bare `global` ([`split_root`]). A site that reads a long identifier as a
+/// one-identifier name in scope (a type, a case, a value) asks this.
+pub(super) fn relative_single(tokens: &[SyntaxToken]) -> Option<&SyntaxToken> {
+    match split_root(tokens) {
+        Ok((Rooting::Relative, [only])) => Some(only),
+        _ => None,
+    }
+}

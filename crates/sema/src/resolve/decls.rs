@@ -17,7 +17,7 @@ use super::model::{
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::path_set::PathSet;
-use super::rooting::{BareMarker, Rooting, split_root};
+use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
@@ -941,7 +941,7 @@ impl<'a> Resolver<'a> {
                     // corpus); direct tests pin it.
                     if let Some(li) = exn.abbrev_path() {
                         let idents: Vec<SyntaxToken> = li.idents().collect();
-                        if let Ok((Rooting::Relative, [target])) = split_root(&idents) {
+                        if let Some(target) = relative_single(&idents) {
                             self.resolve_name_use(target, false);
                         }
                     }
