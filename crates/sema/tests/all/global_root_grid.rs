@@ -1033,6 +1033,11 @@ enum BinderFile {
     Earlier,
 }
 
+/// A file after the marker's that reads ``` ``global`` ``` as a type and as a
+/// value, through an `open` of the marker's module: what the marker's line
+/// put in the module, graded as its follow-ups are.
+const LATER: &str = "module Later\nopen M\nlet lt (v : ``global``) = v\nlet lv = ``global``\n";
+
 /// The range of the last occurrence of `text` in `source`.
 fn last_range(source: &str, text: &str) -> TextRange {
     let start = source.rfind(text).expect("the text occurs");
@@ -1067,8 +1072,9 @@ fn marker_range(source: &str) -> TextRange {
 ///
 /// What is graded is the marker, where every answer but a deferral fails,
 /// and the later uses that read what its line brought into scope
-/// ([`BarePosition::follow_ups`]), where every answer but a deferral must
-/// agree with one of FCS's records at its range. The rest of the file is
+/// ([`BarePosition::follow_ups`]) or what it put in its module ([`LATER`]),
+/// where every answer but a deferral must agree with one of FCS's records at
+/// its range. The rest of the file is
 /// not: FCS abandons the declaration that holds the error, so it keeps no
 /// record of its other names (the `typeof` in `typeof<global>`), which says
 /// nothing of what they name. Every binder FCS declares, in every file, must
@@ -1104,6 +1110,7 @@ fn every_bare_marker_declines() {
                     .map(|text| last_range(&source, text))
                     .collect();
                 files.push(("M.fs".to_string(), source));
+                files.push(("Later.fs".to_string(), LATER.to_string()));
                 cells.push((
                     position,
                     format!("{position:?} / {binder:?} / {place:?}"),
@@ -1126,7 +1133,8 @@ fn every_bare_marker_declines() {
         let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
         let _ = std::fs::remove_dir_all(&root);
-        let probe_idx = written.len() - 1;
+        let probe_idx = written.len() - 2;
+        let later_idx = written.len() - 1;
 
         let rendered = render_all(&fcs[probe_idx], *probe);
         let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
@@ -1146,47 +1154,58 @@ fn every_bare_marker_declines() {
             label, &proj, &written, &fcs,
         ));
         let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-        let file = proj.file(probe_idx);
         let overlaps = |range: TextRange, span: TextRange| {
             range.intersect(span).is_some_and(|i| !i.is_empty())
         };
-        for (range, res) in file
-            .resolutions()
-            .iter()
-            .chain(file.attribute_resolutions())
-        {
-            if matches!(res, Resolution::Deferred(_)) {
-                continue;
-            }
-            // Whatever FCS keeps at the marker in recovery, a definition
-            // included, no answer of ours there is right.
-            if overlaps(*range, *probe) {
-                failures.push(format!(
-                    "  {label} [COMMITS THE MARKER at {range:?}]\n    ours: {res:?}\n    files: {files:?}"
-                ));
-                continue;
-            }
-            if !follow_ups.iter().any(|span| overlaps(*range, *span)) {
-                continue;
-            }
-            let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            let covering: Vec<_> = fcs[probe_idx]
-                .uses
+        let later_reads: Vec<TextRange> = LATER
+            .match_indices("``global``")
+            .map(|(at, text)| {
+                TextRange::new(
+                    u32::try_from(at).unwrap().into(),
+                    u32::try_from(at + text.len()).unwrap().into(),
+                )
+            })
+            .collect();
+        for (idx, spans) in [(probe_idx, follow_ups), (later_idx, &later_reads)] {
+            let file = proj.file(idx);
+            for (range, res) in file
+                .resolutions()
                 .iter()
-                .filter(|u| u.start == start && u.end == end)
-                .collect();
-            if !covering
-                .iter()
-                .any(|u| agrees(&env, &proj, &paths, probe_idx, *res, u))
+                .chain(file.attribute_resolutions())
             {
-                failures.push(format!(
-                    "  {label} [WRONG at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {files:?}",
-                    covering
-                        .iter()
-                        .map(|u| render_fcs(Some(u)))
-                        .collect::<Vec<_>>()
-                        .join(" + "),
-                ));
+                if matches!(res, Resolution::Deferred(_)) {
+                    continue;
+                }
+                // Whatever FCS keeps at the marker in recovery, a definition
+                // included, no answer of ours there is right.
+                if idx == probe_idx && overlaps(*range, *probe) {
+                    failures.push(format!(
+                        "  {label} [COMMITS THE MARKER at {range:?}]\n    ours: {res:?}\n    files: {files:?}"
+                    ));
+                    continue;
+                }
+                if !spans.iter().any(|span| overlaps(*range, *span)) {
+                    continue;
+                }
+                let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+                let covering: Vec<_> = fcs[idx]
+                    .uses
+                    .iter()
+                    .filter(|u| u.start == start && u.end == end)
+                    .collect();
+                if !covering
+                    .iter()
+                    .any(|u| agrees(&env, &proj, &paths, idx, *res, u))
+                {
+                    failures.push(format!(
+                        "  {label} [WRONG in file {idx} at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {files:?}",
+                        covering
+                            .iter()
+                            .map(|u| render_fcs(Some(u)))
+                            .collect::<Vec<_>>()
+                            .join(" + "),
+                    ));
+                }
             }
         }
     }
