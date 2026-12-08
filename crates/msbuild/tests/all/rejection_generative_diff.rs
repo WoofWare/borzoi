@@ -2042,10 +2042,8 @@ fn refused_document(a: &str, b: &str, site: &str) -> String {
 }
 
 /// The values a refused `B` is replaced by, to ask whether MSBuild rejects a
-/// project whatever `B` holds, or returns from an expression on none: `""`,
-/// [`VARIED_VALUES`], [`RESCUING`], and those the walk tries
-/// (`test_support::values_tried_past_a_throw`), so that an expression the walk
-/// saw return on one of its values is asked on it too.
+/// project whatever `B` holds: `""`, [`VARIED_VALUES`], [`RESCUING`], and
+/// those the walk tries (`test_support::values_tried_past_a_throw`).
 fn values_tried_for_b() -> impl Iterator<Item = &'static str> {
     std::iter::once("")
         .chain(VARIED_VALUES.iter().copied())
@@ -2127,18 +2125,6 @@ impl RefusedGrader {
             theirs,
             rejects_whatever: false,
         }
-    }
-
-    /// Whether MSBuild returns from `expression` with `A` holding `a`, `U`
-    /// either value it may hold, and `B` some value of [`values_tried_for_b`].
-    fn returns_on_some_value(&mut self, a: &str, expression: &str) -> bool {
-        values_tried_for_b().any(|value| {
-            ["", "yes"].into_iter().any(|u| {
-                let props =
-                    [("A", a), ("B", value), ("U", u)].map(|(n, v)| (n.to_owned(), v.to_owned()));
-                self.oracle.expand(expression, &props).is_some()
-            })
-        })
     }
 }
 
@@ -2238,28 +2224,42 @@ struct ChainCensus {
     cases: usize,
     /// MSBuild evaluates it.
     evaluated: usize,
-    /// MSBuild rejects it whatever `B` holds, and the walk withdraws.
+    /// MSBuild rejects it, and the walk withdraws.
     rejected_withdrawn: usize,
-    /// MSBuild rejects it on some value of `B` only, and the walk commits:
-    /// the judgement over the values `B` may hold (#1201).
-    rejected_on_a_value_committed: usize,
-    /// MSBuild rejects it on every value of `B` tried, returning from the
-    /// chain on some, and the walk commits: a rejection on a value the walk
-    /// does not hold that the sample misses (#1201), or a value struck that
-    /// the chain cannot return (#1377). The sample cannot tell the two apart
-    /// (`'$(B[1])' < '1'` evaluates on `a0`, which it does not try).
-    rejected_on_every_value_tried_committed: usize,
-    /// MSBuild rejects it whatever `B` holds, the condition naming item
-    /// metadata, which puts it outside the grammar the walk parses (#1095).
-    metadata_in_condition_committed: usize,
+    /// MSBuild rejects it, and the walk commits: a wrong commit, each one
+    /// returned for a fixed seed to pin, by the class it is labelled with
+    /// ([`wrong_commit_class`]).
+    rejected_committed: usize,
+}
+
+/// The open gap a wrong commit is labelled with in the fixed seed's pin, told
+/// from the condition's spelling and MSBuild's answers: a condition naming
+/// item metadata, outside the grammar the walk parses (#1095); one MSBuild
+/// evaluates with `B` holding some value tried (#1201); any other (#1201, or
+/// #1377's strike to a value the chain cannot return). A label, not an
+/// excuse: the pin holds every wrong commit, whatever its label.
+fn wrong_commit_class(condition: &str, cell: &RefusedCell) -> &'static str {
+    if condition.contains("%(") {
+        "metadata-in-condition(#1095)"
+    } else if !cell.rejects_whatever {
+        "rejected-on-a-value(#1201)"
+    } else {
+        "rejected-on-every-value-tried(#1201|#1377)"
+    }
 }
 
 /// Generated chains on a refused `B` in a condition at each site, graded
-/// against MSBuild: certain-implies-exact everywhere, and where MSBuild
-/// rejects the project whatever `B` holds and never returns from the chain on
-/// any `B`, the walk commits nothing (#1352). Commits that rest on what the
-/// walk leaves to other judgements are counted by cause, and each is returned
-/// (`case-NNNN`, its document's hash and its cause) for a fixed seed to pin.
+/// against MSBuild. Where MSBuild evaluates the project, certain-implies-exact:
+/// the values the walk commits are MSBuild's, and it claims no certain
+/// rejection. Where MSBuild rejects it and the walk commits, two things are
+/// wrong whatever else holds: a value of `B` or `U` themselves, which the walk
+/// holds no value of; and, in a condition the walk parses (no item metadata,
+/// #1095) that reads `B`, a chain the walk's own evaluator returns from on
+/// none of the values it tries for `B`, which the claim under test says the
+/// walk withdraws (#1352). Every other such commit is a wrong answer of an
+/// open gap: returned (its document's hash, labelled
+/// [`wrong_commit_class`]) for the fixed seed to pin exactly, and not graded
+/// by the soak, which has no exact pin to hold it to.
 ///
 /// It draws no hostile value (`borzoi_oracle_harness::hostile`): its subject
 /// is a name the walk holds no value of, whose every value it tries, and its
@@ -2278,7 +2278,7 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
     const A: &str = "1";
     let mut grader = RefusedGrader::new();
     let mut census = ChainCensus::default();
-    let mut gaps = Vec::new();
+    let mut pinned = Vec::new();
     let mut failures = Vec::new();
     while census.cases < cases {
         census.cases += 1;
@@ -2288,30 +2288,24 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
             .pick(CHAIN_SITES)
             .replace("{c}", &xml_attribute(&condition));
         let cell = grader.grade(A, rng.pick(WRITES), &site);
-        let mut wrong = cell.wrong();
-        let mut gap = None;
+        let mut wrong = Vec::new();
         if cell.theirs.is_some() {
             census.evaluated += 1;
+            wrong = cell.wrong();
         } else if cell.ours.is_empty() {
-            census.rejected_withdrawn += usize::from(cell.rejects_whatever);
+            census.rejected_withdrawn += 1;
         } else {
-            // Committed, and MSBuild rejects: wrong (as `wrong` holds), unless
-            // the rejection rests on an open gap, each told from the input's
-            // spelling and MSBuild's answers alone: a condition naming item
-            // metadata, outside the grammar the walk parses (#1095); one that
-            // MSBuild evaluates with `B` holding some value tried (#1201); one
-            // that reads `B` or `U`, from whose chain MSBuild returns on some
-            // `B` (#1201 or #1377). None excuses a value the walk commits of
-            // `B` or `U` themselves, the names the excuse rests on, nor a
-            // chain the walk's own evaluator returns from on none of the
-            // values it tries for `B`, which the claim under test says the
-            // walk withdraws (`Substring`, which it does not model, on every
-            // `B`): asking the walk's evaluator here can only remove an
-            // excuse, never grant one.
+            census.rejected_committed += 1;
             let reads = property_references(&condition);
-            let claims_uncertain = cell.ours.iter().any(|(name, _)| name == "B" || name == "U");
-            let walk_returns = reads.contains(&"B")
-                && values_tried_past_a_throw().into_iter().any(|value| {
+            if cell.ours.iter().any(|(name, _)| name == "B" || name == "U") {
+                wrong.push(format!(
+                    "MSBuild rejects it, and the walk commits a value of a name it holds none \
+                     of: {:?}",
+                    cell.ours
+                ));
+            }
+            let walk_returns = || {
+                values_tried_past_a_throw().into_iter().any(|value| {
                     let props = property_map(&[
                         ("A".to_owned(), A.to_owned()),
                         ("B".to_owned(), value.to_owned()),
@@ -2319,39 +2313,18 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
                     !substitute(&chain, &props).1.iter().any(|issue| {
                         matches!(issue, Issue::Unsupported { .. } | Issue::Throws { .. })
                     })
-                });
-            if claims_uncertain {
-                // `wrong` holds certain-implies-exact's verdict.
-            } else if condition.contains("%(") {
-                wrong.clear();
-                census.metadata_in_condition_committed += 1;
-                gap = Some("metadata-in-condition");
-            } else if reads.contains(&"B") && !walk_returns {
+                })
+            };
+            if !condition.contains("%(") && reads.contains(&"B") && !walk_returns() {
                 wrong.push(format!(
                     "the walk's evaluator returns from `{chain}` on no value it tries for `B`, \
-                     so the walk withdraws the project (#1352)"
-                ));
-            } else if !cell.rejects_whatever {
-                wrong.clear();
-                census.rejected_on_a_value_committed += 1;
-                gap = Some("rejected-on-a-value");
-            } else if (reads.contains(&"B") || reads.contains(&"U"))
-                && grader.returns_on_some_value(A, &chain)
-            {
-                wrong.clear();
-                census.rejected_on_every_value_tried_committed += 1;
-                gap = Some("rejected-on-every-value-tried");
-            } else {
-                wrong.push(format!(
-                    "MSBuild rejects it whatever `B` holds, and the condition reads no uncertain \
-                     name or MSBuild returns from `{chain}` on no `B`"
+                     so the walk withdraws the project (#1352), and it committed {:?}",
+                    cell.ours
                 ));
             }
-        }
-        if let Some(gap) = gap {
-            gaps.push((
-                format!("case-{:04}", census.cases),
-                format!("{} {gap}", fnv1a(&cell.xml)),
+            pinned.push((
+                fnv1a(&cell.xml),
+                wrong_commit_class(&condition, &cell).to_owned(),
             ));
         }
         if !wrong.is_empty() {
@@ -2359,7 +2332,7 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
-    (census, gaps)
+    (census, pinned)
 }
 
 /// The sites [`refused_chain_sweep`] puts a condition in: a property's, a
@@ -2375,32 +2348,32 @@ fn the_chain_sweep_draws_from_the_generator_sites() {
     assert!(CHAIN_SITES.iter().all(|site| SITES.contains(site)));
 }
 
-/// [`refused_chain_sweep`] at a fixed seed, each class of verdict reached,
-/// and each commit it leaves to another judgement pinned in
-/// `manifests/rejection_chains_wrong.txt`, so that one opening, or closing,
-/// shows there.
+/// [`refused_chain_sweep`] at a fixed seed, each verdict reached, and every
+/// wrong commit it finds pinned exactly in
+/// `manifests/rejection_chains_wrong.txt` by its document's hash, labelled
+/// with its open gap: one opening, or closing, in either direction, fails.
 #[test]
 fn refused_chain_sweep_fixed_seed() {
-    let (census, gaps) = refused_chain_sweep(&mut SplitMix64(0x1352_c4a1), 600);
+    let (census, pinned) = refused_chain_sweep(&mut SplitMix64(0x1352_c4a1), 600);
     eprintln!("refused chain sweep: {census:?}");
     assert!(census.evaluated > 0, "{census:?}");
     assert!(census.rejected_withdrawn > 0, "{census:?}");
-    let manifest = Manifest::from_keyed(gaps).expect("well-formed entries");
+    let manifest = Manifest::from_keyed(pinned).expect("well-formed entries");
     manifest::check(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/manifests/rejection_chains_wrong.txt"),
         &manifest,
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
          rejection_generative_diff::refused_chain_sweep_fixed_seed\n\
-         Gaps: `rejected-on-a-value`, a throw on some value of a name the walk holds none of \
-         (#1201); `rejected-on-every-value-tried`, a chain that returns on some value tried \
-         in a condition rejected on each, #1201 or a value struck that the chain cannot \
-         return (#1377); `metadata-in-condition`, a condition outside the grammar the walk \
-         parses (#1095).",
+         Each line is a project MSBuild rejects and the walk commits, by its document's hash, \
+         labelled with its open gap: #1095, a condition naming item metadata; #1201, a \
+         rejection MSBuild lifts for some value of the refused name; #1201|#1377, one it \
+         keeps on every value tried.",
     );
 }
 
-/// Fresh-seed twin of [`refused_chain_sweep_fixed_seed`].
+/// Fresh-seed twin of [`refused_chain_sweep_fixed_seed`]: the hard checks and
+/// certain-implies-exact where MSBuild evaluates, without the pin.
 #[test]
 #[ignore = "fresh-seed soak; run it when touching the rejection judgement"]
 fn refused_chain_sweep_soak() {
