@@ -818,7 +818,9 @@ fn judge_expr(
 /// do not model, whose failure rests on no value: MSBuild may throw there
 /// whatever the names it reads hold (#1352). A throw nested in a function's
 /// argument reaches here as one we do not model, and so declines though some
-/// value may get past it (#1393). Otherwise those that throw, past which some
+/// value may get past it (#1393), and so does a call we do not compute that
+/// cannot throw (`TrimStart` of an empty set, #1410). Otherwise those that
+/// throw, past which some
 /// value gets ([`modelled_past_the_throw`]),
 /// none where the leaf failed on its operands' values together (a comparison
 /// of their types, an item expression their substitution forms), which rests

@@ -1981,6 +1981,28 @@ fn a_nested_throw_on_a_refused_name_is_declined() {
     assert!(cell.wrong().is_empty(), "{}", cell.describe(&cell.wrong()));
 }
 
+/// A call the walk does not compute but MSBuild cannot throw on (`TrimStart`
+/// of the empty set a refused `B` holds) reaches the judgement as one it does
+/// not model, so the walk declines though MSBuild evaluates the project
+/// (#1410).
+#[test]
+fn an_unsupported_call_that_cannot_throw_is_declined() {
+    let mut grader = RefusedGrader::new();
+    let site = format!(
+        "<PropertyGroup><R Condition=\"{}\">x</R></PropertyGroup>",
+        xml_attribute("'$(A.TrimStart(`$(B)`))' == 'yz'")
+    );
+    let cell = grader.grade("xyz", "$([System.String]::Copy('x'))", &site);
+    assert!(cell.theirs.is_some(), "{}", cell.describe(&[]));
+    assert_eq!(
+        cell.rejection.as_ref().map(|r| r.certainty),
+        Some(RejectionCertainty::Possible),
+        "{}",
+        cell.describe(&[])
+    );
+    assert!(cell.wrong().is_empty(), "{}", cell.describe(&cell.wrong()));
+}
+
 /// The look past a throw ties every refused name an expression reads to one
 /// value, so a chain that returns only where two of them differ declines
 /// though MSBuild evaluates the project (#1399).
