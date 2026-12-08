@@ -233,17 +233,20 @@ fn every_open_traces_the_path_it_opens() {
     );
 }
 
-/// The rooted and escaped spellings name different entities, so wherever the
-/// trace reads the target, the two must trace differently.
+/// The rooted and escaped spellings name different entities, so for every
+/// target shape the trace reads (a plain long identifier), each must trace a
+/// path, and the two must trace differently.
 #[test]
 fn rooted_and_escaped_spellings_trace_apart() {
     for kind in KINDS {
-        for &shape in kind.shapes() {
-            let rooted = expected(kind, Rooting::Rooted, shape);
-            let escaped = expected(kind, Rooting::Escaped, shape);
-            if rooted.is_empty() && escaped.is_empty() {
-                // The target is not read: neither spelling records a path.
-                continue;
+        for shape in [Shape::Single, Shape::Dotted] {
+            let rooted = traced_paths(&source(kind, Rooting::Rooted, shape));
+            let escaped = traced_paths(&source(kind, Rooting::Escaped, shape));
+            for (spelling, traced) in [("rooted", &rooted), ("escaped", &escaped)] {
+                assert!(
+                    matches!(traced.as_slice(), [(_, path)] if !path.is_empty()),
+                    "{kind:?} {shape:?}: the {spelling} spelling traces no path: {traced:?}"
+                );
             }
             assert_ne!(
                 rooted, escaped,
