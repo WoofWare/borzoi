@@ -61,6 +61,7 @@ crates/cst/tests/all/langversion_gate.rs	pending	3
 crates/cst/tests/all/layout_perturbation_sweep.rs	pending	3
 crates/cst/tests/all/lexer_diff.rs	pending	3
 crates/cst/tests/all/lexer_ident_class_grid.rs	not-applicable	its domain is closed and swept whole: every non-ASCII BMP scalar value, and one character of each general category, beside a one-letter identifier in a fixed set of one-line contexts; the classes it grades are of single characters, so no hostile name, path, file state, environment or wire value reaches them, and hostile source text (directives, line ends, bytes around the lines), which moves no identifier boundary, is the lexer, lex-filter and parser harnesses' to grade
+crates/cst/tests/all/lexer_numeric_glued_grid.rs	not-applicable	its domain is closed and generated whole: every string of up to three characters over the alphabet the numeric rules of lex.fsl are spelled in after a digit, and up to two after a literal of each longer shape, every non-ASCII BMP scalar value after a digit, and a literal of each numeric rule beside a character of each general category in one one-line context; a numeric lexeme ends on its own line, so no hostile name, path, file state, environment or wire value reaches it, and hostile source text around the line, which moves no numeric boundary, is the lexer, lex-filter and parser harnesses' to grade
 crates/cst/tests/all/line_index.rs	pending	3
 crates/cst/tests/all/line_table_reference.rs	pending	3
 crates/cst/tests/all/nullness_gate.rs	pending	3

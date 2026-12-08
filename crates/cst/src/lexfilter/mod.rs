@@ -1153,6 +1153,7 @@ fn kind_is_atomic_expr_end(kind: TokenKind) -> bool {
         TokenKind::Ident
             | TokenKind::QuotedIdent
             | TokenKind::Int
+            | TokenKind::MalformedNumeric
             | TokenKind::XInt
             | TokenKind::IntSuffixed
             | TokenKind::XIntSuffixed

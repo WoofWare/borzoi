@@ -112,6 +112,7 @@ pub(super) fn is_typar_application_trigger(t: TokenContent) -> bool {
                 | TokenKind::QuotedIdent
                 | TokenKind::Delegate
                 | TokenKind::Int
+                | TokenKind::MalformedNumeric
                 | TokenKind::IntSuffixed
                 | TokenKind::XInt
                 | TokenKind::XIntSuffixed
@@ -240,6 +241,7 @@ pub(super) fn classify_typar_scan_token<'t>(
             | TokenKind::QuotedIdent
             | TokenKind::KeywordString
             | TokenKind::Int
+            | TokenKind::MalformedNumeric
             | TokenKind::IntSuffixed
             | TokenKind::XInt
             | TokenKind::XIntSuffixed
