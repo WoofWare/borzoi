@@ -8,7 +8,8 @@
 
        `Generated.fs` is NOT checked in: it is emitted from the grid's cells
        before this project is built, so the fixture and the probes written
-       against it cannot drift apart. -->
+       against it cannot drift apart. `Hidden.fsi`/`Hidden.fs` are checked in:
+       one module whose signature hides an extension member. -->
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -20,6 +21,8 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Compile Include="Hidden.fsi" />
+    <Compile Include="Hidden.fs" />
     <Compile Include="Generated.fs" />
   </ItemGroup>
 

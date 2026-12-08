@@ -3003,6 +3003,8 @@ core_parallel_init Array.Parallel.init	Microsoft.FSharp.Collections.ArrayModule.
 core_parallel_map Array	Microsoft.FSharp.Collections.Array	commit
 core_parallel_map Array.Parallel	Microsoft.FSharp.Collections.ArrayModule.Parallel	commit
 core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Parallel.map	commit
+hidden_ec Lib.Hidden	Lib.Hidden	commit
+hidden_ec Lib.Hidden.``String.Foo``	Lib.Hidden.String.Foo	commit
 ~ declined, its module holds an extension member: Lib.M01aModule.Clash::String.Foo (Value) against c01e_ec Lib.M01a.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M01aModule.Ext::Foo (Value) against c01e_ef Lib.M01a.Ext.Foo	#1367
 ~ declined, its module holds an extension member: Lib.M02aModule.Clash::String.Foo (Value) against c02i_ec Lib.M02a.Clash.``String.Foo``	#1367
@@ -3114,7 +3116,8 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ no answer in the environment: Lib.M36aModule.M36bModule.M36c.Lit::Bar (Value)	the projection holds none
 ~ no answer in the environment: Lib.M37aModule.M37bModule.M37cModule.Lit::Bar (Value)	the projection holds none
 ~ no answer in the environment: Lib.M38aModule.M38bModule.M38cModule.Lit::Bar (Value)	the projection holds none
-~ only the rendered route accepts Lib.M00a.Clash::String.Foo (Extension) against c00p_ec Lib.M00a.Clash.``String.Foo``	#1367
+~ only the rendered route accepts Lib.HiddenModule::Foo (Extension) against hidden_ec Lib.Hidden.``String.Foo``	#1406
+~ only the rendered route accepts Lib.M00a.Clash::Foo (Extension) against c00p_ec Lib.M00a.Clash.``String.Foo``	#1406
 ~ only the rendered route accepts Lib.M00a.Ext::Foo (Extension) against c00p_ef Lib.M00a.Ext.Foo	#1367
 ~ only the rendered route accepts Lib.M00a.Lit::Bar (Extension) against c00p_lit Lib.M00a.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M00a.Nested::f (Value) against c00p_qd Lib.M00a.``Nested.f``	#1344
@@ -3125,7 +3128,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M01aModule::Twin (Module) against c01e_tv Lib.M01a.Twin	#1337
 ~ only the rendered route accepts Lib.M02aModule.Nested::f (Value) against c02i_qd Lib.M02a.``Nested.f``	#1344
 ~ only the rendered route accepts Lib.M02aModule::Twin (Module) against c02i_tv Lib.M02a.Twin	#1337
-~ only the rendered route accepts Lib.M03a.M03b.Clash::String.Foo (Extension) against c03pp_ec Lib.M03a.M03b.Clash.``String.Foo``	#1367
+~ only the rendered route accepts Lib.M03a.M03b.Clash::Foo (Extension) against c03pp_ec Lib.M03a.M03b.Clash.``String.Foo``	#1406
 ~ only the rendered route accepts Lib.M03a.M03b.Ext::Foo (Extension) against c03pp_ef Lib.M03a.M03b.Ext.Foo	#1367
 ~ only the rendered route accepts Lib.M03a.M03b.Lit::Bar (Extension) against c03pp_lit Lib.M03a.M03b.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M03a.M03b.Nested::f (Value) against c03pp_qd Lib.M03a.M03b.``Nested.f``	#1344
@@ -3157,7 +3160,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_z1 Lib.M05a.M05b	#1337
 ~ only the rendered route accepts Lib.M08aModule::M08b (Module) against c08ei_k1 Lib.M08a.M08b	#1337
 ~ only the rendered route accepts Lib.M11aModule::M11b (Module) against c11ii_k1 Lib.M11a.M11b	#1337
-~ only the rendered route accepts Lib.M12a.M12b.M12c.Clash::String.Foo (Extension) against c12ppp_ec Lib.M12a.M12b.M12c.Clash.``String.Foo``	#1367
+~ only the rendered route accepts Lib.M12a.M12b.M12c.Clash::Foo (Extension) against c12ppp_ec Lib.M12a.M12b.M12c.Clash.``String.Foo``	#1406
 ~ only the rendered route accepts Lib.M12a.M12b.M12c.Ext::Foo (Extension) against c12ppp_ef Lib.M12a.M12b.M12c.Ext.Foo	#1367
 ~ only the rendered route accepts Lib.M12a.M12b.M12c.Lit::Bar (Extension) against c12ppp_lit Lib.M12a.M12b.M12c.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M12a.M12b.M12c.Nested::f (Value) against c12ppp_qd Lib.M12a.M12b.M12c.``Nested.f``	#1344

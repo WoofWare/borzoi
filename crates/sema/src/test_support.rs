@@ -279,10 +279,16 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   the module beside a value of its name (`let Foo` and `type String with
 ///   member x.Foo`), or two of one name, agree in all three, and the
 ///   projection may name one by its accessor (`get_Foo`) or its quoted name.
-///   So a module certifies none of its members unless it provably holds no
-///   extension member (`module_provably_holds_no_extension`), and a module
-///   the projection skipped a member of never does, since a skipped member,
-///   known by its IL name alone, may be the one FCS saw.
+///   So a module member certifies only when both of these hold, and then the
+///   record's name picks out exactly the member ours is:
+///   - every member of the module is named on our side as FCS keys it: the
+///     module provably holds no extension member (FCS keys one by its
+///     logical name, we by its compiled `String.Foo`) and the projection
+///     skipped none (a skipped member, known by its IL name alone, may be the
+///     one FCS saw) (`module_provably_holds_no_extension`);
+///   - no other member of the module shares our member's name. A method
+///     hidden by a signature file is no extension FCS lists, yet may be
+///     compiled under an exported function's quoted name (`String.Foo`).
 ///
 ///   A type's overloads share a name too, but both routes compare a member by
 ///   its name and so count its overloads as one; and two entities in one place
@@ -366,12 +372,17 @@ pub fn certified_expected(
                 None if is_plain_identifier(&structural.leaf) => &structural.leaf,
                 None => return None,
             };
-            if env.is_module(parent) && !module_provably_holds_no_extension(env, parent) {
+            let ours = env.member_display_name(parent, idx);
+            if env.is_module(parent)
+                && (!module_provably_holds_no_extension(env, parent)
+                    || env
+                        .member_indices(parent)
+                        .any(|i| i != idx && env.member_display_name(parent, i) == ours))
+            {
                 return None;
             }
-            return (!is_entity_kind
-                && unquote(env.member_display_name(parent, idx)) == unquote(leaf))
-            .then(|| assembly_resolution_decl(env, res).full_name);
+            return (!is_entity_kind && unquote(ours) == unquote(leaf))
+                .then(|| assembly_resolution_decl(env, res).full_name);
         }
         // A case's declaring entity is its union, exactly as a member's is its
         // parent.

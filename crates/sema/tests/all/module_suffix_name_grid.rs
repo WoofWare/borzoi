@@ -26,7 +26,8 @@
 //! a module `Lit` holding a `[<Literal; CompiledName>]` value (which the
 //! projection skips) beside an extension member of its name, and a module
 //! `Clash` holding a function whose quoted name (``` ``String.Foo`` ```) is
-//! the compiled name of the extension member beside it; each
+//! the compiled name of the extension member beside it (and, once, in a
+//! checked-in signature-file pair, with that extension member hidden); each
 //! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
 //! the shape that found the gap) ride along.
@@ -42,7 +43,7 @@
 //! every record of the grid, the comparator must accept exactly the pairs that
 //! name the same target.
 //!
-//! Four exceptions are known and pinned rather than failed, each with its
+//! Five exceptions are known and pinned rather than failed, each with its
 //! issue: we commit the type beside an implied-suffix module where FCS binds
 //! the module (#1336); the comparator's *rendered* route accepts a
 //! declaration for another of the same name and a different sort in the same
@@ -50,7 +51,9 @@
 //! the two render the same full name (#1337); and it accepts the quoted dotted
 //! value for the nested one, since it compares names with the quotes dropped
 //! (#1344); and an extension member for the module function of its name
-//! beside it (#1367). The structural route must refuse those pairs all the
+//! beside it (#1367); and an extension member the projection could not
+//! attribute, named by its compiled name, for the function of that quoted name
+//! beside it (#1406). The structural route must refuse those pairs all the
 //! same.
 //!
 //! What a cursor is served is graded as the LSP serves it: inference's member
@@ -548,6 +551,36 @@ fn core(enclosing: &[&str], leaf: &str, sort: Sort) -> Target {
     }
 }
 
+/// The checked-in `Hidden.fsi`/`Hidden.fs` pair: a suffixed module exporting a
+/// function whose quoted name (``` ``String.Foo`` ```) is the compiled name of
+/// an extension member beside it that the signature hides, so no extension
+/// inventory lists it.
+fn hidden_target(enclosing: &[&str], leaf: &str, sort: Sort) -> Target {
+    Target {
+        assembly: FIXTURE_ASM,
+        namespace: vec!["Lib".to_string()],
+        enclosing: enclosing.iter().map(|e| e.to_string()).collect(),
+        leaf: leaf.to_string(),
+        sort,
+    }
+}
+
+fn hidden_lines() -> Vec<Line> {
+    vec![line(
+        "hidden_ec",
+        " = ",
+        &[
+            ("Lib", None),
+            ("Hidden", Some(hidden_target(&[], "Hidden", Sort::Module))),
+            (
+                "``String.Foo``",
+                Some(hidden_target(&["HiddenModule"], "String.Foo", Sort::Value)),
+            ),
+        ],
+        " 1 2",
+    )]
+}
+
 /// FSharp.Core uses of the same shapes, the first of them the one #1002
 /// found in the wild.
 fn fsharp_core_lines() -> Vec<Line> {
@@ -603,6 +636,22 @@ fn fsharp_core_lines() -> Vec<Line> {
 
 /// Our answer `res` as a [`Target`], read off the assembly environment, or
 /// `None` for a resolution outside a referenced assembly.
+/// The source name the generator gave the declaration compiled as `il`: the
+/// generator's own `[<CompiledName>]`s and FSharp.Core's, reversed, and a
+/// module's `Module` suffix dropped (no source name of the grid ends in it).
+fn source_of_il_name(il: &str) -> String {
+    match il {
+        "GCompiled" => "g",
+        "T2Compiled" => "T2",
+        "Nested`0" => "NestedZero",
+        "Nested`1" => "NestedOne",
+        "Initialize" => "init",
+        "Map" => "map",
+        _ => il.strip_suffix("Module").unwrap_or(il),
+    }
+    .to_string()
+}
+
 fn our_target(env: &AssemblyEnv, res: Resolution) -> Option<Target> {
     let names = |chain: &[borzoi_sema::EntityHandle]| -> Vec<String> {
         chain
@@ -627,32 +676,48 @@ fn our_target(env: &AssemblyEnv, res: Resolution) -> Option<Target> {
             let (_, outer) = chain.split_last()?;
             (
                 outer.to_vec(),
-                entity
-                    .source_name
-                    .clone()
-                    .unwrap_or_else(|| entity.name.clone()),
+                // An entity with no row (an abbreviation marker) is no target.
+                source_of_il_name(entity.metadata_name.as_deref()?),
                 sort,
             )
         }
-        // Every extension member of the fixture extends `System.String`, and
-        // no module function takes a string first, so the IL receiver tells
-        // an extension apart where the projection's own flag cannot (a
-        // compiled-name collision leaves it clear).
-        Resolution::Member { parent, idx } => (
-            env.enclosing_chain(parent),
-            env.member_display_name(parent, idx).to_string(),
-            if matches!(
-                env.member_at(parent, idx),
+        // Labelled by the IL row's own name, through the generator's
+        // mapping, never by the projected display name the comparator and the
+        // resolver read. Every extension member of the fixture extends
+        // `System.String`, and no module function takes a string first, so
+        // the IL receiver tells an extension apart where the projection's own
+        // flag cannot (a compiled-name collision leaves it clear); fsc
+        // compiles one as `String.<name>`.
+        Resolution::Member { parent, idx } => {
+            let member = env.member_at(parent, idx);
+            let il_name = match member {
+                Member::Method(m) => &m.name,
+                Member::Field(f) => &f.name,
+                Member::Property(p) => &p.name,
+                Member::Event(e) => &e.name,
+            };
+            let extension = matches!(
+                member,
                 Member::Method(m) if m.augmentation != Augmentation::No
                     || m.signature.parameters.first().is_some_and(|p| {
                         matches!(p.ty, TypeRef::Primitive(Primitive::String))
                     })
-            ) {
-                Sort::Extension
+            );
+            if extension {
+                let leaf = il_name.strip_prefix("String.").unwrap_or(il_name);
+                (
+                    env.enclosing_chain(parent),
+                    leaf.to_string(),
+                    Sort::Extension,
+                )
             } else {
-                Sort::Value
-            },
-        ),
+                (
+                    env.enclosing_chain(parent),
+                    source_of_il_name(il_name),
+                    Sort::Value,
+                )
+            }
+        }
         Resolution::UnionCase { union, case } => (
             env.enclosing_chain(union),
             env.union_case_name(union, case).to_string(),
@@ -797,6 +862,7 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
         .iter()
         .flat_map(Cell::lines)
         .chain(fsharp_core_lines())
+        .chain(hidden_lines())
         .collect();
     let mut src = String::from("module Probe\n\n");
     let mut graded_at: Vec<(usize, String, Target)> = Vec::new();
@@ -993,7 +1059,7 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
         for (module, leaf) in [
             ("Ext", "Foo"),
             ("Ext", "(+++)"),
-            ("Clash", "String.Foo"),
+            ("Clash", "Foo"),
             ("Lit", "Bar"),
         ] {
             let mut enclosing = inner.clone();
@@ -1008,10 +1074,18 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
         }
     }
 
+    let hidden_extension = hidden_target(&["HiddenModule"], "Foo", Sort::Extension);
+    if !answers.iter().any(|(t, _)| *t == hidden_extension) {
+        failures.push(format!(
+            "  {} [EXTENSION MEMBER NOT AN ANSWER]",
+            hidden_extension.describe()
+        ));
+    }
+
     // The comparator accepts a pairing exactly when the answer and the record
     // name the same target.
     //
-    // Two exceptions are known, both outside the structural route, where the
+    // These exceptions are known, all outside the structural route, where the
     // rendered full names of two distinct declarations agree:
     //
     // - two declarations of one name and different sorts in one place (a type
@@ -1021,7 +1095,9 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     //   value of the plain name in a nested module (`Nested.f`), since the
     //   rendered comparison drops the quotes (#1344);
     // - an extension member and the module function of its name beside it,
-    //   which agree in place, name and FCS's kind (#1367).
+    //   which agree in place, name and FCS's kind (#1367);
+    // - an extension member the projection names by its compiled name
+    //   (`String.Foo`) and the function of that quoted name beside it (#1406).
     //
     // Each such pair the comparator accepts is pinned by its answer and its
     // record, and the structural route alone must still refuse it.
@@ -1041,7 +1117,15 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
             let unquoted = rendered_alike
                 && target.sort == record.target.sort
                 && (target.leaf.contains('.') || record.target.leaf.contains('.'));
-            if twin || unquoted {
+            // An extension member the projection could not attribute, named
+            // by its compiled name (`String.Foo`), against the function of
+            // that quoted name beside it (#1406).
+            let compiled = rendered_alike
+                && target.sort == Sort::Extension
+                && record.target.sort == Sort::Value
+                && target.enclosing == record.target.enclosing
+                && target.namespace == record.target.namespace;
+            if twin || unquoted || compiled {
                 if agrees {
                     rendered_only_pairs.push(format!(
                         "~ only the rendered route accepts {} against {}\t{}",
@@ -1050,6 +1134,7 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
                         match (twin, target.sort, record.target.sort) {
                             (true, Sort::Extension, _) | (true, _, Sort::Extension) => "#1367",
                             (true, _, _) => "#1337",
+                            (false, _, _) if compiled => "#1406",
                             (false, _, _) => "#1344",
                         }
                     ));

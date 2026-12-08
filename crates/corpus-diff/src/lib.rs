@@ -6723,6 +6723,47 @@ mod tests {
         }
     }
 
+    /// A signature file may hide an extension member compiled under an
+    /// exported function's quoted name, out of every extension inventory, so a
+    /// module member certifies only when no other member shares its name.
+    #[test]
+    fn a_module_member_sharing_its_name_certifies_neither() {
+        let record = AssemblyDecl {
+            kind: Some("member".to_string()),
+            ..oracle_decl("Demo.M.String.Foo", &[("M", 0)], "``String.Foo``", false)
+        };
+        let record = AssemblyDecl {
+            structural: record.structural.map(|s| StructuralName {
+                logical_leaf: Some("String.Foo".to_string()),
+                ..s
+            }),
+            ..record
+        };
+        for (members, certifies) in [
+            (&["String.Foo", "f"][..], true),
+            (&["String.Foo", "String.Foo"][..], false),
+        ] {
+            let env = AssemblyEnv::from_entities(vec![fixture_entity(
+                "M",
+                EntityKind::Module,
+                0,
+                members,
+            )]);
+            let parent = fixture_handle(&env, "M", 0, true);
+            for idx in env
+                .member_indices(parent)
+                .filter(|&i| env.member_display_name(parent, i) == "String.Foo")
+            {
+                assert_eq!(
+                    certified_expected(&env, Resolution::Member { parent, idx }, &record)
+                        .as_deref(),
+                    certifies.then_some("Demo.M.String.Foo"),
+                    "members {members:?}"
+                );
+            }
+        }
+    }
+
     /// An abbreviation marker has no `TypeDef` row, and its pickled compiled
     /// name may repeat a class's: fsc accepts a non-generic class and an
     /// abbreviation both given `[<CompiledName "C`1">]`. So the marker never
