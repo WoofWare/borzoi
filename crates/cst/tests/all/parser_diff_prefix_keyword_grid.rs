@@ -44,7 +44,7 @@ use crate::common::corpus_manifest::{check_manifest, check_no_worse_than_base, r
 use crate::common::fcs_grammar::{self, Grammar};
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{
-    Relation, fcs_error_spans, fcs_units, grade as grade_recovery, our_units,
+    Relation, Unit, fcs_error_spans, fcs_units, grade as grade_recovery, our_units,
 };
 use crate::common::{
     fcs_ast_batch, fcs_parse_had_errors, fcs_tokens_parser_stream_batch, parse_fcs_dump,
@@ -340,8 +340,8 @@ struct Cell {
 /// How a cell's parse differs from FCS's ([`outcome`]).
 struct Divergence {
     kind: DivergenceKind,
-    /// The declarations FCS keeps that are not ours with the same scope,
-    /// start and kind, whatever the verdicts.
+    /// The declarations FCS keeps that are not ours, by kind and start, in
+    /// any module, whatever the verdicts.
     lost: Vec<String>,
 }
 
@@ -393,10 +393,13 @@ impl std::fmt::Display for Divergence {
 /// recovery grade, excusing damaged units, does not see. Where both reject,
 /// the recovered trees must also not be graded divergent.
 fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
-    let kept: HashSet<String> = our_units(ours).iter().map(|u| u.key.to_string()).collect();
+    // By kind and start alone: a declaration kept in another module is a
+    // placement difference, which the recovery grade sees.
+    let at = |u: &Unit| format!("{}@{}", u.key.kind, u.key.start);
+    let kept: HashSet<String> = our_units(ours).iter().map(at).collect();
     let lost: Vec<String> = fcs_units(json, source)
         .iter()
-        .map(|u| u.key.to_string())
+        .map(at)
         .filter(|k| !kept.contains(k))
         .collect();
     let fcs_accepts = !fcs_parse_had_errors(json);
@@ -644,11 +647,10 @@ const BRACKETS: &[(&str, &str)] = &[
 /// A prefix operator alone in a bracket, then a keyword: each prefix, bracket
 /// and scanned keyword (with the empty body and its first body) as an
 /// argument after the bracket, and the `do` of a `while` or `for` after it.
-/// The keyword is not directly after the prefix, so wherever we still report
-/// it as being so, FCS must reject there too
-/// ([`unfounded_keyword_diagnostics`]).
+/// No keyword is directly after a prefix in any of these, so we must never
+/// say one is ([`AFTER_PREFIX`]), whatever else FCS reports there.
 #[test]
-fn diff_prefix_before_closer() {
+fn prefix_before_closer_is_not_after_prefix() {
     let mut sources = Vec::new();
     for prefix in PREFIXES.iter().filter(|p| !p.is_empty()) {
         for (open, close) in BRACKETS {
@@ -662,59 +664,22 @@ fn diff_prefix_before_closer() {
             }
         }
     }
-    let total = sources.len();
-    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
-    let (rejected, mut failures) = std::thread::scope(|scope| {
-        let workers: Vec<_> = sources
-            .chunks(total.div_ceil(threads))
-            .map(|chunk| {
-                scope.spawn(move || {
-                    let mut rejected = 0;
-                    let mut failures = Vec::new();
-                    for source in chunk {
-                        let graded = catch_unwind_silent(|| {
-                            let mut tmp =
-                                NamedTempFile::with_suffix(".fs").expect("create tempfile");
-                            tmp.write_all(source.as_bytes()).expect("write source");
-                            let json = fcs_ast_batch(tmp.path());
-                            let ours = parse(source);
-                            (
-                                fcs_parse_had_errors(&json),
-                                unfounded_keyword_diagnostics(&json, source, &ours),
-                            )
-                        });
-                        match graded {
-                            Ok((fcs_rejects, problems)) => {
-                                rejected += usize::from(fcs_rejects);
-                                failures.extend(problems);
-                            }
-                            Err(_) => {
-                                let message =
-                                    take_silenced_panic().map_or_else(String::new, |p| p.message);
-                                let first_line = message.lines().next().unwrap_or_default();
-                                failures.push(format!("{source:?}: {first_line}"));
-                            }
-                        }
-                    }
-                    (rejected, failures)
-                })
-            })
-            .collect();
-        workers.into_iter().fold((0, Vec::new()), |(r, mut f), w| {
-            let (rejected, failures) = w.join().expect("a worker panicked");
-            f.extend(failures);
-            (r + rejected, f)
+    let failures: Vec<String> = sources
+        .iter()
+        .flat_map(|source| {
+            parse(source)
+                .errors
+                .into_iter()
+                .filter(|e| e.message.contains(AFTER_PREFIX))
+                .map(move |e| format!("{source:?}: {:?} at {}", e.message, e.span.start))
         })
-    });
-    failures.sort();
+        .collect();
     assert!(
         failures.is_empty(),
-        "{} failures over {total} cells:\n{}",
+        "{} keyword-after-prefix diagnostics over {} cells, none of which has a \
+         keyword directly after a prefix:\n{}",
         failures.len(),
+        sources.len(),
         failures.join("\n"),
-    );
-    assert!(
-        rejected > 0,
-        "FCS should reject some of the {total} cells, so the property has cells to bite on"
     );
 }

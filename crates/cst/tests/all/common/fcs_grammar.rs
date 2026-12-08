@@ -358,8 +358,10 @@ fn read_rules(lexemes: &[Lexeme]) -> BTreeMap<String, Vec<Vec<String>>> {
 /// keyword table, the quoted literals of `lex.fsl`'s rules whose action
 /// starts with the token (`| "->" { RARROW }`, `| '*' { STAR }`), and the
 /// `let`-token keywords followed by `!`, which `lex.fsl`'s `ident '!'` rule
-/// lexes to `BINDER`, and the names `KeywordOrIdentifierToken` lexes to
-/// `KEYWORD_STRING` (`__LINE__`, …).
+/// lexes to `BINDER`, the names `KeywordOrIdentifierToken` lexes to
+/// `KEYWORD_STRING` (`__LINE__`, …), and the reserved words the keyword list
+/// maps to `RESERVED` (`break`, …), which lex as identifiers. Every string of
+/// the keyword list is read.
 ///
 /// The keyword table's `__token_*` rows (`__token_ODO`, `__token_OLET`, …)
 /// are left out. FCS lexes each to the token it names, but borzoi's lexer
@@ -398,6 +400,51 @@ pub fn spellings() -> BTreeMap<String, BTreeSet<String>> {
     assert!(
         keywords > 50,
         "LexHelpers.fs: read only {keywords} keywords"
+    );
+
+    // `@ List.map (fun s -> (FSHARP, s, RESERVED)) [ "break" … ]`: words that
+    // lex as identifiers, with a warning.
+    let reserved_map = "(fun s -> (FSHARP, s, RESERVED))";
+    let at = helpers
+        .find(reserved_map)
+        .unwrap_or_else(|| panic!("LexHelpers.fs has no `{reserved_map}` list"));
+    let list = &helpers[at + reserved_map.len()..];
+    let list = &list[..list.find(']').expect("the reserved list closes")];
+    let reserved: BTreeSet<String> = list
+        .lines()
+        .filter_map(|line| string_literal(line.trim()).map(|(text, _)| text))
+        .collect();
+    assert!(
+        reserved.len() > 10,
+        "LexHelpers.fs: read only {reserved:?} as reserved words"
+    );
+    spellings
+        .entry("RESERVED".to_owned())
+        .or_default()
+        .extend(reserved);
+
+    // Every string in `keywordList` is read above, or is a `__token_*` row.
+    let start = helpers
+        .find("keywordList =")
+        .expect("LexHelpers.fs defines keywordList");
+    let end = start
+        + helpers[start..]
+            .find("let keywordNames")
+            .expect("LexHelpers.fs has keywordNames after keywordList");
+    let read_so_far: BTreeSet<&String> = spellings.values().flatten().collect();
+    let mut missed = Vec::new();
+    let mut rest = &helpers[start..end];
+    while let Some(quote) = rest.find('"') {
+        let (text, after) = string_literal(&rest[quote..])
+            .unwrap_or_else(|| panic!("LexHelpers.fs: an unclosed string in keywordList"));
+        if !text.starts_with("__token_") && !read_so_far.contains(&text) {
+            missed.push(text);
+        }
+        rest = after;
+    }
+    assert!(
+        missed.is_empty(),
+        "LexHelpers.fs's keywordList has strings this reader does not take: {missed:?}"
     );
 
     let lexer = read(&src.join("lex.fsl"));
