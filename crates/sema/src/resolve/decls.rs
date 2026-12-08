@@ -2233,15 +2233,20 @@ impl Resolver<'_> {
     /// here, in both namespaces a case occupies, and an `open` of the module,
     /// here or in a later file, declines the name.
     ///
-    /// A bare `global` target names no type, so it always takes this path,
-    /// and its mark is published under `global`, the name an escaped
-    /// ``` ``global`` ``` also has, where FCS names the case `` `global` ``:
-    /// a later ``` ``global`` ``` use in its scope declines where FCS binds
-    /// it, a sound over-decline in a file FCS rejects (#1397).
+    /// A bare `global` target is such a case too, named `` `global` ``, which
+    /// no identifier can name: it is an opaque binder and publishes no mark.
     fn decline_abbreviation_case(&mut self, defn: &TypeDefn) {
         let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr() else {
             return;
         };
+        if let Some(marker) = abbrev
+            .ty()
+            .as_ref()
+            .and_then(super::abbrev_target_bare_marker)
+        {
+            self.out.opaque_binders.insert(marker.fcs_range());
+            return;
+        }
         let Some(case) = abbrev
             .ty()
             .as_ref()

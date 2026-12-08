@@ -850,12 +850,16 @@ enum BarePosition {
     RecordField,
     /// `type T = global`, a type abbreviation, which FCS reads as a union
     /// with the one case `global` (`TyconCoreAbbrevThatIsReallyAUnion`, as
-    /// for any single identifier that names no type) and rejects by name.
+    /// for any single identifier that names no type) and rejects by name,
+    /// then a ``` ``global`` ``` value, which that case is not.
     TypeAbbrev,
+    /// `type global = { X : int }`, a type definition's head, then a
+    /// ``` ``global`` ``` annotation.
+    TypeDefn,
 }
 
 impl BarePosition {
-    const ALL: [BarePosition; 19] = [
+    const ALL: [BarePosition; 20] = [
         BarePosition::Set,
         BarePosition::RecordField,
         BarePosition::Annotation,
@@ -875,6 +879,7 @@ impl BarePosition {
         BarePosition::ExceptionAbbrev,
         BarePosition::Measure,
         BarePosition::TypeAbbrev,
+        BarePosition::TypeDefn,
     ];
 
     /// The lines that write the marker, the last `global` in them that is not
@@ -902,34 +907,40 @@ impl BarePosition {
             BarePosition::Interface => &["type J () =", "    interface global"],
             BarePosition::ExceptionAbbrev => &["exception E = global"],
             BarePosition::Measure => &["let m = 1.0<global>"],
-            BarePosition::TypeAbbrev => &["type T = global"],
+            BarePosition::TypeAbbrev => &["type T = global", "let c = ``global``"],
             BarePosition::Set => &["let s () = global <- 1"],
             BarePosition::RecordField => &["let r = { global = 1 }"],
+            BarePosition::TypeDefn => &["type global = { X : int }", "let g (v : ``global``) = v"],
         }
     }
 
     /// The diagnostic FCS reports for the marker here: FS1126
     /// (`nrGlobalUsedOnlyAsFirstName`) wherever it is read as a long
-    /// identifier, FS0883 where it is read as a union case's name, and an
+    /// identifier, FS0883 where it is read as a type's or union case's name, and an
     /// unknown label where it is read as a record field's, whose name is
     /// FCS's mangled `` `global` ``, not the ``` ``global`` ``` declared.
     fn expected_error(self) -> &'static str {
         match self {
-            BarePosition::TypeAbbrev => "Invalid namespace, module, type or union case name",
+            BarePosition::TypeAbbrev | BarePosition::TypeDefn => {
+                "Invalid namespace, module, type or union case name"
+            }
             BarePosition::RecordField => "The record label '`global`' is not defined.",
             _ => "'global' may only be used as the first name in a qualified path",
         }
     }
 
     /// The later uses that read what the marker's line brought into scope:
-    /// the names an open imports, an abbreviation's member, and an
-    /// augmentation's member and the case its body would see as intrinsic to
-    /// a ``` ``global`` ``` union.
+    /// the names an open imports, an abbreviation's member, an augmentation's
+    /// member and the case its body would see as intrinsic to a
+    /// ``` ``global`` ``` union, and the ``` ``global`` ``` written after a
+    /// definition the marker heads or names.
     fn follow_ups(self) -> &'static [&'static str] {
         match self {
             BarePosition::OpenType | BarePosition::Open => &["Zero"],
             BarePosition::ModuleAbbrev => &["A.Zero"],
             BarePosition::Augmentation => &["Hit", "``global``.Extra"],
+            BarePosition::TypeAbbrev => &["``global``\n"],
+            BarePosition::TypeDefn => &["``global``)"],
             _ => &[],
         }
     }
