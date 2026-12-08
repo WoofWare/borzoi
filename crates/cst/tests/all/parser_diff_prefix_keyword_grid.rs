@@ -334,13 +334,21 @@ struct Cell {
 }
 
 /// How a cell's parse differs from FCS's ([`outcome`]).
-enum Divergence {
-    /// The verdicts differ, or both accept and the trees differ.
+struct Divergence {
+    kind: DivergenceKind,
+    /// The declarations FCS keeps that are not ours with the same scope,
+    /// start and kind, whatever the verdicts.
+    lost: Vec<String>,
+}
+
+/// How the verdicts and trees of a [`Divergence`] differ.
+enum DivergenceKind {
+    /// The verdicts differ, or both accept and the trees or their
+    /// declarations differ.
     Verdict(&'static str),
-    /// Both reject, and the recovered trees are graded divergent (`grade`, the
-    /// grade's token), or the declarations FCS keeps that are not ours with
-    /// the same scope, start and kind (`lost`) are not none.
-    Recovery { grade: String, lost: Vec<String> },
+    /// Both reject, and the recovered trees are graded divergent (the grade's
+    /// token), or a declaration is lost.
+    Recovery(String),
 }
 
 impl Divergence {
@@ -349,20 +357,24 @@ impl Divergence {
     /// sees, is pinned but not held to `main` (`docs/parser-recovery-oracle.md`,
     /// "What recovery must match").
     fn gated(&self) -> Vec<String> {
-        match self {
-            Divergence::Verdict(what) => vec![(*what).to_owned()],
-            Divergence::Recovery { lost, .. } => {
-                lost.iter().map(|k| format!("loses {k}")).collect()
-            }
-        }
+        let verdict = match &self.kind {
+            DivergenceKind::Verdict(what) => Some((*what).to_owned()),
+            DivergenceKind::Recovery(_) => None,
+        };
+        verdict
+            .into_iter()
+            .chain(self.lost.iter().map(|k| format!("loses {k}")))
+            .collect()
     }
 }
 
 impl std::fmt::Display for Divergence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Divergence::Verdict(what) => f.write_str(what),
-            Divergence::Recovery { grade, lost } => {
+        let lost = &self.lost;
+        match &self.kind {
+            DivergenceKind::Verdict(what) if lost.is_empty() => f.write_str(what),
+            DivergenceKind::Verdict(what) => write!(f, "{what}, losing {lost:?}"),
+            DivergenceKind::Recovery(grade) => {
                 write!(f, "both reject, recovery {grade}, losing {lost:?}")
             }
         }
@@ -370,39 +382,37 @@ impl std::fmt::Display for Divergence {
 }
 
 /// How our parse of `source` relates to FCS's `json` record of it: `Ok` with
-/// whether FCS accepts, when we agree, else the [`Divergence`]. Where both
-/// reject, the recovered trees must not be graded divergent, and every
-/// declaration FCS keeps must be ours too, whatever damage covers it: losing
-/// one is a regression (`docs/parser-recovery-oracle.md`, "What recovery must
-/// match"), which the grade, excusing damaged units, does not see.
+/// whether FCS accepts, when we agree, else the [`Divergence`]. Every
+/// declaration FCS keeps must be ours too, whatever the verdicts and whatever
+/// damage covers it: losing one is a regression
+/// (`docs/parser-recovery-oracle.md`, "What recovery must match"), which the
+/// recovery grade, excusing damaged units, does not see. Where both reject,
+/// the recovered trees must also not be graded divergent.
 fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
+    let kept: HashSet<String> = our_units(ours).iter().map(|u| u.key.to_string()).collect();
+    let lost: Vec<String> = fcs_units(json, source)
+        .iter()
+        .map(|u| u.key.to_string())
+        .filter(|k| !kept.contains(k))
+        .collect();
     let fcs_accepts = !fcs_parse_had_errors(json);
     let we_accept = ours.errors.is_empty();
-    match (fcs_accepts, we_accept) {
-        (true, false) => Err(Divergence::Verdict("FCS accepts, we reject")),
-        (false, true) => Err(Divergence::Verdict("FCS rejects, we accept")),
-        (true, true) if normalise_parse(ours) != normalise_fcs_dump(json) => {
-            Err(Divergence::Verdict("both accept, the trees differ"))
+    let kind = match (fcs_accepts, we_accept) {
+        (true, false) => DivergenceKind::Verdict("FCS accepts, we reject"),
+        (false, true) => DivergenceKind::Verdict("FCS rejects, we accept"),
+        (true, true) if !lost.is_empty() || normalise_parse(ours) != normalise_fcs_dump(json) => {
+            DivergenceKind::Verdict("both accept, the trees differ")
         }
-        (true, true) => Ok(true),
+        (true, true) => return Ok(true),
         (false, false) => {
             let verdict = grade_recovery(ours, &HashSet::new(), json, source);
-            let kept: HashSet<String> = our_units(ours).iter().map(|u| u.key.to_string()).collect();
-            let lost: Vec<String> = fcs_units(json, source)
-                .iter()
-                .map(|u| u.key.to_string())
-                .filter(|k| !kept.contains(k))
-                .collect();
-            if verdict.relation == Relation::Divergent || !lost.is_empty() {
-                Err(Divergence::Recovery {
-                    grade: verdict.token(),
-                    lost,
-                })
-            } else {
-                Ok(false)
+            if verdict.relation != Relation::Divergent && lost.is_empty() {
+                return Ok(false);
             }
+            DivergenceKind::Recovery(verdict.token())
         }
-    }
+    };
+    Err(Divergence { kind, lost })
 }
 
 /// One graded cell: its [`outcome`], and each check at the keyword it fails.
@@ -446,12 +456,13 @@ fn grade(cell: &Cell) -> Graded {
     }
 }
 
-/// What grading every cell found: how many FCS accepts, each failure, each
-/// pinned divergence, and each [`Divergence::gated`] item of every divergent
-/// cell.
+/// What grading every cell found: how many FCS accepts, each cell that
+/// panicked before it was graded, each failure, each pinned divergence, and
+/// each [`Divergence::gated`] item of every divergent cell.
 #[derive(Default)]
 struct Tally {
     accepted: usize,
+    ungraded: Vec<String>,
     failures: Vec<String>,
     pinned: Vec<String>,
     gated: Vec<String>,
@@ -460,6 +471,7 @@ struct Tally {
 impl Tally {
     fn add(mut self, other: Tally) -> Tally {
         self.accepted += other.accepted;
+        self.ungraded.extend(other.ungraded);
         self.failures.extend(other.failures);
         self.pinned.extend(other.pinned);
         self.gated.extend(other.gated);
@@ -482,7 +494,7 @@ impl Tally {
                 .map(|item| format!("{:?} | {item}", cell.source)),
         );
         let pinned = cell.after_prefix.is_none()
-            || (cell.recovery_declined && matches!(divergence, Divergence::Recovery { .. }));
+            || (cell.recovery_declined && matches!(divergence.kind, DivergenceKind::Recovery(_)));
         if pinned {
             self.pinned
                 .push(format!("{:?} | {divergence}", cell.source));
@@ -517,7 +529,7 @@ fn sweep(cells: Vec<Cell>) {
                                     take_silenced_panic().map_or_else(String::new, |p| p.message);
                                 let first_line = message.lines().next().unwrap_or_default();
                                 tally
-                                    .failures
+                                    .ungraded
                                     .push(format!("{:?}: {first_line}", cell.source));
                             }
                         }
@@ -530,8 +542,17 @@ fn sweep(cells: Vec<Cell>) {
             all.add(w.join().expect("a sweep worker panicked"))
         })
     });
-    // First, so that `tools/cst-grid-base.sh`, running this over `main`'s
-    // parser, writes the base even where `main` fails the checks below.
+    // A cell that panicked has no outcome, so no base is complete without it,
+    // and none is written.
+    tally.ungraded.sort();
+    assert!(
+        tally.ungraded.is_empty(),
+        "{} of {total} cells were not graded:\n{}",
+        tally.ungraded.len(),
+        tally.ungraded.join("\n"),
+    );
+    // Before the checks below, so that `tools/cst-grid-base.sh`, running this
+    // over `main`'s parser, writes the base even where `main` fails them.
     check_no_worse_than_base("prefix_keyword_grid", &tally.gated, &[]);
     tally.failures.sort();
     assert!(
