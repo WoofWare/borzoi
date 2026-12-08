@@ -503,16 +503,15 @@ pub(super) fn impl_decl_ast_range(decl: &ModuleDecl) -> Range<usize> {
     node_ast_range_from_source_range(decl.syntax(), range, impl_decl_owns_xml_doc(decl), false)
 }
 
-/// Where `decl`'s own first significant token is searched from: its AST
-/// range's start, but for a declaration that opens with an unclosed `begin`,
-/// whose range starts at the body ([`unclosed_begin_body_start`]), its own
-/// first token, the `begin`.
-pub(super) fn impl_decl_first_token_from(decl: &ModuleDecl) -> usize {
+/// Where the unclosed `begin` that `decl` opens with starts, when it opens
+/// with one: its AST range then starts at the body
+/// ([`unclosed_begin_body_start`]), and the `begin` is its first token.
+pub(super) fn impl_decl_unclosed_begin(decl: &ModuleDecl) -> Option<usize> {
     match decl {
         ModuleDecl::Expr(expr) if unclosed_begin_body_start(expr.syntax()).is_some() => {
-            node_source_range(expr.syntax()).start
+            Some(node_source_range(expr.syntax()).start)
         }
-        _ => impl_decl_ast_range(decl).start,
+        _ => None,
     }
 }
 
@@ -521,8 +520,10 @@ pub(super) fn impl_decl_first_token_from(decl: &ModuleDecl) -> usize {
 /// with `BEGIN typedSequentialExpr recover` (`pars.fsy`), whose tree is
 /// `exprFromParseError body`, ranged over the body alone, and the
 /// declaration's range is its expression's. A body that itself starts with an
-/// unclosed `begin` starts where that one's body does. `None` when the
-/// declaration does not start with an unclosed `begin`.
+/// unclosed `begin` starts where that one's body does. The body starts at its
+/// first token, but for an optional name (`?x`), which FCS's `QMARK nameop`
+/// ranges without its `?`. `None` when the declaration does not start with an
+/// unclosed `begin`.
 fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
     let first_token = |node: &SyntaxNode| {
         node.descendants_with_tokens()
@@ -543,10 +544,22 @@ fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
         let Some(body) = paren.children().next() else {
             break;
         };
-        start = Some(node_source_range(&body).start);
         let Some(next) = first_token(&body) else {
             break;
         };
+        let optional = next.kind() == SyntaxKind::QMARK_TOK
+            && next
+                .parent()
+                .is_some_and(|p| p.kind() == SyntaxKind::LONG_IDENT_EXPR);
+        let name = if optional {
+            std::iter::successors(next.next_token(), |t| t.next_token())
+                .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
+        } else {
+            None
+        };
+        start = Some(usize::from(
+            name.as_ref().unwrap_or(&next).text_range().start(),
+        ));
         first = next;
     }
     start

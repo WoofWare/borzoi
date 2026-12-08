@@ -20,7 +20,10 @@ use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_pa
 use tempfile::NamedTempFile;
 
 use crate::common::corpus_manifest::manifest_path;
-use crate::common::recovery::{Relation, Verdict, grade};
+use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
+use crate::common::recovery::{
+    Relation, Verdict, fcs_units, grade, key_unclosed_begins_as_fcs, our_units,
+};
 use crate::common::{fcs_ast_batch, fcs_parse_had_errors};
 
 /// The hole a template's part fills.
@@ -102,7 +105,8 @@ fn not_claimed(body: &str, trailer: &str) -> bool {
 }
 
 /// Grade one cell: both parsers must reject it, and the recovery relation is
-/// graded. A verdict divergence panics.
+/// graded. A verdict divergence panics, and so does a cell whose trees are
+/// equal but whose units are keyed differently ([`keys_agree_where_trees_do`]).
 fn grade_cell(source: &str) -> Verdict {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
@@ -110,7 +114,224 @@ fn grade_cell(source: &str) -> Verdict {
     let ours = parse(source);
     assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
     assert!(!ours.errors.is_empty(), "we accept {source:?}");
+    keys_agree_where_trees_do(&ours, &json, source);
     grade(&ours, &Default::default(), &json, source)
+}
+
+/// Where our recovered tree of `source` equals FCS's, every unit is keyed as
+/// FCS keys it (its kind, its enclosing modules and where it starts), as the
+/// recovery relation keys them ([`key_unclosed_begins_as_fcs`]). The verdict
+/// alone cannot show this: a unit both sides damage is not compared, so two
+/// keys for one declaration can hide behind the damage. Returns whether the
+/// trees are equal, the case where the keys are checked.
+fn keys_agree_where_trees_do(ours: &borzoi_cst::parser::Parse, json: &str, source: &str) -> bool {
+    let tree = catch_unwind_silent(|| normalise_parse(ours)).ok();
+    if tree.is_none() || tree != catch_unwind_silent(|| normalise_fcs_dump(json)).ok() {
+        return false;
+    }
+    let keys = |units: Vec<crate::common::recovery::Unit>| -> Vec<String> {
+        units.iter().map(|u| u.key.to_string()).collect()
+    };
+    let fcs = fcs_units(json, source);
+    let (ours, fcs) = (
+        keys(key_unclosed_begins_as_fcs(our_units(ours), &fcs)),
+        keys(fcs),
+    );
+    assert!(
+        ours == fcs,
+        "the trees of {source:?} are equal but their units are keyed differently: \
+         ours {ours:?}, FCS's {fcs:?}",
+    );
+    true
+}
+
+/// The bodies an unclosed `begin` is graded with in
+/// [`unclosed_begin_keys_agree_where_trees_do`]: one spelling for each kind of
+/// token an expression can start with (`raw_starts_expr` in the parser's
+/// `classify.rs`: names, `global`, a typar, the keyword strings, quotations,
+/// braces, `struct`, brackets, `(*)`, parentheses, `begin`, each kind of
+/// interpolated string, each kind of literal, `null`, `base`, the prefix and
+/// minus-level operators, `?`), each keyword that starts an expression, with
+/// and without what it needs next, and the compound shapes the body of a
+/// `begin` can take (an application, a qualification, an infix, a tuple, a
+/// sequence, a type test or annotation, an assignment, a range, an unfinished
+/// application or infix).
+const CLASS_BODIES: &[&str] = &[
+    "x",
+    "``x y``",
+    "global.x",
+    "'T",
+    "__LINE__",
+    "<@ 1 @>",
+    "<@@ 1 @@>",
+    "{ 1 }",
+    "{| A = 1 |}",
+    "struct (1, 2)",
+    "[1]",
+    "[|1|]",
+    "(*)",
+    "(1)",
+    "begin 1 end",
+    "$\"a\"",
+    "$\"a{1}\"",
+    "$\"\"\"a\"\"\"",
+    "$@\"a\"",
+    "1",
+    "1L",
+    "0x1",
+    "1.0",
+    "1.0f",
+    "'c'",
+    "\"s\"",
+    "@\"s\"",
+    "\"\"\"s\"\"\"",
+    "1M",
+    "1I",
+    "true",
+    "null",
+    "base.X",
+    "!x",
+    "~~~x",
+    "?x",
+    "-x",
+    "+x",
+    "%x",
+    "%%x",
+    "&x",
+    "&&x",
+    "fun x -> x",
+    "fun",
+    "fun x",
+    "fun x ->",
+    "function _ -> 1",
+    "function",
+    "if a then b",
+    "if a",
+    "if",
+    "if a then",
+    "match a with _ -> 1",
+    "match a",
+    "match",
+    "match a with",
+    "let x = 1 in x",
+    "let x = 1",
+    "let",
+    "let x =",
+    "lazy x",
+    "lazy",
+    "assert x",
+    "upcast x",
+    "downcast x",
+    "try a with _ -> 1",
+    "try a finally b",
+    "try",
+    "try a",
+    "while a do b",
+    "while",
+    "while a do",
+    "for i in 1..2 do ()",
+    "for",
+    "for x in xs -> x",
+    "do x",
+    "do",
+    "new T()",
+    "new",
+    "yield",
+    "yield 1",
+    "yield! x",
+    "return 1",
+    "return! x",
+    "use x = 1 in x",
+    "fixed x",
+    "x.y",
+    "x.[0]",
+    "f x",
+    "a; b",
+    "a + b",
+    "a, b",
+    "x : int",
+    "x :> obj",
+    "x :?> int",
+    "x :? int",
+    "-1",
+    "a <- b",
+    "a := b",
+    "_.Foo",
+    "id<int>",
+    "x |> f",
+    "..1",
+    "1..2",
+    "x.",
+    "f (",
+    "a +",
+    "?x.y",
+    "?x 1",
+    "(?x)",
+    "x ?y",
+    "begin x",
+    "begin ?x",
+    "-?x",
+    "[",
+    "[|",
+    "{",
+    "(",
+    "a;",
+    "a,",
+    "x :",
+    "<@",
+    "struct",
+    "f x y (",
+];
+
+/// The bodies whose recovered tree must equal FCS's, so that the key check
+/// in [`unclosed_begin_keys_agree_where_trees_do`] is made for them: every
+/// body of the grid, the optional names, whose `?` FCS's range leaves out, and
+/// an unfinished `function`, which FCS keys at the `begin` at the end of the
+/// file.
+const KEYS_MUST_BE_CHECKED: &[&str] = &[
+    "x", "f x", "a; b", "yield", "yield 1", "lazy x", "?x", "?x 1", "begin ?x", "function",
+];
+
+/// An unclosed `begin` holding each of [`CLASS_BODIES`], at the end of the
+/// file or before a declaration, at the top level and under `module M`:
+/// wherever the recovered trees are equal, the units are keyed alike. Where
+/// the trees differ (FCS's own recovery of an unfinished `fun` or `match`
+/// builds a tree of its own) no key is claimed.
+#[test]
+fn unclosed_begin_keys_agree_where_trees_do() {
+    let mut failures = Vec::new();
+    let mut unchecked = Vec::new();
+    for container in ["@", "module M\n@"] {
+        for trailer in ["", "\n", "\nlet after = 1\n"] {
+            for body in CLASS_BODIES {
+                let source = container.replace(HOLE, &format!("begin {body}{trailer}"));
+                let checked = catch_unwind_silent(|| {
+                    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+                    tmp.write_all(source.as_bytes()).expect("write source");
+                    let json = fcs_ast_batch(tmp.path());
+                    keys_agree_where_trees_do(&parse(&source), &json, &source)
+                });
+                match checked {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        if KEYS_MUST_BE_CHECKED.contains(body) && trailer.is_empty() {
+                            unchecked.push(format!("{source:?}"));
+                        }
+                    }
+                    Err(_) => {
+                        let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+                        failures.push(message.lines().next().unwrap_or_default().to_owned());
+                    }
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        unchecked.is_empty(),
+        "these trees should equal FCS's, so that their keys are checked:\n{}",
+        unchecked.join("\n"),
+    );
 }
 
 /// Every cell through [`grade_cell`]: no cell may diverge, each

@@ -76,7 +76,7 @@ use super::normalised_ast::{
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
-    impl_decl_ast_range, impl_decl_first_token_from, impl_decl_kind, is_light_hash_directive,
+    impl_decl_ast_range, impl_decl_kind, impl_decl_unclosed_begin, is_light_hash_directive,
     node_source_range, sig_decl_ast_range, sig_decl_kind,
 };
 
@@ -125,12 +125,48 @@ pub enum UnitShape {
 pub struct Unit {
     pub key: UnitKey,
     pub range: Range<usize>,
-    /// Where the unit's own first significant token is searched from, for
-    /// [`Layout::is_aligned`]: the key's start, but for a declaration that
-    /// opens with an unclosed `begin`, whose key starts at the body (as FCS's
-    /// range does) while its first token is the `begin`.
-    pub first_token_from: usize,
+    /// Where the unclosed `begin` starts, for one of our declarations that
+    /// opens with one. Its key starts at the body, as FCS ranges `BEGIN
+    /// typedSequentialExpr recover`; but FCS's own recovery inside the body
+    /// can range the body from the `begin` instead, and
+    /// [`key_unclosed_begins_as_fcs`] then keys it there. The `begin` is the
+    /// unit's first token either way, for [`Layout::is_aligned`]. `None` for
+    /// every other unit, FCS's included.
+    pub unclosed_begin: Option<usize>,
     pub shape: Result<UnitShape, String>,
+}
+
+impl Unit {
+    /// Where the unit's own first significant token is searched from: its
+    /// key's start, or its unclosed `begin` ([`Self::unclosed_begin`]).
+    pub fn first_token_from(&self) -> usize {
+        self.unclosed_begin.unwrap_or(self.key.start)
+    }
+}
+
+/// `ours` with each declaration that opens with an unclosed `begin` keyed at
+/// the `begin` where FCS keys a declaration there and none at the body. FCS
+/// gives such a declaration one of the two starts: the body's, by
+/// `exprFromParseError`, or the `begin`'s, where its recovery inside the body
+/// ranges the body from an error token that reaches back to the keyword (an
+/// unfinished `function` at the end of the file). Either start is the same
+/// declaration's, so its shape is still compared under whichever key FCS
+/// gives it.
+pub fn key_unclosed_begins_as_fcs(mut ours: Vec<Unit>, fcs: &[Unit]) -> Vec<Unit> {
+    let fcs_keys: std::collections::BTreeSet<&UnitKey> = fcs.iter().map(|u| &u.key).collect();
+    for unit in &mut ours {
+        let Some(begin) = unit.unclosed_begin else {
+            continue;
+        };
+        let at_begin = UnitKey {
+            start: begin,
+            ..unit.key.clone()
+        };
+        if !fcs_keys.contains(&unit.key) && fcs_keys.contains(&at_begin) {
+            unit.key = at_begin;
+        }
+    }
+    ours
 }
 
 fn project<T>(f: impl FnOnce() -> T) -> Result<T, String> {
@@ -166,7 +202,7 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
                         kind: "Module".to_string(),
                     },
                     range: header_range(&module, first),
-                    first_token_from: i,
+                    unclosed_begin: None,
                     shape: project(|| impl_module_header(&module)).map(UnitShape::ImplModule),
                 });
                 our_impl_decls(&decls, vec![Scope::Module(i)], &mut out);
@@ -187,7 +223,7 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
                         kind: "Module".to_string(),
                     },
                     range: header_range(&module, first),
-                    first_token_from: i,
+                    unclosed_begin: None,
                     shape: project(|| sig_module_header(&module)).map(UnitShape::SigModule),
                 });
                 our_sig_decls(&decls, vec![Scope::Module(i)], &mut out);
@@ -226,7 +262,7 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
-                first_token_from: impl_decl_first_token_from(decl),
+                unclosed_begin: impl_decl_unclosed_begin(decl),
                 shape,
             });
             let mut inner = scope.clone();
@@ -239,8 +275,8 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
                     start: range.start,
                     kind,
                 },
+                unclosed_begin: impl_decl_unclosed_begin(decl),
                 range,
-                first_token_from: impl_decl_first_token_from(decl),
                 shape,
             });
         }
@@ -265,7 +301,7 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
-                first_token_from: range.start,
+                unclosed_begin: None,
                 shape,
             });
             let mut inner = scope.clone();
@@ -278,7 +314,7 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
                     start: range.start,
                     kind,
                 },
-                first_token_from: range.start,
+                unclosed_begin: None,
                 range,
                 shape,
             });
@@ -324,7 +360,7 @@ pub fn fcs_units(json: &str, source: &str) -> Vec<Unit> {
                 Some(first) => whole.start.min(first)..first,
                 None => whole,
             },
-            first_token_from: i,
+            unclosed_begin: None,
             shape: if sig {
                 project(|| fcs_sig_module_header(module)).map(UnitShape::SigModule)
             } else {
@@ -376,7 +412,7 @@ fn fcs_decls(
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
-                first_token_from: range.start,
+                unclosed_begin: None,
                 shape,
             });
             let mut inner = scope.clone();
@@ -389,7 +425,7 @@ fn fcs_decls(
                     start: range.start,
                     kind,
                 },
-                first_token_from: range.start,
+                unclosed_begin: None,
                 range,
                 shape,
             });
@@ -655,7 +691,7 @@ impl Verdict {
 /// Grade our recovered `parse` of `source` against FCS's `json` record.
 pub fn grade(parse: &Parse, symbols: &HashSet<String>, json: &str, source: &str) -> Verdict {
     let fcs = fcs_units(json, source);
-    let ours = our_units(parse);
+    let ours = key_unclosed_begins_as_fcs(our_units(parse), &fcs);
     let damage = Damage::new(
         parse,
         parse
@@ -724,8 +760,10 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
             }
         }
     }
-    let first_tokens: BTreeMap<&UnitKey, usize> =
-        ours.iter().map(|u| (&u.key, u.first_token_from)).collect();
+    let first_tokens: BTreeMap<&UnitKey, usize> = ours
+        .iter()
+        .map(|u| (&u.key, u.first_token_from()))
+        .collect();
     let aligned = |key: &UnitKey| {
         first_tokens
             .get(key)
@@ -1293,7 +1331,7 @@ fn body_columns_and_alignment_follow_the_generated_layout() {
             let Some(&want) = case.aligned.get(&unit.key.start) else {
                 continue;
             };
-            let got = layout.is_aligned(&unit.key.scope, unit.first_token_from);
+            let got = layout.is_aligned(&unit.key.scope, unit.first_token_from());
             if got != want {
                 failures.push(format!(
                     "{source:?}: {} is {}aligned, laid out {}",
