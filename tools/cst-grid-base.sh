@@ -35,6 +35,7 @@ mkdir "$scratch/out"
     nix develop -c cargo test -p borzoi-cst --test all -- \
     parser_diff_recovery:: parser_diff_decl_sequence_grid:: \
     parser_diff_module_recover_grid:: parser_diff_unfinished:: \
+    parser_diff_prefix_keyword_grid:: \
     >"$scratch/run.log" 2>&1) || true
 
 for checked_in in "$manifests"/*.base.txt; do
