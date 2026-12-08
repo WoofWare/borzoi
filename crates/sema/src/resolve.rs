@@ -2767,13 +2767,12 @@ fn is_signature_with_block(defn: &TypeDefn) -> bool {
 /// The sole identifier token of a single-segment type name (`type T`), or
 /// `None` for a qualified head (`type A.B with …` — an augmentation of an
 /// existing nested type, never a fresh definition) or a malformed/empty name.
-/// A bare `global` is `None` too ([`rooting::relative_single`]): it is the
-/// root marker, not a name, so a definition headed by it (`type global = …`,
-/// FCS FS0883) binds nothing ``` ``global`` ``` names, and a type
-/// abbreviation targeting it is no single-identifier union case.
+/// A bare `global` head is its token, whose name ([`id_text`]) is the escaped
+/// ``` ``global`` ```'s, where FCS names the type `` `global` `` (#1416).
 fn single_ident(li: LongIdent) -> Option<SyntaxToken> {
-    let idents: Vec<SyntaxToken> = li.idents().collect();
-    rooting::relative_single(&idents).cloned()
+    let mut idents = li.idents();
+    let first = idents.next()?;
+    idents.next().is_none().then_some(first)
 }
 
 /// The single, unqualified identifier a type-abbreviation right-hand side names,
@@ -2787,24 +2786,6 @@ fn abbrev_target_single_ident(ty: &Type) -> Option<SyntaxToken> {
     match ty {
         Type::Paren(p) => p.inner().as_ref().and_then(abbrev_target_single_ident),
         Type::LongIdent(t) => t.long_ident().and_then(single_ident),
-        _ => None,
-    }
-}
-
-/// The bare `global` a type-abbreviation right-hand side is, after stripping
-/// enclosing parens, which [`abbrev_target_single_ident`] does not read as a
-/// name. FCS reads it as it does any single identifier that names no type: a
-/// union case, named `` `global` ``, which no identifier can name.
-fn abbrev_target_bare_marker(ty: &Type) -> Option<SyntaxToken> {
-    match ty {
-        Type::Paren(p) => p.inner().as_ref().and_then(abbrev_target_bare_marker),
-        Type::LongIdent(t) => {
-            let idents: Vec<SyntaxToken> = t.long_ident()?.idents().collect();
-            match rooting::split_root(&idents) {
-                Err(rooting::BareMarker) => idents.into_iter().next(),
-                Ok(_) => None,
-            }
-        }
         _ => None,
     }
 }
