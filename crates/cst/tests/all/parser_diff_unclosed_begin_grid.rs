@@ -242,8 +242,11 @@ const CLASS_BODIES: &[&str] = &[
     "new",
     "yield",
     "yield 1",
+    "yield!",
     "yield! x",
+    "return",
     "return 1",
+    "return!",
     "return! x",
     "use x = 1 in x",
     "fixed x",
@@ -291,8 +294,22 @@ const CLASS_BODIES: &[&str] = &[
 /// The bodies whose start must be claimed and whose recovered tree must
 /// equal FCS's, so that the key check in
 /// [`unclosed_begin_keys_agree_where_trees_do`] is made for them: every body
-/// of the grid.
-const KEYS_MUST_BE_CHECKED: &[&str] = &["x", "f x", "a; b", "yield", "yield 1", "lazy x"];
+/// of the grid, and each operand-less keyword of the operand-less-keyword
+/// grid's `begin` context with and without its operand.
+const KEYS_MUST_BE_CHECKED: &[&str] = &[
+    "x",
+    "f x",
+    "a; b",
+    "yield",
+    "yield 1",
+    "lazy x",
+    "yield!",
+    "yield! x",
+    "return",
+    "return 1",
+    "return!",
+    "return! x",
+];
 
 /// An unclosed `begin` holding each of [`CLASS_BODIES`], on its line or the
 /// next, at the end of the file or before a declaration, at the top level and

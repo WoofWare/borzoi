@@ -527,10 +527,12 @@ pub(super) fn impl_decl_unclosed_begin(decl: &ModuleDecl) -> Option<usize> {
 /// range it from elsewhere (an unfinished `function` from the start of the
 /// error token, an optional name `?x` from its name but a range `?x..y` from
 /// the `?`). So the start is claimed only for a body that opens with a name,
-/// `yield` or `lazy`: the unclosed-`begin` grid's bodies, a name, an
-/// application, a sequence and the keyword expressions. Any other body is
-/// declined (#1419), and its declaration starts at the `begin`. `None` there
-/// and when the declaration does not start with an unclosed `begin`.
+/// `yield` or `return` (with or without `!`) or `lazy`: the bodies of the
+/// unclosed-`begin` grid (a name, an application, a sequence and the keyword
+/// expressions) and of the operand-less-keyword grid's `begin` context. Any
+/// other body is declined (#1419), and its declaration starts at the `begin`.
+/// `None` there and when the declaration does not start with an unclosed
+/// `begin`.
 fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
     let first_token = |node: &SyntaxNode| {
         node.descendants_with_tokens()
@@ -553,7 +555,10 @@ fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
     }
     let claimed = matches!(
         first.kind(),
-        SyntaxKind::IDENT_TOK | SyntaxKind::YIELD_TOK | SyntaxKind::LAZY_TOK
+        SyntaxKind::IDENT_TOK
+            | SyntaxKind::YIELD_TOK
+            | SyntaxKind::YIELD_BANG_TOK
+            | SyntaxKind::LAZY_TOK
     );
     (opened && claimed).then(|| usize::from(first.text_range().start()))
 }
