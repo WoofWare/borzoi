@@ -280,7 +280,7 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   member x.Foo`), or two of one name, agree in all three, and the
 ///   projection may name one by its accessor (`get_Foo`) or its quoted name.
 ///   So a module certifies none of its members unless it provably holds no
-///   extension member ([`module_provably_holds_no_extension`]), and a module
+///   extension member (`module_provably_holds_no_extension`), and a module
 ///   the projection skipped a member of never does, since a skipped member,
 ///   known by its IL name alone, may be the one FCS saw.
 ///
