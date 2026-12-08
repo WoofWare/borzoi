@@ -47,6 +47,37 @@ fn keyword_strings() {
     assert_eq!(toks("__LINE_"), vec![Token::Ident("__LINE_")]);
 }
 
+/// An identifier takes `lex.fsl`'s `digit`, `\Nd`, and not the rest of
+/// `\p{N}`; and no supplementary-plane character, which is one lex error
+/// over its four bytes. `lexer_ident_class_grid`'s sweeps hold this to FCS.
+#[test]
+fn identifier_class_is_fcs_ident_char() {
+    let all = |src| lex(src).collect::<Vec<_>>();
+    assert_eq!(toks("x\u{663}"), vec![Token::Ident("x\u{663}")]);
+    assert_eq!(
+        all("x\u{b2}"),
+        vec![
+            (Ok(Token::Ident("x")), 0..1),
+            (Err(LexError::Unknown), 1..3)
+        ]
+    );
+    assert_eq!(
+        all("x\u{1d400}y"),
+        vec![
+            (Ok(Token::Ident("x")), 0..1),
+            (Err(LexError::Unknown), 1..5),
+            (Ok(Token::Ident("y")), 5..6),
+        ]
+    );
+    assert_eq!(
+        all("\u{1d400}y"),
+        vec![
+            (Err(LexError::Unknown), 0..4),
+            (Ok(Token::Ident("y")), 4..5)
+        ]
+    );
+}
+
 #[test]
 fn quoted_identifiers() {
     assert_eq!(

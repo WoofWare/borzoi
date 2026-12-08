@@ -394,9 +394,21 @@ pub enum Token<'a> {
 
     // ---- identifiers --------------------------------------------------------
     /// Unicode-aware identifier matching `ident_start_char ident_char*` from
-    /// `lex.fsl`. Trailing `'` (prime) is permitted. We use `priority = 2` so
-    /// keyword tokens (literal `#[token("...")]`) win on length ties.
-    #[regex(r"[\p{L}\p{Nl}_][\p{L}\p{N}\p{Mn}\p{Mc}\p{Pc}\p{Cf}']*", priority = 2)]
+    /// `lex.fsl`: a start of `letter | '_'`, then any of `letter`, `digit`,
+    /// `\Pc`, `\Mn`, `\Mc`, `\Cf` and `'`, where `letter` is `\Lu \Ll \Lt \Lm
+    /// \Lo \Nl` and `digit` is `\Nd` (not `\No`: `x²` is the identifier `x`
+    /// and an unexpected character). Both classes are BMP-only: fslex classes
+    /// UTF-16 code units, so a supplementary-plane character is a surrogate
+    /// pair, two `\Cs` units, which `lex.fsl` reads as one unexpected
+    /// character (`surrogateChar surrogateChar`) and which here is a lex error
+    /// over the whole character. `lexer_ident_class_grid`'s sweeps hold both
+    /// classes to FCS over every non-ASCII BMP character. We use
+    /// `priority = 2` so keyword tokens (literal `#[token("...")]`) win on
+    /// length ties.
+    #[regex(
+        r"[[\p{L}\p{Nl}_]&&\x{0}-\x{FFFF}][[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}']&&\x{0}-\x{FFFF}]*",
+        priority = 2
+    )]
     Ident(&'a str),
 
     /// `` ``ident with spaces`` ``
