@@ -914,10 +914,14 @@ enum BareBinder {
     Case,
     /// A record field ``` ``global`` ```.
     Field,
+    /// The fixture's class `Bare.global`, with a static `Zero`, put in scope
+    /// by an `open Bare` in the graded file: the referenced type an
+    /// `open type` imports statics from.
+    Referenced,
 }
 
 impl BareBinder {
-    const ALL: [BareBinder; 7] = [
+    const ALL: [BareBinder; 8] = [
         BareBinder::None,
         BareBinder::Type,
         BareBinder::Class,
@@ -925,6 +929,7 @@ impl BareBinder {
         BareBinder::Value,
         BareBinder::Case,
         BareBinder::Field,
+        BareBinder::Referenced,
     ];
 
     /// The binder's declaration, at module or namespace level.
@@ -948,6 +953,15 @@ impl BareBinder {
             ],
             BareBinder::Case => &["type U = ``global`` of unit"],
             BareBinder::Field => &["type R = { ``global`` : int }"],
+            BareBinder::Referenced => &["open Bare"],
+        }
+    }
+
+    /// Where the binder may be declared: an `open` scopes to its own file.
+    fn places(self) -> &'static [BinderFile] {
+        match self {
+            BareBinder::None | BareBinder::Referenced => &[BinderFile::Same],
+            _ => &[BinderFile::Same, BinderFile::Earlier],
         }
     }
 }
@@ -1009,10 +1023,7 @@ fn every_bare_marker_declines() {
     let mut cells = Vec::new();
     for position in BarePosition::ALL {
         for binder in BareBinder::ALL {
-            for place in [BinderFile::Same, BinderFile::Earlier] {
-                if binder == BareBinder::None && place == BinderFile::Earlier {
-                    continue;
-                }
+            for &place in binder.places() {
                 let mut files = Vec::new();
                 let mut graded = vec!["module M"];
                 match place {
@@ -1114,6 +1125,36 @@ fn every_bare_marker_declines() {
             }
         }
     }
+
+    // The escaped spelling's control for [`BareBinder::Referenced`]: an
+    // `open type` of it imports the referenced class's statics, which FCS
+    // binds and we commit, so the bare rows' `Zero` would have a target to
+    // commit to if the marker were read as that class.
+    let source = "module M\nopen Bare\nopen type ``global``\nlet v = Zero 5\n";
+    let rel = [("M.fs", source)];
+    let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
+    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let fcs = parse_fcs_uses_project(&json, &written);
+    let _ = std::fs::remove_dir_all(&root);
+    let zero = last_range(source, "Zero");
+    let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
+    assert!(errors.is_empty(), "FCS rejects the control: {errors:?}");
+    let proj = resolve_project_files(&project(&rel), &env);
+    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let committed = proj.file(0).resolutions().get(&zero).copied();
+    let (start, end) = (usize::from(zero.start()), usize::from(zero.end()));
+    assert!(
+        committed.is_some_and(|res| fcs[0]
+            .uses
+            .iter()
+            .filter(|u| u.start == start && u.end == end)
+            .any(|u| agrees(&env, &proj, &paths, 0, res, u))),
+        "the escaped `open type` control must commit `Zero` as FCS binds it: \
+         ours {committed:?}, FCS {}",
+        render_all(&fcs[0], zero)
+    );
+
     assert!(
         failures.is_empty(),
         "{} failures over {} cells:\n{}",

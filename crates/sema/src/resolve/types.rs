@@ -4504,7 +4504,9 @@ impl<'a> Resolver<'a> {
     /// type (whose visibility is scope-dependent, probes M5a/M5b) — lands in
     /// [`Indexes::unindexed_augmented_names`](crate::resolve::indexes::Indexes::unindexed_augmented_names) instead, suppressing member
     /// *emission* for that type name file-wide (the unfiled members could
-    /// overload an indexed one).
+    /// overload an indexed one). For a bare `global` that withholds the
+    /// members of a ``` ``global`` ``` type in scope too, which FCS still
+    /// resolves: a sound over-decline in a file FCS rejects (#1398).
     pub(super) fn index_augmentation_members(&mut self, defn: &TypeDefn) {
         let Some(li) = defn.long_id() else {
             return;
