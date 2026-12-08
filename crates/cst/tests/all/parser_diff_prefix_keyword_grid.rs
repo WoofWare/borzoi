@@ -15,24 +15,33 @@
 //! which the bodies with a `<-` grade. The cells without a prefix are the
 //! neighbours, most of which FCS accepts.
 //!
-//! Each cell goes to [`assert_parse_verdicts_and_recovery_match`], so FCS
-//! decides whether it parses, a cell both accept has its tree compared, and a
-//! cell both reject has its recovered trees graded. A cell with a prefix must
-//! also have an error at the keyword, from FCS and from us. The neighbours we
-//! decline are pinned in [`declined_neighbour`].
+//! Each cell is graded by [`outcome`]: FCS decides whether it parses, a cell
+//! both accept has its tree compared, and a cell both reject has its
+//! recovered trees graded. A cell with a prefix must agree with FCS and have
+//! an error at the keyword, from FCS and from us, except that a binding
+//! keyword's recovery is declined ([`RECOVERY_DECLINED_TOKENS`]). A declined
+//! recovery, and a neighbour that diverges from FCS, are outside this grid's
+//! claim and pinned in `tests/manifests/prefix_keyword_grid.txt`. The
+//! neighbours there are `do`/`do!` as an operand (#1394), a non-block binder
+//! as an operand (#1395), `extern … in` at module level (#1404), and an
+//! incomplete `fun` or parenthesised `try` (#1405).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write as _;
 
-use borzoi_cst::parser::{DeclExprKeyword, parse};
+use borzoi_cst::parser::{DeclExprKeyword, Parse, parse};
+use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 use tempfile::NamedTempFile;
 
+use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::fcs_grammar::{self, Grammar};
-use crate::common::recovery::{Relation, fcs_error_spans, grade as grade_recovery};
+use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
+use crate::common::recovery::{
+    Relation, fcs_error_spans, fcs_units, grade as grade_recovery, our_units,
+};
 use crate::common::{
-    assert_parse_verdicts_and_recovery_match, fcs_ast_batch, fcs_parse_had_errors,
-    fcs_tokens_parser_stream_batch, parse_fcs_dump,
+    fcs_ast_batch, fcs_parse_had_errors, fcs_tokens_parser_stream_batch, parse_fcs_dump,
 };
 
 /// The hole a template's filler goes in.
@@ -80,12 +89,14 @@ const YIELD_OPERANDS: &[&str] = &[
 
 /// The rest of a construct after its keyword, by the keyword's spelling: the
 /// forms that make the construct whole when no prefix precedes it. Its keys
-/// are exactly the scanned keywords ([`keyword_bodies`] asserts it).
+/// are exactly the scanned keywords ([`keyword_bodies`] asserts it), and
+/// [`keyword_bodies`] adds the empty body, which leaves every construct
+/// incomplete.
 const BODIES: &[(&str, &[&str])] = &[
     ("assert", &[" x", " f x"]),
     ("do", &[" x", " f x"]),
     ("do!", &[" x", " f x"]),
-    ("extern", &[" int f()"]),
+    ("extern", &[" int f()", " int f() in x"]),
     ("fixed", &[" x"]),
     ("for", &[" x in xs do y", " i = 1 to 2 do y"]),
     ("fun", &[" x -> x"]),
@@ -112,16 +123,21 @@ const BODIES: &[(&str, &[&str])] = &[
 const TAILS: &[&str] = &["", " <- 1", " : int <- 1"];
 
 /// Where the expression sits: the top of an anonymous module, a named module
-/// with a declaration after it, a `let` body, a parenthesised argument, a
-/// computation expression, and an infix operand.
+/// with a declaration after it, a `let` body, parentheses, a parenthesised
+/// argument, a computation expression, and an infix operand.
 const CONTEXTS: &[&str] = &[
     "@\n",
     "module M\n@\nlet after = 1\n",
     "let v = @\n",
+    "let v = (@)\n",
     "let v = f (@)\n",
     "let v = seq { @ }\n",
     "let v = a + @\n",
 ];
+
+/// What follows each context: the end of the file, or a declaration, which
+/// recovery from an incomplete construct must leave in place, as FCS does.
+const FOLLOWING: &[&str] = &["", "let after = 2\n"];
 
 /// The FCS tokens that can begin a `declExpr` but not a `minusExpr`, each
 /// offside relabel (`OLET`, `ODO`, …) counted as the raw token it relabels,
@@ -157,8 +173,9 @@ fn declexpr_only_keywords() -> BTreeMap<String, BTreeSet<String>> {
     keywords
 }
 
-/// The scanned keywords' spellings, each with its bodies, every body with
-/// each [`TAILS`] entry unless it is a yield operand.
+/// The scanned keywords' spellings, each with the empty body and its
+/// [`BODIES`], every body with each [`TAILS`] entry unless it is a yield
+/// operand.
 fn keyword_bodies() -> Vec<(String, Vec<String>)> {
     let scanned: BTreeSet<String> = declexpr_only_keywords().into_values().flatten().collect();
     let table: BTreeSet<String> = BODIES.iter().map(|(k, _)| (*k).to_owned()).collect();
@@ -169,11 +186,12 @@ fn keyword_bodies() -> Vec<(String, Vec<String>)> {
     BODIES
         .iter()
         .map(|(keyword, bodies)| {
-            let forms = if *bodies == YIELD_OPERANDS {
-                bodies.iter().map(|b| (*b).to_owned()).collect()
+            let yields = *bodies == YIELD_OPERANDS;
+            let bodies = std::iter::once("").chain(bodies.iter().copied());
+            let forms = if yields {
+                bodies.map(str::to_owned).collect()
             } else {
                 bodies
-                    .iter()
                     .flat_map(|body| TAILS.iter().map(move |tail| format!("{body}{tail}")))
                     .collect()
             };
@@ -245,66 +263,102 @@ fn prefixes_cover_the_grammar() {
     }
 }
 
-/// How a neighbour cell we decline differs from FCS ([`declined_neighbour`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Decline {
-    /// FCS accepts the cell and we reject it.
-    Verdict,
-    /// Both reject it, and the recovered trees diverge.
-    Recovery,
-}
+/// The FCS tokens of the keywords whose recovery after a prefix this grid
+/// declines: a binding (`let`, `use`, `let!`, `use!`), which LexFilter opens
+/// there as a non-block `CtxtLetDecl`. We do not parse a non-block binding
+/// soundly in that position: left unparsed, a complete one's `in` closes the
+/// enclosing `let`, and parsed, an incomplete one reads past an enclosing `)`
+/// into the next declaration (#1401; #1395 without a prefix). The verdict and
+/// the error at the keyword are still held to FCS; a divergent recovery is
+/// pinned in the grid's manifest.
+const RECOVERY_DECLINED_TOKENS: &[&str] = &["LET", "BINDER"];
 
-/// Whether the neighbour cell (no prefix) of `keyword` and `form` in
-/// `context` is one we decline, because we do not yet parse that construct in
-/// that position. Each class is outside this grid's claim, which is the cells
-/// with a prefix, and has its own issue:
-///
-/// - `do` and `do!` as an infix operand (`a + do x`), and `do!` as a
-///   parenthesised argument (`f (do! x)`): #1394;
-/// - a non-block `use … in`, `let! … in` or `use! … in` as an infix operand or
-///   a parenthesised argument (`a + use x = 1 in x`, `f (let! x = y in x)`):
-///   #1395.
-///
-/// FCS rejects a typed body with a `<-` after it (` : int <- 1`), as we do, so
-/// those cells are graded as usual, except where the unparsed binder's `in`
-/// closes the enclosing `let` and the recovered trees diverge. [`grade`]
-/// holds every declined cell to its [`Decline`], so this fails when one is
-/// fixed.
-fn declined_neighbour(context: &str, prefix: &str, keyword: &str, form: &str) -> Option<Decline> {
-    if !prefix.is_empty() {
-        return None;
-    }
-    let (unparsed, binders): (&[&str], &[&str]) = match context {
-        "let v = a + @\n" => (
-            &["do", "do!", "use", "let!", "use!"],
-            &["use", "let!", "use!"],
-        ),
-        "let v = f (@)\n" => (&["do!", "let!", "use!"], &["let!", "use!"]),
-        _ => return None,
-    };
-    if !form.ends_with(" : int <- 1") {
-        unparsed.contains(&keyword).then_some(Decline::Verdict)
-    } else {
-        binders.contains(&keyword).then_some(Decline::Recovery)
-    }
+/// The spellings of [`RECOVERY_DECLINED_TOKENS`], each of which must be among
+/// the scanned keywords.
+fn recovery_declined_keywords() -> BTreeSet<String> {
+    let keywords = declexpr_only_keywords();
+    RECOVERY_DECLINED_TOKENS
+        .iter()
+        .flat_map(|token| {
+            keywords
+                .get(*token)
+                .unwrap_or_else(|| panic!("{token} is not among {:?}", keywords.keys()))
+                .iter()
+                .cloned()
+        })
+        .collect()
 }
 
 /// One cell of the grid.
 struct Cell {
     source: String,
-    /// [`declined_neighbour`].
-    declined: Option<Decline>,
     /// Where the keyword starts and how it is spelt, when a prefix precedes
     /// it.
     after_prefix: Option<(usize, String)>,
+    /// Whether the keyword's recovery after a prefix is declined
+    /// ([`RECOVERY_DECLINED_TOKENS`]).
+    recovery_declined: bool,
 }
 
-/// Grade one cell, returning whether FCS accepts it: a declined cell must
-/// differ from FCS exactly as its [`Decline`] says; any other goes to
-/// [`assert_parse_verdicts_and_recovery_match`]. Where a prefix precedes the
-/// keyword, FCS must report an error at the keyword, and so must we, as the
-/// keyword after a prefix operator.
-fn grade(cell: &Cell) -> bool {
+/// How a cell's parse differs from FCS's ([`outcome`]).
+enum Divergence {
+    /// The verdicts differ, or both accept and the trees differ.
+    Verdict(&'static str),
+    /// Both reject, and the recovered trees are graded divergent, or a
+    /// declaration FCS keeps is not ours with the same scope, start and kind.
+    Recovery(String),
+}
+
+impl std::fmt::Display for Divergence {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Divergence::Verdict(what) => f.write_str(what),
+            Divergence::Recovery(what) => write!(f, "both reject, {what}"),
+        }
+    }
+}
+
+/// How our parse of `source` relates to FCS's `json` record of it: `Ok` with
+/// whether FCS accepts, when we agree, else the [`Divergence`]. Where both
+/// reject, the recovered trees must not be graded divergent, and every
+/// declaration FCS keeps must be ours too, whatever damage covers it: losing
+/// one is a regression (`docs/parser-recovery-oracle.md`, "What recovery must
+/// match"), which the grade, excusing damaged units, does not see.
+fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
+    let fcs_accepts = !fcs_parse_had_errors(json);
+    let we_accept = ours.errors.is_empty();
+    match (fcs_accepts, we_accept) {
+        (true, false) => Err(Divergence::Verdict("FCS accepts, we reject")),
+        (false, true) => Err(Divergence::Verdict("FCS rejects, we accept")),
+        (true, true) if normalise_parse(ours) != normalise_fcs_dump(json) => {
+            Err(Divergence::Verdict("both accept, the trees differ"))
+        }
+        (true, true) => Ok(true),
+        (false, false) => {
+            let verdict = grade_recovery(ours, &HashSet::new(), json, source);
+            let kept: HashSet<String> = our_units(ours).iter().map(|u| u.key.to_string()).collect();
+            let lost: Vec<String> = fcs_units(json, source)
+                .iter()
+                .map(|u| u.key.to_string())
+                .filter(|k| !kept.contains(k))
+                .collect();
+            if verdict.relation == Relation::Divergent || !lost.is_empty() {
+                Err(Divergence::Recovery(format!(
+                    "recovery {}, losing {lost:?}",
+                    verdict.token()
+                )))
+            } else {
+                Ok(false)
+            }
+        }
+    }
+}
+
+/// Grade one cell, from one FCS record and one parse of it. Where a prefix
+/// precedes the keyword, FCS must report an error at the keyword, and so must
+/// we, as the keyword after a prefix operator; a failed assertion panics.
+/// Returns the cell's [`outcome`].
+fn grade(cell: &Cell) -> Result<bool, Divergence> {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(cell.source.as_bytes()).expect("write source");
     let json = fcs_ast_batch(tmp.path());
@@ -326,95 +380,116 @@ fn grade(cell: &Cell) -> bool {
             ours.errors,
         );
     }
-    let Some(decline) = cell.declined else {
-        return assert_parse_verdicts_and_recovery_match(&cell.source);
-    };
-    let fcs_accepts = !fcs_parse_had_errors(&json);
-    let we_reject = !ours.errors.is_empty();
-    let as_declined = match decline {
-        Decline::Verdict => fcs_accepts && we_reject,
-        Decline::Recovery => {
-            !fcs_accepts
-                && we_reject
-                && grade_recovery(&ours, &HashSet::new(), &json, &cell.source).relation
-                    == Relation::Divergent
-        }
-    };
-    assert!(
-        as_declined,
-        "declined neighbour {:?} ({decline:?}) no longer differs from FCS that way \
-         (FCS {}, we {}); update declined_neighbour",
-        cell.source,
-        if fcs_accepts { "accepts" } else { "rejects" },
-        if we_reject { "reject" } else { "accept" },
-    );
-    fcs_accepts
+    outcome(&cell.source, &json, &ours)
 }
 
-/// Grade every cell, collecting (rather than stopping at) divergences, and
-/// assert both verdicts were exercised.
+/// What grading every cell found: how many FCS accepts, each failure, and
+/// each pinned divergence.
+#[derive(Default)]
+struct Tally {
+    accepted: usize,
+    failures: Vec<String>,
+    pinned: Vec<String>,
+}
+
+impl Tally {
+    fn add(mut self, other: Tally) -> Tally {
+        self.accepted += other.accepted;
+        self.failures.extend(other.failures);
+        self.pinned.extend(other.pinned);
+        self
+    }
+}
+
+/// Grade every cell, collecting (rather than stopping at) divergences. A cell
+/// with a prefix must agree with FCS, except that the recovery of a
+/// [`RECOVERY_DECLINED_TOKENS`] keyword is pinned; a neighbour's divergence of
+/// either kind is pinned. The pinned divergences are exactly the grid's
+/// manifest. Both verdicts must be exercised.
 fn sweep(cells: Vec<Cell>) {
     let total = cells.len();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
     let chunk = total.div_ceil(threads);
-    let (accepted, mut failures) = std::thread::scope(|scope| {
+    let mut tally = std::thread::scope(|scope| {
         let workers: Vec<_> = cells
             .chunks(chunk)
             .map(|chunk| {
                 scope.spawn(move || {
-                    let mut accepted = 0;
-                    let mut failures = Vec::new();
+                    let mut tally = Tally::default();
                     for cell in chunk {
-                        let graded = catch_unwind_silent(|| grade(cell));
-                        match graded {
-                            Ok(true) => accepted += 1,
-                            Ok(false) => {}
+                        match catch_unwind_silent(|| grade(cell)) {
+                            Ok(Ok(true)) => tally.accepted += 1,
+                            Ok(Ok(false)) => {}
+                            Ok(Err(divergence))
+                                if cell.after_prefix.is_none()
+                                    || (cell.recovery_declined
+                                        && matches!(divergence, Divergence::Recovery(_))) =>
+                            {
+                                tally
+                                    .pinned
+                                    .push(format!("{:?} | {divergence}", cell.source));
+                            }
+                            Ok(Err(divergence)) => {
+                                tally
+                                    .failures
+                                    .push(format!("{:?}: {divergence}", cell.source));
+                            }
                             Err(_) => {
                                 let message =
                                     take_silenced_panic().map_or_else(String::new, |p| p.message);
                                 let first_line = message.lines().next().unwrap_or_default();
-                                failures.push(first_line.to_owned());
+                                tally.failures.push(first_line.to_owned());
                             }
                         }
                     }
-                    (accepted, failures)
+                    tally
                 })
             })
             .collect();
-        workers.into_iter().fold((0, Vec::new()), |(a, mut f), w| {
-            let (accepted, failures) = w.join().expect("a sweep worker panicked");
-            f.extend(failures);
-            (a + accepted, f)
+        workers.into_iter().fold(Tally::default(), |all, w| {
+            all.add(w.join().expect("a sweep worker panicked"))
         })
     });
-    failures.sort();
+    tally.failures.sort();
     assert!(
-        failures.is_empty(),
+        tally.failures.is_empty(),
         "{} of {total} cells diverge from FCS:\n{}",
-        failures.len(),
-        failures.join("\n"),
+        tally.failures.len(),
+        tally.failures.join("\n"),
     );
     assert!(
-        accepted > 0 && accepted < total,
-        "the sweep should both accept and reject, but accepted {accepted} of {total}",
+        tally.accepted > 0 && tally.accepted < total,
+        "the sweep should both accept and reject, but accepted {} of {total}",
+        tally.accepted,
+    );
+    let pinned = Manifest::from_entries(tally.pinned).expect("one line per cell");
+    check_manifest(
+        "prefix_keyword_grid",
+        &pinned,
+        &regenerate("parser_diff_prefix_keyword_grid::"),
     );
 }
 
-/// Every prefix, keyword and body in every context.
+/// Every prefix, keyword and body in every context, with each thing after it.
 #[test]
 fn diff_prefix_keyword_grid() {
     let keywords = keyword_bodies();
+    let declined = recovery_declined_keywords();
     let mut cells = Vec::new();
-    for context in CONTEXTS {
+    for (context, following) in CONTEXTS
+        .iter()
+        .flat_map(|c| FOLLOWING.iter().map(move |f| (c, f)))
+    {
         assert!(context.contains(HOLE), "{context:?} has no hole");
         for prefix in PREFIXES {
             for (keyword, forms) in &keywords {
                 let at = context.find(HOLE).expect("checked above") + prefix.len();
                 for form in forms {
+                    let filler = format!("{prefix}{keyword}{form}");
                     cells.push(Cell {
-                        source: context.replace(HOLE, &format!("{prefix}{keyword}{form}")),
-                        declined: declined_neighbour(context, prefix, keyword, form),
+                        source: format!("{}{following}", context.replace(HOLE, &filler)),
                         after_prefix: (!prefix.is_empty()).then(|| (at, keyword.clone())),
+                        recovery_declined: declined.contains(keyword),
                     });
                 }
             }
