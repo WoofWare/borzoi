@@ -6692,6 +6692,37 @@ mod tests {
         }
     }
 
+    /// An extension member's compiled name may collide with a function's
+    /// quoted one at the same IL arity, leaving the method's own flags clear,
+    /// so a module certifies a member only when its pickled extension
+    /// inventories, instance and static, are both empty.
+    #[test]
+    fn a_module_listing_an_extension_member_certifies_none_of_its_members() {
+        let record = AssemblyDecl {
+            kind: Some("member".to_string()),
+            ..oracle_decl("Demo.M.f", &[("M", 0)], "f", false)
+        };
+        for (instance, statics, certifies) in [
+            (&[][..], &[][..], true),
+            (&["Foo"][..], &[][..], false),
+            (&[][..], &["Foo"][..], false),
+        ] {
+            let module = borzoi_assembly::Entity {
+                extension_member_names: instance.iter().map(|s| s.to_string()).collect(),
+                static_extension_member_names: statics.iter().map(|s| s.to_string()).collect(),
+                ..fixture_entity("M", EntityKind::Module, 0, &["f"])
+            };
+            let env = AssemblyEnv::from_entities(vec![module]);
+            let parent = fixture_handle(&env, "M", 0, true);
+            let idx = env.member(parent, "f").expect("M.f");
+            assert_eq!(
+                certified_expected(&env, Resolution::Member { parent, idx }, &record).as_deref(),
+                certifies.then_some("Demo.M.f"),
+                "instance {instance:?}, static {statics:?}"
+            );
+        }
+    }
+
     /// An abbreviation marker has no `TypeDef` row, and its pickled compiled
     /// name may repeat a class's: fsc accepts a non-generic class and an
     /// abbreviation both given `[<CompiledName "C`1">]`. So the marker never

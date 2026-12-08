@@ -12,7 +12,7 @@
 //! Gated behind the `test-support` feature: nothing at runtime compares against
 //! an oracle.
 
-use crate::{AssemblyEnv, EntityHandle, GateInput, MemberIndex, Resolution, ResolvedFile};
+use crate::{AssemblyEnv, EntityHandle, ExtensionMembers, GateInput, Resolution, ResolvedFile};
 
 /// What the extension-name pass reads off a member head's long-identifier
 /// pattern ([`member_head_name`]).
@@ -270,7 +270,8 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   the record has none, its display name stands in only if it is a plain
 ///   identifier, which is its own logical name; any other display name (an
 ///   operator's, an active pattern's, a quoted one) may be another member's
-///   quoted name (``` ``(+)`` ```), so it certifies nothing.
+///   quoted name (``` ``(+)`` ```), so it certifies nothing. A field record
+///   never carries a logical name, so a quoted field declines here (#1407).
 ///
 ///   For a member of a module, the place, logical name and sort identify one
 ///   declaration only because F# allows a module one value of each name
@@ -278,9 +279,10 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   the module beside a value of its name (`let Foo` and `type String with
 ///   member x.Foo`), or two of one name, agree in all three, and the
 ///   projection may name one by its accessor (`get_Foo`) or its quoted name.
-///   So a module holding any extension member certifies none of its members,
-///   and neither does a module the projection skipped a member of, since a
-///   skipped member, known by its IL name alone, may be the one FCS saw.
+///   So a module certifies none of its members unless it provably holds no
+///   extension member ([`module_provably_holds_no_extension`]), and a module
+///   the projection skipped a member of never does, since a skipped member,
+///   known by its IL name alone, may be the one FCS saw.
 ///
 ///   A type's overloads share a name too, but both routes compare a member by
 ///   its name and so count its overloads as one; and two entities in one place
@@ -364,18 +366,7 @@ pub fn certified_expected(
                 None if is_plain_identifier(&structural.leaf) => &structural.leaf,
                 None => return None,
             };
-            let is_extension = |i: MemberIndex| {
-                matches!(
-                    env.member_at(parent, i),
-                    borzoi_assembly::Member::Method(m)
-                        if m.augmentation != borzoi_assembly::Augmentation::No
-                            || m.is_extension_method
-                )
-            };
-            if env.is_module(parent)
-                && (!env.entity(parent).skipped_members.is_empty()
-                    || env.member_indices(parent).any(is_extension))
-            {
+            if env.is_module(parent) && !module_provably_holds_no_extension(env, parent) {
                 return None;
             }
             return (!is_entity_kind
@@ -412,6 +403,29 @@ fn is_plain_identifier(name: &str) -> bool {
     let mut chars = name.chars();
     chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
         && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
+}
+
+/// Whether `module` provably declares no extension member, read from the
+/// facts the overload extension-absence gate reads: the module's F#
+/// instance and static extension inventories, taken from the signature
+/// pickle before any IL matching (so a compiled-name collision that leaves a
+/// method's own flag clear still lists it), and known exhaustive only when
+/// [`AssemblyEnv::module_extension_members`] says so; the per-method flag
+/// for a C#-style `[<Extension>]` method, which the inventories leave out;
+/// and no skipped member, which may be either.
+fn module_provably_holds_no_extension(env: &AssemblyEnv, module: EntityHandle) -> bool {
+    let entity = env.entity(module);
+    matches!(
+        env.module_extension_members(module),
+        ExtensionMembers::Known(instance) if instance.is_empty()
+    ) && entity.static_extension_member_names.is_empty()
+        && entity.skipped_members.is_empty()
+        && !env.member_indices(module).any(|i| {
+            matches!(
+                env.member_at(module, i),
+                borzoi_assembly::Member::Method(m) if m.is_extension_method
+            )
+        })
 }
 
 /// How far along `chain` the oracle's declaring path reaches, or `None` when it

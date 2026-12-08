@@ -24,7 +24,9 @@
 //! holding a function beside two extension members (one of its name, one
 //! whose quoted name is the operator's display name, ``` ``(+++)`` ```), and
 //! a module `Lit` holding a `[<Literal; CompiledName>]` value (which the
-//! projection skips) beside an extension member of its name; each
+//! projection skips) beside an extension member of its name, and a module
+//! `Clash` holding a function whose quoted name (``` ``String.Foo`` ```) is
+//! the compiled name of the extension member beside it; each
 //! used by its fully qualified path, so FCS reports a record for every module on the
 //! path as well as for the leaf. A few FSharp.Core uses (`Array.Parallel.init`,
 //! the shape that found the gap) ride along.
@@ -68,7 +70,7 @@ use crate::common::{
     invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
     unmodelled_project_binder_failures,
 };
-use borzoi_assembly::{Augmentation, Ecma335Assembly, Member};
+use borzoi_assembly::{Augmentation, Ecma335Assembly, Member, Primitive, TypeRef};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
@@ -305,6 +307,10 @@ impl Cell {
             "    type System.String with",
             "        member x.Foo(n: int) = n",
             "        member x.``(+++)``(n: int) = n",
+            "module Clash =",
+            "    let ``String.Foo`` (a: int) (b: int) = a + b",
+            "    type System.String with",
+            "        member x.Foo(n: int) = n",
             "module Lit =",
             "    [<Literal; CompiledName(\"Other\")>]",
             "    let Bar = 1",
@@ -487,6 +493,20 @@ impl Cell {
             )]),
             ") 1 2",
         ));
+        // A function whose quoted name is the compiled name of the extension
+        // member beside it, at the same IL parameter count.
+        lines.push(line(
+            &format!("{label}_ec"),
+            " = ",
+            &with(&[
+                ("Clash", self.target(inner.clone(), "Clash", Sort::Module)),
+                (
+                    "``String.Foo``",
+                    self.target(nested("Clash"), "String.Foo", Sort::Value),
+                ),
+            ]),
+            " 1 2",
+        ));
         lines.push(line(
             &format!("{label}_lit"),
             " = ",
@@ -614,16 +634,23 @@ fn our_target(env: &AssemblyEnv, res: Resolution) -> Option<Target> {
                 sort,
             )
         }
+        // Every extension member of the fixture extends `System.String`, and
+        // no module function takes a string first, so the IL receiver tells
+        // an extension apart where the projection's own flag cannot (a
+        // compiled-name collision leaves it clear).
         Resolution::Member { parent, idx } => (
             env.enclosing_chain(parent),
             env.member_display_name(parent, idx).to_string(),
-            if !matches!(
+            if matches!(
                 env.member_at(parent, idx),
                 Member::Method(m) if m.augmentation != Augmentation::No
+                    || m.signature.parameters.first().is_some_and(|p| {
+                        matches!(p.ty, TypeRef::Primitive(Primitive::String))
+                    })
             ) {
-                Sort::Value
-            } else {
                 Sort::Extension
+            } else {
+                Sort::Value
             },
         ),
         Resolution::UnionCase { union, case } => (
@@ -963,7 +990,12 @@ fn every_module_suffix_name_agrees_exactly_with_fcs() {
     // meant to tell it from the value of its name are never graded.
     for cell in &cells {
         let inner = cell.compiled_chain(cell.chain.len());
-        for (module, leaf) in [("Ext", "Foo"), ("Ext", "(+++)"), ("Lit", "Bar")] {
+        for (module, leaf) in [
+            ("Ext", "Foo"),
+            ("Ext", "(+++)"),
+            ("Clash", "String.Foo"),
+            ("Lit", "Bar"),
+        ] {
             let mut enclosing = inner.clone();
             enclosing.push(module.to_string());
             let expected = cell.target(enclosing, leaf, Sort::Extension);

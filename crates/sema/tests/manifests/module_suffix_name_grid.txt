@@ -3,6 +3,9 @@
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all module_suffix_name_grid::
 c00p_c Lib.M00a	Lib.M00a	commit
 c00p_c Lib.M00a.UC	Lib.M00a.U.UC	decline
+c00p_ec Lib.M00a	Lib.M00a	commit
+c00p_ec Lib.M00a.Clash	Lib.M00a.Clash	commit
+c00p_ec Lib.M00a.Clash.``String.Foo``	Lib.M00a.Clash.String.Foo	decline
 c00p_ef Lib.M00a	Lib.M00a	commit
 c00p_ef Lib.M00a.Ext	Lib.M00a.Ext	commit
 c00p_ef Lib.M00a.Ext.Foo	Lib.M00a.Ext.Foo	commit
@@ -46,6 +49,9 @@ c00p_z1 Lib.M00a.NestedOne	Lib.M00a.NestedOne	commit
 c00p_z1 Lib.M00a.NestedOne.f	Lib.M00a.NestedOne.f	commit
 c01e_c Lib.M01a	Lib.M01a	commit
 c01e_c Lib.M01a.UC	Lib.M01aModule.U.UC	decline
+c01e_ec Lib.M01a	Lib.M01a	commit
+c01e_ec Lib.M01a.Clash	Lib.M01aModule.Clash	commit
+c01e_ec Lib.M01a.Clash.``String.Foo``	Lib.M01aModule.Clash.String.Foo	decline
 c01e_ef Lib.M01a	Lib.M01a	commit
 c01e_ef Lib.M01a.Ext	Lib.M01aModule.Ext	commit
 c01e_ef Lib.M01a.Ext.Foo	Lib.M01aModule.Ext.Foo	commit
@@ -89,6 +95,9 @@ c01e_z1 Lib.M01a.NestedOne	Lib.M01a.NestedOne	commit
 c01e_z1 Lib.M01a.NestedOne.f	Lib.M01a.NestedOne.f	commit
 c02i_c Lib.M02a	Lib.M02a	commit
 c02i_c Lib.M02a.UC	Lib.M02aModule.U.UC	decline
+c02i_ec Lib.M02a	Lib.M02a	commit
+c02i_ec Lib.M02a.Clash	Lib.M02aModule.Clash	commit
+c02i_ec Lib.M02a.Clash.``String.Foo``	Lib.M02aModule.Clash.String.Foo	decline
 c02i_ef Lib.M02a	Lib.M02a	commit
 c02i_ef Lib.M02a.Ext	Lib.M02aModule.Ext	commit
 c02i_ef Lib.M02a.Ext.Foo	Lib.M02aModule.Ext.Foo	commit
@@ -134,6 +143,10 @@ c02i_z1 Lib.M02a.NestedOne.f	Lib.M02a.NestedOne.f	commit
 c03pp_c Lib.M03a	Lib.M03a	commit
 c03pp_c Lib.M03a.M03b	Lib.M03a.M03b	commit
 c03pp_c Lib.M03a.M03b.UC	Lib.M03a.M03b.U.UC	decline
+c03pp_ec Lib.M03a	Lib.M03a	commit
+c03pp_ec Lib.M03a.M03b	Lib.M03a.M03b	commit
+c03pp_ec Lib.M03a.M03b.Clash	Lib.M03a.M03b.Clash	commit
+c03pp_ec Lib.M03a.M03b.Clash.``String.Foo``	Lib.M03a.M03b.Clash.String.Foo	decline
 c03pp_ef Lib.M03a	Lib.M03a	commit
 c03pp_ef Lib.M03a.M03b	Lib.M03a.M03b	commit
 c03pp_ef Lib.M03a.M03b.Ext	Lib.M03a.M03b.Ext	commit
@@ -194,6 +207,10 @@ c03pp_z1 Lib.M03a.M03b.NestedOne.f	Lib.M03a.M03b.NestedOne.f	commit
 c04pe_c Lib.M04a	Lib.M04a	commit
 c04pe_c Lib.M04a.M04b	Lib.M04a.M04b	commit
 c04pe_c Lib.M04a.M04b.UC	Lib.M04a.M04bModule.U.UC	decline
+c04pe_ec Lib.M04a	Lib.M04a	commit
+c04pe_ec Lib.M04a.M04b	Lib.M04a.M04b	commit
+c04pe_ec Lib.M04a.M04b.Clash	Lib.M04a.M04bModule.Clash	commit
+c04pe_ec Lib.M04a.M04b.Clash.``String.Foo``	Lib.M04a.M04bModule.Clash.String.Foo	decline
 c04pe_ef Lib.M04a	Lib.M04a	commit
 c04pe_ef Lib.M04a.M04b	Lib.M04a.M04b	commit
 c04pe_ef Lib.M04a.M04b.Ext	Lib.M04a.M04bModule.Ext	commit
@@ -254,6 +271,10 @@ c04pe_z1 Lib.M04a.M04b.NestedOne.f	Lib.M04a.M04b.NestedOne.f	commit
 c05pi_c Lib.M05a	Lib.M05a	commit
 c05pi_c Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
 c05pi_c Lib.M05a.M05b.UC	Lib.M05a.M05bModule.U.UC	decline
+c05pi_ec Lib.M05a	Lib.M05a	commit
+c05pi_ec Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
+c05pi_ec Lib.M05a.M05b.Clash	Lib.M05a.M05bModule.Clash	decline
+c05pi_ec Lib.M05a.M05b.Clash.``String.Foo``	Lib.M05a.M05bModule.Clash.String.Foo	decline
 c05pi_ef Lib.M05a	Lib.M05a	commit
 c05pi_ef Lib.M05a.M05b	Lib.M05a.M05b	wrong: the companion type (#1336)
 c05pi_ef Lib.M05a.M05b.Ext	Lib.M05a.M05bModule.Ext	decline
@@ -316,6 +337,10 @@ c05pi_z1 Lib.M05a.M05b.NestedOne.f	Lib.M05a.M05b.NestedOne.f	decline
 c06ep_c Lib.M06a	Lib.M06a	commit
 c06ep_c Lib.M06a.M06b	Lib.M06aModule.M06b	commit
 c06ep_c Lib.M06a.M06b.UC	Lib.M06aModule.M06b.U.UC	decline
+c06ep_ec Lib.M06a	Lib.M06a	commit
+c06ep_ec Lib.M06a.M06b	Lib.M06aModule.M06b	commit
+c06ep_ec Lib.M06a.M06b.Clash	Lib.M06aModule.M06b.Clash	commit
+c06ep_ec Lib.M06a.M06b.Clash.``String.Foo``	Lib.M06aModule.M06b.Clash.String.Foo	decline
 c06ep_ef Lib.M06a	Lib.M06a	commit
 c06ep_ef Lib.M06a.M06b	Lib.M06aModule.M06b	commit
 c06ep_ef Lib.M06a.M06b.Ext	Lib.M06aModule.M06b.Ext	commit
@@ -376,6 +401,10 @@ c06ep_z1 Lib.M06a.M06b.NestedOne.f	Lib.M06a.M06b.NestedOne.f	commit
 c07ee_c Lib.M07a	Lib.M07a	commit
 c07ee_c Lib.M07a.M07b	Lib.M07aModule.M07b	commit
 c07ee_c Lib.M07a.M07b.UC	Lib.M07aModule.M07bModule.U.UC	decline
+c07ee_ec Lib.M07a	Lib.M07a	commit
+c07ee_ec Lib.M07a.M07b	Lib.M07aModule.M07b	commit
+c07ee_ec Lib.M07a.M07b.Clash	Lib.M07aModule.M07bModule.Clash	commit
+c07ee_ec Lib.M07a.M07b.Clash.``String.Foo``	Lib.M07aModule.M07bModule.Clash.String.Foo	decline
 c07ee_ef Lib.M07a	Lib.M07a	commit
 c07ee_ef Lib.M07a.M07b	Lib.M07aModule.M07b	commit
 c07ee_ef Lib.M07a.M07b.Ext	Lib.M07aModule.M07bModule.Ext	commit
@@ -436,6 +465,10 @@ c07ee_z1 Lib.M07a.M07b.NestedOne.f	Lib.M07a.M07b.NestedOne.f	commit
 c08ei_c Lib.M08a	Lib.M08a	commit
 c08ei_c Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
 c08ei_c Lib.M08a.M08b.UC	Lib.M08aModule.M08bModule.U.UC	decline
+c08ei_ec Lib.M08a	Lib.M08a	commit
+c08ei_ec Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
+c08ei_ec Lib.M08a.M08b.Clash	Lib.M08aModule.M08bModule.Clash	decline
+c08ei_ec Lib.M08a.M08b.Clash.``String.Foo``	Lib.M08aModule.M08bModule.Clash.String.Foo	decline
 c08ei_ef Lib.M08a	Lib.M08a	commit
 c08ei_ef Lib.M08a.M08b	Lib.M08aModule.M08b	wrong: the companion type (#1336)
 c08ei_ef Lib.M08a.M08b.Ext	Lib.M08aModule.M08bModule.Ext	decline
@@ -498,6 +531,10 @@ c08ei_z1 Lib.M08a.M08b.NestedOne.f	Lib.M08a.M08b.NestedOne.f	decline
 c09ip_c Lib.M09a	Lib.M09a	commit
 c09ip_c Lib.M09a.M09b	Lib.M09aModule.M09b	commit
 c09ip_c Lib.M09a.M09b.UC	Lib.M09aModule.M09b.U.UC	decline
+c09ip_ec Lib.M09a	Lib.M09a	commit
+c09ip_ec Lib.M09a.M09b	Lib.M09aModule.M09b	commit
+c09ip_ec Lib.M09a.M09b.Clash	Lib.M09aModule.M09b.Clash	commit
+c09ip_ec Lib.M09a.M09b.Clash.``String.Foo``	Lib.M09aModule.M09b.Clash.String.Foo	decline
 c09ip_ef Lib.M09a	Lib.M09a	commit
 c09ip_ef Lib.M09a.M09b	Lib.M09aModule.M09b	commit
 c09ip_ef Lib.M09a.M09b.Ext	Lib.M09aModule.M09b.Ext	commit
@@ -559,6 +596,10 @@ c09ip_z1 Lib.M09a.M09b.NestedOne.f	Lib.M09a.M09b.NestedOne.f	commit
 c10ie_c Lib.M10a	Lib.M10a	commit
 c10ie_c Lib.M10a.M10b	Lib.M10aModule.M10b	commit
 c10ie_c Lib.M10a.M10b.UC	Lib.M10aModule.M10bModule.U.UC	decline
+c10ie_ec Lib.M10a	Lib.M10a	commit
+c10ie_ec Lib.M10a.M10b	Lib.M10aModule.M10b	commit
+c10ie_ec Lib.M10a.M10b.Clash	Lib.M10aModule.M10bModule.Clash	commit
+c10ie_ec Lib.M10a.M10b.Clash.``String.Foo``	Lib.M10aModule.M10bModule.Clash.String.Foo	decline
 c10ie_ef Lib.M10a	Lib.M10a	commit
 c10ie_ef Lib.M10a.M10b	Lib.M10aModule.M10b	commit
 c10ie_ef Lib.M10a.M10b.Ext	Lib.M10aModule.M10bModule.Ext	commit
@@ -620,6 +661,10 @@ c10ie_z1 Lib.M10a.M10b.NestedOne.f	Lib.M10a.M10b.NestedOne.f	commit
 c11ii_c Lib.M11a	Lib.M11a	commit
 c11ii_c Lib.M11a.M11b	Lib.M11aModule.M11b	wrong: the companion type (#1336)
 c11ii_c Lib.M11a.M11b.UC	Lib.M11aModule.M11bModule.U.UC	decline
+c11ii_ec Lib.M11a	Lib.M11a	commit
+c11ii_ec Lib.M11a.M11b	Lib.M11aModule.M11b	wrong: the companion type (#1336)
+c11ii_ec Lib.M11a.M11b.Clash	Lib.M11aModule.M11bModule.Clash	decline
+c11ii_ec Lib.M11a.M11b.Clash.``String.Foo``	Lib.M11aModule.M11bModule.Clash.String.Foo	decline
 c11ii_ef Lib.M11a	Lib.M11a	commit
 c11ii_ef Lib.M11a.M11b	Lib.M11aModule.M11b	wrong: the companion type (#1336)
 c11ii_ef Lib.M11a.M11b.Ext	Lib.M11aModule.M11bModule.Ext	decline
@@ -684,6 +729,11 @@ c12ppp_c Lib.M12a	Lib.M12a	commit
 c12ppp_c Lib.M12a.M12b	Lib.M12a.M12b	commit
 c12ppp_c Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
 c12ppp_c Lib.M12a.M12b.M12c.UC	Lib.M12a.M12b.M12c.U.UC	decline
+c12ppp_ec Lib.M12a	Lib.M12a	commit
+c12ppp_ec Lib.M12a.M12b	Lib.M12a.M12b	commit
+c12ppp_ec Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
+c12ppp_ec Lib.M12a.M12b.M12c.Clash	Lib.M12a.M12b.M12c.Clash	commit
+c12ppp_ec Lib.M12a.M12b.M12c.Clash.``String.Foo``	Lib.M12a.M12b.M12c.Clash.String.Foo	decline
 c12ppp_ef Lib.M12a	Lib.M12a	commit
 c12ppp_ef Lib.M12a.M12b	Lib.M12a.M12b	commit
 c12ppp_ef Lib.M12a.M12b.M12c	Lib.M12a.M12b.M12c	commit
@@ -761,6 +811,11 @@ c13ppe_c Lib.M13a	Lib.M13a	commit
 c13ppe_c Lib.M13a.M13b	Lib.M13a.M13b	commit
 c13ppe_c Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
 c13ppe_c Lib.M13a.M13b.M13c.UC	Lib.M13a.M13b.M13cModule.U.UC	decline
+c13ppe_ec Lib.M13a	Lib.M13a	commit
+c13ppe_ec Lib.M13a.M13b	Lib.M13a.M13b	commit
+c13ppe_ec Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
+c13ppe_ec Lib.M13a.M13b.M13c.Clash	Lib.M13a.M13b.M13cModule.Clash	commit
+c13ppe_ec Lib.M13a.M13b.M13c.Clash.``String.Foo``	Lib.M13a.M13b.M13cModule.Clash.String.Foo	decline
 c13ppe_ef Lib.M13a	Lib.M13a	commit
 c13ppe_ef Lib.M13a.M13b	Lib.M13a.M13b	commit
 c13ppe_ef Lib.M13a.M13b.M13c	Lib.M13a.M13b.M13c	commit
@@ -838,6 +893,11 @@ c14ppi_c Lib.M14a	Lib.M14a	commit
 c14ppi_c Lib.M14a.M14b	Lib.M14a.M14b	commit
 c14ppi_c Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
 c14ppi_c Lib.M14a.M14b.M14c.UC	Lib.M14a.M14b.M14cModule.U.UC	decline
+c14ppi_ec Lib.M14a	Lib.M14a	commit
+c14ppi_ec Lib.M14a.M14b	Lib.M14a.M14b	commit
+c14ppi_ec Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
+c14ppi_ec Lib.M14a.M14b.M14c.Clash	Lib.M14a.M14b.M14cModule.Clash	decline
+c14ppi_ec Lib.M14a.M14b.M14c.Clash.``String.Foo``	Lib.M14a.M14b.M14cModule.Clash.String.Foo	decline
 c14ppi_ef Lib.M14a	Lib.M14a	commit
 c14ppi_ef Lib.M14a.M14b	Lib.M14a.M14b	commit
 c14ppi_ef Lib.M14a.M14b.M14c	Lib.M14a.M14b.M14c	wrong: the companion type (#1336)
@@ -918,6 +978,11 @@ c15pep_c Lib.M15a	Lib.M15a	commit
 c15pep_c Lib.M15a.M15b	Lib.M15a.M15b	commit
 c15pep_c Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
 c15pep_c Lib.M15a.M15b.M15c.UC	Lib.M15a.M15bModule.M15c.U.UC	decline
+c15pep_ec Lib.M15a	Lib.M15a	commit
+c15pep_ec Lib.M15a.M15b	Lib.M15a.M15b	commit
+c15pep_ec Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
+c15pep_ec Lib.M15a.M15b.M15c.Clash	Lib.M15a.M15bModule.M15c.Clash	commit
+c15pep_ec Lib.M15a.M15b.M15c.Clash.``String.Foo``	Lib.M15a.M15bModule.M15c.Clash.String.Foo	decline
 c15pep_ef Lib.M15a	Lib.M15a	commit
 c15pep_ef Lib.M15a.M15b	Lib.M15a.M15b	commit
 c15pep_ef Lib.M15a.M15b.M15c	Lib.M15a.M15bModule.M15c	commit
@@ -995,6 +1060,11 @@ c16pee_c Lib.M16a	Lib.M16a	commit
 c16pee_c Lib.M16a.M16b	Lib.M16a.M16b	commit
 c16pee_c Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
 c16pee_c Lib.M16a.M16b.M16c.UC	Lib.M16a.M16bModule.M16cModule.U.UC	decline
+c16pee_ec Lib.M16a	Lib.M16a	commit
+c16pee_ec Lib.M16a.M16b	Lib.M16a.M16b	commit
+c16pee_ec Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
+c16pee_ec Lib.M16a.M16b.M16c.Clash	Lib.M16a.M16bModule.M16cModule.Clash	commit
+c16pee_ec Lib.M16a.M16b.M16c.Clash.``String.Foo``	Lib.M16a.M16bModule.M16cModule.Clash.String.Foo	decline
 c16pee_ef Lib.M16a	Lib.M16a	commit
 c16pee_ef Lib.M16a.M16b	Lib.M16a.M16b	commit
 c16pee_ef Lib.M16a.M16b.M16c	Lib.M16a.M16bModule.M16c	commit
@@ -1072,6 +1142,11 @@ c17pei_c Lib.M17a	Lib.M17a	commit
 c17pei_c Lib.M17a.M17b	Lib.M17a.M17b	commit
 c17pei_c Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
 c17pei_c Lib.M17a.M17b.M17c.UC	Lib.M17a.M17bModule.M17cModule.U.UC	decline
+c17pei_ec Lib.M17a	Lib.M17a	commit
+c17pei_ec Lib.M17a.M17b	Lib.M17a.M17b	commit
+c17pei_ec Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
+c17pei_ec Lib.M17a.M17b.M17c.Clash	Lib.M17a.M17bModule.M17cModule.Clash	decline
+c17pei_ec Lib.M17a.M17b.M17c.Clash.``String.Foo``	Lib.M17a.M17bModule.M17cModule.Clash.String.Foo	decline
 c17pei_ef Lib.M17a	Lib.M17a	commit
 c17pei_ef Lib.M17a.M17b	Lib.M17a.M17b	commit
 c17pei_ef Lib.M17a.M17b.M17c	Lib.M17a.M17bModule.M17c	wrong: the companion type (#1336)
@@ -1152,6 +1227,11 @@ c18pip_c Lib.M18a	Lib.M18a	commit
 c18pip_c Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
 c18pip_c Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
 c18pip_c Lib.M18a.M18b.M18c.UC	Lib.M18a.M18bModule.M18c.U.UC	decline
+c18pip_ec Lib.M18a	Lib.M18a	commit
+c18pip_ec Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
+c18pip_ec Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
+c18pip_ec Lib.M18a.M18b.M18c.Clash	Lib.M18a.M18bModule.M18c.Clash	decline
+c18pip_ec Lib.M18a.M18b.M18c.Clash.``String.Foo``	Lib.M18a.M18bModule.M18c.Clash.String.Foo	decline
 c18pip_ef Lib.M18a	Lib.M18a	commit
 c18pip_ef Lib.M18a.M18b	Lib.M18a.M18b	wrong: the companion type (#1336)
 c18pip_ef Lib.M18a.M18b.M18c	Lib.M18a.M18bModule.M18c	decline
@@ -1231,6 +1311,11 @@ c19pie_c Lib.M19a	Lib.M19a	commit
 c19pie_c Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
 c19pie_c Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
 c19pie_c Lib.M19a.M19b.M19c.UC	Lib.M19a.M19bModule.M19cModule.U.UC	decline
+c19pie_ec Lib.M19a	Lib.M19a	commit
+c19pie_ec Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
+c19pie_ec Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
+c19pie_ec Lib.M19a.M19b.M19c.Clash	Lib.M19a.M19bModule.M19cModule.Clash	decline
+c19pie_ec Lib.M19a.M19b.M19c.Clash.``String.Foo``	Lib.M19a.M19bModule.M19cModule.Clash.String.Foo	decline
 c19pie_ef Lib.M19a	Lib.M19a	commit
 c19pie_ef Lib.M19a.M19b	Lib.M19a.M19b	wrong: the companion type (#1336)
 c19pie_ef Lib.M19a.M19b.M19c	Lib.M19a.M19bModule.M19c	decline
@@ -1310,6 +1395,11 @@ c20pii_c Lib.M20a	Lib.M20a	commit
 c20pii_c Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
 c20pii_c Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
 c20pii_c Lib.M20a.M20b.M20c.UC	Lib.M20a.M20bModule.M20cModule.U.UC	decline
+c20pii_ec Lib.M20a	Lib.M20a	commit
+c20pii_ec Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
+c20pii_ec Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
+c20pii_ec Lib.M20a.M20b.M20c.Clash	Lib.M20a.M20bModule.M20cModule.Clash	decline
+c20pii_ec Lib.M20a.M20b.M20c.Clash.``String.Foo``	Lib.M20a.M20bModule.M20cModule.Clash.String.Foo	decline
 c20pii_ef Lib.M20a	Lib.M20a	commit
 c20pii_ef Lib.M20a.M20b	Lib.M20a.M20b	wrong: the companion type (#1336)
 c20pii_ef Lib.M20a.M20b.M20c	Lib.M20a.M20bModule.M20c	decline
@@ -1392,6 +1482,11 @@ c21epp_c Lib.M21a	Lib.M21a	commit
 c21epp_c Lib.M21a.M21b	Lib.M21aModule.M21b	commit
 c21epp_c Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
 c21epp_c Lib.M21a.M21b.M21c.UC	Lib.M21aModule.M21b.M21c.U.UC	decline
+c21epp_ec Lib.M21a	Lib.M21a	commit
+c21epp_ec Lib.M21a.M21b	Lib.M21aModule.M21b	commit
+c21epp_ec Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
+c21epp_ec Lib.M21a.M21b.M21c.Clash	Lib.M21aModule.M21b.M21c.Clash	commit
+c21epp_ec Lib.M21a.M21b.M21c.Clash.``String.Foo``	Lib.M21aModule.M21b.M21c.Clash.String.Foo	decline
 c21epp_ef Lib.M21a	Lib.M21a	commit
 c21epp_ef Lib.M21a.M21b	Lib.M21aModule.M21b	commit
 c21epp_ef Lib.M21a.M21b.M21c	Lib.M21aModule.M21b.M21c	commit
@@ -1469,6 +1564,11 @@ c22epe_c Lib.M22a	Lib.M22a	commit
 c22epe_c Lib.M22a.M22b	Lib.M22aModule.M22b	commit
 c22epe_c Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
 c22epe_c Lib.M22a.M22b.M22c.UC	Lib.M22aModule.M22b.M22cModule.U.UC	decline
+c22epe_ec Lib.M22a	Lib.M22a	commit
+c22epe_ec Lib.M22a.M22b	Lib.M22aModule.M22b	commit
+c22epe_ec Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
+c22epe_ec Lib.M22a.M22b.M22c.Clash	Lib.M22aModule.M22b.M22cModule.Clash	commit
+c22epe_ec Lib.M22a.M22b.M22c.Clash.``String.Foo``	Lib.M22aModule.M22b.M22cModule.Clash.String.Foo	decline
 c22epe_ef Lib.M22a	Lib.M22a	commit
 c22epe_ef Lib.M22a.M22b	Lib.M22aModule.M22b	commit
 c22epe_ef Lib.M22a.M22b.M22c	Lib.M22aModule.M22b.M22c	commit
@@ -1546,6 +1646,11 @@ c23epi_c Lib.M23a	Lib.M23a	commit
 c23epi_c Lib.M23a.M23b	Lib.M23aModule.M23b	commit
 c23epi_c Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
 c23epi_c Lib.M23a.M23b.M23c.UC	Lib.M23aModule.M23b.M23cModule.U.UC	decline
+c23epi_ec Lib.M23a	Lib.M23a	commit
+c23epi_ec Lib.M23a.M23b	Lib.M23aModule.M23b	commit
+c23epi_ec Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
+c23epi_ec Lib.M23a.M23b.M23c.Clash	Lib.M23aModule.M23b.M23cModule.Clash	decline
+c23epi_ec Lib.M23a.M23b.M23c.Clash.``String.Foo``	Lib.M23aModule.M23b.M23cModule.Clash.String.Foo	decline
 c23epi_ef Lib.M23a	Lib.M23a	commit
 c23epi_ef Lib.M23a.M23b	Lib.M23aModule.M23b	commit
 c23epi_ef Lib.M23a.M23b.M23c	Lib.M23aModule.M23b.M23c	wrong: the companion type (#1336)
@@ -1626,6 +1731,11 @@ c24eep_c Lib.M24a	Lib.M24a	commit
 c24eep_c Lib.M24a.M24b	Lib.M24aModule.M24b	commit
 c24eep_c Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
 c24eep_c Lib.M24a.M24b.M24c.UC	Lib.M24aModule.M24bModule.M24c.U.UC	decline
+c24eep_ec Lib.M24a	Lib.M24a	commit
+c24eep_ec Lib.M24a.M24b	Lib.M24aModule.M24b	commit
+c24eep_ec Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
+c24eep_ec Lib.M24a.M24b.M24c.Clash	Lib.M24aModule.M24bModule.M24c.Clash	commit
+c24eep_ec Lib.M24a.M24b.M24c.Clash.``String.Foo``	Lib.M24aModule.M24bModule.M24c.Clash.String.Foo	decline
 c24eep_ef Lib.M24a	Lib.M24a	commit
 c24eep_ef Lib.M24a.M24b	Lib.M24aModule.M24b	commit
 c24eep_ef Lib.M24a.M24b.M24c	Lib.M24aModule.M24bModule.M24c	commit
@@ -1703,6 +1813,11 @@ c25eee_c Lib.M25a	Lib.M25a	commit
 c25eee_c Lib.M25a.M25b	Lib.M25aModule.M25b	commit
 c25eee_c Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
 c25eee_c Lib.M25a.M25b.M25c.UC	Lib.M25aModule.M25bModule.M25cModule.U.UC	decline
+c25eee_ec Lib.M25a	Lib.M25a	commit
+c25eee_ec Lib.M25a.M25b	Lib.M25aModule.M25b	commit
+c25eee_ec Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
+c25eee_ec Lib.M25a.M25b.M25c.Clash	Lib.M25aModule.M25bModule.M25cModule.Clash	commit
+c25eee_ec Lib.M25a.M25b.M25c.Clash.``String.Foo``	Lib.M25aModule.M25bModule.M25cModule.Clash.String.Foo	decline
 c25eee_ef Lib.M25a	Lib.M25a	commit
 c25eee_ef Lib.M25a.M25b	Lib.M25aModule.M25b	commit
 c25eee_ef Lib.M25a.M25b.M25c	Lib.M25aModule.M25bModule.M25c	commit
@@ -1780,6 +1895,11 @@ c26eei_c Lib.M26a	Lib.M26a	commit
 c26eei_c Lib.M26a.M26b	Lib.M26aModule.M26b	commit
 c26eei_c Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
 c26eei_c Lib.M26a.M26b.M26c.UC	Lib.M26aModule.M26bModule.M26cModule.U.UC	decline
+c26eei_ec Lib.M26a	Lib.M26a	commit
+c26eei_ec Lib.M26a.M26b	Lib.M26aModule.M26b	commit
+c26eei_ec Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
+c26eei_ec Lib.M26a.M26b.M26c.Clash	Lib.M26aModule.M26bModule.M26cModule.Clash	decline
+c26eei_ec Lib.M26a.M26b.M26c.Clash.``String.Foo``	Lib.M26aModule.M26bModule.M26cModule.Clash.String.Foo	decline
 c26eei_ef Lib.M26a	Lib.M26a	commit
 c26eei_ef Lib.M26a.M26b	Lib.M26aModule.M26b	commit
 c26eei_ef Lib.M26a.M26b.M26c	Lib.M26aModule.M26bModule.M26c	wrong: the companion type (#1336)
@@ -1860,6 +1980,11 @@ c27eip_c Lib.M27a	Lib.M27a	commit
 c27eip_c Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
 c27eip_c Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
 c27eip_c Lib.M27a.M27b.M27c.UC	Lib.M27aModule.M27bModule.M27c.U.UC	decline
+c27eip_ec Lib.M27a	Lib.M27a	commit
+c27eip_ec Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
+c27eip_ec Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
+c27eip_ec Lib.M27a.M27b.M27c.Clash	Lib.M27aModule.M27bModule.M27c.Clash	decline
+c27eip_ec Lib.M27a.M27b.M27c.Clash.``String.Foo``	Lib.M27aModule.M27bModule.M27c.Clash.String.Foo	decline
 c27eip_ef Lib.M27a	Lib.M27a	commit
 c27eip_ef Lib.M27a.M27b	Lib.M27aModule.M27b	wrong: the companion type (#1336)
 c27eip_ef Lib.M27a.M27b.M27c	Lib.M27aModule.M27bModule.M27c	decline
@@ -1939,6 +2064,11 @@ c28eie_c Lib.M28a	Lib.M28a	commit
 c28eie_c Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
 c28eie_c Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
 c28eie_c Lib.M28a.M28b.M28c.UC	Lib.M28aModule.M28bModule.M28cModule.U.UC	decline
+c28eie_ec Lib.M28a	Lib.M28a	commit
+c28eie_ec Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
+c28eie_ec Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
+c28eie_ec Lib.M28a.M28b.M28c.Clash	Lib.M28aModule.M28bModule.M28cModule.Clash	decline
+c28eie_ec Lib.M28a.M28b.M28c.Clash.``String.Foo``	Lib.M28aModule.M28bModule.M28cModule.Clash.String.Foo	decline
 c28eie_ef Lib.M28a	Lib.M28a	commit
 c28eie_ef Lib.M28a.M28b	Lib.M28aModule.M28b	wrong: the companion type (#1336)
 c28eie_ef Lib.M28a.M28b.M28c	Lib.M28aModule.M28bModule.M28c	decline
@@ -2018,6 +2148,11 @@ c29eii_c Lib.M29a	Lib.M29a	commit
 c29eii_c Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
 c29eii_c Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
 c29eii_c Lib.M29a.M29b.M29c.UC	Lib.M29aModule.M29bModule.M29cModule.U.UC	decline
+c29eii_ec Lib.M29a	Lib.M29a	commit
+c29eii_ec Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
+c29eii_ec Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
+c29eii_ec Lib.M29a.M29b.M29c.Clash	Lib.M29aModule.M29bModule.M29cModule.Clash	decline
+c29eii_ec Lib.M29a.M29b.M29c.Clash.``String.Foo``	Lib.M29aModule.M29bModule.M29cModule.Clash.String.Foo	decline
 c29eii_ef Lib.M29a	Lib.M29a	commit
 c29eii_ef Lib.M29a.M29b	Lib.M29aModule.M29b	wrong: the companion type (#1336)
 c29eii_ef Lib.M29a.M29b.M29c	Lib.M29aModule.M29bModule.M29c	decline
@@ -2100,6 +2235,11 @@ c30ipp_c Lib.M30a	Lib.M30a	commit
 c30ipp_c Lib.M30a.M30b	Lib.M30aModule.M30b	commit
 c30ipp_c Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
 c30ipp_c Lib.M30a.M30b.M30c.UC	Lib.M30aModule.M30b.M30c.U.UC	decline
+c30ipp_ec Lib.M30a	Lib.M30a	commit
+c30ipp_ec Lib.M30a.M30b	Lib.M30aModule.M30b	commit
+c30ipp_ec Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
+c30ipp_ec Lib.M30a.M30b.M30c.Clash	Lib.M30aModule.M30b.M30c.Clash	commit
+c30ipp_ec Lib.M30a.M30b.M30c.Clash.``String.Foo``	Lib.M30aModule.M30b.M30c.Clash.String.Foo	decline
 c30ipp_ef Lib.M30a	Lib.M30a	commit
 c30ipp_ef Lib.M30a.M30b	Lib.M30aModule.M30b	commit
 c30ipp_ef Lib.M30a.M30b.M30c	Lib.M30aModule.M30b.M30c	commit
@@ -2178,6 +2318,11 @@ c31ipe_c Lib.M31a	Lib.M31a	commit
 c31ipe_c Lib.M31a.M31b	Lib.M31aModule.M31b	commit
 c31ipe_c Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
 c31ipe_c Lib.M31a.M31b.M31c.UC	Lib.M31aModule.M31b.M31cModule.U.UC	decline
+c31ipe_ec Lib.M31a	Lib.M31a	commit
+c31ipe_ec Lib.M31a.M31b	Lib.M31aModule.M31b	commit
+c31ipe_ec Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
+c31ipe_ec Lib.M31a.M31b.M31c.Clash	Lib.M31aModule.M31b.M31cModule.Clash	commit
+c31ipe_ec Lib.M31a.M31b.M31c.Clash.``String.Foo``	Lib.M31aModule.M31b.M31cModule.Clash.String.Foo	decline
 c31ipe_ef Lib.M31a	Lib.M31a	commit
 c31ipe_ef Lib.M31a.M31b	Lib.M31aModule.M31b	commit
 c31ipe_ef Lib.M31a.M31b.M31c	Lib.M31aModule.M31b.M31c	commit
@@ -2256,6 +2401,11 @@ c32ipi_c Lib.M32a	Lib.M32a	commit
 c32ipi_c Lib.M32a.M32b	Lib.M32aModule.M32b	commit
 c32ipi_c Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	wrong: the companion type (#1336)
 c32ipi_c Lib.M32a.M32b.M32c.UC	Lib.M32aModule.M32b.M32cModule.U.UC	decline
+c32ipi_ec Lib.M32a	Lib.M32a	commit
+c32ipi_ec Lib.M32a.M32b	Lib.M32aModule.M32b	commit
+c32ipi_ec Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	wrong: the companion type (#1336)
+c32ipi_ec Lib.M32a.M32b.M32c.Clash	Lib.M32aModule.M32b.M32cModule.Clash	decline
+c32ipi_ec Lib.M32a.M32b.M32c.Clash.``String.Foo``	Lib.M32aModule.M32b.M32cModule.Clash.String.Foo	decline
 c32ipi_ef Lib.M32a	Lib.M32a	commit
 c32ipi_ef Lib.M32a.M32b	Lib.M32aModule.M32b	commit
 c32ipi_ef Lib.M32a.M32b.M32c	Lib.M32aModule.M32b.M32c	wrong: the companion type (#1336)
@@ -2337,6 +2487,11 @@ c33iep_c Lib.M33a	Lib.M33a	commit
 c33iep_c Lib.M33a.M33b	Lib.M33aModule.M33b	commit
 c33iep_c Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
 c33iep_c Lib.M33a.M33b.M33c.UC	Lib.M33aModule.M33bModule.M33c.U.UC	decline
+c33iep_ec Lib.M33a	Lib.M33a	commit
+c33iep_ec Lib.M33a.M33b	Lib.M33aModule.M33b	commit
+c33iep_ec Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
+c33iep_ec Lib.M33a.M33b.M33c.Clash	Lib.M33aModule.M33bModule.M33c.Clash	commit
+c33iep_ec Lib.M33a.M33b.M33c.Clash.``String.Foo``	Lib.M33aModule.M33bModule.M33c.Clash.String.Foo	decline
 c33iep_ef Lib.M33a	Lib.M33a	commit
 c33iep_ef Lib.M33a.M33b	Lib.M33aModule.M33b	commit
 c33iep_ef Lib.M33a.M33b.M33c	Lib.M33aModule.M33bModule.M33c	commit
@@ -2415,6 +2570,11 @@ c34iee_c Lib.M34a	Lib.M34a	commit
 c34iee_c Lib.M34a.M34b	Lib.M34aModule.M34b	commit
 c34iee_c Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
 c34iee_c Lib.M34a.M34b.M34c.UC	Lib.M34aModule.M34bModule.M34cModule.U.UC	decline
+c34iee_ec Lib.M34a	Lib.M34a	commit
+c34iee_ec Lib.M34a.M34b	Lib.M34aModule.M34b	commit
+c34iee_ec Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
+c34iee_ec Lib.M34a.M34b.M34c.Clash	Lib.M34aModule.M34bModule.M34cModule.Clash	commit
+c34iee_ec Lib.M34a.M34b.M34c.Clash.``String.Foo``	Lib.M34aModule.M34bModule.M34cModule.Clash.String.Foo	decline
 c34iee_ef Lib.M34a	Lib.M34a	commit
 c34iee_ef Lib.M34a.M34b	Lib.M34aModule.M34b	commit
 c34iee_ef Lib.M34a.M34b.M34c	Lib.M34aModule.M34bModule.M34c	commit
@@ -2493,6 +2653,11 @@ c35iei_c Lib.M35a	Lib.M35a	commit
 c35iei_c Lib.M35a.M35b	Lib.M35aModule.M35b	commit
 c35iei_c Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	wrong: the companion type (#1336)
 c35iei_c Lib.M35a.M35b.M35c.UC	Lib.M35aModule.M35bModule.M35cModule.U.UC	decline
+c35iei_ec Lib.M35a	Lib.M35a	commit
+c35iei_ec Lib.M35a.M35b	Lib.M35aModule.M35b	commit
+c35iei_ec Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	wrong: the companion type (#1336)
+c35iei_ec Lib.M35a.M35b.M35c.Clash	Lib.M35aModule.M35bModule.M35cModule.Clash	decline
+c35iei_ec Lib.M35a.M35b.M35c.Clash.``String.Foo``	Lib.M35aModule.M35bModule.M35cModule.Clash.String.Foo	decline
 c35iei_ef Lib.M35a	Lib.M35a	commit
 c35iei_ef Lib.M35a.M35b	Lib.M35aModule.M35b	commit
 c35iei_ef Lib.M35a.M35b.M35c	Lib.M35aModule.M35bModule.M35c	wrong: the companion type (#1336)
@@ -2574,6 +2739,11 @@ c36iip_c Lib.M36a	Lib.M36a	commit
 c36iip_c Lib.M36a.M36b	Lib.M36aModule.M36b	wrong: the companion type (#1336)
 c36iip_c Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
 c36iip_c Lib.M36a.M36b.M36c.UC	Lib.M36aModule.M36bModule.M36c.U.UC	decline
+c36iip_ec Lib.M36a	Lib.M36a	commit
+c36iip_ec Lib.M36a.M36b	Lib.M36aModule.M36b	wrong: the companion type (#1336)
+c36iip_ec Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
+c36iip_ec Lib.M36a.M36b.M36c.Clash	Lib.M36aModule.M36bModule.M36c.Clash	decline
+c36iip_ec Lib.M36a.M36b.M36c.Clash.``String.Foo``	Lib.M36aModule.M36bModule.M36c.Clash.String.Foo	decline
 c36iip_ef Lib.M36a	Lib.M36a	commit
 c36iip_ef Lib.M36a.M36b	Lib.M36aModule.M36b	wrong: the companion type (#1336)
 c36iip_ef Lib.M36a.M36b.M36c	Lib.M36aModule.M36bModule.M36c	decline
@@ -2654,6 +2824,11 @@ c37iie_c Lib.M37a	Lib.M37a	commit
 c37iie_c Lib.M37a.M37b	Lib.M37aModule.M37b	wrong: the companion type (#1336)
 c37iie_c Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
 c37iie_c Lib.M37a.M37b.M37c.UC	Lib.M37aModule.M37bModule.M37cModule.U.UC	decline
+c37iie_ec Lib.M37a	Lib.M37a	commit
+c37iie_ec Lib.M37a.M37b	Lib.M37aModule.M37b	wrong: the companion type (#1336)
+c37iie_ec Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
+c37iie_ec Lib.M37a.M37b.M37c.Clash	Lib.M37aModule.M37bModule.M37cModule.Clash	decline
+c37iie_ec Lib.M37a.M37b.M37c.Clash.``String.Foo``	Lib.M37aModule.M37bModule.M37cModule.Clash.String.Foo	decline
 c37iie_ef Lib.M37a	Lib.M37a	commit
 c37iie_ef Lib.M37a.M37b	Lib.M37aModule.M37b	wrong: the companion type (#1336)
 c37iie_ef Lib.M37a.M37b.M37c	Lib.M37aModule.M37bModule.M37c	decline
@@ -2734,6 +2909,11 @@ c38iii_c Lib.M38a	Lib.M38a	commit
 c38iii_c Lib.M38a.M38b	Lib.M38aModule.M38b	wrong: the companion type (#1336)
 c38iii_c Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
 c38iii_c Lib.M38a.M38b.M38c.UC	Lib.M38aModule.M38bModule.M38cModule.U.UC	decline
+c38iii_ec Lib.M38a	Lib.M38a	commit
+c38iii_ec Lib.M38a.M38b	Lib.M38aModule.M38b	wrong: the companion type (#1336)
+c38iii_ec Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
+c38iii_ec Lib.M38a.M38b.M38c.Clash	Lib.M38aModule.M38bModule.M38cModule.Clash	decline
+c38iii_ec Lib.M38a.M38b.M38c.Clash.``String.Foo``	Lib.M38aModule.M38bModule.M38cModule.Clash.String.Foo	decline
 c38iii_ef Lib.M38a	Lib.M38a	commit
 c38iii_ef Lib.M38a.M38b	Lib.M38aModule.M38b	wrong: the companion type (#1336)
 c38iii_ef Lib.M38a.M38b.M38c	Lib.M38aModule.M38bModule.M38c	decline
@@ -2823,41 +3003,77 @@ core_parallel_init Array.Parallel.init	Microsoft.FSharp.Collections.ArrayModule.
 core_parallel_map Array	Microsoft.FSharp.Collections.Array	commit
 core_parallel_map Array.Parallel	Microsoft.FSharp.Collections.ArrayModule.Parallel	commit
 core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Parallel.map	commit
+~ declined, its module holds an extension member: Lib.M01aModule.Clash::String.Foo (Value) against c01e_ec Lib.M01a.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M01aModule.Ext::Foo (Value) against c01e_ef Lib.M01a.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M02aModule.Clash::String.Foo (Value) against c02i_ec Lib.M02a.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M02aModule.Ext::Foo (Value) against c02i_ef Lib.M02a.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M04a.M04bModule.Clash::String.Foo (Value) against c04pe_ec Lib.M04a.M04b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M04a.M04bModule.Ext::Foo (Value) against c04pe_ef Lib.M04a.M04b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M05a.M05bModule.Clash::String.Foo (Value) against c05pi_ec Lib.M05a.M05b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M05a.M05bModule.Ext::Foo (Value) against c05pi_ef Lib.M05a.M05b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M06aModule.M06b.Clash::String.Foo (Value) against c06ep_ec Lib.M06a.M06b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M06aModule.M06b.Ext::Foo (Value) against c06ep_ef Lib.M06a.M06b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M07aModule.M07bModule.Clash::String.Foo (Value) against c07ee_ec Lib.M07a.M07b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M07aModule.M07bModule.Ext::Foo (Value) against c07ee_ef Lib.M07a.M07b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M08aModule.M08bModule.Clash::String.Foo (Value) against c08ei_ec Lib.M08a.M08b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M08aModule.M08bModule.Ext::Foo (Value) against c08ei_ef Lib.M08a.M08b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M09aModule.M09b.Clash::String.Foo (Value) against c09ip_ec Lib.M09a.M09b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M09aModule.M09b.Ext::Foo (Value) against c09ip_ef Lib.M09a.M09b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M10aModule.M10bModule.Clash::String.Foo (Value) against c10ie_ec Lib.M10a.M10b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M10aModule.M10bModule.Ext::Foo (Value) against c10ie_ef Lib.M10a.M10b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M11aModule.M11bModule.Clash::String.Foo (Value) against c11ii_ec Lib.M11a.M11b.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M11aModule.M11bModule.Ext::Foo (Value) against c11ii_ef Lib.M11a.M11b.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M13a.M13b.M13cModule.Clash::String.Foo (Value) against c13ppe_ec Lib.M13a.M13b.M13c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M13a.M13b.M13cModule.Ext::Foo (Value) against c13ppe_ef Lib.M13a.M13b.M13c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M14a.M14b.M14cModule.Clash::String.Foo (Value) against c14ppi_ec Lib.M14a.M14b.M14c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M14a.M14b.M14cModule.Ext::Foo (Value) against c14ppi_ef Lib.M14a.M14b.M14c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M15a.M15bModule.M15c.Clash::String.Foo (Value) against c15pep_ec Lib.M15a.M15b.M15c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M15a.M15bModule.M15c.Ext::Foo (Value) against c15pep_ef Lib.M15a.M15b.M15c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M16a.M16bModule.M16cModule.Clash::String.Foo (Value) against c16pee_ec Lib.M16a.M16b.M16c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M16a.M16bModule.M16cModule.Ext::Foo (Value) against c16pee_ef Lib.M16a.M16b.M16c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M17a.M17bModule.M17cModule.Clash::String.Foo (Value) against c17pei_ec Lib.M17a.M17b.M17c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M17a.M17bModule.M17cModule.Ext::Foo (Value) against c17pei_ef Lib.M17a.M17b.M17c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M18a.M18bModule.M18c.Clash::String.Foo (Value) against c18pip_ec Lib.M18a.M18b.M18c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M18a.M18bModule.M18c.Ext::Foo (Value) against c18pip_ef Lib.M18a.M18b.M18c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M19a.M19bModule.M19cModule.Clash::String.Foo (Value) against c19pie_ec Lib.M19a.M19b.M19c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M19a.M19bModule.M19cModule.Ext::Foo (Value) against c19pie_ef Lib.M19a.M19b.M19c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M20a.M20bModule.M20cModule.Clash::String.Foo (Value) against c20pii_ec Lib.M20a.M20b.M20c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M20a.M20bModule.M20cModule.Ext::Foo (Value) against c20pii_ef Lib.M20a.M20b.M20c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M21aModule.M21b.M21c.Clash::String.Foo (Value) against c21epp_ec Lib.M21a.M21b.M21c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M21aModule.M21b.M21c.Ext::Foo (Value) against c21epp_ef Lib.M21a.M21b.M21c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M22aModule.M22b.M22cModule.Clash::String.Foo (Value) against c22epe_ec Lib.M22a.M22b.M22c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M22aModule.M22b.M22cModule.Ext::Foo (Value) against c22epe_ef Lib.M22a.M22b.M22c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M23aModule.M23b.M23cModule.Clash::String.Foo (Value) against c23epi_ec Lib.M23a.M23b.M23c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M23aModule.M23b.M23cModule.Ext::Foo (Value) against c23epi_ef Lib.M23a.M23b.M23c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M24aModule.M24bModule.M24c.Clash::String.Foo (Value) against c24eep_ec Lib.M24a.M24b.M24c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M24aModule.M24bModule.M24c.Ext::Foo (Value) against c24eep_ef Lib.M24a.M24b.M24c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M25aModule.M25bModule.M25cModule.Clash::String.Foo (Value) against c25eee_ec Lib.M25a.M25b.M25c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M25aModule.M25bModule.M25cModule.Ext::Foo (Value) against c25eee_ef Lib.M25a.M25b.M25c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M26aModule.M26bModule.M26cModule.Clash::String.Foo (Value) against c26eei_ec Lib.M26a.M26b.M26c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M26aModule.M26bModule.M26cModule.Ext::Foo (Value) against c26eei_ef Lib.M26a.M26b.M26c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M27aModule.M27bModule.M27c.Clash::String.Foo (Value) against c27eip_ec Lib.M27a.M27b.M27c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M27aModule.M27bModule.M27c.Ext::Foo (Value) against c27eip_ef Lib.M27a.M27b.M27c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M28aModule.M28bModule.M28cModule.Clash::String.Foo (Value) against c28eie_ec Lib.M28a.M28b.M28c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M28aModule.M28bModule.M28cModule.Ext::Foo (Value) against c28eie_ef Lib.M28a.M28b.M28c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M29aModule.M29bModule.M29cModule.Clash::String.Foo (Value) against c29eii_ec Lib.M29a.M29b.M29c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M29aModule.M29bModule.M29cModule.Ext::Foo (Value) against c29eii_ef Lib.M29a.M29b.M29c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M30aModule.M30b.M30c.Clash::String.Foo (Value) against c30ipp_ec Lib.M30a.M30b.M30c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M30aModule.M30b.M30c.Ext::Foo (Value) against c30ipp_ef Lib.M30a.M30b.M30c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M31aModule.M31b.M31cModule.Clash::String.Foo (Value) against c31ipe_ec Lib.M31a.M31b.M31c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M31aModule.M31b.M31cModule.Ext::Foo (Value) against c31ipe_ef Lib.M31a.M31b.M31c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M32aModule.M32b.M32cModule.Clash::String.Foo (Value) against c32ipi_ec Lib.M32a.M32b.M32c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M32aModule.M32b.M32cModule.Ext::Foo (Value) against c32ipi_ef Lib.M32a.M32b.M32c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M33aModule.M33bModule.M33c.Clash::String.Foo (Value) against c33iep_ec Lib.M33a.M33b.M33c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M33aModule.M33bModule.M33c.Ext::Foo (Value) against c33iep_ef Lib.M33a.M33b.M33c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M34aModule.M34bModule.M34cModule.Clash::String.Foo (Value) against c34iee_ec Lib.M34a.M34b.M34c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M34aModule.M34bModule.M34cModule.Ext::Foo (Value) against c34iee_ef Lib.M34a.M34b.M34c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M35aModule.M35bModule.M35cModule.Clash::String.Foo (Value) against c35iei_ec Lib.M35a.M35b.M35c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M35aModule.M35bModule.M35cModule.Ext::Foo (Value) against c35iei_ef Lib.M35a.M35b.M35c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M36aModule.M36bModule.M36c.Clash::String.Foo (Value) against c36iip_ec Lib.M36a.M36b.M36c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M36aModule.M36bModule.M36c.Ext::Foo (Value) against c36iip_ef Lib.M36a.M36b.M36c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M37aModule.M37bModule.M37cModule.Clash::String.Foo (Value) against c37iie_ec Lib.M37a.M37b.M37c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M37aModule.M37bModule.M37cModule.Ext::Foo (Value) against c37iie_ef Lib.M37a.M37b.M37c.Ext.Foo	#1367
+~ declined, its module holds an extension member: Lib.M38aModule.M38bModule.M38cModule.Clash::String.Foo (Value) against c38iii_ec Lib.M38a.M38b.M38c.Clash.``String.Foo``	#1367
 ~ declined, its module holds an extension member: Lib.M38aModule.M38bModule.M38cModule.Ext::Foo (Value) against c38iii_ef Lib.M38a.M38b.M38c.Ext.Foo	#1367
 ~ no answer in the environment: Lib.M00a.Lit::Bar (Value)	the projection holds none
 ~ no answer in the environment: Lib.M01aModule.Lit::Bar (Value)	the projection holds none
@@ -2898,6 +3114,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ no answer in the environment: Lib.M36aModule.M36bModule.M36c.Lit::Bar (Value)	the projection holds none
 ~ no answer in the environment: Lib.M37aModule.M37bModule.M37cModule.Lit::Bar (Value)	the projection holds none
 ~ no answer in the environment: Lib.M38aModule.M38bModule.M38cModule.Lit::Bar (Value)	the projection holds none
+~ only the rendered route accepts Lib.M00a.Clash::String.Foo (Extension) against c00p_ec Lib.M00a.Clash.``String.Foo``	#1367
 ~ only the rendered route accepts Lib.M00a.Ext::Foo (Extension) against c00p_ef Lib.M00a.Ext.Foo	#1367
 ~ only the rendered route accepts Lib.M00a.Lit::Bar (Extension) against c00p_lit Lib.M00a.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M00a.Nested::f (Value) against c00p_qd Lib.M00a.``Nested.f``	#1344
@@ -2908,6 +3125,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M01aModule::Twin (Module) against c01e_tv Lib.M01a.Twin	#1337
 ~ only the rendered route accepts Lib.M02aModule.Nested::f (Value) against c02i_qd Lib.M02a.``Nested.f``	#1344
 ~ only the rendered route accepts Lib.M02aModule::Twin (Module) against c02i_tv Lib.M02a.Twin	#1337
+~ only the rendered route accepts Lib.M03a.M03b.Clash::String.Foo (Extension) against c03pp_ec Lib.M03a.M03b.Clash.``String.Foo``	#1367
 ~ only the rendered route accepts Lib.M03a.M03b.Ext::Foo (Extension) against c03pp_ef Lib.M03a.M03b.Ext.Foo	#1367
 ~ only the rendered route accepts Lib.M03a.M03b.Lit::Bar (Extension) against c03pp_lit Lib.M03a.M03b.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M03a.M03b.Nested::f (Value) against c03pp_qd Lib.M03a.M03b.``Nested.f``	#1344
@@ -2920,6 +3138,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M05a.M05bModule::Twin (Module) against c05pi_tv Lib.M05a.M05b.Twin	#1337
 ~ only the rendered route accepts Lib.M05a::M05b (Module) against c05pi_k1 Lib.M05a.M05b	#1337
 ~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_c Lib.M05a.M05b	#1337
+~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_ec Lib.M05a.M05b	#1337
 ~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_ef Lib.M05a.M05b	#1337
 ~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_f Lib.M05a.M05b	#1337
 ~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_g Lib.M05a.M05b	#1337
@@ -2938,6 +3157,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M05a::M05b (Type) against c05pi_z1 Lib.M05a.M05b	#1337
 ~ only the rendered route accepts Lib.M08aModule::M08b (Module) against c08ei_k1 Lib.M08a.M08b	#1337
 ~ only the rendered route accepts Lib.M11aModule::M11b (Module) against c11ii_k1 Lib.M11a.M11b	#1337
+~ only the rendered route accepts Lib.M12a.M12b.M12c.Clash::String.Foo (Extension) against c12ppp_ec Lib.M12a.M12b.M12c.Clash.``String.Foo``	#1367
 ~ only the rendered route accepts Lib.M12a.M12b.M12c.Ext::Foo (Extension) against c12ppp_ef Lib.M12a.M12b.M12c.Ext.Foo	#1367
 ~ only the rendered route accepts Lib.M12a.M12b.M12c.Lit::Bar (Extension) against c12ppp_lit Lib.M12a.M12b.M12c.Lit.Bar	#1367
 ~ only the rendered route accepts Lib.M12a.M12b.M12c.Nested::f (Value) against c12ppp_qd Lib.M12a.M12b.M12c.``Nested.f``	#1344
@@ -2950,6 +3170,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M14a.M14b.M14cModule::Twin (Module) against c14ppi_tv Lib.M14a.M14b.M14c.Twin	#1337
 ~ only the rendered route accepts Lib.M14a.M14b::M14c (Module) against c14ppi_k2 Lib.M14a.M14b.M14c	#1337
 ~ only the rendered route accepts Lib.M14a.M14b::M14c (Type) against c14ppi_c Lib.M14a.M14b.M14c	#1337
+~ only the rendered route accepts Lib.M14a.M14b::M14c (Type) against c14ppi_ec Lib.M14a.M14b.M14c	#1337
 ~ only the rendered route accepts Lib.M14a.M14b::M14c (Type) against c14ppi_ef Lib.M14a.M14b.M14c	#1337
 ~ only the rendered route accepts Lib.M14a.M14b::M14c (Type) against c14ppi_f Lib.M14a.M14b.M14c	#1337
 ~ only the rendered route accepts Lib.M14a.M14b::M14c (Type) against c14ppi_g Lib.M14a.M14b.M14c	#1337
@@ -2969,6 +3190,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M17a.M17bModule::M17c (Module) against c17pei_k2 Lib.M17a.M17b.M17c	#1337
 ~ only the rendered route accepts Lib.M18a::M18b (Module) against c18pip_k1 Lib.M18a.M18b	#1337
 ~ only the rendered route accepts Lib.M18a::M18b (Type) against c18pip_c Lib.M18a.M18b	#1337
+~ only the rendered route accepts Lib.M18a::M18b (Type) against c18pip_ec Lib.M18a.M18b	#1337
 ~ only the rendered route accepts Lib.M18a::M18b (Type) against c18pip_ef Lib.M18a.M18b	#1337
 ~ only the rendered route accepts Lib.M18a::M18b (Type) against c18pip_f Lib.M18a.M18b	#1337
 ~ only the rendered route accepts Lib.M18a::M18b (Type) against c18pip_g Lib.M18a.M18b	#1337
@@ -2987,6 +3209,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M18a::M18b (Type) against c18pip_z1 Lib.M18a.M18b	#1337
 ~ only the rendered route accepts Lib.M19a::M19b (Module) against c19pie_k1 Lib.M19a.M19b	#1337
 ~ only the rendered route accepts Lib.M19a::M19b (Type) against c19pie_c Lib.M19a.M19b	#1337
+~ only the rendered route accepts Lib.M19a::M19b (Type) against c19pie_ec Lib.M19a.M19b	#1337
 ~ only the rendered route accepts Lib.M19a::M19b (Type) against c19pie_ef Lib.M19a.M19b	#1337
 ~ only the rendered route accepts Lib.M19a::M19b (Type) against c19pie_f Lib.M19a.M19b	#1337
 ~ only the rendered route accepts Lib.M19a::M19b (Type) against c19pie_g Lib.M19a.M19b	#1337
@@ -3006,6 +3229,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M20a.M20bModule::M20c (Module) against c20pii_k2 Lib.M20a.M20b.M20c	#1337
 ~ only the rendered route accepts Lib.M20a::M20b (Module) against c20pii_k1 Lib.M20a.M20b	#1337
 ~ only the rendered route accepts Lib.M20a::M20b (Type) against c20pii_c Lib.M20a.M20b	#1337
+~ only the rendered route accepts Lib.M20a::M20b (Type) against c20pii_ec Lib.M20a.M20b	#1337
 ~ only the rendered route accepts Lib.M20a::M20b (Type) against c20pii_ef Lib.M20a.M20b	#1337
 ~ only the rendered route accepts Lib.M20a::M20b (Type) against c20pii_f Lib.M20a.M20b	#1337
 ~ only the rendered route accepts Lib.M20a::M20b (Type) against c20pii_g Lib.M20a.M20b	#1337
@@ -3037,6 +3261,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib.M38aModule::M38b (Module) against c38iii_k1 Lib.M38a.M38b	#1337
 ~ only the rendered route accepts Lib::M02a (Module) against c02i_k0 Lib.M02a	#1337
 ~ only the rendered route accepts Lib::M02a (Type) against c02i_c Lib.M02a	#1337
+~ only the rendered route accepts Lib::M02a (Type) against c02i_ec Lib.M02a	#1337
 ~ only the rendered route accepts Lib::M02a (Type) against c02i_ef Lib.M02a	#1337
 ~ only the rendered route accepts Lib::M02a (Type) against c02i_f Lib.M02a	#1337
 ~ only the rendered route accepts Lib::M02a (Type) against c02i_g Lib.M02a	#1337
@@ -3055,6 +3280,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M02a (Type) against c02i_z1 Lib.M02a	#1337
 ~ only the rendered route accepts Lib::M09a (Module) against c09ip_k0 Lib.M09a	#1337
 ~ only the rendered route accepts Lib::M09a (Type) against c09ip_c Lib.M09a	#1337
+~ only the rendered route accepts Lib::M09a (Type) against c09ip_ec Lib.M09a	#1337
 ~ only the rendered route accepts Lib::M09a (Type) against c09ip_ef Lib.M09a	#1337
 ~ only the rendered route accepts Lib::M09a (Type) against c09ip_f Lib.M09a	#1337
 ~ only the rendered route accepts Lib::M09a (Type) against c09ip_g Lib.M09a	#1337
@@ -3073,6 +3299,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M09a (Type) against c09ip_z1 Lib.M09a	#1337
 ~ only the rendered route accepts Lib::M10a (Module) against c10ie_k0 Lib.M10a	#1337
 ~ only the rendered route accepts Lib::M10a (Type) against c10ie_c Lib.M10a	#1337
+~ only the rendered route accepts Lib::M10a (Type) against c10ie_ec Lib.M10a	#1337
 ~ only the rendered route accepts Lib::M10a (Type) against c10ie_ef Lib.M10a	#1337
 ~ only the rendered route accepts Lib::M10a (Type) against c10ie_f Lib.M10a	#1337
 ~ only the rendered route accepts Lib::M10a (Type) against c10ie_g Lib.M10a	#1337
@@ -3091,6 +3318,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M10a (Type) against c10ie_z1 Lib.M10a	#1337
 ~ only the rendered route accepts Lib::M11a (Module) against c11ii_k0 Lib.M11a	#1337
 ~ only the rendered route accepts Lib::M11a (Type) against c11ii_c Lib.M11a	#1337
+~ only the rendered route accepts Lib::M11a (Type) against c11ii_ec Lib.M11a	#1337
 ~ only the rendered route accepts Lib::M11a (Type) against c11ii_ef Lib.M11a	#1337
 ~ only the rendered route accepts Lib::M11a (Type) against c11ii_f Lib.M11a	#1337
 ~ only the rendered route accepts Lib::M11a (Type) against c11ii_g Lib.M11a	#1337
@@ -3110,6 +3338,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M11a (Type) against c11ii_z1 Lib.M11a	#1337
 ~ only the rendered route accepts Lib::M30a (Module) against c30ipp_k0 Lib.M30a	#1337
 ~ only the rendered route accepts Lib::M30a (Type) against c30ipp_c Lib.M30a	#1337
+~ only the rendered route accepts Lib::M30a (Type) against c30ipp_ec Lib.M30a	#1337
 ~ only the rendered route accepts Lib::M30a (Type) against c30ipp_ef Lib.M30a	#1337
 ~ only the rendered route accepts Lib::M30a (Type) against c30ipp_f Lib.M30a	#1337
 ~ only the rendered route accepts Lib::M30a (Type) against c30ipp_g Lib.M30a	#1337
@@ -3128,6 +3357,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M30a (Type) against c30ipp_z1 Lib.M30a	#1337
 ~ only the rendered route accepts Lib::M31a (Module) against c31ipe_k0 Lib.M31a	#1337
 ~ only the rendered route accepts Lib::M31a (Type) against c31ipe_c Lib.M31a	#1337
+~ only the rendered route accepts Lib::M31a (Type) against c31ipe_ec Lib.M31a	#1337
 ~ only the rendered route accepts Lib::M31a (Type) against c31ipe_ef Lib.M31a	#1337
 ~ only the rendered route accepts Lib::M31a (Type) against c31ipe_f Lib.M31a	#1337
 ~ only the rendered route accepts Lib::M31a (Type) against c31ipe_g Lib.M31a	#1337
@@ -3146,6 +3376,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M31a (Type) against c31ipe_z1 Lib.M31a	#1337
 ~ only the rendered route accepts Lib::M32a (Module) against c32ipi_k0 Lib.M32a	#1337
 ~ only the rendered route accepts Lib::M32a (Type) against c32ipi_c Lib.M32a	#1337
+~ only the rendered route accepts Lib::M32a (Type) against c32ipi_ec Lib.M32a	#1337
 ~ only the rendered route accepts Lib::M32a (Type) against c32ipi_ef Lib.M32a	#1337
 ~ only the rendered route accepts Lib::M32a (Type) against c32ipi_f Lib.M32a	#1337
 ~ only the rendered route accepts Lib::M32a (Type) against c32ipi_g Lib.M32a	#1337
@@ -3165,6 +3396,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M32a (Type) against c32ipi_z1 Lib.M32a	#1337
 ~ only the rendered route accepts Lib::M33a (Module) against c33iep_k0 Lib.M33a	#1337
 ~ only the rendered route accepts Lib::M33a (Type) against c33iep_c Lib.M33a	#1337
+~ only the rendered route accepts Lib::M33a (Type) against c33iep_ec Lib.M33a	#1337
 ~ only the rendered route accepts Lib::M33a (Type) against c33iep_ef Lib.M33a	#1337
 ~ only the rendered route accepts Lib::M33a (Type) against c33iep_f Lib.M33a	#1337
 ~ only the rendered route accepts Lib::M33a (Type) against c33iep_g Lib.M33a	#1337
@@ -3183,6 +3415,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M33a (Type) against c33iep_z1 Lib.M33a	#1337
 ~ only the rendered route accepts Lib::M34a (Module) against c34iee_k0 Lib.M34a	#1337
 ~ only the rendered route accepts Lib::M34a (Type) against c34iee_c Lib.M34a	#1337
+~ only the rendered route accepts Lib::M34a (Type) against c34iee_ec Lib.M34a	#1337
 ~ only the rendered route accepts Lib::M34a (Type) against c34iee_ef Lib.M34a	#1337
 ~ only the rendered route accepts Lib::M34a (Type) against c34iee_f Lib.M34a	#1337
 ~ only the rendered route accepts Lib::M34a (Type) against c34iee_g Lib.M34a	#1337
@@ -3201,6 +3434,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M34a (Type) against c34iee_z1 Lib.M34a	#1337
 ~ only the rendered route accepts Lib::M35a (Module) against c35iei_k0 Lib.M35a	#1337
 ~ only the rendered route accepts Lib::M35a (Type) against c35iei_c Lib.M35a	#1337
+~ only the rendered route accepts Lib::M35a (Type) against c35iei_ec Lib.M35a	#1337
 ~ only the rendered route accepts Lib::M35a (Type) against c35iei_ef Lib.M35a	#1337
 ~ only the rendered route accepts Lib::M35a (Type) against c35iei_f Lib.M35a	#1337
 ~ only the rendered route accepts Lib::M35a (Type) against c35iei_g Lib.M35a	#1337
@@ -3220,6 +3454,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M35a (Type) against c35iei_z1 Lib.M35a	#1337
 ~ only the rendered route accepts Lib::M36a (Module) against c36iip_k0 Lib.M36a	#1337
 ~ only the rendered route accepts Lib::M36a (Type) against c36iip_c Lib.M36a	#1337
+~ only the rendered route accepts Lib::M36a (Type) against c36iip_ec Lib.M36a	#1337
 ~ only the rendered route accepts Lib::M36a (Type) against c36iip_ef Lib.M36a	#1337
 ~ only the rendered route accepts Lib::M36a (Type) against c36iip_f Lib.M36a	#1337
 ~ only the rendered route accepts Lib::M36a (Type) against c36iip_g Lib.M36a	#1337
@@ -3239,6 +3474,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M36a (Type) against c36iip_z1 Lib.M36a	#1337
 ~ only the rendered route accepts Lib::M37a (Module) against c37iie_k0 Lib.M37a	#1337
 ~ only the rendered route accepts Lib::M37a (Type) against c37iie_c Lib.M37a	#1337
+~ only the rendered route accepts Lib::M37a (Type) against c37iie_ec Lib.M37a	#1337
 ~ only the rendered route accepts Lib::M37a (Type) against c37iie_ef Lib.M37a	#1337
 ~ only the rendered route accepts Lib::M37a (Type) against c37iie_f Lib.M37a	#1337
 ~ only the rendered route accepts Lib::M37a (Type) against c37iie_g Lib.M37a	#1337
@@ -3258,6 +3494,7 @@ core_parallel_map Array.Parallel.map	Microsoft.FSharp.Collections.ArrayModule.Pa
 ~ only the rendered route accepts Lib::M37a (Type) against c37iie_z1 Lib.M37a	#1337
 ~ only the rendered route accepts Lib::M38a (Module) against c38iii_k0 Lib.M38a	#1337
 ~ only the rendered route accepts Lib::M38a (Type) against c38iii_c Lib.M38a	#1337
+~ only the rendered route accepts Lib::M38a (Type) against c38iii_ec Lib.M38a	#1337
 ~ only the rendered route accepts Lib::M38a (Type) against c38iii_ef Lib.M38a	#1337
 ~ only the rendered route accepts Lib::M38a (Type) against c38iii_f Lib.M38a	#1337
 ~ only the rendered route accepts Lib::M38a (Type) against c38iii_g Lib.M38a	#1337
