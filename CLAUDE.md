@@ -3,6 +3,12 @@
 After completing a change and committing it to a branch and doing all the usual pre-push flow, please also get a review from a GPT model with `~/.local/bin/codex review --base origin/main` (this will take several minutes and may output a vast amount of text before it finally summarises).
 If you think its findings should be addressed, address them and repeat, but be aware of whether you're entering a doom loop: after each review which has substantive comments, ask yourself whether the review or the sequence of reviews is indicating something wrong with the overall approach, and whether you need to step back.
 Additionally ask yourself whether you should have some *systematic* (e.g. exhaustive, property-based, or fuzzing) testing or structural change in place which would have avoided needing to apply intelligence to find the problem.
+Your own answer to these questions is anchored on your current framing, so don't rely on it alone. Stop and ask for an independent design review (one that hasn't seen your reasoning) when any of these holds:
+- round 5 still has a real defect;
+- two rounds in a row have findings that chain to the previous round's fix;
+- you are about to propose a structural redesign mid-review.
+
+The request goes to the coordinator if you were spawned by one, otherwise to the user. Give the reviewer the code and the review logs rather than your conclusion, and send nothing more to codex until it reports.
 
 `codex review --base main` compares the current branch against `main`. It only produces a useful diff when you are on a non-`main` branch — if you accidentally commit to `main` directly, create a branch from the current HEAD, reset `main` to its parent (`git reset --hard HEAD~1`), switch back to the branch, and then rerun the review.
 
