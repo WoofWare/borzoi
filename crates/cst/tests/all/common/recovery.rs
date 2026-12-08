@@ -126,12 +126,11 @@ pub struct Unit {
     pub key: UnitKey,
     pub range: Range<usize>,
     /// Where the unclosed `begin` starts, for one of our declarations that
-    /// opens with one. Its key starts at the body, as FCS ranges `BEGIN
-    /// typedSequentialExpr recover`; but FCS's own recovery inside the body
-    /// can range the body from the `begin` instead, and
-    /// [`key_unclosed_begins_as_fcs`] then keys it there. The `begin` is the
-    /// unit's first token either way, for [`Layout::is_aligned`]. `None` for
-    /// every other unit, FCS's included.
+    /// opens with one and whose key starts at the body, as FCS ranges `BEGIN
+    /// typedSequentialExpr recover` (see `range_audit`'s
+    /// `unclosed_begin_body_start`). The `begin` is still the unit's first
+    /// token, for [`Layout::is_aligned`]. `None` for every other unit, FCS's
+    /// included.
     pub unclosed_begin: Option<usize>,
     pub shape: Result<UnitShape, String>,
 }
@@ -142,31 +141,6 @@ impl Unit {
     pub fn first_token_from(&self) -> usize {
         self.unclosed_begin.unwrap_or(self.key.start)
     }
-}
-
-/// `ours` with each declaration that opens with an unclosed `begin` keyed at
-/// the `begin` where FCS keys a declaration there and none at the body. FCS
-/// gives such a declaration one of the two starts: the body's, by
-/// `exprFromParseError`, or the `begin`'s, where its recovery inside the body
-/// ranges the body from an error token that reaches back to the keyword (an
-/// unfinished `function` at the end of the file). Either start is the same
-/// declaration's, so its shape is still compared under whichever key FCS
-/// gives it.
-pub fn key_unclosed_begins_as_fcs(mut ours: Vec<Unit>, fcs: &[Unit]) -> Vec<Unit> {
-    let fcs_keys: std::collections::BTreeSet<&UnitKey> = fcs.iter().map(|u| &u.key).collect();
-    for unit in &mut ours {
-        let Some(begin) = unit.unclosed_begin else {
-            continue;
-        };
-        let at_begin = UnitKey {
-            start: begin,
-            ..unit.key.clone()
-        };
-        if !fcs_keys.contains(&unit.key) && fcs_keys.contains(&at_begin) {
-            unit.key = at_begin;
-        }
-    }
-    ours
 }
 
 fn project<T>(f: impl FnOnce() -> T) -> Result<T, String> {
@@ -691,7 +665,7 @@ impl Verdict {
 /// Grade our recovered `parse` of `source` against FCS's `json` record.
 pub fn grade(parse: &Parse, symbols: &HashSet<String>, json: &str, source: &str) -> Verdict {
     let fcs = fcs_units(json, source);
-    let ours = key_unclosed_begins_as_fcs(our_units(parse), &fcs);
+    let ours = our_units(parse);
     let damage = Damage::new(
         parse,
         parse

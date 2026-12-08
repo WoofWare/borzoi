@@ -21,9 +21,7 @@ use tempfile::NamedTempFile;
 
 use crate::common::corpus_manifest::manifest_path;
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
-use crate::common::recovery::{
-    Relation, Verdict, fcs_units, grade, key_unclosed_begins_as_fcs, our_units,
-};
+use crate::common::recovery::{Relation, Unit, Verdict, fcs_units, grade, our_units};
 use crate::common::{fcs_ast_batch, fcs_parse_had_errors};
 
 /// The hole a template's part fills.
@@ -106,7 +104,8 @@ fn not_claimed(body: &str, trailer: &str) -> bool {
 
 /// Grade one cell: both parsers must reject it, and the recovery relation is
 /// graded. A verdict divergence panics, and so does a cell whose trees are
-/// equal but whose units are keyed differently ([`keys_agree_where_trees_do`]).
+/// equal but whose units are keyed differently
+/// ([`claimed_keys_agree_where_trees_do`]).
 fn grade_cell(source: &str) -> Verdict {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(source.as_bytes()).expect("write source");
@@ -114,29 +113,32 @@ fn grade_cell(source: &str) -> Verdict {
     let ours = parse(source);
     assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
     assert!(!ours.errors.is_empty(), "we accept {source:?}");
-    keys_agree_where_trees_do(&ours, &json, source);
+    claimed_keys_agree_where_trees_do(&ours, &json, source);
     grade(&ours, &Default::default(), &json, source)
 }
 
-/// Where our recovered tree of `source` equals FCS's, every unit is keyed as
-/// FCS keys it (its kind, its enclosing modules and where it starts), as the
-/// recovery relation keys them ([`key_unclosed_begins_as_fcs`]). The verdict
-/// alone cannot show this: a unit both sides damage is not compared, so two
-/// keys for one declaration can hide behind the damage. Returns whether the
-/// trees are equal, the case where the keys are checked.
-fn keys_agree_where_trees_do(ours: &borzoi_cst::parser::Parse, json: &str, source: &str) -> bool {
+/// Where our recovered tree of `source` equals FCS's and holds a declaration
+/// whose unclosed `begin`'s body start is claimed ([`Unit::unclosed_begin`]),
+/// every unit is keyed as FCS keys it (its kind, its enclosing modules and
+/// where it starts). The verdict alone cannot show this: a unit both sides
+/// damage is not compared, so two keys for one declaration can hide behind
+/// the damage. Returns whether the keys were checked.
+fn claimed_keys_agree_where_trees_do(
+    ours: &borzoi_cst::parser::Parse,
+    json: &str,
+    source: &str,
+) -> bool {
+    let units = our_units(ours);
+    if !units.iter().any(|u| u.unclosed_begin.is_some()) {
+        return false;
+    }
     let tree = catch_unwind_silent(|| normalise_parse(ours)).ok();
     if tree.is_none() || tree != catch_unwind_silent(|| normalise_fcs_dump(json)).ok() {
         return false;
     }
-    let keys = |units: Vec<crate::common::recovery::Unit>| -> Vec<String> {
-        units.iter().map(|u| u.key.to_string()).collect()
-    };
-    let fcs = fcs_units(json, source);
-    let (ours, fcs) = (
-        keys(key_unclosed_begins_as_fcs(our_units(ours), &fcs)),
-        keys(fcs),
-    );
+    let keys =
+        |units: &[Unit]| -> Vec<String> { units.iter().map(|u| u.key.to_string()).collect() };
+    let (ours, fcs) = (keys(&units), keys(&fcs_units(json, source)));
     assert!(
         ours == fcs,
         "the trees of {source:?} are equal but their units are keyed differently: \
@@ -146,7 +148,9 @@ fn keys_agree_where_trees_do(ours: &borzoi_cst::parser::Parse, json: &str, sourc
 }
 
 /// The bodies an unclosed `begin` is graded with in
-/// [`unclosed_begin_keys_agree_where_trees_do`]: one spelling for each kind of
+/// [`unclosed_begin_keys_agree_where_trees_do`], whose start is claimed or
+/// declined (`range_audit`'s `unclosed_begin_body_start`): one spelling for
+/// each kind of
 /// token an expression can start with (`raw_starts_expr` in the parser's
 /// `classify.rs`: names, `global`, a typar, the keyword strings, quotations,
 /// braces, `struct`, brackets, `(*)`, parentheses, `begin`, each kind of
@@ -155,7 +159,7 @@ fn keys_agree_where_trees_do(ours: &borzoi_cst::parser::Parse, json: &str, sourc
 /// and without what it needs next, and the compound shapes the body of a
 /// `begin` can take (an application, a qualification, an infix, a tuple, a
 /// sequence, a type test or annotation, an assignment, a range, an unfinished
-/// application or infix).
+/// application or infix), each also on the line after the `begin`.
 const CLASS_BODIES: &[&str] = &[
     "x",
     "``x y``",
@@ -261,6 +265,7 @@ const CLASS_BODIES: &[&str] = &[
     "x |> f",
     "..1",
     "1..2",
+    "?x..y",
     "x.",
     "f (",
     "a +",
@@ -283,44 +288,46 @@ const CLASS_BODIES: &[&str] = &[
     "f x y (",
 ];
 
-/// The bodies whose recovered tree must equal FCS's, so that the key check
-/// in [`unclosed_begin_keys_agree_where_trees_do`] is made for them: every
-/// body of the grid, the optional names, whose `?` FCS's range leaves out, and
-/// an unfinished `function`, which FCS keys at the `begin` at the end of the
-/// file.
-const KEYS_MUST_BE_CHECKED: &[&str] = &[
-    "x", "f x", "a; b", "yield", "yield 1", "lazy x", "?x", "?x 1", "begin ?x", "function",
-];
+/// The bodies whose start must be claimed and whose recovered tree must
+/// equal FCS's, so that the key check in
+/// [`unclosed_begin_keys_agree_where_trees_do`] is made for them: every body
+/// of the grid.
+const KEYS_MUST_BE_CHECKED: &[&str] = &["x", "f x", "a; b", "yield", "yield 1", "lazy x"];
 
-/// An unclosed `begin` holding each of [`CLASS_BODIES`], at the end of the
-/// file or before a declaration, at the top level and under `module M`:
-/// wherever the recovered trees are equal, the units are keyed alike. Where
-/// the trees differ (FCS's own recovery of an unfinished `fun` or `match`
-/// builds a tree of its own) no key is claimed.
+/// An unclosed `begin` holding each of [`CLASS_BODIES`], on its line or the
+/// next, at the end of the file or before a declaration, at the top level and
+/// under `module M`: wherever the body's start is claimed and the recovered
+/// trees are equal, the units are keyed alike. A declined body, and one whose
+/// tree differs from FCS's (FCS's own recovery of an unfinished `fun` or
+/// `match` builds a tree of its own, #1417), makes no claim.
 #[test]
 fn unclosed_begin_keys_agree_where_trees_do() {
     let mut failures = Vec::new();
     let mut unchecked = Vec::new();
     for container in ["@", "module M\n@"] {
-        for trailer in ["", "\n", "\nlet after = 1\n"] {
-            for body in CLASS_BODIES {
-                let source = container.replace(HOLE, &format!("begin {body}{trailer}"));
-                let checked = catch_unwind_silent(|| {
-                    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
-                    tmp.write_all(source.as_bytes()).expect("write source");
-                    let json = fcs_ast_batch(tmp.path());
-                    keys_agree_where_trees_do(&parse(&source), &json, &source)
-                });
-                match checked {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        if KEYS_MUST_BE_CHECKED.contains(body) && trailer.is_empty() {
-                            unchecked.push(format!("{source:?}"));
+        for gap in [" ", "\n  "] {
+            for trailer in ["", "\n", "\nlet after = 1\n"] {
+                for body in CLASS_BODIES {
+                    let source = container.replace(HOLE, &format!("begin{gap}{body}{trailer}"));
+                    let checked = catch_unwind_silent(|| {
+                        let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+                        tmp.write_all(source.as_bytes()).expect("write source");
+                        let json = fcs_ast_batch(tmp.path());
+                        claimed_keys_agree_where_trees_do(&parse(&source), &json, &source)
+                    });
+                    match checked {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            let must = KEYS_MUST_BE_CHECKED.contains(body);
+                            if must && gap == " " && trailer.is_empty() {
+                                unchecked.push(format!("{source:?}"));
+                            }
                         }
-                    }
-                    Err(_) => {
-                        let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
-                        failures.push(message.lines().next().unwrap_or_default().to_owned());
+                        Err(_) => {
+                            let message =
+                                take_silenced_panic().map_or_else(String::new, |p| p.message);
+                            failures.push(message.lines().next().unwrap_or_default().to_owned());
+                        }
                     }
                 }
             }

@@ -516,22 +516,29 @@ pub(super) fn impl_decl_unclosed_begin(decl: &ModuleDecl) -> Option<usize> {
 }
 
 /// Where FCS starts a declaration whose first token is a `begin` left
-/// unclosed: at the start of the `begin`'s body. FCS recovers the `begin`
+/// unclosed, for the bodies whose start is claimed. FCS recovers the `begin`
 /// with `BEGIN typedSequentialExpr recover` (`pars.fsy`), whose tree is
 /// `exprFromParseError body`, ranged over the body alone, and the
 /// declaration's range is its expression's. A body that itself starts with an
-/// unclosed `begin` starts where that one's body does. The body starts at its
-/// first token, but for an optional name (`?x`), which FCS's `QMARK nameop`
-/// ranges without its `?`. `None` when the declaration does not start with an
-/// unclosed `begin`.
+/// unclosed `begin` starts where that one's body does.
+///
+/// FCS ranges a body from its first token only where that token is the first
+/// of the body's leftmost node, and its error recovery inside the body can
+/// range it from elsewhere (an unfinished `function` from the start of the
+/// error token, an optional name `?x` from its name but a range `?x..y` from
+/// the `?`). So the start is claimed only for a body that opens with a name,
+/// `yield` or `lazy`: the unclosed-`begin` grid's bodies, a name, an
+/// application, a sequence and the keyword expressions. Any other body is
+/// declined (#1419), and its declaration starts at the `begin`. `None` there
+/// and when the declaration does not start with an unclosed `begin`.
 fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
     let first_token = |node: &SyntaxNode| {
         node.descendants_with_tokens()
             .filter_map(|el| el.into_token())
             .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
     };
-    let mut start = None;
     let mut first = first_token(decl)?;
+    let mut opened = false;
     while first.kind() == SyntaxKind::BEGIN_TOK {
         let paren = first.parent()?;
         let closed = paren
@@ -541,28 +548,14 @@ fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
         if paren.kind() != SyntaxKind::PAREN_EXPR || closed {
             break;
         }
-        let Some(body) = paren.children().next() else {
-            break;
-        };
-        let Some(next) = first_token(&body) else {
-            break;
-        };
-        let optional = next.kind() == SyntaxKind::QMARK_TOK
-            && next
-                .parent()
-                .is_some_and(|p| p.kind() == SyntaxKind::LONG_IDENT_EXPR);
-        let name = if optional {
-            std::iter::successors(next.next_token(), |t| t.next_token())
-                .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
-        } else {
-            None
-        };
-        start = Some(usize::from(
-            name.as_ref().unwrap_or(&next).text_range().start(),
-        ));
-        first = next;
+        first = first_token(&paren.children().next()?)?;
+        opened = true;
     }
-    start
+    let claimed = matches!(
+        first.kind(),
+        SyntaxKind::IDENT_TOK | SyntaxKind::YIELD_TOK | SyntaxKind::LAZY_TOK
+    );
+    (opened && claimed).then(|| usize::from(first.text_range().start()))
 }
 
 pub(super) fn sig_decl_ast_range(decl: &SigDecl) -> Range<usize> {
