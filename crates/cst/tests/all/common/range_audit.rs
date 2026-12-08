@@ -503,6 +503,19 @@ pub(super) fn impl_decl_ast_range(decl: &ModuleDecl) -> Range<usize> {
     node_ast_range_from_source_range(decl.syntax(), range, impl_decl_owns_xml_doc(decl), false)
 }
 
+/// Where `decl`'s own first significant token is searched from: its AST
+/// range's start, but for a declaration that opens with an unclosed `begin`,
+/// whose range starts at the body ([`unclosed_begin_body_start`]), its own
+/// first token, the `begin`.
+pub(super) fn impl_decl_first_token_from(decl: &ModuleDecl) -> usize {
+    match decl {
+        ModuleDecl::Expr(expr) if unclosed_begin_body_start(expr.syntax()).is_some() => {
+            node_source_range(expr.syntax()).start
+        }
+        _ => impl_decl_ast_range(decl).start,
+    }
+}
+
 /// Where FCS starts a declaration whose first token is a `begin` left
 /// unclosed: at the start of the `begin`'s body. FCS recovers the `begin`
 /// with `BEGIN typedSequentialExpr recover` (`pars.fsy`), whose tree is

@@ -1,14 +1,14 @@
 //! Differential test (`parser::parse` vs FCS): a `begin` with no `end`,
-//! generated as a grid of what the `begin` holds × what follows it × the
-//! module it sits in.
+//! generated as a grid of what the `begin` holds × what follows it × what
+//! precedes it.
 //!
 //! FCS's grammar recovers an unclosed `begin` with `BEGIN typedSequentialExpr
 //! recover` (`pars.fsy`), reporting "Unmatched 'begin'" at the keyword and
 //! keeping the body as `FromParseError(body)`, whose range is the body's
 //! alone (`exprFromParseError`). Both parsers reject every cell, so each is
-//! graded by the recovery relation (`common::recovery`), and its whole
-//! recovered tree must equal FCS's (`exact`), but for the cells
-//! [`not_claimed`] names. Each cell's verdict is pinned in
+//! graded by the recovery relation (`common::recovery`): no cell may diverge,
+//! and a cell [`Claim::Exact`] holds must have a whole recovered tree equal to
+//! FCS's (`exact`). Each cell's verdict is pinned in
 //! `tests/manifests/unclosed_begin_grid.txt`, so a change that damages or
 //! drops more of a cell still moves a line.
 
@@ -51,18 +51,40 @@ const TRAILERS: &[&str] = &[
     "\n// c\nlet after = 1\n",
 ];
 
-/// The module the `begin` sits in: the anonymous one, and a named one.
-const CONTAINERS: &[&str] = &["@", "module M\n@"];
+/// What a cell is held to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    /// The whole recovered tree equals FCS's.
+    Exact,
+    /// The recovery relation holds (`exact` or `outside-damage`).
+    Relation,
+}
 
-/// Every cell: `begin <body><trailer>` in each container, with whether
-/// [`not_claimed`] leaves it out of the `exact` claim.
-fn cells() -> Vec<(String, bool)> {
+/// What precedes the `begin`: nothing in the anonymous module and in a named
+/// one, both held [`Claim::Exact`]; and a stray `member` line, after which
+/// FCS keeps nothing more of the file, so our `begin` declaration starts
+/// beyond FCS's reach. It is exempt there only on the module's offside line,
+/// which its `begin` is on and its body is not: held to the relation.
+const CONTAINERS: &[(&str, Claim)] = &[
+    ("@", Claim::Exact),
+    ("module M\n@", Claim::Exact),
+    ("member\n@", Claim::Relation),
+];
+
+/// Every cell: `begin <body><trailer>` in each container, with what it is
+/// held to.
+fn cells() -> Vec<(String, Claim)> {
     let mut out = Vec::new();
-    for container in CONTAINERS {
+    for &(container, claim) in CONTAINERS {
         for body in BODIES {
             for trailer in TRAILERS {
                 let source = container.replace(HOLE, &format!("begin {body}{trailer}"));
-                out.push((source, not_claimed(body, trailer)));
+                let claim = if not_claimed(body, trailer) {
+                    Claim::Relation
+                } else {
+                    claim
+                };
+                out.push((source, claim));
             }
         }
     }
@@ -91,18 +113,20 @@ fn grade_cell(source: &str) -> Verdict {
     grade(&ours, &Default::default(), &json, source)
 }
 
-/// Every cell through [`grade_cell`]: each claimed cell must be `exact`, no
-/// cell may diverge, and each verdict is pinned.
+/// Every cell through [`grade_cell`]: no cell may diverge, each
+/// [`Claim::Exact`] cell must be `exact`, and each verdict is pinned.
 #[test]
 fn diff_unclosed_begin_grid() {
+    let cells = cells();
     let mut failures = Vec::new();
     let mut pinned = Vec::new();
-    for (source, declined) in cells() {
-        match catch_unwind_silent(|| grade_cell(&source)) {
+    for (source, claim) in &cells {
+        let source = source.as_str();
+        match catch_unwind_silent(|| grade_cell(source)) {
             Ok(verdict) => {
                 let agrees = match verdict.relation {
                     Relation::Exact => true,
-                    Relation::OutsideDamage => declined,
+                    Relation::OutsideDamage => *claim == Claim::Relation,
                     Relation::Divergent => false,
                 };
                 if !agrees {
@@ -125,7 +149,7 @@ fn diff_unclosed_begin_grid() {
         failures.is_empty(),
         "{} of {} unclosed `begin` cells disagree with FCS:\n{}",
         failures.len(),
-        pinned.len(),
+        cells.len(),
         failures.join("\n"),
     );
     let manifest = Manifest::from_keyed(pinned).expect("one line per cell");

@@ -774,6 +774,7 @@ member foo ;; [<A>]⏎    x | divergent
 member foo ;; begin end | divergent
 member foo ;; begin end⏎    let inner = 1 | divergent
 member foo ;; begin end⏎    x | divergent
+member foo ;; begin | divergent
 member foo ;; begin⏎    let inner = 1 | divergent
 member foo ;; begin⏎    x | divergent
 member foo ;; let y = 1 | divergent
@@ -988,6 +989,7 @@ override foo ;; [<A>]⏎    x | divergent
 override foo ;; begin end | divergent
 override foo ;; begin end⏎    let inner = 1 | divergent
 override foo ;; begin end⏎    x | divergent
+override foo ;; begin | divergent
 override foo ;; begin⏎    let inner = 1 | divergent
 override foo ;; begin⏎    x | divergent
 override foo ;; let y = 1 | divergent

@@ -43,6 +43,48 @@
 "begin yield\n"	exact 0/0/2
 "begin yield\n// c\nlet after = 1\n"	outside-damage 0/0/2
 "begin yield\nlet after = 1\n"	outside-damage 0/0/2
+"member\nbegin a; b  \n// c\n"	outside-damage 0/0/1
+"member\nbegin a; b (* c *)"	outside-damage 0/0/1
+"member\nbegin a; b"	outside-damage 0/0/1
+"member\nbegin a; b\n"	outside-damage 0/0/1
+"member\nbegin a; b\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin a; b\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin a\n      b  \n// c\n"	outside-damage 0/0/1
+"member\nbegin a\n      b (* c *)"	outside-damage 0/0/1
+"member\nbegin a\n      b"	outside-damage 0/0/1
+"member\nbegin a\n      b\n"	outside-damage 0/0/1
+"member\nbegin a\n      b\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin a\n      b\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin f x  \n// c\n"	outside-damage 0/0/1
+"member\nbegin f x (* c *)"	outside-damage 0/0/1
+"member\nbegin f x"	outside-damage 0/0/1
+"member\nbegin f x\n"	outside-damage 0/0/1
+"member\nbegin f x\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin f x\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin lazy x  \n// c\n"	outside-damage 0/0/1
+"member\nbegin lazy x (* c *)"	outside-damage 0/0/1
+"member\nbegin lazy x"	outside-damage 0/0/1
+"member\nbegin lazy x\n"	outside-damage 0/0/1
+"member\nbegin lazy x\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin lazy x\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin x  \n// c\n"	outside-damage 0/0/1
+"member\nbegin x (* c *)"	outside-damage 0/0/1
+"member\nbegin x"	outside-damage 0/0/1
+"member\nbegin x\n"	outside-damage 0/0/1
+"member\nbegin x\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin x\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin yield  \n// c\n"	outside-damage 0/0/1
+"member\nbegin yield (* c *)"	outside-damage 0/0/1
+"member\nbegin yield 1  \n// c\n"	outside-damage 0/0/1
+"member\nbegin yield 1 (* c *)"	outside-damage 0/0/1
+"member\nbegin yield 1"	outside-damage 0/0/1
+"member\nbegin yield 1\n"	outside-damage 0/0/1
+"member\nbegin yield 1\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin yield 1\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin yield"	outside-damage 0/0/1
+"member\nbegin yield\n"	outside-damage 0/0/1
+"member\nbegin yield\n// c\nlet after = 1\n"	outside-damage 0/0/1
+"member\nbegin yield\nlet after = 1\n"	outside-damage 0/0/1
 "module M\nbegin a; b  \n// c\n"	exact 0/0/2
 "module M\nbegin a; b (* c *)"	exact 0/0/2
 "module M\nbegin a; b"	exact 0/0/2
