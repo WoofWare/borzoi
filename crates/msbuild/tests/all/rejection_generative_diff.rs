@@ -2069,6 +2069,9 @@ struct RefusedCell {
     /// MSBuild rejects it, and every project with `B` written as each value
     /// of [`values_tried_for_b`] instead.
     rejects_whatever: bool,
+    /// The generated names whose read the walk does not hold exact: as at the
+    /// site, since nothing after it writes them.
+    unsure: Vec<&'static str>,
 }
 
 const REFUSED_NAMES: [&str; 7] = ["A", "B", "C", "P", "U", "R", "After"];
@@ -2119,6 +2122,10 @@ impl RefusedGrader {
                 read => read.value().map(|v| ((*name).to_owned(), v.to_owned())),
             })
             .collect();
+        let unsure = ["A", "B", "C", "P", "U"]
+            .into_iter()
+            .filter(|name| !parsed.property(name).is_exact())
+            .collect();
         let theirs = self.msbuild(&xml);
         RefusedCell {
             xml,
@@ -2126,6 +2133,7 @@ impl RefusedGrader {
             ours,
             theirs,
             rejects_whatever: false,
+            unsure,
         }
     }
 
@@ -2297,15 +2305,15 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
         } else {
             // Committed, and MSBuild rejects: wrong (as `wrong` holds), unless
             // the condition names item metadata, outside the grammar the walk
-            // parses whatever it reads (#1095), or reads a name the walk is
-            // not sure of and the rejection rests on what another judgement
-            // owns.
+            // parses whatever it reads (#1095), or reads a name whose read the
+            // walk does not hold exact, and the rejection rests on what
+            // another judgement owns.
             let reads = property_references(&condition);
             if condition.contains("%(") {
                 wrong.clear();
                 census.metadata_in_condition_committed += 1;
                 gap = Some("metadata-in-condition");
-            } else if reads.contains(&"B") || reads.contains(&"U") {
+            } else if reads.iter().any(|name| cell.unsure.contains(name)) {
                 wrong.clear();
                 if !cell.rejects_whatever {
                     census.rejected_on_a_value_committed += 1;
