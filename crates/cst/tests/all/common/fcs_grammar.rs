@@ -358,7 +358,8 @@ fn read_rules(lexemes: &[Lexeme]) -> BTreeMap<String, Vec<Vec<String>>> {
 /// keyword table, the quoted literals of `lex.fsl`'s rules whose action
 /// starts with the token (`| "->" { RARROW }`, `| '*' { STAR }`), and the
 /// `let`-token keywords followed by `!`, which `lex.fsl`'s `ident '!'` rule
-/// lexes to `BINDER`.
+/// lexes to `BINDER`, and the names `KeywordOrIdentifierToken` lexes to
+/// `KEYWORD_STRING` (`__LINE__`, …).
 ///
 /// The keyword table's `__token_*` rows (`__token_ODO`, `__token_OLET`, …)
 /// are left out. FCS lexes each to the token it names, but borzoi's lexer
@@ -428,6 +429,32 @@ pub fn spellings() -> BTreeMap<String, BTreeSet<String>> {
         .entry("BINDER".to_owned())
         .or_default()
         .extend(binders);
+
+    // `KeywordOrIdentifierToken`'s fallback for a name not in the keyword
+    // table: `| "__SOURCE_DIRECTORY__" | "__SOURCE_FILE__" | "__LINE__" ->
+    // KEYWORD_STRING(…)`, read up to its `| _ -> IdentifierToken` arm.
+    let function = helpers
+        .find("let KeywordOrIdentifierToken")
+        .expect("LexHelpers.fs has KeywordOrIdentifierToken");
+    let mut names = BTreeSet::new();
+    let mut to_keyword_string = false;
+    for line in helpers[function..].lines().map(str::trim) {
+        if line.starts_with("| _ -> IdentifierToken") {
+            break;
+        }
+        if let Some((text, rest)) = line.strip_prefix("| ").and_then(string_literal) {
+            names.insert(text);
+            to_keyword_string |= rest.trim_start().starts_with("-> KEYWORD_STRING");
+        }
+    }
+    assert!(
+        !names.is_empty() && to_keyword_string,
+        "KeywordOrIdentifierToken in LexHelpers.fs has changed shape; read {names:?}"
+    );
+    spellings
+        .entry("KEYWORD_STRING".to_owned())
+        .or_default()
+        .extend(names);
     spellings
 }
 

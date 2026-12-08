@@ -213,8 +213,9 @@ fn keyword_bodies() -> Vec<(String, Vec<String>)> {
 /// keyword raw.
 const SET_CONTEXTS: &[&str] = &["let v = - @\n", "module [<A(- @)>] M\n"];
 
-/// Of every keyword spelling FCS's lexer has, the parser reports exactly the
-/// `declExpr`-only ones as a keyword after a prefix operator, in each of
+/// Of every name-like spelling FCS's lexer has (keywords, `let!`-style
+/// binders, and `__LINE__`-style keyword strings), the parser reports exactly
+/// the `declExpr`-only ones as a keyword after a prefix operator, in each of
 /// [`SET_CONTEXTS`].
 #[test]
 fn parser_set_is_the_grammars() {
@@ -222,17 +223,20 @@ fn parser_set_is_the_grammars() {
     let every: BTreeSet<String> = fcs_grammar::spellings()
         .into_values()
         .flatten()
-        .filter(|t| t.starts_with(|c: char| c.is_ascii_alphabetic()))
+        .filter(|t| t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
         .collect();
     assert!(
-        scanned.is_subset(&every) && every.len() > scanned.len(),
-        "the keyword spellings {every:?} should strictly include the scanned ones {scanned:?}"
+        scanned.is_subset(&every)
+            && every.len() > scanned.len()
+            && every.iter().any(|t| t.starts_with("__")),
+        "the name-like spellings {every:?} should strictly include the scanned ones \
+         {scanned:?} and the keyword strings"
     );
     for context in SET_CONTEXTS {
         let reported: BTreeSet<String> = every
             .iter()
             .filter(|keyword| {
-                let message = format!("`{keyword}` cannot appear directly after a prefix operator");
+                let message = format!("`{keyword}` {AFTER_PREFIX}");
                 parse(&context.replace(HOLE, keyword))
                     .errors
                     .iter()
@@ -415,11 +419,35 @@ fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
     Err(Divergence { kind, lost })
 }
 
-/// One graded cell: its [`outcome`], and each check at the keyword it fails.
+/// The tail of our diagnostic for a keyword directly after a prefix operator.
+const AFTER_PREFIX: &str = "cannot appear directly after a prefix operator";
+
+/// Each diagnostic of ours, in `ours` of `source`, for a keyword directly
+/// after a prefix operator ([`AFTER_PREFIX`]) at an offset where FCS's `json`
+/// record has no error. Wherever we give that diagnostic, FCS must reject
+/// there too.
+fn unfounded_keyword_diagnostics(json: &str, source: &str, ours: &Parse) -> Vec<String> {
+    let fcs_spans = fcs_error_spans(json, source, ours);
+    ours.errors
+        .iter()
+        .filter(|e| e.message.contains(AFTER_PREFIX))
+        .filter(|e| !fcs_spans.iter().any(|s| s.start == e.span.start))
+        .map(|e| {
+            format!(
+                "we report {:?} at {} in {source:?}, where FCS has no error: {fcs_spans:?}",
+                e.message, e.span.start,
+            )
+        })
+        .collect()
+}
+
+/// One graded cell: its [`outcome`], and each check it fails.
 struct Graded {
     outcome: Result<bool, Divergence>,
     /// Where a prefix precedes the keyword, FCS must report an error at the
-    /// keyword, and so must we, as the keyword after a prefix operator.
+    /// keyword, and so must we, as the keyword after a prefix operator; and
+    /// each such diagnostic of ours must be founded
+    /// ([`unfounded_keyword_diagnostics`]).
     problems: Vec<String>,
 }
 
@@ -429,7 +457,7 @@ fn grade(cell: &Cell) -> Graded {
     tmp.write_all(cell.source.as_bytes()).expect("write source");
     let json = fcs_ast_batch(tmp.path());
     let ours = parse(&cell.source);
-    let mut problems = Vec::new();
+    let mut problems = unfounded_keyword_diagnostics(&json, &cell.source, &ours);
     if let Some((at, keyword)) = &cell.after_prefix {
         let fcs_spans = fcs_error_spans(&json, &cell.source, &ours);
         if !fcs_spans.iter().any(|s| s.start == *at) {
@@ -438,7 +466,7 @@ fn grade(cell: &Cell) -> Graded {
                 cell.source,
             ));
         }
-        let message = format!("`{keyword}` cannot appear directly after a prefix operator");
+        let message = format!("`{keyword}` {AFTER_PREFIX}");
         if !ours
             .errors
             .iter()
@@ -600,4 +628,93 @@ fn diff_prefix_keyword_grid() {
         }
     }
     sweep(cells);
+}
+
+/// Brackets a prefix operator can be left alone inside, so that the token
+/// after the prefix in the filtered stream is past the closer, which LexFilter
+/// may swallow.
+const BRACKETS: &[(&str, &str)] = &[
+    ("(", ")"),
+    ("begin ", " end"),
+    ("[", "]"),
+    ("[|", "|]"),
+    ("{ ", " }"),
+];
+
+/// A prefix operator alone in a bracket, then a keyword: each prefix, bracket
+/// and scanned keyword (with the empty body and its first body) as an
+/// argument after the bracket, and the `do` of a `while` or `for` after it.
+/// The keyword is not directly after the prefix, so wherever we still report
+/// it as being so, FCS must reject there too
+/// ([`unfounded_keyword_diagnostics`]).
+#[test]
+fn diff_prefix_before_closer() {
+    let mut sources = Vec::new();
+    for prefix in PREFIXES.iter().filter(|p| !p.is_empty()) {
+        for (open, close) in BRACKETS {
+            let operand = format!("{open}{prefix}{close}");
+            sources.push(format!("let v = while {operand} do y\n"));
+            sources.push(format!("let v = for x in {operand} do y\n"));
+            for (keyword, bodies) in BODIES {
+                for body in std::iter::once(&"").chain(bodies.first()) {
+                    sources.push(format!("let v = f {operand} {keyword}{body}\n"));
+                }
+            }
+        }
+    }
+    let total = sources.len();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let (rejected, mut failures) = std::thread::scope(|scope| {
+        let workers: Vec<_> = sources
+            .chunks(total.div_ceil(threads))
+            .map(|chunk| {
+                scope.spawn(move || {
+                    let mut rejected = 0;
+                    let mut failures = Vec::new();
+                    for source in chunk {
+                        let graded = catch_unwind_silent(|| {
+                            let mut tmp =
+                                NamedTempFile::with_suffix(".fs").expect("create tempfile");
+                            tmp.write_all(source.as_bytes()).expect("write source");
+                            let json = fcs_ast_batch(tmp.path());
+                            let ours = parse(source);
+                            (
+                                fcs_parse_had_errors(&json),
+                                unfounded_keyword_diagnostics(&json, source, &ours),
+                            )
+                        });
+                        match graded {
+                            Ok((fcs_rejects, problems)) => {
+                                rejected += usize::from(fcs_rejects);
+                                failures.extend(problems);
+                            }
+                            Err(_) => {
+                                let message =
+                                    take_silenced_panic().map_or_else(String::new, |p| p.message);
+                                let first_line = message.lines().next().unwrap_or_default();
+                                failures.push(format!("{source:?}: {first_line}"));
+                            }
+                        }
+                    }
+                    (rejected, failures)
+                })
+            })
+            .collect();
+        workers.into_iter().fold((0, Vec::new()), |(r, mut f), w| {
+            let (rejected, failures) = w.join().expect("a worker panicked");
+            f.extend(failures);
+            (r + rejected, f)
+        })
+    });
+    failures.sort();
+    assert!(
+        failures.is_empty(),
+        "{} failures over {total} cells:\n{}",
+        failures.len(),
+        failures.join("\n"),
+    );
+    assert!(
+        rejected > 0,
+        "FCS should reject some of the {total} cells, so the property has cells to bite on"
+    );
 }

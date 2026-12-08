@@ -867,6 +867,16 @@ impl<'src> Parser<'src> {
         if !is_decl_expr_keyword(&ft) {
             return;
         }
+        // Directly after: the keyword is the next source token after the
+        // prefix, which the caller has emitted. A token LexFilter swallowed
+        // can sit between them (the `)` of `while (upcast) do …`), and then
+        // the operand is missing rather than a keyword.
+        if self
+            .next_non_trivia_raw_at_pos_with_span()
+            .is_none_or(|(_, raw)| raw.start != span.start)
+        {
+            return;
+        }
         // The keyword as written: an offside relabel spans its raw keyword.
         let keyword = &self.source[span.clone()];
         self.errors.push(ParseError {
