@@ -193,11 +193,17 @@ status_of() { # output-with-status
 
 # Run `check` for the world's branch as CI would: in a fresh clone of origin,
 # against origin's `main` and the pushed branch head. Print the exit status.
+# `check_driver`, when set, is a merge driver named `mine` which that clone has
+# configured.
+check_driver=""
 check() { # w
   local w="$1" ci
   ci="$(mktemp -d "$w/ci.XXXXXX")"
   git -C "$w/work" push --quiet --force origin "$BRANCH" 2>/dev/null
   git clone --quiet "$w/origin.git" "$ci" 2>/dev/null
+  if [[ -n "$check_driver" ]]; then
+    git -C "$ci" config merge.mine.driver "$check_driver"
+  fi
   (
     cd "$ci" && git checkout --quiet --detach "origin/$BRANCH" &&
       env -u GITHUB_EVENT_NAME HOME="$w/home" bash "$script" check \
@@ -307,6 +313,18 @@ out="$(review "$w")"
 assert_eq "a dirty working tree is an error" 2 "$(status_of "$out")"
 assert_eq "and codex is not run" no "$([[ -e "$w/codex-home/count" ]] && echo yes || echo no)"
 
+# A transcript written into the checkout would be part of what codex reviews.
+w="$(world loginside)"
+review_args=(--log "$w/work/review.log")
+out="$(review "$w")"
+assert_eq "a transcript file the checkout would see is refused before codex runs" "2 no" \
+  "$(status_of "$out") $([[ -e "$w/codex-home/count" ]] && echo yes || echo no)"
+w="$(world logtracked)"
+review_args=(--log "$w/work/g.txt")
+out="$(review "$w")"
+review_args=()
+assert_eq "so is a tracked one, which is left as it was" "2 other" "$(status_of "$out") $(cat "$w/work/g.txt")"
+
 w="$(world onmain)"
 git -C "$w/work" checkout --quiet main
 assert_eq "main is not reviewed" 2 "$(status_of "$(review "$w")")"
@@ -415,6 +433,39 @@ printf 'l%s\n' ONE 2 3 4 5 6 SEVEN 8 9 '    ten' 11 12 >"$w/work/f.txt"
 git -C "$w/work" add f.txt
 GIT_EDITOR=true git -C "$w/work" rebase --continue >/dev/null 2>&1
 assert_eq "a rebase which conflicted needs a new review" 1 "$(check "$w")"
+
+# A clone with a merge driver configured replays as one without: the driver
+# here would resolve the conflict in the reviewed change's favour.
+w="$(world driver)"
+git -C "$w/work" checkout --quiet main
+echo 'f.txt merge=mine' >"$w/work/.gitattributes"
+commit "$w/work" "a merge driver for f.txt"
+git -C "$w/work" push --quiet origin main
+git -C "$w/work" rebase --quiet main "$BRANCH"
+review "$w" >/dev/null
+git -C "$w/work" checkout --quiet main
+printf 'l%s\n' 1 2 3 4 5 6 7 8 9 TEN 11 12 >"$w/work/f.txt"
+commit "$w/work" "main changes the same line"
+git -C "$w/work" push --quiet origin main
+git -C "$w/work" checkout --quiet "$BRANCH"
+git -C "$w/work" rebase --quiet main >/dev/null 2>&1
+printf 'l%s\n' 1 2 3 4 5 6 7 8 9 '    ten' 11 12 >"$w/work/f.txt"
+git -C "$w/work" add f.txt
+GIT_EDITOR=true git -C "$w/work" rebase --continue >/dev/null 2>&1
+without="$(check "$w")"
+check_driver='cp %B %A'
+with="$(check "$w")"
+check_driver=""
+assert_eq "a clone's merge driver does not change the gate's answer" "1 1" "$without $with"
+
+# A round deleted from origin is gone from a clone which had fetched it.
+w="$(world pruned)"
+review "$w" >/dev/null
+git -C "$w/work" push --quiet origin "$BRANCH"
+local_check() { (cd "$w/work" && env -u GITHUB_EVENT_NAME HOME="$w/home" bash "$script" check >/dev/null 2>&1; echo "$?"); }
+before="$(local_check)"
+git -C "$w/origin.git" update-ref -d "refs/reviews/$BRANCH/1"
+assert_eq "a round removed from origin no longer passes a clone which had it" "0 1" "$before $(local_check)"
 
 # The same edit, moved to another place where the same lines surround it, is
 # another change.

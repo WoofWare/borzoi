@@ -71,6 +71,7 @@ die() {
 }
 
 command -v jq >/dev/null || die "jq is not on PATH"
+invoked_from="$PWD"
 cd "$(git rev-parse --show-toplevel 2>/dev/null)" || die "not in a git repository"
 
 is_sha() {
@@ -82,10 +83,14 @@ tree_of() { # commit
 }
 
 # The tree which the change from BASE to CHANGED makes of ONTO, as a three-way
-# merge; fails when the change does not replay there without conflict.
+# merge; fails when the change does not replay there without conflict. The
+# merge reads no attributes, so it is the same merge in every clone: one with
+# the manifest merge driver configured (AGENTS.md) replays as CI's does.
 replayed_tree() { # base changed onto
-  local out
-  out="$(git merge-tree --write-tree --merge-base="$1" "$3" "$2" 2>/dev/null)" || return 1
+  local out no_attributes
+  no_attributes="$(git hash-object -t tree /dev/null)"
+  out="$(git --attr-source="$no_attributes" merge-tree --write-tree --merge-base="$1" "$3" "$2" 2>/dev/null)" ||
+    return 1
   printf '%s\n' "${out%%$'\n'*}"
 }
 
@@ -262,6 +267,19 @@ cmd_run() {
   local sessions="${CODEX_HOME:-$HOME/.codex}/sessions"
   [[ -x "$codex" ]] || die "no codex at $codex"
 
+  # The transcript is written while codex reads the working tree, so its file
+  # must be one the checkout does not see.
+  if [[ -z "$log" ]]; then
+    log="$(mktemp "${TMPDIR:-/tmp}/codex-review.XXXXXX")"
+  elif [[ "$log" != /* ]]; then
+    log="$invoked_from/$log"
+  fi
+  : >>"$log" || die "cannot write the transcript to $log"
+  if git ls-files --error-unmatch -- "$log" >/dev/null 2>&1 ||
+    [[ -n "$(git status --porcelain -- "$log" 2>/dev/null)" ]]; then
+    die "the transcript's file, $log, is in the checkout and not ignored: codex would review it"
+  fi
+
   local branch head root
   branch="$(git branch --show-current)"
   [[ -n "$branch" ]] || die "HEAD is detached: a round is recorded against a branch"
@@ -281,9 +299,6 @@ cmd_run() {
   work="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" EXIT
-  if [[ -z "$log" ]]; then
-    log="$(mktemp "${TMPDIR:-/tmp}/codex-review.XXXXXX")"
-  fi
 
   rollout_files "$sessions" >"$work/before"
   echo "codex-review: reviewing $branch ($head) against $base; transcript in $log" >&2
@@ -370,7 +385,7 @@ cmd_check() {
   [[ "$want" != "$(tree_of "$merge_base")" ]] || die "$head does not differ from its merge base with $base"
 
   local prefix="$ref_root/$branch/"
-  git fetch --quiet "$remote" "+$prefix*:$prefix*" || die "cannot fetch $prefix* from $remote"
+  git fetch --quiet --prune "$remote" "+$prefix*:$prefix*" || die "cannot fetch $prefix* from $remote"
 
   # TARGET is the record's parent, the reviewed commit; a commit with another
   # number of parents leaves it something other than one sha.
