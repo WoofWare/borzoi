@@ -1981,6 +1981,31 @@ fn a_nested_throw_on_a_refused_name_is_declined() {
     assert!(cell.wrong().is_empty(), "{}", cell.describe(&cell.wrong()));
 }
 
+/// The look past a throw ties every refused name an expression reads to one
+/// value, so a chain that returns only where two of them differ declines
+/// though MSBuild evaluates the project (#1399).
+#[test]
+fn refused_names_the_look_past_ties_together_are_declined() {
+    let mut grader = RefusedGrader::new();
+    let condition = "'$(C)' == 'a$(P.Split(`_$(B)`)[1].Split(`_$(C)`)[1])'";
+    let xml = format!(
+        "<Project>\n  <PropertyGroup><P>a_x1</P><B>$([System.String]::Copy(''))</B>\
+         <C>$([System.String]::Copy('x'))</C></PropertyGroup>\n  {ITEMS}\n  \
+         <ItemGroup><I Include=\"x\" Condition=\"{}\" /></ItemGroup>\n  \
+         <PropertyGroup><After>ok</After></PropertyGroup>\n</Project>\n",
+        xml_attribute(condition)
+    );
+    let cell = grader.grade_document(xml);
+    assert!(cell.theirs.is_some(), "{}", cell.describe(&[]));
+    assert_eq!(
+        cell.rejection.as_ref().map(|r| r.certainty),
+        Some(RejectionCertainty::Possible),
+        "{}",
+        cell.describe(&[])
+    );
+    assert!(cell.wrong().is_empty(), "{}", cell.describe(&cell.wrong()));
+}
+
 /// The project [`RefusedGrader`] grades: `A` certain, holding `a`; `B`
 /// written as `b` (refused, or a literal tried for it); `U` empty, then `yes`
 /// under a gate the walk cannot decide; the items, then `site`.
@@ -2024,7 +2049,7 @@ struct RefusedCell {
     rejects_whatever: bool,
 }
 
-const REFUSED_NAMES: [&str; 4] = ["A", "B", "R", "After"];
+const REFUSED_NAMES: [&str; 7] = ["A", "B", "C", "P", "U", "R", "After"];
 
 impl RefusedGrader {
     fn new() -> Self {
@@ -2044,7 +2069,18 @@ impl RefusedGrader {
     }
 
     fn grade(&mut self, a: &str, write: &str, site: &str) -> RefusedCell {
-        let xml = refused_document(a, write, site);
+        let mut cell = self.grade_document(refused_document(a, write, site));
+        cell.rejects_whatever = cell.theirs.is_none()
+            && values_tried_for_b().all(|value| {
+                self.msbuild(&refused_document(a, &xml_text(value), site))
+                    .is_none()
+            });
+        cell
+    }
+
+    /// `xml` graded, claiming nothing of whether MSBuild rejects it whatever a
+    /// name holds.
+    fn grade_document(&mut self, xml: String) -> RefusedCell {
         std::fs::write(&self.project_path, &xml).unwrap();
         let parsed = parse_fsproj_with_imports(
             &borzoi_msbuild::ProjectFile::buffer(&self.project_path, &xml).unwrap(),
@@ -2062,17 +2098,12 @@ impl RefusedGrader {
             })
             .collect();
         let theirs = self.msbuild(&xml);
-        let rejects_whatever = theirs.is_none()
-            && values_tried_for_b().all(|value| {
-                self.msbuild(&refused_document(a, &xml_text(value), site))
-                    .is_none()
-            });
         RefusedCell {
             xml,
             rejection: parsed.rejection,
             ours,
             theirs,
-            rejects_whatever,
+            rejects_whatever: false,
         }
     }
 
@@ -2242,24 +2273,31 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
         } else if cell.ours.is_empty() {
             census.rejected_withdrawn += usize::from(cell.rejects_whatever);
         } else {
-            // Committed, and MSBuild rejects: wrong, unless the rejection
-            // rests on what another judgement owns.
-            wrong.clear();
-            if !cell.rejects_whatever {
-                census.rejected_on_a_value_committed += 1;
-                gap = Some("rejected-on-a-value");
-            } else if condition.contains("%(") {
+            // Committed, and MSBuild rejects: wrong (as `wrong` holds), unless
+            // the condition names item metadata, outside the grammar the walk
+            // parses whatever it reads (#1095), or reads a name the walk is
+            // not sure of and the rejection rests on what another judgement
+            // owns.
+            let reads = property_references(&condition);
+            if condition.contains("%(") {
+                wrong.clear();
                 census.metadata_in_condition_committed += 1;
                 gap = Some("metadata-in-condition");
-            } else if grader.returns_on_some_value(A, &chain) {
-                census.rejected_on_every_value_tried_committed += 1;
-                gap = Some("rejected-on-every-value-tried");
-            } else {
-                wrong.push(format!(
-                    "MSBuild rejects it whatever `B` holds and returns from `{chain}` on no `B`, \
-                     and the walk committed {:?}",
-                    cell.ours
-                ));
+            } else if reads.contains(&"B") || reads.contains(&"U") {
+                wrong.clear();
+                if !cell.rejects_whatever {
+                    census.rejected_on_a_value_committed += 1;
+                    gap = Some("rejected-on-a-value");
+                } else if grader.returns_on_some_value(A, &chain) {
+                    census.rejected_on_every_value_tried_committed += 1;
+                    gap = Some("rejected-on-every-value-tried");
+                } else {
+                    wrong.push(format!(
+                        "MSBuild rejects it whatever `B` holds and returns from `{chain}` on no \
+                         `B`, and the walk committed {:?}",
+                        cell.ours
+                    ));
+                }
             }
         }
         if let Some(gap) = gap {

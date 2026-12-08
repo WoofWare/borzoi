@@ -889,7 +889,8 @@ const PAST_EVERY_INDEX: &str = "1.2.3.4\t1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4;1.2.3.4
 /// values, so one that returns on some value models every step. One that
 /// returns on none is a failure that rests on no value, which declines one
 /// whose throw only a value outside the sample gets past
-/// (``$(B.Split(`/`)[1])``, #1388).
+/// (``$(B.Split(`/`)[1])``, #1388), and one that returns only where two
+/// doubted names differ, since each value tried binds them all (#1399).
 ///
 /// Asked on a copy of the walk's whole table, the doubted names it names
 /// bound to each value: every other read, an intrinsic's implicit one among
