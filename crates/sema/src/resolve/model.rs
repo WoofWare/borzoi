@@ -3718,7 +3718,10 @@ pub struct OpenTrace {
     /// Source range of the whole `open …` declaration.
     pub range: TextRange,
     /// The opened path, `idText`-normalised (`["TypeEquality"]`; the type's
-    /// path for an `open type`). Empty for `open global` or an unparsed target.
+    /// path for an `open type`), past a leading `global` marker, which is not
+    /// a segment (an escaped ``` ``global`` ``` is). Empty for a bare
+    /// `global`, an `open type` target that is not a plain long identifier,
+    /// or an unparsed target.
     pub path: Vec<String>,
     /// Whether this is an `open type …` (vs a plain `open <path>`).
     pub is_type: bool,
