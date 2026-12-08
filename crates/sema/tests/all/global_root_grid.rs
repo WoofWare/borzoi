@@ -803,7 +803,9 @@ enum BarePosition {
     Downcast,
     /// `interface global`, an interface implementation.
     Interface,
-    /// `exception E = global`, an exception abbreviation.
+    /// `exception E = global`, an exception abbreviation. What the walk does
+    /// with `E` is not this table's: it defines `E` whatever the target
+    /// names, where FCS defines it only for an exception (#1403).
     ExceptionAbbrev,
     /// `1.0<global>`, a unit of measure.
     Measure,

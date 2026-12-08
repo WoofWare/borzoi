@@ -1150,7 +1150,10 @@ impl<'a> Resolver<'a> {
                         // An in-project / project-shadowed / exotic target whose
                         // statics we cannot enumerate (or an abbreviation marker,
                         // filtered above): nothing is modelled, so bare-name
-                        // resolution stays conservative.
+                        // resolution stays conservative. A bare `global`, which
+                        // FCS rejects and opens nothing for, lands here too and
+                        // hides the bindings before it: a sound over-decline in
+                        // a file FCS rejects (#1402).
                         None => {
                             self.scope.opacity.raise_value();
                             self.scope.open_generation += 1;
