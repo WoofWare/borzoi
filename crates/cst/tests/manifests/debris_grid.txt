@@ -14,9 +14,6 @@
 -> foo ; [<A>]⏎    x | divergent
 -> foo ;; )⏎    let inner = 1 | divergent
 -> foo ;; )⏎    x | divergent
--> foo ;; begin | divergent
--> foo ;; begin | loses `let after = a`
--> foo ;; begin⏎    x | divergent
 -> foo [<A>] ;;⏎    let inner = 1 | divergent
 -> foo [<A>] ;;⏎    x | divergent
 -> foo [<A>] ;⏎    let inner = 1 | divergent
@@ -61,14 +58,8 @@ _ foo -> ;⏎    let inner = 1 | divergent
 _ foo -> ;⏎    x | divergent
 _ foo ; )⏎    let inner = 1 | divergent
 _ foo ; )⏎    x | divergent
-_ foo ; begin | divergent
-_ foo ; begin | loses `let after = a`
-_ foo ; begin⏎    x | divergent
 _ foo ;; )⏎    let inner = 1 | divergent
 _ foo ;; )⏎    x | divergent
-_ foo ;; begin | divergent
-_ foo ;; begin | loses `let after = a`
-_ foo ;; begin⏎    x | divergent
 _ foo [<A>] ;;⏎    let inner = 1 | divergent
 _ foo [<A>] ;;⏎    x | divergent
 _ foo [<A>] ;⏎    let inner = 1 | divergent
@@ -726,7 +717,6 @@ member foo ; [<A>]⏎    x | divergent
 member foo ; begin end | divergent
 member foo ; begin end⏎    let inner = 1 | divergent
 member foo ; begin end⏎    x | divergent
-member foo ; begin | divergent
 member foo ; begin⏎    let inner = 1 | divergent
 member foo ; begin⏎    x | divergent
 member foo ; let y = 1 | divergent
@@ -784,7 +774,6 @@ member foo ;; [<A>]⏎    x | divergent
 member foo ;; begin end | divergent
 member foo ;; begin end⏎    let inner = 1 | divergent
 member foo ;; begin end⏎    x | divergent
-member foo ;; begin | divergent
 member foo ;; begin⏎    let inner = 1 | divergent
 member foo ;; begin⏎    x | divergent
 member foo ;; let y = 1 | divergent
@@ -942,7 +931,6 @@ override foo ; [<A>]⏎    x | divergent
 override foo ; begin end | divergent
 override foo ; begin end⏎    let inner = 1 | divergent
 override foo ; begin end⏎    x | divergent
-override foo ; begin | divergent
 override foo ; begin⏎    let inner = 1 | divergent
 override foo ; begin⏎    x | divergent
 override foo ; let y = 1 | divergent
@@ -1000,7 +988,6 @@ override foo ;; [<A>]⏎    x | divergent
 override foo ;; begin end | divergent
 override foo ;; begin end⏎    let inner = 1 | divergent
 override foo ;; begin end⏎    x | divergent
-override foo ;; begin | divergent
 override foo ;; begin⏎    let inner = 1 | divergent
 override foo ;; begin⏎    x | divergent
 override foo ;; let y = 1 | divergent
@@ -1090,14 +1077,8 @@ private foo -> ;⏎    let inner = 1 | divergent
 private foo -> ;⏎    x | divergent
 private foo ; )⏎    let inner = 1 | divergent
 private foo ; )⏎    x | divergent
-private foo ; begin | divergent
-private foo ; begin | loses `let after = a`
-private foo ; begin⏎    x | divergent
 private foo ;; )⏎    let inner = 1 | divergent
 private foo ;; )⏎    x | divergent
-private foo ;; begin | divergent
-private foo ;; begin | loses `let after = a`
-private foo ;; begin⏎    x | divergent
 private foo [<A>] ;;⏎    let inner = 1 | divergent
 private foo [<A>] ;;⏎    x | divergent
 private foo [<A>] ;⏎    let inner = 1 | divergent

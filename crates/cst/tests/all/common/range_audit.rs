@@ -490,12 +490,53 @@ pub(super) fn impl_decl_ast_range(decl: &ModuleDecl) -> Range<usize> {
         ModuleDecl::HashDirective(hash) => hash_directive_source_range(hash.syntax()),
         ModuleDecl::Exception(exception) => exception_decl_source_range(exception),
         ModuleDecl::Let(let_decl) => let_decl_source_range(let_decl),
+        ModuleDecl::Expr(expr) => {
+            let mut range = node_source_range(expr.syntax());
+            range.start = unclosed_begin_body_start(expr.syntax()).unwrap_or(range.start);
+            range
+        }
         _ => node_source_range(decl.syntax()),
     };
     if let Some(end) = impl_decl_range_end_override(decl) {
         range.end = range.end.min(end);
     }
     node_ast_range_from_source_range(decl.syntax(), range, impl_decl_owns_xml_doc(decl), false)
+}
+
+/// Where FCS starts a declaration whose first token is a `begin` left
+/// unclosed: at the start of the `begin`'s body. FCS recovers the `begin`
+/// with `BEGIN typedSequentialExpr recover` (`pars.fsy`), whose tree is
+/// `exprFromParseError body`, ranged over the body alone, and the
+/// declaration's range is its expression's. A body that itself starts with an
+/// unclosed `begin` starts where that one's body does. `None` when the
+/// declaration does not start with an unclosed `begin`.
+fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
+    let first_token = |node: &SyntaxNode| {
+        node.descendants_with_tokens()
+            .filter_map(|el| el.into_token())
+            .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
+    };
+    let mut start = None;
+    let mut first = first_token(decl)?;
+    while first.kind() == SyntaxKind::BEGIN_TOK {
+        let paren = first.parent()?;
+        let closed = paren
+            .children_with_tokens()
+            .filter_map(|el| el.into_token())
+            .any(|t| t.kind() == SyntaxKind::END_TOK && !t.text_range().is_empty());
+        if paren.kind() != SyntaxKind::PAREN_EXPR || closed {
+            break;
+        }
+        let Some(body) = paren.children().next() else {
+            break;
+        };
+        start = Some(node_source_range(&body).start);
+        let Some(next) = first_token(&body) else {
+            break;
+        };
+        first = next;
+    }
+    start
 }
 
 pub(super) fn sig_decl_ast_range(decl: &SigDecl) -> Range<usize> {

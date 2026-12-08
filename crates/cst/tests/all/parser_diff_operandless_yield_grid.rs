@@ -63,8 +63,7 @@ const POSITIONS: &[&str] = &[
 /// Further expression contexts around a position, so the rule is graded
 /// beyond the three positions above: binders, control flow, a lambda, an
 /// assignment, the prefix keywords and the prefix operators (whose operand
-/// FCS never lets a keyword be). An unclosed `begin` is left out: its
-/// recovered tree diverges from FCS's whatever its body (#1373).
+/// FCS never lets a keyword be), and the unclosed openers.
 const CONTEXTS: &[&str] = &[
     "@",
     "fun x -> @",
@@ -84,6 +83,7 @@ const CONTEXTS: &[&str] = &[
     "for i in 1..2 do @",
     "do @",
     "(@",
+    "begin @",
     "[@",
     "seq { @",
 ];
