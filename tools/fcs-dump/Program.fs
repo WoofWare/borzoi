@@ -6531,9 +6531,10 @@ let private sdkScriptName = "fcs-dump-sdk.fsx"
 ///
 /// Made from that directory alone, reading no source, so a batch's answer for
 /// one path depends on no other path it was given. `sdkOptions` holds the
-/// resolutions this child made, by directory. A resolution depends on the
-/// directory and on the SDK pinned there (a `global.json`), never on a
-/// request. FCS itself holds the pin it read for each directory for the
+/// resolutions this child made, keyed by that directory, which is the one
+/// argument of the resolution that varies (the script's name and its empty
+/// source are fixed). A resolution depends on the directory and on the SDK
+/// pinned there (a `global.json`), never on a request. FCS itself holds the pin it read for each directory for the
 /// process's life, as it does for every resident op, so an environment whose
 /// pin changes under a running child is outside what any of them answers.
 /// Within that, a held resolution is the one a fresh child would make. A
@@ -6541,7 +6542,10 @@ let private sdkScriptName = "fcs-dump-sdk.fsx"
 ///
 /// A check with these options reads nothing a script's `#r`, `#load` or `#I`
 /// names, so each path batch refuses a source that holds one
-/// ([`refuseReferenceDirectives`]).
+/// ([`refuseReferenceDirectives`]). It reads a source, script or not, as fsc
+/// compiles it, with the `EDITING` symbol FCS defines for every check and
+/// without `INTERACTIVE`: an `#if INTERACTIVE` branch is inactive, and what it
+/// alone declares is unbound.
 let private singleFileOptions
     (checker: FSharpChecker)
     (sdkOptions: System.Collections.Generic.Dictionary<string, FSharpProjectOptions>)
