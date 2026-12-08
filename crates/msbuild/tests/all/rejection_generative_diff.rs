@@ -2069,9 +2069,6 @@ struct RefusedCell {
     /// MSBuild rejects it, and every project with `B` written as each value
     /// of [`values_tried_for_b`] instead.
     rejects_whatever: bool,
-    /// The generated names whose read the walk does not hold exact: as at the
-    /// site, since nothing after it writes them.
-    unsure: Vec<&'static str>,
 }
 
 const REFUSED_NAMES: [&str; 7] = ["A", "B", "C", "P", "U", "R", "After"];
@@ -2122,10 +2119,6 @@ impl RefusedGrader {
                 read => read.value().map(|v| ((*name).to_owned(), v.to_owned())),
             })
             .collect();
-        let unsure = ["A", "B", "C", "P", "U"]
-            .into_iter()
-            .filter(|name| !parsed.property(name).is_exact())
-            .collect();
         let theirs = self.msbuild(&xml);
         RefusedCell {
             xml,
@@ -2133,7 +2126,6 @@ impl RefusedGrader {
             ours,
             theirs,
             rejects_whatever: false,
-            unsure,
         }
     }
 
@@ -2304,30 +2296,36 @@ fn refused_chain_sweep(rng: &mut SplitMix64, cases: usize) -> (ChainCensus, Vec<
             census.rejected_withdrawn += usize::from(cell.rejects_whatever);
         } else {
             // Committed, and MSBuild rejects: wrong (as `wrong` holds), unless
-            // the condition names item metadata, outside the grammar the walk
-            // parses whatever it reads (#1095), or reads a name whose read the
-            // walk does not hold exact, and the rejection rests on what
-            // another judgement owns.
+            // the rejection rests on an open gap, each told from the input's
+            // spelling and MSBuild's answers alone: a condition naming item
+            // metadata, outside the grammar the walk parses (#1095); one that
+            // MSBuild evaluates with `B` holding some value tried (#1201); one
+            // that reads `B` or `U`, from whose chain MSBuild returns on some
+            // `B` (#1201 or #1377). None excuses a value the walk commits of
+            // `B` or `U` themselves, the names the excuse rests on.
             let reads = property_references(&condition);
-            if condition.contains("%(") {
+            let claims_uncertain = cell.ours.iter().any(|(name, _)| name == "B" || name == "U");
+            if claims_uncertain {
+                // `wrong` holds certain-implies-exact's verdict.
+            } else if condition.contains("%(") {
                 wrong.clear();
                 census.metadata_in_condition_committed += 1;
                 gap = Some("metadata-in-condition");
-            } else if reads.iter().any(|name| cell.unsure.contains(name)) {
+            } else if !cell.rejects_whatever {
                 wrong.clear();
-                if !cell.rejects_whatever {
-                    census.rejected_on_a_value_committed += 1;
-                    gap = Some("rejected-on-a-value");
-                } else if grader.returns_on_some_value(A, &chain) {
-                    census.rejected_on_every_value_tried_committed += 1;
-                    gap = Some("rejected-on-every-value-tried");
-                } else {
-                    wrong.push(format!(
-                        "MSBuild rejects it whatever `B` holds and returns from `{chain}` on no \
-                         `B`, and the walk committed {:?}",
-                        cell.ours
-                    ));
-                }
+                census.rejected_on_a_value_committed += 1;
+                gap = Some("rejected-on-a-value");
+            } else if (reads.contains(&"B") || reads.contains(&"U"))
+                && grader.returns_on_some_value(A, &chain)
+            {
+                wrong.clear();
+                census.rejected_on_every_value_tried_committed += 1;
+                gap = Some("rejected-on-every-value-tried");
+            } else {
+                wrong.push(format!(
+                    "MSBuild rejects it whatever `B` holds, and the condition reads no uncertain \
+                     name or MSBuild returns from `{chain}` on no `B`"
+                ));
             }
         }
         if let Some(gap) = gap {
