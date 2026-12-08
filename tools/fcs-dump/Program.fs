@@ -6520,6 +6520,71 @@ let private projectScriptOptions
     =
     scriptOptionsAs checker (sharedScriptPath firstPath firstText) firstText otherFlags
 
+/// The file name the empty script of [`singleFileOptions`] stands under.
+let private sdkScriptName = "fcs-dump-sdk.fsx"
+
+/// The options of a path batch's check of the file `absolute` alone, as the
+/// project `projectFile` beside it, or why there are none: the compiler
+/// switches of script resolution of an empty script named [`sdkScriptName`]
+/// in `absolute`'s SDK-resolution directory ([`sdkResolutionDir`]), which are
+/// the SDK's references and flags, plus `BORZOI_FCS_EXTRA_REFS`.
+///
+/// Made from that directory alone, reading no source, so a batch's answer for
+/// one path depends on no other path it was given. `sdkOptions` holds the
+/// resolutions this child made, keyed by that directory, which is the one
+/// argument of the resolution that varies (the script's name and its empty
+/// source are fixed). A resolution depends on the directory and on the SDK
+/// pinned there (a `global.json`), never on a request. FCS itself holds the pin it read for each directory for the
+/// process's life, as it does for every resident op, so an environment whose
+/// pin changes under a running child is outside what any of them answers.
+/// Within that, a held resolution is the one a fresh child would make. A
+/// failed resolution is not held.
+///
+/// A check with these options reads nothing a script's `#r`, `#load` or `#I`
+/// names, so each path batch refuses a source that holds one
+/// ([`refuseReferenceDirectives`]). It reads a source, script or not, as fsc
+/// compiles it, with the `EDITING` symbol FCS defines for every check and
+/// without `INTERACTIVE`: an `#if INTERACTIVE` branch is inactive, and what it
+/// alone declares is unbound.
+let private singleFileOptions
+    (checker: FSharpChecker)
+    (sdkOptions: System.Collections.Generic.Dictionary<string, FSharpProjectOptions>)
+    (absolute: string)
+    (projectFile: string)
+    : Result<FSharpProjectOptions, string> =
+    let dir = Option.ofObj (Path.GetDirectoryName absolute) |> Option.defaultValue "."
+    let resolutionDir = sdkResolutionDir dir
+    let resolved =
+        match sdkOptions.TryGetValue resolutionDir with
+        | true, held -> Ok held
+        | false, _ ->
+            let scriptOpts, scriptDiags =
+                scriptOptionsAs checker (Path.Combine(resolutionDir, sdkScriptName)) "" [||]
+            let blocking =
+                scriptDiags
+                |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+            if List.isEmpty blocking then
+                sdkOptions[resolutionDir] <- scriptOpts
+                Ok scriptOpts
+            else
+                blocking
+                |> List.map (fun d -> sprintf "FS%04d: %s" d.ErrorNumber d.Message)
+                |> String.concat "; "
+                |> sprintf "reference resolution failed: %s"
+                |> Error
+    match resolved with
+    | Error message -> Error message
+    | Ok scriptOpts ->
+        Ok
+            { scriptOpts with
+                ProjectFileName = Path.Combine(dir, projectFile)
+                SourceFiles = [| absolute |]
+                OtherOptions =
+                    scriptOpts.OtherOptions
+                    |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/"))
+                    |> fun s -> Array.append s (extraRefArgs ())
+                UseScriptResolutionRules = false }
+
 /// The hash directives fsc acts on in a source (`ProcessMetaCommandsFromInput`):
 /// in a script, those at the top of the file and at the top of each module
 /// or namespace. One in a nested module is ignored (FS0236), and in a source
@@ -6542,39 +6607,31 @@ let private processedHashDirectives (input: ParsedInput) : ParsedHashDirective l
 /// build reads one of these is outside what the check describes.
 let private sourceReferenceDirectives = set [ "r"; "reference"; "load"; "I"; "i" ]
 
+/// Refuse the source `path`, whose check parsed it as `input`, if it holds a
+/// directive in [`sourceReferenceDirectives`] that fsc acts on
+/// ([`processedHashDirectives`]): the check reads only the references and
+/// sources its options name, and none of what such a directive names.
+let private refuseReferenceDirectives (path: string) (input: ParsedInput) =
+    match
+        processedHashDirectives input
+        |> List.tryFind (fun (ParsedHashDirective(ident, _, _)) -> sourceReferenceDirectives.Contains ident)
+    with
+    | Some(ParsedHashDirective(ident, _, _)) ->
+        failwithf "%s holds #%s, which names code the check does not read" path ident
+    | None -> ()
+
 /// Tolerant batch sibling of [`dumpAttrs`], for the generative and corpus
 /// attribute differentials (one resident child, many snippets — .NET startup
 /// paid once). Reads source paths from stdin, one per line; for each,
-/// type-checks it in isolation with the SDK reference set harvested once (by
-/// script resolution on the first usable path, plus `BORZOI_FCS_EXTRA_REFS`)
-/// and emits one compact JSON line `{ Path, Ok, Error, Attrs, Errors }` with
+/// type-checks it in isolation against the SDK reference set
+/// ([`singleFileOptions`]) and emits one compact JSON line
+/// `{ Path, Ok, Error, Attrs, Errors }` with
 /// the same per-attribute shape as `attrs`. Never aborts on a type error —
 /// `Errors` carries them, exactly as the single-file op does.
 let private dumpAttrsBatchCore () =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create())
-
-    let mutable baseOpts: FSharpProjectOptions option = None
-    let mutable switches: string[] = [||]
-
-    let ensureRefs (absolute: string) =
-        if baseOpts.IsNone then
-            try
-                let t = SourceText.ofString (readRegularText absolute)
-
-                let so, _ =
-                    checker.GetProjectOptionsFromScript(
-                        absolute, t, assumeDotNetFramework = false, useSdkRefs = true)
-                    |> Async.RunSynchronously
-
-                baseOpts <- Some so
-
-                switches <-
-                    so.OtherOptions
-                    |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/"))
-                    |> fun s -> Array.append s (extraRefArgs ())
-            with _ ->
-                ()
+    let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
 
@@ -6583,37 +6640,28 @@ let private dumpAttrsBatchCore () =
 
         if path <> "" then
             let absolute = Path.GetFullPath path
-            ensureRefs absolute
 
             let json =
                 try
-                    match baseOpts with
-                    | None ->
+                    match singleFileOptions checker sdkOptions absolute "fcs-dump-attrs.fsproj" with
+                    | Error message ->
                         JsonSerializer.Serialize(
                             {| Path = path
                                Ok = false
-                               Error = "reference resolution failed"
+                               Error = message
                                Attrs = ([||]: obj[])
                                Errors = ([||]: obj[]) |},
                             options
                         )
-                    | Some opts0 ->
+                    | Ok projOpts ->
                         let sourceText = SourceText.ofString (readRegularText absolute)
-
-                        let dir =
-                            Option.ofObj (Path.GetDirectoryName absolute) |> Option.defaultValue "."
-
-                        let projOpts =
-                            { opts0 with
-                                ProjectFileName = Path.Combine(dir, "fcs-dump-attrs.fsproj")
-                                SourceFiles = [| absolute |]
-                                OtherOptions = switches
-                                UseScriptResolutionRules = false }
 
                         let parseResults, checkAnswer =
                             checker.ParseAndCheckFileInProject(
                                 absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-attrs-batch")
                             |> Async.RunSynchronously
+
+                        refuseReferenceDirectives absolute parseResults.ParseTree
 
                         match checkAnswer with
                         | FSharpCheckFileAnswer.Succeeded r ->
@@ -6801,13 +6849,7 @@ let private refuseUndescribedSources (paths: string[]) (textOf: string -> string
                     sprintf "%s may hold a line directive, which moves the ranges the project check reports to another place than the text" path
                 )
             )
-        match
-            processedHashDirectives (parsed path)
-            |> List.tryFind (fun (ParsedHashDirective(ident, _, _)) -> sourceReferenceDirectives.Contains ident)
-        with
-        | Some(ParsedHashDirective(ident, _, _)) ->
-            failwithf "%s holds #%s, which names code the project check does not read" path ident
-        | None -> ()
+        refuseReferenceDirectives path (parsed path)
 
 /// `projOpts` with each reference (`-r:`) named by its full path, so that a
 /// path is one key however a request spells it
@@ -8049,9 +8091,9 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
 
 /// Tolerant, per-file census driver for the Phase-3 scoping measurement
 /// (`crates/sema/tests/uses_census.rs`). Reads source paths from stdin, one per
-/// line, and for each type-checks it *in isolation* as a single-file project —
-/// reusing the SDK reference set harvested once (by script resolution on the
-/// first usable path) — then emits one compact JSON line
+/// line, and for each type-checks it *in isolation* as a single-file project
+/// against the SDK reference set ([`singleFileOptions`]), then emits one
+/// compact JSON line
 /// `{ Path, Ok, Error, HasCheckErrors, References, Uses: [classified-use] }`.
 ///
 /// `References` is every assembly the file was checked against (the `-r:`
@@ -8070,65 +8112,35 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
 let private dumpUsesCensusBatchCore () =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create())
-
-    // Harvested lazily from the first path that resolves: the SDK `-r:` switches
-    // (FSharp.Core + the runtime) plus any `BORZOI_FCS_EXTRA_REFS`. Reused
-    // for every file so the expensive script resolution runs at most once.
-    let mutable baseOpts: FSharpProjectOptions option = None
-    let mutable switches: string[] = [||]
-    let mutable references: string[] = [||]
-    let ensureRefs (absolute: string) =
-        if baseOpts.IsNone then
-            try
-                let t = SourceText.ofString (readRegularText absolute)
-                let so, _ =
-                    checker.GetProjectOptionsFromScript(
-                        absolute, t, assumeDotNetFramework = false, useSdkRefs = true)
-                    |> Async.RunSynchronously
-                baseOpts <- Some so
-                switches <-
-                    so.OtherOptions
-                    |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/"))
-                    |> fun s -> Array.append s (extraRefArgs ())
-                references <-
-                    switches
-                    |> Array.filter (fun o -> o.StartsWith "-r:")
-                    |> Array.map (fun o -> o.Substring 3)
-            with _ ->
-                ()
+    let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
         let path = (Option.ofObj line |> Option.defaultValue "").Trim()
         if path <> "" then
             let absolute = Path.GetFullPath path
-            ensureRefs absolute
             let json =
                 try
-                    match baseOpts with
-                    | None ->
+                    match singleFileOptions checker sdkOptions absolute "fcs-dump-census.fsproj" with
+                    | Error message ->
                         JsonSerializer.Serialize(
                             {| Path = path
                                Ok = false
-                               Error = "reference resolution failed"
+                               Error = message
                                HasCheckErrors = false
                                References = ([||]: string[])
                                Uses = ([||]: obj[]) |}, options)
-                    | Some opts0 ->
+                    | Ok projOpts ->
+                        let references =
+                            projOpts.OtherOptions
+                            |> Array.filter (fun o -> o.StartsWith "-r:")
+                            |> Array.map (fun o -> o.Substring 3)
                         let sourceText = SourceText.ofString (readRegularText absolute)
-                        let dir =
-                            Option.ofObj (Path.GetDirectoryName absolute)
-                            |> Option.defaultValue "."
-                        let projOpts =
-                            { opts0 with
-                                ProjectFileName = Path.Combine(dir, "fcs-dump-census.fsproj")
-                                SourceFiles = [| absolute |]
-                                OtherOptions = switches
-                                UseScriptResolutionRules = false }
-                        let _parse, checkAnswer =
+                        let parseResults, checkAnswer =
                             checker.ParseAndCheckFileInProject(
                                 absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-census")
                             |> Async.RunSynchronously
+                        refuseReferenceDirectives absolute parseResults.ParseTree
                         match checkAnswer with
                         | FSharpCheckFileAnswer.Succeeded r ->
                             let hasCheckErrors =
@@ -9969,8 +9981,8 @@ let private fileBatch () =
 /// Tolerant, per-file census driver for the Phase-3 *type* scoping measurement
 /// (`crates/sema/tests/types_census.rs`) — the type-side sibling of
 /// [`dumpUsesCensusBatchCore`]. Reads source paths from stdin, one per line, and
-/// for each type-checks it *in isolation* (reusing the SDK reference set
-/// harvested once) with `keepAssemblyContents`, then emits one compact JSON line
+/// for each type-checks it *in isolation* (against the SDK reference set,
+/// [`singleFileOptions`]) with `keepAssemblyContents`, then emits one compact JSON line
 /// `{ Path, Ok, Error, Exprs: [{ Range, Kind, Type }] }`, plus `Unconverted` (see
 /// [`UnconvertedDeclaration`]) when the check succeeded.
 ///
@@ -9982,55 +9994,29 @@ let private fileBatch () =
 let private dumpTypesCensusBatchCore () =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create(keepAssemblyContents = true))
-
-    let mutable baseOpts: FSharpProjectOptions option = None
-    let mutable switches: string[] = [||]
-    let ensureRefs (absolute: string) =
-        if baseOpts.IsNone then
-            try
-                let t = SourceText.ofString (readRegularText absolute)
-                let so, _ =
-                    checker.GetProjectOptionsFromScript(
-                        absolute, t, assumeDotNetFramework = false, useSdkRefs = true)
-                    |> Async.RunSynchronously
-                baseOpts <- Some so
-                switches <-
-                    so.OtherOptions
-                    |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/"))
-                    |> fun s -> Array.append s (extraRefArgs ())
-            with _ ->
-                ()
+    let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
         let path = (Option.ofObj line |> Option.defaultValue "").Trim()
         if path <> "" then
             let absolute = Path.GetFullPath path
-            ensureRefs absolute
             let json =
                 try
-                    match baseOpts with
-                    | None ->
+                    match singleFileOptions checker sdkOptions absolute "fcs-dump-types-census.fsproj" with
+                    | Error message ->
                         JsonSerializer.Serialize(
                             {| Path = path
                                Ok = false
-                               Error = "reference resolution failed"
+                               Error = message
                                Exprs = ([||]: obj[]) |}, options)
-                    | Some opts0 ->
+                    | Ok projOpts ->
                         let sourceText = SourceText.ofString (readRegularText absolute)
-                        let dir =
-                            Option.ofObj (Path.GetDirectoryName absolute)
-                            |> Option.defaultValue "."
-                        let projOpts =
-                            { opts0 with
-                                ProjectFileName = Path.Combine(dir, "fcs-dump-types-census.fsproj")
-                                SourceFiles = [| absolute |]
-                                OtherOptions = switches
-                                UseScriptResolutionRules = false }
-                        let _parse, checkAnswer =
+                        let parseResults, checkAnswer =
                             checker.ParseAndCheckFileInProject(
                                 absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-types-census")
                             |> Async.RunSynchronously
+                        refuseReferenceDirectives absolute parseResults.ParseTree
                         match checkAnswer with
                         | FSharpCheckFileAnswer.Succeeded r ->
                             match r.ImplementationFile with
