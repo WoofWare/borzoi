@@ -102,7 +102,7 @@ fn only_rooting_spells_the_root_marker() {
     assert!(
         offenders.is_empty(),
         "these files spell F#'s root marker `global`; ask `rooting.rs` \
-         (`split_root`, `is_root_marker`) instead of restating its rule:\n{}",
+         (`split_root`) instead of restating its rule:\n{}",
         offenders.join("\n")
     );
 }

@@ -17,19 +17,19 @@ use super::model::{
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
 use super::path_set::PathSet;
-use super::rooting::{Rooting, is_root_marker, split_root};
+use super::rooting::{BareMarker, Rooting, relative_single, split_root};
 use super::state::{Frame, OpenGroup, OpenInterpretation, Resolver, ShorteningPrefix};
 use super::unknowables::Unknowable;
 use super::{attrs_auto_open, id_text, is_type_augmentation, single_ident, type_long_ident_path};
 
 /// The path from the root a `type global.Demo.Calc with` head names: its
 /// identifiers after a leading `global` marker, when any follow
-/// ([`split_root`]).
+/// ([`split_root`]). A bare `global` roots nothing.
 fn rooted_head_path(li: &LongIdent) -> Option<Vec<String>> {
     let idents: Vec<SyntaxToken> = li.idents().collect();
     match split_root(&idents) {
-        (Rooting::Rooted, read) => Some(read.iter().map(|t| id_text(t).to_string()).collect()),
-        (Rooting::Relative, _) => None,
+        Ok((Rooting::Rooted, read)) => Some(read.iter().map(|t| id_text(t).to_string()).collect()),
+        Ok((Rooting::Relative, _)) | Err(BareMarker) => None,
     }
 }
 
@@ -506,15 +506,11 @@ impl<'a> Resolver<'a> {
                     // so `module X = X` cannot resolve to itself.
                     let target = a.long_id().and_then(|li| {
                         let idents: Vec<SyntaxToken> = li.idents().collect();
-                        let mut rhs: Vec<String> =
-                            idents.iter().map(|t| id_text(t).to_string()).collect();
-                        // A bare `global` is the marker here too, so the
-                        // target is the root's empty path (#1375).
-                        let rooted = idents.first().is_some_and(is_root_marker);
-                        if rooted {
-                            rhs.remove(0);
-                        }
-                        self.resolved_project_module(&rhs, rooted)
+                        // A bare `global` names no module: no target.
+                        let (rooting, read) = split_root(&idents).ok()?;
+                        let rhs: Vec<String> =
+                            read.iter().map(|t| id_text(t).to_string()).collect();
+                        self.resolved_project_module(&rhs, rooting == Rooting::Rooted)
                     });
                     // The alias is cross-file-resolvable only with a real root (an
                     // anonymous-root alias is not in `nested_module_exports`, so an
@@ -937,14 +933,17 @@ impl<'a> Resolver<'a> {
                     // when none shadows it, or a later shadowing value (F# then
                     // type-errors, a Phase-4 concern, but the *name* still
                     // resolves to the value). A multi-segment / assembly target
-                    // (`exception E = System.Exception`) is filtered out by
-                    // `single_ident` and left deferred until assembly resolution
-                    // covers it. FCS's symbol-use dump does not emit the target
-                    // as a use, so this is a navigation bonus over the
-                    // differential oracle (never checked by the corpus); direct
-                    // tests pin it.
-                    if let Some(target) = exn.abbrev_path().and_then(single_ident) {
-                        self.resolve_name_use(&target, false);
+                    // (`exception E = System.Exception`) is left deferred until
+                    // assembly resolution covers it, and a bare `global` names
+                    // nothing ([`split_root`]). FCS's symbol-use dump does not
+                    // emit the target as a use, so this is a navigation bonus
+                    // over the differential oracle (never checked by the
+                    // corpus); direct tests pin it.
+                    if let Some(li) = exn.abbrev_path() {
+                        let idents: Vec<SyntaxToken> = li.idents().collect();
+                        if let Some(target) = relative_single(&idents) {
+                            self.resolve_name_use(target, false);
+                        }
                     }
                     // An abbreviation checks its own attributes, but its
                     // target's are not read.
@@ -1042,16 +1041,15 @@ impl<'a> Resolver<'a> {
                         .and_then(|t| type_long_ident_path(&t))
                         .unwrap_or_default()
                 } else if let Some(li) = open.long_ident() {
-                    // Drop a leading `global` marker ([`is_root_marker`]) so the
+                    // Drop a leading `global` marker ([`split_root`]) so the
                     // traced path is the namespace/module actually opened — the
-                    // same normalisation the plain-open branch below applies.
+                    // same normalisation the plain-open branch below applies. A
+                    // bare `global` opens nothing, so traces an empty path.
                     let idents: Vec<SyntaxToken> = li.idents().collect();
-                    let rooted = idents.first().is_some_and(is_root_marker);
-                    idents
-                        .iter()
-                        .skip(usize::from(rooted))
-                        .map(|t| id_text(t).to_string())
-                        .collect()
+                    match split_root(&idents) {
+                        Ok((_, read)) => read.iter().map(|t| id_text(t).to_string()).collect(),
+                        Err(BareMarker) => Vec::new(),
+                    }
                 } else {
                     Vec::new()
                 };
@@ -1102,13 +1100,13 @@ impl<'a> Resolver<'a> {
                     // the root alone, where tier 3's one-type pick checks
                     // neither that the target is a type rather than a module
                     // nor that one reference alone exports it, so it declines
-                    // (#1362).
+                    // (#1362). A bare `global` names no type, and declines too.
                     match open
                         .ty()
                         .filter(|t| {
                             !matches!(t, Type::LongIdent(t) if t.long_ident().is_some_and(|li| {
                                 let idents: Vec<SyntaxToken> = li.idents().collect();
-                                split_root(&idents).0 == Rooting::Rooted
+                                !matches!(split_root(&idents), Ok((Rooting::Relative, _)))
                             }))
                         })
                         .and_then(|t| type_long_ident_path(&t))
@@ -1152,7 +1150,10 @@ impl<'a> Resolver<'a> {
                         // An in-project / project-shadowed / exotic target whose
                         // statics we cannot enumerate (or an abbreviation marker,
                         // filtered above): nothing is modelled, so bare-name
-                        // resolution stays conservative.
+                        // resolution stays conservative. A bare `global`, which
+                        // FCS rejects and opens nothing for, lands here too and
+                        // hides the bindings before it: a sound over-decline in
+                        // a file FCS rejects (#1402).
                         None => {
                             self.scope.opacity.raise_value();
                             self.scope.open_generation += 1;
@@ -1166,21 +1167,22 @@ impl<'a> Resolver<'a> {
                     self.out.unknowables.raise(Unknowable::UnenumeratedSurface);
                 } else if let Some(li) = open.long_ident() {
                     let idents: Vec<SyntaxToken> = li.idents().collect();
-                    let mut path: Vec<String> =
-                        idents.iter().map(|t| id_text(t).to_string()).collect();
                     // `open global.Demo` ≡ `open Demo` *from the root*: `global` is
                     // F#'s root-namespace qualifier, surfaced by the parser as a
-                    // leading ident. Strip it ([`is_root_marker`]: the raw keyword,
-                    // not an escaped ``global`` identifier). `open global` alone
-                    // strips to empty and opens nothing (#1375). A
+                    // leading ident. Strip it ([`split_root`]: the raw keyword,
+                    // not an escaped ``global`` identifier). A bare `open global`
+                    // names nothing: its path is empty, so it opens nothing. A
                     // `global`-qualified path is *fully rooted*: it must not be
                     // shortened through the enclosing namespace or a prior open, so
                     // `open global.Root` in `namespace N` opens the root `Root`, not
                     // `N.Root`.
-                    let rooted = idents.first().is_some_and(is_root_marker);
-                    if rooted {
-                        path.remove(0);
-                    }
+                    let (rooted, path): (bool, Vec<String>) = match split_root(&idents) {
+                        Ok((rooting, read)) => (
+                            rooting == Rooting::Rooted,
+                            read.iter().map(|t| id_text(t).to_string()).collect(),
+                        ),
+                        Err(BareMarker) => (false, Vec::new()),
+                    };
                     // `open <path>` opens **every** entity its path names — these are
                     // not mutually exclusive (FCS): project modules and namespace
                     // readings (relative *and* as-written root, project and/or
@@ -2230,6 +2232,12 @@ impl Resolver<'_> {
     /// requires qualified access, a declining mark for its name enters scope
     /// here, in both namespaces a case occupies, and an `open` of the module,
     /// here or in a later file, declines the name.
+    ///
+    /// A bare `global` target names no type, so it always takes this path,
+    /// and its mark is published under `global`, the name an escaped
+    /// ``` ``global`` ``` also has, where FCS names the case `` `global` ``:
+    /// a later ``` ``global`` ``` use in its scope declines where FCS binds
+    /// it, a sound over-decline in a file FCS rejects (#1397).
     fn decline_abbreviation_case(&mut self, defn: &TypeDefn) {
         let Some(TypeDefnRepr::Abbrev(abbrev)) = defn.repr() else {
             return;

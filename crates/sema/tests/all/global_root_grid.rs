@@ -44,6 +44,11 @@
 //! cell's verdict at its probe is pinned in
 //! `tests/manifests/global_root_grid.txt`, so a cell that starts or stops
 //! committing moves a line.
+//!
+//! A **bare** marker, a long identifier that is `global` alone, has a table
+//! of its own ([`BarePosition`], [`BareBinder`]): FCS rejects it in every
+//! position and records nothing at it, so we must commit nothing there, even
+//! with a ``` ``global`` ``` binder in scope whose name it shares.
 
 use std::path::Path;
 
@@ -55,10 +60,45 @@ use crate::common::{
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
-use borzoi_cst::syntax::{TextRange, TextSize};
+use borzoi_cst::parser::parse;
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_oracle_harness::manifest::Manifest;
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject, resolve_project_files};
+use borzoi_sema::{
+    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
+    qualified_names, resolve_project_files,
+};
 use std::path::PathBuf;
+
+/// The fold input for implementation files `files`, each carrying what its
+/// parse recovered from ([`SyntaxRecovery::of`]), as the LSP hands them over:
+/// the walk takes the paths a clean parse admits, which
+/// [`SyntaxRecovery::Unretained`] closes.
+fn retained_project(files: &[(&str, &str)]) -> Vec<ProjectFile> {
+    let parsed: Vec<_> = files
+        .iter()
+        .map(|(_, src)| {
+            let p = parse(src);
+            assert!(
+                p.errors.is_empty(),
+                "parse errors in {src:?}: {:?}",
+                p.errors
+            );
+            let recovery = SyntaxRecovery::of(&p);
+            (
+                SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
+                recovery,
+            )
+        })
+        .collect();
+    let srcs: Vec<SourceFile> = parsed.iter().map(|(file, _)| file.clone()).collect();
+    let paths: Vec<PathBuf> = files.iter().map(|(p, _)| PathBuf::from(p)).collect();
+    let qnofs = qualified_names(&srcs, &paths);
+    parsed
+        .into_iter()
+        .zip(qnofs)
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+        .collect()
+}
 
 /// Where the path is written. `{P}` stands for the [`Spelling`]'s qualifier
 /// of `Demo`, and `{M}` for its marker alone, which heads a root-namespace
@@ -762,5 +802,440 @@ fn every_rooted_path_agrees_with_fcs() {
         "global_root_grid",
         &manifest,
         &regenerate("global_root_grid::every_rooted_path"),
+    );
+}
+
+/// Where a **bare** marker is written: a long identifier whose only
+/// identifier is the raw keyword `global`, where it is read. A pattern is not
+/// a position: F# does not parse a bare `global` pattern. Nor is a type
+/// definition's head (`type global = …`), where the marker is a binder, not
+/// a read: the walk interns that type as ``` ``global`` ```, where FCS names
+/// it `` `global` `` (#1416).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BarePosition {
+    /// `(t : global)`.
+    Annotation,
+    /// `typeof<global>`.
+    Typeof,
+    /// `new global ()`.
+    New,
+    /// `inherit global ()`.
+    Inherit,
+    /// `type global with`, an augmentation head.
+    Augmentation,
+    /// `global` as a value.
+    Value,
+    /// `global ()`.
+    Applied,
+    /// `open type global` then `Zero 5`.
+    OpenType,
+    /// `open global` then `Zero 5`.
+    Open,
+    /// `module A = global` then `A.Zero 5`.
+    ModuleAbbrev,
+    /// `[<global>]`.
+    Attribute,
+    /// `:? global`, a type test pattern.
+    TypeTest,
+    /// `:?> global`, a downcast.
+    Downcast,
+    /// `interface global`, an interface implementation.
+    Interface,
+    /// `exception E = global`, an exception abbreviation. What the walk does
+    /// with `E` is not this table's: it defines `E` whatever the target
+    /// names, where FCS defines it only for an exception (#1403).
+    ExceptionAbbrev,
+    /// `1.0<global>`, a unit of measure.
+    Measure,
+    /// `global <- 1`, an assignment.
+    Set,
+    /// `{ global = 1 }`, a record field label.
+    RecordField,
+    /// `type T = global`, a type abbreviation, which FCS reads as a union
+    /// with the one case `global` (`TyconCoreAbbrevThatIsReallyAUnion`, as
+    /// for any single identifier that names no type) and rejects by name.
+    TypeAbbrev,
+}
+
+impl BarePosition {
+    const ALL: [BarePosition; 19] = [
+        BarePosition::Set,
+        BarePosition::RecordField,
+        BarePosition::Annotation,
+        BarePosition::Typeof,
+        BarePosition::New,
+        BarePosition::Inherit,
+        BarePosition::Augmentation,
+        BarePosition::Value,
+        BarePosition::Applied,
+        BarePosition::OpenType,
+        BarePosition::Open,
+        BarePosition::ModuleAbbrev,
+        BarePosition::Attribute,
+        BarePosition::TypeTest,
+        BarePosition::Downcast,
+        BarePosition::Interface,
+        BarePosition::ExceptionAbbrev,
+        BarePosition::Measure,
+        BarePosition::TypeAbbrev,
+    ];
+
+    /// The lines that write the marker, the last `global` in them that is not
+    /// escaped ([`marker_range`]).
+    fn lines(self) -> &'static [&'static str] {
+        match self {
+            BarePosition::Annotation => &["let f (t : global) = t"],
+            BarePosition::Typeof => &["let t = typeof<global>"],
+            BarePosition::New => &["let t = new global ()"],
+            BarePosition::Inherit => &["type D () =", "    inherit global ()"],
+            BarePosition::Augmentation => &[
+                "type global with",
+                "    static member Extra = 1",
+                "    static member Inside () = Hit ()",
+                "let e = ``global``.Extra",
+            ],
+            BarePosition::Value => &["let v = global"],
+            BarePosition::Applied => &["let v = global ()"],
+            BarePosition::OpenType => &["open type global", "let v = Zero 5"],
+            BarePosition::Open => &["open global", "let v = Zero 5"],
+            BarePosition::ModuleAbbrev => &["module A = global", "let v = A.Zero 5"],
+            BarePosition::Attribute => &["[<global>]", "let x = 1"],
+            BarePosition::TypeTest => &["let k (o : obj) = match o with :? global -> 1 | _ -> 0"],
+            BarePosition::Downcast => &["let d (o : obj) = o :?> global"],
+            BarePosition::Interface => &["type J () =", "    interface global"],
+            BarePosition::ExceptionAbbrev => &["exception E = global"],
+            BarePosition::Measure => &["let m = 1.0<global>"],
+            BarePosition::TypeAbbrev => &["type T = global"],
+            BarePosition::Set => &["let s () = global <- 1"],
+            BarePosition::RecordField => &["let r = { global = 1 }"],
+        }
+    }
+
+    /// The diagnostic FCS reports for the marker here: FS1126
+    /// (`nrGlobalUsedOnlyAsFirstName`) wherever it is read as a long
+    /// identifier, FS0883 where it is read as a union case's name, and an
+    /// unknown label where it is read as a record field's, whose name is
+    /// FCS's mangled `` `global` ``, not the ``` ``global`` ``` declared.
+    fn expected_error(self) -> &'static str {
+        match self {
+            BarePosition::TypeAbbrev => "Invalid namespace, module, type or union case name",
+            BarePosition::RecordField => "The record label '`global`' is not defined.",
+            _ => "'global' may only be used as the first name in a qualified path",
+        }
+    }
+
+    /// The later uses that read what the marker's line brought into scope:
+    /// the names an open imports, an abbreviation's member, and an
+    /// augmentation's member and the case its body would see as intrinsic to
+    /// a ``` ``global`` ``` union.
+    fn follow_ups(self) -> &'static [&'static str] {
+        match self {
+            BarePosition::OpenType | BarePosition::Open => &["Zero"],
+            BarePosition::ModuleAbbrev => &["A.Zero"],
+            BarePosition::Augmentation => &["Hit", "``global``.Extra"],
+            _ => &[],
+        }
+    }
+}
+
+/// The ``` ``global`` ``` binder a relative reading of the marker would name:
+/// none, or one of each kind a long identifier's head reaches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BareBinder {
+    None,
+    /// A class ``` ``global`` ``` with a constructor and a static `Zero`,
+    /// which is also an attribute.
+    Type,
+    /// The same class inheriting nothing, whose statics the walk files by
+    /// its name (an `inherit` suppresses that).
+    Class,
+    /// A module ``` ``global`` ``` with a `Zero`.
+    Module,
+    /// A mutable value ``` ``global`` ```.
+    Value,
+    /// A union case ``` ``global`` ```.
+    Case,
+    /// A record field ``` ``global`` ```.
+    Field,
+    /// A union ``` ``global`` ``` requiring qualified access, whose case
+    /// `Hit` only its own members see bare.
+    Union,
+    /// The fixture's class `Bare.global`, with a static `Zero`, put in scope
+    /// by an `open Bare` in the graded file: the referenced type an
+    /// `open type` imports statics from.
+    Referenced,
+}
+
+impl BareBinder {
+    const ALL: [BareBinder; 9] = [
+        BareBinder::None,
+        BareBinder::Type,
+        BareBinder::Class,
+        BareBinder::Module,
+        BareBinder::Value,
+        BareBinder::Case,
+        BareBinder::Field,
+        BareBinder::Union,
+        BareBinder::Referenced,
+    ];
+
+    /// The binder's declaration, at module or namespace level.
+    fn lines(self) -> &'static [&'static str] {
+        match self {
+            BareBinder::None => &[],
+            BareBinder::Type => &[
+                "type ``global`` () =",
+                "    inherit System.Attribute ()",
+                "    static member Zero (x : int) = x",
+            ],
+            BareBinder::Class => &[
+                "type ``global`` () =",
+                "    static member Zero (x : int) = x",
+            ],
+            BareBinder::Module => &["module ``global`` =", "    let Zero (x : int) = x"],
+            BareBinder::Value => &[
+                "[<AutoOpen>]",
+                "module Values =",
+                "    let mutable ``global`` = 1",
+            ],
+            BareBinder::Case => &["type U = ``global`` of unit"],
+            BareBinder::Field => &["type R = { ``global`` : int }"],
+            BareBinder::Union => &[
+                "[<RequireQualifiedAccess>]",
+                "type ``global`` = Hit of unit",
+            ],
+            BareBinder::Referenced => &["open Bare"],
+        }
+    }
+
+    /// Where the binder may be declared: an `open` scopes to its own file.
+    fn places(self) -> &'static [BinderFile] {
+        match self {
+            BareBinder::None | BareBinder::Referenced => &[BinderFile::Same],
+            _ => &[BinderFile::Same, BinderFile::Earlier],
+        }
+    }
+}
+
+/// Where the binder is declared: in the graded file ahead of the marker, or
+/// at the root namespace of an earlier file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BinderFile {
+    Same,
+    Earlier,
+}
+
+/// A file after the marker's that reads ``` ``global`` ``` as a type and as a
+/// value, through an `open` of the marker's module: what the marker's line
+/// put in the module, graded as its follow-ups are.
+const LATER: &str = "module Later\nopen M\nlet lt (v : ``global``) = v\nlet lv = ``global``\n";
+
+/// The range of the last occurrence of `text` in `source`.
+fn last_range(source: &str, text: &str) -> TextRange {
+    let start = source.rfind(text).expect("the text occurs");
+    TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(start + text.len()).unwrap().into(),
+    )
+}
+
+/// The range of the last `global` in `source` that is not escaped: the raw
+/// keyword, not a ``` ``global`` ``` binder or use.
+fn marker_range(source: &str) -> TextRange {
+    let (start, _) = source
+        .rmatch_indices("global")
+        .find(|(at, _)| !source[..*at].ends_with('`'))
+        .expect("the marker");
+    TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(start + "global".len()).unwrap().into(),
+    )
+}
+
+/// A bare `global`, in every position a long identifier is read, with each
+/// kind of ``` ``global`` ``` binder in scope, in the same file or an earlier
+/// one, graded against FCS.
+///
+/// FCS rejects the marker ([`BarePosition::expected_error`]) and records no
+/// use of it, so we must commit nothing there: the bare marker has one
+/// reading, the marker, and every position declines it. Each cell's premise
+/// is that FCS reports that diagnostic and keeps no use at the marker, so a
+/// cell FCS binds fails here rather than grading vacuously.
+///
+/// What is graded is the marker, where every answer but a deferral fails,
+/// and the later uses that read what its line brought into scope
+/// ([`BarePosition::follow_ups`]) or what it put in its module ([`LATER`]),
+/// where every answer but a deferral must agree with one of FCS's records at
+/// its range. The rest of the file is
+/// not: FCS abandons the declaration that holds the error, so it keeps no
+/// record of its other names (the `typeof` in `typeof<global>`), which says
+/// nothing of what they name. Every binder FCS declares, in every file, must
+/// be one the walk interns or declines. Each file carries what its parse
+/// recovered from ([`retained_project`]), as the LSP's do, so the paths a
+/// clean parse admits are walked.
+#[test]
+fn every_bare_marker_declines() {
+    let fixture = ensure_global_root_fixture_built();
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[fsharp_core.as_path(), fixture]);
+
+    let mut cells = Vec::new();
+    for position in BarePosition::ALL {
+        for binder in BareBinder::ALL {
+            for &place in binder.places() {
+                let mut files = Vec::new();
+                let mut graded = vec!["module M"];
+                match place {
+                    BinderFile::Same => graded.extend(binder.lines()),
+                    BinderFile::Earlier => {
+                        let mut earlier = vec!["namespace global"];
+                        earlier.extend(binder.lines());
+                        files.push(("Earlier.fs".to_string(), earlier.join("\n") + "\n"));
+                    }
+                }
+                graded.extend(position.lines());
+                let source = graded.join("\n") + "\n";
+                let probe = marker_range(&source);
+                let follow_ups: Vec<TextRange> = position
+                    .follow_ups()
+                    .iter()
+                    .map(|text| last_range(&source, text))
+                    .collect();
+                files.push(("M.fs".to_string(), source));
+                files.push(("Later.fs".to_string(), LATER.to_string()));
+                cells.push((
+                    position,
+                    format!("{position:?} / {binder:?} / {place:?}"),
+                    files,
+                    probe,
+                    follow_ups,
+                ));
+            }
+        }
+    }
+
+    let mut failures = Vec::new();
+    for (position, label, files, probe, follow_ups) in &cells {
+        let rel: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, s)| (p.as_str(), s.as_str()))
+            .collect();
+        let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
+        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let fcs = parse_fcs_uses_project(&json, &written);
+        let _ = std::fs::remove_dir_all(&root);
+        let probe_idx = written.len() - 2;
+        let later_idx = written.len() - 1;
+
+        let rendered = render_all(&fcs[probe_idx], *probe);
+        let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
+        if rendered != "-"
+            || !errors
+                .iter()
+                .any(|e| e.starts_with(position.expected_error()))
+        {
+            failures.push(format!(
+                "  {label} [PREMISE]\n    FCS:  {rendered}\n    errors: {errors:?}\n    files: {files:?}"
+            ));
+            continue;
+        }
+
+        let proj = resolve_project_files(&retained_project(&rel), &env);
+        failures.extend(unmodelled_project_binder_failures(
+            label, &proj, &written, &fcs,
+        ));
+        let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let overlaps = |range: TextRange, span: TextRange| {
+            range.intersect(span).is_some_and(|i| !i.is_empty())
+        };
+        let later_reads: Vec<TextRange> = LATER
+            .match_indices("``global``")
+            .map(|(at, text)| {
+                TextRange::new(
+                    u32::try_from(at).unwrap().into(),
+                    u32::try_from(at + text.len()).unwrap().into(),
+                )
+            })
+            .collect();
+        for (idx, spans) in [(probe_idx, follow_ups), (later_idx, &later_reads)] {
+            let file = proj.file(idx);
+            for (range, res) in file
+                .resolutions()
+                .iter()
+                .chain(file.attribute_resolutions())
+            {
+                if matches!(res, Resolution::Deferred(_)) {
+                    continue;
+                }
+                // Whatever FCS keeps at the marker in recovery, a definition
+                // included, no answer of ours there is right.
+                if idx == probe_idx && overlaps(*range, *probe) {
+                    failures.push(format!(
+                        "  {label} [COMMITS THE MARKER at {range:?}]\n    ours: {res:?}\n    files: {files:?}"
+                    ));
+                    continue;
+                }
+                if !spans.iter().any(|span| overlaps(*range, *span)) {
+                    continue;
+                }
+                let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+                let covering: Vec<_> = fcs[idx]
+                    .uses
+                    .iter()
+                    .filter(|u| u.start == start && u.end == end)
+                    .collect();
+                if !covering
+                    .iter()
+                    .any(|u| agrees(&env, &proj, &paths, idx, *res, u))
+                {
+                    failures.push(format!(
+                        "  {label} [WRONG in file {idx} at {range:?}]\n    FCS:  {}\n    ours: {res:?}\n    files: {files:?}",
+                        covering
+                            .iter()
+                            .map(|u| render_fcs(Some(u)))
+                            .collect::<Vec<_>>()
+                            .join(" + "),
+                    ));
+                }
+            }
+        }
+    }
+
+    // The escaped spelling's control for [`BareBinder::Referenced`]: an
+    // `open type` of it imports the referenced class's statics, which FCS
+    // binds and we commit, so the bare rows' `Zero` would have a target to
+    // commit to if the marker were read as that class.
+    let source = "module M\nopen Bare\nopen type ``global``\nlet v = Zero 5\n";
+    let rel = [("M.fs", source)];
+    let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
+    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let fcs = parse_fcs_uses_project(&json, &written);
+    let _ = std::fs::remove_dir_all(&root);
+    let zero = last_range(source, "Zero");
+    let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
+    assert!(errors.is_empty(), "FCS rejects the control: {errors:?}");
+    let proj = resolve_project_files(&retained_project(&rel), &env);
+    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let committed = proj.file(0).resolutions().get(&zero).copied();
+    let (start, end) = (usize::from(zero.start()), usize::from(zero.end()));
+    assert!(
+        committed.is_some_and(|res| fcs[0]
+            .uses
+            .iter()
+            .filter(|u| u.start == start && u.end == end)
+            .any(|u| agrees(&env, &proj, &paths, 0, res, u))),
+        "the escaped `open type` control must commit `Zero` as FCS binds it: \
+         ours {committed:?}, FCS {}",
+        render_all(&fcs[0], zero)
+    );
+
+    assert!(
+        failures.is_empty(),
+        "{} failures over {} cells:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n")
     );
 }

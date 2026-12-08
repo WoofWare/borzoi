@@ -21,7 +21,7 @@ use super::model::{
     TypeSlot,
 };
 use super::open_scope::{OpacityLevels, PrefixRef};
-use super::rooting::{Rooting, is_root_marker, split_root};
+use super::rooting::{Rooting, split_root};
 use super::state::{
     ActivePatternShape, AssemblyPath, CaseTier, CrossFileCase, MarkReach, OpenInterpretation,
     RecordedFold, Resolver, SameFileQualified, ScopeEntry, ShadowVeto, ShorteningPrefix,
@@ -3766,8 +3766,16 @@ impl<'a> Resolver<'a> {
         // the referenced-assembly tiers each meet a candidate at the root that
         // FCS may order otherwise (a namespace over a type, an extension
         // member joining a group, #1362), and FCS reads a single identifier
-        // after the marker as the name in scope (#1358).
-        let (rooting, read) = split_root(segments);
+        // after the marker as the name in scope (#1358). A bare `global`
+        // names nothing, so it declines here, before any lookup reads it.
+        let Ok((rooting, read)) = split_root(segments) else {
+            self.defer_with_cause(
+                first.fcs_range(),
+                segments,
+                DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead),
+            );
+            return;
+        };
         let rooted = rooting == Rooting::Rooted;
 
         // A qualified in-file enum case `Color.Red`. The qualifier `Color`
@@ -3965,17 +3973,14 @@ impl<'a> Resolver<'a> {
         // a wrong target.
         let head = &*id_text(first);
 
-        // A raw `global` head is F#'s namespace-root marker, never a value: it
+        // A rooted path's head is F#'s namespace-root marker, never a value: it
         // must not count as a "definite value" even when a same-file `` ``global`` ``
         // binder is in scope (that binder's `idText` normalises to the same text
         // `global`). Excluding it here routes the path through the rooted
         // qualified resolution below — which strips the `global` segment — instead
         // of the intra-file member-access fallback, so the marker never resolves
-        // to the colliding binding. The keyword's token text is the unquoted
-        // `global` (a `` ``global`` `` *use* carries backticks, a distinct
-        // identifier), mirroring the `base` guard above.
-        let head_is_definite_value =
-            !is_root_marker(first) && self.head_case_classification(head) == Some(false);
+        // to the colliding binding.
+        let head_is_definite_value = !rooted && self.head_case_classification(head) == Some(false);
         // …but a definite value takes that total priority only while it still
         // HOLDS FCS's unqualified-name slot: a `type Color` entering the slot
         // later EVICTS it (latest-wins across the value and type namespaces —
@@ -3998,7 +4003,7 @@ impl<'a> Resolver<'a> {
         // head first.
         if !head_is_definite_value
             && !head_staled
-            && !is_root_marker(first)
+            && !rooted
             && self.scope.opacity.dotted().any()
             && let Some(id) = self.type_qualified_case_past_project_opens(
                 &segments
@@ -4362,7 +4367,7 @@ impl<'a> Resolver<'a> {
         // unclassifiable cross-file head stays a value reference — its case-ness is
         // not reachable, the cross-file-case follow-up.)
         let head_is_case = !rest.is_empty() && self.head_case_classification(head) == Some(true);
-        // A raw `global` head reaching the fallback (its rooted path resolved no
+        // A rooted path reaching the fallback (its rooted path resolved no
         // project/assembly target) is the namespace-root *marker*, not a name use:
         // defer it rather than `resolve_name_use`, which would bind it to a
         // colliding `` ``global`` `` value in scope (they share the normalised text
@@ -4374,7 +4379,7 @@ impl<'a> Resolver<'a> {
         // unorderable contest with one (`head_value_slot`) — likewise defers:
         // FCS reads the path as module/type-qualified, so recording member
         // access on the value would be a wrong target (probes M20a/M20e).
-        if head_is_case || is_root_marker(first) || !matches!(head_slot, HeadSlot::Held) {
+        if head_is_case || rooted || !matches!(head_slot, HeadSlot::Held) {
             // Name the guard, so the census does not read a guarded decline as
             // a clean miss. An opaque head is checked first because it is what
             // kept the assembly walk from running at all; the other three are
@@ -4384,7 +4389,7 @@ impl<'a> Resolver<'a> {
                 DeclineCause::OpaqueValueHead
             } else if head_is_case {
                 DeclineCause::CaseQualifierHead
-            } else if is_root_marker(first) {
+            } else if rooted {
                 DeclineCause::GlobalMarkerHead
             } else {
                 DeclineCause::HeadSlotUnordered
@@ -4911,10 +4916,10 @@ impl<'a> Resolver<'a> {
         let [head_seg, quals @ .., type_seg, case_seg] = segments else {
             return SameFileQualified::Miss;
         };
-        // A raw `global` head is the namespace-root marker, never a lexical
-        // module (an escaped ``global`` one reads the same through `id_text`):
-        // the rooted handling owns the path.
-        if is_root_marker(head_seg) {
+        // Only a relative path's head can be a lexical module ([`split_root`]:
+        // an escaped ``global`` one reads the same through `id_text`): the
+        // rooted handling owns a path after the marker.
+        if !matches!(split_root(segments), Ok((Rooting::Relative, _))) {
             return SameFileQualified::Miss;
         }
         let mids: Vec<String> = quals.iter().map(|t| id_text(t).to_string()).collect();
@@ -5943,7 +5948,7 @@ impl<'a> Resolver<'a> {
         if self.scope.opacity.any() {
             // Enumerable project-module opens are checked against the head
             // instead (a pattern head is never a value, so no value test).
-            if segs.first().is_some_and(|t| !is_root_marker(t)) {
+            if matches!(split_root(segs), Ok((Rooting::Relative, _))) {
                 let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
                 if let Some(id) = self.type_qualified_case_past_project_opens(&written) {
                     self.record_qualified_item(segs, id);
@@ -5964,7 +5969,7 @@ impl<'a> Resolver<'a> {
         // as ``global`` here and is unaffected). Follow-up: real rooted lookup,
         // threading rooting through these helpers as the module path does in
         // `decls.rs`.
-        if segs.first().is_some_and(is_root_marker) {
+        if !matches!(split_root(segs), Ok((Rooting::Relative, _))) {
             self.record_path_decline(segs, DeclineSite::pre_walk(DeclineCause::GlobalMarkerHead));
             return false;
         }

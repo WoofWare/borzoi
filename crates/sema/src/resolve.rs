@@ -576,11 +576,12 @@ impl From<SigFile> for SourceFile {
 /// leading `global` marker ([`rooting::split_root`]; FCS's post-parse drops
 /// the mangled global-namespace head). An escaped `` ``global`` `` head is a
 /// genuine identifier and survives. `None` for a header with no (or an
-/// empty) name.
+/// empty) name, or a bare `global`, which names no module (FCS: FS0244; the
+/// parser claims no such header).
 fn header_long_id_path(fragment: &ModuleOrNamespace) -> Option<Vec<String>> {
     let li = fragment.long_id()?;
     let idents: Vec<SyntaxToken> = li.idents().collect();
-    let (_, read) = rooting::split_root(&idents);
+    let (_, read) = rooting::split_root(&idents).ok()?;
     let segments: Vec<String> = read.iter().map(|t| id_text(t).to_string()).collect();
     (!segments.is_empty()).then_some(segments)
 }
@@ -2766,6 +2767,8 @@ fn is_signature_with_block(defn: &TypeDefn) -> bool {
 /// The sole identifier token of a single-segment type name (`type T`), or
 /// `None` for a qualified head (`type A.B with …` — an augmentation of an
 /// existing nested type, never a fresh definition) or a malformed/empty name.
+/// A bare `global` head is its token, whose name ([`id_text`]) is the escaped
+/// ``` ``global`` ```'s, where FCS names the type `` `global` `` (#1416).
 fn single_ident(li: LongIdent) -> Option<SyntaxToken> {
     let mut idents = li.idents();
     let first = idents.next()?;

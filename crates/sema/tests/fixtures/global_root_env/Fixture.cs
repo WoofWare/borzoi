@@ -5,7 +5,16 @@
 // and `global.Demo`. `Rooty` sits one level up in each: in the root
 // namespace, in `global`, in `Outer` and in `Outer.global`. A root namespace
 // `Hue` holds a class `Red`, beside which a project may declare a union `Hue`
-// with a case `Red`.
+// with a case `Red`. A namespace `Bare` holds a class `global`, which an
+// `open Bare` puts in scope under the name a bare `global` shares.
+
+namespace Bare
+{
+    public class @global
+    {
+        public static int Zero(int x) => x;
+    }
+}
 
 public class Rooty
 {
