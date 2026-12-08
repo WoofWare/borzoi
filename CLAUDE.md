@@ -1,6 +1,10 @@
 @AGENTS.md
 
-After completing a change and committing it to a branch and doing all the usual pre-push flow, please also get a review from a GPT model with `~/.local/bin/codex review --base origin/main` (this will take several minutes and may output a vast amount of text before it finally summarises).
+After completing a change and committing it to a branch and doing all the usual pre-push flow, please also get a review from a GPT model with `bash tools/ci/codex-review.sh run` (this will take several minutes).
+It runs `codex review` on the branch's commits since its merge base with `origin`'s `main`, prints the verdict and its findings, keeps the full transcript in a local file whose path it prints, and records the round on `origin` at `refs/reviews/<branch>/<n>`.
+CI's `codex-review` job fails a pull request whose change no recorded round reviewed, so don't call `codex review` directly: a round which is not recorded does not count.
+Review the final head before pushing it, and review again after any change to it (a rebase which the change survives without conflict keeps its review; `bash tools/ci/codex-review.sh check` says whether the current head is covered).
+Leave the checkout alone while the review runs: codex reads the working tree, so a round during which the tree changed is printed but not recorded.
 If you think its findings should be addressed, address them and repeat, but be aware of whether you're entering a doom loop: after each review which has substantive comments, ask yourself whether the review or the sequence of reviews is indicating something wrong with the overall approach, and whether you need to step back.
 Additionally ask yourself whether you should have some *systematic* (e.g. exhaustive, property-based, or fuzzing) testing or structural change in place which would have avoided needing to apply intelligence to find the problem.
 Your own answer to these questions is anchored on your current framing, so don't rely on it alone. Stop and ask for an independent design review (one that hasn't seen your reasoning) when any of these holds:
@@ -10,7 +14,7 @@ Your own answer to these questions is anchored on your current framing, so don't
 
 The request goes to the coordinator if you were spawned by one, otherwise to the user. Give the reviewer the code and the review logs rather than your conclusion, and send nothing more to codex until it reports.
 
-`codex review --base main` compares the current branch against `main`. It only produces a useful diff when you are on a non-`main` branch — if you accidentally commit to `main` directly, create a branch from the current HEAD, reset `main` to its parent (`git reset --hard HEAD~1`), switch back to the branch, and then rerun the review.
+The review compares the current branch against `main`, so the script refuses to run on `main` itself — if you accidentally commit to `main` directly, create a branch from the current HEAD, reset `main` to its parent (`git reset --hard HEAD~1`), switch back to the branch, and then rerun the review.
 
 # Subagents
 

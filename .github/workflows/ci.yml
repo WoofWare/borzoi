@@ -101,6 +101,31 @@ jobs:
         if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         run: bash tools/ci/facade-lock-check.sh
 
+  codex-review:
+    name: Codex review recorded
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
+        with:
+          # The gate replays each recorded round's change, from that round's
+          # base, onto the pull request's merge base with main. A shallow
+          # checkout has neither base.
+          fetch-depth: 0
+      # A pull request's diff must be one that a recorded `codex review` round
+      # reviewed, at high or xhigh reasoning effort
+      # (`tools/ci/codex-review.sh`; rounds are recorded by its `run`). The
+      # merge queue's entry is a pull request this already passed, and a push
+      # to the pull request takes it out of the queue, so only the
+      # pull_request event is checked.
+      - name: Check that a recorded round reviewed this diff
+        env:
+          GITHUB_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        if: github.event_name == 'pull_request'
+        run: bash tools/ci/codex-review.sh check
+
   lint:
     name: Lint (clippy/fmt/doc)
     runs-on: ubuntu-latest
@@ -180,6 +205,9 @@ jobs:
 
       - name: Test the facade freeze check
         run: bash tools/ci/facade-lock-check.test.sh
+
+      - name: Test the codex review record and its gate
+        run: bash tools/ci/codex-review.test.sh
 
       - name: Test the manifest merge driver's choice of cargo
         run: bash tools/manifest-merge.test.sh
@@ -1607,6 +1635,7 @@ jobs:
       - changes
       - corpus-diff
       - facade-locks
+      - codex-review
       - lint
       - fcs-dump
       - test-cst
