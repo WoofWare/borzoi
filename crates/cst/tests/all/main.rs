@@ -69,6 +69,7 @@ mod parser_diff_fixed;
 mod parser_diff_functions;
 mod parser_diff_global;
 mod parser_diff_global_pat;
+mod parser_diff_glued_ident_suffix_grid;
 mod parser_diff_hash_directive;
 mod parser_diff_ifdef;
 mod parser_diff_inherit_record;

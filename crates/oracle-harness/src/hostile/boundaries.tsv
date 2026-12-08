@@ -70,6 +70,7 @@ crates/cst/tests/all/parser_diff_brace_body_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_decl_sequence_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_dot_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_dot_index_spacing.rs	pending	3
+crates/cst/tests/all/parser_diff_glued_ident_suffix_grid.rs	not-applicable	a closed grid of identifier × glued suffix × following token × context, each cell a one-line source whose claim is local to the identifier lexeme; the source-text mutations (bytes before the file, line ends, appended declarations) move nothing within that lexeme, and are the lexer and parser corpus harnesses' to grade
 crates/cst/tests/all/parser_diff_module_recover_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_offside_utf16_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_operandless_yield_grid.rs	not-applicable	a closed table of the positions, expression contexts and file frames around a `yield` or `return` with no operand, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade

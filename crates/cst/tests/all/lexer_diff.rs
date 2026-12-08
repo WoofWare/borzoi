@@ -18,7 +18,7 @@ use tempfile::NamedTempFile;
 
 use crate::common::{
     NormalisedToken, fcs_tokens_raw_batch, is_trivia, parse_fcs_dump, project_dir,
-    report_divergence, rust_kind_name,
+    report_divergence, rust_kind_name, rust_stream,
 };
 
 #[test]
@@ -302,29 +302,14 @@ fn assert_streams_match(source: &str) {
 /// starts an operator, and significant characters from most of `lex.fsl`'s
 /// operator classes, `|` among them for the `|]` closer.
 ///
-/// Two `op_char`s are left out for divergences of their own. `$` is both an
+/// `!` is among them: glued to the operand before it, it is part of that
+/// identifier (`lex.fsl`'s `ident '!'`), so `a!-b` is `a!` then `-b`.
+///
+/// One `op_char` is left out for a divergence of its own. `$` is both an
 /// `ignored_op_char` and the head of `INFIX_COMPARE_OP`, and FCS classes a run
 /// such as `$-` by the rule that comes first in `lex.fsl` (`PLUS_MINUS_OP`),
-/// where our classifier reads the `$`. And `!` glued to an identifier is
-/// FCS's `ident '!'` rule (FS1199 unless the identifier is `let`), which our
-/// lexer does not have.
-const OPERATOR_RUN_ALPHABET: &[char] = &['.', '?', ':', '|', '-', '*', '<', '>', '^', '@'];
-
-/// The non-trivia tokens of `source` from our lexer, or the lex error.
-fn rust_stream(source: &str) -> Result<Vec<NormalisedToken>, String> {
-    let symbols: HashSet<String> = HashSet::new();
-    lex_with_symbols(source, &symbols)
-        .filter_map(|(tok, span)| match tok {
-            Ok(tok) if is_trivia(&tok) => None,
-            Ok(tok) => Some(Ok(NormalisedToken {
-                kind: rust_kind_name(&tok),
-                start: span.start,
-                end: span.end,
-            })),
-            Err(e) => Some(Err(format!("{e:?}"))),
-        })
-        .collect()
-}
+/// where our classifier reads the `$`.
+const OPERATOR_RUN_ALPHABET: &[char] = &['.', '?', ':', '|', '-', '*', '<', '>', '^', '@', '!'];
 
 /// Every run of one to three operator characters
 /// ([`OPERATOR_RUN_ALPHABET`]) between two operands, bare and inside an
@@ -352,8 +337,9 @@ fn diff_every_short_operator_run() {
         .flat_map(|r| [format!("let x = a{r}b\n"), format!("let x = [a{r}]\n")])
         .collect();
     // FCS lexes `>|]` as `GREATER_BAR_RBRACK`, a token our lexer does not
-    // have. Each must still diverge, so the list cannot outlive the defect.
-    let known = ["let x = [a>|]\n"];
+    // have, whether or not a glued `a!` comes before it. Each must still
+    // diverge, so the list cannot outlive the defect.
+    let known = ["let x = [a>|]\n", "let x = [a!>|]\n"];
     let divergent: Vec<String> = crate::common::par_map(sources.len(), |i| {
         let source = &sources[i];
         let mut tmp = NamedTempFile::with_suffix(".fs").expect("create temp .fs file");
