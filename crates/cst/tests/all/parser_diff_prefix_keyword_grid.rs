@@ -9,9 +9,9 @@
 //! `declExpr` but not a `minusExpr`, such as the `if` of `- if …` or the `do`
 //! of `- do x`, at that token. Those tokens are FIRST(`declExpr`) minus
 //! FIRST(`minusExpr`); [`declexpr_only_keywords`] computes them from the
-//! grammar's productions, and keeps the ones spelt as keywords. The parser's
-//! own set, [`DeclExprKeyword`], must equal it ([`parser_set_is_the_grammars`]).
-//! Nor is the keyword's expression a `minusExpr` that a `<-` can assign to,
+//! grammar's productions, and keeps the ones spelt as keywords. Of every
+//! keyword spelling, the parser must report exactly those after a prefix
+//! ([`parser_set_is_the_grammars`]). Nor is the keyword's expression a `minusExpr` that a `<-` can assign to,
 //! which the bodies with a `<-` grade. The cells without a prefix are the
 //! neighbours, most of which FCS accepts.
 //!
@@ -24,17 +24,23 @@
 //! claim and pinned in `tests/manifests/prefix_keyword_grid.txt`. The
 //! neighbours there are `do`/`do!` as an operand (#1394), a non-block binder
 //! as an operand (#1395), `extern … in` at module level (#1404), and an
-//! incomplete `fun` or parenthesised `try` (#1405).
+//! incomplete `fun` or parenthesised `try` (#1405). A pinned verdict
+//! divergence, or a declaration FCS keeps that we lose, may be pinned only
+//! where `main`'s parser has it too (`prefix_keyword_grid.base.txt`,
+//! `tools/cst-grid-base.sh`).
+//!
+//! FCS's `__token_*` keyword spellings are outside the grid: borzoi's lexer
+//! does not have them (#1412).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Write as _;
 
-use borzoi_cst::parser::{DeclExprKeyword, Parse, parse};
+use borzoi_cst::parser::{Parse, parse};
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
 use tempfile::NamedTempFile;
 
-use crate::common::corpus_manifest::{check_manifest, regenerate};
+use crate::common::corpus_manifest::{check_manifest, check_no_worse_than_base, regenerate};
 use crate::common::fcs_grammar::{self, Grammar};
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{
@@ -123,11 +129,13 @@ const BODIES: &[(&str, &[&str])] = &[
 const TAILS: &[&str] = &["", " <- 1", " : int <- 1"];
 
 /// Where the expression sits: the top of an anonymous module, a named module
-/// with a declaration after it, a `let` body, parentheses, a parenthesised
+/// with a declaration after it, a module header's attribute (where LexFilter
+/// leaves every keyword raw), a `let` body, parentheses, a parenthesised
 /// argument, a computation expression, and an infix operand.
 const CONTEXTS: &[&str] = &[
     "@\n",
     "module M\n@\nlet after = 1\n",
+    "module [<A(@)>] M\n",
     "let v = @\n",
     "let v = (@)\n",
     "let v = f (@)\n",
@@ -200,19 +208,44 @@ fn keyword_bodies() -> Vec<(String, Vec<String>)> {
         .collect()
 }
 
-/// The parser's set of `declExpr`-only keywords, by FCS token, is exactly the
-/// one FCS's grammar gives.
+/// Where [`parser_set_is_the_grammars`] puts each keyword after a prefix: a
+/// `let` body, and a module header's attribute, where LexFilter leaves every
+/// keyword raw.
+const SET_CONTEXTS: &[&str] = &["let v = - @\n", "module [<A(- @)>] M\n"];
+
+/// Of every keyword spelling FCS's lexer has, the parser reports exactly the
+/// `declExpr`-only ones as a keyword after a prefix operator, in each of
+/// [`SET_CONTEXTS`].
 #[test]
 fn parser_set_is_the_grammars() {
-    let scanned: BTreeSet<String> = declexpr_only_keywords().into_keys().collect();
-    let ours: BTreeSet<String> = DeclExprKeyword::ALL
-        .iter()
-        .map(|k| k.fcs_token().to_owned())
+    let scanned: BTreeSet<String> = declexpr_only_keywords().into_values().flatten().collect();
+    let every: BTreeSet<String> = fcs_grammar::spellings()
+        .into_values()
+        .flatten()
+        .filter(|t| t.starts_with(|c: char| c.is_ascii_alphabetic()))
         .collect();
-    assert_eq!(
-        ours, scanned,
-        "the parser's DeclExprKeyword set differs from FIRST(declExpr) - FIRST(minusExpr) in pars.fsy"
+    assert!(
+        scanned.is_subset(&every) && every.len() > scanned.len(),
+        "the keyword spellings {every:?} should strictly include the scanned ones {scanned:?}"
     );
+    for context in SET_CONTEXTS {
+        let reported: BTreeSet<String> = every
+            .iter()
+            .filter(|keyword| {
+                let message = format!("`{keyword}` cannot appear directly after a prefix operator");
+                parse(&context.replace(HOLE, keyword))
+                    .errors
+                    .iter()
+                    .any(|e| e.message.starts_with(&message))
+            })
+            .cloned()
+            .collect();
+        assert_eq!(
+            reported, scanned,
+            "in {context:?}, the keywords we report after a prefix differ from \
+             FIRST(declExpr) - FIRST(minusExpr) in pars.fsy"
+        );
+    }
 }
 
 /// Every terminal `T` of a `minusExpr: T minusExpr` production is what some
@@ -304,16 +337,34 @@ struct Cell {
 enum Divergence {
     /// The verdicts differ, or both accept and the trees differ.
     Verdict(&'static str),
-    /// Both reject, and the recovered trees are graded divergent, or a
-    /// declaration FCS keeps is not ours with the same scope, start and kind.
-    Recovery(String),
+    /// Both reject, and the recovered trees are graded divergent (`grade`, the
+    /// grade's token), or the declarations FCS keeps that are not ours with
+    /// the same scope, start and kind (`lost`) are not none.
+    Recovery { grade: String, lost: Vec<String> },
+}
+
+impl Divergence {
+    /// What `main`'s parser must diverge on too: a verdict divergence, and
+    /// each declaration lost. A placement difference, which the grade alone
+    /// sees, is pinned but not held to `main` (`docs/parser-recovery-oracle.md`,
+    /// "What recovery must match").
+    fn gated(&self) -> Vec<String> {
+        match self {
+            Divergence::Verdict(what) => vec![(*what).to_owned()],
+            Divergence::Recovery { lost, .. } => {
+                lost.iter().map(|k| format!("loses {k}")).collect()
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for Divergence {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Divergence::Verdict(what) => f.write_str(what),
-            Divergence::Recovery(what) => write!(f, "both reject, {what}"),
+            Divergence::Recovery { grade, lost } => {
+                write!(f, "both reject, recovery {grade}, losing {lost:?}")
+            }
         }
     }
 }
@@ -343,10 +394,10 @@ fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
                 .filter(|k| !kept.contains(k))
                 .collect();
             if verdict.relation == Relation::Divergent || !lost.is_empty() {
-                Err(Divergence::Recovery(format!(
-                    "recovery {}, losing {lost:?}",
-                    verdict.token()
-                )))
+                Err(Divergence::Recovery {
+                    grade: verdict.token(),
+                    lost,
+                })
             } else {
                 Ok(false)
             }
@@ -354,42 +405,56 @@ fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
     }
 }
 
-/// Grade one cell, from one FCS record and one parse of it. Where a prefix
-/// precedes the keyword, FCS must report an error at the keyword, and so must
-/// we, as the keyword after a prefix operator; a failed assertion panics.
-/// Returns the cell's [`outcome`].
-fn grade(cell: &Cell) -> Result<bool, Divergence> {
+/// One graded cell: its [`outcome`], and each check at the keyword it fails.
+struct Graded {
+    outcome: Result<bool, Divergence>,
+    /// Where a prefix precedes the keyword, FCS must report an error at the
+    /// keyword, and so must we, as the keyword after a prefix operator.
+    problems: Vec<String>,
+}
+
+/// Grade one cell, from one FCS record and one parse of it.
+fn grade(cell: &Cell) -> Graded {
     let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
     tmp.write_all(cell.source.as_bytes()).expect("write source");
     let json = fcs_ast_batch(tmp.path());
     let ours = parse(&cell.source);
+    let mut problems = Vec::new();
     if let Some((at, keyword)) = &cell.after_prefix {
         let fcs_spans = fcs_error_spans(&json, &cell.source, &ours);
-        assert!(
-            fcs_spans.iter().any(|s| s.start == *at),
-            "FCS reports no error at the `{keyword}` of {:?}: {fcs_spans:?}",
-            cell.source,
-        );
+        if !fcs_spans.iter().any(|s| s.start == *at) {
+            problems.push(format!(
+                "FCS reports no error at the `{keyword}` of {:?}: {fcs_spans:?}",
+                cell.source,
+            ));
+        }
         let message = format!("`{keyword}` cannot appear directly after a prefix operator");
-        assert!(
-            ours.errors
-                .iter()
-                .any(|e| e.span.start == *at && e.message.starts_with(&message)),
-            "we report no {message:?} at {at} in {:?}: {:?}",
-            cell.source,
-            ours.errors,
-        );
+        if !ours
+            .errors
+            .iter()
+            .any(|e| e.span.start == *at && e.message.starts_with(&message))
+        {
+            problems.push(format!(
+                "we report no {message:?} at {at} in {:?}: {:?}",
+                cell.source, ours.errors,
+            ));
+        }
     }
-    outcome(&cell.source, &json, &ours)
+    Graded {
+        outcome: outcome(&cell.source, &json, &ours),
+        problems,
+    }
 }
 
-/// What grading every cell found: how many FCS accepts, each failure, and
-/// each pinned divergence.
+/// What grading every cell found: how many FCS accepts, each failure, each
+/// pinned divergence, and each [`Divergence::gated`] item of every divergent
+/// cell.
 #[derive(Default)]
 struct Tally {
     accepted: usize,
     failures: Vec<String>,
     pinned: Vec<String>,
+    gated: Vec<String>,
 }
 
 impl Tally {
@@ -397,7 +462,34 @@ impl Tally {
         self.accepted += other.accepted;
         self.failures.extend(other.failures);
         self.pinned.extend(other.pinned);
+        self.gated.extend(other.gated);
         self
+    }
+
+    fn record(&mut self, cell: &Cell, graded: Graded) {
+        self.failures.extend(graded.problems);
+        let divergence = match graded.outcome {
+            Ok(accepted) => {
+                self.accepted += usize::from(accepted);
+                return;
+            }
+            Err(divergence) => divergence,
+        };
+        self.gated.extend(
+            divergence
+                .gated()
+                .into_iter()
+                .map(|item| format!("{:?} | {item}", cell.source)),
+        );
+        let pinned = cell.after_prefix.is_none()
+            || (cell.recovery_declined && matches!(divergence, Divergence::Recovery { .. }));
+        if pinned {
+            self.pinned
+                .push(format!("{:?} | {divergence}", cell.source));
+        } else {
+            self.failures
+                .push(format!("{:?}: {divergence}", cell.source));
+        }
     }
 }
 
@@ -405,7 +497,8 @@ impl Tally {
 /// with a prefix must agree with FCS, except that the recovery of a
 /// [`RECOVERY_DECLINED_TOKENS`] keyword is pinned; a neighbour's divergence of
 /// either kind is pinned. The pinned divergences are exactly the grid's
-/// manifest. Both verdicts must be exercised.
+/// manifest, and every [`Divergence::gated`] item must be `main`'s too. Both
+/// verdicts must be exercised.
 fn sweep(cells: Vec<Cell>) {
     let total = cells.len();
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
@@ -418,27 +511,14 @@ fn sweep(cells: Vec<Cell>) {
                     let mut tally = Tally::default();
                     for cell in chunk {
                         match catch_unwind_silent(|| grade(cell)) {
-                            Ok(Ok(true)) => tally.accepted += 1,
-                            Ok(Ok(false)) => {}
-                            Ok(Err(divergence))
-                                if cell.after_prefix.is_none()
-                                    || (cell.recovery_declined
-                                        && matches!(divergence, Divergence::Recovery(_))) =>
-                            {
-                                tally
-                                    .pinned
-                                    .push(format!("{:?} | {divergence}", cell.source));
-                            }
-                            Ok(Err(divergence)) => {
-                                tally
-                                    .failures
-                                    .push(format!("{:?}: {divergence}", cell.source));
-                            }
+                            Ok(graded) => tally.record(cell, graded),
                             Err(_) => {
                                 let message =
                                     take_silenced_panic().map_or_else(String::new, |p| p.message);
                                 let first_line = message.lines().next().unwrap_or_default();
-                                tally.failures.push(first_line.to_owned());
+                                tally
+                                    .failures
+                                    .push(format!("{:?}: {first_line}", cell.source));
                             }
                         }
                     }
@@ -450,10 +530,13 @@ fn sweep(cells: Vec<Cell>) {
             all.add(w.join().expect("a sweep worker panicked"))
         })
     });
+    // First, so that `tools/cst-grid-base.sh`, running this over `main`'s
+    // parser, writes the base even where `main` fails the checks below.
+    check_no_worse_than_base("prefix_keyword_grid", &tally.gated, &[]);
     tally.failures.sort();
     assert!(
         tally.failures.is_empty(),
-        "{} of {total} cells diverge from FCS:\n{}",
+        "{} failures over {total} cells:\n{}",
         tally.failures.len(),
         tally.failures.join("\n"),
     );

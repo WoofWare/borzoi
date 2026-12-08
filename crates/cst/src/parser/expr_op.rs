@@ -124,7 +124,7 @@ impl<'src> Parser<'src> {
         // directly, after the condition's `parse_expr` has already stopped.)
         // FCS rejects `- do …` / `& do …` at the grammar level (a `declExpr`,
         // not a `minusExpr` operand); like `do!` above, `do` is a
-        // [`decl_expr_keyword`], so `maybe_warn_keyword_after_prefix` reports it
+        // [`is_decl_expr_keyword`], so `maybe_warn_keyword_after_prefix` reports it
         // at the prefix sites and this builds the recovery tree.
         if matches!(
             self.peek(),
@@ -847,7 +847,7 @@ impl<'src> Parser<'src> {
     }
 
     /// FCS rejects `- if …` / `& if …` / `- match …` / `& match …` (and every
-    /// other [`decl_expr_keyword`] construct) at the grammar level:
+    /// other [`is_decl_expr_keyword`] construct) at the grammar level:
     /// `minusExpr`'s operand is `minusExpr`, not `declExpr`,
     /// and the FCS parser raises a "syntax error" against the `IF` / `MATCH`
     /// token. Our `Token::If` and `Token::Match` both sit in
@@ -864,7 +864,7 @@ impl<'src> Parser<'src> {
         // Every keyword construct FCS has only at `declExpr` level, in either
         // spelling: the same-line raw `Token::Lazy` and the offside `OLAZY`
         // relabel (`- lazy⏎ …`) alike, so neither slips through.
-        if decl_expr_keyword(&ft).is_none() {
+        if !is_decl_expr_keyword(&ft) {
             return;
         }
         // The keyword as written: an offside relabel spans its raw keyword.

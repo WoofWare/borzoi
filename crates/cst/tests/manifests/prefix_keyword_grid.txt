@@ -1870,3 +1870,19 @@
 "module M\nfun <- 1\nlet after = 1\nlet after = 2\n" | both reject, recovery divergent 2/2/4, losing ["module[0]/Expr@13"]
 "module M\nfun\nlet after = 1\n" | both reject, recovery divergent 0/0/3, losing ["module[0]/Expr@13"]
 "module M\nfun\nlet after = 1\nlet after = 2\n" | both reject, recovery divergent 1/1/4, losing ["module[0]/Expr@13"]
+"module [<A(extern int f() in x <- 1)>] M\n" | FCS accepts, we reject
+"module [<A(extern int f() in x <- 1)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(extern int f() in x)>] M\n" | FCS accepts, we reject
+"module [<A(extern int f() in x)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(let! x = y in x <- 1)>] M\n" | FCS accepts, we reject
+"module [<A(let! x = y in x <- 1)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(let! x = y in x)>] M\n" | FCS accepts, we reject
+"module [<A(let! x = y in x)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(use x = 1 in x <- 1)>] M\n" | FCS accepts, we reject
+"module [<A(use x = 1 in x <- 1)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(use x = 1 in x)>] M\n" | FCS accepts, we reject
+"module [<A(use x = 1 in x)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(use! x = y in x <- 1)>] M\n" | FCS accepts, we reject
+"module [<A(use! x = y in x <- 1)>] M\nlet after = 2\n" | FCS accepts, we reject
+"module [<A(use! x = y in x)>] M\n" | FCS accepts, we reject
+"module [<A(use! x = y in x)>] M\nlet after = 2\n" | FCS accepts, we reject

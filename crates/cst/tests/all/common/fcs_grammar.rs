@@ -359,6 +359,11 @@ fn read_rules(lexemes: &[Lexeme]) -> BTreeMap<String, Vec<Vec<String>>> {
 /// starts with the token (`| "->" { RARROW }`, `| '*' { STAR }`), and the
 /// `let`-token keywords followed by `!`, which `lex.fsl`'s `ident '!'` rule
 /// lexes to `BINDER`.
+///
+/// The keyword table's `__token_*` rows (`__token_ODO`, `__token_OLET`, …)
+/// are left out. FCS lexes each to the token it names, but borzoi's lexer
+/// reads them all as identifiers (#1412), so no parser differential built on
+/// these spellings can grade them.
 pub fn spellings() -> BTreeMap<String, BTreeSet<String>> {
     let src = compiler_src();
     let mut spellings: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
@@ -383,8 +388,7 @@ pub fn spellings() -> BTreeMap<String, BTreeSet<String>> {
             .trim_start();
         let token = leading_token(rest)
             .unwrap_or_else(|| panic!("LexHelpers.fs: a keyword row without a token: {line:?}"));
-        // `__token_OBLOCKSEP` and its kin name a token for the tokenizer's
-        // tests; no source text lexes to them.
+        // The `__token_*` rows, which borzoi's lexer does not have (#1412).
         if !text.starts_with("__token_") {
             spellings.entry(token.to_owned()).or_default().insert(text);
             keywords += 1;
