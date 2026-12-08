@@ -34,8 +34,13 @@
 # does not judge it: whether a finding is in the change's domain is the
 # author's call.
 #
-# Records are read from, and written to, the repository itself: a pull request
-# from a fork has none, and fails the gate.
+# Records are read from, and written to, the repository itself. A round
+# recorded in a fork is not seen, so a fork's pull request passes only when
+# the repository holds a round for the same change.
+#
+# A ref cannot sit beneath another, so a branch whose name is another branch's
+# followed by one of its round numbers (`fix/1` after `fix`) cannot record a
+# round: the push is refused, and `run` says so.
 #
 # Usage:
 #   codex-review.sh run [--effort high|xhigh] [--log FILE]
@@ -274,9 +279,14 @@ cmd_run() {
   elif [[ "$log" != /* ]]; then
     log="$invoked_from/$log"
   fi
+  local new_log=no
+  [[ -e "$log" ]] || new_log=yes
   : >>"$log" || die "cannot write the transcript to $log"
   if git ls-files --error-unmatch -- "$log" >/dev/null 2>&1 ||
     [[ -n "$(git status --porcelain -- "$log" 2>/dev/null)" ]]; then
+    if [[ "$new_log" == yes ]]; then
+      rm -f -- "$log"
+    fi
     die "the transcript's file, $log, is in the checkout and not ignored: codex would review it"
   fi
 

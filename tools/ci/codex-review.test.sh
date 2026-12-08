@@ -319,7 +319,7 @@ review_args=(--log "$w/work/review.log")
 out="$(review "$w")"
 assert_eq "a transcript file the checkout would see is refused before codex runs" "2 no" \
   "$(status_of "$out") $([[ -e "$w/codex-home/count" ]] && echo yes || echo no)"
-w="$(world logtracked)"
+assert_eq "and the refusal leaves the checkout clean" "" "$(git -C "$w/work" status --porcelain)"
 review_args=(--log "$w/work/g.txt")
 out="$(review "$w")"
 review_args=()
@@ -538,8 +538,8 @@ job="$(awk '
 assert_eq "ci.yml has a codex-review job running the gate" yes \
   "$(mentions "$job" "run: bash tools/ci/codex-review.sh check")"
 assert_eq "the job fetches the history the diff needs" yes "$(mentions "$job" "fetch-depth: 0")"
-assert_eq "the job runs the gate on pull requests" yes \
-  "$(mentions "$job" "if: github.event_name == 'pull_request'")"
+assert_eq "the job checks out, and runs the gate, on pull requests only" 2 \
+  "$(grep -cF "if: github.event_name == 'pull_request'" <<<"$job")"
 # shellcheck disable=SC2016
 assert_eq "the job passes the pull request's head" yes \
   "$(mentions "$job" 'GITHUB_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}')"

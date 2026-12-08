@@ -106,11 +106,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
+        if: github.event_name == 'pull_request'
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
         with:
-          # The gate diffs the pull request's head against its merge base
-          # with main, and each recorded round's commit against that round's
-          # base. A shallow checkout has neither base.
+          # The gate replays each recorded round's change, from that round's
+          # base, onto the pull request's merge base with main. A shallow
+          # checkout has neither base.
           fetch-depth: 0
       # A pull request's diff must be one that a recorded `codex review` round
       # reviewed, at high or xhigh reasoning effort
