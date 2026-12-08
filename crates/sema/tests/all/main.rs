@@ -104,6 +104,7 @@ mod namespace_fold_matrix;
 mod namespace_value_grid;
 mod open_member_order;
 mod open_shortening_matrix;
+mod open_trace_path;
 mod operator_name_diff;
 mod overload_corpus_diff;
 mod overloads_oracle;

@@ -1036,23 +1036,28 @@ impl<'a> Resolver<'a> {
                 // a `now && !before` diff is exactly this open's contribution.
                 let trace_range = open.syntax().text_range();
                 let trace_is_type = open.is_type();
-                let trace_path: Vec<String> = if trace_is_type {
-                    open.ty()
-                        .and_then(|t| type_long_ident_path(&t))
-                        .unwrap_or_default()
-                } else if let Some(li) = open.long_ident() {
-                    // Drop a leading `global` marker ([`split_root`]) so the
-                    // traced path is the namespace/module actually opened — the
-                    // same normalisation the plain-open branch below applies. A
-                    // bare `global` opens nothing, so traces an empty path.
+                // The opened long identifier: a plain open's path, or an `open
+                // type`'s target when it is a plain long identifier (any other
+                // type form is not read, and traces empty).
+                let trace_target = if trace_is_type {
+                    open.ty().and_then(|t| match t {
+                        Type::LongIdent(t) => t.long_ident(),
+                        _ => None,
+                    })
+                } else {
+                    open.long_ident()
+                };
+                // Drop a leading `global` marker ([`split_root`]) so the traced
+                // path is the entity actually opened, the same normalisation
+                // the branches below apply. A bare `global` opens nothing, so
+                // traces an empty path.
+                let trace_path: Vec<String> = trace_target.map_or_else(Vec::new, |li| {
                     let idents: Vec<SyntaxToken> = li.idents().collect();
                     match split_root(&idents) {
                         Ok((_, read)) => read.iter().map(|t| id_text(t).to_string()).collect(),
                         Err(BareMarker) => Vec::new(),
                     }
-                } else {
-                    Vec::new()
-                };
+                });
                 let trace_before = self.open_trace_snapshot();
                 // Classify the open. `open <namespace>` brings the namespace's
                 // *types* into scope — record the prefix so later qualified
