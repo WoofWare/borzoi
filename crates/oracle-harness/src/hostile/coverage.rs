@@ -563,6 +563,16 @@ pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
                             path.display()
                         )),
                         Ok(pinned) => {
+                            if let Some(e) =
+                                pinned.entries().iter().find(|e| manifest::key_of(e) == *e)
+                            {
+                                problems.push(format!(
+                                    "{}'s census {:?} has an unkeyed entry {e:?}, and \
+                                     .gitattributes gives its manifest to the keyed merge \
+                                     driver: rerun the census.",
+                                    row.path, declared.census
+                                ));
+                            }
                             let keys: BTreeSet<String> = pinned
                                 .entries()
                                 .iter()
@@ -586,11 +596,59 @@ pub fn check(workspace: &Path, table: &str) -> Result<Coverage, Vec<String>> {
             }
         }
     }
+    problems.extend(undeclared_census_manifests(workspace, &census_owner));
     if problems.is_empty() {
         Ok(coverage)
     } else {
         Err(problems)
     }
+}
+
+/// A problem for each `.txt` file (in any case) under a crate's
+/// `tests/manifests/hostile/` that is not, by its exact name, the manifest of a
+/// census in `declared` (keyed by crate and census). `.gitattributes` gives every such file to the keyed merge driver,
+/// and [`check`] holds only a declared census's manifest to being keyed.
+fn undeclared_census_manifests(
+    workspace: &Path,
+    declared: &BTreeMap<(String, String), &str>,
+) -> Vec<String> {
+    let crates = workspace.join("crates");
+    let mut problems = Vec::new();
+    let mut krates: Vec<_> = std::fs::read_dir(&crates)
+        .unwrap_or_else(|e| panic!("read {}: {e}", crates.display()))
+        .map(|entry| entry.expect("crates/ entry").file_name())
+        .collect();
+    krates.sort();
+    for krate in krates {
+        let krate = krate.into_string().expect("UTF-8 crate name");
+        let dir = crates.join(&krate).join("tests/manifests/hostile");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut names: Vec<String> = entries
+            .map(|entry| {
+                let name = entry.expect("hostile manifest entry").file_name();
+                name.into_string().expect("UTF-8 manifest name")
+            })
+            .collect();
+        names.sort();
+        for name in names {
+            // Where the checkout folds case (macOS), Git matches the glob's
+            // `*.txt` to `.TXT` too, with ASCII case folding.
+            if !name.to_ascii_lowercase().ends_with(".txt") {
+                continue;
+            }
+            let census = name.strip_suffix(".txt");
+            if !census.is_some_and(|c| declared.contains_key(&(krate.clone(), c.to_owned()))) {
+                problems.push(format!(
+                    "crates/{krate}/tests/manifests/hostile/{name} is the manifest of no census \
+                     boundaries.tsv declares, and .gitattributes gives it to the keyed merge \
+                     driver: delete it, or declare its census."
+                ));
+            }
+        }
+    }
+    problems
 }
 
 #[cfg(test)]
@@ -782,6 +840,105 @@ mod tests {
             problems[1].contains("never names its census"),
             "{problems:?}"
         );
+    }
+
+    /// Every census manifest goes to the keyed merge driver, as Git resolves
+    /// the checkout's attributes (`.gitattributes` at any depth included).
+    /// Each is keyed (one line per dimension, as [`check`] holds), so two
+    /// branches that move different dimensions of one census merge cleanly
+    /// through it, and conflict as text without it. This module's tests run
+    /// in CI on every change, so a change to any attribute file is checked.
+    #[test]
+    fn every_census_manifest_goes_to_the_merge_driver() {
+        let root = workspace();
+        let mut censuses = BTreeSet::new();
+        for krate in std::fs::read_dir(root.join("crates")).expect("crates/") {
+            let krate = krate.expect("entry");
+            let Ok(entries) = std::fs::read_dir(krate.path().join("tests/manifests/hostile"))
+            else {
+                continue;
+            };
+            for entry in entries {
+                let name = entry.expect("entry").file_name();
+                let name = name.into_string().expect("UTF-8 file name");
+                // [`manifest_path`] names each census `<census>.txt`; anything
+                // else here (an editor's backup) is not one.
+                if name.ends_with(".txt") {
+                    censuses.insert(format!(
+                        "crates/{}/tests/manifests/hostile/{name}",
+                        krate.file_name().into_string().expect("UTF-8 crate name")
+                    ));
+                }
+            }
+        }
+        assert!(
+            censuses.len() > 20,
+            "found only {} census manifests; did the layout move?",
+            censuses.len()
+        );
+        let unrouted: Vec<String> = manifest::merge_attributes(&root, &censuses)
+            .into_iter()
+            .filter(|(_, value)| value != "borzoi-manifest")
+            .map(|(path, value)| format!("{path} (merge: {value})"))
+            .collect();
+        assert!(
+            unrouted.is_empty(),
+            "Git gives these census manifests no `merge=borzoi-manifest`:\n{}",
+            unrouted.join("\n")
+        );
+    }
+
+    /// `.gitattributes` gives every `.txt` under a crate's
+    /// `tests/manifests/hostile/` to the keyed merge driver, so each must be a
+    /// declared census's manifest, every entry keyed.
+    #[test]
+    fn every_census_manifest_is_a_declared_census_keyed() {
+        let table = "crates/demo/tests/x.rs\tdraws\tdemo_changes=change\n";
+        let manifest = manifest_for(&[Kind::FsChange]);
+        let orphan = workspace_of(&[
+            ("tests/x.rs", DRAWING),
+            ("tests/manifests/hostile/demo_changes.txt", &manifest),
+            ("tests/manifests/hostile/renamed.txt", "plain\n"),
+            ("tests/manifests/hostile/notes.md", "not a census\n"),
+            ("tests/manifests/hostile/settings.txt~", "a backup\n"),
+            // Git matches the glob without regard to case where the checkout
+            // folds it (macOS), so these reach the driver there.
+            ("tests/manifests/hostile/notes.TXT", "plain\tv\n"),
+            ("tests/manifests/hostile/other.Txt", "plain\tv\n"),
+        ]);
+        let problems = check(orphan.path(), table).unwrap_err();
+        let orphan = |name: &str| {
+            format!(
+                "crates/demo/tests/manifests/hostile/{name} is the manifest of no census \
+                 boundaries.tsv declares, and .gitattributes gives it to the keyed merge driver: \
+                 delete it, or declare its census."
+            )
+        };
+        assert_eq!(
+            problems,
+            ["notes.TXT", "other.Txt", "renamed.txt"].map(orphan)
+        );
+
+        // An entry whose whole text is an owed key is unkeyed, though its
+        // key set matches.
+        let unkeyed = format!(
+            "{}\n",
+            manifest_keys(&Declared {
+                harness: "crates/demo/tests/x.rs".into(),
+                census: "demo_changes".into(),
+                kinds: [Kind::FsChange].into_iter().collect(),
+            })
+            .into_iter()
+            .collect::<Vec<_>>()
+            .join("\n")
+        );
+        let bare = workspace_of(&[
+            ("tests/x.rs", DRAWING),
+            ("tests/manifests/hostile/demo_changes.txt", &unkeyed),
+        ]);
+        let problems = check(bare.path(), table).unwrap_err();
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].contains("has an unkeyed entry"), "{problems:?}");
     }
 
     #[test]

@@ -636,6 +636,50 @@ fn without(m: &Manifest, keys: &BTreeSet<&str>) -> Manifest {
     .expect("a subset of a valid manifest")
 }
 
+/// Each path's `merge` attribute as Git resolves it in the checkout at
+/// `root`, from `git check-attr` (`unspecified` when no line sets it). The
+/// merge driver's tests here and `hostile::coverage`'s census check ask it
+/// which files `.gitattributes` gives the driver.
+#[cfg(test)]
+pub(crate) fn merge_attributes(root: &Path, paths: &BTreeSet<String>) -> BTreeMap<String, String> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(root)
+        .args(["check-attr", "-z", "--stdin", "merge"]);
+    let stdin: Vec<u8> = paths
+        .iter()
+        .flat_map(|p| [p.as_bytes(), b"\0"])
+        .flatten()
+        .copied()
+        .collect();
+    let out = borzoi_spawn::BoundedCommand::new(cmd)
+        .stdin_bytes(stdin)
+        .run_ok("git check-attr merge");
+    let text = String::from_utf8(out.stdout).expect("git check-attr: UTF-8");
+    let fields: Vec<&str> = text
+        .strip_suffix('\0')
+        .unwrap_or(&text)
+        .split('\0')
+        .collect();
+    assert_eq!(
+        fields.len(),
+        3 * paths.len(),
+        "git check-attr: expected a <path, attribute, value> triple per path, got {fields:?}"
+    );
+    let resolved: BTreeMap<String, String> = fields
+        .chunks(3)
+        .map(|t| {
+            assert_eq!(t[1], "merge", "git check-attr: {t:?}");
+            (t[0].to_string(), t[2].to_string())
+        })
+        .collect();
+    assert!(
+        resolved.keys().eq(paths.iter()),
+        "git check-attr answered for other paths than it was asked about"
+    );
+    resolved
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1056,17 +1100,13 @@ mod tests {
     /// The merge driver only knows an item by its key, so every manifest
     /// `.gitattributes` gives it must key every entry: an unkeyed line both
     /// sides rewrote would merge to both new lines rather than conflict.
+    /// Which files it gives the driver is Git's answer ([`routed_manifests`]).
     #[test]
     fn every_merge_driver_manifest_is_keyed() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let attributes =
-            std::fs::read_to_string(root.join(".gitattributes")).expect(".gitattributes");
         let mut named = 0;
-        for line in attributes.lines() {
-            let Some(path) = line.strip_suffix(" merge=borzoi-manifest") else {
-                continue;
-            };
-            let text = std::fs::read_to_string(root.join(path))
+        for path in routed_manifests(&root) {
+            let text = std::fs::read_to_string(root.join(&path))
                 .unwrap_or_else(|e| panic!("{path}, named in .gitattributes: {e}"));
             let manifest =
                 Manifest::parse(&text).unwrap_or_else(|(l, e)| panic!("{path}:{l}: {e}"));
@@ -1076,6 +1116,154 @@ mod tests {
             named += 1;
         }
         assert!(named >= 2, "the driver names only {named} manifests");
+    }
+
+    /// The one wildcard pattern `.gitattributes` may give the driver. What it
+    /// reaches is held by
+    /// `hostile::coverage`'s `every_census_manifest_goes_to_the_merge_driver`.
+    const HOSTILE_CENSUS_PATTERN: &str = "crates/*/tests/manifests/hostile/*.txt";
+
+    /// The `.gitattributes` lines in `attributes` that give the driver a
+    /// pattern which reaches no file, given the files Git `routed` to it. A
+    /// literal pattern must be, character for character, the path of a routed
+    /// file as `git ls-files` spells it; the only wildcard pattern allowed is
+    /// [`HOSTILE_CENSUS_PATTERN`]. Every other line naming the driver is
+    /// reported: a pattern Git does not read as just the path it spells (a
+    /// wildcard character, a quoted or negated pattern, or one with no `/`,
+    /// which Git matches as a file name at every depth) is refused rather than
+    /// approximated.
+    fn dead_driver_lines(attributes: &str, routed: &BTreeSet<String>) -> Vec<String> {
+        driver_lines(attributes)
+            .into_iter()
+            .filter(|(_, pattern)| {
+                let reaches = *pattern == HOSTILE_CENSUS_PATTERN
+                    || (!pattern.starts_with(['"', '!'])
+                        && !pattern.contains(['*', '?', '[', '\\'])
+                        && pattern.contains('/')
+                        && routed.contains(*pattern));
+                !reaches
+            })
+            .map(|(line, _)| line.to_string())
+            .collect()
+    }
+
+    /// Each line of `attributes` that sets `merge=borzoi-manifest`, with its
+    /// pattern (the line's first field).
+    fn driver_lines(attributes: &str) -> Vec<(&str, &str)> {
+        attributes
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let pattern = fields.next()?;
+                (!pattern.starts_with('#') && fields.any(|a| a == "merge=borzoi-manifest"))
+                    .then_some((line, pattern))
+            })
+            .collect()
+    }
+
+    /// Every `.gitattributes` line that names the driver reaches a file. A
+    /// literal path left behind by a typo or a rename routes nothing, and the
+    /// manifest it meant goes back to Git's text merge unseen by
+    /// [`every_merge_driver_manifest_is_keyed`].
+    #[test]
+    fn every_merge_driver_line_reaches_a_file() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let attributes =
+            std::fs::read_to_string(root.join(".gitattributes")).expect(".gitattributes");
+        let dead = dead_driver_lines(&attributes, &routed_manifests(&root));
+        assert!(
+            dead.is_empty(),
+            "these .gitattributes lines give the merge driver no file (name each \
+             manifest by its path from the repository root):\n{}",
+            dead.join("\n")
+        );
+        let lines = driver_lines(&attributes).len();
+        assert!(lines >= 2, "only {lines} lines name the driver");
+    }
+
+    /// [`dead_driver_lines`] passes the census pattern and a routed file's
+    /// exact path, and reports every other line naming the driver: one that
+    /// spells a routed file another way, names a directory or a file Git did
+    /// not route, or that Git does not read as the path it spells, even where
+    /// a file of that literal name was routed.
+    #[test]
+    fn dead_driver_lines_reports_each_line_that_names_no_routed_file() {
+        let routed: BTreeSet<String> = [
+            "crates/cst/tests/manifests/parser_corpus.txt",
+            "top.txt",
+            "m/p*.txt",
+            "m/p?.txt",
+            "m/p[1].txt",
+            "m/p\\q.txt",
+            "\"m/plain.txt\"",
+            "!m/plain.txt",
+        ]
+        .map(str::to_string)
+        .into();
+        let dead = [
+            "./crates/cst/tests/manifests/parser_corpus.txt",
+            "crates//cst/tests/manifests/parser_corpus.txt",
+            "crates/cst/tests/./manifests/parser_corpus.txt",
+            "crates/cst/../cst/tests/manifests/parser_corpus.txt",
+            "/crates/cst/tests/manifests/parser_corpus.txt",
+            "crates/cst/tests/manifests",
+            "crates/cst/tests/manifests/",
+            "crates/cst/tests/manifests/parser_corpus_renamed.txt",
+            "crates/cst/tests/manifests/debris_grid.txt",
+            "crates/cst/tests/manifests/*.txt",
+            "m/p*.txt",
+            "m/p?.txt",
+            "m/p[1].txt",
+            "m/p\\q.txt",
+            "\"m/plain.txt\"",
+            "!m/plain.txt",
+            "top.txt",
+        ]
+        .map(|p| format!("{p} merge=borzoi-manifest"));
+        let live = [
+            "crates/cst/tests/manifests/parser_corpus.txt merge=borzoi-manifest",
+            "crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest",
+            "# crates/cst/tests/manifests merge=borzoi-manifest",
+            "crates/cst/tests/manifests -diff",
+        ];
+        let text: String = dead
+            .iter()
+            .map(String::as_str)
+            .chain(live)
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_eq!(dead_driver_lines(&text, &routed), dead);
+    }
+
+    /// The files Git gives the merge driver in the checkout at `root`: each
+    /// [`listed_files`] path whose `merge` attribute is `borzoi-manifest`.
+    fn routed_manifests(root: &Path) -> BTreeSet<String> {
+        merge_attributes(root, &listed_files(root))
+            .into_iter()
+            .filter(|(_, value)| value == "borzoi-manifest")
+            .map(|(path, _)| path)
+            .collect()
+    }
+
+    /// The files `git ls-files` lists in the checkout at `root`, tracked or
+    /// not yet added (ignored ones left out), each once (an unmerged path is
+    /// listed once per stage).
+    fn listed_files(root: &Path) -> BTreeSet<String> {
+        let mut cmd = std::process::Command::new("git");
+        cmd.arg("-C").arg(root).args([
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+        ]);
+        let out = borzoi_spawn::BoundedCommand::new(cmd).run_ok("git ls-files");
+        String::from_utf8(out.stdout)
+            .expect("git ls-files: UTF-8")
+            .split('\0')
+            .filter(|p| !p.is_empty())
+            .map(str::to_string)
+            .collect()
     }
 
     #[test]

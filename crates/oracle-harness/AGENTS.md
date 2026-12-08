@@ -75,7 +75,10 @@ one that does and a census dropped without `finish`. Only a refusal that shows
 the platform makes no value of a dimension excuses it
 (`Unmakeable::excuses`). What each census owes, and what it excludes with the
 reason, is pinned in `crates/<crate>/tests/manifests/hostile/<census>.txt`, the
-same on every platform.
+same on every platform. `.gitattributes` gives every `.txt` there to the keyed
+merge driver, so `hostile::coverage` refuses one that is no declared census's
+manifest, or that has an unkeyed entry, and checks through `git check-attr`
+that each census manifest does reach the driver.
 
 `src/hostile/boundaries.tsv` lists the generative differentials and
 perturbation sweeps under `crates/` with the kinds each draws or the reason

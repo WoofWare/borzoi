@@ -2,29 +2,29 @@
 # key (tools/manifest-merge.sh); without `git config merge.borzoi-manifest.driver …`
 # (AGENTS.md) Git merges them as ordinary text. A manifest without keys stays
 # on Git's text merge: merged as a set, a line both sides rewrote would come out
-# twice rather than conflict. Name each file here by its literal path —
-# `every_merge_driver_manifest_is_keyed` checks each is keyed.
+# twice rather than conflict. `every_merge_driver_manifest_is_keyed` checks,
+# through `git check-attr`, that every file a line here reaches is keyed.
+#
+# Every hostile census manifest is keyed by construction (one line per
+# dimension); `hostile::coverage` checks this glob reaches each, and that
+# nothing else under those directories does. Name every other manifest by its
+# literal path from the repository root: `every_merge_driver_line_reaches_a_file`
+# checks each names a file, and refuses any other wildcard.
+crates/*/tests/manifests/hostile/*.txt merge=borzoi-manifest
 crates/corpus-diff/manifests/project_corpus.txt merge=borzoi-manifest
-crates/corpus-diff/tests/manifests/hostile/fcs_dump_project.txt merge=borzoi-manifest
-crates/corpus-diff/tests/manifests/hostile/fcs_dump_wire.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/fsproj_msbuild_corpus_diff.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/fsproj_msbuild_corpus_second_walk.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/restore_cone_fixtures.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/restore_cone_projects.txt merge=borzoi-manifest
-crates/msbuild/tests/manifests/hostile/nuget_guards.txt merge=borzoi-manifest
-crates/msbuild/tests/manifests/hostile/variable_class.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/restore_cone_reads_fixtures.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/restore_cone_reads_projects.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/rejection_projects_wrong.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/rejection_reach_grid_declines.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/rejection_arm_history_grid.txt merge=borzoi-manifest
-crates/msbuild/tests/manifests/hostile/arm_history.txt merge=borzoi-manifest
-crates/msbuild/tests/manifests/hostile/refused_history.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/path_fixup_pins.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_corpus_diff.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_corpus_dump.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_check_order_pins.txt merge=borzoi-manifest
-crates/sema/tests/manifests/hostile/referenced_change.txt merge=borzoi-manifest
 crates/sema/tests/manifests/referenced_oracle.txt merge=borzoi-manifest
 crates/sema/tests/manifests/resolve_corpus_diff.txt merge=borzoi-manifest
 crates/sema/tests/manifests/walk_stack_bound.txt merge=borzoi-manifest
@@ -40,7 +40,4 @@ crates/cst/tests/manifests/recovery_sweep.txt merge=borzoi-manifest
 crates/cst/tests/manifests/decl_sequence_grid_streams.txt merge=borzoi-manifest
 crates/cst/tests/manifests/version_dependence_census.txt merge=borzoi-manifest
 crates/cst/tests/manifests/print_roundtrip_corpus.txt merge=borzoi-manifest
-crates/nuget/tests/manifests/hostile/settings.txt merge=borzoi-manifest
-crates/nuget/tests/manifests/hostile/nuspec.txt merge=borzoi-manifest
-crates/nuget/tests/manifests/hostile/compile_assets.txt merge=borzoi-manifest
 tools/mutants/manifests/nuget-regular-file.txt merge=borzoi-manifest
