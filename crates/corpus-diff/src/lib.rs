@@ -6164,13 +6164,47 @@ mod tests {
             );
             assert!(assembly_full_name_agrees_for(&env, res, &ours, &expected));
         }
-        // A member record without a logical name certifies nothing: its
-        // display name may be another member's quoted name.
+        // A plain identifier is its own logical name, so it stands in for a
+        // logical name the oracle did not report.
         let mut unnamed = oracle_decl("Demo.Holder<_>.Empty", &[("Holder`1", 1)], "Empty", false);
         if let Some(structural) = unnamed.structural.as_mut() {
             structural.logical_leaf = None;
         }
-        assert_eq!(certified_expected(&env, res, &unnamed), None);
+        assert_eq!(
+            certified_expected(&env, res, &unnamed).as_deref(),
+            Some("Demo.Holder.Empty")
+        );
+    }
+
+    /// Any other display name certifies nothing without the logical name: an
+    /// operator's `(+++)` may be another member's quoted name, and a member is
+    /// named logically on our side (`op_PlusPlusPlus`).
+    #[test]
+    fn a_display_name_that_is_not_an_identifier_needs_the_logical_name() {
+        let env = AssemblyEnv::from_entities(vec![fixture_entity(
+            "Holder",
+            EntityKind::Class,
+            1,
+            &["(+++)"],
+        )]);
+        let (res, ours) = fixture_member(&env, "Holder", 1, false, "(+++)");
+        let record = |logical: Option<&str>| {
+            let mut record =
+                oracle_decl("Demo.Holder<_>.(+++)", &[("Holder`1", 1)], "(+++)", false);
+            if let Some(structural) = record.structural.as_mut() {
+                structural.logical_leaf = logical.map(str::to_string);
+            }
+            record
+        };
+        assert_eq!(certified_expected(&env, res, &record(None)), None);
+        assert_eq!(
+            certified_expected(&env, res, &record(Some("(+++)"))).as_deref(),
+            Some(ours.as_str())
+        );
+        assert_eq!(
+            certified_expected(&env, res, &record(Some("op_PlusPlusPlus"))),
+            None
+        );
     }
 
     /// `ImmutableArray<Probe.A,B>` is *one* argument whose type is named

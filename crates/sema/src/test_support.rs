@@ -266,9 +266,11 @@ pub fn logical_full_name(full_name: &str, display: &str, logical: Option<&str>) 
 ///   beside a module `Nested` holding `f`).
 ///
 ///   A member's name is compared with the record's *logical* name
-///   (`op_Addition`, not `(+)`), the domain our members are named in; a
-///   member record without one certifies nothing, since its display name may
-///   be another member's quoted name (``` ``(+)`` ```).
+///   (`op_Addition`, not `(+)`), the domain our members are named in. Where
+///   the record has none, its display name stands in only if it is a plain
+///   identifier, which is its own logical name; any other display name (an
+///   operator's, an active pattern's, a quoted one) may be another member's
+///   quoted name (``` ``(+)`` ```), so it certifies nothing.
 ///
 ///   For a member of a module, the place, logical name and sort identify one
 ///   declaration only because F# allows a module one value of each name
@@ -354,8 +356,14 @@ pub fn certified_expected(
                 return Some(env.entity_full_name(parent));
             }
             // Our members are named logically (`op_Addition`), FCS's display
-            // name is not (`(+)`), so the leaf is compared in our domain.
-            let leaf = structural.logical_leaf.as_deref()?;
+            // name is not (`(+)`), so the leaf is compared in our domain. The
+            // two coincide for a plain identifier, the only display name that
+            // stands in for a logical name the oracle did not report.
+            let leaf = match structural.logical_leaf.as_deref() {
+                Some(logical) => logical,
+                None if is_plain_identifier(&structural.leaf) => &structural.leaf,
+                None => return None,
+            };
             let is_extension = |i: MemberIndex| {
                 matches!(
                     env.member_at(parent, i),
@@ -395,6 +403,15 @@ pub fn certified_expected(
     };
     (same_sort && unquote(own_name) == unquote(&structural.leaf))
         .then(|| assembly_resolution_decl(env, res).full_name)
+}
+
+/// Whether `name` is a plain F# identifier (a letter or `_`, then letters,
+/// digits, `_` and `'`), whose display and logical names are one: not an
+/// operator, an active pattern or a name that needs quoting.
+fn is_plain_identifier(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
+        && chars.all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
 }
 
 /// How far along `chain` the oracle's declaring path reaches, or `None` when it
