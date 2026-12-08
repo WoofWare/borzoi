@@ -4,7 +4,7 @@
 # Gaps: `uncertain-value`, a throw on a value the walk does not hold (#1051); `unmodelled-body`, a text the walk does not model (#1094), perhaps beside an uncertain value: which of the two strikes shows such a rejection turns on the values tried, so it is one gap.
 case-0014	aa2f776e6c9bface unmodelled-body
 case-0015	edaee90b3a389a8a uncertain-value
-case-0026	5641d082c6a1e6d6 uncertain-value
+case-0026	5641d082c6a1e6d6 unmodelled-body
 case-0048	ca74a50ced0ca21c uncertain-value
 case-0064	c4055f553a7f83fc uncertain-value
 case-0066	b8b9bcfe86e880ab uncertain-value
@@ -29,10 +29,10 @@ case-0365	e7b7a26855846bf7 uncertain-value
 case-0370	1e049cdb0839b3f6 uncertain-value
 case-0373	43d222f91ef40668 uncertain-value
 case-0383	1210277fa66dbca3 unmodelled-body
-case-0403	f9f14bdc4e75efcb uncertain-value
+case-0403	f9f14bdc4e75efcb unmodelled-body
 case-0414	be3d2a8626c67f03 uncertain-value
 case-0425	f14a9b7cb01af6a4 unmodelled-body
-case-0437	97443cbd164fb422 uncertain-value
+case-0437	97443cbd164fb422 unmodelled-body
 case-0504	fda012a677987df6 unmodelled-body
 case-0531	bdbf706d28199711 uncertain-value
 case-0534	c5d227a94ef28ba9 uncertain-value
@@ -42,16 +42,16 @@ case-0560	051ecd6b01d14423 unmodelled-body
 case-0568	bf715ff5c216884c uncertain-value
 case-0584	6c9a2fd042cf4699 unmodelled-body
 case-0592	197da02eb9f50ea0 unmodelled-body
-case-0602	675da0449aaf1a4d uncertain-value
+case-0602	675da0449aaf1a4d unmodelled-body
 case-0658	b46bc5e02df09c76 unmodelled-body
 case-0661	dedd973119a899ed uncertain-value
-case-0672	81372bb8611a6d82 uncertain-value
-case-0713	f767b39ccac5b0aa uncertain-value
+case-0672	81372bb8611a6d82 unmodelled-body
+case-0713	f767b39ccac5b0aa unmodelled-body
 case-0717	3d4a2cc84ebaf273 unmodelled-body
 case-0725	0d41ed58ab0fe9de uncertain-value
 case-0735	0cecfe6d7cf788af unmodelled-body
 case-0768	8c58c3d009466676 unmodelled-body
-case-0778	3ebfb4d97db8e0a5 uncertain-value
+case-0778	3ebfb4d97db8e0a5 unmodelled-body
 case-0785	0f2e2d0114c02eed unmodelled-body
 case-0787	628a4e3e6861160a unmodelled-body
 case-0795	e16559292366f19b uncertain-value
@@ -71,7 +71,6 @@ case-0937	cc369d3f2456d1dd unmodelled-body
 case-0979	c78ae78262af7022 uncertain-value
 case-0982	ac8cae871c970dc2 uncertain-value
 case-1020	4a104c46b877bba0 unmodelled-body
-case-1039	d5c5ae665918415b uncertain-value
 case-1057	3d065b9c8ecee60c uncertain-value
 case-1075	b2b1a4ad86de5828 unmodelled-body
 case-1089	338e3effcfb5f855 unmodelled-body
@@ -94,7 +93,7 @@ case-1315	1346194ada75f909 uncertain-value
 case-1332	5ecc55e56884313e unmodelled-body
 case-1354	a9c343439fc38da6 uncertain-value
 case-1438	21cadafa0380def1 uncertain-value
-case-1439	2d01f5812f288675 uncertain-value
+case-1439	2d01f5812f288675 unmodelled-body
 case-1457	3c39ebfcbdbf4882 unmodelled-body
 case-1465	f7ba08f767cd8807 unmodelled-body
 case-1483	7c293a9ca8ea4b53 uncertain-value

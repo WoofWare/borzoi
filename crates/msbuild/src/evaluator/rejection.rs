@@ -30,12 +30,14 @@
 //! A condition is a site too ([`judge_condition_rejection`]): one the walk
 //! evaluates to [`condition::Outcome::Illegal`], or one whose evaluation stops
 //! at an operand MSBuild may throw on (a property function the walk does not
-//! model, reached on values it holds). So is one MSBuild may evaluate where
-//! the walk does not: under a gate the walk could not decide from certain
-//! inputs ([`judge_unwalked`]), and every condition of the item pass, judged
-//! group by group ([`judge_deferred`]) because MSBuild evaluates an item's
-//! condition, and an `Include` item's metadata conditions, whatever its
-//! group's or its own gate holds.
+//! model, reached on values it holds or on a name it holds no value of, since
+//! the walk knows nothing of what such a function does on any value:
+//! `'$(B.Contains(null))'` throws on every `B`, #1352). So is one MSBuild
+//! may evaluate where the walk does not: under a gate the walk could not
+//! decide from certain inputs ([`judge_unwalked`]), and every condition of
+//! the item pass, judged group by group ([`judge_deferred`]) because MSBuild
+//! evaluates an item's condition, and an `Include` item's metadata
+//! conditions, whatever its group's or its own gate holds.
 //!
 //! So is a property function MSBuild throws on (an indexer out of range, a
 //! malformed `[MSBuild]::Version*` operand: [`properties::Issue::Throws`]) in
@@ -47,7 +49,7 @@
 //! hands the metadatum's value ([`judge_metadata_text`]). An item metadatum
 //! the project writes is the exception: outside a closed grammar of text
 //! that cannot throw ([`metadata_cannot_throw`]) it is a Possible site,
-//! whatever the walk models of it. Nor is a throw on a
+//! whatever the walk models of it. Nor is a modelled throw on a
 //! value the walk holds none of (a write it refused to compute, a reserved
 //! name it does not seed), in a condition or a text, unless it throws
 //! whatever values are tried for that name: whether MSBuild's own value

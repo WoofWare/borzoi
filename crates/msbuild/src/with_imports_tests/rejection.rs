@@ -815,6 +815,48 @@ fn a_throw_on_a_value_the_walk_holds_none_of_is_not_yet_judged() {
     }
 }
 
+/// A condition's operand that reaches what the walk does not model may throw
+/// on a name the walk holds no value of as on one it holds: the walk knows
+/// nothing of what it does on any value. `Contains(null)` throws on every
+/// receiver (#1352). Each refusal reaches the function, as a receiver and
+/// in an argument, and so does an empty operand of an equality, which MSBuild
+/// expands. A modelled throw on such a name stays the judgement over the
+/// values it may hold (`a_throw_on_a_value_the_walk_holds_none_of_is_not_yet_judged`).
+#[test]
+fn an_unmodelled_operand_on_a_name_the_walk_holds_none_of_may_throw() {
+    for write in [
+        "<B>%(M)</B>",
+        "<B>$([System.String]::Copy('abc'))</B>",
+        "<B>$(Configuration.Substring(0,1))</B>",
+    ] {
+        for c in [
+            "'$(B.Contains(null))'",
+            "'$(B[9])$(B.Contains(null))'",
+            "'$(B.Split(`;`)[1].Contains(null))' == ''",
+            "'$(U)' == 'a$(B.Contains(null))'",
+            "'$(B.Contains(NULL))' &lt;= '1'",
+            "'$(B.Contains(null))' == ''",
+            "'x' == '$(B.Substring(2))'",
+            "'$([System.String]::Copy(`$(B)`))' == ''",
+            "!(true And '$(B.Contains(null))')",
+        ] {
+            for site in [
+                format!("<PropertyGroup><R Condition=\"{c}\">x</R></PropertyGroup>"),
+                format!("<PropertyGroup Condition=\"{c}\"><R>x</R></PropertyGroup>"),
+                format!("<ItemGroup><I Include=\"x\" Condition=\"{c}\" /></ItemGroup>"),
+            ] {
+                let body = format!(
+                    "<PropertyGroup>{write}<U></U><U Condition=\"{UNDECIDED_TRUE}\">yes</U>\
+                     </PropertyGroup>{site}"
+                );
+                for parsed in both_walkers(&format!("  {body}")) {
+                    assert_withdrawn(&parsed, &["Before", "After"]);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn an_operand_msbuild_never_reaches_is_no_cause_to_withdraw() {
     // MSBuild stops at the operand that decides the condition, so it never
