@@ -49,7 +49,7 @@ fn keyword_strings() {
 
 /// An identifier takes `lex.fsl`'s `digit`, `\Nd`, and not the rest of
 /// `\p{N}`; and no supplementary-plane character, which is one lex error
-/// over its four bytes. `lexer_diff`'s sweeps hold this to FCS.
+/// over its four bytes. `lexer_ident_class_grid`'s sweeps hold this to FCS.
 #[test]
 fn identifier_class_is_fcs_ident_char() {
     let all = |src| lex(src).collect::<Vec<_>>();

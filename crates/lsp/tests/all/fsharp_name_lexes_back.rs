@@ -15,10 +15,10 @@
 //!
 //! # What this oracle cannot see
 //!
-//! Our lexer's identifier classes are F#'s (`lexer_diff` in `borzoi-cst`
-//! holds them to FCS over every BMP character), so the oracle sees the
-//! Unicode-category axis review round 3 found: `A²` (`OtherNumber`) does not
-//! lex back ([`the_oracle_sees_the_unicode_category_difference`]).
+//! Our lexer's identifier classes are F#'s (`lexer_ident_class_grid` in
+//! `borzoi-cst` holds them to FCS over every BMP character), so the oracle
+//! sees the Unicode-category axis review round 3 found: `A²` (`OtherNumber`)
+//! does not lex back ([`the_oracle_sees_the_unicode_category_difference`]).
 //! `format_fsharp_name` still confines its bare spelling to ASCII.
 //!
 //! Our lexer has no `__token_…` entries, though, so it reads the compiler's
@@ -184,8 +184,8 @@ fn the_oracle_is_blind_to_the_synthetic_lexer_words() {
 /// The Unicode categories, seen. F# rejects `A²` (`OtherNumber`) and `A𝐀` (a
 /// supplementary-plane letter, two surrogate code units to F#'s lexer) as bare
 /// identifiers, and so does our lexer, whose identifier classes `borzoi-cst`'s
-/// `lexer_diff` holds to FCS over every BMP character. The renderer quotes
-/// every non-ASCII name regardless.
+/// `lexer_ident_class_grid` holds to FCS over every BMP character. The
+/// renderer quotes every non-ASCII name regardless.
 #[test]
 fn the_oracle_sees_the_unicode_category_difference() {
     for name in ["A\u{b2}", "A\u{1d400}"] {

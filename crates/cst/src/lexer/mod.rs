@@ -401,9 +401,10 @@ pub enum Token<'a> {
     /// UTF-16 code units, so a supplementary-plane character is a surrogate
     /// pair, two `\Cs` units, which `lex.fsl` reads as one unexpected
     /// character (`surrogateChar surrogateChar`) and which here is a lex error
-    /// over the whole character. `lexer_diff`'s sweeps hold both classes to
-    /// FCS over every non-ASCII BMP character. We use `priority = 2` so
-    /// keyword tokens (literal `#[token("...")]`) win on length ties.
+    /// over the whole character. `lexer_ident_class_grid`'s sweeps hold both
+    /// classes to FCS over every non-ASCII BMP character. We use
+    /// `priority = 2` so keyword tokens (literal `#[token("...")]`) win on
+    /// length ties.
     #[regex(
         r"[[\p{L}\p{Nl}_]&&\x{0}-\x{FFFF}][[\p{L}\p{Nl}\p{Nd}\p{Pc}\p{Mn}\p{Mc}\p{Cf}']&&\x{0}-\x{FFFF}]*",
         priority = 2
