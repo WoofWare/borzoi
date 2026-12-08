@@ -14,6 +14,8 @@
 //! table order.
 
 use std::fmt;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use super::ids::{AssemblyRefId, MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::signature::{CallConv, DecodedMethodSig, ModifiedType, RetType, SigError};
@@ -523,7 +525,342 @@ pub(crate) enum MemberHandle {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RawAttribute {
     pub(crate) ctor: MemberHandle,
-    pub(crate) blob: Vec<u8>,
+    pub(crate) blob: AttributeBlob,
+}
+
+/// A custom attribute's `Value` blob (§II.22.10): its range of the image's
+/// `#Blob` heap, read through a buffer shared by every attribute the image
+/// keeps.
+///
+/// Any number of `CustomAttribute` rows may name one `#Blob` entry, and
+/// entries may overlap, so a copy per row would hold row count × blob size.
+/// The buffer ([`BlobUnion`]) instead holds once each heap byte that some kept
+/// blob covers, so the attributes of an image hold at most its `#Blob` heap,
+/// and nothing of a blob no attribute kept.
+///
+/// The buffer is filled once the image's attributes have all been handed out
+/// ([`BlobUnion::fill`]); the reader never reads a blob before then.
+///
+/// Equality and `Debug` are over the bytes, never the buffer they sit in.
+#[derive(Clone)]
+pub(crate) struct AttributeBlob {
+    union: Arc<OnceLock<BlobUnion>>,
+    /// Within the heap, and so within one run of the filled union.
+    heap_range: Range<usize>,
+}
+
+impl AttributeBlob {
+    /// The blob at `heap_range` of a heap whose kept blobs `union` will hold
+    /// once filled.
+    pub(super) fn new(union: Arc<OnceLock<BlobUnion>>, heap_range: Range<usize>) -> Self {
+        Self { union, heap_range }
+    }
+
+    /// Where the blob lies in the image's `#Blob` heap.
+    pub(super) fn heap_range(&self) -> &Range<usize> {
+        &self.heap_range
+    }
+
+    /// The blob's bytes.
+    ///
+    /// # Panics
+    ///
+    /// If the union is not filled yet, or does not hold the blob's range:
+    /// either is the reader handing out a blob it did not account for.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.union
+            .get()
+            .expect("an attribute blob is read only after its union is filled")
+            .get(&self.heap_range)
+    }
+
+    /// The union the blob is read through, for tests of what it holds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn union(&self) -> &BlobUnion {
+        self.union.get().expect("a filled union")
+    }
+}
+
+impl PartialEq for AttributeBlob {
+    fn eq(&self, other: &Self) -> bool {
+        self.bytes() == other.bytes()
+    }
+}
+
+impl Eq for AttributeBlob {}
+
+impl fmt::Debug for AttributeBlob {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.bytes(), f)
+    }
+}
+
+/// A blob in a union of its own, for tests that build attributes by hand.
+#[cfg(test)]
+impl From<Vec<u8>> for AttributeBlob {
+    fn from(bytes: Vec<u8>) -> Self {
+        let range = 0..bytes.len();
+        let union = BlobUnion::fill(&bytes, vec![range.clone()]);
+        Self::new(Arc::new(OnceLock::from(union)), range)
+    }
+}
+
+/// The union of some ranges of a heap, copied once: its maximal runs, in heap
+/// order, laid end to end in one buffer of exactly their length.
+pub(crate) struct BlobUnion {
+    /// Each run: where it lies in the heap, and where its copy starts in
+    /// `buffer`. Sorted, disjoint and not touching.
+    runs: Vec<(Range<usize>, usize)>,
+    buffer: Vec<u8>,
+}
+
+impl BlobUnion {
+    /// The union of `ranges` of `heap`. The ranges are sorted in place, with
+    /// no scratch of their own: ranges that start together merge in any order.
+    ///
+    /// # Panics
+    ///
+    /// If a range does not lie within `heap`.
+    pub(super) fn fill(heap: &[u8], mut ranges: Vec<Range<usize>>) -> Self {
+        ranges.sort_unstable_by_key(|r| r.start);
+        let mut runs: Vec<(Range<usize>, usize)> = Vec::new();
+        let mut len = 0;
+        for r in &ranges {
+            assert!(
+                r.start <= r.end && r.end <= heap.len(),
+                "{r:?} outside a heap of {} bytes",
+                heap.len()
+            );
+            match runs.last_mut() {
+                Some((run, _)) if r.start <= run.end => {
+                    if r.end > run.end {
+                        len += r.end - run.end;
+                        run.end = r.end;
+                    }
+                }
+                _ => {
+                    runs.push((r.clone(), len));
+                    len += r.len();
+                }
+            }
+        }
+        // Sized exactly before the copy: the buffer is the one allocation of
+        // the union's bytes.
+        let mut buffer = Vec::with_capacity(len);
+        for (run, _) in &runs {
+            buffer.extend_from_slice(&heap[run.clone()]);
+        }
+        debug_assert_eq!(buffer.len(), len);
+        Self { runs, buffer }
+    }
+
+    /// The bytes of `heap_range` of the heap.
+    ///
+    /// # Panics
+    ///
+    /// If the union does not hold the whole range.
+    pub(crate) fn get(&self, heap_range: &Range<usize>) -> &[u8] {
+        // The runs are disjoint and sorted, so the only one that can hold the
+        // range is the last to start at or before it.
+        let held = self
+            .runs
+            .partition_point(|(run, _)| run.start <= heap_range.start)
+            .checked_sub(1)
+            .map(|i| &self.runs[i])
+            .filter(|(run, _)| heap_range.end <= run.end);
+        let Some((run, at)) = held else {
+            panic!("the blob union does not hold {heap_range:?}");
+        };
+        let start = at + (heap_range.start - run.start);
+        &self.buffer[start..start + heap_range.len()]
+    }
+
+    /// The buffer, for tests of what the union holds.
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn buffer(&self) -> &Vec<u8> {
+        &self.buffer
+    }
+}
+
+/// Where in the `#Blob` heap the blobs of every attribute a value holds lie,
+/// pushed onto `out`: what [`BlobUnion::fill`] must hold for the value's
+/// attributes to be readable.
+///
+/// Each implementation destructures its type with every field named, so a
+/// field added to the model does not compile here until it is placed: an
+/// attribute the walk missed would be one whose blob the union does not hold.
+pub(super) trait HeldBlobs {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>);
+}
+
+impl HeldBlobs for RawAttribute {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self { ctor: _, blob } = self;
+        out.push(blob.heap_range().clone());
+    }
+}
+
+impl<T: HeldBlobs> HeldBlobs for [T] {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        for item in self {
+            item.held_blobs(out);
+        }
+    }
+}
+
+impl HeldBlobs for TypeDef {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            accessibility: _,
+            is_interface: _,
+            is_sealed: _,
+            extends: _,
+            implements: _,
+            generic_params,
+            enclosing: _,
+            nested: _,
+            methods,
+            fields,
+            properties,
+            events,
+            attributes,
+        } = self;
+        generic_params.held_blobs(out);
+        methods.held_blobs(out);
+        fields.held_blobs(out);
+        properties.held_blobs(out);
+        events.held_blobs(out);
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for GenericParam {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            variance: _,
+            reference_type: _,
+            value_type: _,
+            default_ctor: _,
+            allows_ref_struct: _,
+            constraints,
+            attributes,
+        } = self;
+        constraints.held_blobs(out);
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for TypeConstraint {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self { ty: _, attributes } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Method {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            token: _,
+            name: _,
+            accessibility: _,
+            is_static: _,
+            is_abstract: _,
+            is_virtual: _,
+            is_final: _,
+            is_new_slot: _,
+            is_hide_by_sig: _,
+            is_rt_special_name: _,
+            generic_params,
+            signature,
+            attributes,
+            implements: _,
+            unclassified_impls: _,
+            has_other_method_impl: _,
+        } = self;
+        generic_params.held_blobs(out);
+        if let Ok(signature) = signature {
+            signature.held_blobs(out);
+        }
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for MethodSig {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            has_this: _,
+            explicit_this: _,
+            calling_convention: _,
+            return_type: _,
+            return_attributes,
+            parameters,
+        } = self;
+        return_attributes.held_blobs(out);
+        parameters.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Param {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            ty: _,
+            is_in: _,
+            is_out: _,
+            optional: _,
+            default_value: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Field {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            accessibility: _,
+            is_static: _,
+            is_literal: _,
+            is_init_only: _,
+            signature: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Property {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            signature: _,
+            index_parameters: _,
+            has_this: _,
+            getter: _,
+            setter: _,
+            other_accessors: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
+}
+
+impl HeldBlobs for Event {
+    fn held_blobs(&self, out: &mut Vec<Range<usize>>) {
+        let Self {
+            name: _,
+            event_type: _,
+            add: _,
+            remove: _,
+            raise: _,
+            other_accessors: _,
+            attributes,
+        } = self;
+        attributes.held_blobs(out);
+    }
 }
 
 /// The parent of a [`MemberRef`] — the scope that declares the referenced

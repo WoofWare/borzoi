@@ -7,6 +7,8 @@
 //! later stages walk to build the owned `Image`. No table rows are decoded
 //! here.
 
+use std::ops::Range;
+
 use super::Error;
 use super::cursor::{Cursor, read_compressed_u32};
 
@@ -335,15 +337,22 @@ impl<'a> MetadataFile<'a> {
 
     /// The length-prefixed blob at `offset` in `#Blob` (II.24.2.4).
     pub(crate) fn blob_at(&self, offset: u32) -> Result<&'a [u8], Error> {
-        let rest = self
-            .blobs
-            .get(offset as usize..)
-            .ok_or(Error::HeapOffsetOutOfRange)?;
+        Ok(&self.blobs[self.blob_range(offset)?])
+    }
+
+    /// Where in [`Self::blobs`] the bytes of the length-prefixed blob at
+    /// `offset` lie (its length prefix excluded): a range within the heap.
+    pub(crate) fn blob_range(&self, offset: u32) -> Result<Range<usize>, Error> {
+        let start = offset as usize;
+        let rest = self.blobs.get(start..).ok_or(Error::HeapOffsetOutOfRange)?;
         let (len, consumed) = read_compressed_u32(rest).ok_or(Error::HeapOffsetOutOfRange)?;
         let end = consumed
             .checked_add(len as usize)
             .ok_or(Error::HeapOffsetOutOfRange)?;
-        rest.get(consumed..end).ok_or(Error::HeapOffsetOutOfRange)
+        if end > rest.len() {
+            return Err(Error::HeapOffsetOutOfRange);
+        }
+        Ok(start + consumed..start + end)
     }
 
     /// The 16-byte GUID at 1-based `index` in `#GUID` (II.24.2.5). Index 0 means

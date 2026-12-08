@@ -25,14 +25,16 @@
 //! stored in the data, so one unrepresentable member never aborts the assembly.
 
 use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
 
 use super::Error;
 use super::ids::{MemberRefId, MethodId, TypeDefId, TypeRefId};
 use super::metadata::MetadataFile;
 use super::model::{
-    AccessDefect, AccessorOwner, Constant, DeclSemantics, Event, Field, GenericParam,
-    InterfaceMemberImpl, MemberAccess, MemberHandle, MemberRef, MemberRefParent, Method, MethodSig,
-    Param, Property, RawAttribute, TypeConstraint, UnclassifiedImpl, Variance,
+    AccessDefect, AccessorOwner, AttributeBlob, BlobUnion, Constant, DeclSemantics, Event, Field,
+    GenericParam, InterfaceMemberImpl, MemberAccess, MemberHandle, MemberRef, MemberRefParent,
+    Method, MethodSig, Param, Property, RawAttribute, TypeConstraint, UnclassifiedImpl, Variance,
 };
 use super::signature::{
     CustomMod, DecodedMethodSig, ImageTables, ModifiedType, RetType, SigError, TypeScope, TypeSig,
@@ -136,21 +138,37 @@ pub(super) fn ensure_optimized_layout(tables: &Tables) -> Result<(), Error> {
 /// Every `CustomAttribute` row grouped by its parent `(table, rid)`, the
 /// constructor handle resolved once. Consumers [`take`](Self::take) their
 /// position's attributes; each parent is unique, so taking removes the entry.
-pub(super) struct CustomAttributeIndex {
+/// Once the image is built, [`finish`](Self::finish) fills the buffer its
+/// attributes' blobs share with exactly the heap bytes they cover.
+pub(super) struct CustomAttributeIndex<'a> {
     by_parent: HashMap<(usize, u32), Vec<RawAttribute>>,
+    /// The `#Blob` heap the rows' blobs are ranges of.
+    heap: &'a [u8],
+    /// The buffer every blob of this index is read through, filled by
+    /// [`Self::finish`].
+    union: Arc<OnceLock<BlobUnion>>,
 }
 
-impl CustomAttributeIndex {
+impl<'a> CustomAttributeIndex<'a> {
     /// Walk the `CustomAttribute` table (§II.22.10) once. A null parent is not a
     /// row this reader attaches and is skipped; a parent whose RID dangles past
     /// the end of its table is refused with [`Error::TableIndexOutOfRange`]
     /// rather than stored under an unreachable key and silently dropped. The
     /// constructor (`Type` column) is resolved through [`resolve_attribute_ctor`].
+    ///
+    /// No blob is copied here: each row keeps its heap range, and only the
+    /// blobs of the attributes the built image holds reach the buffer
+    /// [`Self::finish`] fills, each `#Blob` heap byte once however many rows
+    /// name it. That bound is this
+    /// index's alone: the reader's other heap reads (names, public keys,
+    /// resources, constants, signatures) still materialise an entry once per
+    /// row that names it (#1340).
     pub(super) fn build(
-        md: &MetadataFile,
+        md: &MetadataFile<'a>,
         tables: &Tables,
         method_starts: &[u32],
     ) -> Result<Self, Error> {
+        let union = Arc::new(OnceLock::new());
         let mut by_parent: HashMap<(usize, u32), Vec<RawAttribute>> = HashMap::new();
         for i in 0..tables.row_count(table::CUSTOM_ATTRIBUTE) {
             let row = tables.row(table::CUSTOM_ATTRIBUTE, i)?;
@@ -161,19 +179,34 @@ impl CustomAttributeIndex {
             // table; a dangling parent is a structural defect, refused loudly.
             checked_index(parent.rid, tables.row_count(parent.table))?;
             let ctor = resolve_attribute_ctor(tables, method_starts, row.coded(1))?;
-            let blob = md.blob_at(row.int(2))?.to_vec();
+            let blob = AttributeBlob::new(Arc::clone(&union), md.blob_range(row.int(2))?);
             by_parent
                 .entry((parent.table, parent.rid))
                 .or_default()
                 .push(RawAttribute { ctor, blob });
         }
-        Ok(Self { by_parent })
+        Ok(Self {
+            by_parent,
+            heap: md.blobs,
+            union,
+        })
     }
 
     /// The attributes on the row at 1-based `rid` of `table`, removing them from
-    /// the index (each parent is consumed by exactly one builder).
+    /// the index (each parent is consumed by exactly one builder). Their blobs
+    /// can be read once the index is [finished](Self::finish).
     pub(super) fn take(&mut self, table: usize, rid: u32) -> Vec<RawAttribute> {
         self.by_parent.remove(&(table, rid)).unwrap_or_default()
+    }
+
+    /// Fill the buffer this index's blobs share with the union of `held`: the
+    /// heap ranges of the attributes the built image holds
+    /// ([`HeldBlobs`](super::model::HeldBlobs)). A blob of any other row, whether no builder took it
+    /// or the image dropped what took it, is not copied, and reading one is a
+    /// loud failure.
+    pub(super) fn finish(self, held: Vec<Range<usize>>) {
+        let filled = self.union.set(BlobUnion::fill(self.heap, held));
+        assert!(filled.is_ok(), "an index fills its blob union once");
     }
 }
 

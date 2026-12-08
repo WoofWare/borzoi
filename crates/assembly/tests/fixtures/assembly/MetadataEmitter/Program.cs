@@ -96,6 +96,9 @@ internal static class Program
             "constraint_unmanaged_modreq_non_value_type" => EmitConstraintUnmanagedModreqNonValueType(),
             "unmanaged_modreq_without_struct" => EmitUnmanagedModreqWithoutStruct(),
             "unmanaged_modreq_behind_modopt" => EmitUnmanagedModreqBehindModopt(),
+            "shared_attribute_blob" => EmitSharedAttributeBlob(),
+            "omitted_param_attribute" => EmitOmittedParamAttribute(),
+            "ownerless_generic_param_attribute" => EmitOwnerlessGenericParamAttribute(),
             _ => throw new ArgumentException($"unknown shape: {shape}"),
         };
         using var stdout = Console.OpenStandardOutput();
@@ -3133,4 +3136,129 @@ internal static class Program
                 b.WriteByte(ELEMENT_TYPE_VALUETYPE);
                 WriteTypeToken(b, valueType);
             });
+
+    // A public class `Subject` carrying `SharedBlobRows` custom attributes that
+    // all name one `Value` blob of about `SharedBlobBytes` bytes: an
+    // `Example.Opaque(string)` whose string is that long. The `#Blob` heap
+    // holds the value once and every `CustomAttribute` row names that one
+    // handle, so the file stays about one blob long however many rows share
+    // it.
+    private const int SharedBlobRows = 256;
+    private const int SharedBlobBytes = 256 * 1024;
+
+    private static BlobBuilder EmitSharedAttributeBlob()
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "SharedAttributeBlobFixture", "sharedblob");
+
+        MemberReferenceHandle ctor =
+            AddAttrCtor(mb, "Example", "Opaque", new[] { new[] { ELEMENT_TYPE_STRING } });
+        AddModuleType(mb);
+        TypeDefinitionHandle td = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Class,
+            default,
+            mb.GetOrAddString("Subject"),
+            baseType: default,
+            fieldList: MetadataTokens.FieldDefinitionHandle(1),
+            methodList: MetadataTokens.MethodDefinitionHandle(1));
+        BlobHandle shared = CaBlob(mb, b =>
+        {
+            WriteSerString(b, new string('x', SharedBlobBytes));
+            b.WriteUInt16(0); // NumNamed
+        });
+        for (int i = 0; i < SharedBlobRows; i++)
+        {
+            mb.AddCustomAttribute(td, ctor, shared);
+        }
+        return Finish(mb);
+    }
+
+    // A public interface `Host` carrying an `Example.Opaque("retained-type-
+    // attribute")`, with one abstract method `Broken` whose signature is cut
+    // short (one parameter declared, none written), so the reader stores a
+    // `SigError` and builds no parameters for it. Its parameter row carries an
+    // `Example.Opaque("omitted-parameter-attribute")`: an attribute on a
+    // supported parent table that never reaches the image.
+    private static BlobBuilder EmitOmittedParamAttribute()
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "OmittedParamAttributeFixture", "omitparam");
+
+        MemberReferenceHandle ctor =
+            AddAttrCtor(mb, "Example", "Opaque", new[] { new[] { ELEMENT_TYPE_STRING } });
+        var sig = new BlobBuilder();
+        sig.WriteByte(HASTHIS);
+        sig.WriteByte(0x01); // one parameter, which never follows
+        sig.WriteByte(ELEMENT_TYPE_VOID);
+        mb.AddMethodDefinition(
+            AbstractPublic,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("Broken"),
+            mb.GetOrAddBlob(sig),
+            bodyOffset: -1,
+            parameterList: MetadataTokens.ParameterHandle(1));
+        ParameterHandle param = mb.AddParameter(ParameterAttributes.None, mb.GetOrAddString("x"), 1);
+        mb.AddCustomAttribute(param, ctor, CaBlob(mb, b =>
+        {
+            WriteSerString(b, "omitted-parameter-attribute");
+            b.WriteUInt16(0); // NumNamed
+        }));
+
+        AddModuleType(mb);
+        TypeDefinitionHandle td = mb.AddTypeDefinition(
+            TypeAttributes.Public | TypeAttributes.Interface | TypeAttributes.Abstract,
+            default,
+            mb.GetOrAddString("Host"),
+            baseType: default,
+            fieldList: MetadataTokens.FieldDefinitionHandle(1),
+            methodList: MetadataTokens.MethodDefinitionHandle(1));
+        mb.AddCustomAttribute(td, ctor, CaBlob(mb, b =>
+        {
+            WriteSerString(b, "retained-type-attribute");
+            b.WriteUInt16(0); // NumNamed
+        }));
+        return Finish(mb);
+    }
+
+    // No `TypeDef` rows at all, and one abstract generic method `Pick<T>`, so
+    // no type owns the method and the image never holds it. Its generic
+    // parameter `T` carries an `Example.Opaque("dropped-generic-parameter-
+    // attribute")`, which the reader takes with the generic parameters before
+    // it knows the method has no owner. The assembly carries an
+    // `Example.Opaque("retained-assembly-attribute")`, which the image holds.
+    private static BlobBuilder EmitOwnerlessGenericParamAttribute()
+    {
+        var mb = new MetadataBuilder();
+        Preamble(mb, "OwnerlessGenericParamFixture", "ownerlessgp");
+
+        MemberReferenceHandle ctor =
+            AddAttrCtor(mb, "Example", "Opaque", new[] { new[] { ELEMENT_TYPE_STRING } });
+        // GENERIC|HASTHIS, 1 generic param, 0 params, ret MVAR 0.
+        var sig = new BlobBuilder();
+        sig.WriteByte(CALLCONV_GENERIC | HASTHIS);
+        sig.WriteCompressedInteger(1);
+        sig.WriteByte(0x00);
+        sig.WriteByte(ELEMENT_TYPE_MVAR);
+        sig.WriteCompressedInteger(0);
+        MethodDefinitionHandle method = mb.AddMethodDefinition(
+            AbstractPublic,
+            MethodImplAttributes.IL,
+            mb.GetOrAddString("Pick"),
+            mb.GetOrAddBlob(sig),
+            bodyOffset: -1,
+            parameterList: MetadataTokens.ParameterHandle(1));
+        GenericParameterHandle gp = mb.AddGenericParameter(
+            method, GenericParameterAttributes.None, mb.GetOrAddString("T"), 0);
+        mb.AddCustomAttribute(gp, ctor, CaBlob(mb, b =>
+        {
+            WriteSerString(b, "dropped-generic-parameter-attribute");
+            b.WriteUInt16(0); // NumNamed
+        }));
+        mb.AddCustomAttribute(EntityHandle.AssemblyDefinition, ctor, CaBlob(mb, b =>
+        {
+            WriteSerString(b, "retained-assembly-attribute");
+            b.WriteUInt16(0); // NumNamed
+        }));
+        return Finish(mb);
+    }
 }

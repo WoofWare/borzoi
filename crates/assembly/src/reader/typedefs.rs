@@ -19,7 +19,8 @@ use super::ids::{AssemblyRefId, MethodId, TypeDefId, TypeRefId};
 use super::members;
 use super::metadata::MetadataFile;
 use super::model::{
-    Accessibility, MemberRef, RawAttribute, RefScope, TypeDef, TypeName, TypeRef, UnsupportedScope,
+    Accessibility, HeldBlobs, MemberRef, RawAttribute, RefScope, TypeDef, TypeName, TypeRef,
+    UnsupportedScope,
 };
 use super::signature::{
     ImageTables, ModifiedType, SigError, TypeScope, TypeSig, decode_type, resolve_token,
@@ -152,6 +153,13 @@ pub(crate) fn read_types(md: &MetadataFile) -> Result<Types, Error> {
     // are the assembly-scoped markers. Empty for a module with no `Assembly` row
     // (no `CustomAttribute` parents that RID, so the index has nothing to give).
     let assembly_attributes = attrs.take(table::ASSEMBLY, 1);
+    // The image is built: fill the buffer its attributes' blobs share, from
+    // the attributes it holds and no others. `finish` consumes the index, so
+    // nothing can take after it.
+    let mut held = Vec::new();
+    type_defs.held_blobs(&mut held);
+    assembly_attributes.held_blobs(&mut held);
+    attrs.finish(held);
 
     Ok(Types {
         type_defs,
