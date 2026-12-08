@@ -312,6 +312,9 @@ cmd_run() {
 
   rollout_files "$sessions" >"$work/before"
   echo "codex-review: reviewing $branch ($head) against $base; transcript in $log" >&2
+  echo "codex-review: REMINDER: leave this checkout alone until the review finishes (several minutes)." \
+    "Do not edit, stash, commit or switch branches here: codex reads the working tree," \
+    "and a round during which it changed is printed but not recorded." >&2
   "$codex" review -c "model_reasoning_effort=\"$effort\"" --base "$base" >"$log" 2>&1 ||
     die "codex review failed; its transcript is $log"
   rollout_files "$sessions" >"$work/after"

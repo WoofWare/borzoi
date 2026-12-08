@@ -235,6 +235,8 @@ assert_eq "and whose tree is that commit's" "$(git -C "$w/work" rev-parse "HEAD^
   "$(git -C "$w/origin.git" rev-parse "refs/reviews/$BRANCH/1^{tree}")"
 r="$(record "$w" 1)"
 assert_eq "codex is asked for high effort by default" 0 "$(status_of "$out")"
+assert_eq "the caller is reminded to leave the checkout alone" yes \
+  "$(mentions "$out" "REMINDER: leave this checkout alone until the review finishes")"
 assert_eq "the record names its round, branch, head and base" "1 $BRANCH $head $base" \
   "$(jq -r '"\(.round) \(.branch) \(.head) \(.base)"' <<<"$r")"
 assert_eq "and the model, effort and session" "fake-model high 00000001-0000-0000 0.0.0-fake 1234" \
