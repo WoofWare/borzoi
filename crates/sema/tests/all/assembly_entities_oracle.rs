@@ -8,14 +8,13 @@ use std::collections::BTreeMap;
 use crate::common::assembly_entities::{
     ExtensionStyle, FcsAccess, FcsEntityKind, IlVisibility, invoke_fcs_dump_assembly_entities,
 };
-use crate::common::{ensure_fsharp_core_dll, ensure_system_runtime_dll, temp_fs_file};
+use crate::common::{ensure_fsharp_core_dll, ensure_system_runtime_dll, virtual_source};
 
 #[test]
 fn fsharp_core_reports_every_accessibility_from_both_readers() {
     let fsharp_core = ensure_fsharp_core_dll();
-    let anchor = temp_fs_file("assembly_entities_anchor", "module Anchor\nlet x = 1\n");
+    let anchor = virtual_source("assembly_entities_anchor", "module Anchor\nlet x = 1\n");
     let report = invoke_fcs_dump_assembly_entities(&anchor, &[&fsharp_core]);
-    let _ = std::fs::remove_file(&anchor);
 
     let [assembly] = report.assemblies.as_slice() else {
         panic!("one ref, so one assembly: {report:?}");
@@ -82,12 +81,11 @@ fn system_linq_reports_its_extension_methods_from_il() {
         .parent()
         .expect("the reference pack's directory")
         .join("System.Linq.dll");
-    let anchor = temp_fs_file(
+    let anchor = virtual_source(
         "assembly_entities_linq_anchor",
         "module Anchor\nlet x = 1\n",
     );
     let report = invoke_fcs_dump_assembly_entities(&anchor, &[&system_linq]);
-    let _ = std::fs::remove_file(&anchor);
 
     let [assembly] = report.assemblies.as_slice() else {
         panic!("one ref, so one assembly: {report:?}");

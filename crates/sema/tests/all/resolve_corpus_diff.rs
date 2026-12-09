@@ -147,8 +147,9 @@ use crate::common::corpus_manifest::{
     Positions, check_manifest, corpus_relative, regenerate_ignored,
 };
 use crate::common::{
-    Bucket, CensusDecl, FileCensus, ResolveDiffUse, census_oracle_binders, census_oracle_uses,
-    census_resolve_uses, env_usize_or, invoke_fcs_dump_census, parse_census_jsonl,
+    Bucket, CensusDecl, FileCensus, PathOpSources, ResolveDiffUse, census_oracle_binders,
+    census_oracle_uses, census_resolve_uses, env_usize_or, invoke_fcs_dump_census,
+    parse_census_jsonl,
 };
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_cst::parser::parse;
@@ -266,7 +267,8 @@ fn resolution_matches_fcs_over_corpus() {
         all_files.len()
     );
 
-    let census: Vec<FileCensus> = parse_census_jsonl(&invoke_fcs_dump_census(&sample));
+    let census: Vec<FileCensus> =
+        parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Files(&sample)));
     assert_eq!(
         census.len(),
         sample.len(),

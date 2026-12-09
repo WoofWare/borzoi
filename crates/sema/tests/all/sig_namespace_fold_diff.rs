@@ -26,7 +26,7 @@
 //! FCS use at the same range. Rows also carry **must-commit** obligations,
 //! so the table cannot pass by deferring everything.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::syntax::TextRange;
@@ -37,7 +37,7 @@ use borzoi_sema::{
 
 use crate::common::{
     FileUses, ensure_fsharp_core_dll, ensure_system_runtime_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree,
+    parse_fcs_uses_project, virtual_tree,
 };
 use crate::resolve_signatures::source_file;
 
@@ -504,17 +504,20 @@ fn grade_cell(shape: &Shape, reader: Reader) -> CellCommits {
     }
     let use_idx = rows.iter().position(|(p, _)| *p == "Use.fs").unwrap();
     let label = format!("sig_ns_fold_{}_{reader:?}", shape.label);
-    let (root, written) = temp_fs_tree(&label, &rows);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+    let (_, written) = virtual_tree(&label, &rows);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[]);
     let fcs: Vec<FileUses> = parse_fcs_uses_project(&json, &written);
     let rels: Vec<String> = rows.iter().map(|(p, _)| (*p).to_string()).collect();
-    let proj = resolve(&written, &rels);
-    let _ = std::fs::remove_dir_all(&root);
+    let files: Vec<(PathBuf, String)> = written
+        .iter()
+        .map(|s| (s.path().to_path_buf(), s.text().to_string()))
+        .collect();
+    let proj = resolve(&files, &rels);
 
     let ctx = format!("[{} / {reader:?}]", shape.label);
     let mut commits = CellCommits::default();
-    for (i, (path, src)) in written.iter().enumerate() {
+    for (i, source) in written.iter().enumerate() {
+        let (path, src) = (source.path(), source.text());
         let rf = proj.file(i);
         let fu = fcs.iter().find(|f| f.path.file_name() == path.file_name());
         let uses = fu.map(|f| f.uses.as_slice()).unwrap_or_default();
@@ -545,13 +548,13 @@ fn grade_cell(shape: &Shape, reader: Reader) -> CellCommits {
                         }
                         _ => (i, rf.resolved_def(res).expect("local def").range),
                     };
-                    if written[def_idx].0.file_name() != decl.file.file_name()
+                    if written[def_idx].path().file_name() != decl.file.file_name()
                         || def_range != span(decl.start, decl.end)
                     {
                         commits.wrong.push(format!(
                             "{ctx}: {text:?} in {file:?}: we point at {:?} {def_range:?}, FCS \
                              at {:?} {}..{}",
-                            written[def_idx].0.file_name(),
+                            written[def_idx].path().file_name(),
                             decl.file.file_name(),
                             decl.start,
                             decl.end

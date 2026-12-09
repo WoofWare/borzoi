@@ -68,8 +68,8 @@ use std::path::PathBuf;
 
 use crate::common::project_grade::{Cell, Tally as GradeTally, assert_clean, check};
 use crate::common::{
-    NormalisedProjectUse, fsharp_core_env, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_file,
+    NormalisedProjectUse, VirtualSource, fsharp_core_env, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
@@ -1313,7 +1313,7 @@ fn fcs_report(
     uses: &[NormalisedProjectUse],
     range: TextRange,
     label: &str,
-    written: &[(PathBuf, String)],
+    written: &[VirtualSource],
     fields: &[(FieldId, Range<usize>)],
 ) -> Prediction {
     let (s, e) = (usize::from(range.start()), usize::from(range.end()));
@@ -1342,7 +1342,7 @@ fn fcs_report(
     };
     let file = written
         .iter()
-        .position(|(p, _)| p.file_name() == decl.file.file_name())
+        .position(|s| s.path().file_name() == decl.file.file_name())
         .expect("the declaring file is one of the project's");
     let field = fields
         .iter()
@@ -1395,24 +1395,19 @@ fn origin_index(o: Origin) -> usize {
 
 fn run(seed: u64, blocks_per_file: usize) -> Tally {
     let project = build_project(seed, blocks_per_file);
-    let written: Vec<(PathBuf, String)> = project
+    let written: Vec<VirtualSource> = project
         .sources
         .iter()
         .zip(FILES)
-        .map(|(src, kind)| {
-            (
-                temp_fs_file(&format!("record_label_{kind:?}"), src),
-                src.clone(),
-            )
-        })
+        .map(|(src, kind)| virtual_source(&format!("record_label_{kind:?}"), src))
         .collect();
     if let Ok(dir) = std::env::var("BORZOI_RECORD_LABEL_DUMP") {
-        for ((_, src), kind) in written.iter().zip(FILES) {
-            std::fs::write(format!("{dir}/{kind:?}.fs"), src).expect("dump a generated file");
+        for (source, kind) in written.iter().zip(FILES) {
+            std::fs::write(format!("{dir}/{kind:?}.fs"), source.text())
+                .expect("dump a generated file");
         }
     }
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     let env = fsharp_core_env();
@@ -1420,7 +1415,8 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
     // resolver is told what the parse recovered from (nothing).
     let parsed: Vec<(SourceFile, SyntaxRecovery)> = written
         .iter()
-        .map(|(_, src)| {
+        .map(|source| {
+            let src = source.text();
             let p = parse(src);
             assert!(
                 p.errors.is_empty(),
@@ -1432,20 +1428,17 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
         })
         .collect();
     let srcs: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
-    let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let file_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let files: Vec<ProjectFile> = parsed
         .into_iter()
         .zip(qualified_names(&srcs, &file_paths))
         .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
         .collect();
     let proj = resolve_project_files(&files, env);
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut t = Tally::default();
     for probe in &project.probes {
-        let (path, src) = &written[probe.file];
+        let (path, src) = (written[probe.file].path(), written[probe.file].text());
         let fu = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())

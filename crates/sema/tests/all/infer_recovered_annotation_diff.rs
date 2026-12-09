@@ -34,7 +34,7 @@
 //! guard that switched the feature off; the clean controls pin that the same
 //! guard still commits on annotations that parse.
 
-use crate::common::{invoke_fcs_dump, parse_fcs_binder_types_with_errors, temp_fs_file};
+use crate::common::{invoke_fcs_dump, parse_fcs_binder_types_with_errors, virtual_source};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{ProjectItems, SyntaxRecovery, infer_file, resolve_file};
@@ -131,9 +131,8 @@ fn ours(source: &str) -> Option<String> {
 /// error there, `Ok(Some(ty))` for a clean check, `Ok(None)` if it emitted
 /// neither.
 fn fcs(source: &str) -> Result<Option<String>, String> {
-    let path = temp_fs_file("infer_recovered", source);
+    let path = virtual_source("infer_recovered", source);
     let json = invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let (types, errors) = parse_fcs_binder_types_with_errors(&json, source);
 
     if let Some(e) = errors.iter().find(|e| e.line == 2) {

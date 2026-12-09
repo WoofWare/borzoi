@@ -26,7 +26,7 @@
 use std::collections::BTreeSet;
 
 use crate::common::{
-    ensure_autoopen_fixture_built, invoke_fcs_dump_with_refs, parse_fcs_uses, temp_fs_file,
+    ensure_autoopen_fixture_built, invoke_fcs_dump_with_refs, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::{Access, Ecma335Assembly, Entity, EntityKind, Member, UnionCases};
 use borzoi_cst::parser::parse;
@@ -146,9 +146,8 @@ fn sweep_sound(src: &str) -> (usize, usize) {
     let file = ImplFile::cast(parsed.root).expect("impl file");
     let rf = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
 
-    let path = temp_fs_file("manifest_surface", src);
+    let path = virtual_source("manifest_surface", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, &[fixture]);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, src);
 
     // FCS → ours: every use FCS resolves into the fixture is matched exactly

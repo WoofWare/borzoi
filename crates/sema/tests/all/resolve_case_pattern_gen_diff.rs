@@ -37,12 +37,12 @@
 //! A floor on the number of verdicts actually compared keeps the sweep from
 //! passing vacuously if the generated sources stop type-checking.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::common::{
-    NormalisedProjectUse, ensure_abbrev_fixture_built, ensure_case_pattern_autoopen_fixture_built,
-    ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_file,
+    NormalisedProjectUse, VirtualSource, ensure_abbrev_fixture_built,
+    ensure_case_pattern_autoopen_fixture_built, ensure_fsharp_core_dll,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -263,15 +263,14 @@ fn run_probes(
     fcs_refs: &[&Path],
     env_dlls: &[&Path],
 ) -> usize {
-    // FCS reads the sources from disk, in Compile order.
-    let mut written: Vec<(PathBuf, String)> = Vec::new();
+    // FCS reads the sources in Compile order.
+    let mut written: Vec<VirtualSource> = Vec::new();
     if let Some(src) = earlier {
-        written.push((temp_fs_file("casepat_gen_proj", &src), src));
+        written.push(virtual_source("casepat_gen_proj", &src));
     }
-    written.push((temp_fs_file("casepat_gen_probe", &probe_src), probe_src));
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+    written.push(virtual_source("casepat_gen_probe", &probe_src));
 
-    let json = invoke_fcs_dump_project_with_refs(&paths, fcs_refs);
+    let json = invoke_fcs_dump_project_with_refs(&written, fcs_refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     // Our side, over the same Compile-ordered sources and the same DLLs.
@@ -285,20 +284,16 @@ fn run_probes(
     let env = AssemblyEnv::from_views(&views).expect("build AssemblyEnv");
     let asts: Vec<ImplFile> = written
         .iter()
-        .map(|(_, src)| {
-            let p = parse(src);
+        .map(|source| {
+            let p = parse(source.text());
             assert!(p.errors.is_empty(), "parse errors in generated source");
             ImplFile::cast(p.root).expect("impl file")
         })
         .collect();
     let proj = resolve_project(&asts, &env);
 
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
-
     let probe_idx = written.len() - 1;
-    let probe_path = &written[probe_idx].0;
+    let probe_path = written[probe_idx].path();
     let fu = fcs_files
         .iter()
         .find(|f| f.path.file_name() == probe_path.file_name())

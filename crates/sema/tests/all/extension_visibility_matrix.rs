@@ -48,7 +48,7 @@
 use std::path::Path;
 
 use crate::common::{
-    ensure_assembly_fixture_built, invoke_fcs_dump_with_refs, parse_fcs_uses, temp_fs_file,
+    ensure_assembly_fixture_built, invoke_fcs_dump_with_refs, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
@@ -566,9 +566,8 @@ fn extension_visibility_matches_fcs_on_every_cell() {
     let mut mismatches: Vec<String> = Vec::new();
     for cell in CELLS {
         let (src, probe) = cell_source(cell);
-        let path = temp_fs_file("ext_matrix", &src);
+        let path = virtual_source("ext_matrix", &src);
         let json = invoke_fcs_dump_with_refs("uses", &path, &[fsharp, csharp]);
-        let _ = std::fs::remove_file(&path);
 
         let fcs = fcs_resolved(&json, &src, probe);
         let ours = our_resolved(&env, &src, probe);

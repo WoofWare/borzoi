@@ -18,8 +18,8 @@
 //! passing vacuously.
 
 use crate::common::{
-    ensure_assembly_fixture_built, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_file,
+    VirtualSource, ensure_assembly_fixture_built, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project, virtual_source,
 };
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
@@ -95,30 +95,25 @@ struct Project {
 fn assert_matches_fcs(project: &Project) {
     let fixture = ensure_assembly_fixture_built();
 
-    // Materialise the files (FCS reads them from disk).
-    let written: Vec<(std::path::PathBuf, String)> = project
+    let written: Vec<VirtualSource> = project
         .files
         .iter()
-        .map(|(label, src)| (temp_fs_file(label, src), (*src).to_string()))
+        .map(|(label, src)| virtual_source(label, src))
         .collect();
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
 
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     // Our resolution over the same Compile-ordered sources, against the fixture.
     let bytes = std::fs::read(fixture).expect("read fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
-    let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &env);
 
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
-
     let mut agreed = 0usize;
-    for (i, (path, _src)) in written.iter().enumerate() {
+    for (i, source) in written.iter().enumerate() {
+        let path = source.path();
         let fu = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())
@@ -342,18 +337,17 @@ fn assert_project_type_complete(
 ) {
     let fixture = ensure_assembly_fixture_built();
 
-    let written: Vec<(std::path::PathBuf, String)> = files
+    let written: Vec<VirtualSource> = files
         .iter()
-        .map(|(label, src)| (temp_fs_file(label, src), (*src).to_string()))
+        .map(|(label, src)| virtual_source(label, src))
         .collect();
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     let bytes = std::fs::read(fixture).expect("read fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
-    let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &env);
 
     let src = files[file_idx].1;
@@ -364,7 +358,7 @@ fn assert_project_type_complete(
 
     // FCS oracle: a fixture use covering our segment with this full name (else
     // the test is not measuring a real resolution).
-    let target = &written[file_idx].0;
+    let target = written[file_idx].path();
     let fu = fcs_files
         .iter()
         .find(|f| f.path.file_name() == target.file_name())
@@ -382,10 +376,6 @@ fn assert_project_type_complete(
         .unwrap_or_else(|| {
             panic!("oracle: FCS does not resolve {needle:?} → {expected_full} in {src:?}")
         });
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     match proj.file(file_idx).resolution_at(span(start, end)) {
         Some(res @ Resolution::Entity(_)) => {
@@ -521,24 +511,18 @@ fn project_module_open_does_not_leak_a_root_assembly_type() {
 /// class codex surfaced one case per round (the namespace-merge rework: R6, R7).
 fn assert_merge_sound(label: &str, files: &[(&'static str, &'static str)]) {
     let fixture = ensure_assembly_fixture_built();
-    let written: Vec<(std::path::PathBuf, String)> = files
-        .iter()
-        .map(|(l, s)| (temp_fs_file(l, s), (*s).to_string()))
-        .collect();
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let written: Vec<VirtualSource> = files.iter().map(|(l, s)| virtual_source(l, s)).collect();
+    let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     let bytes = std::fs::read(fixture).expect("read fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse fixture dll");
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
-    let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &env);
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
-    for (i, (path, _)) in written.iter().enumerate() {
+    for (i, source) in written.iter().enumerate() {
+        let path = source.path();
         let fu = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())

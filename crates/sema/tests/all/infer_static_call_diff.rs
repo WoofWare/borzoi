@@ -22,7 +22,7 @@
 use borzoi_sema::FcsRange as _;
 use std::collections::HashMap;
 
-use crate::common::{ensure_system_runtime_dll, invoke_fcs_dump, parse_fcs_types, temp_fs_file};
+use crate::common::{ensure_system_runtime_dll, invoke_fcs_dump, parse_fcs_types, virtual_source};
 use borzoi_assembly::{Ecma335Assembly, EcmaView, UnionCases};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -97,9 +97,8 @@ fn assert_sound(src: &str) -> usize {
         &borzoi_sema::PrecedingTypes::default(),
     );
 
-    let path = temp_fs_file("static_call_diff", src);
+    let path = virtual_source("static_call_diff", src);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_types(&json, src);
 
     let mut checked = 0usize;

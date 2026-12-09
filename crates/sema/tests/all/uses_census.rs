@@ -35,8 +35,8 @@
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    Bucket, CENSUS_TAGS, CLASSIFY_PROBES, FileCensus, Tally, classify_probe, env_usize_or,
-    invoke_fcs_dump_census, parse_census_jsonl,
+    Bucket, CENSUS_TAGS, CLASSIFY_PROBES, FileCensus, PathOpSources, Tally, classify_probe,
+    env_usize_or, invoke_fcs_dump_census, parse_census_jsonl,
 };
 use borzoi_oracle_harness::manifest::Manifest;
 use proptest::prelude::*;
@@ -379,7 +379,8 @@ fn uses_bucket_census() {
         all_files.len()
     );
 
-    let census: Vec<FileCensus> = parse_census_jsonl(&invoke_fcs_dump_census(&sample));
+    let census: Vec<FileCensus> =
+        parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Files(&sample)));
     let tally = tally_census(&census);
     println!(
         "FILES: {} sampled, {} type-checked Ok ({:.0}%)",

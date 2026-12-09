@@ -139,13 +139,40 @@ pub enum IlVisibility {
 }
 
 /// Ask the oracle for every entity each of `refs` declares, checking `anchor`
-/// (any `.fs` file) against them to load them.
+/// (any `.fs` source) against them to load them.
 ///
 /// Routed through the resident `file-batch` pool, as every single-file kind
 /// is; a failed check panics with FCS's message.
-pub fn invoke_fcs_dump_assembly_entities(anchor: &Path, refs: &[&Path]) -> AssemblyEntitiesReport {
+pub fn invoke_fcs_dump_assembly_entities(
+    anchor: &super::VirtualSource,
+    refs: &[&Path],
+) -> AssemblyEntitiesReport {
     let line = super::invoke_fcs_dump_with_refs("assembly-entities", anchor, refs);
-    let report: AssemblyEntitiesReport = serde_json::from_str(&line)
+    assembly_entities_report(&line, refs)
+}
+
+/// [`invoke_fcs_dump_assembly_entities`] with `anchor` a file on disk, which
+/// the oracle reads: a request that carries no text takes any reference, a
+/// type provider included, where one carrying a text takes only the
+/// references the oracle can read wholly through its file system.
+pub fn invoke_fcs_dump_assembly_entities_from_file(
+    anchor: &Path,
+    refs: &[&Path],
+) -> AssemblyEntitiesReport {
+    let request = serde_json::json!({
+        "kind": "assembly-entities",
+        "path": anchor.display().to_string(),
+        "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+    })
+    .to_string();
+    let line = super::fcs_file_batch_pool().request(&request);
+    super::reject_batch_error(&line, "assembly-entities");
+    assembly_entities_report(&line, refs)
+}
+
+/// The report `line` holds, an answer for each of `refs`.
+fn assembly_entities_report(line: &str, refs: &[&Path]) -> AssemblyEntitiesReport {
+    let report: AssemblyEntitiesReport = serde_json::from_str(line)
         .unwrap_or_else(|e| panic!("fcs-dump assembly-entities JSON shape: {e}\n{line}"));
     assert_eq!(
         report.assemblies.len(),

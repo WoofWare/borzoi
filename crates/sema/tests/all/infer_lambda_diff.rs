@@ -24,7 +24,7 @@ use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_sema::{PrecedingTypes, ProjectItems, SyntaxRecovery, infer_file, resolve_file};
 
-use crate::common::{GradedDumps, full_bcl_env, temp_fs_file, try_invoke_fcs_dump};
+use crate::common::{GradedDumps, full_bcl_env, try_invoke_fcs_dump, virtual_source};
 
 /// The functions and values the cells use.
 const HEADER: &str = "module M\n\
@@ -217,10 +217,9 @@ fn grade(source: &str, tally: &mut Tally) -> Option<Graded> {
     let env = full_bcl_env();
     let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
     let inferred = infer_file(&file, &resolved, env, &PrecedingTypes::default());
-    let path = temp_fs_file("infer_lambda", source);
+    let path = virtual_source("infer_lambda", source);
     let jsons = try_invoke_fcs_dump("types", &path)
         .and_then(|t| try_invoke_fcs_dump("binder-types", &path).map(|b| (t, b)));
-    let _ = std::fs::remove_file(&path);
     let (types_json, binders_json) = jsons.ok()?;
     let dumps = GradedDumps::read(&types_json, &binders_json, source, Some(&file))
         .expect("every declaration is placeable");

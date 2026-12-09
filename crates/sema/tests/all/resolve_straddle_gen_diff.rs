@@ -34,9 +34,11 @@
 //! Both directions are gated to zero. Deferring is always allowed (sound
 //! availability loss); a wrong or divergent target fails.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
-use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{
+    VirtualSource, invoke_fcs_dump_project, parse_fcs_uses_project, virtual_source,
+};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -265,7 +267,7 @@ struct Resolved {
 fn diff_chunk(scenarios: &[Scenario], kind: Kind) -> (Vec<Divergence>, Resolved) {
     // Materialise every scenario's files, remembering each probe's global user
     // file index, its reference sites, and its label.
-    let mut written: Vec<(PathBuf, String)> = Vec::new();
+    let mut written: Vec<VirtualSource> = Vec::new();
     struct Probe {
         label: String,
         user_global: usize,
@@ -276,8 +278,7 @@ fn diff_chunk(scenarios: &[Scenario], kind: Kind) -> (Vec<Divergence>, Resolved)
         let built = build(gi, sc, kind);
         let base = written.len();
         for (label, src) in &built.files {
-            let path = temp_fs_file(label, src);
-            written.push((path, src.clone()));
+            written.push(virtual_source(label, src));
         }
         probes.push(Probe {
             label: sc.label.clone(),
@@ -286,21 +287,16 @@ fn diff_chunk(scenarios: &[Scenario], kind: Kind) -> (Vec<Divergence>, Resolved)
         });
     }
 
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project(&paths);
+    let json = invoke_fcs_dump_project(&written);
     let fcs = parse_fcs_uses_project(&json, &written);
 
-    let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &AssemblyEnv::default());
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut divergences = Vec::new();
     let mut resolved = Resolved::default();
     for probe in &probes {
-        let user_path = &written[probe.user_global].0;
+        let user_path = written[probe.user_global].path();
         for (site, range) in &probe.sites {
             let bump_resolved = |r: &mut Resolved| {
                 if *site == "pat" {
@@ -325,11 +321,11 @@ fn diff_chunk(scenarios: &[Scenario], kind: Kind) -> (Vec<Divergence>, Resolved)
             let our_target: Option<(PathBuf, TextRange)> = match ours {
                 Some(Resolution::Item(_)) => proj
                     .item_def(ours.unwrap())
-                    .map(|(idx, def)| (written[idx].0.clone(), def.range)),
+                    .map(|(idx, def)| (written[idx].path().to_path_buf(), def.range)),
                 Some(Resolution::Local(_)) => proj
                     .file(probe.user_global)
                     .resolved_def(ours.unwrap())
-                    .map(|def| (user_path.clone(), def.range)),
+                    .map(|def| (user_path.to_path_buf(), def.range)),
                 _ => None, // Deferred / Entity / Member / Unresolved / unrecorded
             };
 
