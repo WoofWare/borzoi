@@ -23,9 +23,9 @@
 //! grid cannot pass by declining everything.
 
 use crate::common::{
-    ensure_case_pattern_autoopen_fixture_built, fsharp_core_bytes, fsharp_core_env,
-    invoke_fcs_dump_project, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_file, temp_fs_tree,
+    VirtualSource, ensure_case_pattern_autoopen_fixture_built, fsharp_core_bytes, fsharp_core_env,
+    invoke_fcs_dump_project, invoke_fcs_dump_tree_with_refs, parse_fcs_uses_project,
+    virtual_source, virtual_tree,
 };
 use crate::resolve_signatures::project;
 use borzoi_assembly::Ecma335Assembly;
@@ -180,23 +180,21 @@ fn check_with(cell: &Cell<'_>, names: &[&str], refs: &[&std::path::Path], env: &
         .copied()
         .zip(cell.files.iter().copied())
         .collect();
-    let (root, written) = temp_fs_tree(&format!("dupcase_{}", cell.name), &rows);
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, refs);
+    let (root, written) = virtual_tree(&format!("dupcase_{}", cell.name), &rows);
+    let json = invoke_fcs_dump_tree_with_refs(&root, &written, refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
     let proj = resolve_project_files(&project(&rows), env);
-    let _ = std::fs::remove_dir_all(&root);
 
     let file_index = |path: &std::path::Path| {
         written
             .iter()
-            .position(|(p, _)| p.file_name() == path.file_name())
+            .position(|s| s.path().file_name() == path.file_name())
             .expect("a project file")
     };
     let fcs_of = |i: usize| {
         fcs_files
             .iter()
-            .find(|f| f.path.file_name() == written[i].0.file_name())
+            .find(|f| f.path.file_name() == written[i].path().file_name())
             .unwrap_or_else(|| panic!("{}: FCS reported nothing for file {i}", cell.name))
     };
 
@@ -710,35 +708,26 @@ fn type_qualified_case_through_the_enclosing_namespace() {
 /// in each file FCS checks cleanly. Returns whether every file was clean and
 /// how many uses spelled `head_text` (by range) we committed in the last file.
 fn grade_project(label: &str, files: &[String], head_text: &str) -> (bool, usize) {
-    let written: Vec<(std::path::PathBuf, String)> = files
+    let written: Vec<VirtualSource> = files
         .iter()
         .enumerate()
-        .map(|(i, src)| {
-            (
-                temp_fs_file(&format!("dupgrid_{label}_{i}"), src),
-                src.clone(),
-            )
-        })
+        .map(|(i, src)| virtual_source(&format!("dupgrid_{label}_{i}"), src))
         .collect();
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project(&paths);
+    let json = invoke_fcs_dump_project(&written);
     let fcs_files = parse_fcs_uses_project(&json, &written);
-    let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, fsharp_core_env());
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
     let file_index = |path: &std::path::Path| {
         written
             .iter()
-            .position(|(p, _)| p.file_name() == path.file_name())
+            .position(|s| s.path().file_name() == path.file_name())
             .expect("a project file")
     };
     let mut clean = true;
-    for (i, (path, _)) in written.iter().enumerate() {
+    for (i, source) in written.iter().enumerate() {
         let fu = fcs_files
             .iter()
-            .find(|f| f.path.file_name() == path.file_name())
+            .find(|f| f.path.file_name() == source.path().file_name())
             .unwrap_or_else(|| panic!("{label}: FCS reported nothing for file {i}"));
         if !fu.errors.is_empty() {
             clean = false;

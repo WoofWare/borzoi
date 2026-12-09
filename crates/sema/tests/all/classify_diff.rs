@@ -56,17 +56,17 @@
 //! ```
 
 use std::collections::HashMap;
-use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{AssemblyEnv, ProjectItems, SemanticClass, SyntaxRecovery, resolve_file};
 
-use crate::common::{CensusUse, LineIndex, invoke_fcs_dump_census, parse_census_jsonl};
+use crate::common::{
+    CensusUse, LineIndex, PathOpSources, VirtualSource, invoke_fcs_dump_census, parse_census_jsonl,
+};
 
 /// Snippets in the resolved parser subset that pair each classifiable in-file
 /// name with a use, one per category the in-file classifier can commit.
@@ -157,20 +157,6 @@ const CORPUS: &[&str] = &[
      let classify x = match x with Eq A -> 1 | _ -> 0\n",
 ];
 
-/// Write `source` to a uniquely-named temp `.fs` file (parallel-safe) and return
-/// the path. Left on disk for the duration of the `fcs-dump` child.
-fn temp_fs_file(source: &str) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "borzoi_sema_classify_diff_{}_{n}.fs",
-        std::process::id()
-    ));
-    let mut f = std::fs::File::create(&path).expect("create temp .fs");
-    f.write_all(source.as_bytes()).expect("write temp .fs");
-    path
-}
-
 fn span(start: usize, end: usize) -> TextRange {
     TextRange::new(
         u32::try_from(start).unwrap().into(),
@@ -186,23 +172,22 @@ fn span(start: usize, end: usize) -> TextRange {
 fn corpus_census() -> &'static HashMap<&'static str, Vec<CensusUse>> {
     static CENSUS: OnceLock<HashMap<&'static str, Vec<CensusUse>>> = OnceLock::new();
     CENSUS.get_or_init(|| {
-        // One temp file per snippet, all censused together in one process.
-        let files: Vec<(PathBuf, &'static str)> =
-            CORPUS.iter().map(|&s| (temp_fs_file(s), s)).collect();
-        let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
-        let json = invoke_fcs_dump_census(&paths);
+        // One virtual source per snippet, all censused together in one process.
+        let files: Vec<(VirtualSource, &'static str)> = CORPUS
+            .iter()
+            .map(|&s| (crate::common::virtual_source("classify_diff", s), s))
+            .collect();
+        let sources: Vec<VirtualSource> = files.iter().map(|(p, _)| p.clone()).collect();
+        let json = invoke_fcs_dump_census(PathOpSources::Virtual(&sources));
         let parsed = parse_census_jsonl(&json);
-        for (p, _) in &files {
-            let _ = std::fs::remove_file(p);
-        }
         // Associate each census line back to its snippet by file name (unique per
-        // temp file), robust to any path normalisation FCS applies.
+        // virtual source), robust to any path normalisation FCS applies.
         let mut by_source = HashMap::new();
         for fc in parsed {
             let name = Path::new(&fc.path).file_name();
             let &(_, source) = files
                 .iter()
-                .find(|(p, _)| p.file_name() == name)
+                .find(|(p, _)| p.path().file_name() == name)
                 .unwrap_or_else(|| panic!("census path {:?} is not a corpus snippet", fc.path));
             assert!(fc.ok, "FCS failed to type-check snippet {source:?}");
             by_source.insert(source, fc.uses);

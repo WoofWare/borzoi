@@ -23,6 +23,7 @@ use std::path::PathBuf;
 
 use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::BatchChild;
+use borzoi_oracle_harness::hostile::fs::HostileFs;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_oracle_harness::project_graph::{
     FixtureFile, GraphCell, GraphProject, GraphRequest, LangVersion, PlainName, RefLib, Reference,
@@ -438,7 +439,8 @@ fn read_witness(witness: Witness) -> Reading {
     match witness {
         Witness::Cell(name) => read(&cell_named(name)),
         Witness::UnnamedReference => {
-            let line = unnamed_reference_request()
+            let (_sources, request) = unnamed_reference_request();
+            let line = request
                 .referenced_line(&plain("Producer"))
                 .expect("the consumer references the producer");
             match parse_response::<ReferencedResponse>(&invoke_fcs_dump_graph(&line)) {
@@ -462,7 +464,7 @@ fn read_witness(witness: Witness) -> Reading {
 /// read by a consumer with the whole framework: FCS resolves, for the
 /// producer, an assembly the request does not give it. Built by hand,
 /// since a [`GraphCell`]'s producer and consumer share one framework.
-fn unnamed_reference_request() -> GraphRequest {
+fn unnamed_reference_request() -> (HostileFs, GraphRequest) {
     let framework = framework_references();
     let without_runtime: Vec<Reference> = framework
         .iter()
@@ -474,14 +476,13 @@ fn unnamed_reference_request() -> GraphRequest {
         without_runtime.len() < framework.len(),
         "the framework set holds System.Runtime.dll"
     );
-    let producer = crate::common::temp_fs_file(
-        "referenced_unnamed_producer",
+    let sources = HostileFs::new();
+    let producer = source_file(
+        &sources,
+        "Producer.fs",
         "namespace N\ntype T = { X: int }\n",
     );
-    let consumer = crate::common::temp_fs_file(
-        "referenced_unnamed_consumer",
-        "module Consumer.Use\nlet x = 1\n",
-    );
+    let consumer = source_file(&sources, "Consumer.fs", "module Consumer.Use\nlet x = 1\n");
     let mut consumer_refs: Vec<Reference> = framework.iter().cloned().map(Reference::Dll).collect();
     consumer_refs.push(Reference::Project(plain("Producer")));
     let project = |id: &str, sources: Vec<PathBuf>, references: Vec<Reference>| GraphProject {
@@ -493,14 +494,23 @@ fn unnamed_reference_request() -> GraphRequest {
         defines: Vec::new(),
         references,
     };
-    GraphRequest::new(
+    let request = GraphRequest::new(
         vec![
             project("Producer", vec![producer], without_runtime),
             project("Consumer", vec![consumer], consumer_refs),
         ],
         plain("Consumer"),
     )
-    .expect("a valid graph request")
+    .expect("a valid graph request");
+    (sources, request)
+}
+
+/// The file `name` holding `text` in `fs`'s tree: the graph op reads its
+/// sources from disk, and `fs` removes them when it is dropped.
+fn source_file(fs: &HostileFs, name: &str, text: &str) -> PathBuf {
+    let path = fs.tree().join(name);
+    std::fs::write(&path, text).expect("write a graph request's source");
+    path
 }
 
 /// Every cell read and checked (the module docs), its verdict pinned.
@@ -750,7 +760,8 @@ fn a_type_provider_project_anywhere_in_the_graph_is_refused() {
         .cloned()
         .map(Reference::Dll)
         .collect();
-    let source = |label: &str, text: &str| crate::common::temp_fs_file(label, text);
+    let sources = HostileFs::new();
+    let source = |name: &str, text: &str| source_file(&sources, name, text);
     let project = |id: &str, sources: Vec<PathBuf>, refs: &[&str]| GraphProject {
         id: plain(id),
         assembly_name: plain(id),
@@ -789,20 +800,20 @@ fn a_type_provider_project_anywhere_in_the_graph_is_refused() {
                 project(
                     "Provider",
                     vec![source(
-                        "referenced_tp_provider",
+                        &format!("{shape}_Provider.fs"),
                         "namespace Provider\n[<assembly: Microsoft.FSharp.Core.CompilerServices.TypeProviderAssembly>]\ndo ()\ntype T = int\n",
                     )],
                     &[],
                 ),
                 project(
                     "Producer",
-                    vec![source("referenced_tp_producer", producer_text)],
+                    vec![source(&format!("{shape}_Producer.fs"), producer_text)],
                     producer_refs,
                 ),
                 project(
                     "Consumer",
                     vec![source(
-                        "referenced_tp_consumer",
+                        &format!("{shape}_Consumer.fs"),
                         "module Consumer.Use\nlet x = 1\n",
                     )],
                     consumer_refs,
@@ -919,7 +930,7 @@ const REGENERATE_CHANGES: &str = "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo
 #[test]
 fn every_source_change_is_answered_as_a_fresh_child_answers_it() {
     use borzoi_oracle_harness::hostile::coverage;
-    use borzoi_oracle_harness::hostile::fs::{Change, HostileFs};
+    use borzoi_oracle_harness::hostile::fs::Change;
     let census = coverage::open(file!(), "referenced_change", &[]);
     let before = b"namespace Probe\ntype First = { X: int }\n";
     let rewritten = b"namespace Probe\ntype Other = { X: int }\n";

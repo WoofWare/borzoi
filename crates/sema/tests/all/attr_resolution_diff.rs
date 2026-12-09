@@ -32,7 +32,7 @@
 //!   "not of interest".
 
 use crate::common::{
-    AttrsOracle, ensure_fsharp_core_dll, invoke_fcs_dump, parse_fcs_attrs, temp_fs_file,
+    AttrsOracle, ensure_fsharp_core_dll, invoke_fcs_dump, parse_fcs_attrs, virtual_source,
 };
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
@@ -45,9 +45,8 @@ use borzoi_sema::{
 
 /// Dump and normalise the attribute resolutions FCS records for `src`.
 fn attrs_of(label: &str, src: &str) -> AttrsOracle {
-    let path = temp_fs_file(label, src);
+    let path = virtual_source(label, src);
     let json = invoke_fcs_dump("attrs", &path);
-    let _ = std::fs::remove_file(&path);
     parse_fcs_attrs(&json, src)
 }
 
@@ -280,9 +279,8 @@ fn assert_attrs_match_fcs_with(
     allow_errors: bool,
 ) -> ResolvedFile {
     let rf = resolve(src, env);
-    let path = temp_fs_file("attr_res_diff", src);
+    let path = virtual_source("attr_res_diff", src);
     let json = invoke_fcs_dump("attrs", &path);
-    let _ = std::fs::remove_file(&path);
     let oracle = parse_fcs_attrs(&json, src);
     if !allow_errors {
         assert_eq!(oracle.errors, vec![], "FCS check must be clean for {src:?}");

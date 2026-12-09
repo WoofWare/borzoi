@@ -25,6 +25,7 @@ use borzoi_assembly::{
 
 use crate::common::assembly_entities::{
     AssemblyEntities, ExtensionStyle, FcsAccess, invoke_fcs_dump_assembly_entities,
+    invoke_fcs_dump_assembly_entities_from_file,
 };
 use crate::common::{
     ensure_abbrev_fixture_built, ensure_active_pattern_fixture_built,
@@ -32,7 +33,7 @@ use crate::common::{
     ensure_existence_fixture_built, ensure_ext_universe_fixture_built, ensure_fsharp_core_dll,
     ensure_measure_fixture_built, ensure_memberref_attr_dll_built,
     ensure_module_value_fixture_built, ensure_rqa_union_fixture_built, ensure_system_runtime_dll,
-    ensure_union_case_autoopen_fixture_built, temp_fs_file,
+    ensure_union_case_autoopen_fixture_built, virtual_source,
 };
 
 /// One comparable line per `TypeDef` row of `index`.
@@ -243,20 +244,38 @@ fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
         .collect()
 }
 
+/// The source the oracle checks against the assemblies to load them.
+const ANCHOR: &str = "module Anchor\nlet x = 1\n";
+
+/// Where the oracle reads [`ANCHOR`] from.
+enum Anchor<'a> {
+    /// Carried inline: for assemblies the oracle reads wholly through its
+    /// file system, as a fixture is.
+    Inline,
+    /// The file at the path, holding [`ANCHOR`]: for any assembly, a type
+    /// provider included, which a request carrying a text does not take.
+    OnDisk(&'a Path),
+}
+
 /// Every disagreement between the index of each of `graded` and the oracle,
 /// and how many rows of each layer were compared. `support` is referenced
 /// too, ungraded: the assemblies whose types `graded` reads (an attribute's
 /// type from another package), without which FCS reads less of it.
-fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usize, usize) {
-    let anchor = temp_fs_file(
-        "assembly_entities_diff_anchor",
-        "module Anchor\nlet x = 1\n",
-    );
+fn compare(
+    graded: &[PathBuf],
+    support: &[PathBuf],
+    anchor: &Anchor<'_>,
+) -> (Vec<String>, usize, usize, usize) {
     let refs: Vec<&Path> = graded.iter().chain(support).map(PathBuf::as_path).collect();
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let graded_files: Vec<PathBuf> = graded.iter().map(|p| canonical(p)).collect();
-    let report = invoke_fcs_dump_assembly_entities(&anchor, &refs);
-    let _ = std::fs::remove_file(&anchor);
+    let report = match anchor {
+        Anchor::Inline => invoke_fcs_dump_assembly_entities(
+            &virtual_source("assembly_entities_diff_anchor", ANCHOR),
+            &refs,
+        ),
+        Anchor::OnDisk(path) => invoke_fcs_dump_assembly_entities_from_file(path, &refs),
+    };
     let mut failures = Vec::new();
     let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
     for entities in &report.assemblies {
@@ -375,7 +394,7 @@ fn the_existence_index_is_what_both_readers_report() {
     ] {
         dlls.push(fixture.to_path_buf());
     }
-    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &[]);
+    let (failures, il_rows, pickle_rows, extension_rows) = compare(&dlls, &[], &Anchor::Inline);
     eprintln!(
         "{} assemblies: {il_rows} TypeDef rows, {pickle_rows} pickled entities and \
          {extension_rows} extension members compared",
@@ -453,6 +472,14 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
     })
     .chain(["fsharp.core".to_string()])
     .collect();
+    // The cache may hold type providers, so the anchor is a file.
+    let anchor_dir = tempfile::tempdir().expect("create the anchor's directory");
+    let anchor = anchor_dir
+        .path()
+        .canonicalize()
+        .expect("canonicalise the anchor's directory")
+        .join("Anchor.fs");
+    std::fs::write(&anchor, ANCHOR).expect("write the anchor");
     let mut failures = Vec::new();
     let (mut compared, mut il_rows, mut pickle_rows) = (0, 0, 0);
     for dll in &dlls {
@@ -476,7 +503,11 @@ fn the_existence_index_is_what_both_readers_report_over_a_package_cache() {
         } else {
             Vec::new()
         };
-        let (f, i, p, _) = compare(std::slice::from_ref(dll), &support);
+        let (f, i, p, _) = compare(
+            std::slice::from_ref(dll),
+            &support,
+            &Anchor::OnDisk(&anchor),
+        );
         failures.extend(f);
         compared += 1;
         il_rows += i;

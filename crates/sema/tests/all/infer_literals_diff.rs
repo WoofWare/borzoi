@@ -22,7 +22,7 @@
 //! These call FCS once per snippet (like `resolve_diff`), so the kind sweep is
 //! bundled into a single binding-per-line snippet to amortise the type-check.
 
-use crate::common::{invoke_fcs_dump, parse_fcs_types, temp_fs_file};
+use crate::common::{invoke_fcs_dump, parse_fcs_types, virtual_source};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{InferredFile, ProjectItems, SyntaxRecovery, infer_file, resolve_file};
@@ -67,9 +67,8 @@ fn assert_sound(source: &str) -> usize {
     let env = crate::common::empty_env();
     let inferred = infer_src(source);
 
-    let path = temp_fs_file("infer_lit", source);
+    let path = virtual_source("infer_lit", source);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_types(&json, source);
 
     let mut checked = 0usize;

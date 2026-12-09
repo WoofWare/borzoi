@@ -56,7 +56,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::common::companion_corpus::{self, Plant};
 use crate::common::{
-    ensure_companion_corpus_built, invoke_fcs_dump_with_refs, parse_fcs_uses, temp_fs_file,
+    ensure_companion_corpus_built, invoke_fcs_dump_with_refs, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -305,9 +305,8 @@ fn fcs_targets(
     src: &str,
     plant: &Plant,
 ) -> BTreeMap<Site, Option<Target>> {
-    let path = temp_fs_file("companion_head", src);
+    let path = virtual_source("companion_head", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, refs);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, src);
     let (hs, he) = plant.head_span(src);
     let pick = |want: &str, start: usize, end: usize, site: Site| -> Option<Target> {
@@ -538,9 +537,8 @@ fn the_oracle_names_a_declaring_entity_structurally() {
             continue;
         }
         let src = plant.probe_source();
-        let path = temp_fs_file("companion_declaring", &src);
+        let path = virtual_source("companion_declaring", &src);
         let json = invoke_fcs_dump_with_refs("uses", &path, &[ensure_companion_corpus_built()]);
-        let _ = std::fs::remove_file(&path);
         let (ps, pe) = plant.path_span(&src);
         for u in parse_fcs_uses(&json, &src) {
             if u.is_from_definition

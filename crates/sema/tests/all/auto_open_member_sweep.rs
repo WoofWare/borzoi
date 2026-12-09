@@ -80,7 +80,9 @@ use borzoi_sema::{
     resolve_project,
 };
 
-use crate::common::{FileUses, invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{
+    FileUses, VirtualSource, invoke_fcs_dump_project, parse_fcs_uses_project, virtual_source,
+};
 
 /// The name every member in the grid contributes, and every probe spells.
 const NAME: &str = "Nn";
@@ -1193,7 +1195,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
     let mut parse_failures: Vec<String> = Vec::new();
     // Every cell's files, in one Compile order: a cell's earlier file precedes
     // its probe file, and no cell reaches another's paths.
-    let mut files: Vec<(PathBuf, String)> = Vec::new();
+    let mut files: Vec<VirtualSource> = Vec::new();
     let mut cell_paths: Vec<Vec<PathBuf>> = Vec::new();
     for cell in &cells {
         let mut paths = Vec::new();
@@ -1207,9 +1209,9 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
                     parsed.errors
                 ));
             }
-            let path = temp_fs_file("borzoi_sema_fb_sweep", src);
-            files.push((path.clone(), src.clone()));
-            paths.push(path);
+            let path = virtual_source("borzoi_sema_fb_sweep", src);
+            paths.push(path.path().to_path_buf());
+            files.push(path);
         }
         cell_paths.push(paths);
     }
@@ -1225,7 +1227,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
     // bounded set of workers: the resident pool has a few children, and a
     // thread per chunk would only queue on them.
     let fcs_start = std::time::Instant::now();
-    let file_chunks: Vec<&[(PathBuf, String)]> = {
+    let file_chunks: Vec<&[VirtualSource]> = {
         let mut out = Vec::new();
         let mut at = 0;
         for chunk in cell_paths.chunks(CELLS_PER_PROJECT) {
@@ -1249,9 +1251,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
                         let Some(chunk) = file_chunks.get(i) else {
                             return out;
                         };
-                        let paths: Vec<&std::path::Path> =
-                            chunk.iter().map(|(p, _)| p.as_path()).collect();
-                        out.push((i, invoke_fcs_dump_project(&paths)));
+                        out.push((i, invoke_fcs_dump_project(chunk)));
                     }
                 })
             })
@@ -1286,9 +1286,6 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
         file_chunks.len(),
         fcs_start.elapsed().as_secs_f64()
     );
-    for (p, _) in &files {
-        let _ = std::fs::remove_file(p);
-    }
 
     // **FCS binding a name is not FCS accepting the program.** A cell FCS
     // rejects is graded on its error recovery, which is no specification of

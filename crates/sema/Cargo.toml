@@ -77,3 +77,10 @@ serde_json.workspace = true
 # matrix it generates: that corpus is repo source rather than a pinned external
 # tree, so nothing else can say when two observations measured the same thing.
 sha1.workspace = true
+# A directory that removes itself, for the sources the oracle reads from
+# files: the legacy oracle's (`tests/all/infer_legality_pin_diff.rs`) and
+# script projects' (`invoke_fcs_dump_project_from_files`).
+tempfile.workspace = true
+# `atexit`, to remove the inline root the oracle children are given
+# (`tests/all/common/mod.rs`'s `virtual_root`) when the test process exits.
+libc = "0.2"
