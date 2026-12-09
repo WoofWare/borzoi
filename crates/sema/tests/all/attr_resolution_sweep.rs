@@ -36,7 +36,8 @@ use crate::common::corpus_manifest::{
     Positions, check_manifest, corpus_relative, regenerate, regenerate_ignored,
 };
 use crate::common::{
-    env_usize_or, invoke_fcs_dump_attrs_batch, parse_fcs_attrs_batch, temp_fs_file,
+    PathOpSources, VirtualSource, env_usize_or, invoke_fcs_dump_attrs_batch, parse_fcs_attrs_batch,
+    virtual_source,
 };
 
 use borzoi_cst::parser::parse;
@@ -195,16 +196,16 @@ fn generative_matrix_agrees_with_fcs() {
     let cases = matrix();
     eprintln!("attr sweep: {} generated cells", cases.len());
 
-    let files: Vec<(PathBuf, &Case)> = cases
+    let sources: Vec<VirtualSource> = cases
         .iter()
-        .map(|c| (temp_fs_file(&format!("attr_gen_{}", c.label), &c.src), c))
+        .map(|c| virtual_source(&format!("attr_gen_{}", c.label), &c.src))
         .collect();
-    let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
-    let jsonl = invoke_fcs_dump_attrs_batch(&paths);
+    let jsonl = invoke_fcs_dump_attrs_batch(PathOpSources::Virtual(&sources));
 
-    let by_path: std::collections::HashMap<String, &Case> = files
+    let by_path: std::collections::HashMap<String, &Case> = sources
         .iter()
-        .map(|(p, c)| (p.display().to_string(), *c))
+        .zip(&cases)
+        .map(|(s, c)| (s.path().display().to_string(), c))
         .collect();
     let entries = parse_fcs_attrs_batch(&jsonl, |path| by_path[path].src.clone());
     assert_eq!(entries.len(), cases.len(), "one oracle line per cell");
@@ -254,7 +255,6 @@ fn generative_matrix_agrees_with_fcs() {
         if entry.oracle.attrs.is_empty() {
             manifest.push(format!("{} no-attributes", case.label));
         }
-        let _ = std::fs::remove_file(&entry.path);
     }
 
     eprintln!(
@@ -317,7 +317,7 @@ fn corpus_attributes_agree_with_fcs() {
         all_files.len()
     );
 
-    let jsonl = invoke_fcs_dump_attrs_batch(&sample);
+    let jsonl = invoke_fcs_dump_attrs_batch(PathOpSources::Files(&sample));
     let entries = parse_fcs_attrs_batch(&jsonl, |path| {
         std::fs::read_to_string(path).unwrap_or_default()
     });

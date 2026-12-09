@@ -44,9 +44,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    FileUses, NormalisedProjectUse, ensure_fsharp_core_dll,
+    FileUses, NormalisedProjectUse, VirtualSource, ensure_fsharp_core_dll,
     ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -1762,37 +1762,26 @@ fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
     // isolated by their module / namespace names.
     // Only the decls this table's rows name join its FCS project: a decl can
     // reach every later file of it (a root-level auto-open module does).
-    let decl_paths: Vec<(&str, PathBuf, &str)> = DECLS
+    let decl_paths: Vec<(&str, VirtualSource, &str)> = DECLS
         .iter()
         .filter(|(label, _)| rows.iter().any(|row| row.decls.contains(label)))
-        .map(|(label, src)| (*label, temp_fs_file("uc_table_decl", src), *src))
+        .map(|(label, src)| (*label, virtual_source("uc_table_decl", src), *src))
         .collect();
-    let row_paths: Vec<PathBuf> = rows
+    let row_paths: Vec<VirtualSource> = rows
         .iter()
-        .map(|row| temp_fs_file("uc_table_row", row.src))
+        .map(|row| virtual_source("uc_table_row", row.src))
         .collect();
-    let mut sources: Vec<(PathBuf, String)> = decl_paths
-        .iter()
-        .map(|(_, p, s)| (p.clone(), (*s).to_string()))
-        .collect();
-    sources.extend(
-        rows.iter()
-            .zip(&row_paths)
-            .map(|(row, p)| (p.clone(), row.src.to_string())),
-    );
-    let paths: Vec<&Path> = sources.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let mut sources: Vec<VirtualSource> = decl_paths.iter().map(|(_, p, _)| p.clone()).collect();
+    sources.extend(row_paths.iter().cloned());
+    let json = invoke_fcs_dump_project_with_refs(&sources, &[fixture]);
     let fcs = parse_fcs_uses_project(&json, &sources);
-    for (p, _) in &sources {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut failures: Vec<String> = Vec::new();
     let mut probes = 0;
     for (row, row_path) in rows.iter().zip(&row_paths) {
         let fu = fcs
             .iter()
-            .find(|f| f.path.file_name() == row_path.file_name())
+            .find(|f| f.path.file_name() == row_path.path().file_name())
             .unwrap_or_else(|| panic!("no FCS uses for row {:?}", row.label));
         if fu.errors.is_empty() == recovered {
             failures.push(format!(
@@ -1812,10 +1801,10 @@ fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
                 .find(|(l, _, _)| l == label)
                 .unwrap_or_else(|| panic!("unknown decl {label:?}"));
             files.push(impl_file(s, false));
-            file_paths.push(p.clone());
+            file_paths.push(p.path().to_path_buf());
         }
         files.push(impl_file(row.src, recovered));
-        file_paths.push(row_path.clone());
+        file_paths.push(row_path.path().to_path_buf());
         let row_idx = files.len() - 1;
         let proj = resolve_project(&files, &env);
         let rf = proj.file(row_idx);
@@ -2170,24 +2159,20 @@ fn the_shadowing_grid_agrees_with_fcs() {
             }
         }
     }
-    let sources: Vec<(PathBuf, String)> = cells
+    let sources: Vec<VirtualSource> = cells
         .iter()
-        .map(|c| (temp_fs_file("uc_grid", &c.src), c.src.clone()))
+        .map(|c| virtual_source("uc_grid", &c.src))
         .collect();
-    let paths: Vec<&Path> = sources.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+    let json = invoke_fcs_dump_project_with_refs(&sources, &[]);
     let fcs = parse_fcs_uses_project(&json, &sources);
-    for (p, _) in &sources {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut failures = Vec::new();
     let mut shadowed_commits = 0;
     let mut commits = 0;
-    for (cell, (path, _)) in cells.iter().zip(&sources) {
+    for (cell, source) in cells.iter().zip(&sources) {
         let fu = fcs
             .iter()
-            .find(|f| f.path.file_name() == path.file_name())
+            .find(|f| f.path.file_name() == source.path().file_name())
             .unwrap_or_else(|| panic!("no FCS uses for {}", cell.label));
         let parsed = parse(&cell.src);
         let file = ImplFile::cast(parsed.root).expect("impl file");
@@ -2202,7 +2187,7 @@ fn the_shadowing_grid_agrees_with_fcs() {
             if !cell.must_commit {
                 shadowed_commits += 1;
             }
-            let paths = vec![path.clone()];
+            let paths = vec![source.path().to_path_buf()];
             if !theirs.is_some_and(|u| agrees(&env, &proj, &paths, 0, res, u)) {
                 failures.push(format!(
                     "  {} [WRONG]\n    FCS:  {}\n    ours: {res:?}\n    source: {:?}",

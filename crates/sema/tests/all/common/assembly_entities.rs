@@ -139,11 +139,14 @@ pub enum IlVisibility {
 }
 
 /// Ask the oracle for every entity each of `refs` declares, checking `anchor`
-/// (any `.fs` file) against them to load them.
+/// (any `.fs` source) against them to load them.
 ///
 /// Routed through the resident `file-batch` pool, as every single-file kind
 /// is; a failed check panics with FCS's message.
-pub fn invoke_fcs_dump_assembly_entities(anchor: &Path, refs: &[&Path]) -> AssemblyEntitiesReport {
+pub fn invoke_fcs_dump_assembly_entities(
+    anchor: &super::VirtualSource,
+    refs: &[&Path],
+) -> AssemblyEntitiesReport {
     let line = super::invoke_fcs_dump_with_refs("assembly-entities", anchor, refs);
     let report: AssemblyEntitiesReport = serde_json::from_str(&line)
         .unwrap_or_else(|e| panic!("fcs-dump assembly-entities JSON shape: {e}\n{line}"));

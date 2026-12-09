@@ -15,7 +15,7 @@
 //! never).
 
 use crate::common::{
-    ensure_system_runtime_dll, invoke_fcs_dump, parse_fcs_binder_types, temp_fs_file,
+    ensure_system_runtime_dll, invoke_fcs_dump, parse_fcs_binder_types, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -70,9 +70,8 @@ fn binder_render(source: &str, name: &str) -> Option<String> {
 fn assert_binder_sound(source: &str) -> usize {
     let (env, resolved, inferred) = resolve_and_infer(source);
 
-    let path = temp_fs_file("infer_ann_entity", source);
+    let path = virtual_source("infer_ann_entity", source);
     let json = invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_binder_types(&json, source);
 
     let mut checked = 0usize;
