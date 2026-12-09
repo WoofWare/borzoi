@@ -58,7 +58,7 @@ use crate::common::{
     FileUses, NormalisedProjectUse, container_precedence_unread_fixture,
     ensure_container_precedence_fixture_built, ensure_container_precedence_il_only_fixture_built,
     ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_tree,
+    virtual_tree,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -765,12 +765,10 @@ fn every_auto_open_route_agrees_with_fcs() {
             rel.push((format!("AqAutoProbe{i}.fs"), src));
         }
         let rel: Vec<(&str, &str)> = rel.iter().map(|(p, s)| (p.as_str(), s.as_str())).collect();
-        let (root, written) = temp_fs_tree("container_precedence_auto_open", &rel);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[theirs]);
+        let (_, written) = virtual_tree("container_precedence_auto_open", &rel);
+        let json = invoke_fcs_dump_project_with_refs(&written, &[theirs]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
-        let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let file_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
         let proj = resolve_project_files(&project(&rel), &env);
         let build_name = match build {
             Build::Pickled => "pickled",
@@ -880,12 +878,10 @@ fn grade(build: Build) {
         .iter()
         .map(|p| (p.path.as_str(), p.src.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree("container_precedence_grid", &rel);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[theirs]);
+    let (_, written) = virtual_tree("container_precedence_grid", &rel);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[theirs]);
     let fcs = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
-    let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let file_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let proj = resolve_project_files(&project(&rel), &env);
 
     let mut failures = Vec::new();

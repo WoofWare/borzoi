@@ -7,28 +7,14 @@
 //! binder. (FCS also reports the implicit module symbol derived from the file
 //! name; that is noise for this test, so we filter to the symbol under test.)
 
-use std::io::Write;
-
 use crate::common::{NormalisedUse, invoke_fcs_dump, parse_fcs_uses};
-
-/// Write `source` to a uniquely-named temp `.fs` file so parallel test
-/// binaries don't collide, returning the path. The file is intentionally left
-/// on disk for the duration of the `fcs-dump` child process.
-fn temp_fs_file(source: &str) -> std::path::PathBuf {
-    let path =
-        std::env::temp_dir().join(format!("borzoi_sema_uses_smoke_{}.fs", std::process::id()));
-    let mut f = std::fs::File::create(&path).expect("create temp .fs");
-    f.write_all(source.as_bytes()).expect("write temp .fs");
-    path
-}
 
 #[test]
 fn uses_round_trips_a_let_binding_and_its_reference() {
     let source = "let x = 1\nx\n";
-    let path = temp_fs_file(source);
+    let path = crate::common::virtual_source("uses_smoke", source);
 
     let json = invoke_fcs_dump("uses", &path);
-    let _ = std::fs::remove_file(&path);
 
     let uses = parse_fcs_uses(&json, source);
 

@@ -14,7 +14,9 @@
 //! module/namespace, which we do not model as a def yet, so they fall in the
 //! allowed `Deferred` / unrecorded bucket.
 
-use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{
+    VirtualSource, invoke_fcs_dump_project, parse_fcs_uses_project, virtual_source,
+};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -46,27 +48,22 @@ struct Project {
 
 /// Resolve `project`, run FCS over it, and assert the differential property.
 fn assert_matches_fcs(project: &Project) {
-    // Materialise the files (FCS reads them from disk).
-    let written: Vec<(std::path::PathBuf, String)> = project
+    // The files, as sources FCS reads inline.
+    let written: Vec<VirtualSource> = project
         .files
         .iter()
-        .map(|(label, src)| (temp_fs_file(label, src), (*src).to_string()))
+        .map(|(label, src)| virtual_source(label, src))
         .collect();
-    let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
 
-    let json = invoke_fcs_dump_project(&paths);
+    let json = invoke_fcs_dump_project(&written);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     // Our resolution over the same Compile-ordered sources.
-    let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &AssemblyEnv::default());
 
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
-
     let mut cross_file_agreed = 0usize;
-    for (i, (path, _src)) in written.iter().enumerate() {
+    for (i, path) in written.iter().map(VirtualSource::path).enumerate() {
         let fu = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())
@@ -111,7 +108,7 @@ fn assert_matches_fcs(project: &Project) {
                         | Resolution::Deferred(_)
                         | Resolution::Unresolved => unreachable!(),
                     };
-                    let def_path = &written[def_idx].0;
+                    let def_path = written[def_idx].path();
                     assert_eq!(
                         def_path.file_name(),
                         decl.file.file_name(),

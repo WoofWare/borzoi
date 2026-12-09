@@ -69,7 +69,7 @@ use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::overload_corpus::{Corpus, Site, corpus};
 use crate::common::{
     FcsCall, ensure_overload_corpus_built, ensure_system_runtime_dll, invoke_fcs_dump_with_refs,
-    parse_fcs_overloads_with_errors, parse_fcs_types, temp_fs_file,
+    parse_fcs_overloads_with_errors, parse_fcs_types, virtual_source,
 };
 use borzoi_assembly::{Ecma335Assembly, Member, MethodLike, Primitive, TypeRef};
 use borzoi_cst::parser::parse;
@@ -169,10 +169,9 @@ fn run() -> Run {
         .collect();
 
     // FCS's side: the same file, the same reference.
-    let path = temp_fs_file("ov9_corpus", &corpus.fsharp);
+    let path = virtual_source("ov9_corpus", &corpus.fsharp);
     let overloads_json = invoke_fcs_dump_with_refs("overloads", &path, &[dll]);
     let types_json = invoke_fcs_dump_with_refs("types", &path, &[dll]);
-    let _ = std::fs::remove_file(&path);
 
     let (calls, errors) = parse_fcs_overloads_with_errors(&overloads_json, &corpus.fsharp);
     let fcs_calls = calls

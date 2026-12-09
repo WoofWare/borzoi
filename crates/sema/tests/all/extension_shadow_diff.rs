@@ -48,7 +48,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::common::member_hiding_corpus::{NS, PROBE, Site, corpus};
 use crate::common::{
     NormalisedUse, ensure_member_hiding_corpus_built, ensure_system_runtime_dll,
-    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses, temp_fs_file,
+    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -281,10 +281,9 @@ fn run(kind: ExtKind) -> (Vec<Probe>, Vec<(Answer, Answer)>, HashSet<usize>) {
         ours.insert(line, env.entity(*parent).name.clone());
     }
 
-    let path = temp_fs_file("extension_shadow", &src);
+    let path = virtual_source("extension_shadow", &src);
     let uses_json = invoke_fcs_dump_with_refs("uses", &path, &[dll]);
     let types_json = invoke_fcs_dump_with_refs("types", &path, &[dll]);
-    let _ = std::fs::remove_file(&path);
     let (_, type_errors) = parse_fcs_types_with_errors(&types_json, &src);
     let error_lines: HashSet<usize> = type_errors.iter().map(|e| e.line as usize).collect();
 

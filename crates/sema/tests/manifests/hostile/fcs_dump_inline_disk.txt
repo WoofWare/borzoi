@@ -1,0 +1,20 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all fcs_dump_inline_identity::
+plain	owed
+spelling.backslash-separator	owed
+spelling.case-variant	owed
+spelling.curdir	owed
+spelling.dotdot	owed
+spelling.dotdot-through-link	owed
+spelling.dotdot-through-missing	owed
+spelling.doubled-separator	owed
+spelling.escaped-separator	owed
+spelling.long-path	owed
+spelling.parent-escape	owed
+spelling.relative	owed
+spelling.root	owed
+spelling.rooted	owed
+spelling.through-link	owed
+spelling.trailing-separator	owed
+spelling.windows-root	owed

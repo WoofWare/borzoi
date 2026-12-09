@@ -44,13 +44,13 @@
 //! `tests/manifests/augmentation_head_grid.txt`, so a cell that starts or
 //! stops committing, or stops committing wrongly, moves a line.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    FileUses, ensure_assembly_fixture_built, ensure_fsharp_core_dll,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree,
-    unmodelled_project_binder_failures,
+    FileUses, VirtualSource, ensure_assembly_fixture_built, ensure_fsharp_core_dll,
+    invoke_fcs_dump_project_with_refs, invoke_fcs_dump_tree_with_refs, parse_fcs_uses_project,
+    unmodelled_project_binder_failures, virtual_tree,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -501,19 +501,19 @@ fn grade_calling_file(
     label: &str,
     env: &AssemblyEnv,
     proj: &borzoi_sema::ResolvedProject,
-    written: &[(PathBuf, String)],
+    written: &[VirtualSource],
     fcs: &[FileUses],
     excused: impl Fn(TextRange, Resolution) -> bool,
 ) -> (Vec<String>, bool) {
     let probe_idx = written.len() - 1;
-    let probe_path = &written[probe_idx].0;
+    let probe_path = written[probe_idx].path();
     let fu = fcs
         .iter()
         .find(|f| f.path.file_name() == probe_path.file_name())
         .unwrap_or_else(|| panic!("no FCS uses for {label}"));
     let mut failures = unmodelled_project_binder_failures(label, proj, written, fcs);
-    let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-    let files: Vec<&str> = written.iter().map(|(_, s)| s.as_str()).collect();
+    let file_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
+    let files: Vec<&str> = written.iter().map(|s| s.text()).collect();
     let records_at = |range: TextRange| -> Vec<_> {
         let (start, end) = (usize::from(range.start()), usize::from(range.end()));
         fu.uses
@@ -578,11 +578,9 @@ fn every_augmentation_head_agrees_with_fcs() {
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("augmentation_head_grid", &rel);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let (root, written) = virtual_tree("augmentation_head_grid", &rel);
+        let json = invoke_fcs_dump_tree_with_refs(&root, &written, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         (written, fcs)
     };
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -612,7 +610,7 @@ fn every_augmentation_head_agrees_with_fcs() {
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
         let probe_idx = written.len() - 1;
-        let probe_path = &written[probe_idx].0;
+        let probe_path = written[probe_idx].path();
         let fu = fcs
             .iter()
             .find(|f| f.path.file_name() == probe_path.file_name())
@@ -752,11 +750,9 @@ fn a_rooted_head_declines_names_of_the_augmented_module() {
             u32::try_from(start).unwrap().into(),
             u32::try_from(start + "Shade.Red".len()).unwrap().into(),
         );
-        let (root, written) = temp_fs_tree("augmentation_head_module_names", &rel);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let (_, written) = virtual_tree("augmentation_head_module_names", &rel);
+        let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         let errors: Vec<_> = fcs.iter().flat_map(|f| &f.errors).collect();
         assert!(errors.is_empty(), "{head}: FCS errors {errors:?}");
         let fu = &fcs[1];
