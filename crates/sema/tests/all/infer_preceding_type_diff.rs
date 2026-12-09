@@ -38,7 +38,7 @@ use std::path::{Path, PathBuf};
 
 use crate::common::{
     GradedDumps, full_bcl_env, invoke_fcs_dump_project, invoke_fcs_dump_types_project,
-    parse_fcs_uses_project, temp_fs_tree,
+    parse_fcs_uses_project, virtual_tree,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::TextRange;
@@ -609,13 +609,11 @@ fn grade_project(c: &Project, expect_errors: bool, g: &mut Graded) -> Result<(),
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree("preceding_type", &named);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let uses_json = invoke_fcs_dump_project(&paths);
+    let (root, written) = virtual_tree("preceding_type", &named);
+    let uses_json = invoke_fcs_dump_project(&written);
     let fcs_uses = parse_fcs_uses_project(&uses_json, &written);
-    let types = invoke_fcs_dump_types_project(&paths);
+    let types = invoke_fcs_dump_types_project(&written);
     let folded = fold(&root, &c.files, full_bcl_env());
-    let _ = std::fs::remove_dir_all(&root);
     let label = &c.label;
     let errors: Vec<&std::sync::Arc<str>> = fcs_uses.iter().flat_map(|f| &f.errors).collect();
     if errors.is_empty() == expect_errors {
@@ -670,7 +668,7 @@ fn grade_project(c: &Project, expect_errors: bool, g: &mut Graded) -> Result<(),
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. } => continue,
             Resolution::Local(def) => u.decl.as_ref().is_some_and(|d| {
-                d.file == written[last].0 && span(d.start, d.end) == rf.def(def).range
+                d.file == written[last].path() && span(d.start, d.end) == rf.def(def).range
             }),
             Resolution::Entity(h) => {
                 let env = full_bcl_env();
@@ -681,7 +679,7 @@ fn grade_project(c: &Project, expect_errors: bool, g: &mut Graded) -> Result<(),
             other => match folded.resolved.item_def(other) {
                 Some((file, def)) => {
                     let ok = u.decl.as_ref().is_some_and(|d| {
-                        d.file == written[file].0 && span(d.start, d.end) == def.range
+                        d.file == written[file].path() && span(d.start, d.end) == def.range
                     });
                     if ok && file != last {
                         g.preceding_commits += 1;
@@ -980,12 +978,10 @@ fn earlier_files_types_against_an_assembly_auto_open_module() {
             .iter()
             .map(|(n, s)| (n.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("assembly_auto_open", &named);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture_dll()]);
+        let (root, written) = virtual_tree("assembly_auto_open", &named);
+        let json = invoke_fcs_dump_project_with_refs(&written, &[fixture_dll()]);
         let fcs = parse_fcs_uses_project(&json, &written);
         let folded = fold(&root, &files, env());
-        let _ = std::fs::remove_dir_all(&root);
         let src = &files[1].1;
         let at = src.find("Shadowed").expect("the use");
         let fcs_use = fcs[1]
@@ -1005,7 +1001,7 @@ fn earlier_files_types_against_an_assembly_auto_open_module() {
             let (file, def) = folded.resolved.item_def(res).expect("an earlier type");
             let agrees = fcs[1].errors.is_empty()
                 && fcs_use.decl.as_ref().is_some_and(|d| {
-                    d.file == written[file].0 && span(d.start, d.end) == def.range
+                    d.file == written[file].path() && span(d.start, d.end) == def.range
                 });
             if !agrees {
                 wrong.push(format!(

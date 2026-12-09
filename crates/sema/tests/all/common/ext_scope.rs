@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::{
     GradedDumps, ensure_ext_universe_fixture_built, ext_universe_env,
-    invoke_fcs_dump_types_project_with_refs, temp_fs_tree,
+    invoke_fcs_dump_types_project_with_refs, virtual_tree,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile, TextRange, TextSize};
@@ -177,10 +177,8 @@ pub fn check_files(
     let inferred = infer_project(&project, &resolved, env);
 
     let rows: Vec<(&str, &str)> = sources.iter().map(|(p, s)| (*p, s.as_str())).collect();
-    let (root, written) = temp_fs_tree("ext_scope", &rows);
-    let fs_paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let dumps = invoke_fcs_dump_types_project_with_refs(&fs_paths, refs);
-    let _ = std::fs::remove_dir_all(&root);
+    let (_, written) = virtual_tree("ext_scope", &rows);
+    let dumps = invoke_fcs_dump_types_project_with_refs(&written, refs);
 
     let mut unsound = Vec::new();
     let mut fcs_errors = Vec::new();

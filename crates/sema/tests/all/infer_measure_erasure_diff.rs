@@ -31,7 +31,7 @@ use std::collections::{HashMap, HashSet};
 use crate::common::measure_corpus::{CARRIERS, Corpus, Expect, Site, corpus};
 use crate::common::{
     FcsTypeMap, ensure_fsharp_core_dll, ensure_measure_fixture_built, ensure_system_runtime_dll,
-    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, temp_fs_file,
+    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -114,9 +114,8 @@ fn run() -> Run {
         .map(|range| line_at(&starts, usize::from(range.start())))
         .collect();
 
-    let path = temp_fs_file("measure_erasure", &corpus.probe);
+    let path = virtual_source("measure_erasure", &corpus.probe);
     let types_json = invoke_fcs_dump_with_refs("types", &path, &[dll]);
-    let _ = std::fs::remove_file(&path);
     let (fcs_types, errors) = parse_fcs_types_with_errors(&types_json, &corpus.probe);
     let mut error_lines: HashMap<usize, Vec<String>> = HashMap::new();
     for e in errors {

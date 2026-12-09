@@ -25,7 +25,7 @@ use std::collections::HashMap;
 
 use crate::common::{
     ensure_assembly_fixture_built, ensure_fsharp_core_dll, ensure_system_runtime_dll,
-    invoke_fcs_dump, invoke_fcs_dump_with_refs, parse_fcs_types, temp_fs_file,
+    invoke_fcs_dump, invoke_fcs_dump_with_refs, parse_fcs_types, virtual_source,
 };
 use borzoi_assembly::{Augmentation, Ecma335Assembly, EcmaView, UnionCases};
 use borzoi_cst::parser::parse;
@@ -176,9 +176,8 @@ fn fsharp_core_env_no_longer_defers_unrelated_overload_names() {
 
         // And FCS agrees at every range we published (D5) — FCS references
         // FSharp.Core when it checks the snippet, so this is apples to apples.
-        let path = temp_fs_file("ex1_fsharp_core", src);
+        let path = virtual_source("ex1_fsharp_core", src);
         let json = invoke_fcs_dump("types", &path);
-        let _ = std::fs::remove_file(&path);
         let fcs = parse_fcs_types(&json, src);
         for (range, ty) in inferred.types() {
             let key = (usize::from(range.start()), usize::from(range.end()));
@@ -307,9 +306,8 @@ fn open_of_extension_bearing_namespace_defers_only_colliding_names() {
         // commit — were the gate to miss the opened `Substring` extension, we would
         // publish `System.String` at the `Substring(1.5)` call where FCS has
         // `System.Int64`, and this loop would fail.
-        let path = temp_fs_file("ex2_open_ext", src);
+        let path = virtual_source("ex2_open_ext", src);
         let json = invoke_fcs_dump_with_refs("types", &path, &[fixture]);
-        let _ = std::fs::remove_file(&path);
         let fcs = parse_fcs_types(&json, src);
         for (range, ty) in inferred.types() {
             let key = (usize::from(range.start()), usize::from(range.end()));
@@ -428,9 +426,8 @@ fn assert_sound(src: &str) -> usize {
         &borzoi_sema::PrecedingTypes::default(),
     );
 
-    let path = temp_fs_file("member_diff", src);
+    let path = virtual_source("member_diff", src);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_types(&json, src);
 
     let mut checked = 0usize;
@@ -2994,9 +2991,8 @@ fn non_extension_attribute_no_longer_defers_the_overload() {
         "a non-extension attribute must not defer the overloaded `Substring(int)` call"
     );
 
-    let path = temp_fs_file("ex3_attr_commit", src);
+    let path = virtual_source("ex3_attr_commit", src);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_types(&json, src);
     for (range, ty) in inferred.types() {
         let key = (usize::from(range.start()), usize::from(range.end()));
@@ -3091,9 +3087,8 @@ fn augmentation_defers_only_its_own_member_names() {
         "an augmentation of `Twice` must not defer the overloaded `Substring(int)` call"
     );
 
-    let path = temp_fs_file("ex3a_aug_commit", src);
+    let path = virtual_source("ex3a_aug_commit", src);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_types(&json, src);
     for (range, ty) in inferred.types() {
         let key = (usize::from(range.start()), usize::from(range.end()));
@@ -3335,9 +3330,8 @@ fn assert_sound_core(src: &str) -> HashMap<String, String> {
         &borzoi_sema::PrecedingTypes::default(),
     );
 
-    let path = temp_fs_file("ao1_commit", src);
+    let path = virtual_source("ao1_commit", src);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_types(&json, src);
     for (range, ty) in inferred.types() {
         let key = (usize::from(range.start()), usize::from(range.end()));

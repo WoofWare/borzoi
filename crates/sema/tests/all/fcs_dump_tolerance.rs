@@ -21,7 +21,7 @@
 
 use crate::common::{
     FcsTypedDump, FcsUnconverted, invoke_fcs_dump, parse_fcs_binder_types_dump,
-    parse_fcs_types_dump, temp_fs_file,
+    parse_fcs_types_dump, virtual_source,
 };
 
 /// Each case's source, in which `bad` violates a constraint and `ok` is clean.
@@ -41,10 +41,9 @@ const CASES: [(&str, &str); 3] = [
 ];
 
 fn dumps(label: &str, src: &str) -> (FcsTypedDump, FcsTypedDump) {
-    let path = temp_fs_file(label, src);
+    let path = virtual_source(label, src);
     let types = parse_fcs_types_dump(&invoke_fcs_dump("types", &path), src);
     let binders = parse_fcs_binder_types_dump(&invoke_fcs_dump("binder-types", &path), src);
-    let _ = std::fs::remove_file(&path);
     (types, binders)
 }
 
@@ -114,9 +113,8 @@ fn a_constraint_violation_leaves_one_declaration_unconverted() {
 #[should_panic(expected = "could not convert 1 declaration")]
 fn a_complete_reading_refuses_an_unconverted_declaration() {
     let (label, src) = CASES[0];
-    let path = temp_fs_file(label, src);
+    let path = virtual_source(label, src);
     let json = invoke_fcs_dump("types", &path);
-    let _ = std::fs::remove_file(&path);
     let _ = crate::common::parse_fcs_types(&json, src);
 }
 

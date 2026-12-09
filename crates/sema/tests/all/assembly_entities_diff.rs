@@ -32,7 +32,7 @@ use crate::common::{
     ensure_existence_fixture_built, ensure_ext_universe_fixture_built, ensure_fsharp_core_dll,
     ensure_measure_fixture_built, ensure_memberref_attr_dll_built,
     ensure_module_value_fixture_built, ensure_rqa_union_fixture_built, ensure_system_runtime_dll,
-    ensure_union_case_autoopen_fixture_built, temp_fs_file,
+    ensure_union_case_autoopen_fixture_built, virtual_source,
 };
 
 /// One comparable line per `TypeDef` row of `index`.
@@ -248,7 +248,7 @@ fn excess(ours: &[String], theirs: &[String], limit: usize) -> Vec<String> {
 /// too, ungraded: the assemblies whose types `graded` reads (an attribute's
 /// type from another package), without which FCS reads less of it.
 fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usize, usize) {
-    let anchor = temp_fs_file(
+    let anchor = virtual_source(
         "assembly_entities_diff_anchor",
         "module Anchor\nlet x = 1\n",
     );
@@ -256,7 +256,6 @@ fn compare(graded: &[PathBuf], support: &[PathBuf]) -> (Vec<String>, usize, usiz
     let canonical = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let graded_files: Vec<PathBuf> = graded.iter().map(|p| canonical(p)).collect();
     let report = invoke_fcs_dump_assembly_entities(&anchor, &refs);
-    let _ = std::fs::remove_file(&anchor);
     let mut failures = Vec::new();
     let (mut il_rows, mut pickle_rows, mut extension_rows) = (0, 0, 0);
     for entities in &report.assemblies {

@@ -347,6 +347,131 @@ let private readRegularBytes (path: string) : byte[] =
     refuseUnlessRegular "file" path
     File.ReadAllBytes path
 
+/// What [`readRegularText`] reads from a file holding `bytes`: the same
+/// decoding `File.ReadAllText` makes, so a leading UTF-8 byte-order mark is
+/// dropped.
+let private textOfFileBytes (bytes: byte[]) : string =
+    use stream = new MemoryStream(bytes, false)
+    use reader = new StreamReader(stream, System.Text.Encoding.UTF8, true)
+    reader.ReadToEnd()
+
+/// The sources the request in progress carries inline
+/// ([`SourceInput.Inline`]), by full path exactly as spelt, each as the bytes
+/// a file holding its text holds (the text encoded as UTF-8). FCS reads files
+/// through [`RegularFilesOnly`], which answers whether one of these names
+/// exists and what it holds from here and never from disk, so wherever FCS
+/// reads such a source (a check reads the files before the one it checks) it
+/// reads the text the request carries. Cleared with [`fcsRefusals`].
+let private inlineFiles =
+    System.Collections.Generic.Dictionary<string, byte[]>(StringComparer.Ordinal)
+
+/// The digest of the text each name was carried inline with, for the life of
+/// the process, by full path, ignoring case. FCS keeps what it read of a file
+/// by its name and write time, and an inline source has no write time of its
+/// own to change, so a name carried again with another text, or named later
+/// as a file, could be answered from the first: [`sourceInputText`] refuses
+/// both instead.
+let private carriedTexts =
+    System.Collections.Generic.Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase)
+
+/// For the request in progress, the outermost directory of each inline
+/// source's that did not exist when the source was carried
+/// ([`sourceInputText`]). Nothing under one is a file to FCS but a name the
+/// request carries ([`inlineFiles`]): [`RegularFilesOnly`] refuses any other
+/// question about a path under one, since the directory a request's sources
+/// stand in holds nothing else, and an answer read from the disk there would
+/// describe the disk. Cleared with [`fcsRefusals`].
+let private virtualRoots =
+    System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase)
+
+/// What a path FCS asks about is, as [`RegularFilesOnly`] answers it
+/// ([`shimAnswer`]).
+type private InlinePath =
+    /// A source the request in progress carries, with the bytes it holds.
+    | Carried of byte[]
+    /// Exactly the directory of a source the request in progress carries.
+    | OwnDirectory
+    /// Any other path under a [`virtualRoots`] directory.
+    | Virtual
+    /// A path the disk answers for.
+    | OnTheDisk
+
+/// What `full`, a full path FCS asks about, is ([`InlinePath`]), given the
+/// sources the request in progress carries (`carried`, by full path, compared
+/// exactly) and the [`virtualRoots`] (`roots`). A path is under a root when it
+/// is the root or lies below it, compared ignoring case, so that no spelling
+/// of a path there reaches the disk; it is a source's own directory only when
+/// it is spelt exactly as that source's directory is.
+let private classifyInlinePath
+    (carried: System.Collections.Generic.IDictionary<string, byte[]>)
+    (roots: seq<string>)
+    (full: string)
+    : InlinePath =
+    match carried.TryGetValue full with
+    | true, bytes -> Carried bytes
+    | false, _ ->
+        let under (root: string) =
+            String.Equals(full, root, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(root + string Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+        if not (roots |> Seq.exists under) then
+            OnTheDisk
+        elif carried.Keys |> Seq.exists (fun name -> String.Equals(Path.GetDirectoryName name, full, StringComparison.Ordinal)) then
+            OwnDirectory
+        else
+            Virtual
+
+/// What `fileName`, a path FCS asks about, is ([`classifyInlinePath`]).
+let private inlinePath (fileName: string) : InlinePath =
+    if virtualRoots.Count = 0 || String.IsNullOrEmpty fileName then
+        OnTheDisk
+    else
+        match (try Some(Path.GetFullPath fileName) with _ -> None) with
+        | None -> OnTheDisk
+        | Some full -> classifyInlinePath inlineFiles virtualRoots full
+
+/// A question FCS asks [`RegularFilesOnly`] about a path.
+type private ShimQuestion =
+    | FileExists
+    | DirectoryExists
+    | GetLastWriteTime
+    | GetCreationTime
+    | EnumerateFiles
+    | EnumerateDirectories
+    | OpenFileForRead
+
+/// How [`RegularFilesOnly`] answers a [`ShimQuestion`] ([`shimAnswer`]).
+type private ShimAnswer =
+    /// Yes or no, from here.
+    | Answer of bool
+    /// The bytes of a source the request carries.
+    | Read of byte[]
+    /// The answer in progress is refused ([`fcsRefusals`]).
+    | Refuse
+    /// The disk answers.
+    | Disk
+
+/// How [`RegularFilesOnly`] answers `question` about a path that is `path`
+/// ([`InlinePath`]). A source the request carries exists as a file holding
+/// its text, and is no directory. Under a [`virtualRoots`] directory every
+/// question is refused but one: whether the directory of a source the request
+/// carries exists, answered no. That answer is the truth the oracle asserts
+/// (an inline source is named in a directory that does not exist,
+/// [`sourceInputText`]), and its one consequence is sound: script resolution
+/// asks it of the source's directory to choose where to run
+/// `dotnet --version`, and on no runs it in this process's working directory,
+/// whose SDK resolution the twin's fresh directory (the claim at
+/// [`sourceInputText`]) shares by construction.
+let private shimAnswer (question: ShimQuestion) (path: InlinePath) : ShimAnswer =
+    match path, question with
+    | OnTheDisk, _ -> Disk
+    | Carried _, FileExists -> Answer true
+    | Carried _, DirectoryExists -> Answer false
+    | Carried bytes, OpenFileForRead -> Read bytes
+    | Carried _, (GetLastWriteTime | GetCreationTime) -> Disk
+    | Carried _, (EnumerateFiles | EnumerateDirectories) -> Refuse
+    | OwnDirectory, DirectoryExists -> Answer false
+    | (OwnDirectory | Virtual), _ -> Refuse
+
 /// What [`RegularFilesOnly`] refused FCS since the answer in progress began.
 /// FCS may turn a failed open into a diagnostic and go on (a script's `#r`),
 /// so an answer computed while this is not empty describes a check FCS did not
@@ -392,6 +517,8 @@ let private writeAnswer (refuse: string -> string) (answer: string) =
             forgetEveryCheck ()
             refuse message
     fcsRefusals.Clear()
+    inlineFiles.Clear()
+    virtualRoots.Clear()
     Console.Out.WriteLine(line)
     Console.Out.Flush()
 
@@ -403,6 +530,8 @@ let private answerOnce (run: unit -> int) : int =
     let held = new StringWriter()
     Console.SetOut held
     fcsRefusals.Clear()
+    inlineFiles.Clear()
+    virtualRoots.Clear()
     let code =
         try
             run ()
@@ -577,6 +706,200 @@ let private pathsField (fields: Map<string, JsonElement>) : string[] =
     | [||] -> failwith "the request names no paths"
     | paths -> paths
 
+/// A source a request names: a file the oracle reads, or a name and the text
+/// to check under it (`Inline`), which nothing reads from disk. The name is
+/// still the source's name to FCS: its suffix says whether it is a signature,
+/// its stem and directory give the file's qualified name, and two sources
+/// FCS would take for one file are refused as they are on disk.
+type private SourceInput =
+    | OnDisk of path: string
+    | Inline of path: string * text: string
+
+    member this.Path =
+        match this with
+        | OnDisk path
+        | Inline(path, _) -> path
+
+    /// The source with its name made full (`Path.GetFullPath`), as FCS is
+    /// handed every source. An inline name is left as spelt: the grammar
+    /// [`sourceInputText`] holds it to ([`inlineNameRefusal`]) admits only a
+    /// name that is full already, and it is held to that as spelt.
+    member this.WithFullPath =
+        match this with
+        | OnDisk path -> OnDisk(Path.GetFullPath path)
+        | Inline _ -> this
+
+/// The source a single-file request names: `path`, with its text when the
+/// request carries `text`. A source carried inline is held to the name
+/// grammar where its text is read ([`inlineNameRefusal`]).
+let private sourceField (fields: Map<string, JsonElement>) : SourceInput =
+    let path = requiredString fields "path"
+    match stringField fields "text" with
+    | None -> OnDisk path
+    | Some text -> Inline(path, text)
+
+/// The sources a project request names: `paths`, with their texts when the
+/// request carries `texts`, one for each path and in the same order.
+let private sourcesField (fields: Map<string, JsonElement>) : SourceInput[] =
+    let paths = pathsField fields
+    if Map.containsKey "texts" fields then
+        let texts = stringsField fields "texts"
+        if texts.Length <> paths.Length then
+            failwithf "the request names %d paths but carries %d texts" paths.Length texts.Length
+        Array.map2 (fun path text -> Inline(path, text)) paths texts
+    else
+        paths |> Array.map OnDisk
+
+/// How a path op (`uses-census-batch`, `uses-census-project`, `attrs-batch`)
+/// reads the sources named on its standard input, one to a line, blank lines
+/// skipped. Its `--inline` switch chooses `InlineLines`.
+type private PathOpInput =
+    /// A line is a path, whose file the op reads.
+    | PathLines
+    /// A line is a request `{ "path": <abs>, "text": <text> }`
+    /// ([`sourceField`]), whose text the op checks under its path.
+    | InlineLines
+
+/// Make standard input decode as strict UTF-8, for a path op under its
+/// `--inline` switch, before anything reads it. Decoded leniently, a request
+/// holding bytes that are not UTF-8 would carry U+FFFD in their place, and
+/// the op would check a text its caller never sent; decoded strictly, such a
+/// request fails the op.
+let private readStandardInputAsStrictUtf8 () =
+    Console.SetIn(new StreamReader(Console.OpenStandardInput(), System.Text.UTF8Encoding(false, true), false))
+
+/// The source `line`, a line of a path op's input that is not blank, names.
+let private pathOpSource (input: PathOpInput) (line: string) : SourceInput =
+    match input with
+    | PathLines -> OnDisk(line.Trim())
+    | InlineLines ->
+        readRequest [ "path"; "text" ] line (fun fields ->
+            match sourceField fields with
+            | Inline _ as source -> source
+            | OnDisk path -> failwithf "the line names %s without its text, which an --inline op needs" path)
+
+/// Why `path` is no name a source carried inline may have, beside `earlier`,
+/// the names the request carries before it, or `None` if it is one. The
+/// grammar admits exactly the names a fresh directory tree on any file system
+/// this oracle runs on holds as given, alongside the request's other names:
+/// - `path` is absolute, and every component after the root is 1 to 100
+///   bytes of the ASCII letters, digits, `_`, `.` and `-`, and is not `.` or
+///   `..`. So the name is full as spelt, and no file system folds, normalises
+///   or truncates it.
+/// - Its last component ends `.fs` (a source) or `.fsi` (a signature), as
+///   FCS compares suffixes, ignoring case. FCS acts on no `#I`, `#r` or
+///   `#load` in either (`ProcessMetaCommandsFromInput` reports each as an
+///   error and goes on), so no directive in an inline text resolves against
+///   its directory. A script (`.fsx`, `.fsscript`) would.
+/// - No name of `earlier` other than `path` itself names `path`, or a
+///   directory of it, or is named by it as a directory, compared ignoring
+///   case: no one tree holds both, and a case-insensitive file system makes
+///   two names equal but for case one file.
+let private inlineNameRefusal (earlier: seq<string>) (path: string) : string option =
+    let fits (c: string) =
+        c.Length >= 1
+        && c.Length <= 100
+        && c <> "."
+        && c <> ".."
+        && c |> Seq.forall (fun ch -> Char.IsAsciiLetterOrDigit ch || ch = '_' || ch = '.' || ch = '-')
+    let parts = path.Split '/'
+    let under (dir: string) (name: string) =
+        name.StartsWith(dir + "/", StringComparison.OrdinalIgnoreCase)
+    if parts.Length < 2 || parts.[0] <> "" then
+        Some(sprintf "%s is carried inline, whose name is not absolute" path)
+    else
+        match parts |> Array.skip 1 |> Array.tryFind (fits >> not) with
+        | Some part ->
+            Some(
+                sprintf
+                    "%s is carried inline, whose name has the component '%s': a component is 1 to 100 of the ASCII letters, digits, _, . and -, and not . or .."
+                    path
+                    part
+            )
+        | None when
+            not (path.EndsWith(".fs", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".fsi", StringComparison.OrdinalIgnoreCase))
+            ->
+            Some(
+                sprintf
+                    "%s is carried inline, which only a source (.fs) or a signature (.fsi) may be: FCS resolves a script's directives against its directory"
+                    path
+            )
+        | None ->
+            earlier
+            |> Seq.tryFind (fun other ->
+                other <> path
+                && (String.Equals(other, path, StringComparison.OrdinalIgnoreCase) || under other path || under path other))
+            |> Option.map (fun other ->
+                sprintf
+                    "%s is carried inline beside %s, and one names the other or a directory of it, ignoring case: no one directory tree holds both"
+                    path
+                    other)
+
+/// The outermost directory of `dir`'s own, `dir` included, that does not
+/// exist: walking up from `dir`, which does not, to the last directory before
+/// one that does.
+let rec private outermostMissing (dir: string) : string =
+    match Option.ofObj (Path.GetDirectoryName dir) with
+    | Some parent when not (Directory.Exists parent || File.Exists parent) -> outermostMissing parent
+    | _ -> dir
+
+/// The text of `source`: the file it names, read by `readFile`, or the text
+/// the request carries, read as from a file holding it
+/// ([`textOfFileBytes`]) and put in [`inlineFiles`], from which FCS reads it
+/// under its name.
+///
+/// An inline source stands for a file of the same name in a fresh directory
+/// that holds only the request's sources, so a request is refused if:
+/// - the name is outside the grammar, beside the request's earlier names
+///   ([`inlineNameRefusal`]);
+/// - its directory exists, where a file could answer for it (and FCS could
+///   hold what it read of that file under the same name);
+/// - the text holds `<include`, an XML doc include FCS resolves against the
+///   source's directory and the oracle's working directory;
+/// - the name was carried before, by this request or an earlier one, with
+///   another text ([`carriedTexts`]).
+///
+/// The outermost missing directory of the source's is recorded
+/// ([`virtualRoots`]), so FCS is refused any other path under it. A file
+/// named as a name once carried inline is refused too, since FCS may hold
+/// the carried text under it.
+let private sourceInputText (readFile: string -> string) (source: SourceInput) : string =
+    match source with
+    | OnDisk path ->
+        if carriedTexts.ContainsKey(Path.GetFullPath path) then
+            failwithf "%s was carried inline before, and FCS may hold that text under its name" path
+        readFile path
+    | Inline(path, text) ->
+        match inlineNameRefusal inlineFiles.Keys path with
+        | Some why -> failwith why
+        | None -> ()
+        let full = path
+        if Path.GetFullPath path <> full then
+            failwithf "%s is in the inline name grammar, yet is not full as spelt" path
+        let dir = Path.GetDirectoryName full |> Option.ofObj |> Option.defaultWith (fun () -> failwithf "%s names no directory" path)
+        if Directory.Exists dir || File.Exists dir then
+            failwithf
+                "%s is carried inline in %s, which exists: an inline source is named in a directory that does not, so that no file answers for it"
+                path
+                dir
+        let bytes = System.Text.UTF8Encoding(false).GetBytes text
+        let read = textOfFileBytes bytes
+        if read.Contains("<include", StringComparison.OrdinalIgnoreCase) then
+            failwithf
+                "%s is carried inline holding <include, an XML doc include FCS resolves against the source's directory"
+                path
+        let digest = System.Security.Cryptography.SHA256.HashData bytes
+        match carriedTexts.TryGetValue full with
+        | true, earlier when earlier <> digest ->
+            failwithf
+                "%s was carried before with another text: a name carries one text for the life of the oracle"
+                path
+        | true, _ -> ()
+        | false, _ -> carriedTexts[full] <- digest
+        virtualRoots.Add(outermostMissing dir) |> ignore
+        inlineFiles[full] <- bytes
+        read
+
 /// The `defines` field: symbols, each passed to FCS as written. A blank one,
 /// or one with blanks around it, is refused: fsc given `--define: A ` does not
 /// define `A`, and a reader that trimmed it would.
@@ -588,11 +911,11 @@ let private definesField (fields: Map<string, JsonElement>) : string[] =
         d)
 
 /// A request of a project-check op (`uses-project-batch`, `xmldoc-batch`):
-/// `{ "paths": [<abs>…], "refs": [<abs dll>…]?, "defines": [<sym>…]?,
-/// "langversion": <text|null>?, "exclusiveRefs": <bool>?,
-/// "inputsMayChange": <bool>? }`.
+/// `{ "paths": [<abs>…], "texts": [<text>…]?, "refs": [<abs dll>…]?,
+/// "defines": [<sym>…]?, "langversion": <text|null>?, "exclusiveRefs":
+/// <bool>?, "inputsMayChange": <bool>? }` ([`sourcesField`]).
 type private ProjectRequest =
-    { Paths: string[]
+    { Sources: SourceInput[]
       Refs: string list
       Defines: string[]
       LangVersion: string option
@@ -602,23 +925,31 @@ type private ProjectRequest =
       InputsMayChange: bool }
 
 let private projectRequest (line: string) : ProjectRequest =
-    readRequest [ "paths"; "refs"; "defines"; "langversion"; "exclusiveRefs"; "inputsMayChange" ] line (fun fields ->
-        { Paths = pathsField fields
-          Refs = refsField fields
-          Defines = definesField fields
-          LangVersion = langVersionField fields
-          ExclusiveRefs = boolField fields "exclusiveRefs"
-          InputsMayChange = boolField fields "inputsMayChange" })
+    let request =
+        readRequest [ "paths"; "texts"; "refs"; "defines"; "langversion"; "exclusiveRefs"; "inputsMayChange" ] line (fun fields ->
+            { Sources = sourcesField fields
+              Refs = refsField fields
+              Defines = definesField fields
+              LangVersion = langVersionField fields
+              ExclusiveRefs = boolField fields "exclusiveRefs"
+              InputsMayChange = boolField fields "inputsMayChange" })
+    // A request carrying its sources is a fixture: its references are held to
+    // the fixture precondition, type providers refused, which `inputsMayChange`
+    // would lift.
+    if request.InputsMayChange && request.Sources |> Array.exists (fun s -> s.IsInline) then
+        failwith "a request carrying its sources' texts is a fixture, and takes no inputsMayChange"
+    request
 
 /// What a `file-batch` request checks: one file, or (`types-project`) a
 /// project of several.
 type private FileTarget =
-    | OneFile of path: string
-    | Project of paths: string[]
+    | OneFile of SourceInput
+    | Project of SourceInput[]
 
-/// A `file-batch` request: `{ "kind": <projection>, "path": <abs>, "refs":
-/// [<abs dll>…]?, "langversion": <text|null>? }`, or for `types-project`
-/// `paths` in place of `path`.
+/// A `file-batch` request: `{ "kind": <projection>, "path": <abs>, "text":
+/// <text>?, "refs": [<abs dll>…]?, "langversion": <text|null>? }`
+/// ([`sourceField`]), or for `types-project` `paths` and `texts` in place of
+/// `path` and `text` ([`sourcesField`]).
 type private FileRequest =
     { Kind: string
       Target: FileTarget
@@ -626,16 +957,18 @@ type private FileRequest =
       LangVersion: string option }
 
 let private fileRequest (line: string) : FileRequest =
-    readRequest [ "kind"; "path"; "paths"; "refs"; "langversion" ] line (fun fields ->
+    readRequest [ "kind"; "path"; "text"; "paths"; "texts"; "refs"; "langversion" ] line (fun fields ->
         let kind = requiredString fields "kind"
+        let has name = Map.containsKey name fields
         let target =
-            match kind, Map.containsKey "path" fields, Map.containsKey "paths" fields with
+            match kind, (has "path" || has "text"), (has "paths" || has "texts") with
             | "types-project", false, true when langVersionField fields <> None ->
                 failwith "a types-project request checks at FCS's default language version, and takes no langversion"
-            | "types-project", false, true -> Project(pathsField fields)
-            | "types-project", _, _ -> failwith "a types-project request names its files in paths, and no path"
-            | _, true, false -> OneFile(requiredString fields "path")
-            | _, _, _ -> failwithf "a %s request names its file in path, and no paths" kind
+            | "types-project", false, true -> Project(sourcesField fields)
+            | "types-project", _, _ ->
+                failwith "a types-project request names its files in paths (and texts), and no path or text"
+            | _, true, false -> OneFile(sourceField fields)
+            | _, _, _ -> failwithf "a %s request names its file in path (and text), and no paths or texts" kind
         { Kind = kind
           Target = target
           Refs = refsField fields
@@ -6445,8 +6778,13 @@ let private dumpAttrs (absolute: string) =
 /// the parent having found nothing. So `d` and its parent get the same
 /// answer. Walking up while that holds ends at the first directory that holds
 /// a `global.json`, or is a link, or is the root. A directory that cannot be
-/// inspected stops the walk, as does one that does not exist, for which FCS
-/// runs `dotnet` in the current directory instead.
+/// inspected stops the walk.
+///
+/// FCS runs `dotnet` for a directory that does not exist
+/// (`DirectoryExistsShim`, which is `Directory.Exists`) in this process's
+/// working directory instead, so such a directory gets that directory's
+/// answer, and the walk starts there. A source a request carries inline is
+/// named in a directory that does not exist, and so shares the resolution.
 let private sdkResolutionDir (dir: string) : string =
     let rec walk (d: DirectoryInfo) =
         let marker = Path.Combine(d.FullName, "global.json")
@@ -6461,7 +6799,8 @@ let private sdkResolutionDir (dir: string) : string =
         match Option.ofObj d.Parent with
         | Some parent when not stops -> walk parent
         | _ -> d.FullName
-    walk (DirectoryInfo(Path.GetFullPath dir))
+    let full = Path.GetFullPath dir
+    walk (DirectoryInfo(if Directory.Exists full then full else Environment.CurrentDirectory))
 
 /// Whether every hash directive `text` could hold is one that names no path:
 /// each `#` must open its line (after indentation) as `#if`, `#else`,
@@ -6490,6 +6829,26 @@ let private sharedScriptPath (firstPath: string) (firstText: string) : string =
     match Option.ofObj (Path.GetDirectoryName firstPath), Option.ofObj (Path.GetFileName firstPath) with
     | Some dir, Some name when onlyPathFreeDirectives firstText -> Path.Combine(sdkResolutionDir dir, name)
     | _ -> firstPath
+
+/// Where script resolution runs for a project whose first source is carried
+/// inline as `path`: under its own file name in the SDK-resolution directory
+/// of the oracle's working directory ([`sdkResolutionDir`]), as a file's
+/// would run in its own ([`sharedScriptPath`]). The project's check is of
+/// options of its own, so nothing of the name it was resolved under reaches
+/// the answer, and nothing else of the source's directory could: a source
+/// (`.fs`) or signature (`.fsi`) has no directive resolution acts on.
+let private inlineScriptPath (path: string) : string =
+    match Path.GetFileName path with
+    | null -> failwithf "%s names no file" path
+    | name -> Path.Combine(sdkResolutionDir Environment.CurrentDirectory, name)
+
+/// Where script resolution runs for a project whose first source is
+/// `first`, holding `text`: [`inlineScriptPath`] for a source carried inline,
+/// [`sharedScriptPath`] for a file.
+let private projectScriptPathOf (first: SourceInput) (text: string) : string =
+    match first with
+    | Inline(path, _) -> inlineScriptPath path
+    | OnDisk path -> sharedScriptPath path text
 
 /// Script resolution of `text` as though it were the file `path`.
 let private scriptOptionsAs (checker: FSharpChecker) (path: string) (text: string) (otherFlags: string[]) =
@@ -6628,7 +6987,7 @@ let private refuseReferenceDirectives (path: string) (input: ParsedInput) =
 /// `{ Path, Ok, Error, Attrs, Errors }` with
 /// the same per-attribute shape as `attrs`. Never aborts on a type error —
 /// `Errors` carries them, exactly as the single-file op does.
-let private dumpAttrsBatchCore () =
+let private dumpAttrsBatchCore (input: PathOpInput) =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create())
     let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
@@ -6636,9 +6995,11 @@ let private dumpAttrsBatchCore () =
     let mutable line = Console.In.ReadLine()
 
     while not (isNull line) do
-        let path = (Option.ofObj line |> Option.defaultValue "").Trim()
+        let given = Option.ofObj line |> Option.defaultValue ""
 
-        if path <> "" then
+        if given.Trim() <> "" then
+            let source = pathOpSource input given
+            let path = source.Path
             let absolute = Path.GetFullPath path
 
             let json =
@@ -6654,7 +7015,7 @@ let private dumpAttrsBatchCore () =
                             options
                         )
                     | Ok projOpts ->
-                        let sourceText = SourceText.ofString (readRegularText absolute)
+                        let sourceText = SourceText.ofString (sourceInputText readRegularText source.WithFullPath)
 
                         let parseResults, checkAnswer =
                             checker.ParseAndCheckFileInProject(
@@ -6720,14 +7081,14 @@ let private dumpAttrsBatchCore () =
 /// Batch attrs driver on a large-stack thread, mirroring [`dumpUsesCensusBatch`]:
 /// type-checking a deeply-nested corpus file can overflow the default 1 MB
 /// stack and kill the whole batch, so give it 512 MB of headroom.
-let private dumpAttrsBatch () =
+let private dumpAttrsBatch (input: PathOpInput) =
     let mutable captured: exn option = None
 
     let worker =
         System.Threading.Thread(
             (fun () ->
                 try
-                    dumpAttrsBatchCore ()
+                    dumpAttrsBatchCore input
                 with ex ->
                     captured <- Some ex),
             512 * 1024 * 1024
@@ -6877,42 +7238,117 @@ let private requireRegularSource (path: string) =
     if not (isRegularFile path) then
         failwithf "source %s is not a regular file" path
 
+/// [`shimAnswer`] to `question` about `path`, a path FCS asks about, with a
+/// refusal recorded ([`fcsRefusals`]) for the answer in progress.
+let private askShim (question: ShimQuestion) (path: string) : ShimAnswer =
+    let answer = shimAnswer question (inlinePath path)
+    match answer with
+    | Refuse ->
+        fcsRefusals.Add(
+            sprintf
+                "%A of %s, under the directory of a source carried inline, which holds no file but the request's sources"
+                question
+                path
+        )
+    | Answer _
+    | Read _
+    | Disk -> ()
+    answer
+
 /// The file system FCS reads through: every file FCS opens itself (a
 /// reference, a script's `#load`, a source it reads from disk) is refused
-/// unopened unless it is a regular file ([`refuseUnlessRegular`]), so no name
-/// a request does not spell out can make FCS wait on a FIFO either.
+/// unless it is a regular file ([`refuseUnlessRegular`]), so that no path
+/// a request does not spell out can make FCS wait on a FIFO either. A source
+/// the request carries inline ([`inlineFiles`]) is a file to FCS holding the
+/// request's text, and no file on disk is opened for its name. Any other
+/// question about a path under such a source's directory ([`virtualRoots`])
+/// is refused but the one [`shimAnswer`] answers, answered as of a path where
+/// nothing is.
 type private RegularFilesOnly() =
     inherit FSharp.Compiler.IO.DefaultFileSystem()
 
+    override _.FileExistsShim(fileName: string) =
+        match askShim FileExists fileName with
+        | Answer exists -> exists
+        | Disk -> base.FileExistsShim fileName
+        | Refuse
+        | Read _ -> false
+
+    override _.DirectoryExistsShim(path: string) =
+        match askShim DirectoryExists path with
+        | Answer exists -> exists
+        | Disk -> base.DirectoryExistsShim path
+        | Refuse
+        | Read _ -> false
+
+    override _.GetLastWriteTimeShim(fileName: string) =
+        askShim GetLastWriteTime fileName |> ignore
+        base.GetLastWriteTimeShim fileName
+
+    override _.GetCreationTimeShim(path: string) =
+        askShim GetCreationTime path |> ignore
+        base.GetCreationTimeShim path
+
+    override _.EnumerateFilesShim(path: string, pattern: string) =
+        match askShim EnumerateFiles path with
+        | Disk -> base.EnumerateFilesShim(path, pattern)
+        | Answer _
+        | Read _
+        | Refuse -> Seq.empty
+
+    override _.EnumerateDirectoriesShim(path: string) =
+        match askShim EnumerateDirectories path with
+        | Disk -> base.EnumerateDirectoriesShim path
+        | Answer _
+        | Read _
+        | Refuse -> Seq.empty
+
     override _.OpenFileForReadShim(filePath: string, ?useMemoryMappedFile: bool, ?shouldShadowCopy: bool) =
-        try
-            refuseUnlessRegular "file" filePath
-        with ex ->
-            fcsRefusals.Add ex.Message
-            reraise ()
-        base.OpenFileForReadShim(
-            filePath,
-            ?useMemoryMappedFile = useMemoryMappedFile,
-            ?shouldShadowCopy = shouldShadowCopy
-        )
+        match askShim OpenFileForRead filePath with
+        | Read bytes -> new MemoryStream(bytes, false) :> Stream
+        | Answer _
+        | Refuse ->
+            raise (FileNotFoundException(sprintf "%s is under the directory of a source carried inline" filePath, filePath))
+        | Disk ->
+            try
+                refuseUnlessRegular "file" filePath
+            with ex ->
+                fcsRefusals.Add ex.Message
+                reraise ()
+            base.OpenFileForReadShim(
+                filePath,
+                ?useMemoryMappedFile = useMemoryMappedFile,
+                ?shouldShadowCopy = shouldShadowCopy
+            )
 
 /// The suffixes of the files FCS compiles as sources (`CompilerConfig`'s
 /// `FSharpSigFileSuffixes` and `FSharpImplFileSuffixes`), compared as FCS
 /// compares them, ordinally and ignoring case.
 let private fsharpSourceSuffixes = [ ".fs"; ".fsi"; ".fsx"; ".fsscript" ]
 
-/// The text of the source `path` names, refused unread unless its name ends
-/// in an F# source suffix and it is a regular file ([`refuseUnlessRegular`]).
+/// Refuse a source named `path` unless the name ends in an F# source suffix.
 /// FCS reports a source of another name in no record, only as a project-wide
 /// FS0226, and fsc reads such an argument otherwise (a `.dll` as a
 /// reference), so no record could describe it.
-let private readSourceText (path: string) : string =
+let private requireSourceSuffix (path: string) =
     if not (fsharpSourceSuffixes |> List.exists (fun s -> path.EndsWith(s, StringComparison.OrdinalIgnoreCase))) then
         failwithf
             "source %s is not named as an F# source (%s), so FCS would check nothing of it and fsc would read it otherwise"
             path
             (String.concat ", " fsharpSourceSuffixes)
+
+/// The text of the source `path` names, refused unread unless its name ends
+/// in an F# source suffix ([`requireSourceSuffix`]) and it is a regular file
+/// ([`refuseUnlessRegular`]).
+let private readSourceText (path: string) : string =
+    requireSourceSuffix path
     readRegularText path
+
+/// [`sourceInputText`] for an op that checks only what fsc would compile as
+/// a source: either way, the name is held to [`requireSourceSuffix`].
+let private fsharpSourceInputText (source: SourceInput) : string =
+    requireSourceSuffix source.Path
+    sourceInputText readRegularText source
 
 /// Refuse a reference `path` unless it is a regular file holding an
 /// assembly ([`requireRegularFile`], then its manifest): FCS drops a reference
@@ -7001,6 +7437,28 @@ and private refuseTypeProviderIn (path: string) (md: System.Reflection.Metadata.
             failwithf "reference %s is a type provider, whose design-time assembly the oracle cannot unload" path
         | Some _ -> ()
         | None -> failwithf "reference %s has an attribute whose type the oracle cannot tell, so it may be a type provider" path
+
+/// Refuse `path`, a reference of a request carrying a source's text, unless
+/// it is the one kind such a request takes: an absolute path ending `.dll`
+/// (so FCS resolves it as spelt, appending nothing) to a regular file
+/// ([`requireRegularFile`], which opens nothing, so no special file can make
+/// the oracle wait), that is no type provider ([`refuseTypeProvider`]): a
+/// provider reads files through .NET, past [`RegularFilesOnly`], so what it
+/// read would describe the disk and not the request.
+let private requireInlineReference (path: string) =
+    if not (Path.IsPathFullyQualified path && path.EndsWith(".dll", StringComparison.Ordinal)) then
+        failwithf
+            "reference %s is not an absolute path ending .dll, the one reference a request carrying a source's text takes"
+            path
+    requireRegularFile path
+    refuseTypeProvider path
+
+/// Hold each of `refs`, a request's references, to [`requireInlineReference`]
+/// when the request carries any of `sources`' texts.
+let private requireInlineReferences (sources: seq<SourceInput>) (refs: string list) =
+    if sources |> Seq.exists (fun s -> s.IsInline) then
+        for reference in refs do
+            requireInlineReference reference
 
 /// The references `projOpts` names (`-r:`), each refused if fsc would reject
 /// it: one that is not a regular file ([`requireRegularFile`]), or not an
@@ -7106,15 +7564,19 @@ let private admitProjectCheck (inputsMayChange: bool) =
 ///
 /// The sources are read afresh into [`requestSources`], and a stamp of its
 /// own gives each request a project FCS has not checked, dropped from FCS's
-/// caches once read (the returned release). When `fixture`, the references
-/// are held to the fixture precondition ([`assertFixtureReferencesUnchanged`])
-/// and type providers refused ([`refuseTypeProvider`]); otherwise the caller
+/// caches once read (the returned release). A source among `carried` that the
+/// request carries inline is taken from the request and read from nowhere
+/// ([`fsharpSourceInputText`]); every other is read from its file. When
+/// `fixture`, the references are held to the fixture precondition
+/// ([`assertFixtureReferencesUnchanged`]) and type providers refused
+/// ([`refuseTypeProvider`]); otherwise the caller
 /// answers for their freshness: a fresh child ([`admitProjectCheck`]), or the
 /// project-graph oracle's clearing of FCS's caches before every request.
 let private checkProjectNowWith
     (fixture: bool)
     (checker: FSharpChecker)
     (projOpts: FSharpProjectOptions)
+    (carried: SourceInput[])
     (userOpName: string)
     =
     let opts =
@@ -7144,10 +7606,22 @@ let private checkProjectNowWith
         assertFixtureReferencesUnchanged references
     try
         requestSources.Clear()
+        // After [`refuseConflatedSources`], so each name is one source.
+        let inlineSources =
+            carried
+            |> Array.choose (fun source ->
+                match source with
+                | Inline(path, _) -> Some(path, source)
+                | OnDisk _ -> None)
+            |> dict
         for o in projects do
             for path in o.SourceFiles do
-                requireRegularSource path
-                requestSources[path] <- readSourceText path
+                requestSources[path] <-
+                    match inlineSources.TryGetValue path with
+                    | true, source -> fsharpSourceInputText source
+                    | false, _ ->
+                        requireRegularSource path
+                        readSourceText path
         let results = checker.ParseAndCheckProject(opts, userOpName = userOpName) |> Async.RunSynchronously
         let parsed (path: string) =
             (checker.GetBackgroundParseResultsForFileInProject(path, opts, userOpName = userOpName)
@@ -7169,10 +7643,11 @@ let private checkProjectNowWith
 let private checkProjectNow
     (checker: FSharpChecker)
     (projOpts: FSharpProjectOptions)
+    (sources: SourceInput[])
     (userOpName: string)
     (inputsMayChange: bool)
     =
-    checkProjectNowWith (not inputsMayChange) checker projOpts userOpName
+    checkProjectNowWith (not inputsMayChange) checker projOpts sources userOpName
 
 /// A project-check oracle's payload, `{ Files, Diagnostics }`, taken from
 /// `results`, the whole-project check of `paths`: each file's record
@@ -7226,18 +7701,18 @@ let private projectCheckRecords
        Diagnostics = diagnosticsIn None |}
 
 /// [`projectCheckRecords`] of the project check of `projOpts`
-/// ([`checkProjectNow`]), whose sources are `paths`.
+/// ([`checkProjectNow`]), whose sources are `sources`.
 let private checkedProjectRecords
     (checker: FSharpChecker)
     (projOpts: FSharpProjectOptions)
     (userOpName: string)
     (projectUse: FSharpSymbolUse -> 'U)
-    (paths: string[])
+    (sources: SourceInput[])
     (inputsMayChange: bool)
     =
-    let results, release = checkProjectNow checker projOpts userOpName inputsMayChange
+    let results, release = checkProjectNow checker projOpts sources userOpName inputsMayChange
     try
-        projectCheckRecords projectUse results paths
+        projectCheckRecords projectUse results (sources |> Array.map _.Path)
     finally
         release ()
 
@@ -7283,13 +7758,14 @@ let private checkedProjectRecords
 /// SDK's (the fixture harnesses) must leave it off.
 let private usesProjectFiles
     (checker: FSharpChecker)
-    (paths: string[])
+    (sources: SourceInput[])
     (refArgs: string[])
     (exclusiveRefs: bool)
     (defineArgs: string[])
     (langVersionArgs: string[])
     (inputsMayChange: bool)
     =
+    let paths = sources |> Array.map _.Path
     // Script resolution supplies the SDK's references and nothing else, so it
     // reads no source: a script's directives (`#r`, `#load`, `#I`) are read
     // with `EDITING` defined, and the project check reads each source's own
@@ -7339,7 +7815,7 @@ let private usesProjectFiles
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-uses-project" projectSymbolUse sources inputsMayChange
 
 let private dumpUsesProject () =
     let paths =
@@ -7379,7 +7855,7 @@ let private dumpUsesProject () =
 
     let checker = projectChecker ()
     // One request in a fresh process: a request whose inputs may change.
-    let payload = usesProjectFiles checker paths (extraRefArgs ()) exclusiveRefs defineArgs langVersionArgs true
+    let payload = usesProjectFiles checker (paths |> Array.map OnDisk) (extraRefArgs ()) exclusiveRefs defineArgs langVersionArgs true
     let json = JsonSerializer.Serialize(payload, buildOptions ())
     Console.Out.Write(json)
     Console.Out.WriteLine()
@@ -7405,12 +7881,13 @@ let private usesProjectBatchCore () =
     let respond (line: string) : string =
         try
             let request = projectRequest line
-            let paths = request.Paths |> Array.map Path.GetFullPath
+            requireInlineReferences request.Sources request.Refs
+            let sources = request.Sources |> Array.map _.WithFullPath
             let defineArgs = request.Defines |> Array.map (fun d -> "--define:" + d)
             let payload =
                 usesProjectFiles
                     checker
-                    paths
+                    sources
                     (requestRefArgs request.Refs)
                     request.ExclusiveRefs
                     defineArgs
@@ -7969,7 +8446,7 @@ let private respondGraphCheck (checker: FSharpChecker) (root: JsonElement) =
     let checkedResults, release =
         // The dispatcher already cleared FCS's caches for this request, so
         // no reference digest is needed to decide it.
-        checkProjectNowWith false checker built.[graph.Check.Id] "fcs-dump-uses-project-graph"
+        checkProjectNowWith false checker built.[graph.Check.Id] [||] "fcs-dump-uses-project-graph"
     try
     let projectResults (opts: FSharpProjectOptions) =
         checker.ParseAndCheckProject(opts, userOpName = "fcs-dump-uses-project-graph")
@@ -8028,7 +8505,7 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
     // compile would have written a DLL.
     let alone = { ById = Map.ofList [ p.Id, p ]; Order = [ p ]; Check = p }
     let built, _ = graphOptions alone
-    let results, release = checkProjectNowWith false checker built.[p.Id] "fcs-dump-graph-compile"
+    let results, release = checkProjectNowWith false checker built.[p.Id] [||] "fcs-dump-graph-compile"
     try
         requireResolvedSet alone p results
     finally
@@ -8109,15 +8586,17 @@ let private respondGraphCompile (checker: FSharpChecker) (root: JsonElement) =
 /// therefore a *lower bound* (cross-file member targets on unresolved sibling
 /// types drop out), but the hardness split *among resolved members* (overloaded
 /// / extension vs simple) is intrinsic to each symbol and so unbiased.
-let private dumpUsesCensusBatchCore () =
+let private dumpUsesCensusBatchCore (input: PathOpInput) =
     let options = buildOptionsCompact ()
     let checker = liveChecker (FSharpChecker.Create())
     let sdkOptions = System.Collections.Generic.Dictionary<string, FSharpProjectOptions>()
 
     let mutable line = Console.In.ReadLine()
     while not (isNull line) do
-        let path = (Option.ofObj line |> Option.defaultValue "").Trim()
-        if path <> "" then
+        let given = Option.ofObj line |> Option.defaultValue ""
+        if given.Trim() <> "" then
+            let source = pathOpSource input given
+            let path = source.Path
             let absolute = Path.GetFullPath path
             let json =
                 try
@@ -8135,7 +8614,7 @@ let private dumpUsesCensusBatchCore () =
                             projOpts.OtherOptions
                             |> Array.filter (fun o -> o.StartsWith "-r:")
                             |> Array.map (fun o -> o.Substring 3)
-                        let sourceText = SourceText.ofString (readRegularText absolute)
+                        let sourceText = SourceText.ofString (sourceInputText readRegularText source.WithFullPath)
                         let parseResults, checkAnswer =
                             checker.ParseAndCheckFileInProject(
                                 absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-census")
@@ -8189,13 +8668,13 @@ let private dumpUsesCensusBatchCore () =
 /// Batch census driver on a large-stack thread, mirroring [`dumpAstBatch`]:
 /// type-checking a deeply-nested file can recurse far enough to overflow the
 /// default 1 MB stack and kill the whole batch, so give it 512 MB of headroom.
-let private dumpUsesCensusBatch () =
+let private dumpUsesCensusBatch (input: PathOpInput) =
     let mutable captured: exn option = None
     let worker =
         System.Threading.Thread(
             (fun () ->
                 try
-                    dumpUsesCensusBatchCore ()
+                    dumpUsesCensusBatchCore input
                 with ex ->
                     captured <- Some ex),
             512 * 1024 * 1024)
@@ -8218,25 +8697,41 @@ let private dumpUsesCensusBatch () =
 /// runtime ref pack) plus `BORZOI_FCS_EXTRA_REFS`, exactly as
 /// [`dumpUsesProject`]. A genuinely missing dependency only *depresses* the
 /// in-project count, so the measured bias stays a conservative lower bound.
-let private dumpUsesCensusProjectCore () =
+let private dumpUsesCensusProjectCore (input: PathOpInput) =
     let options = buildOptionsCompact ()
 
-    let paths =
-        let acc = ResizeArray<string>()
+    let sources =
+        let acc = ResizeArray<SourceInput>()
         let mutable line = Console.In.ReadLine()
         while not (isNull line) do
-            let p = (Option.ofObj line |> Option.defaultValue "").Trim()
-            if p <> "" then acc.Add(Path.GetFullPath p)
+            let given = Option.ofObj line |> Option.defaultValue ""
+            if given.Trim() <> "" then acc.Add((pathOpSource input given).WithFullPath)
             line <- Console.In.ReadLine()
         acc.ToArray()
 
-    if Array.isEmpty paths then
+    if Array.isEmpty sources then
         failwith "fcs-dump uses-census-project: no source files on stdin"
 
+    let paths = sources |> Array.map _.Path
     let checker = liveChecker (FSharpChecker.Create())
+    // Each source carried inline is in [`inlineFiles`] before FCS reads it as
+    // an earlier file of another's check; one named alone is read when its
+    // turn comes.
+    let inlineTexts =
+        sources
+        |> Array.choose (fun source ->
+            match source with
+            | Inline(path, _) -> Some(path, sourceInputText readRegularText source)
+            | OnDisk _ -> None)
+        |> Map.ofArray
+    let textOf (source: SourceInput) =
+        match source with
+        | Inline(path, _) -> inlineTexts[path]
+        | OnDisk path -> readRegularText path
 
     let scriptOpts, _scriptDiags =
-        projectScriptOptions checker paths.[0] (readRegularText paths.[0]) [||]
+        let text = textOf sources.[0]
+        scriptOptionsAs checker (projectScriptPathOf sources.[0] text) text [||]
 
     let otherOptions =
         scriptOpts.OtherOptions
@@ -8252,10 +8747,11 @@ let private dumpUsesCensusProjectCore () =
             OtherOptions = otherOptions
             UseScriptResolutionRules = false }
 
-    for absolute in paths do
+    for source in sources do
+        let absolute = source.Path
         let json =
             try
-                let sourceText = SourceText.ofString (readRegularText absolute)
+                let sourceText = SourceText.ofString (textOf source)
                 let _parse, checkAnswer =
                     checker.ParseAndCheckFileInProject(
                         absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-census-project")
@@ -8293,13 +8789,13 @@ let private dumpUsesCensusProjectCore () =
         Console.Out.WriteLine(json)
         Console.Out.Flush()
 
-let private dumpUsesCensusProject () =
+let private dumpUsesCensusProject (input: PathOpInput) =
     let mutable captured: exn option = None
     let worker =
         System.Threading.Thread(
             (fun () ->
                 try
-                    dumpUsesCensusProjectCore ()
+                    dumpUsesCensusProjectCore input
                 with ex ->
                     captured <- Some ex),
             512 * 1024 * 1024)
@@ -8946,9 +9442,15 @@ let private dumpOverloads (absolute: string) =
 /// every error-severity diagnostic of the file's parse and check. A signature
 /// file has no implementation file, so it reports no nodes and no binders, only
 /// its errors.
-let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArgs: string[]) =
+///
+/// Every source's text is taken before any file is checked, so each source
+/// the request carries inline is in [`inlineFiles`] before FCS reads it as an
+/// earlier file of another's check.
+let private typesProjectFiles (checker: FSharpChecker) (sources: SourceInput[]) (refArgs: string[]) =
+    let paths = sources |> Array.map _.Path
+    let texts = sources |> Array.map fsharpSourceInputText
     let scriptOpts, scriptDiags =
-        projectScriptOptions checker paths.[0] (readSourceText paths.[0]) [||]
+        scriptOptionsAs checker (projectScriptPathOf sources.[0] texts.[0]) texts.[0] [||]
     let blocking =
         scriptDiags
         |> List.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
@@ -8969,9 +9471,9 @@ let private typesProjectFiles (checker: FSharpChecker) (paths: string[]) (refArg
                     (scriptOpts.OtherOptions |> Array.filter (fun o -> o.StartsWith("-") || o.StartsWith("/")))
                     refArgs
             UseScriptResolutionRules = false }
-    paths
-    |> Array.map (fun absolute ->
-        let sourceText = SourceText.ofString (readSourceText absolute)
+    Array.zip paths texts
+    |> Array.map (fun (absolute, text) ->
+        let sourceText = SourceText.ofString text
         let parseResults, checkAnswer =
             checker.ParseAndCheckFileInProject(
                 absolute, 0, sourceText, projOpts, userOpName = "fcs-dump-types-project")
@@ -9542,7 +10044,7 @@ let private respondGraphReferenced (checker: FSharpChecker) (root: JsonElement) 
     let reached = graph.Order |> List.filter (fun p -> p.Id <> graph.Check.Id)
     let mutable answer = None
     for p in reached do
-        let results, release = checkProjectNowWith false checker built.[p.Id] "fcs-dump-graph-referenced"
+        let results, release = checkProjectNowWith false checker built.[p.Id] [||] "fcs-dump-graph-referenced"
         try
             requireResolvedSet graph p results
             let failed =
@@ -9574,7 +10076,7 @@ let private respondGraphReferenced (checker: FSharpChecker) (root: JsonElement) 
         | Some answer -> answer
         | None -> failwithf "invariant: target %s is not in its own closure" target
     let checkedResults, release =
-        checkProjectNowWith false checker built.[graph.Check.Id] "fcs-dump-graph-referenced"
+        checkProjectNowWith false checker built.[graph.Check.Id] [||] "fcs-dump-graph-referenced"
     try
         // FCS built the target's assembly data, so `check` imports it: an
         // import of anything else is not what a dependant reads.
@@ -9805,6 +10307,79 @@ let private extensionMembersOf (checkResults: FSharpCheckFileResults) (target: s
         walk ns e
     rows.ToArray()
 
+/// The sources a `file-batch` request names.
+let private targetSources (target: FileTarget) : SourceInput[] =
+    match target with
+    | OneFile source -> [| source |]
+    | Project sources -> sources
+
+/// Set up a path op under its `--inline` switch, before it reads anything:
+/// standard input decodes as strict UTF-8 ([`readStandardInputAsStrictUtf8`]),
+/// and each extra reference (`BORZOI_FCS_EXTRA_REFS`) is held to
+/// [`requireInlineReference`].
+let private prepareInlinePathOp () =
+    readStandardInputAsStrictUtf8 ()
+    for arg in extraRefArgs () do
+        requireInlineReference (arg.Substring "-r:".Length)
+
+/// `inline-path-answers`, for the test of [`RegularFilesOnly`]: for each line
+/// of standard input, `{ "carried": [<full path>…], "roots": [<full path>…],
+/// "path": <full path> }`, the carried sources and [`virtualRoots`] are set as
+/// a request in progress would set them, and one line says, under `Answers`,
+/// for each [`ShimQuestion`] about `path`, the answer [`shimAnswer`] gives
+/// (`true`, `false`, `read`, `refuse` or `disk`), and under `Refused` the questions
+/// whose asking of the shim itself recorded a refusal ([`askShim`]).
+let private dumpInlinePathAnswers () =
+    readStandardInputAsStrictUtf8 ()
+    let shim = RegularFilesOnly()
+    let ask (question: ShimQuestion) (path: string) =
+        try
+            match question with
+            | FileExists -> shim.FileExistsShim path |> ignore
+            | DirectoryExists -> shim.DirectoryExistsShim path |> ignore
+            | GetLastWriteTime -> shim.GetLastWriteTimeShim path |> ignore
+            | GetCreationTime -> shim.GetCreationTimeShim path |> ignore
+            | EnumerateFiles -> shim.EnumerateFilesShim(path, "*") |> ignore
+            | EnumerateDirectories -> shim.EnumerateDirectoriesShim path |> ignore
+            | OpenFileForRead -> (shim.OpenFileForReadShim path).Dispose()
+        with _ ->
+            ()
+    let questions =
+        [ FileExists; DirectoryExists; GetLastWriteTime; GetCreationTime; EnumerateFiles; EnumerateDirectories; OpenFileForRead ]
+    let rec answerEachLine () =
+        match Console.In.ReadLine() with
+        | null -> ()
+        | line ->
+            answerLine line
+            answerEachLine ()
+    and answerLine (line: string) =
+        use doc = JsonDocument.Parse(line)
+        let strings (name: string) =
+            [ for e in doc.RootElement.GetProperty(name).EnumerateArray() -> e.GetString() |> nonNull ]
+        inlineFiles.Clear()
+        virtualRoots.Clear()
+        for name in strings "carried" do
+            inlineFiles[name] <- [||]
+        for root in strings "roots" do
+            virtualRoots.Add root |> ignore
+        let path = doc.RootElement.GetProperty("path").GetString() |> nonNull
+        let answers = System.Collections.Generic.Dictionary<string, string>()
+        let refused = ResizeArray<string>()
+        for q in questions do
+            answers[sprintf "%A" q] <-
+                match shimAnswer q (inlinePath path) with
+                | Answer b -> (if b then "true" else "false")
+                | Read _ -> "read"
+                | Refuse -> "refuse"
+                | Disk -> "disk"
+            fcsRefusals.Clear()
+            ask q path
+            if fcsRefusals.Count > 0 then
+                refused.Add(sprintf "%A" q)
+        fcsRefusals.Clear()
+        Console.Out.WriteLine(JsonSerializer.Serialize({| Answers = answers; Refused = refused.ToArray() |}))
+    answerEachLine ()
+
 /// Resident, multi-projection single-file oracle: the amortised-startup engine
 /// behind `sema`'s per-case differential loops (`resolve_diff`, `infer_*_diff`,
 /// `attr_resolution_diff`, `overloads_oracle`, …). Each of those otherwise spawns
@@ -9815,8 +10390,10 @@ let private extensionMembersOf (checkResults: FSharpCheckFileResults) (target: s
 /// fixture references and to fan several projections through one warm checker.
 ///
 /// Protocol: one JSON request per stdin line,
-/// `{ "kind": <projection>, "path": <abs .fs>, "refs": [<dll>…], "langversion": <token>? }`
-/// (`langversion` optional: the `<LangVersion>` to check at), and exactly
+/// `{ "kind": <projection>, "path": <abs .fs>, "text": <text>?, "refs": [<dll>…],
+/// "langversion": <token>? }` ([`fileRequest`]; `text` optional: the source's
+/// text, checked under `path` without reading it; `langversion` optional: the
+/// `<LangVersion>` to check at), and exactly
 /// one compact JSON response line — the SAME payload the matching one-shot
 /// `dumpXxx` emits. The one-shots serialise with `buildOptions ()`
 /// (`WriteIndented = true`); this uses `buildOptionsCompact ()` so the response
@@ -9840,16 +10417,19 @@ let private fileBatchCore () =
         try
             let request = fileRequest line
             let kind = request.Kind
+            requireInlineReferences (targetSources request.Target) request.Refs
             let refs = requestReferences request.Refs
             match request.Target with
-            | Project paths ->
-                let files = typesProjectFiles checker (paths |> Array.map Path.GetFullPath) (requestRefArgs refs)
+            | Project sources ->
+                let files =
+                    typesProjectFiles checker (sources |> Array.map _.WithFullPath) (requestRefArgs refs)
                 JsonSerializer.Serialize({| Files = files |}, compact)
-            | OneFile path ->
-                let absolute = Path.GetFullPath path
+            | OneFile source ->
+                let source = source.WithFullPath
+                let absolute = source.Path
                 let refArgs = requestRefArgs refs
 
-                let text = readSourceText absolute
+                let text = fsharpSourceInputText source
                 let sourceText = SourceText.ofString text
 
                 // Mirror the one-shot handlers exactly: script-mode options (SDK
@@ -10143,13 +10723,14 @@ let private projectXmlDocUse (u: FSharpSymbolUse) =
 /// per request, so no request's answer depends on another's.
 let private xmlDocProjectFiles
     (checker: FSharpChecker)
-    (paths: string[])
+    (sources: SourceInput[])
     (refArgs: string[])
     (exclusiveRefs: bool)
     (defineArgs: string[])
     (langVersionArgs: string[])
     (inputsMayChange: bool)
     =
+    let paths = sources |> Array.map _.Path
     // The SDK's references alone, as in `usesProjectFiles`: no source's text.
     admitProjectCheck inputsMayChange
     let baseOpts, _ = projectScriptOptions checker paths.[0] "" [||]
@@ -10181,7 +10762,7 @@ let private xmlDocProjectFiles
                         switches
                 Array.concat [ switches; refArgs; defineArgs; langVersionArgs ]
             UseScriptResolutionRules = false }
-    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" projectXmlDocUse paths inputsMayChange
+    checkedProjectRecords checker projOpts "fcs-dump-xmldoc" projectXmlDocUse sources inputsMayChange
 
 /// Resident source-XML-doc oracle. One JSON request per stdin line —
 /// `{ "paths": [<abs .fs/.fsi>…], "defines": [<sym>…], "langversion": <token|null>,
@@ -10200,12 +10781,13 @@ let private xmlDocBatchCore () =
     let respond (line: string) : string =
         try
             let request = projectRequest line
-            let paths = request.Paths |> Array.map Path.GetFullPath
+            requireInlineReferences request.Sources request.Refs
+            let sources = request.Sources |> Array.map _.WithFullPath
             let defineArgs = request.Defines |> Array.map (fun d -> "--define:" + d)
             let payload =
                 xmlDocProjectFiles
                     checker
-                    paths
+                    sources
                     (requestRefArgs request.Refs)
                     request.ExclusiveRefs
                     defineArgs
@@ -10352,7 +10934,11 @@ let private run (argv: string[]) : int =
         dumpTooltips (Path.GetFullPath sourcePath)
         0
     | [| "attrs-batch" |] ->
-        dumpAttrsBatch ()
+        dumpAttrsBatch PathLines
+        0
+    | [| "attrs-batch"; "--inline" |] ->
+        prepareInlinePathOp ()
+        dumpAttrsBatch InlineLines
         0
     | [| "uses-project" |] ->
         dumpUsesProject ()
@@ -10367,10 +10953,18 @@ let private run (argv: string[]) : int =
         scriptOptionsBatch ()
         0
     | [| "uses-census-batch" |] ->
-        dumpUsesCensusBatch ()
+        dumpUsesCensusBatch PathLines
+        0
+    | [| "uses-census-batch"; "--inline" |] ->
+        prepareInlinePathOp ()
+        dumpUsesCensusBatch InlineLines
         0
     | [| "uses-census-project" |] ->
-        dumpUsesCensusProject ()
+        dumpUsesCensusProject PathLines
+        0
+    | [| "uses-census-project"; "--inline" |] ->
+        prepareInlinePathOp ()
+        dumpUsesCensusProject InlineLines
         0
     | [| "types"; sourcePath |] ->
         dumpTypes (Path.GetFullPath sourcePath)
@@ -10383,6 +10977,9 @@ let private run (argv: string[]) : int =
         0
     | [| "overloads"; sourcePath |] ->
         dumpOverloads (Path.GetFullPath sourcePath)
+        0
+    | [| "inline-path-answers" |] ->
+        dumpInlinePathAnswers ()
         0
     | [| "file-batch" |] ->
         fileBatch ()

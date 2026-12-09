@@ -40,7 +40,7 @@ use std::path::Path;
 
 use crate::common::{
     NormalisedUse, ensure_fsharp_core_dll, ensure_qualifier_fixture_built,
-    ensure_system_runtime_dll, invoke_fcs_dump_with_refs, parse_fcs_uses, temp_fs_file,
+    ensure_system_runtime_dll, invoke_fcs_dump_with_refs, parse_fcs_uses, virtual_source,
 };
 
 use borzoi_assembly::{Ecma335Assembly, Member};
@@ -82,9 +82,8 @@ fn resolve_src(src: &str, env: &AssemblyEnv) -> ResolvedFile {
 
 /// FCS symbol uses for `src`, with `refs` resolvable (`BORZOI_FCS_EXTRA_REFS`).
 fn fcs_uses(src: &str, refs: &[&Path]) -> Vec<NormalisedUse> {
-    let path = temp_fs_file("qualifier_diff", src);
+    let path = virtual_source("qualifier_diff", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, refs);
-    let _ = std::fs::remove_file(&path);
     parse_fcs_uses(&json, src)
 }
 

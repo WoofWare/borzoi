@@ -22,7 +22,8 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    FileUses, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree,
+    FileUses, VirtualSource, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
+    virtual_tree,
 };
 use crate::resolve_signatures::{
     SigProject, assert_item_in, assert_sig_matches_fcs, assert_uncommitted, ensure_reflib_built,
@@ -718,16 +719,15 @@ fn intervening_collision_agrees_with_fcs() {
         ),
         ("A.fs", "module ProbeNs.Shared\n\nlet shown = 1\n"),
     ];
-    let (root, written) = temp_fs_tree("sig2_intervening", &files);
-    let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[reflib]);
+    let (_, written) = virtual_tree("sig2_intervening", &files);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[reflib]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     let srcs: Vec<SourceFile> = files
         .iter()
         .map(|(rel, src)| source_file(rel, src))
         .collect();
-    let full_paths: Vec<PathBuf> = written.iter().map(|(path, _)| path.clone()).collect();
+    let full_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let qnofs = qualified_names(&srcs, &full_paths);
     let input: Vec<ProjectFile> = srcs
         .into_iter()
@@ -735,12 +735,11 @@ fn intervening_collision_agrees_with_fcs() {
         .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
         .collect();
     let proj = resolve_project_files(&input, &reflib_env());
-    let _ = std::fs::remove_dir_all(&root);
 
     // The FCS premise: the intervening use resolves to the assembly.
     let between = fcs_files
         .iter()
-        .find(|f| f.path.file_name() == written[1].0.file_name())
+        .find(|f| f.path.file_name() == written[1].path().file_name())
         .expect("FCS uses for Between.fs");
     let shown = between
         .uses
@@ -1308,9 +1307,8 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                     .collect();
                 let label = format!("sig2frag_{ilabel}_{e1:?}_{e2:?}").to_lowercase();
 
-                let (root, written) = temp_fs_tree(&label, &row_refs);
-                let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
-                let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+                let (_, written) = virtual_tree(&label, &row_refs);
+                let json = invoke_fcs_dump_project_with_refs(&written, &[]);
                 let fcs_files = parse_fcs_uses_project(&json, &written);
 
                 let srcs: Vec<SourceFile> = row_refs
@@ -1319,7 +1317,7 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                     .map(|((rel, src), _)| source_file(rel, src))
                     .collect();
                 let full_paths: Vec<PathBuf> =
-                    written.iter().map(|(path, _)| path.clone()).collect();
+                    written.iter().map(|s| s.path().to_path_buf()).collect();
                 let qnofs = qualified_names(&srcs, &full_paths);
                 let input: Vec<ProjectFile> = srcs
                     .into_iter()
@@ -1327,10 +1325,9 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                     .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
                     .collect();
                 let proj = resolve_project_files(&input, &AssemblyEnv::default());
-                let _ = std::fs::remove_dir_all(&root);
 
                 let use_idx = written.len() - 1;
-                let (use_path, use_source) = &written[use_idx];
+                let (use_path, use_source) = (written[use_idx].path(), written[use_idx].text());
                 let needle = "N.M.X";
                 let start = use_source.find(needle).expect("probe site present");
                 let site = span(start, start + needle.len());
@@ -1352,7 +1349,7 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                             Some(res @ Resolution::Item(_)) => {
                                 let (idx, def) = proj.item_def(res).expect("item def");
                                 assert_eq!(
-                                    written[idx].0.file_name(),
+                                    written[idx].path().file_name(),
                                     decl.file.file_name(),
                                     "{what}: wrong declaring file"
                                 );
@@ -2863,12 +2860,12 @@ enum SiteVerdict {
 fn site_verdict_vs_fcs(
     proj: &ResolvedProject,
     fcs_files: &[FileUses],
-    written: &[(PathBuf, String)],
+    written: &[VirtualSource],
     site_idx: usize,
     needle: &str,
     what: &str,
 ) -> SiteVerdict {
-    let (site_path, site_src) = &written[site_idx];
+    let (site_path, site_src) = (written[site_idx].path(), written[site_idx].text());
     let start = site_src.find(needle).expect("probe site present");
     let site = span(start, start + needle.len());
     let fcs_at_site = fcs_files
@@ -2888,7 +2885,7 @@ fn site_verdict_vs_fcs(
                 Some(res @ Resolution::Item(_)) => {
                     let (idx, def) = proj.item_def(res).expect("item def");
                     assert_eq!(
-                        written[idx].0.file_name(),
+                        written[idx].path().file_name(),
                         decl.file.file_name(),
                         "{what}: wrong declaring file"
                     );
@@ -2978,10 +2975,9 @@ fn accessibility_matrix_agrees_with_fcs() {
                     access.trim().replace(' ', "_"),
                     if collision { "coll" } else { "nocoll" }
                 );
-                let (root, written) = temp_fs_tree(&label, &files);
-                let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
+                let (_, written) = virtual_tree(&label, &files);
                 let refs: Vec<&Path> = if collision { vec![reflib] } else { vec![] };
-                let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
+                let json = invoke_fcs_dump_project_with_refs(&written, &refs);
                 let fcs_files = parse_fcs_uses_project(&json, &written);
 
                 let srcs: Vec<SourceFile> = files
@@ -2989,7 +2985,7 @@ fn accessibility_matrix_agrees_with_fcs() {
                     .map(|(rel, src)| source_file(rel, src))
                     .collect();
                 let full_paths: Vec<PathBuf> =
-                    written.iter().map(|(path, _)| path.clone()).collect();
+                    written.iter().map(|s| s.path().to_path_buf()).collect();
                 let qnofs = qualified_names(&srcs, &full_paths);
                 let input: Vec<ProjectFile> = srcs
                     .into_iter()
@@ -3002,7 +2998,6 @@ fn accessibility_matrix_agrees_with_fcs() {
                     AssemblyEnv::default()
                 };
                 let proj = resolve_project_files(&input, &env);
-                let _ = std::fs::remove_dir_all(&root);
 
                 // Site-keyed: for each reading site, our verdict must match
                 // FCS's — in-project decl ⇒ exact Item or deferral; assembly ⇒
@@ -3014,7 +3009,7 @@ fn accessibility_matrix_agrees_with_fcs() {
                     (5usize, "UseOpen.fs", "bar"),
                     (6usize, "SibOpen.fs", "bar"),
                 ] {
-                    let (site_path, _) = &written[site_idx];
+                    let site_path = written[site_idx].path();
                     assert_eq!(
                         site_path.file_name().and_then(|n| n.to_str()),
                         Some(needle_owner),
@@ -3151,11 +3146,9 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                         "sig3ao_{shape}_{placement}_{container}_{}",
                         if collision { "coll" } else { "nocoll" }
                     );
-                    let (root, written) = temp_fs_tree(&label, &files);
-                    let paths: Vec<&Path> =
-                        written.iter().map(|(path, _)| path.as_path()).collect();
+                    let (_, written) = virtual_tree(&label, &files);
                     let refs: Vec<&Path> = if collision { vec![reflib] } else { vec![] };
-                    let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
+                    let json = invoke_fcs_dump_project_with_refs(&written, &refs);
                     let fcs_files = parse_fcs_uses_project(&json, &written);
 
                     let srcs: Vec<SourceFile> = files
@@ -3163,7 +3156,7 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                         .map(|(rel, src)| source_file(rel, src))
                         .collect();
                     let full_paths: Vec<PathBuf> =
-                        written.iter().map(|(path, _)| path.clone()).collect();
+                        written.iter().map(|s| s.path().to_path_buf()).collect();
                     let qnofs = qualified_names(&srcs, &full_paths);
                     let input: Vec<ProjectFile> = srcs
                         .into_iter()
@@ -3178,7 +3171,6 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                         AssemblyEnv::default()
                     };
                     let proj = resolve_project_files(&input, &env);
-                    let _ = std::fs::remove_dir_all(&root);
 
                     let what = format!("{label}: Use.fs");
                     match site_verdict_vs_fcs(&proj, &fcs_files, &written, 3, "asmOnly", &what) {

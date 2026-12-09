@@ -121,8 +121,20 @@ fn fcs_dump_command(subcommand: &str) -> Command {
 /// <subcommand> <file>` emits (compact rather than indented, which the
 /// `serde_json` consumers do not observe), so every `parse_fcs_*` caller is
 /// unchanged.
-pub fn invoke_fcs_dump(subcommand: &str, source: &Path) -> String {
+pub fn invoke_fcs_dump(subcommand: &str, source: &VirtualSource) -> String {
     invoke_fcs_dump_with_refs(subcommand, source, &[])
+}
+
+/// The `file-batch` request checking `source` by `kind`, against `refs`
+/// besides the SDK's references, carrying the source's text.
+fn file_batch_request(kind: &str, source: &VirtualSource, refs: &[&Path]) -> String {
+    serde_json::json!({
+        "kind": kind,
+        "path": source.request_path(),
+        "text": source.text(),
+        "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+    })
+    .to_string()
 }
 
 /// Like [`invoke_fcs_dump`], but makes `refs` (extra `.dll`s) resolvable to the
@@ -130,23 +142,24 @@ pub fn invoke_fcs_dump(subcommand: &str, source: &Path) -> String {
 /// offset-shifting `#r` line in the source. The refs ride in the batch request,
 /// not `BORZOI_FCS_EXTRA_REFS`: one resident child serves callers whose fixture
 /// sets differ, and an env var fixed at spawn could not.
-pub fn invoke_fcs_dump_with_refs(subcommand: &str, source: &Path, refs: &[&Path]) -> String {
-    let request = serde_json::json!({
-        "kind": subcommand,
-        "path": source.display().to_string(),
-        "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-    })
-    .to_string();
+pub fn invoke_fcs_dump_with_refs(
+    subcommand: &str,
+    source: &VirtualSource,
+    refs: &[&Path],
+) -> String {
+    let request = file_batch_request(subcommand, source, refs);
     let line = fcs_file_batch_pool().request(&request);
     reject_batch_error(&line, subcommand);
     line
 }
 
-/// Like [`invoke_fcs_dump`], but checks (and so parses) `source` at the
-/// `<LangVersion>` `lang` (`"5.0"`, `"preview"`, …) rather than FCS's default.
-/// The version rides in the batch request, as the refs do, so one resident
-/// child serves every version. A version below [`ORACLE_SUPPORT_FLOOR`] is
-/// checked by the legacy oracle ([`legacy_file_batch_pool`]).
+/// Like [`invoke_fcs_dump`], but checks (and so parses) the file `source` at
+/// the `<LangVersion>` `lang` (`"5.0"`, `"preview"`, …) rather than FCS's
+/// default. The version rides in the batch request, as the refs do, so one
+/// resident child serves every version. A version below
+/// [`ORACLE_SUPPORT_FLOOR`] is checked by the legacy oracle
+/// ([`legacy_file_batch_pool`]), which takes no source text, so `source` is a
+/// file on disk.
 pub fn invoke_fcs_dump_at_langversion(subcommand: &str, source: &Path, lang: &str) -> String {
     let request = serde_json::json!({
         "kind": subcommand,
@@ -173,8 +186,8 @@ pub fn invoke_fcs_dump_at_langversion(subcommand: &str, source: &Path, lang: &st
 /// reads a single file's. A later file's nodes are typed with the earlier
 /// files' values in scope: the oracle for cross-file inference. A signature
 /// slot reports no nodes and no binders.
-pub fn invoke_fcs_dump_types_project(paths: &[&Path]) -> Vec<(String, String)> {
-    invoke_fcs_dump_types_project_with_refs(paths, &[])
+pub fn invoke_fcs_dump_types_project(sources: &[VirtualSource]) -> Vec<(String, String)> {
+    invoke_fcs_dump_types_project_with_refs(sources, &[])
 }
 
 /// One member FCS reads as an extension in a referenced assembly
@@ -200,15 +213,13 @@ pub struct FcsExtensionMember {
 }
 
 /// Every member FCS reads as an extension in `dll`, checked with `dll`
-/// referenced beside the SDK's references (`anchor` is any source file to
-/// check for the reference's sake).
-pub fn invoke_fcs_dump_extension_members(anchor: &Path, dll: &Path) -> Vec<FcsExtensionMember> {
-    let request = serde_json::json!({
-        "kind": "extension-members",
-        "path": anchor.display().to_string(),
-        "refs": [dll.display().to_string()],
-    })
-    .to_string();
+/// referenced beside the SDK's references (`anchor` is any source to check
+/// for the reference's sake).
+pub fn invoke_fcs_dump_extension_members(
+    anchor: &VirtualSource,
+    dll: &Path,
+) -> Vec<FcsExtensionMember> {
+    let request = file_batch_request("extension-members", anchor, &[dll]);
     let line = fcs_file_batch_pool().request(&request);
     reject_batch_error(&line, "extension-members");
     #[derive(serde::Deserialize)]
@@ -224,12 +235,13 @@ pub fn invoke_fcs_dump_extension_members(anchor: &Path, dll: &Path) -> Vec<FcsEx
 /// [`invoke_fcs_dump_types_project`], with `refs` (extra `.dll`s) referenced
 /// by the project.
 pub fn invoke_fcs_dump_types_project_with_refs(
-    paths: &[&Path],
+    sources: &[VirtualSource],
     refs: &[&Path],
 ) -> Vec<(String, String)> {
     let request = serde_json::json!({
         "kind": "types-project",
-        "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "paths": sources.iter().map(VirtualSource::request_path).collect::<Vec<_>>(),
+        "texts": sources.iter().map(VirtualSource::text).collect::<Vec<_>>(),
         "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
     })
     .to_string();
@@ -242,7 +254,7 @@ pub fn invoke_fcs_dump_types_project_with_refs(
         .expect("types-project reply has a Files array");
     assert_eq!(
         files.len(),
-        paths.len(),
+        sources.len(),
         "types-project answered for a different number of files"
     );
     files
@@ -268,7 +280,7 @@ pub fn invoke_fcs_dump_types_project_with_refs(
 /// Like [`invoke_fcs_dump`], but a check the resident handler reports as failed
 /// comes back as `Err(message)` instead of a panic — for a corpus sweep, where
 /// one file FCS cannot check is a count, not a failure of the sweep.
-pub fn try_invoke_fcs_dump(subcommand: &str, source: &Path) -> Result<String, String> {
+pub fn try_invoke_fcs_dump(subcommand: &str, source: &VirtualSource) -> Result<String, String> {
     try_invoke_fcs_dump_with_refs(subcommand, source, &[])
 }
 
@@ -276,26 +288,30 @@ pub fn try_invoke_fcs_dump(subcommand: &str, source: &Path) -> Result<String, St
 /// [`invoke_fcs_dump_with_refs`] makes them.
 pub fn try_invoke_fcs_dump_with_refs(
     subcommand: &str,
-    source: &Path,
+    source: &VirtualSource,
     refs: &[&Path],
 ) -> Result<String, String> {
-    #[derive(Deserialize)]
-    struct Probe {
-        #[serde(rename = "BatchError")]
-        batch_error: Option<String>,
-    }
+    file_batch_answer(&file_batch_request(subcommand, source, refs))
+}
+
+/// [`try_invoke_fcs_dump`] of the file at `path`, which the oracle reads: a
+/// corpus file, which is on disk already.
+pub fn try_invoke_fcs_dump_on_disk(subcommand: &str, path: &Path) -> Result<String, String> {
     let request = serde_json::json!({
         "kind": subcommand,
-        "path": source.display().to_string(),
-        "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "path": path.display().to_string(),
+        "refs": [],
     })
     .to_string();
-    let line = fcs_file_batch_pool().request(&request);
-    match serde_json::from_str::<Probe>(&line) {
-        Ok(Probe {
-            batch_error: Some(msg),
-        }) => Err(msg),
-        _ => Ok(line),
+    file_batch_answer(&request)
+}
+
+/// The `file-batch` pool's answer to `request`, its refusal as `Err`.
+fn file_batch_answer(request: &str) -> Result<String, String> {
+    let line = fcs_file_batch_pool().request(request);
+    match batch_error(&line) {
+        Some(msg) => Err(msg),
+        None => Ok(line),
     }
 }
 
@@ -745,7 +761,21 @@ fn spawn_fcs_batch_child_with_env(
     attempts: u32,
     env: &[(&'static str, &'static str)],
 ) -> BatchChild {
+    spawn_fcs_batch_child_in(oracle, subcommand, timeout, attempts, env, None)
+}
+
+/// [`spawn_fcs_batch_child_with_env`], with the child's working directory
+/// `cwd` when given (this process's otherwise).
+fn spawn_fcs_batch_child_in(
+    oracle: Oracle,
+    subcommand: &'static str,
+    timeout: Duration,
+    attempts: u32,
+    env: &[(&'static str, &'static str)],
+    cwd: Option<&Path>,
+) -> BatchChild {
     let env = env.to_vec();
+    let cwd = cwd.map(Path::to_path_buf);
     let (variable, tool) = match oracle {
         Oracle::Current => ("BORZOI_FCS_DUMP", "fcs-dump"),
         Oracle::Legacy => ("BORZOI_FCS_DUMP_LEGACY", "fcs-dump-legacy"),
@@ -754,6 +784,9 @@ fn spawn_fcs_batch_child_with_env(
         Box::new(move || {
             let mut c = Command::new(&bin);
             c.arg(subcommand).envs(env.iter().copied());
+            if let Some(cwd) = &cwd {
+                c.current_dir(cwd);
+            }
             c
         })
     } else {
@@ -764,6 +797,9 @@ fn spawn_fcs_batch_child_with_env(
         Box::new(move || {
             let mut c = Command::new("dotnet");
             c.arg(&dll).arg(subcommand).envs(env.iter().copied());
+            if let Some(cwd) = &cwd {
+                c.current_dir(cwd);
+            }
             c
         })
     };
@@ -825,8 +861,8 @@ fn batch_error(line: &str) -> Option<String> {
 /// Run `fcs-dump uses-project`, feeding `paths` (Compile order) on stdin one per
 /// line, and return its stdout. The project-aware oracle for cross-file
 /// resolution: each file is checked in the context of the files before it.
-pub fn invoke_fcs_dump_project(paths: &[&Path]) -> String {
-    invoke_fcs_dump_project_with_refs(paths, &[])
+pub fn invoke_fcs_dump_project(sources: &[VirtualSource]) -> String {
+    invoke_fcs_dump_project_with_refs(sources, &[])
 }
 
 /// Like [`invoke_fcs_dump_project`], but makes `refs` (extra `.dll`s) resolvable
@@ -847,20 +883,102 @@ pub fn invoke_fcs_dump_project(paths: &[&Path]) -> String {
 /// travel in each *request* instead, keeping the differential faithful for a
 /// caller that sets them (the corpus-diff / LSP consumers do — this sema harness
 /// does not, but the helper must not silently drop them).
-pub fn invoke_fcs_dump_project_with_refs(paths: &[&Path], refs: &[&Path]) -> String {
-    try_invoke_fcs_dump_project_with_refs(paths, refs)
+pub fn invoke_fcs_dump_project_with_refs(sources: &[VirtualSource], refs: &[&Path]) -> String {
+    try_invoke_fcs_dump_project_with_refs(sources, refs)
         .unwrap_or_else(|msg| panic!("fcs-dump resident batch (uses-project) failed: {msg}"))
 }
 
 /// [`invoke_fcs_dump_project_with_refs`], with the oracle's refusal as `Err`.
 pub fn try_invoke_fcs_dump_project_with_refs(
-    paths: &[&Path],
+    sources: &[VirtualSource],
     refs: &[&Path],
 ) -> Result<String, String> {
+    let request = project_request(
+        sources.iter().map(VirtualSource::request_path).collect(),
+        Some(sources.iter().map(VirtualSource::text).collect()),
+        refs,
+    );
+    let line = fcs_project_batch_pool().request(&request);
+    match batch_error(&line) {
+        Some(msg) => Err(msg),
+        None => Ok(line),
+    }
+}
+
+/// [`invoke_fcs_dump_project_with_refs`] for a project the oracle must read
+/// from files: one holding a script (`.fsx`), which the oracle takes only
+/// from a file, since FCS resolves a script's directives against its
+/// directory. Each of `sources`, from the virtual tree at `root`
+/// ([`virtual_tree`]), is written in its place beneath a fresh directory,
+/// removed afterwards, and the answer is returned with that directory spelt
+/// as `root`, as the inline answer would name it.
+pub fn invoke_fcs_dump_project_from_files(
+    root: &Path,
+    sources: &[VirtualSource],
+    refs: &[&Path],
+) -> String {
+    let tmp = tempfile::tempdir().expect("create a project directory");
+    let dir = tmp
+        .path()
+        .canonicalize()
+        .expect("canonicalise the project directory")
+        .join("project");
+    let paths = sources
+        .iter()
+        .map(|source| {
+            let rel = source.path().strip_prefix(root).unwrap_or_else(|_| {
+                panic!(
+                    "{} is not under {}",
+                    source.path().display(),
+                    root.display()
+                )
+            });
+            let path = dir.join(rel);
+            std::fs::create_dir_all(path.parent().expect("a file has a directory"))
+                .expect("create a source's directory");
+            std::fs::write(&path, source.text()).expect("write a source");
+            path.display().to_string()
+        })
+        .collect();
+    let line = fcs_project_batch_pool().request(&project_request(paths, None, refs));
+    if let Some(msg) = batch_error(&line) {
+        panic!("fcs-dump resident batch (uses-project) failed: {msg}");
+    }
+    line.replace(&dir.display().to_string(), &root.display().to_string())
+}
+
+/// [`invoke_fcs_dump_project_with_refs`] over a virtual tree at `root`
+/// ([`virtual_tree`]): from files ([`invoke_fcs_dump_project_from_files`])
+/// when a source is a script (`.fsx`, `.fsscript`), which the oracle takes
+/// only from a file, and inline otherwise.
+pub fn invoke_fcs_dump_tree_with_refs(
+    root: &Path,
+    sources: &[VirtualSource],
+    refs: &[&Path],
+) -> String {
+    let script = |s: &VirtualSource| {
+        s.path()
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("fsx") || e.eq_ignore_ascii_case("fsscript"))
+    };
+    if sources.iter().any(script) {
+        invoke_fcs_dump_project_from_files(root, sources, refs)
+    } else {
+        invoke_fcs_dump_project_with_refs(sources, refs)
+    }
+}
+
+/// A `uses-project-batch` request over `paths` (Compile order), carrying
+/// `texts` when given, against `refs`, with the defines and language version
+/// of `BORZOI_FCS_DEFINES` and `BORZOI_FCS_LANGVERSION` when set.
+fn project_request(paths: Vec<String>, texts: Option<Vec<&str>>, refs: &[&Path]) -> String {
     let mut request = serde_json::json!({
-        "paths": paths.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
+        "paths": paths,
         "refs": refs.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
     });
+    if let Some(texts) = texts {
+        request["texts"] = serde_json::json!(texts);
+    }
     if let Ok(defines) = std::env::var("BORZOI_FCS_DEFINES") {
         let list: Vec<String> = defines
             .split([';', '\n'])
@@ -876,11 +994,7 @@ pub fn try_invoke_fcs_dump_project_with_refs(
             request["langversion"] = serde_json::json!(lang);
         }
     }
-    let line = fcs_project_batch_pool().request(&request.to_string());
-    match batch_error(&line) {
-        Some(msg) => Err(msg),
-        None => Ok(line),
-    }
+    request.to_string()
 }
 
 /// The resident project oracle pool (`fcs-dump uses-project-batch`): each request
@@ -929,44 +1043,118 @@ pub fn with_fcs_graph_child<T>(
     env: &[(&'static str, &'static str)],
     f: impl FnOnce(&mut BatchChild) -> T,
 ) -> T {
+    with_fcs_child("uses-project-graph-batch", env, f)
+}
+
+/// Run `f` on a child of its own running the current oracle's `subcommand`
+/// (a resident op), with working directory `cwd` ([`with_fcs_graph_child`]).
+pub fn with_fcs_child_in<T>(
+    subcommand: &'static str,
+    cwd: &Path,
+    f: impl FnOnce(&mut BatchChild) -> T,
+) -> T {
     let _permit = CHILDREN.permit(evict_an_idle_child);
-    let mut child = spawn_fcs_batch_child_with_env(
+    let mut child = spawn_fcs_batch_child_in(
         Oracle::Current,
-        "uses-project-graph-batch",
+        subcommand,
         PROJECT_TIMEOUT,
         1,
-        env,
+        &[],
+        Some(cwd),
     );
     let answer = f(&mut child);
     child.finish(Duration::from_secs(10));
     answer
 }
 
-/// Run `fcs-dump uses-census-batch` over `paths` (any order; **each file is
+/// Run `f` on a child of its own running the current oracle's `subcommand`
+/// ([`with_fcs_graph_child`]).
+fn with_fcs_child<T>(
+    subcommand: &'static str,
+    env: &[(&'static str, &'static str)],
+    f: impl FnOnce(&mut BatchChild) -> T,
+) -> T {
+    let _permit = CHILDREN.permit(evict_an_idle_child);
+    let mut child =
+        spawn_fcs_batch_child_with_env(Oracle::Current, subcommand, PROJECT_TIMEOUT, 1, env);
+    let answer = f(&mut child);
+    child.finish(Duration::from_secs(10));
+    answer
+}
+
+/// The sources a path op (`uses-census-batch`, `uses-census-project`,
+/// `attrs-batch`) is handed: files on disk, which it reads (a corpus), or
+/// [`VirtualSource`]s, whose names and texts it is handed (its `--inline`
+/// switch), so that it reads nothing from disk.
+#[derive(Clone, Copy)]
+pub enum PathOpSources<'a> {
+    Files(&'a [PathBuf]),
+    Virtual(&'a [VirtualSource]),
+}
+
+impl<'a> PathOpSources<'a> {
+    fn len(self) -> usize {
+        match self {
+            PathOpSources::Files(paths) => paths.len(),
+            PathOpSources::Virtual(sources) => sources.len(),
+        }
+    }
+
+    /// The sources in contiguous runs of `size`, in order.
+    fn chunks(self, size: usize) -> Vec<PathOpSources<'a>> {
+        match self {
+            PathOpSources::Files(paths) => paths.chunks(size).map(PathOpSources::Files).collect(),
+            PathOpSources::Virtual(sources) => {
+                sources.chunks(size).map(PathOpSources::Virtual).collect()
+            }
+        }
+    }
+
+    /// The op's arguments after its name, and the lines of its standard input.
+    fn input(self) -> (&'static [&'static str], Vec<String>) {
+        match self {
+            PathOpSources::Files(paths) => {
+                (&[], paths.iter().map(|p| p.display().to_string()).collect())
+            }
+            PathOpSources::Virtual(sources) => (
+                &["--inline"],
+                sources
+                    .iter()
+                    .map(|s| {
+                        serde_json::json!({ "path": s.request_path(), "text": s.text() })
+                            .to_string()
+                    })
+                    .collect(),
+            ),
+        }
+    }
+}
+
+/// Run `fcs-dump uses-census-batch` over `sources` (any order; **each file is
 /// type-checked in isolation**) and return its JSONL stdout — one
 /// `{ Path, Ok, Error, HasCheckErrors, Uses }` object per line. The tolerant
 /// census oracle for the Phase-3 scoping measurement
 /// (`tests/all/uses_census.rs`); this harness ignores `HasCheckErrors` because
 /// partial results are the population that measurement intentionally counts.
-pub fn invoke_fcs_dump_census(paths: &[PathBuf]) -> String {
-    census_driver("uses-census-batch", Checked::EachFileAlone, paths, &[])
+pub fn invoke_fcs_dump_census(sources: PathOpSources<'_>) -> String {
+    census_driver("uses-census-batch", Checked::EachFileAlone, sources, &[])
 }
 
 /// Like [`invoke_fcs_dump_census`], but makes `refs` (extra `.dll`s) resolvable
 /// to every snippet via `BORZOI_FCS_EXTRA_REFS` — so FCS reports the symbol
 /// kinds of a *referenced-assembly* member (`Demo.Calc.Zero`). The oracle for
 /// the cross-assembly classification differential.
-pub fn invoke_fcs_dump_census_with_refs(paths: &[PathBuf], refs: &[&Path]) -> String {
-    census_driver("uses-census-batch", Checked::EachFileAlone, paths, refs)
+pub fn invoke_fcs_dump_census_with_refs(sources: PathOpSources<'_>, refs: &[&Path]) -> String {
+    census_driver("uses-census-batch", Checked::EachFileAlone, sources, refs)
 }
 
-/// Run `fcs-dump uses-census-project` over `paths` (**Compile order**, checked as
-/// one project so cross-file names resolve) and return the same JSONL shape. The
-/// unbiased counterpart used by the isolation-bias probe
+/// Run `fcs-dump uses-census-project` over `sources` (**Compile order**,
+/// checked as one project so cross-file names resolve) and return the same
+/// JSONL shape. The unbiased counterpart used by the isolation-bias probe
 /// (`tests/all/uses_census_project.rs`): the same files, this way vs. the batch way,
 /// expose the member accesses the isolated batch loses to unresolved siblings.
-pub fn invoke_fcs_dump_census_project(paths: &[PathBuf]) -> String {
-    census_driver("uses-census-project", Checked::AsOneProject, paths, &[])
+pub fn invoke_fcs_dump_census_project(sources: PathOpSources<'_>) -> String {
+    census_driver("uses-census-project", Checked::AsOneProject, sources, &[])
 }
 
 /// Run `fcs-dump types-census-batch` over `paths` (any order; **each file is
@@ -975,7 +1163,12 @@ pub fn invoke_fcs_dump_census_project(paths: &[PathBuf]) -> String {
 /// oracle for the Phase-3 *type* scoping measurement (`tests/all/types_census.rs`),
 /// the type-side sibling of [`invoke_fcs_dump_census`].
 pub fn invoke_fcs_dump_types_census(paths: &[PathBuf]) -> String {
-    census_driver("types-census-batch", Checked::EachFileAlone, paths, &[])
+    census_driver(
+        "types-census-batch",
+        Checked::EachFileAlone,
+        PathOpSources::Files(paths),
+        &[],
+    )
 }
 
 /// Run `fcs-dump script-options-batch` over `paths` and return its JSONL
@@ -983,7 +1176,12 @@ pub fn invoke_fcs_dump_types_census(paths: &[PathBuf]) -> String {
 /// directory and the one made in the path's own, as
 /// `{ ResolvedAs, Shared, Direct }`. The oracle for `fcs_dump_sdk_resolution`.
 pub fn invoke_fcs_dump_script_options(paths: &[PathBuf]) -> String {
-    census_driver("script-options-batch", Checked::AsOneProject, paths, &[])
+    census_driver(
+        "script-options-batch",
+        Checked::AsOneProject,
+        PathOpSources::Files(paths),
+        &[],
+    )
 }
 
 /// How a batch subcommand checks the paths it is given, which decides whether
@@ -1022,20 +1220,21 @@ const MIN_FILES_PER_CENSUS_CHILD: usize = 500;
 fn census_driver(
     subcommand: &'static str,
     checked: Checked,
-    paths: &[PathBuf],
+    sources: PathOpSources<'_>,
     refs: &[&Path],
 ) -> String {
     let children = match checked {
         Checked::AsOneProject => 1,
         Checked::EachFileAlone => std::thread::available_parallelism()
             .map_or(4, |n| n.get())
-            .min(paths.len() / MIN_FILES_PER_CENSUS_CHILD)
+            .min(sources.len() / MIN_FILES_PER_CENSUS_CHILD)
             .max(1),
     };
-    let per_child = paths.len().div_ceil(children).max(1);
+    let per_child = sources.len().div_ceil(children).max(1);
     let outputs: Vec<String> = std::thread::scope(|scope| {
-        let handles: Vec<_> = paths
+        let handles: Vec<_> = sources
             .chunks(per_child)
+            .into_iter()
             .map(|chunk| scope.spawn(move || census_child(subcommand, chunk, refs)))
             .collect();
         handles
@@ -1053,9 +1252,11 @@ fn census_driver(
     joined
 }
 
-/// One `fcs-dump <subcommand>` child over `paths`, its stdout.
-fn census_child(subcommand: &'static str, paths: &[PathBuf], refs: &[&Path]) -> String {
+/// One `fcs-dump <subcommand>` child over `sources`, its stdout.
+fn census_child(subcommand: &'static str, sources: PathOpSources<'_>, refs: &[&Path]) -> String {
+    let (args, lines) = sources.input();
     let mut cmd = fcs_dump_command(subcommand);
+    cmd.args(args);
     if !refs.is_empty() {
         let joined = refs
             .iter()
@@ -1065,10 +1266,29 @@ fn census_child(subcommand: &'static str, paths: &[PathBuf], refs: &[&Path]) -> 
         cmd.env("BORZOI_FCS_EXTRA_REFS", joined);
     }
     let out = BoundedCommand::new(cmd)
-        .stdin_lines(paths.iter().map(|p| p.display().to_string()))
+        .stdin_lines(lines)
         .timeout(PROJECT_TIMEOUT)
         .run_ok(format_args!("fcs-dump {subcommand}"));
     String::from_utf8(out.stdout).expect("fcs-dump stdout is UTF-8")
+}
+
+/// One `fcs-dump <subcommand> <args>` child, with working directory `cwd`
+/// and `env` beside what it inherits, handed `stdin` verbatim: its output, a
+/// failure included.
+pub fn fcs_dump_in(
+    subcommand: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    stdin: Vec<u8>,
+) -> std::process::Output {
+    let mut cmd = fcs_dump_command(subcommand);
+    cmd.args(args).current_dir(cwd).envs(env.iter().copied());
+    BoundedCommand::new(cmd)
+        .stdin_bytes(stdin)
+        .timeout(PROJECT_TIMEOUT)
+        .run()
+        .unwrap_or_else(|e| panic!("fcs-dump {subcommand}: {e}"))
 }
 
 /// Budget for one whole-project fcs-dump run — a census sweep, or a `uses-project`
@@ -1786,15 +2006,18 @@ pub fn unmodelled_binder_failures(
 pub fn unmodelled_project_binder_failures(
     label: &str,
     proj: &borzoi_sema::ResolvedProject,
-    written: &[(PathBuf, String)],
+    written: &[VirtualSource],
     fcs: &[FileUses],
 ) -> Vec<String> {
     let mut out = Vec::new();
-    for (i, (path, src)) in written.iter().enumerate() {
-        if let Some(file) = fcs.iter().find(|f| f.path.file_name() == path.file_name()) {
+    for (i, source) in written.iter().enumerate() {
+        if let Some(file) = fcs
+            .iter()
+            .find(|f| f.path.file_name() == source.path().file_name())
+        {
             out.extend(unmodelled_binder_failures(
                 label,
-                src,
+                source.text(),
                 proj.file(i),
                 &project_oracle_binders(file),
             ));
@@ -2006,43 +2229,119 @@ impl Tally {
     }
 }
 
-/// Write `source` to a uniquely-named temp `.fs` file (parallel-safe) and return
-/// the path. `label` distinguishes co-existing files of one test; the pid +
-/// monotonic counter keep names distinct across processes and calls. Left on
-/// disk for the caller to clean up after the `fcs-dump` child has read it.
-pub fn temp_fs_file(label: &str, source: &str) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path =
-        std::env::temp_dir().join(format!("borzoi_sema_{label}_{}_{n}.fs", std::process::id()));
-    std::fs::write(&path, source).expect("write temp .fs");
-    path
+/// The directory every [`VirtualSource`] is named under, where nothing exists
+/// ([`virtual_root`] checks), so that whatever reads such a name from disk,
+/// rather than taking the text its request carries, finds no file and fails.
+const VIRTUAL_ROOT: &str = "/borzoi-sema-virtual-sources";
+
+/// [`VIRTUAL_ROOT`], once it is known that nothing exists there.
+fn virtual_root() -> &'static Path {
+    static CHECKED: OnceLock<()> = OnceLock::new();
+    CHECKED.get_or_init(|| match std::fs::symlink_metadata(VIRTUAL_ROOT) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        found => panic!(
+            "{VIRTUAL_ROOT} must not exist, so that no virtual source can be read from disk: {found:?}"
+        ),
+    });
+    Path::new(VIRTUAL_ROOT)
 }
 
-/// Like [`temp_fs_file`], but materialises a whole **file tree** under a fresh
-/// unique root, with caller-controlled relative paths (file name, extension,
-/// and directory included). The signature fixtures need this: FCS's
-/// `QualifiedNameOfFile` derivation reads the real file *stem* (the
-/// filename-derived case) and *directory* (the deduplication key), so the
-/// per-call random names `temp_fs_file` generates would change the semantics
-/// under test. Returns the root (remove it with `remove_dir_all` when done)
-/// and the absolute path + source of each file, in input order.
-pub fn temp_fs_tree(label: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<(PathBuf, String)>) {
+/// A source handed to `fcs-dump` by name and text: every request that names
+/// it carries [`text`](Self::text), and the oracle checks exactly that text
+/// under exactly [`path`](Self::path), reading nothing from disk. The path
+/// lies under [`VIRTUAL_ROOT`], where nothing exists, so a read of it fails.
+/// Made only by [`virtual_source`] and [`virtual_tree`].
+#[derive(Clone, Debug)]
+pub struct VirtualSource {
+    path: PathBuf,
+    text: String,
+}
+
+impl VirtualSource {
+    /// The name the oracle checks the text under.
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The text the oracle checks.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The path as a request spells it.
+    fn request_path(&self) -> String {
+        self.path.display().to_string()
+    }
+}
+
+/// The longest path component the oracle takes in an inline name: its name
+/// grammar admits 1 to 100 bytes of the ASCII letters, digits, `_`, `.` and
+/// `-` per component.
+const INLINE_COMPONENT_MAX: usize = 100;
+
+/// The path component `borzoi_sema_<label>_<pid>_<n><ext>`, inside the
+/// oracle's inline name grammar whatever `label` is: each character of
+/// `label` outside the grammar's alphabet is spelt `_`, and the label is cut
+/// to fit [`INLINE_COMPONENT_MAX`]. The pid and the counter `n` keep it
+/// unique, so a cut label costs only legibility.
+fn virtual_component(label: &str, n: usize, ext: &str) -> String {
+    let suffix = format!("_{}_{n}{ext}", std::process::id());
+    let prefix = "borzoi_sema_";
+    let room = INLINE_COMPONENT_MAX - prefix.len() - suffix.len();
+    let label: String = label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(room)
+        .collect();
+    format!("{prefix}{label}{suffix}")
+}
+
+/// `source` as a uniquely-named `.fs` [`VirtualSource`] ([`virtual_component`]).
+/// `label` distinguishes co-existing sources of one test; the pid and a
+/// counter keep names distinct across processes and calls, as FCS keys what
+/// it keeps by name.
+pub fn virtual_source(label: &str, source: &str) -> VirtualSource {
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!("borzoi_sema_{label}_{}_{n}", std::process::id()));
-    let written = files
+    VirtualSource {
+        path: virtual_root().join(virtual_component(label, n, ".fs")),
+        text: source.to_owned(),
+    }
+}
+
+/// Like [`virtual_source`], but a whole **file tree** under a fresh unique
+/// root, with caller-controlled relative paths (file name, extension, and
+/// directory included). The signature fixtures need this: FCS's
+/// `QualifiedNameOfFile` derivation reads the file *stem* (the
+/// filename-derived case) and *directory* (the deduplication key), so the
+/// per-call names `virtual_source` generates would change the semantics under
+/// test. Returns the root and each file's [`VirtualSource`], in input order.
+pub fn virtual_tree(label: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<VirtualSource>) {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let root = virtual_root().join(virtual_component(label, n, ""));
+    let sources = files
         .iter()
         .map(|(rel, src)| {
-            let path = root.join(rel);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).expect("create temp tree dir");
+            assert!(
+                Path::new(rel)
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))),
+                "{rel:?} names a file under the tree's root"
+            );
+            VirtualSource {
+                path: root.join(rel),
+                text: (*src).to_owned(),
             }
-            std::fs::write(&path, src).expect("write temp tree file");
-            (path, (*src).to_string())
         })
         .collect();
-    (root, written)
+    (root, sources)
 }
 
 /// Build the sema assembly fixture (`tests/fixtures/assembly_env`,
@@ -3699,12 +3998,12 @@ pub fn parse_fcs_attrs(json: &str, source: &str) -> AttrsOracle {
     normalise_attrs(dump.attrs, dump.errors, source)
 }
 
-/// Run `fcs-dump attrs-batch` over `paths` (each type-checked **in
+/// Run `fcs-dump attrs-batch` over `sources` (each type-checked **in
 /// isolation**, the SDK reference set harvested once) and return its JSONL
 /// stdout — one `{ Path, Ok, Error, Attrs, Errors }` object per line. The
 /// resident oracle for the generative and corpus attribute differentials.
-pub fn invoke_fcs_dump_attrs_batch(paths: &[PathBuf]) -> String {
-    census_driver("attrs-batch", Checked::EachFileAlone, paths, &[])
+pub fn invoke_fcs_dump_attrs_batch(sources: PathOpSources<'_>) -> String {
+    census_driver("attrs-batch", Checked::EachFileAlone, sources, &[])
 }
 
 /// One `attrs-batch` line, normalised against its file's source text.
@@ -3857,13 +4156,12 @@ struct RawProjectDiagnostic {
 /// Parse the `uses-project` subcommand's JSON into per-file, byte-offset-
 /// normalised uses with cross-file declaration sites.
 ///
-/// `sources` is `(path, text)` for every file handed to the harness; offsets
-/// are computed against the matching file's text. Files are matched to FCS's
-/// reported paths by **file name** — robust against path normalisation (FCS
-/// reports `Path.GetFullPath`, which does not resolve symlinks) and not
-/// requiring the files to still exist on disk at parse time. Callers must give
-/// the files distinct names (the [`temp_fs_file`] helper does).
-pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<FileUses> {
+/// `sources` is every source handed to the oracle; offsets are computed
+/// against the matching source's text. Sources are matched to FCS's reported
+/// paths by **file name**, robust against path normalisation (FCS reports
+/// `Path.GetFullPath`). Callers must give the sources distinct names (the
+/// [`virtual_source`] helper does).
+pub fn parse_fcs_uses_project(json: &str, sources: &[VirtualSource]) -> Vec<FileUses> {
     let dump: ProjectUsesDump =
         serde_json::from_str(json).expect("fcs-dump uses-project JSON shape");
     let in_no_file: Vec<Arc<str>> = dump
@@ -3877,10 +4175,10 @@ pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<
     // file's, and a project of generated cells has thousands of uses.
     let by_name: HashMap<&OsStr, (&Path, LineIndex)> = sources
         .iter()
-        .map(|(p, src)| {
+        .map(|s| {
             (
-                p.file_name().expect("source path has a file name"),
-                (p.as_path(), LineIndex::new(src)),
+                s.path().file_name().expect("source path has a file name"),
+                (s.path(), LineIndex::new(s.text())),
             )
         })
         .collect();
