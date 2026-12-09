@@ -67,10 +67,11 @@
 //! Run the reorder experiment before touching either rule; it is the only thing
 //! that exercises them.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use crate::common::{
-    ensure_fsharp_core_dll, invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file,
+    VirtualSource, ensure_fsharp_core_dll, invoke_fcs_dump_project, parse_fcs_uses_project,
+    virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -313,14 +314,14 @@ fn self_qualifier_head_agrees_with_fcs() {
         pure_self: bool,
         heads: Vec<(&'static str, TextRange)>, // (needle, head range)
     }
-    let mut written: Vec<(PathBuf, String)> = Vec::new();
+    let mut written: Vec<VirtualSource> = Vec::new();
     let mut probes: Vec<Probe> = Vec::new();
     for (gi, provider) in PROVIDERS.iter().enumerate() {
         let (files, ref_local) = provider.program(gi);
         let base = written.len();
         let ref_src = files[ref_local].1.clone();
         for (name, src) in &files {
-            written.push((temp_fs_file(name, src), src.clone()));
+            written.push(virtual_source(name, src));
         }
         probes.push(Probe {
             label: provider.tag().to_string(),
@@ -333,22 +334,17 @@ fn self_qualifier_head_agrees_with_fcs() {
         });
     }
 
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project(&paths);
+    let json = invoke_fcs_dump_project(&written);
     let fcs = parse_fcs_uses_project(&json, &written);
 
-    let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &env);
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut divergences: Vec<Divergence> = Vec::new();
     let mut tally = Tally::default();
 
     for probe in &probes {
-        let ref_path = &written[probe.ref_global].0;
+        let ref_path = written[probe.ref_global].path();
         let fcs_file = fcs
             .iter()
             .find(|f| f.path.file_name() == ref_path.file_name());
@@ -385,7 +381,7 @@ fn self_qualifier_head_agrees_with_fcs() {
                 Some(Resolution::Item(_)) => proj
                     .item_def(ours.unwrap())
                     .map(|(idx, def)| OurHead::Project {
-                        file: written[idx].0.clone(),
+                        file: written[idx].path().to_path_buf(),
                         range: def.range,
                     })
                     .unwrap_or(OurHead::Decline),
@@ -393,7 +389,7 @@ fn self_qualifier_head_agrees_with_fcs() {
                     .file(probe.ref_global)
                     .resolved_def(ours.unwrap())
                     .map(|def| OurHead::Project {
-                        file: ref_path.clone(),
+                        file: ref_path.to_path_buf(),
                         range: def.range,
                     })
                     .unwrap_or(OurHead::Decline),

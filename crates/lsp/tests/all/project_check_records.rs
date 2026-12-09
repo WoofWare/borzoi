@@ -386,9 +386,10 @@ fn every_hostile_spelling_of_a_request_is_refused_or_means_it() {
 }
 
 /// A fixture reference rewritten in place breaks the precondition the
-/// fixture requests rest on (the oracle's module doc), so the next request
-/// naming it is refused, naming the path, rather than answered from what FCS
-/// kept of the old bytes. However the request spells the path.
+/// fixture requests rest on (the oracle's module doc), so the next request is
+/// refused, naming the path, rather than answered from what FCS kept of the
+/// old bytes, however it spells the path. Such a child answers nothing more,
+/// so each oracle is asked by a child of this test's own.
 #[test]
 fn a_fixture_reference_rewritten_in_place_is_refused() {
     let dir = tempfile::tempdir().expect("temp dir");
@@ -402,7 +403,7 @@ fn a_fixture_reference_rewritten_in_place_is_refused() {
     let lib = dir.path().join("Lib.dll");
     let lib_respelled = dir.path().join(".").join("Lib.dll");
     for oracle in ORACLES {
-        let mut child = resident(oracle);
+        let mut child = fcs_dump_batch_child(oracle);
         std::fs::copy(&fcs, &lib).expect("copy the referenced assembly");
         let first = ask_with_refs(&mut child, oracle, &[&a], &[&lib])
             .unwrap_or_else(|err| panic!("{oracle} refused: {err}"));
@@ -417,6 +418,7 @@ fn a_fixture_reference_rewritten_in_place_is_refused() {
                 if why.contains("reused a path") && why.contains(&lib.display().to_string()) => {}
             other => panic!("{oracle}: a fixture reused a path, which must be refused: {other:?}"),
         }
+        child.finish(Duration::from_secs(10));
     }
 }
 

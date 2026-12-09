@@ -23,14 +23,14 @@
 //! answer is pinned too, so a fixture that stops exercising the rule fails
 //! rather than passing vacuously.
 
-use std::path::{Path, PathBuf};
-
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{AssemblyEnv, resolve_project};
 
-use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{
+    VirtualSource, invoke_fcs_dump_project, parse_fcs_uses_project, virtual_source,
+};
 
 /// `files` in Compile order; the probe is the last occurrence of `probe` in
 /// the last file, and FCS must bind it to the last occurrence of `want` in
@@ -49,18 +49,12 @@ pub(crate) fn assert_fcs_graded_bind(
     want: &str,
     must_commit: bool,
 ) {
-    let paths: Vec<PathBuf> = files
+    let sources: Vec<VirtualSource> = files
         .iter()
         .enumerate()
-        .map(|(i, src)| temp_fs_file(&format!("{label}_{i}"), src))
+        .map(|(i, src)| virtual_source(&format!("{label}_{i}"), src))
         .collect();
-    let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-    let sources: Vec<(PathBuf, String)> = paths
-        .iter()
-        .cloned()
-        .zip(files.iter().map(|s| s.to_string()))
-        .collect();
-    let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project(&refs), &sources);
+    let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project(&sources), &sources);
 
     let last = files.len() - 1;
     let src = files[last];
@@ -78,9 +72,9 @@ pub(crate) fn assert_fcs_graded_bind(
         .find(|u| u.start == at && u.end == at + probe.len())
         .unwrap_or_else(|| panic!("{label}: FCS reports no use at the probe"));
     let decl = fcs_use.decl.as_ref().expect("FCS binds an in-project decl");
-    let fcs_file = paths
+    let fcs_file = sources
         .iter()
-        .position(|p| p.file_name() == decl.file.file_name())
+        .position(|s| s.path().file_name() == decl.file.file_name())
         .expect("a project file");
     let want_at = files[want_file].rfind(want).expect("the wanted decl");
     assert_eq!(

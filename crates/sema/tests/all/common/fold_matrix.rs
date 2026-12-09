@@ -9,11 +9,11 @@
 //! per-cell resolution on both sides, the bijection with the ratchet — lives
 //! here so the grids cannot drift apart in mechanics.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use super::{
-    FileUses, ensure_abbrev_fixture_built, ensure_autoopen_fixture_built,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
+    FileUses, VirtualSource, ensure_abbrev_fixture_built, ensure_autoopen_fixture_built,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, virtual_source,
 };
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
@@ -306,73 +306,59 @@ pub fn run_matrix(
     // cannot cross-contaminate them, while our side resolves each cell
     // against its own decls only ([`our_resolved`]).
     struct BuiltCell {
-        decls: Vec<(PathBuf, String)>,
-        path: PathBuf,
-        src: String,
+        decls: Vec<VirtualSource>,
+        cell: VirtualSource,
         probe: TextRange,
     }
     // Decl files DEDUPE by content across the batch: several cells share one
     // shape's decl source, and writing it once per cell would declare the
     // same namespace/module repeatedly in the one FCS project — duplicate
     // definitions that poison resolution for every probe of that shape.
-    let mut decl_files: Vec<(&str, PathBuf)> = Vec::new();
+    let mut decl_files: Vec<(&str, VirtualSource)> = Vec::new();
     let built: Vec<BuiltCell> = cells
         .iter()
         .map(|cell| {
             let (src, probe) = cell_source(cell);
-            let path = temp_fs_file(file_prefix, &src);
             let decls = cell
                 .decls
                 .iter()
-                .map(|d| {
-                    let dp = match decl_files.iter().find(|(s, _)| s == d) {
-                        Some((_, p)) => p.clone(),
-                        None => {
-                            let p = temp_fs_file(&format!("{file_prefix}_decl"), d);
-                            decl_files.push((d, p.clone()));
-                            p
-                        }
-                    };
-                    (dp, (*d).to_string())
+                .map(|d| match decl_files.iter().find(|(s, _)| s == d) {
+                    Some((_, decl)) => decl.clone(),
+                    None => {
+                        let decl = virtual_source(&format!("{file_prefix}_decl"), d);
+                        decl_files.push((d, decl.clone()));
+                        decl
+                    }
                 })
                 .collect();
             BuiltCell {
                 decls,
-                path,
-                src,
+                cell: virtual_source(file_prefix, &src),
                 probe,
             }
         })
         .collect();
-    let mut paths: Vec<&Path> = Vec::new();
-    let mut sources: Vec<(PathBuf, String)> = Vec::new();
-    for (dsrc, dp) in &decl_files {
-        paths.push(dp.as_path());
-        sources.push((dp.clone(), (*dsrc).to_string()));
-    }
-    for b in &built {
-        paths.push(b.path.as_path());
-        sources.push((b.path.clone(), b.src.clone()));
-    }
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[autoopen, abbrev]);
+    let sources: Vec<VirtualSource> = decl_files
+        .iter()
+        .map(|(_, decl)| decl.clone())
+        .chain(built.iter().map(|b| b.cell.clone()))
+        .collect();
+    let json = invoke_fcs_dump_project_with_refs(&sources, &[autoopen, abbrev]);
     let fcs_files = parse_fcs_uses_project(&json, &sources);
-    for (p, _) in &sources {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut mismatches: Vec<String> = Vec::new();
     for (cell, b) in cells.iter().zip(built.iter()) {
         let BuiltCell {
             decls,
-            path,
-            src,
+            cell: built_cell,
             probe,
         } = b;
+        let (path, src) = (built_cell.path(), built_cell.text());
         let fu = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())
             .unwrap_or_else(|| panic!("no FCS uses for cell {:?} ({path:?})", cell.label));
-        let decl_paths: Vec<PathBuf> = decls.iter().map(|(p, _)| p.clone()).collect();
+        let decl_paths: Vec<PathBuf> = decls.iter().map(|d| d.path().to_path_buf()).collect();
         let fcs = fcs_resolved(fu, *probe, &decl_paths);
         let ours = our_resolved(&env, cell.decls, src, *probe);
 

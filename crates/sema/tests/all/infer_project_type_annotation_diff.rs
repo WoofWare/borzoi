@@ -25,9 +25,8 @@
 //! FCS keeps.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
-use crate::common::{GradedDumps, full_bcl_env, invoke_fcs_dump_types_project, temp_fs_tree};
+use crate::common::{GradedDumps, full_bcl_env, invoke_fcs_dump_types_project, virtual_tree};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
@@ -327,10 +326,8 @@ fn grade(programs: &[(String, String)], expect_errors: bool) -> Graded {
     let mut g = Graded::default();
     for (label, src) in programs {
         // The file name is the headerless file's implicit module.
-        let (root, written) = temp_fs_tree("project_type_annotation", &[("Headerless.fs", src)]);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let dumps = invoke_fcs_dump_types_project(&paths);
-        let _ = std::fs::remove_dir_all(&root);
+        let (_, written) = virtual_tree("project_type_annotation", &[("Headerless.fs", src)]);
+        let dumps = invoke_fcs_dump_types_project(&written);
         let parsed = parse(src);
         assert!(
             parsed.errors.is_empty(),
@@ -348,9 +345,12 @@ fn grade(programs: &[(String, String)], expect_errors: bool) -> Graded {
             continue;
         }
         let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
-        let name = qualified_names(&[SourceFile::Impl(file.clone())], &[written[0].0.clone()])
-            .pop()
-            .expect("one name per file");
+        let name = qualified_names(
+            &[SourceFile::Impl(file.clone())],
+            &[written[0].path().to_path_buf()],
+        )
+        .pop()
+        .expect("one name per file");
         let inferred = infer_named_file(
             &file,
             &resolved,

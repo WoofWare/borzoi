@@ -50,13 +50,12 @@
 //! position and records nothing at it, so we must commit nothing there, even
 //! with a ``` ``global`` ``` binder in scope whose name it shares.
 
-use std::path::Path;
-
 use crate::common::FileUses;
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    ensure_fsharp_core_dll, ensure_global_root_fixture_built, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree, unmodelled_project_binder_failures,
+    VirtualSource, ensure_fsharp_core_dll, ensure_global_root_fixture_built,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
+    virtual_tree,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
@@ -623,12 +622,12 @@ fn grade(
     label: &str,
     env: &AssemblyEnv,
     proj: &ResolvedProject,
-    written: &[(PathBuf, String)],
+    written: &[VirtualSource],
     fcs: &[FileUses],
     excused: impl Fn(TextRange, Resolution) -> bool,
 ) -> (Vec<String>, Vec<TextRange>) {
     let mut failures = unmodelled_project_binder_failures(label, proj, written, fcs);
-    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let probe_idx = written.len() - 1;
     let file = proj.file(probe_idx);
     let mut excused_at = Vec::new();
@@ -644,7 +643,7 @@ fn grade(
             // a type path names its type at the last identifier, and only
             // there, one identifier after a dot.
             let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-            let source = &written[probe_idx].1;
+            let source = written[probe_idx].text();
             let text = &source[start..end];
             let last_identifier = source[..start].ends_with('.')
                 && (!text.contains('.') || (text.starts_with("``") && text.ends_with("``")));
@@ -676,7 +675,7 @@ fn grade(
                     .map(|u| render_fcs(Some(u)))
                     .collect::<Vec<_>>()
                     .join(" + "),
-                written[probe_idx].1,
+                written[probe_idx].text(),
             ));
         }
     }
@@ -699,11 +698,9 @@ fn every_rooted_path_agrees_with_fcs() {
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("global_root_grid", &rel);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let (_, written) = virtual_tree("global_root_grid", &rel);
+        let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         (written, fcs)
     };
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -1120,11 +1117,9 @@ fn every_bare_marker_declines() {
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+        let (_, written) = virtual_tree("global_root_grid_bare", &rel);
+        let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         let probe_idx = written.len() - 2;
         let later_idx = written.len() - 1;
 
@@ -1145,7 +1140,7 @@ fn every_bare_marker_declines() {
         failures.extend(unmodelled_project_binder_failures(
             label, &proj, &written, &fcs,
         ));
-        let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
         let overlaps = |range: TextRange, span: TextRange| {
             range.intersect(span).is_some_and(|i| !i.is_empty())
         };
@@ -1208,16 +1203,14 @@ fn every_bare_marker_declines() {
     // commit to if the marker were read as that class.
     let source = "module M\nopen Bare\nopen type ``global``\nlet v = Zero 5\n";
     let rel = [("M.fs", source)];
-    let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
+    let (_, written) = virtual_tree("global_root_grid_bare", &rel);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[fixture]);
     let fcs = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
     let zero = last_range(source, "Zero");
     let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
     assert!(errors.is_empty(), "FCS rejects the control: {errors:?}");
     let proj = resolve_project_files(&retained_project(&rel), &env);
-    let paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let committed = proj.file(0).resolutions().get(&zero).copied();
     let (start, end) = (usize::from(zero.start()), usize::from(zero.end()));
     assert!(

@@ -37,8 +37,9 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, full_bcl_env, invoke_fcs_dump_census, invoke_fcs_dump_project,
-    parse_census_jsonl, parse_fcs_uses_project, temp_fs_file, temp_fs_tree,
+    CensusDecl, PathOpSources, VirtualSource, census_resolve_uses, full_bcl_env,
+    invoke_fcs_dump_census, invoke_fcs_dump_project, parse_census_jsonl, parse_fcs_uses_project,
+    virtual_source, virtual_tree,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::TextRange;
@@ -373,14 +374,11 @@ fn programs() -> Vec<Program> {
 #[test]
 fn same_named_types_of_every_arity_agree_with_fcs_over_every_route() {
     let programs = programs();
-    let paths: Vec<PathBuf> = programs
+    let sources: Vec<VirtualSource> = programs
         .iter()
-        .map(|p| temp_fs_file("type_arity_route", &p.src))
+        .map(|p| virtual_source("type_arity_route", &p.src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut wrong = Vec::new();
@@ -724,19 +722,17 @@ fn same_named_types_of_every_arity_agree_with_fcs_across_files() {
                     .iter()
                     .map(|(n, s)| (n.as_str(), s.as_str()))
                     .collect();
-                let (root, written) = temp_fs_tree("type_arity_cross", &named);
-                let paths: Vec<&std::path::Path> =
-                    written.iter().map(|(p, _)| p.as_path()).collect();
-                let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project(&paths), &written);
-                let _ = std::fs::remove_dir_all(&root);
+                let (root, written) = virtual_tree("type_arity_cross", &named);
+                let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project(&written), &written);
                 let proj = resolve_cross(&root, &project.files);
                 let first_use = project.declaring;
-                let declaring_clean = written[..first_use].iter().all(|(p, _)| {
+                let declaring_clean = written[..first_use].iter().all(|s| {
                     fcs.iter()
-                        .find(|f| f.path.file_name() == p.file_name())
+                        .find(|f| f.path.file_name() == s.path().file_name())
                         .is_some_and(|f| f.errors.is_empty())
                 });
-                for (idx, (path, src)) in written.iter().enumerate() {
+                for (idx, source) in written.iter().enumerate() {
+                    let (path, src) = (source.path(), source.text());
                     let Some(fu) = fcs.iter().find(|f| f.path.file_name() == path.file_name())
                     else {
                         panic!("FCS reported nothing for {path:?}");
@@ -838,7 +834,7 @@ fn same_named_types_of_every_arity_agree_with_fcs_across_files() {
                         }
                         let agrees = at.iter().any(|u| match (&ours, &u.decl) {
                             (Some((file, def)), Some(d)) => {
-                                written[*file].0.file_name() == d.file.file_name()
+                                written[*file].path().file_name() == d.file.file_name()
                                     && *def == range_of(d.start, d.end)
                             }
                             (None, None) => true,

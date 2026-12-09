@@ -1373,13 +1373,12 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
         ));
     }
     let fresh = fresh_answer(op, &world.request).map_err(|e| format!("a fresh child: {e}"))?;
-    // The fixture precondition of the project-check oracles (fcs-dump's
-    // module doc): a reference that holds other bytes under a path the child
-    // has read is refused, naming the path, rather than answered from what
-    // FCS kept of the old bytes. The oracle keys what it has read by the
-    // full path of what the request spells ([`full_path`]), so only a case
-    // that rewrites the reference after the first request, and then spells a
-    // path with the full path the first request's had, may meet it.
+    // The freshness of references (fcs-dump's module doc): once a reference
+    // FCS has read holds other bytes, the child refuses that answer and every
+    // later one, naming the path FCS read it by, the full path of the first
+    // request's reference ([`full_path`]), however the request spells its
+    // own. So a case that rewrites the reference after the first request
+    // meets it, and its resident child is replaced after it.
     let rewrites_reference = matches!(
         case,
         Case::ReferenceChange(
@@ -1400,15 +1399,16 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
             .map(|reference| full_path(reference))
             .find(|reference| primed.contains(reference))
     });
-    let precondition_refusal =
-        named_before
-            .as_deref()
-            .filter(|_| rewrites_reference)
-            .map(|reference| {
-                format!(
-                    "reference {reference} holds other bytes than when this oracle last read it"
-                )
-            });
+    let primed_reference = world
+        .prime
+        .as_deref()
+        .and_then(|prime| strings_of(prime, "refs").first().map(|r| full_path(r)));
+    let precondition_refusal = primed_reference
+        .as_deref()
+        .filter(|_| rewrites_reference)
+        .map(|reference| {
+            format!("reference {reference} holds other bytes than when this oracle last read it")
+        });
     match &precondition_refusal {
         // The precondition promises the refusal, whatever FCS would have
         // answered from the new bytes.
@@ -1430,6 +1430,11 @@ fn run_case(residents: &mut Residents, case: Case) -> Result<Verdict, String> {
                 ));
             }
         }
+    }
+    // A child that has seen a reference change answers nothing more, so the
+    // next case gets another.
+    if precondition_refusal.is_some() {
+        std::mem::replace(resident, driver(op)).finish(EXIT_GRACE);
     }
     // The fresh child's answer is held to the files below either way; the
     // outcome is the resident child's, which is the one the suites ask.

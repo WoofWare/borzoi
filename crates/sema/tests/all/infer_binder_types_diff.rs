@@ -14,7 +14,7 @@
 //! identifier token) and FCS's `DeclarationLocation` are the same span, so the
 //! two maps line up by byte offset.
 
-use crate::common::{invoke_fcs_dump, parse_fcs_binder_types, temp_fs_file};
+use crate::common::{invoke_fcs_dump, parse_fcs_binder_types, virtual_source};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
@@ -56,9 +56,8 @@ fn assert_binder_sound(source: &str) -> usize {
     let env = crate::common::full_bcl_env();
     let (resolved, inferred) = resolve_and_infer(source);
 
-    let path = temp_fs_file("infer_binder", source);
+    let path = virtual_source("infer_binder", source);
     let json = invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let fcs = parse_fcs_binder_types(&json, source);
 
     let mut checked = 0usize;

@@ -51,7 +51,9 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::common::{LineIndex, invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{
+    LineIndex, VirtualSource, invoke_fcs_dump_project, parse_fcs_uses_project, virtual_source,
+};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -271,12 +273,12 @@ fn earlier_export_case(gi: usize, sc: &Scenario) -> Case {
 }
 
 /// The headerless sweep: the same scenario shape but in a **headerless** file — no
-/// file-module header, so the file's implicit module (named after its temp file) is
+/// file-module header, so the file's implicit module (named after its file name) is
 /// the anonymous root and nested-module bindings carry no `qualified` path. This is
 /// the layout where an *accessible* companion value's accessibility is unprovable, so
 /// the companion branch must keep its sound `Miss` delegation rather than step the
 /// walk over it onto a farther candidate (the root union case) — a wrong target the
-/// file-module sweeps cannot express. Distinct temp file names keep the implicit
+/// file-module sweeps cannot express. Distinct source file names keep the implicit
 /// modules distinct, so scenarios combine in one FCS invocation without colliding.
 fn headerless_case(gi: usize, sc: &Scenario) -> Case {
     let outer_block = if sc.outer {
@@ -349,11 +351,11 @@ struct DiagPos {
 /// `sources` supplies each file's text for the line→byte conversion.
 fn accessibility_error_ranges(
     json: &str,
-    sources: &[(PathBuf, String)],
+    sources: &[VirtualSource],
 ) -> HashMap<PathBuf, Vec<(usize, usize)>> {
     let by_name: HashMap<&OsStr, &str> = sources
         .iter()
-        .map(|(p, s)| (p.file_name().expect("file name"), s.as_str()))
+        .map(|s| (s.path().file_name().expect("file name"), s.text()))
         .collect();
     let dump: DiagDump = serde_json::from_str(json).expect("fcs-dump uses-project JSON shape");
     let mut out: HashMap<PathBuf, Vec<(usize, usize)>> = HashMap::new();
@@ -410,13 +412,12 @@ fn diff_cases(cases: &[Case]) -> (Vec<Divergence>, Tally) {
         ref_global: usize,
         sites: Vec<(&'static str, TextRange)>,
     }
-    let mut written: Vec<(PathBuf, String)> = Vec::new();
+    let mut written: Vec<VirtualSource> = Vec::new();
     let mut probes: Vec<Probe> = Vec::new();
     for case in cases {
         let base = written.len();
         for (name, src) in &case.files {
-            let path = temp_fs_file(name, src);
-            written.push((path, src.clone()));
+            written.push(virtual_source(name, src));
         }
         probes.push(Probe {
             label: case.label.clone(),
@@ -425,22 +426,17 @@ fn diff_cases(cases: &[Case]) -> (Vec<Divergence>, Tally) {
         });
     }
 
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project(&paths);
+    let json = invoke_fcs_dump_project(&written);
     let fcs = parse_fcs_uses_project(&json, &written);
     let blocked_ranges = accessibility_error_ranges(&json, &written);
 
-    let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
+    let asts: Vec<ImplFile> = written.iter().map(|s| impl_file(s.text())).collect();
     let proj = resolve_project(&asts, &AssemblyEnv::default());
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut divergences = Vec::new();
     let mut tally = Tally::default();
     for probe in &probes {
-        let path = &written[probe.ref_global].0;
+        let path = written[probe.ref_global].path();
         let empty = Vec::new();
         let blocked_here = blocked_ranges
             .get(&PathBuf::from(path.file_name().unwrap()))
@@ -453,11 +449,11 @@ fn diff_cases(cases: &[Case]) -> (Vec<Divergence>, Tally) {
             let our_target: Option<(PathBuf, TextRange)> = match ours {
                 Some(Resolution::Item(_)) => proj
                     .item_def(ours.unwrap())
-                    .map(|(idx, def)| (written[idx].0.clone(), def.range)),
+                    .map(|(idx, def)| (written[idx].path().to_path_buf(), def.range)),
                 Some(Resolution::Local(_)) => proj
                     .file(probe.ref_global)
                     .resolved_def(ours.unwrap())
-                    .map(|def| (path.clone(), def.range)),
+                    .map(|def| (path.to_path_buf(), def.range)),
                 _ => None, // Deferred / Entity / Member / Unresolved / unrecorded
             };
 

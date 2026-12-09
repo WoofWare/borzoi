@@ -36,9 +36,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    ensure_fsharp_core_dll, env_usize_or, invoke_fcs_dump_census,
-    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project, temp_fs_file,
-    temp_fs_tree, unmodelled_project_binder_failures,
+    PathOpSources, VirtualSource, ensure_fsharp_core_dll, env_usize_or, invoke_fcs_dump_census,
+    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project,
+    unmodelled_project_binder_failures, virtual_source, virtual_tree,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -1031,7 +1031,7 @@ struct FcsError {
 fn ask_fcs(
     program: &Program,
 ) -> (
-    Vec<(PathBuf, String)>,
+    Vec<VirtualSource>,
     Vec<crate::common::FileUses>,
     Vec<FcsError>,
 ) {
@@ -1040,11 +1040,9 @@ fn ask_fcs(
         .iter()
         .map(|(p, s)| (p.as_str(), s.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree("contributor_oracle", &rel);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+    let (_, written) = virtual_tree("contributor_oracle", &rel);
+    let json = invoke_fcs_dump_project_with_refs(&written, &[]);
     let fcs = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
     let raw: serde_json::Value = serde_json::from_str(&json).expect("uses-project JSON");
     let mut errors = Vec::new();
     // What the check reported in no file bears on the whole program.
@@ -1083,13 +1081,13 @@ fn ask_fcs(
 fn defined_names(
     program: &Program,
     fcs: &[crate::common::FileUses],
-    written: &[(PathBuf, String)],
+    written: &[VirtualSource],
 ) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for &(file, start, end, _) in &program.units {
         let Some(fu) = fcs
             .iter()
-            .find(|f| f.path.file_name() == written[file].0.file_name())
+            .find(|f| f.path.file_name() == written[file].path().file_name())
         else {
             continue;
         };
@@ -1158,7 +1156,7 @@ fn every_name_fcs_says_a_contributor_introduces_is_marked() {
             continue;
         }
         let probe_idx = written.len() - 1;
-        let probe_file = &written[probe_idx].0;
+        let probe_file = written[probe_idx].path();
         let fu = fcs
             .iter()
             .find(|f| f.path.file_name() == probe_file.file_name())
@@ -1186,7 +1184,7 @@ fn every_name_fcs_says_a_contributor_introduces_is_marked() {
             &written,
             &fcs,
         ));
-        let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let file_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
         let mut bound_units: BTreeSet<Unit> = BTreeSet::new();
         for (name, span) in &program.probes {
             probes_graded += 1;
@@ -1194,7 +1192,7 @@ fn every_name_fcs_says_a_contributor_introduces_is_marked() {
             // Which generated unit FCS bound the probe to, if any.
             if let Some(decl) = theirs.and_then(|u| u.decl.as_ref()) {
                 for &(file, start, end, unit) in &program.units {
-                    if decl.file.file_name() == written[file].0.file_name()
+                    if decl.file.file_name() == written[file].path().file_name()
                         && decl.start >= start
                         && decl.end <= end
                     {
@@ -1332,9 +1330,10 @@ fn every_augmentable_representation_is_a_generated_target() {
 fn an_abbreviation_cannot_be_augmented() {
     let src =
         "module M\ntype A = System.Text.StringBuilder\ntype A with\n    static member S = 1\n";
-    let path = temp_fs_file("augmented_abbreviation", src);
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(std::slice::from_ref(&path)));
-    let _ = std::fs::remove_file(&path);
+    let path = virtual_source("augmented_abbreviation", src);
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(
+        std::slice::from_ref(&path),
+    )));
     assert!(
         census.len() == 1 && census[0].ok && census[0].has_check_errors,
         "FCS accepted an augmentation of an abbreviation"

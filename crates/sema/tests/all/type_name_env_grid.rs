@@ -21,11 +21,10 @@
 //! pass by declining. `BORZOI_TYPE_ENV_DEPTH=<n>` lengthens the sequences.
 
 use std::fmt::Write as _;
-use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, env_usize_or, full_bcl_env, invoke_fcs_dump_census,
-    parse_census_jsonl, temp_fs_file,
+    CensusDecl, PathOpSources, VirtualSource, census_resolve_uses, env_usize_or, full_bcl_env,
+    invoke_fcs_dump_census, parse_census_jsonl, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -192,14 +191,11 @@ fn programs() -> Vec<Program> {
 #[test]
 fn in_file_type_names_agree_with_fcs_over_every_write_sequence() {
     let programs = programs();
-    let paths: Vec<PathBuf> = programs
+    let sources: Vec<VirtualSource> = programs
         .iter()
-        .map(|p| temp_fs_file("type_name_env", &p.src))
+        .map(|p| virtual_source("type_name_env", &p.src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut wrong = Vec::new();
