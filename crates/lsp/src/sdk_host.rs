@@ -1,0 +1,242 @@
+//! The answer of a helper process that calls a `libhostfxr`'s
+//! `hostfxr_resolve_sdk2`, on the wire between it and the LSP. Nothing calls
+//! it yet but its tests: the helper and its caller are SDK discovery's
+//! cross-check (#1300), to follow.
+//!
+//! ## The claim
+//!
+//! [`Recorder::record`]`(key, value)`, once for each value
+//! `hostfxr_resolve_sdk2`'s callback is handed, and then
+//! [`Recorder::finish`]`(returned)` encode the answer: the values of
+//! `resolved_sdk_dir` (key 0) and `global_json_state` (key 3), in order,
+//! and the return code. `global_json_path` and `requested_version` (keys 1
+//! and 2), which carry a workspace's bytes, are passed over, never copied.
+//! `finish` refuses ([`Refusal`]) where a key outside 0 to 3 came, where a
+//! value of key 0 or 3 was null, or where the answer would be longer than
+//! [`VALUE_BUFFER`].
+//!
+//! [`parse_answer`] is total, and is the exact inverse of `finish` on
+//! everything `finish` produces: it reads back the values and the return
+//! code recorded. Every other byte string is an `Err`.
+//!
+//! ## The framing
+//!
+//! Each value is a record: [`VALUE_TAG`], its key as an `i32` and its
+//! length as a `u32`, both little-endian, then its bytes. The last record
+//! is [`RETURNED_TAG`] and the return code as an `i32`, little-endian, and
+//! nothing follows it. Values cannot break the framing, whatever bytes they
+//! hold.
+
+/// The most bytes an answer may hold: the framed values of keys 0 and 3,
+/// and the return code.
+pub const VALUE_BUFFER: usize = 4096;
+
+/// The keys of `hostfxr_resolve_sdk2_result_key_t` (`hostfxr.cpp`) whose
+/// values an answer holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultKey {
+    /// `resolved_sdk_dir` (0).
+    ResolvedSdkDir,
+    /// `global_json_state` (3).
+    GlobalJsonState,
+}
+
+#[cfg(test)]
+impl ResultKey {
+    /// The key `hostfxr_resolve_sdk2` hands it under.
+    fn key(self) -> i32 {
+        match self {
+            ResultKey::ResolvedSdkDir => RESOLVED_SDK_DIR,
+            ResultKey::GlobalJsonState => GLOBAL_JSON_STATE,
+        }
+    }
+}
+
+/// What `hostfxr_resolve_sdk2` handed back: the values of keys 0 and 3, in
+/// the order its callback was handed them, and its return code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostfxrAnswer {
+    pub values: Vec<(ResultKey, Vec<u8>)>,
+    pub returned: i32,
+}
+
+/// `hostfxr_resolve_sdk2_result_key_t`'s keys (`hostfxr.cpp`).
+const RESOLVED_SDK_DIR: i32 = 0;
+const GLOBAL_JSON_PATH: i32 = 1;
+const REQUESTED_VERSION: i32 = 2;
+const GLOBAL_JSON_STATE: i32 = 3;
+
+/// A value's record: the key and the length, then the value's bytes.
+pub const VALUE_TAG: u8 = b'V';
+
+/// The last record: the return code.
+pub const RETURNED_TAG: u8 = b'R';
+
+/// The bytes a value's record spends beside the value itself.
+const VALUE_HEADER: usize = 1 + 4 + 4;
+
+/// The bytes of the last record.
+const RETURNED_RECORD: usize = 1 + 4;
+
+/// Why an answer cannot be encoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The callback was handed a value of a key outside 0 to 3.
+    UnknownKey(i32),
+    /// The callback was handed a null value of key 0 or 3.
+    NullValue(i32),
+    /// The answer would be longer than [`VALUE_BUFFER`].
+    Overrun,
+}
+
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Refusal::UnknownKey(key) => write!(f, "hostfxr handed over a value of key {key}"),
+            Refusal::NullValue(key) => write!(f, "hostfxr handed over a null value of key {key}"),
+            Refusal::Overrun => {
+                write!(f, "hostfxr's values overran the {VALUE_BUFFER}-byte buffer")
+            }
+        }
+    }
+}
+
+/// An answer as the callback builds it: the framed values of keys 0 and 3
+/// in a buffer of fixed size, so recording allocates nothing and copies
+/// nothing else, and what refuses it, if anything has.
+pub struct Recorder {
+    buffer: [u8; VALUE_BUFFER],
+    length: usize,
+    overflowed: bool,
+    unknown_key: Option<i32>,
+    null_value: Option<i32>,
+}
+
+impl Default for Recorder {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Recorder {
+    /// A recorder that has been handed nothing.
+    pub const fn new() -> Self {
+        Recorder {
+            buffer: [0; VALUE_BUFFER],
+            length: 0,
+            overflowed: false,
+            unknown_key: None,
+            null_value: None,
+        }
+    }
+
+    /// Record a value the callback was handed (`None` for a null one):
+    /// frame a value of key 0 or 3 where the answer still fits, pass over
+    /// keys 1 and 2, and note any other key, a null value of key 0 or 3, and
+    /// a value that does not fit.
+    pub fn record(&mut self, key: i32, value: Option<&[u8]>) {
+        match key {
+            RESOLVED_SDK_DIR | GLOBAL_JSON_STATE => {}
+            GLOBAL_JSON_PATH | REQUESTED_VERSION => return,
+            other => {
+                self.unknown_key.get_or_insert(other);
+                return;
+            }
+        }
+        let Some(bytes) = value else {
+            self.null_value.get_or_insert(key);
+            return;
+        };
+        let start = self.length;
+        let end = start + VALUE_HEADER + bytes.len();
+        if end + RETURNED_RECORD > VALUE_BUFFER {
+            self.overflowed = true;
+            return;
+        }
+        let length = u32::try_from(bytes.len()).expect("a value that fits the buffer fits a u32");
+        self.buffer[start] = VALUE_TAG;
+        self.buffer[start + 1..start + 5].copy_from_slice(&key.to_le_bytes());
+        self.buffer[start + 5..start + 9].copy_from_slice(&length.to_le_bytes());
+        self.buffer[start + VALUE_HEADER..end].copy_from_slice(bytes);
+        self.length = end;
+    }
+
+    /// The answer, with `returned` as its return code; or what refuses it:
+    /// a key outside 0 to 3, else a null value, else an overrun.
+    pub fn finish(&self, returned: i32) -> Result<Vec<u8>, Refusal> {
+        if let Some(key) = self.unknown_key {
+            return Err(Refusal::UnknownKey(key));
+        }
+        if let Some(key) = self.null_value {
+            return Err(Refusal::NullValue(key));
+        }
+        if self.overflowed {
+            return Err(Refusal::Overrun);
+        }
+        let mut out = self.buffer[..self.length].to_vec();
+        out.push(RETURNED_TAG);
+        out.extend(returned.to_le_bytes());
+        Ok(out)
+    }
+}
+
+/// `bytes` read as an answer [`Recorder::finish`] produced: at most
+/// [`VALUE_BUFFER`] bytes of value records of keys 0 and 3, then exactly one
+/// returned record, then nothing; or why not.
+pub fn parse_answer(mut bytes: &[u8]) -> Result<HostfxrAnswer, String> {
+    fn take<'a>(bytes: &mut &'a [u8], n: usize) -> Result<&'a [u8], String> {
+        if bytes.len() < n {
+            return Err("ends inside a record".to_owned());
+        }
+        let (head, rest) = bytes.split_at(n);
+        *bytes = rest;
+        Ok(head)
+    }
+    let int = |bytes: &mut &[u8]| -> Result<[u8; 4], String> {
+        let head = take(bytes, 4)?;
+        Ok([head[0], head[1], head[2], head[3]])
+    };
+    if bytes.len() > VALUE_BUFFER {
+        return Err(format!(
+            "is {} bytes, more than the {VALUE_BUFFER}-byte buffer",
+            bytes.len()
+        ));
+    }
+    let mut values = Vec::new();
+    loop {
+        match take(&mut bytes, 1)?[0] {
+            VALUE_TAG => {
+                let key = match i32::from_le_bytes(int(&mut bytes)?) {
+                    RESOLVED_SDK_DIR => ResultKey::ResolvedSdkDir,
+                    GLOBAL_JSON_STATE => ResultKey::GlobalJsonState,
+                    other => return Err(format!("holds a value of key {other}")),
+                };
+                let length = u32::from_le_bytes(int(&mut bytes)?);
+                let length = usize::try_from(length).map_err(|_| "names a length too long")?;
+                values.push((key, take(&mut bytes, length)?.to_vec()));
+            }
+            RETURNED_TAG => {
+                let returned = i32::from_le_bytes(int(&mut bytes)?);
+                if !bytes.is_empty() {
+                    return Err("goes on past its last record".to_owned());
+                }
+                return Ok(HostfxrAnswer { values, returned });
+            }
+            tag => return Err(format!("holds a record of no kind it writes ({tag:#04x})")),
+        }
+    }
+}
+
+/// `answer` encoded as [`Recorder::finish`] encodes it: the inverse of
+/// [`parse_answer`], for its tests.
+#[cfg(test)]
+fn encode(answer: &HostfxrAnswer) -> Result<Vec<u8>, Refusal> {
+    let mut recorder = Recorder::new();
+    for (key, value) in &answer.values {
+        recorder.record(key.key(), Some(value));
+    }
+    recorder.finish(answer.returned)
+}
+
+#[cfg(test)]
+mod tests;
