@@ -14,7 +14,7 @@
 //! A per-snippet count of expected resolutions keeps it from passing vacuously.
 
 use crate::common::{
-    ensure_assembly_fixture_built, invoke_fcs_dump_with_refs, parse_fcs_uses, temp_fs_file,
+    ensure_assembly_fixture_built, invoke_fcs_dump_with_refs, parse_fcs_uses, virtual_source,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -94,9 +94,8 @@ fn assert_matches_fcs(src: &str, expected: usize) {
     let rf = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
 
     // FCS oracle, with the fixture as a reference.
-    let path = temp_fs_file("asm_diff", src);
+    let path = virtual_source("asm_diff", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, &[fixture]);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, src);
 
     let mut agreed = 0usize;
@@ -173,9 +172,8 @@ fn sweep_sound_with(src: &str, strict: bool) -> (usize, usize) {
     let file = ImplFile::cast(parsed.root).expect("impl file");
     let rf = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
 
-    let path = temp_fs_file("asm_sweep", src);
+    let path = virtual_source("asm_sweep", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, &[fixture]);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, src);
 
     let (mut agreed, mut fixture_uses) = (0usize, 0usize);
@@ -631,9 +629,8 @@ fn assert_use_complete(
     // fixture* as `expected_full`. Choosing by the oracle (not the first textual
     // match) lets the same name appear elsewhere — e.g. a `module Calc` header —
     // without the test mistaking that occurrence for the use under test.
-    let path = temp_fs_file("asm_use_diff", src);
+    let path = virtual_source("asm_use_diff", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, &[fixture]);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, src);
     let start = src
         .match_indices(needle)

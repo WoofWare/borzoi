@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::{
-    LineIndex, NormalisedProjectUse, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_tree,
+    LineIndex, NormalisedProjectUse, VirtualSource, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project, virtual_tree,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::TextRange;
@@ -84,12 +84,9 @@ fn is_accessibility_error(number: i64) -> bool {
 }
 
 /// Every error diagnostic FCS reported, as `(file name, byte range, number)`.
-fn error_diagnostics(
-    json: &str,
-    sources: &[(PathBuf, String)],
-) -> Vec<(PathBuf, usize, usize, i64)> {
+fn error_diagnostics(json: &str, sources: &[VirtualSource]) -> Vec<(PathBuf, usize, usize, i64)> {
     let dump: serde_json::Value = serde_json::from_str(json).expect("uses-project JSON");
-    let indices: Vec<LineIndex> = sources.iter().map(|(_, src)| LineIndex::new(src)).collect();
+    let indices: Vec<LineIndex> = sources.iter().map(|s| LineIndex::new(s.text())).collect();
     let mut out = Vec::new();
     for file in dump["Files"].as_array().expect("Files array") {
         for d in file["Diagnostics"].as_array().into_iter().flatten() {
@@ -105,7 +102,7 @@ fn error_diagnostics(
             );
             let Some(at) = sources
                 .iter()
-                .position(|(p, _)| p.file_name() == Some(name.as_os_str()))
+                .position(|s| s.path().file_name() == Some(name.as_os_str()))
             else {
                 continue;
             };
@@ -232,9 +229,8 @@ pub fn grade_project_with_refs(
     refs: &[&Path],
 ) -> GradedProject {
     let tree: Vec<(&str, &str)> = files.iter().map(|(n, s)| (*n, s.as_str())).collect();
-    let (root, written) = temp_fs_tree(tag, &tree);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, refs);
+    let (_, written) = virtual_tree(tag, &tree);
+    let json = invoke_fcs_dump_project_with_refs(&written, refs);
     let fcs = parse_fcs_uses_project(&json, &written);
     let errors = error_diagnostics(&json, &written);
     let parsed: Vec<(SourceFile, SyntaxRecovery)> = files
@@ -259,7 +255,7 @@ pub fn grade_project_with_refs(
             }
         })
         .collect();
-    let disk: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let disk: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let sources: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
     let qnofs = qualified_names(&sources, &disk);
     let project: Vec<ProjectFile> = parsed
@@ -268,18 +264,17 @@ pub fn grade_project_with_refs(
         .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
         .collect();
     let proj = resolve_project_files(&project, env);
-    let _ = std::fs::remove_dir_all(&root);
     let index_of = |path: &Path| {
         written
             .iter()
-            .position(|(p, _)| p.file_name() == path.file_name())
+            .position(|s| s.path().file_name() == path.file_name())
             .expect("declaration in a generated file")
     };
 
     let graded_binders = binders
         .iter()
         .map(|site| {
-            let path = &written[site.file].0;
+            let path = written[site.file].path();
             let fcs_binds = fcs
                 .iter()
                 .find(|f| f.path.file_name() == path.file_name())
@@ -302,7 +297,7 @@ pub fn grade_project_with_refs(
     let graded_sites = sites
         .iter()
         .map(|site| {
-            let path = &written[site.file].0;
+            let path = written[site.file].path();
             let start = usize::from(site.range.start());
             let end = usize::from(site.range.end());
             let here: Vec<i64> = errors
@@ -390,7 +385,7 @@ pub fn grade_project_with_refs(
         binders: graded_binders,
         completeness_failures,
         proj,
-        paths: written.into_iter().map(|(p, _)| p).collect(),
+        paths: written.iter().map(|s| s.path().to_path_buf()).collect(),
     }
 }
 

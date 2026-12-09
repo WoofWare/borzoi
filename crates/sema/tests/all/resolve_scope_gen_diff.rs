@@ -29,15 +29,15 @@
 //! `BORZOI_SCOPE_GEN_DUMP=<seed>` prints that seed's program.
 
 use std::collections::{BTreeMap, HashSet};
-use std::path::PathBuf;
 
 use borzoi_cst::syntax::TextRange;
 use proptest::prelude::*;
 
 use crate::common::scope_gen::{Expected, Form, Generated, RefKind, generate, generate_seed};
 use crate::common::{
-    CensusDecl, census_oracle_binders, census_resolve_uses, env_usize_or, invoke_fcs_dump_census,
-    parse_census_jsonl, temp_fs_file, unmodelled_binder_failures,
+    CensusDecl, PathOpSources, VirtualSource, census_oracle_binders, census_resolve_uses,
+    env_usize_or, invoke_fcs_dump_census, parse_census_jsonl, unmodelled_binder_failures,
+    virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -196,14 +196,11 @@ fn generated_programs_agree_with_fcs() {
         let seed: u32 = seed.parse().expect("a seed number");
         eprintln!("{}", generate_seed(seed).src);
     }
-    let paths: Vec<PathBuf> = programs
+    let sources: Vec<VirtualSource> = programs
         .iter()
-        .map(|g| temp_fs_file("scope_gen", &g.src))
+        .map(|g| virtual_source("scope_gen", &g.src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut rejected = Vec::new();

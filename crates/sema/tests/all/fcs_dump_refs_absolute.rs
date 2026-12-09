@@ -14,11 +14,11 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use borzoi_oracle_harness::panic_silence::silence_panics_here;
 
-use crate::common::{invoke_fcs_dump_with_refs, temp_fs_file};
+use crate::common::{invoke_fcs_dump_with_refs, virtual_source};
 
 #[test]
 fn a_relative_ref_path_is_rejected_loudly() {
-    let path = temp_fs_file("fcs_dump_refs_absolute", "let x = 1\n");
+    let path = virtual_source("fcs_dump_refs_absolute", "let x = 1\n");
 
     let result = {
         // The panic is the expected outcome, not a test-harness failure — don't
@@ -34,7 +34,6 @@ fn a_relative_ref_path_is_rejected_loudly() {
     };
     // Clean up regardless of outcome: the expected (panicking) path must not
     // leak the temp source file on every green run.
-    std::fs::remove_file(&path).expect("remove temp .fs");
 
     let payload = result.expect_err("a relative ref path must be rejected loudly");
     let message = payload

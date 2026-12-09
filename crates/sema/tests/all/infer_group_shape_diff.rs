@@ -61,7 +61,7 @@ use borzoi_sema::{
     AssemblyEnv, PrecedingTypes, ProjectItems, SyntaxRecovery, infer_file, resolve_file,
 };
 
-use crate::common::{GradedDumps, env_usize_or, full_bcl_env, temp_fs_file, try_invoke_fcs_dump};
+use crate::common::{GradedDumps, env_usize_or, full_bcl_env, try_invoke_fcs_dump, virtual_source};
 
 /// The shared header.
 const HEADER: &str = "module GroupShape\n\
@@ -283,10 +283,9 @@ fn method_calls_check_their_arguments_under_fcss_regime() {
         let file = ImplFile::cast(parsed.root).expect("impl file");
         let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
         let inferred = infer_file(&file, &resolved, env, &PrecedingTypes::default());
-        let path = temp_fs_file("infer_group_shape", &src);
+        let path = virtual_source("infer_group_shape", &src);
         let jsons = try_invoke_fcs_dump("types", &path)
             .and_then(|t| try_invoke_fcs_dump("binder-types", &path).map(|b| (t, b)));
-        let _ = std::fs::remove_file(&path);
         let Some(dumps) = jsons
             .ok()
             .and_then(|(t, b)| GradedDumps::read(&t, &b, &src, Some(&file)))

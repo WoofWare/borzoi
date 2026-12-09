@@ -80,7 +80,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::common::tier_corpus::{self, Plant, Tier};
 use crate::common::{
-    ensure_tier_corpus_built, invoke_fcs_dump_with_refs, parse_fcs_uses, temp_fs_file,
+    ensure_tier_corpus_built, invoke_fcs_dump_with_refs, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -2915,9 +2915,8 @@ fn our_target(env: &AssemblyEnv, src: &str, plant: &Plant) -> Ours {
 /// FCS's verdict for one probe.
 fn fcs_target(refs: &[&std::path::Path], src: &str, plant: &Plant) -> Option<Target> {
     let (start, end) = tier_corpus::probe_use_span(src, plant);
-    let path = temp_fs_file("tier_order", src);
+    let path = virtual_source("tier_order", src);
     let json = invoke_fcs_dump_with_refs("uses", &path, refs);
-    let _ = std::fs::remove_file(&path);
     parse_fcs_uses(&json, src)
         .into_iter()
         .find(|u| {

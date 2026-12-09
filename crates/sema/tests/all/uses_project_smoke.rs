@@ -9,7 +9,7 @@
 
 use crate::common::{
     ensure_type_provider_fixture_built, invoke_fcs_dump_project, parse_fcs_uses_project,
-    temp_fs_file, try_invoke_fcs_dump_project_with_refs,
+    try_invoke_fcs_dump_project_with_refs, virtual_source,
 };
 
 /// A two-file project where `file2` references a `let` declared in `file1`. The
@@ -20,26 +20,20 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
     // file1 declares `foo`; file2 opens file1's module and references `foo`.
     let file1_src = "module Shared\nlet foo = 1\n";
     let file2_src = "module Other\nopen Shared\nlet bar = foo\n";
-    let file1 = temp_fs_file("uses_project_1", file1_src);
-    let file2 = temp_fs_file("uses_project_2", file2_src);
+    let file1 = virtual_source("uses_project_1", file1_src);
+    let file2 = virtual_source("uses_project_2", file2_src);
 
     // Compile order is load-bearing: file1 before file2.
-    let json = invoke_fcs_dump_project(&[&file1, &file2]);
-
-    let sources = vec![
-        (file1.clone(), file1_src.to_string()),
-        (file2.clone(), file2_src.to_string()),
-    ];
+    let sources = [file1, file2];
+    let json = invoke_fcs_dump_project(&sources);
     let files = parse_fcs_uses_project(&json, &sources);
-
-    let _ = std::fs::remove_file(&file1);
-    let _ = std::fs::remove_file(&file2);
+    let [file1, file2] = &sources;
 
     // The cross-file fact: in file2, the use of `foo` resolves to its binder in
     // file1.
     let f2 = files
         .iter()
-        .find(|f| f.path.file_name() == file2.file_name())
+        .find(|f| f.path.file_name() == file2.path().file_name())
         .expect("uses reported for file2");
     let foo_use = f2
         .uses
@@ -53,7 +47,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
         .expect("`foo`'s declaration is in-project (file1), not None");
     assert_eq!(
         decl.file.file_name(),
-        file1.file_name(),
+        file1.path().file_name(),
         "the declaration of `foo` is in file1"
     );
     let foo_binder = file1_src.find("foo").expect("foo binder in file1");
@@ -76,7 +70,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
     // oracle.
     let f1 = files
         .iter()
-        .find(|f| f.path.file_name() == file1.file_name())
+        .find(|f| f.path.file_name() == file1.path().file_name())
         .expect("uses reported for file1");
     let foo_def = f1
         .uses
@@ -84,7 +78,7 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
         .find(|u| u.name == "foo" && u.is_from_definition)
         .expect("the defining occurrence of `foo` in file1");
     let def_decl = foo_def.decl.as_ref().expect("definition has a decl site");
-    assert_eq!(def_decl.file.file_name(), file1.file_name());
+    assert_eq!(def_decl.file.file_name(), file1.path().file_name());
     assert_eq!((def_decl.start, def_decl.end), (foo_binder, foo_binder + 3));
 }
 
@@ -95,10 +89,9 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
 #[test]
 fn a_type_provider_reference_is_refused() {
     let src = "module UsesProvider\nlet x = SemaTypeProviderFixture.value\n";
-    let file = temp_fs_file("uses_project_type_provider", src);
+    let file = virtual_source("uses_project_type_provider", src);
     let provider = ensure_type_provider_fixture_built();
-    let answer = try_invoke_fcs_dump_project_with_refs(&[&file], &[provider]);
-    let _ = std::fs::remove_file(&file);
+    let answer = try_invoke_fcs_dump_project_with_refs(&[file], &[provider]);
     match answer {
         Err(why) if why.contains("type provider") => {}
         other => panic!("a type provider reference must be refused: {other:?}"),

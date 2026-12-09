@@ -146,8 +146,9 @@ use crate::common::corpus_manifest::{
     Positions, check_manifest, corpus_relative, regenerate_ignored,
 };
 use crate::common::{
-    FcsCheckError, FcsUnconverted, LineIndex, env_usize_or, parse_fcs_binder_types_dump,
-    parse_fcs_types_dump, try_invoke_fcs_dump, ungraded_regions,
+    FcsCheckError, FcsUnconverted, LineIndex, VirtualSource, env_usize_or,
+    parse_fcs_binder_types_dump, parse_fcs_types_dump, try_invoke_fcs_dump,
+    try_invoke_fcs_dump_on_disk, ungraded_regions,
 };
 use serde::Deserialize;
 
@@ -341,27 +342,38 @@ fn enclosing_decl(file: &ImplFile, start: usize, end: usize) -> (usize, usize) {
     }
 }
 
-/// The fcs-dump projection `compare_file` grades against, by op name: the
-/// resident oracle in the sweep, a doctored one in the tests that need FCS to
-/// say something it will not say of a real file.
-type Oracle<'a> = &'a dyn Fn(&str, &Path) -> Result<String, String>;
+/// The fcs-dump projection of the source [`compare_source`] grades, by op
+/// name: the resident oracle in the sweep, a doctored one in the tests that
+/// need FCS to say something it will not say of a real file.
+type Oracle<'a> = &'a dyn Fn(&str) -> Result<String, String>;
 
 /// Compare one corpus file, folding its outcome into `tally`. `rel` is the
 /// file's name in manifest entries.
 fn compare_file(path: &Path, rel: &str, tally: &Mutex<Tally>) {
-    compare_file_with(path, rel, tally, &try_invoke_fcs_dump);
-}
-
-/// [`compare_file`] against `oracle`.
-fn compare_file_with(path: &Path, rel: &str, tally: &Mutex<Tally>, oracle: Oracle) {
-    let entry = |status: &str| (rel.to_string(), status.to_string());
     let Ok(raw) = std::fs::read_to_string(path) else {
-        tally.lock().unwrap().manifest.push(entry("unreadable"));
+        let entry = (rel.to_string(), "unreadable".to_string());
+        tally.lock().unwrap().manifest.push(entry);
         return;
     };
+    compare_source(path, &raw, rel, tally, &|op| {
+        try_invoke_fcs_dump_on_disk(op, path)
+    });
+}
+
+/// [`compare_file`] of `source`, which the oracle is handed inline.
+fn compare_virtual(source: &VirtualSource, rel: &str, tally: &Mutex<Tally>) {
+    compare_source(source.path(), source.text(), rel, tally, &|op| {
+        try_invoke_fcs_dump(op, source)
+    });
+}
+
+/// Compare `raw`, the text of the file at `path`, against `oracle`'s
+/// projections of it.
+fn compare_source(path: &Path, raw: &str, rel: &str, tally: &Mutex<Tally>, oracle: Oracle) {
+    let entry = |status: &str| (rel.to_string(), status.to_string());
     // FCS reads the file with a leading byte-order mark stripped, so its ranges
     // are offsets into the BOM-less text; ours must be too.
-    let source = raw.strip_prefix('\u{feff}').unwrap_or(&raw).to_string();
+    let source = raw.strip_prefix('\u{feff}').unwrap_or(raw).to_string();
     if has_line_directive(&source) {
         let mut t = tally.lock().unwrap();
         t.line_directives += 1;
@@ -474,7 +486,7 @@ fn compare_file_with(path: &Path, rel: &str, tally: &Mutex<Tally>, oracle: Oracl
             }
         }
     }
-    let (types_json, binders_json) = match (oracle("types", path), oracle("binder-types", path)) {
+    let (types_json, binders_json) = match (oracle("types"), oracle("binder-types")) {
         (Ok(t), Ok(b)) => (t, b),
         (Err(e), _) | (_, Err(e)) => {
             let mut t = tally.lock().unwrap();
@@ -856,9 +868,8 @@ fn fcs_script_check_defines_exactly_these_symbols() {
             "#if {sym}\nlet v_{sym} = 1\n#else\nlet v_{sym} = \"no\"\n#endif\n"
         ));
     }
-    let path = crate::common::temp_fs_file("infer_corpus_symbols", &src);
+    let path = crate::common::virtual_source("infer_corpus_symbols", &src);
     let json = crate::common::invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let binders = crate::common::parse_fcs_binder_types(&json, &src);
     let mut defined: Vec<&str> = candidates
         .iter()
@@ -884,10 +895,9 @@ fn fcs_script_check_defines_exactly_these_symbols() {
 /// binding is on line 1 on purpose — later lines' offsets never see the mark.
 #[test]
 fn a_bom_prefixed_file_compares_like_its_bomless_twin() {
-    let path = crate::common::temp_fs_file("infer_corpus_bom", "\u{feff}module M = let x = 1\n");
+    let path = crate::common::virtual_source("infer_corpus_bom", "\u{feff}module M = let x = 1\n");
     let tally = Mutex::new(Tally::default());
-    compare_file(&path, "case.fs", &tally);
-    let _ = std::fs::remove_file(&path);
+    compare_virtual(&path, "case.fs", &tally);
     let t = tally.into_inner().unwrap();
     assert!(t.divergences.is_empty(), "{:?}", t.divergences);
     assert_eq!(t.agree_exprs + t.agree_binders, 2, "`x` and `1`: {t:?}");
@@ -901,10 +911,9 @@ fn a_bom_prefixed_file_compares_like_its_bomless_twin() {
 #[test]
 fn a_line_directive_file_is_skipped_not_compared() {
     let src = "module M\n#line 100 \"generated.fs\"\nlet (|A|B|) (x: int) (y: int) = if x > y then A else B\nlet s = \"BAD DOG!\"\n";
-    let path = crate::common::temp_fs_file("infer_corpus_line", src);
+    let path = crate::common::virtual_source("infer_corpus_line", src);
     let tally = Mutex::new(Tally::default());
-    compare_file(&path, "case.fs", &tally);
-    let _ = std::fs::remove_file(&path);
+    compare_virtual(&path, "case.fs", &tally);
     let t = tally.into_inner().unwrap();
     assert_eq!((t.line_directives, t.files_compared), (1, 0), "{t:?}");
     assert!(has_line_directive("# 7 \"x.fs\"\n"));
@@ -919,10 +928,9 @@ fn a_line_directive_file_is_skipped_not_compared() {
 #[test]
 fn a_declaration_absent_from_fcs_is_ungraded() {
     let src = "module M\nlet get (array: 'T[,]) (index1:int) (index2:int) =\n    (# \"ldelem.multi 2 !0\" type ('T) array index1 index2 : 'T #)\n\nlet later (n: int) = n + 1\n";
-    let path = crate::common::temp_fs_file("infer_corpus_absent", src);
+    let path = crate::common::virtual_source("infer_corpus_absent", src);
     let tally = Mutex::new(Tally::default());
-    compare_file(&path, "case.fs", &tally);
-    let _ = std::fs::remove_file(&path);
+    compare_virtual(&path, "case.fs", &tally);
     let t = tally.into_inner().unwrap();
     assert_eq!(t.files_compared, 1, "{t:#?}");
     let later = commits_on_line(&t, 5);
@@ -941,19 +949,18 @@ fn a_declaration_absent_from_fcs_is_ungraded() {
 /// and the declarations around it are ordinary.
 const UNCONVERTED_SRC: &str = "module M\nlet a = 1\nlet g (x: int) = x + 1\nlet bad =\n    let one = 1\n    let two = \"two\"\n    g = g\nlet c = \"s\"\n";
 
-/// Run [`compare_file_with`] over `src`, with every oracle payload passed
+/// Run [`compare_source`] over `src`, with every oracle payload passed
 /// through `doctor` first.
 fn compare_doctored(name: &str, src: &str, doctor: &dyn Fn(&mut serde_json::Value)) -> Tally {
-    let path = crate::common::temp_fs_file(name, src);
+    let source = crate::common::virtual_source(name, src);
     let tally = Mutex::new(Tally::default());
-    let oracle = |op: &str, p: &Path| {
-        let json = try_invoke_fcs_dump(op, p)?;
+    let oracle = |op: &str| {
+        let json = try_invoke_fcs_dump(op, &source)?;
         let mut v: serde_json::Value = serde_json::from_str(&json).expect("oracle JSON");
         doctor(&mut v);
         Ok(v.to_string())
     };
-    compare_file_with(&path, "case.fs", &tally, &oracle);
-    let _ = std::fs::remove_file(&path);
+    compare_source(source.path(), source.text(), "case.fs", &tally, &oracle);
     tally.into_inner().unwrap()
 }
 

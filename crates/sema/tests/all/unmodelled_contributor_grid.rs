@@ -35,7 +35,7 @@ use crate::common::{
     FileUses, NormalisedProjectUse, ensure_attribute_alias_fixture_built,
     ensure_ce_extension_fixture_built, ensure_contributor_ext_fixture_built,
     ensure_contributor_fixture_built, ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree, unmodelled_project_binder_failures,
+    parse_fcs_uses_project, unmodelled_project_binder_failures, virtual_tree,
 };
 use crate::resolve_signatures::project;
 use borzoi_assembly::Ecma335Assembly;
@@ -1408,12 +1408,10 @@ fn grade(all: &[Cell], manifest: &str, test: &str) {
                         .iter()
                         .map(|(p, s)| (p.as_str(), s.as_str()))
                         .collect();
-                    let (root, written) = temp_fs_tree("contributor_grid", &rel);
-                    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+                    let (_, written) = virtual_tree("contributor_grid", &rel);
                     let refs: Vec<&Path> = cell.refs.iter().chain(&cell.unread).copied().collect();
-                    let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
+                    let json = invoke_fcs_dump_project_with_refs(&written, &refs);
                     let fcs = parse_fcs_uses_project(&json, &written);
-                    let _ = std::fs::remove_dir_all(&root);
                     *answers[i].lock().unwrap() = Some((written, fcs));
                 }
             });
@@ -1433,7 +1431,7 @@ fn grade(all: &[Cell], manifest: &str, test: &str) {
             .collect();
 
         let probe_idx = written.len() - 1;
-        let probe_path = &written[probe_idx].0;
+        let probe_path = written[probe_idx].path();
         let fu = fcs
             .iter()
             .find(|f| f.path.file_name() == probe_path.file_name())
@@ -1469,7 +1467,7 @@ fn grade(all: &[Cell], manifest: &str, test: &str) {
             .file(probe_idx)
             .resolution_at(cell.probe)
             .filter(|r| !matches!(r, Resolution::Deferred(_) | Resolution::Unresolved));
-        let file_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let file_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
         let verdict = match ours {
             Some(res) => {
                 if cell.shadowed {

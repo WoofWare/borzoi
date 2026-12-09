@@ -10,7 +10,7 @@
 //! each modelled cell FCS checks cleanly.
 
 use crate::common::{
-    GradedDumps, full_bcl_env, module_value_fixture_env, temp_fs_file, try_invoke_fcs_dump,
+    GradedDumps, full_bcl_env, module_value_fixture_env, try_invoke_fcs_dump, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -473,10 +473,9 @@ fn check(source: &str, cells: &[Cell], tally: &mut Tally) {
         env,
         &borzoi_sema::PrecedingTypes::default(),
     );
-    let path = temp_fs_file("infer_match", source);
+    let path = virtual_source("infer_match", source);
     let types_json = try_invoke_fcs_dump("types", &path).expect("FCS checks the file");
     let binders_json = try_invoke_fcs_dump("binder-types", &path).expect("FCS checks the file");
-    let _ = std::fs::remove_file(&path);
     let dumps = GradedDumps::read(&types_json, &binders_json, source, Some(&file))
         .expect("every declaration is placeable");
     for (range, ty) in inferred.types() {

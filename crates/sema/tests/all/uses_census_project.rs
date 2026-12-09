@@ -22,7 +22,8 @@
 use crate::common;
 
 use crate::common::{
-    FileCensus, Tally, invoke_fcs_dump_census, invoke_fcs_dump_census_project, parse_census_jsonl,
+    FileCensus, PathOpSources, Tally, invoke_fcs_dump_census, invoke_fcs_dump_census_project,
+    parse_census_jsonl,
 };
 use std::path::{Path, PathBuf};
 
@@ -101,8 +102,12 @@ fn isolation_bias_probe() {
         files.len()
     );
 
-    let batch = tally_ok(&parse_census_jsonl(&invoke_fcs_dump_census(&files)));
-    let project = tally_ok(&parse_census_jsonl(&invoke_fcs_dump_census_project(&files)));
+    let batch = tally_ok(&parse_census_jsonl(&invoke_fcs_dump_census(
+        PathOpSources::Files(&files),
+    )));
+    let project = tally_ok(&parse_census_jsonl(&invoke_fcs_dump_census_project(
+        PathOpSources::Files(&files),
+    )));
 
     let (bd, pd) = (batch.nondef(), project.nondef());
     println!(

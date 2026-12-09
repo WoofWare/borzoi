@@ -43,7 +43,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::common::member_hiding_corpus::{Corpus, Site, corpus};
 use crate::common::{
     NormalisedUse, ensure_member_hiding_corpus_built, ensure_system_runtime_dll,
-    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses, temp_fs_file,
+    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -246,10 +246,9 @@ fn run() -> Run {
     }
 
     // FCS's side: the same file, the same reference.
-    let path = temp_fs_file("member_hiding", &corpus.fsharp);
+    let path = virtual_source("member_hiding", &corpus.fsharp);
     let uses_json = invoke_fcs_dump_with_refs("uses", &path, &[dll]);
     let types_json = invoke_fcs_dump_with_refs("types", &path, &[dll]);
-    let _ = std::fs::remove_file(&path);
     let (fcs_types, type_errors) = parse_fcs_types_with_errors(&types_json, &corpus.fsharp);
     // Most of this corpus is deliberately ill-typed — reading a method group, an
     // event, a `static` through a value receiver. An empty diagnostic list is
