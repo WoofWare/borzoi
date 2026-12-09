@@ -46,7 +46,7 @@ use std::path::Path;
 use crate::common::{
     GradedDumps, full_bcl_env, invoke_fcs_dump, invoke_fcs_dump_with_refs,
     module_value_fixture_env, module_value_fixture_refs, parse_fcs_binder_types_with_errors,
-    temp_fs_file, try_invoke_fcs_dump_with_refs,
+    try_invoke_fcs_dump_with_refs, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, SyntaxKind};
@@ -482,7 +482,7 @@ pub(crate) fn check_in(
         &borzoi_sema::PrecedingTypes::default(),
     );
 
-    let path = temp_fs_file(label, src);
+    let path = virtual_source(label, src);
     let oracle = |sub: &str| {
         if expect_clean {
             Some(invoke_fcs_dump_with_refs(sub, &path, &refs))
@@ -491,7 +491,6 @@ pub(crate) fn check_in(
         }
     };
     let jsons = oracle("types").zip(oracle("binder-types"));
-    let _ = std::fs::remove_file(&path);
     let (types_json, binders_json) = jsons?;
     let dumps = GradedDumps::read(&types_json, &binders_json, src, Some(&file))?;
     let errors = &dumps.errors;
@@ -802,9 +801,8 @@ fn every_read_fsharp_core_signature_is_the_type_fcs_gives_it() {
             );
         }
     }
-    let path = temp_fs_file("operators_signatures", &src);
+    let path = virtual_source("operators_signatures", &src);
     let json = invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let (fcs, errors) = parse_fcs_binder_types_with_errors(&json, &src);
     // FS0417 rejects a first-class `reraise` after inference
     // (`PostInferenceChecks.CheckValRef`), which leaves its type standing.

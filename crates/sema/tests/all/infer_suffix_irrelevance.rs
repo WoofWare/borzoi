@@ -92,7 +92,7 @@ use borzoi_sema::{
     SyntaxRecovery, infer_file, resolve_file,
 };
 
-use crate::common::{GradedDumps, env_usize_or, full_bcl_env, temp_fs_file, try_invoke_fcs_dump};
+use crate::common::{GradedDumps, env_usize_or, full_bcl_env, try_invoke_fcs_dump, virtual_source};
 use crate::infer_local_let_diff::{
     Gen as LetGen, HEADER, Kind, Rng, T, TYPES, Var, header_vars, params,
 };
@@ -845,10 +845,9 @@ fn fcs_graded(files: usize, with_holes: bool) -> (Vec<Violation>, Tally, usize) 
         let program = Program::build(bases_for(seed), with_holes);
         let inferred = infer_program(&program);
         tally.see(&program, &inferred);
-        let path = temp_fs_file("infer_suffix", &program.src);
+        let path = virtual_source("infer_suffix", &program.src);
         let jsons = try_invoke_fcs_dump("types", &path)
             .and_then(|t| try_invoke_fcs_dump("binder-types", &path).map(|b| (t, b)));
-        let _ = std::fs::remove_file(&path);
         let Ok((types_json, binders_json)) = jsons else {
             uncheckable += 1;
             continue;

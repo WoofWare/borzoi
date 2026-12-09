@@ -97,7 +97,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use crate::common::fsharp_member_corpus::{Corpus, Site, corpus};
 use crate::common::{
     ensure_fsharp_core_dll, ensure_fsharp_member_corpus_built, ensure_system_runtime_dll,
-    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses, temp_fs_file,
+    invoke_fcs_dump_with_refs, parse_fcs_types_with_errors, parse_fcs_uses, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -247,10 +247,9 @@ fn run() -> Run {
         }
     }
 
-    let path = temp_fs_file("fsharp_member", &corpus.probe);
+    let path = virtual_source("fsharp_member", &corpus.probe);
     let uses_json = invoke_fcs_dump_with_refs("uses", &path, &[dll]);
     let types_json = invoke_fcs_dump_with_refs("types", &path, &[dll]);
-    let _ = std::fs::remove_file(&path);
     let (fcs_types, type_errors) = parse_fcs_types_with_errors(&types_json, &corpus.probe);
     let error_lines: HashSet<usize> = type_errors.iter().map(|e| e.line as usize).collect();
 

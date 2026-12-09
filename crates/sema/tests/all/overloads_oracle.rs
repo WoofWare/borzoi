@@ -11,13 +11,12 @@
 //! (`isOverloadedMember` undercounts), and tolerate a **missing** call node
 //! (out-arg/tuple-return folding can erase it — probe P12).
 
-use crate::common::{FcsCall, invoke_fcs_dump, parse_fcs_overloads, temp_fs_file};
+use crate::common::{FcsCall, invoke_fcs_dump, parse_fcs_overloads, virtual_source};
 
 /// Type-check `src` as a script and return the call nodes FCS elaborated.
 fn overloads(label: &str, src: &str) -> Vec<FcsCall> {
-    let path = temp_fs_file(label, src);
+    let path = virtual_source(label, src);
     let json = invoke_fcs_dump("overloads", &path);
-    let _ = std::fs::remove_file(&path);
     parse_fcs_overloads(&json, src)
 }
 

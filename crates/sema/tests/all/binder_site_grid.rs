@@ -27,7 +27,6 @@
 //! what it asserts about us is checked against us.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -41,9 +40,9 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    census_oracle_binders, census_oracle_uses, full_bcl_env, invoke_fcs_dump_census,
-    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project, temp_fs_file,
-    temp_fs_tree, unmodelled_project_binder_failures,
+    PathOpSources, VirtualSource, census_oracle_binders, census_oracle_uses, full_bcl_env,
+    invoke_fcs_dump_census, invoke_fcs_dump_project_with_refs, parse_census_jsonl,
+    parse_fcs_uses_project, unmodelled_project_binder_failures, virtual_source, virtual_tree,
 };
 use crate::resolve_signatures::project;
 
@@ -890,14 +889,11 @@ fn pinned(status: Status) -> &'static str {
 #[test]
 fn every_binding_construct_is_known_to_the_walk() {
     let cells = cells();
-    let paths: Vec<PathBuf> = cells
+    let paths: Vec<VirtualSource> = cells
         .iter()
-        .map(|c| temp_fs_file(&format!("binder_{}_{}", c.row.id, c.variant), &c.src))
+        .map(|c| virtual_source(&format!("binder_{}_{}", c.row.id, c.variant), &c.src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&paths)));
     assert_eq!(census.len(), cells.len(), "one census line per cell");
 
     let mut failures: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -1064,14 +1060,11 @@ const SCOPE_CASES: &[(&str, &str)] = &[
 
 #[test]
 fn binder_scopes_agree_with_fcs() {
-    let paths: Vec<PathBuf> = SCOPE_CASES
+    let paths: Vec<VirtualSource> = SCOPE_CASES
         .iter()
-        .map(|(id, src)| temp_fs_file(&format!("binder_scope_{id}"), src))
+        .map(|(id, src)| virtual_source(&format!("binder_scope_{id}"), src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&paths)));
     let mut failures = Vec::new();
     for ((id, src), file) in SCOPE_CASES.iter().zip(&census) {
         if !file.ok || file.has_check_errors {
@@ -1155,10 +1148,9 @@ const PROJECT_SCOPE_CASES: &[(&str, Files)] = &[
 fn binders_declined_in_one_file_stay_declined_in_the_next() {
     let mut failures = Vec::new();
     for (id, files) in PROJECT_SCOPE_CASES {
-        let (root, written) = temp_fs_tree(&format!("binder_project_{id}"), files);
-        let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-        let _ = std::fs::remove_dir_all(&root);
+        let (_, written) = virtual_tree(&format!("binder_project_{id}"), files);
+        let fcs =
+            parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&written, &[]), &written);
         let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
         if !errors.is_empty() {
             failures.push(format!("{id}: FCS rejects it: {errors:?}"));
@@ -1171,7 +1163,7 @@ fn binders_declined_in_one_file_stay_declined_in_the_next() {
                     .into_iter()
                     .map(|f| format!("[{env_name}] {f}")),
             );
-            for (i, (path, _)) in written.iter().enumerate() {
+            for (i, path) in written.iter().map(VirtualSource::path).enumerate() {
                 let Some(file) = fcs.iter().find(|f| f.path.file_name() == path.file_name()) else {
                     continue;
                 };
@@ -1192,7 +1184,10 @@ fn binders_declined_in_one_file_stay_declined_in_the_next() {
                     let ours = match res {
                         Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
                             proj.item_def(res).map(|(f, d)| {
-                                (written[f].0.file_name().map(ToOwned::to_owned), d.range)
+                                (
+                                    written[f].path().file_name().map(ToOwned::to_owned),
+                                    d.range,
+                                )
                             })
                         }
                         _ => proj
@@ -1279,17 +1274,16 @@ const MUST_COMMIT_CASES: &[(&str, Files, &str)] = &[
 fn possible_cases_decline_only_what_they_can_capture() {
     let mut failures = Vec::new();
     for (id, files, name) in MUST_COMMIT_CASES {
-        let (root, written) = temp_fs_tree(&format!("binder_must_{id}"), files);
-        let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-        let _ = std::fs::remove_dir_all(&root);
+        let (_, written) = virtual_tree(&format!("binder_must_{id}"), files);
+        let fcs =
+            parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&written, &[]), &written);
         let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
         if !errors.is_empty() {
             failures.push(format!("{id}: FCS rejects it: {errors:?}"));
             continue;
         }
         let last = written.len() - 1;
-        let src = &written[last].1;
+        let src = written[last].text();
         let at = src.rfind(name).expect("the probed name");
         let range = TextRange::new(
             u32::try_from(at).unwrap().into(),
@@ -1297,7 +1291,7 @@ fn possible_cases_decline_only_what_they_can_capture() {
         );
         let file = fcs
             .iter()
-            .find(|f| f.path.file_name() == written[last].0.file_name())
+            .find(|f| f.path.file_name() == written[last].path().file_name())
             .expect("the probe file's uses");
         let decl = file
             .uses
@@ -1311,13 +1305,18 @@ fn possible_cases_decline_only_what_they_can_capture() {
             }
             let proj = resolve_project_files(&project(files), env);
             let ours = match proj.file(last).resolution_at(range) {
-                Some(res @ Resolution::Item(_)) => proj
-                    .item_def(res)
-                    .map(|(f, d)| (written[f].0.file_name().map(ToOwned::to_owned), d.range)),
-                Some(res @ Resolution::Local(_)) => proj
-                    .file(last)
-                    .resolved_def(res)
-                    .map(|d| (written[last].0.file_name().map(ToOwned::to_owned), d.range)),
+                Some(res @ Resolution::Item(_)) => proj.item_def(res).map(|(f, d)| {
+                    (
+                        written[f].path().file_name().map(ToOwned::to_owned),
+                        d.range,
+                    )
+                }),
+                Some(res @ Resolution::Local(_)) => proj.file(last).resolved_def(res).map(|d| {
+                    (
+                        written[last].path().file_name().map(ToOwned::to_owned),
+                        d.range,
+                    )
+                }),
                 other => {
                     failures.push(format!("{id} [{env_name}]: the probe gave {other:?}"));
                     continue;

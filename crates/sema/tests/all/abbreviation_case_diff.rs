@@ -8,10 +8,9 @@
 //! committed to anything but FCS's declaration, and committed to the module
 //! value wherever the target certainly names a type.
 
-use std::path::PathBuf;
-
 use crate::common::{
-    CensusDecl, census_resolve_uses, invoke_fcs_dump_census, parse_census_jsonl, temp_fs_file,
+    CensusDecl, PathOpSources, VirtualSource, census_resolve_uses, invoke_fcs_dump_census,
+    parse_census_jsonl, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -42,14 +41,11 @@ fn abbreviation_targets_shadow_values_as_fcs_does() {
             programs.push((*label, rqa, *names_type, src));
         }
     }
-    let paths: Vec<PathBuf> = programs
+    let sources: Vec<VirtualSource> = programs
         .iter()
-        .map(|(_, _, _, src)| temp_fs_file("abbreviation_case", src))
+        .map(|(_, _, _, src)| virtual_source("abbreviation_case", src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     let mut failures = Vec::new();
     let mut graded = 0usize;
     for ((label, rqa, names_type, src), file) in programs.iter().zip(&census) {

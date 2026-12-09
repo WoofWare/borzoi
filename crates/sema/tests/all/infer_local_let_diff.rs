@@ -38,7 +38,7 @@ use borzoi_sema::FcsRange as _;
 use std::collections::HashSet;
 
 use crate::common::{
-    GradedDumps, full_bcl_env, invoke_fcs_dump, temp_fs_file, try_invoke_fcs_dump,
+    GradedDumps, full_bcl_env, invoke_fcs_dump, try_invoke_fcs_dump, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{
@@ -147,7 +147,7 @@ fn check_parsed(
         &borzoi_sema::PrecedingTypes::default(),
     );
 
-    let path = temp_fs_file("infer_local_let", source);
+    let path = virtual_source("infer_local_let", source);
     // A recovered file may be one FCS's own recovery cannot check; a clean
     // one must be checkable.
     let oracle = |op: &str| {
@@ -158,7 +158,6 @@ fn check_parsed(
         }
     };
     let jsons = oracle("types").zip(oracle("binder-types"));
-    let _ = std::fs::remove_file(&path);
     let (types_json, binders_json) = jsons?;
     // A declaration FCS could not convert reports no node at all, so nothing
     // inside it is graded.
@@ -1714,9 +1713,8 @@ fn generated_ill_typed_programs_commit_only_what_fcs_kept() {
         }
         // FCS aborts the whole file on some of these (no implementation
         // file); such a file grades nothing, and is counted.
-        let path = temp_fs_file("infer_local_let_ill_typed_probe", &src);
+        let path = virtual_source("infer_local_let_ill_typed_probe", &src);
         let checkable = try_invoke_fcs_dump("types", &path);
-        let _ = std::fs::remove_file(&path);
         if let Err(e) = checkable {
             if std::env::var_os("BORZOI_SHOW_UNCHECKABLE").is_some() {
                 eprintln!("uncheckable: {e}\n{src}");
@@ -1828,9 +1826,8 @@ fn generated_ill_typed_programs_with_a_shared_type_variable_commit_only_what_fcs
         }
         // FCS aborts the whole file on some of these (no implementation
         // file); such a file grades nothing, and is counted.
-        let path = temp_fs_file("infer_local_let_typar_probe", &src);
+        let path = virtual_source("infer_local_let_typar_probe", &src);
         let checkable = try_invoke_fcs_dump("types", &path);
-        let _ = std::fs::remove_file(&path);
         if let Err(e) = checkable {
             if std::env::var_os("BORZOI_SHOW_UNCHECKABLE").is_some() {
                 eprintln!("uncheckable: {e}\n{src}");

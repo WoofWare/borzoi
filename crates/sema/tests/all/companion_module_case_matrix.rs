@@ -41,7 +41,9 @@ use borzoi_sema::{
     qualified_names, resolve_project_files,
 };
 
-use crate::common::{invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree};
+use crate::common::{
+    VirtualSource, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, virtual_tree,
+};
 use crate::resolve_signatures::source_file;
 
 /// What sits next to `type Kind` in `module ForAnalyzer`.
@@ -220,9 +222,8 @@ fn companion_module_case_matrix_agrees_with_fcs() {
         files.push(("ForAnalyzer.fs", src.as_str()));
         let probe_idx = files.len() - 1;
 
-        let (root, written) = temp_fs_tree("companion_case", &files);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
+        let (_, written) = virtual_tree("companion_case", &files);
+        let json = invoke_fcs_dump_project_with_refs(&written, &[]);
         let fcs_files = parse_fcs_uses_project(&json, &written);
 
         let recoveries: Vec<SyntaxRecovery> = files
@@ -230,7 +231,7 @@ fn companion_module_case_matrix_agrees_with_fcs() {
             .map(|(_, s)| SyntaxRecovery::of(&parse(s)))
             .collect();
         let srcs: Vec<SourceFile> = files.iter().map(|(rel, s)| source_file(rel, s)).collect();
-        let full_paths: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+        let full_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
         let qnofs = qualified_names(&srcs, &full_paths);
         let input: Vec<ProjectFile> = srcs
             .into_iter()
@@ -252,10 +253,10 @@ fn companion_module_case_matrix_agrees_with_fcs() {
         );
 
         // FCS's verdict for the whole `Kind.ArrayFold` span.
-        let by_index: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
+        let by_index: Vec<&Path> = written.iter().map(VirtualSource::path).collect();
         let fcs_probe = fcs_files
             .iter()
-            .find(|f| f.path.file_name() == written[probe_idx].0.file_name())
+            .find(|f| f.path.file_name() == written[probe_idx].path().file_name())
             .expect("FCS reported uses for the probe file");
         let fcs = fcs_probe
             .uses
@@ -271,7 +272,6 @@ fn companion_module_case_matrix_agrees_with_fcs() {
             });
 
         let ours = our_verdict(&proj, probe_idx, span);
-        let _ = std::fs::remove_dir_all(&root);
 
         match (&ours, &fcs) {
             // Certain-implies-exact: a commitment must be FCS's exact site.

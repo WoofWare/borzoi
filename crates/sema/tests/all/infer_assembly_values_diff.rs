@@ -36,7 +36,7 @@ use std::collections::HashMap;
 use crate::common::module_value_corpus::{self, MODULE, NS, OPS_MODULE, Rejection, SHAPES, Shape};
 use crate::common::{
     full_bcl_env, invoke_fcs_dump_with_refs, module_value_fixture_env, module_value_fixture_refs,
-    parse_fcs_binder_types_with_errors, temp_fs_file,
+    parse_fcs_binder_types_with_errors, virtual_source,
 };
 use crate::infer_operators_diff::{
     Defs, Row, argument_check_file, check_in, ordered_pair_grid, pipe_grid,
@@ -546,9 +546,8 @@ fn every_admitted_shape_reads_as_the_type_fcs_gives_it() {
         binders.push((shape, (start, start + prefix.len() - "let  () = ".len())));
         src.push_str(&format!("{prefix}{MODULE}.{}\n", shape.name));
     }
-    let path = temp_fs_file("module_value_readings", &src);
+    let path = virtual_source("module_value_readings", &src);
     let json = invoke_fcs_dump_with_refs("binder-types", &path, &module_value_fixture_refs());
-    let _ = std::fs::remove_file(&path);
     let (fcs, errors) = parse_fcs_binder_types_with_errors(&json, &src);
     let erroring: Vec<u32> = errors.iter().map(|e| e.line).collect();
     let mut wrong = Vec::new();
@@ -1075,9 +1074,8 @@ fn every_admitted_fsharp_core_module_value_is_the_type_fcs_gives_it() {
         "vacuous: only {} FSharp.Core values read",
         rows.len()
     );
-    let path = temp_fs_file("core_values", &src);
+    let path = virtual_source("core_values", &src);
     let json = invoke_fcs_dump_with_refs("binder-types", &path, &[]);
-    let _ = std::fs::remove_file(&path);
     let (fcs, errors) = parse_fcs_binder_types_with_errors(&json, &src);
     let erroring: std::collections::HashSet<u32> = errors.iter().map(|e| e.line).collect();
     let mut wrong = Vec::new();
