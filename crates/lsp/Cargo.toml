@@ -15,6 +15,10 @@ borzoi-sema.workspace = true
 # The verdicts `borzoi-msbuild` publishes, and the served build's formed from them
 # (`workspace::EvaluatedProject`).
 borzoi-verdict.workspace = true
+# The binary's hostfxr helper (`src/hostfxr_helper.rs`): its private channels,
+# and its `dlopen`/`dlsym` of a `libhostfxr`, the one call it makes into native
+# code.
+libc.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
 # `server::buffer_input`'s bounded channel, the type `lsp-server`'s

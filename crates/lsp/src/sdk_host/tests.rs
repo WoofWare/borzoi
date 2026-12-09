@@ -230,3 +230,20 @@ proptest! {
 fn an_unknown_record_is_no_answer() {
     assert!(parse_answer(b"X").unwrap_err().contains("no kind"));
 }
+
+/// A helper, library, `exe_dir` or `working_dir` named by a relative path is
+/// never asked about.
+#[test]
+fn a_relative_path_is_not_asked_about() {
+    let absolute = std::path::Path::new("/nonexistent");
+    let relative = std::path::Path::new("nonexistent");
+    for at in 0..4 {
+        let mut paths = [absolute; 4];
+        paths[at] = relative;
+        let result = ask_hostfxr(paths[0], paths[1], paths[2], paths[3]);
+        assert!(
+            matches!(&result, Err(why) if why.contains("relative")),
+            "{at}: {result:?}"
+        );
+    }
+}

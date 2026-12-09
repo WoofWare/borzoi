@@ -8,7 +8,20 @@ use borzoi::server::{
 use lsp_server::Connection;
 use lsp_types::InitializeParams;
 
+#[cfg(unix)]
+mod hostfxr_helper;
+
 fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
+    // Re-run as the hostfxr helper (`hostfxr_helper`), the binary does that
+    // alone and exits.
+    #[cfg(unix)]
+    {
+        let mut args = std::env::args_os().skip(1);
+        if args.next().as_deref() == Some(std::ffi::OsStr::new(borzoi::sdk_host::HELPER_SUBCOMMAND))
+        {
+            std::process::exit(hostfxr_helper::main(args.collect()));
+        }
+    }
     // Held until the end of `main`; on drop it flushes buffered spans. A no-op
     // unless built with `--features otel`.
     let _telemetry = borzoi::telemetry::init();
