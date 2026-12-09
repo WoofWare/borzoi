@@ -32,11 +32,10 @@
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
-use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, full_bcl_env, invoke_fcs_dump_census, parse_census_jsonl,
-    temp_fs_file,
+    CensusDecl, PathOpSources, VirtualSource, census_resolve_uses, full_bcl_env,
+    invoke_fcs_dump_census, parse_census_jsonl, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -641,14 +640,11 @@ fn a_same_file_qualifier_of_any_depth_agrees_with_fcs() {
             .iter()
             .flat_map(|&(label, written, src)| shape(label, written, src)),
     );
-    let paths: Vec<PathBuf> = programs
+    let sources: Vec<VirtualSource> = programs
         .iter()
-        .map(|p| temp_fs_file("type_qualified_prefix", &p.src))
+        .map(|p| virtual_source("type_qualified_prefix", &p.src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut wrong = Vec::new();
@@ -840,7 +836,6 @@ const CROSS_FILE: &[(&str, &str, &str)] = &[
 fn a_root_head_beside_an_earlier_file_agrees_with_fcs() {
     use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project};
     use borzoi_sema::resolve_project;
-    use std::path::Path;
 
     let mut wrong = Vec::new();
     let mut control_commits = 0;
@@ -869,26 +864,17 @@ fn a_root_head_beside_an_earlier_file_agrees_with_fcs() {
                 format!("namespace Alpha\n\n{decls}")
             };
             let later = format!("{head}\nnamespace Client\n\nmodule Use =\n{use_src}");
-            let written: Vec<(PathBuf, String)> = [earlier, later.as_str()]
+            let written: Vec<VirtualSource> = [earlier, later.as_str()]
                 .iter()
                 .enumerate()
-                .map(|(i, src)| {
-                    (
-                        temp_fs_file(&format!("ns_head_{label}_{i}"), src),
-                        (*src).to_string(),
-                    )
-                })
+                .map(|(i, src)| virtual_source(&format!("ns_head_{label}_{i}"), src))
                 .collect();
-            let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-            let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project(&paths), &written);
+            let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project(&written), &written);
             let asts: Vec<ImplFile> = written
                 .iter()
-                .map(|(_, s)| ImplFile::cast(parse(s).root).expect("impl file"))
+                .map(|s| ImplFile::cast(parse(s.text()).root).expect("impl file"))
                 .collect();
             let proj = resolve_project(&asts, full_bcl_env());
-            for (p, _) in &written {
-                let _ = std::fs::remove_file(p);
-            }
             let path = format!("{qualifier}.Color.Red");
             let start = later.rfind(&path).expect("the use");
             let range = range_of(start, start + path.len());
@@ -907,13 +893,13 @@ fn a_root_head_beside_an_earlier_file_agrees_with_fcs() {
             let root = if root { "root module" } else { "namespace" };
             let later_fcs = fcs
                 .iter()
-                .find(|f| f.path.file_name() == written[1].0.file_name())
+                .find(|f| f.path.file_name() == written[1].path().file_name())
                 .expect("FCS checked the later file");
             let agrees = later_fcs.uses.iter().any(|u| {
                 u.end == usize::from(range.end())
                     && !u.is_from_definition
                     && u.decl.as_ref().is_some_and(|d| {
-                        d.file.file_name() == written[our_file].0.file_name()
+                        d.file.file_name() == written[our_file].path().file_name()
                             && range_of(d.start, d.end) == our_range
                     })
             });

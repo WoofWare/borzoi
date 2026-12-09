@@ -141,7 +141,7 @@ use std::fmt::Write as _;
 
 use crate::common::{
     ensure_constrained_fixture_built, invoke_fcs_dump_with_refs,
-    parse_fcs_binder_types_with_errors, temp_fs_file,
+    parse_fcs_binder_types_with_errors, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -633,13 +633,12 @@ fn run_chunk(chunk_index: usize, anns: &[Ann]) -> Vec<Row> {
         })
         .collect();
 
-    let path = temp_fs_file(&format!("ann_sweep{chunk_index}"), &src);
+    let path = virtual_source(&format!("ann_sweep{chunk_index}"), &src);
     // The oracle reads exactly our reference set: a head only one side can see
     // would decline for want of the assembly rather than for anything a guard
     // decided, and assert nothing.
     let json =
         invoke_fcs_dump_with_refs("binder-types", &path, &[ensure_constrained_fixture_built()]);
-    let _ = std::fs::remove_file(&path);
     let (fcs, errors) = parse_fcs_binder_types_with_errors(&json, &src);
 
     // FCS's binder records keyed by the line they sit on: the harness knows which
@@ -978,12 +977,11 @@ fn an_alias_and_its_expansion_render_identically() {
         }
     }
 
-    let path = temp_fs_file("alias_invariance", &src);
+    let path = virtual_source("alias_invariance", &src);
     // No fixture head appears in this property's source, but the oracle is
     // handed the same reference set as the sweep so the two cannot drift.
     let json =
         invoke_fcs_dump_with_refs("binder-types", &path, &[ensure_constrained_fixture_built()]);
-    let _ = std::fs::remove_file(&path);
     let (fcs, errors) = parse_fcs_binder_types_with_errors(&json, &src);
     // A `let f (p : T) = ()` line carries two binders, `f` and `p`; the parameter
     // is the narrower range, so prefer it.

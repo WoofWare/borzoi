@@ -39,7 +39,9 @@ use borzoi_sema::{
     resolve_project_files_prefix,
 };
 
-use crate::common::{invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree};
+use crate::common::{
+    VirtualSource, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, virtual_tree,
+};
 
 /// Parse one Compile item under the grammar its path selects and wrap it.
 pub(crate) fn source_file(path: &str, src: &str) -> SourceFile {
@@ -748,10 +750,9 @@ pub(crate) struct SigProject {
 /// signature-aware fold, and assert certain-implies-exact plus the expected
 /// agreement count.
 pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
-    let (root, written) = temp_fs_tree(p.label, &p.files);
-    let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
+    let (_, written) = virtual_tree(p.label, &p.files);
 
-    let json = invoke_fcs_dump_project_with_refs(&paths, &p.refs);
+    let json = invoke_fcs_dump_project_with_refs(&written, &p.refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
 
     let srcs: Vec<SourceFile> = p
@@ -760,7 +761,7 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
         .zip(&written)
         .map(|((rel, src), _)| source_file(rel, src))
         .collect();
-    let full_paths: Vec<PathBuf> = written.iter().map(|(path, _)| path.clone()).collect();
+    let full_paths: Vec<PathBuf> = written.iter().map(|s| s.path().to_path_buf()).collect();
     let qnofs = qualified_names(&srcs, &full_paths);
     let input: Vec<ProjectFile> = srcs
         .into_iter()
@@ -774,11 +775,10 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
     };
     let proj = resolve_project_files(&input, &env);
 
-    let _ = std::fs::remove_dir_all(&root);
-
     // FCS-side hiding really fired: no use whose text matches a
     // `fcs_must_not_declare` entry may carry an in-project decl.
-    for (path, src) in &written {
+    for source in &written {
+        let (path, src) = (source.path(), source.text());
         let Some(fu) = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())
@@ -799,7 +799,7 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
     }
 
     let mut cross_file_agreed = 0usize;
-    for (i, (path, _)) in written.iter().enumerate() {
+    for (i, path) in written.iter().map(VirtualSource::path).enumerate() {
         let Some(fu) = fcs_files
             .iter()
             .find(|f| f.path.file_name() == path.file_name())
@@ -833,7 +833,7 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
                         }
                         _ => (i, rf.resolved_def(res).expect("local def").range),
                     };
-                    let def_path = &written[def_idx].0;
+                    let def_path = written[def_idx].path();
                     assert_eq!(
                         def_path.file_name(),
                         decl.file.file_name(),
@@ -1177,12 +1177,10 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                         if collision { "reflib" } else { "plain" }
                     )
                     .to_lowercase();
-                    let (root, written) = temp_fs_tree(&label, &row_refs);
-                    let paths: Vec<&Path> =
-                        written.iter().map(|(path, _)| path.as_path()).collect();
+                    let (_, written) = virtual_tree(&label, &row_refs);
                     let refs: Vec<&Path> = if collision { vec![reflib] } else { vec![] };
 
-                    let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
+                    let json = invoke_fcs_dump_project_with_refs(&written, &refs);
                     let fcs_files = parse_fcs_uses_project(&json, &written);
 
                     let srcs: Vec<SourceFile> = row_refs
@@ -1191,7 +1189,7 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                         .map(|((rel, src), _)| source_file(rel, src))
                         .collect();
                     let full_paths: Vec<PathBuf> =
-                        written.iter().map(|(path, _)| path.clone()).collect();
+                        written.iter().map(|s| s.path().to_path_buf()).collect();
                     let qnofs = qualified_names(&srcs, &full_paths);
                     let input: Vec<ProjectFile> = srcs
                         .into_iter()
@@ -1207,11 +1205,9 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                     };
                     let proj = resolve_project_files(&input, env);
 
-                    let _ = std::fs::remove_dir_all(&root);
-
                     // The Use.fs slot is always last.
                     let use_idx = written.len() - 1;
-                    let (use_path, use_source) = &written[use_idx];
+                    let (use_path, use_source) = (written[use_idx].path(), written[use_idx].text());
                     let fcs_use_file = fcs_files
                         .iter()
                         .find(|f| f.path.file_name() == use_path.file_name());
@@ -1262,7 +1258,7 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                                             ),
                                         };
                                         assert_eq!(
-                                            written[def_idx].0.file_name(),
+                                            written[def_idx].path().file_name(),
                                             decl.file.file_name(),
                                             "{what}: wrong declaring file"
                                         );
@@ -1393,14 +1389,12 @@ fn assembly_fall_through_agrees_with_fcs() {
 
     // And the FCS side of the screen premise: `shown` declares in the .fsi
     // (in-project), `bar` in RefLib — re-assert directly for loudness.
-    let (root, written) = temp_fs_tree("sigdiff_reflib_premise", &p.files);
-    let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
-    let json = invoke_fcs_dump_project_with_refs(&paths, &p.refs);
+    let (_, written) = virtual_tree("sigdiff_reflib_premise", &p.files);
+    let json = invoke_fcs_dump_project_with_refs(&written, &p.refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
     let use_file = fcs_files
         .iter()
-        .find(|f| f.path.file_name() == written[2].0.file_name())
+        .find(|f| f.path.file_name() == written[2].path().file_name())
         .expect("FCS uses for Use.fs");
     let shown = use_file
         .uses
@@ -1409,7 +1403,7 @@ fn assembly_fall_through_agrees_with_fcs() {
         .expect("FCS resolves shown in-project");
     assert_eq!(
         shown.decl.as_ref().unwrap().file.file_name(),
-        written[0].0.file_name(),
+        written[0].path().file_name(),
         "FCS binds sig-exposed shown to the .fsi even with the RefLib collision"
     );
     let bar = use_file
@@ -1588,10 +1582,9 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
     ];
     let mut failures = Vec::new();
     for (label, files, probe, fcs_declares_in, expected) in rows {
-        let (root, written) = temp_fs_tree("rooted_sig_screen", &files);
-        let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
-        let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-        let _ = std::fs::remove_dir_all(&root);
+        let (_, written) = virtual_tree("rooted_sig_screen", &files);
+        let fcs =
+            parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&written, &[]), &written);
         let errors: Vec<_> = fcs.iter().flat_map(|f| &f.errors).collect();
         assert!(
             errors.is_empty(),
@@ -1604,7 +1597,7 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
         let probe_range = span(start, start + probe.len());
         let uses = &fcs
             .iter()
-            .find(|f| f.path.file_name() == written[last].0.file_name())
+            .find(|f| f.path.file_name() == written[last].path().file_name())
             .expect("FCS's uses of the graded file")
             .uses;
         assert!(
@@ -1627,10 +1620,10 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
                 Resolution::Deferred(_) => continue,
                 Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj
                     .item_def(*res)
-                    .map(|(idx, def)| (written[idx].0.file_name(), def.range)),
+                    .map(|(idx, def)| (written[idx].path().file_name(), def.range)),
                 _ => file
                     .resolved_def(*res)
-                    .map(|def| (written[last].0.file_name(), def.range)),
+                    .map(|def| (written[last].path().file_name(), def.range)),
             };
             let agrees = uses.iter().any(|u| {
                 span(u.start, u.end) == *range

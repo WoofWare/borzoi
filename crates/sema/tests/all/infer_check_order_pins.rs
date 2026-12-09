@@ -29,7 +29,7 @@ use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::{PrecedingTypes, ProjectItems, SyntaxRecovery, infer_file, resolve_file};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
-use crate::common::{GradedDumps, full_bcl_env, invoke_fcs_dump, temp_fs_file};
+use crate::common::{GradedDumps, full_bcl_env, invoke_fcs_dump, virtual_source};
 
 /// The shared header: the functions the cases apply. `singleton` is
 /// `List.singleton`'s application rather than `[x]`, a list expression
@@ -323,10 +323,9 @@ fn checking_order_cases_are_pinned() {
     let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
     let inferred = infer_file(&file, &resolved, env, &PrecedingTypes::default());
 
-    let path = temp_fs_file("infer_check_order_pins", &src);
+    let path = virtual_source("infer_check_order_pins", &src);
     let types_json = invoke_fcs_dump("types", &path);
     let binders_json = invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let dumps = GradedDumps::read(&types_json, &binders_json, &src, Some(&file))
         .expect("every declaration placed");
 

@@ -31,16 +31,15 @@
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
 use borzoi_sema::test_support::binder_completeness::{BinderVerdict, binder_verdict};
-use std::path::Path;
 
 use borzoi_sema::{
     AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file, resolve_project_files,
 };
 
 use crate::common::{
-    census_oracle_binders, census_oracle_uses, full_bcl_env, invoke_fcs_dump_census,
+    PathOpSources, census_oracle_binders, census_oracle_uses, full_bcl_env, invoke_fcs_dump_census,
     invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project,
-    project_oracle_binders, temp_fs_file, temp_fs_tree, unmodelled_project_binder_failures,
+    project_oracle_binders, unmodelled_project_binder_failures, virtual_source, virtual_tree,
 };
 use crate::resolve_signatures::project;
 
@@ -181,12 +180,9 @@ fn binders_under_an_unresolved_head_follow_fcs() {
     let cells: Vec<_> = CELLS.iter().map(|c| (c, materialise(c.template))).collect();
     let paths: Vec<_> = cells
         .iter()
-        .map(|(c, (src, ..))| temp_fs_file(&format!("unresolved_head_{}", c.id), src))
+        .map(|(c, (src, ..))| virtual_source(&format!("unresolved_head_{}", c.id), src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&paths)));
     assert_eq!(census.len(), cells.len(), "one census line per cell");
     let env = AssemblyEnv::default();
 
@@ -599,12 +595,10 @@ fn check_project_cell(
     let uses: Vec<TextRange> = uses.iter().map(shift).collect();
     let mut files: Vec<(&str, &str)> = earlier.to_vec();
     files.push(("NamesakeUse.fs", &src));
-    let (root, written) = temp_fs_tree(&format!("namesake_head_{id}"), &files);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-    let _ = std::fs::remove_dir_all(&root);
+    let (_, written) = virtual_tree(&format!("namesake_head_{id}"), &files);
+    let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&written, &[]), &written);
     let last = written.len() - 1;
-    let use_file = written[last].0.file_name();
+    let use_file = written[last].path().file_name();
     let file = fcs
         .iter()
         .find(|f| f.path.file_name() == use_file)

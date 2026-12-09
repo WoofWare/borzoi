@@ -41,9 +41,25 @@ use borzoi_cst::parser::{DiagnosticClass, FileKind, Parse, ParseOptions, parse_w
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange, TextSize};
 use borzoi_sema::{ProjectItems, SyntaxRecovery, infer_file, resolve_file};
 
-use crate::common::{
-    FcsTypeMap, GradedDumps, full_bcl_env, invoke_fcs_dump_at_langversion, temp_fs_file,
-};
+use crate::common::{FcsTypeMap, GradedDumps, full_bcl_env, invoke_fcs_dump_at_langversion};
+
+/// A fresh directory, removed when dropped, for [`on_disk`].
+fn fixture_dir() -> tempfile::TempDir {
+    tempfile::tempdir().expect("create a fixture directory")
+}
+
+/// `source` written to the file `name` in `dir`, spelt through no link. The
+/// oracle below [`crate::common::ORACLE_SUPPORT_FLOOR`] takes no source text,
+/// so these fixtures are checked from files.
+fn on_disk(dir: &tempfile::TempDir, name: &str, source: &str) -> std::path::PathBuf {
+    let path = dir
+        .path()
+        .canonicalize()
+        .expect("canonicalise the fixture directory")
+        .join(name);
+    std::fs::write(&path, source).expect("write a fixture source");
+    path
+}
 
 /// One source per feature, each binding an annotated `v` whose declaration
 /// holds the gated construct.
@@ -168,12 +184,12 @@ fn checked_only(feature: LanguageFeature) -> bool {
 /// FCS's expression and binder types for `source` checked at `lang`, with
 /// its check errors, and the codes of its parse errors.
 fn fcs(source: &str, lang: LanguageVersion) -> (GradedDumps, Vec<u32>) {
-    let path = temp_fs_file("infer_legality_pin", source);
+    let dir = fixture_dir();
+    let path = on_disk(&dir, "InferLegalityPin.fs", source);
     let lang = lang.to_string();
     let types = invoke_fcs_dump_at_langversion("types", &path, &lang);
     let binders = invoke_fcs_dump_at_langversion("binder-types", &path, &lang);
     let parse_errors = invoke_fcs_dump_at_langversion("parse-errors", &path, &lang);
-    let _ = std::fs::remove_file(&path);
     let parsed = parse_at(source, LanguageVersion::Preview);
     let file = ImplFile::cast(parsed.root).expect("impl file");
     let dumps = GradedDumps::read(&types, &binders, source, Some(&file)).expect("placeable");
@@ -436,7 +452,8 @@ fn check_time_gates_report_what_fcs_checks_report() {
             .chain(source.match_indices('\n').map(|(i, _)| i + 1))
             .collect();
         let offset = |line: u64, col: u64| line_starts[line as usize - 1] + col as usize;
-        let path = temp_fs_file("check_time_gates", source);
+        let dir = fixture_dir();
+        let path = on_disk(&dir, "CheckTimeGates.fs", source);
         for lang in VERSIONS.into_iter().filter(|&v| v >= from) {
             let ours: BTreeSet<(usize, usize, String)> = parse_at(source, lang)
                 .errors
@@ -485,7 +502,6 @@ fn check_time_gates_report_what_fcs_checks_report() {
                 ));
             }
         }
-        let _ = std::fs::remove_file(&path);
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
     assert!(

@@ -14,9 +14,8 @@
 //! cells over primitive arguments must commit.
 
 use std::collections::BTreeMap;
-use std::path::Path;
 
-use crate::common::{GradedDumps, invoke_fcs_dump_types_project_with_refs, temp_fs_tree};
+use crate::common::{GradedDumps, invoke_fcs_dump_types_project_with_refs, virtual_tree};
 use crate::resolve_terminal_abbreviation_diff::{env, fixture_dll};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -87,10 +86,8 @@ fn fsharp_core_abbreviations_bridge_as_fcs_names_them() {
     let mut rejected = Vec::new();
     let mut committed: BTreeMap<String, usize> = BTreeMap::new();
     for (label, src) in &programs {
-        let (root, written) = temp_fs_tree("fsharp_core_abbrev", &[("M.fs", src)]);
-        let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-        let dumps = invoke_fcs_dump_types_project_with_refs(&paths, &[fixture_dll()]);
-        let _ = std::fs::remove_dir_all(&root);
+        let (_, written) = virtual_tree("fsharp_core_abbrev", &[("M.fs", src)]);
+        let dumps = invoke_fcs_dump_types_project_with_refs(&written, &[fixture_dll()]);
         let parsed = parse(src);
         assert!(parsed.errors.is_empty(), "{label}: {:?}", parsed.errors);
         let recovery = SyntaxRecovery::of(&parsed);
@@ -163,10 +160,8 @@ fn fsharp_core_abbreviations_bridge_as_fcs_names_them() {
 #[test]
 fn a_parameter_permuting_abbreviation_from_another_assembly_declines() {
     let src = "module M\n\nopen AbbrevNominal\n\nlet p (x : swap<int, string>) = x\n";
-    let (root, written) = temp_fs_tree("swap_abbrev", &[("M.fs", src)]);
-    let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
-    let dumps = invoke_fcs_dump_types_project_with_refs(&paths, &[fixture_dll()]);
-    let _ = std::fs::remove_dir_all(&root);
+    let (_, written) = virtual_tree("swap_abbrev", &[("M.fs", src)]);
+    let dumps = invoke_fcs_dump_types_project_with_refs(&written, &[fixture_dll()]);
     let parsed = parse(src);
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("impl file");

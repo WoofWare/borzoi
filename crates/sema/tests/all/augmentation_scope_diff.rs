@@ -33,11 +33,9 @@
 //! with a proven scope, and must never be committed elsewhere where it does
 //! not ([`SUBSET_ROWS`], [`Host::must_commit`]).
 
-use std::path::PathBuf;
-
 use crate::common::{
-    CensusDecl, census_oracle_binders, census_resolve_uses, invoke_fcs_dump_census,
-    parse_census_jsonl, temp_fs_file, unmodelled_binder_failures,
+    CensusDecl, PathOpSources, VirtualSource, census_oracle_binders, census_resolve_uses,
+    invoke_fcs_dump_census, parse_census_jsonl, unmodelled_binder_failures, virtual_source,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -449,14 +447,11 @@ fn member_scopes_agree_with_fcs() {
             }
         }
     }
-    let paths: Vec<PathBuf> = programs
+    let sources: Vec<VirtualSource> = programs
         .iter()
-        .map(|(_, _, src)| temp_fs_file("augmentation_scope", src))
+        .map(|(_, _, src)| virtual_source("augmentation_scope", src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut rejected = Vec::new();
@@ -748,14 +743,11 @@ fn header_spellings_agree_with_fcs() {
             }
         }
     }
-    let paths: Vec<PathBuf> = cells
+    let sources: Vec<VirtualSource> = cells
         .iter()
-        .map(|(_, src)| temp_fs_file("augmentation_header", src))
+        .map(|(_, src)| virtual_source("augmentation_header", src))
         .collect();
-    let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
+    let census = parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Virtual(&sources)));
     assert_eq!(census.len(), cells.len(), "one census line per program");
 
     let mut failures = Vec::new();

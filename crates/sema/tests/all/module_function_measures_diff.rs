@@ -32,7 +32,7 @@ use std::collections::HashMap;
 use crate::common::measure_fn_corpus::{Corpus, MODULE, NS, POSITIONS, corpus};
 use crate::common::{
     FcsTypeMap, ensure_fsharp_core_dll, ensure_measure_fn_fixture_built, ensure_system_runtime_dll,
-    invoke_fcs_dump_with_refs, parse_fcs_binder_types_with_errors, temp_fs_file,
+    invoke_fcs_dump_with_refs, parse_fcs_binder_types_with_errors, virtual_source,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_sema::AssemblyEnv;
@@ -97,9 +97,8 @@ fn run() -> Run {
         })
         .collect();
 
-    let path = temp_fs_file("module_function_measures", &corpus.probe);
+    let path = virtual_source("module_function_measures", &corpus.probe);
     let json = invoke_fcs_dump_with_refs("binder-types", &path, &[fixture, base]);
-    let _ = std::fs::remove_file(&path);
     let (fcs, errors) = parse_fcs_binder_types_with_errors(&json, &corpus.probe);
     let errors = errors
         .into_iter()

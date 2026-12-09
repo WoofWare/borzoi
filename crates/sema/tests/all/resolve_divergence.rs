@@ -86,8 +86,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    B1_TAGS, Bucket, FileCensus, LineIndex, classify, env_usize_or, invoke_fcs_dump_census,
-    parse_census_jsonl,
+    B1_TAGS, Bucket, FileCensus, LineIndex, PathOpSources, classify, env_usize_or,
+    invoke_fcs_dump_census, parse_census_jsonl,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -267,7 +267,8 @@ fn regenerate_resolution_divergence_report() {
         all_files.len()
     );
 
-    let census: Vec<FileCensus> = parse_census_jsonl(&invoke_fcs_dump_census(&sample));
+    let census: Vec<FileCensus> =
+        parse_census_jsonl(&invoke_fcs_dump_census(PathOpSources::Files(&sample)));
 
     let mut report = Report::default();
     {
