@@ -117,7 +117,7 @@ crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
-crates/lsp/src/sdk_host/tests.rs	not-applicable	an in-memory codec: its generators are keys, byte-arbitrary values at the buffer's edges, and arbitrary or damaged byte strings, graded against the recorder that produces them; no name, file, environment or process boundary is crossed
+crates/lsp/src/sdk_host/tests.rs	draws	hostfxr_listing_names=name
 crates/lsp/src/semantic.rs	pending	3
 crates/lsp/src/server.rs	draws	uri_classifier_names=name
 crates/lsp/src/uri.rs	pending	3
@@ -145,6 +145,7 @@ crates/lsp/tests/all/parser_corpus_sweep.rs	pending	3
 crates/lsp/tests/all/path_equal_buffers.rs	draws	path_equal_buffers_source=source
 crates/lsp/tests/all/project_check_records.rs	draws	project_check_requests=wire
 crates/lsp/tests/all/restore_hostile_config_matrix.rs	pending	3
+crates/lsp/tests/all/sdk_host_answers.rs	not-applicable	its layouts are a closed product of slots (each global.json level's contents, version-named SDK entries and their shapes, the sdk and project links, host/fxr), every transition of each slot swept and each case held to the real hostfxr's answer; the slots are the dimension, so no value is drawn from a hostile alphabet, and hostile host/fxr names are sdk_host/tests.rs's census
 crates/lsp/tests/all/sdk_resolution_exactness_diff.rs	pending	3
 crates/lsp/tests/all/served_reference_grid.rs	not-applicable	crosses each reference diagnostic with every state of the closed reference-verdict enum, one witness project per state whose verdict is asserted first; the enum is the dimension, and the routes by which MSBuild input reaches each state are the msbuild reference differentials'
 crates/lsp/tests/all/syntactic_diagnostics_diff.rs	pending	3

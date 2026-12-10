@@ -212,6 +212,25 @@ use lsp_server::{Connection, Message, Notification, Request, RequestId, Response
 use lsp_types::{ClientCapabilities, Uri};
 use serde_json::{Value, json};
 
+// The server's hostfxr helper, so this binary serves as one, as `borzoi`
+// does, and measures the evaluations the server makes: every SDK pick is
+// confirmed with the install's hostfxr (`borzoi::sdk_discovery::HostCheck`).
+#[cfg(unix)]
+#[path = "../src/hostfxr_helper.rs"]
+mod hostfxr_helper;
+
+/// This binary, which serves as the hostfxr helper.
+fn hostfxr_helper() -> PathBuf {
+    std::env::current_exe().expect("this binary's own path")
+}
+
+/// A workspace that confirms SDK picks as the server's does.
+fn checked_workspace() -> Workspace {
+    let mut workspace = Workspace::new();
+    workspace.ask_hostfxr_in(hostfxr_helper());
+    workspace
+}
+
 // ---------------------------------------------------------------------------
 // Which thread is counted.
 // ---------------------------------------------------------------------------
@@ -1083,6 +1102,7 @@ impl Client {
             .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
                 let mut state = State::new();
+                state.workspace.ask_hostfxr_in(hostfxr_helper());
                 state.set_client_capabilities(mode.caps());
                 state.set_workspace_roots(vec![root]);
                 run_inbox(&server_side, inbox, state, None).expect("the server loop ends cleanly");
@@ -1516,7 +1536,7 @@ fn unrelated_changes(script: Script, unrelated: &Path, project: &Path) -> Vec<Pa
         Script::UnrelatedSave => vec![unrelated.to_path_buf()],
         Script::OwnSave | Script::OwnComment => vec![project.to_path_buf()],
         Script::UnrelatedBuild => {
-            let tfm = Workspace::new()
+            let tfm = checked_workspace()
                 .target_framework_for_project(unrelated)
                 .expect("the unrelated project names its target framework");
             ["bin", "obj"]
@@ -1985,6 +2005,8 @@ impl BlockedEditBand {
 }
 
 fn main() {
+    #[cfg(unix)]
+    hostfxr_helper::run_if_asked();
     CLIENT.set(true);
     let project = std::env::var_os("EDIT_COUNTS_PROJECT")
         .map(PathBuf::from)
@@ -2025,7 +2047,7 @@ fn main() {
 
     // The Compile order, read by an evaluator of the client's own (the
     // server's is not shared, and evaluating here costs the server nothing).
-    let compile: Vec<PathBuf> = Workspace::new()
+    let compile: Vec<PathBuf> = checked_workspace()
         .project(&project)
         .expect("the project evaluates")
         .items

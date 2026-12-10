@@ -2925,6 +2925,10 @@ fn world_dir() -> tempfile::TempDir {
 fn write_initial_disk(root: &Path, disk: &[(FileId, Content)]) {
     // The assets file's `packageFolders` entry must exist; nothing is in it.
     fs::create_dir_all(root.join("pkgs")).unwrap();
+    // The install's hostfxr, which confirms the SDK an SDK project picks
+    // there (`borzoi::sdk_discovery::HostCheck`), so the scripts that
+    // install SDKs grade a project that resolves one.
+    crate::common::hostfxr::host(&root.join("dotnet"));
     for (file, content) in disk {
         let path = root.join(file.rel());
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -4539,6 +4543,32 @@ fn console_out_world(assets_lib: Option<bool>, lib_dll: Option<LibDll>) -> Vec<(
         disk.push((FileId::LibDll, Content::LibDll(lib_dll)));
     }
     disk
+}
+
+/// The worlds' SDK is one discovery commits to, so the scripts that
+/// install SDKs are not two sessions agreeing that it declines: a project
+/// over an SDK whose `Sdk.props` defines `FOO` is served `FOO`.
+#[test]
+fn the_worlds_sdk_is_committed_to() {
+    let (_tmp, world) = new_world(&[
+        (FileId::Proj(Proj::P), sdk_project(vec![Src::A])),
+        (FileId::Src(Src::A), source(vec![x_is_zero()])),
+    ]);
+    for cmd in install_sdk("10.0.200", Some(Sym::Foo)) {
+        let Cmd::Install(rel, text) = cmd else {
+            unreachable!("install_sdk only installs");
+        };
+        let path = world.root.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+    }
+    let mut workspace = crate::common::workspace(SdkDiscoveryEnv {
+        dotnet_root: Some(world.root.join("dotnet")),
+        ..SdkDiscoveryEnv::default()
+    })
+    .with_ownership_ceiling(&world.root);
+    let symbols = workspace.symbols_for(&world.root.join(FileId::Src(Src::A).rel()));
+    assert!(symbols.contains("FOO"), "{symbols:?}");
 }
 
 /// Every pinned script agrees with the fresh-session reference.

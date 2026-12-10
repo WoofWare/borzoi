@@ -15,13 +15,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // Re-run as the hostfxr helper (`hostfxr_helper`), the binary does that
     // alone and exits.
     #[cfg(unix)]
-    {
-        let mut args = std::env::args_os().skip(1);
-        if args.next().as_deref() == Some(std::ffi::OsStr::new(borzoi::sdk_host::HELPER_SUBCOMMAND))
-        {
-            std::process::exit(hostfxr_helper::main(args.collect()));
-        }
-    }
+    hostfxr_helper::run_if_asked();
     // Held until the end of `main`; on drop it flushes buffered spans. A no-op
     // unless built with `--features otel`.
     let _telemetry = borzoi::telemetry::init();
@@ -56,6 +50,16 @@ fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
     let init_params: InitializeParams = serde_json::from_value(init_params)?;
 
     let mut state = State::new();
+    // SDK discovery confirms its picks with the install's hostfxr, which it
+    // runs in this binary re-run as the helper (#1300). Without the path,
+    // every pick declines.
+    match std::env::current_exe() {
+        Ok(exe) => state.workspace.ask_hostfxr_in(exe),
+        Err(error) => log_info!(
+            "no path to this binary, so SDK picks are not confirmed and decline",
+            error = error
+        ),
+    }
     // Opt the running server into the on-disk assembly-projection cache (a warm
     // restart then skips the parse+project of every referenced DLL). Disabled in
     // `State::new`, so tests and library embeddings stay off-disk; governed by

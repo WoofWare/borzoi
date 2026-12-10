@@ -33,7 +33,7 @@ fn install_sdk(dotnet_root: &Path, version: &str, sdk_name: &str) {
         .join(sdk_name)
         .join("Sdk");
     fs::create_dir_all(&sdk_root).unwrap();
-    borzoi_msbuild::test_support::install_host_sdk_of(&sdk_root);
+    crate::sdk_host::hosted::install_sdk_of(&sdk_root);
     fs::write(sdk_root.join("Sdk.props"), "<Project/>").unwrap();
     fs::write(sdk_root.join("Sdk.targets"), "<Project/>").unwrap();
 }
@@ -47,7 +47,21 @@ fn env_with(f: impl FnOnce(&mut SdkDiscoveryEnv)) -> SdkDiscoveryEnv {
         ..SdkDiscoveryEnv::default()
     };
     f(&mut env);
-    env
+    crate::sdk_host::hosted::checked(env)
+}
+
+/// `disc`'s `Microsoft.NET.Sdk` declines at the host cross-check, for a
+/// reason holding `why`. A test of discovery's model that resolves by it
+/// ([`SdkDiscovery::resolve_by_model`]) pins here what the cross-check
+/// declines of it: every `global.json` listing `sdk.paths` (#1443), and a
+/// host policy hostfxr does not share.
+fn declines_at_the_cross_check(disc: &SdkDiscovery, why: &str) {
+    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+    assert!(
+        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("hostfxr was not seen to resolve") && reason.contains(why)),
+        "{why}: {resolved:?}"
+    );
 }
 
 #[test]
@@ -665,7 +679,7 @@ fn no_global_json_with_vs_host_still_filters_prereleases() {
     assert!(!disc.spec().allow_prerelease());
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve"),
     );
     assert!(
@@ -673,6 +687,7 @@ fn no_global_json_with_vs_host_still_filters_prereleases() {
         "VS host with allow_prerelease=false must pick the stable SDK, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "it resolves");
 }
 
 #[test]
@@ -1033,7 +1048,7 @@ fn paths_resolved_against_global_json_dir() {
 
     assert_eq!(disc.roots(), std::slice::from_ref(&alt_root));
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via alt"),
     );
     assert!(
@@ -1043,6 +1058,7 @@ fn paths_resolved_against_global_json_dir() {
         "expected SDK from alt, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1067,10 +1083,11 @@ fn host_token_expands_to_discovered_root() {
 
     assert_eq!(disc.roots(), std::slice::from_ref(&dotnet));
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via host"),
     );
     assert!(paths.props.starts_with(dotnet.join("sdk").join("8.0.401")));
+    declines_at_the_cross_check(&disc, "may list sdk.paths");
 }
 
 #[test]
@@ -1124,7 +1141,7 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve"),
     );
     assert!(
@@ -1132,6 +1149,7 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
         "first-match-wins: expected 8.0.401 from alt, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "may list sdk.paths");
 }
 
 #[test]
@@ -1189,10 +1207,11 @@ fn nonexistent_relative_root_falls_through() {
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1225,10 +1244,11 @@ fn host_token_skipped_when_host_resolution_fails() {
         "$host$ must be dropped, leaving only the explicit alt entry"
     );
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1262,7 +1282,7 @@ fn global_json_version_pin_applies_across_roots() {
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve"),
     );
     assert!(
@@ -1271,6 +1291,7 @@ fn global_json_version_pin_applies_across_roots() {
          land in altB's 8.0.401, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1630,7 +1651,7 @@ fn non_empty_dotnet_cli_home_wins_over_home() {
 fn install_workload_layout(dotnet_root: &Path) -> PathBuf {
     let version_dir = dotnet_root.join("sdk").join("10.0.300");
     fs::create_dir_all(&version_dir).unwrap();
-    borzoi_msbuild::test_support::install_host_sdk_dir(&version_dir);
+    crate::sdk_host::hosted::install_sdk_dir(&version_dir);
     fs::write(version_dir.join("KnownWorkloadManifests.txt"), "w.workload").unwrap();
     let manifest_dir = dotnet_root.join("sdk-manifests/10.0.300/w.workload/1.0.0");
     fs::create_dir_all(&manifest_dir).unwrap();
@@ -2225,6 +2246,7 @@ fn discovery_declines_an_sdk_whose_dotnet_dll_is_another_s() {
     install_sdk(&store, "10.0.300", "Microsoft.NET.Sdk");
     let combined = tmp.path().join("combined");
     fs::create_dir_all(combined.join("sdk")).unwrap();
+    crate::sdk_host::hosted::host(&combined);
     for version in ["10.0.100", "10.0.300"] {
         symlink(
             store.join("sdk").join(version),
@@ -2304,4 +2326,53 @@ fn for_project_declines_a_link_whose_walks_disagree() {
             }
         ))
     ));
+}
+
+/// What the cross-check asks of the file system is counted as the
+/// evaluation's own, once per discovery: an evaluation that commits through
+/// it counts the `host/fxr` and `realpath(R/sdk)` listings beside those
+/// discovery's model makes, whether its answer was asked or reused; a second
+/// name resolved through the same discovery counts none of them again.
+#[test]
+fn the_cross_check_s_queries_are_counted_once() {
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let dotnet = root.join("dotnet");
+    install_sdk(&dotnet, "10.0.100", "Microsoft.NET.Sdk");
+    let project = root.join("proj").join("App.fsproj");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+    let env = env_with(|e| e.dotnet_root = Some(dotnet.clone()));
+    let listings = |confirmed: bool, twice: bool| {
+        let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).unwrap();
+        let resolve = |observer: &Observer| {
+            if confirmed {
+                disc.resolve("Microsoft.NET.Sdk", observer)
+            } else {
+                disc.resolve_by_model("Microsoft.NET.Sdk", observer)
+            }
+        };
+        let observer = Observer::new();
+        resolve(&observer).expect("resolves");
+        let first = observer.finish().1.listings;
+        if !twice {
+            return first;
+        }
+        let again = Observer::new();
+        resolve(&again).expect("resolves");
+        again.finish().1.listings
+    };
+    let model = listings(false, false);
+    for asked_or_reused in ["asked", "reused"] {
+        let confirmed = listings(true, false);
+        assert!(
+            confirmed >= model + 2,
+            "{asked_or_reused}: the cross-check's listings are not counted: \
+             {confirmed} beside the model's {model}"
+        );
+    }
+    assert_eq!(
+        listings(true, true),
+        model,
+        "a second resolution through one discovery counts the cross-check again"
+    );
 }
