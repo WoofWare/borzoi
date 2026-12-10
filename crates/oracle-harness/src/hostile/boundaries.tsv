@@ -87,6 +87,7 @@ crates/cst/tests/all/parser_ifdef.rs	pending	3
 crates/cst/tests/all/parser_panic_sweep.rs	pending	3
 crates/cst/tests/all/parser_tree_height.rs	pending	3
 crates/cst/tests/all/preprocessor_queried_symbols.rs	not-applicable	relates two preprocessings of one generated text under two symbol sets that agree on the names the first queried; the claim is over the generator's closed language of directive sources, so no value is drawn from a hostile alphabet, and hostile source text, which the lexer and parser read, is their harnesses' to grade
+crates/cst/tests/all/print_roundtrip/binds_once.rs	not-applicable	its inputs are a closed table of pattern sites, pattern shapes and names, each cell hand-written F# of that closed grammar that the tree lowers and FCS checks, so a mutated cell would grade the parser that reads it, whose source mutations are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/duplicates.rs	not-applicable	its inputs are typed borzoi-print trees, a closed table of declaration kinds paired in each container and lists drawn over a closed pool of names, and the text graded is what the printer writes for them, so a mutated file would grade no printing; the source mutations of the parser that reads such text are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/generate.rs	pending	3
 crates/cst/tests/all/print_roundtrip/mod.rs	pending	3

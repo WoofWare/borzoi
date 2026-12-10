@@ -1733,7 +1733,7 @@ pub enum UseName<G: Gate> {
 }
 
 /// `let! p = e`, and any `and! q = f`. Their patterns share one set of
-/// names.
+/// names, so F#'s checker refuses one name bound twice among them (FS0038).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
     gate: K::Bang,
@@ -1743,13 +1743,24 @@ pub struct LetBang<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> LetBang<V, K> {
-    /// `let! pat = value` and `ands`.
-    pub fn new(gate: K::Bang, pat: Pat<V>, value: Expr<V>, ands: Vec<AndBang<V>>) -> Self {
-        LetBang {
-            gate,
-            pat,
-            value,
-            ands,
+    /// `let! pat = value` and `ands`, or them back if their patterns bind a
+    /// name twice among them.
+    #[allow(clippy::type_complexity)]
+    pub fn new(
+        gate: K::Bang,
+        pat: Pat<V>,
+        value: Expr<V>,
+        ands: Vec<AndBang<V>>,
+    ) -> Result<Self, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>> {
+        if binds_once(std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat))) {
+            Ok(LetBang {
+                gate,
+                pat,
+                value,
+                ands,
+            })
+        } else {
+            Err(Box::new((pat, value, ands)))
         }
     }
 
@@ -2154,14 +2165,91 @@ impl<V: Version> AliasPat<V> {
     }
 }
 
-/// A pattern whose names are a set of their own: a clause's, a `for`'s or a
-/// pattern `let`'s.
+/// Adds to `taken` each name `pat` binds whatever is in scope, or gives back
+/// the first one `taken` already holds, which F#'s checker refuses (FS0038).
+///
+/// FCS keeps one set of the names a pattern binds, and an or-pattern's two
+/// sides each start from the set before it; it binds the union after. A
+/// single name binds a variable unless name resolution finds a union case,
+/// an exception, an active pattern's case or a literal of that name, and FCS's
+/// parser asks name resolution only of a name starting with an upper-case
+/// letter. So a name that does not start with a capital every Unicode version
+/// agrees on ([`crate::names::leads_stably_uppercase`]) is counted, and an
+/// upper-case one is not: whether it binds is name resolution's business, as
+/// whether a name is bound at all is. Of a constructor's arguments only the
+/// last may bind: before it are an active pattern's arguments, expressions.
+fn bind_once<V: Version>(pat: &Pat<V>, taken: &mut HashSet<Ident>) -> Result<(), Ident> {
+    let add = |name: &Ident, taken: &mut HashSet<Ident>| {
+        if taken.insert(name.clone()) {
+            Ok(())
+        } else {
+            Err(name.clone())
+        }
+    };
+    match pat {
+        Pat::Name(path) => match path.segments() {
+            [only] if !crate::names::leads_stably_uppercase(only.as_str()) => add(only, taken),
+            _ => Ok(()),
+        },
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(()),
+        // A union case or an exception takes one argument, and an active
+        // pattern's arguments before its last are expressions, which bind
+        // nothing.
+        Pat::Ctor { args, .. } => match args.as_slice() {
+            [.., last] => bind_once(last, taken),
+            [] => Ok(()),
+        },
+        Pat::Tuple(ps) | Pat::Ands(ps) => {
+            ps.as_slice().iter().try_for_each(|p| bind_once(p, taken))
+        }
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().try_for_each(|p| bind_once(p, taken)),
+        Pat::Cons { head, tail } => {
+            bind_once(head, taken)?;
+            bind_once(tail, taken)
+        }
+        Pat::Typed { pat, .. } => bind_once(pat, taken),
+        Pat::As { pat, alias } => {
+            bind_once(pat, taken)?;
+            match alias {
+                AsAlias::Var(v) => add(v.ident(), taken),
+                AsAlias::Pat(a) => bind_once(a.pat(), taken),
+            }
+        }
+        Pat::Or(l, r) => {
+            let mut right = taken.clone();
+            bind_once(l, taken)?;
+            bind_once(r, &mut right)?;
+            taken.extend(right);
+            Ok(())
+        }
+        Pat::Record(fields) => fields
+            .as_slice()
+            .iter()
+            .try_for_each(|(_, p)| bind_once(p, taken)),
+    }
+}
+
+/// Whether `pats`, sharing one set of names, bind none twice.
+fn binds_once<'a, V: Version + 'a>(pats: impl IntoIterator<Item = &'a Pat<V>>) -> bool {
+    let mut taken = HashSet::new();
+    pats.into_iter().all(|p| bind_once(p, &mut taken).is_ok())
+}
+
+/// A pattern that binds no name twice, which F#'s checker refuses (FS0038):
+/// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
+/// variable whatever is in scope counts: one that does not start with a
+/// capital ([`crate::names::leads_stably_uppercase`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearPat<V: Version>(Pat<V>);
 
 impl<V: Version> LinearPat<V> {
-    pub fn new(pat: Pat<V>) -> Self {
-        LinearPat(pat)
+    /// `pat`, or `pat` back if it binds a name twice.
+    pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
+        if binds_once([&pat]) {
+            Ok(LinearPat(pat))
+        } else {
+            Err(Box::new(pat))
+        }
     }
 
     pub fn pat(&self) -> &Pat<V> {
@@ -2173,13 +2261,25 @@ impl<V: Version> LinearPat<V> {
     }
 }
 
-/// A function's or a lambda's parameters, which share one set of names.
+/// A function's or a lambda's parameters, which share one set of names, so
+/// that F#'s checker refuses one name bound twice among them (FS0038).
+///
+/// FCS binds a tuple parameter's elements one by one, and checks an element
+/// that is not a variable later, in a match of its own, with a set of its own:
+/// it accepts `fun ((x | x), x) -> e` and `let f x ((x | x), y) = e`. The tree
+/// checks every parameter's names in one set, which refuses those too
+/// (#1445).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 
 impl<V: Version> Params<V> {
-    pub fn new(pats: Vec1<Pat<V>>) -> Self {
-        Params(pats)
+    /// `pats`, or `pats` back if they bind a name twice among them.
+    pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, Vec1<Pat<V>>> {
+        if binds_once(pats.as_slice()) {
+            Ok(Params(pats))
+        } else {
+            Err(pats)
+        }
     }
 
     pub fn pats(&self) -> &Vec1<Pat<V>> {

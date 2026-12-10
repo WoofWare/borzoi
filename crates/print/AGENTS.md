@@ -34,7 +34,9 @@ whole tree at every version, from exhaustive tables of keywords, short
 operator spellings, computation-expression statements nested in each
 other, and pairs of declarations in one list (`print_roundtrip::duplicates`,
 which holds the tree to the checker's FS0037 refusals, with lists drawn over
-names that are each other's derived spellings), and from every corpus file lowered with the unmodelled declarations
+names that are each other's derived spellings), patterns that bind one name
+twice at every pattern site (`print_roundtrip::binds_once`, which holds the
+tree to the checker's FS0038), and from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
 cannot be built; CI runs the printer's tests under the `cst` change filter.
