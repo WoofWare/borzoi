@@ -55,6 +55,21 @@ caller decides what a build inherits (the differentials pass their process's
 `fsc_args_oracle_calibration` holds the reading to real compiling builds
 (the arguments `-getItem` reports, and the file fsc writes).
 
+## The temporary directory
+
+`temp_root` checks that the temporary directory has no `global.json`,
+`Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`,
+`Directory.Packages.props` or NuGet config in or above it. The .NET host,
+MSBuild and NuGet each read such a file above a project, and so do the real
+`dotnet` processes a test starts, which no bound in our code reaches: decoys
+in `TMPDIR` changed 273 tests' answers (#1193). Each crate's test binary has
+a sentinel test, `temp_root_holds_no_searched_file`, so a run in such a
+directory has a failing test that names the file; a new test binary needs
+one too. A filtered run may skip it, and its neighbours still fail beside it.
+The claim is the listed names only (#1441) and the temporary directory only:
+a root built under another directory (`CARGO_TARGET_TMPDIR`) is not checked
+(#1442).
+
 ## Hostile values
 
 `hostile` holds the strange values every generator should search, once, by the

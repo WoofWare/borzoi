@@ -29,6 +29,10 @@
 //! a child process, so an overflow names its case rather than aborting the
 //! test binary.
 //!
+//! [`temp_root`] checks that the temporary directory test trees are made in
+//! has no file in or above it that the .NET host, MSBuild or NuGet would
+//! read; each crate's test binary runs it as a sentinel test.
+//!
 //! Test-only: a `dev-dependency` of the harnesses — and a regular dependency of
 //! `borzoi-corpus-diff`, which is itself an unpublished test shell whose gate
 //! runs in its binary — never of shipping code.
@@ -55,6 +59,7 @@ pub mod restore_globals;
 #[cfg(unix)]
 pub mod sdk_layout;
 pub mod stack_probe;
+pub mod temp_root;
 pub mod version_spelling;
 pub mod workload_oracle;
 pub mod xml_pump;
