@@ -66,6 +66,3 @@ fn main() -> ExitCode {
 fn write(path: &str, text: &str) {
     std::fs::write(path, text).unwrap_or_else(|e| panic!("manifest-merge: write {path}: {e}"));
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

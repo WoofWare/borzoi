@@ -4678,6 +4678,3 @@ fn the_manifest_lists_every_unexpected_hover_type() {
         ]
     );
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

@@ -57,23 +57,18 @@ caller decides what a build inherits (the differentials pass their process's
 
 ## The temporary directory
 
-`temp_root` checks that the temporary directory has no `global.json`,
-`Directory.Build.props`, `Directory.Build.targets`, `Directory.Build.rsp`,
-`Directory.Packages.props` or NuGet config in or above it. The .NET host,
-MSBuild and NuGet each read such a file above a project, and so do the real
-`dotnet` processes a test starts, which no bound in our code reaches: decoys
-in `TMPDIR` changed 273 tests' answers (#1193). Every test target of this
-crate and of each package that depends on it (a library's unit tests, a
-binary's, each integration test) registers a sentinel test,
-`temp_root_holds_no_searched_file`, with `#[cfg(test)]` and
-`borzoi_oracle_harness::temp_root_sentinel!();` at the top level of its root
-file: cargo stops a run at the first target that fails, and that target's
-sentinel names the file. A new target needs the pair too, and
-`every_test_target_runs_the_sentinel` fails, naming it, until it has them. A
-filtered run may skip the sentinel, and its neighbours still fail beside it.
-The claim is the listed names only (#1441) and the temporary directory only:
-a root built under another directory (`CARGO_TARGET_TMPDIR`) is not checked
-(#1442).
+`temp_root` checks that the temporary directory has none of the names in
+`temp_root::SEARCHED_NAMES` in or above it. The .NET host, MSBuild and NuGet
+each read such a file above a project, and so do the real `dotnet` processes
+a test starts, which no bound in our code reaches: decoys in `TMPDIR` changed
+273 tests' answers (#1193). The library unit tests of this crate and of each
+package that depends on it have a sentinel test,
+`temp_root_holds_no_searched_file`, and an unfiltered `cargo test -p` runs
+those first, so a run in such a directory fails the sentinel, naming the
+file. `temp_root`'s module documentation lists what is not claimed: a run
+that selects targets or filters tests, a package that comes to depend on the
+harness and has no sentinel yet (#1456), names beyond the list (#1441) and
+roots outside the temporary directory (#1442).
 
 ## Hostile values
 

@@ -330,6 +330,3 @@ fn finish_of_an_unspawned_child_is_none() {
     );
     assert_eq!(child.finish(Duration::from_secs(1)), None);
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

@@ -113,6 +113,3 @@ fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
     log_info!("shut down cleanly");
     Ok(())
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

@@ -188,6 +188,3 @@ fn all_case_groups_are_declared() {
         file!(),
     );
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

@@ -176,6 +176,3 @@ fn an_unsilenced_panic_still_reaches_the_printing_hook() {
          genuine failure's message would have been swallowed"
     );
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

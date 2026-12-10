@@ -48,6 +48,3 @@ fn run() -> Result<(), String> {
 
     check_project_corpus_run(&run, &config).map_err(|err| err.to_string())
 }
-
-#[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();

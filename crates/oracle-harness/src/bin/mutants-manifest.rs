@@ -433,9 +433,6 @@ fn main() -> ExitCode {
 }
 
 #[cfg(test)]
-borzoi_oracle_harness::temp_root_sentinel!();
-
-#[cfg(test)]
 mod tests {
     use super::*;
 

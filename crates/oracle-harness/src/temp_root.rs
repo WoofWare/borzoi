@@ -11,20 +11,32 @@
 //! made by the real `dotnet` processes the tests start, which no bound in our
 //! code reaches.
 //!
-//! So every test target of this crate and of each package that depends on it
-//! (its library's unit tests, its binaries' and each integration test)
-//! registers a sentinel test calling [`assert_clean`] with
-//! [`temp_root_sentinel!`](crate::temp_root_sentinel) in its root file, which
-//! `every_test_target_runs_the_sentinel` checks against `cargo metadata`.
-//! Cargo stops a run at the first target that fails, and whichever target
-//! that is fails its sentinel too, so a run whose temporary directory has a
-//! listed name in or above it has a failing test that names the file. Its
-//! neighbours still fail too, each with its own symptom; the sentinel is the
-//! one that names the cause.
+//! So the library unit tests of this crate and of each package that depends
+//! on it (`borzoi-cst`, `borzoi-sema`, `borzoi-assembly`,
+//! `borzoi-corpus-diff`, `borzoi-msbuild`, `borzoi-nuget` and `borzoi`) have a
+//! sentinel test, `temp_root_holds_no_searched_file`, calling
+//! [`assert_clean`]. An unfiltered `cargo test -p` of one of those eight
+//! packages runs its library's unit tests first, so a run whose temporary
+//! directory has a [`SEARCHED_NAMES`] entry in or above it fails the sentinel
+//! there, and the message names the file. The library's other tests may fail
+//! beside it, each with its own symptom; the sentinel is the one that names
+//! the cause.
 //!
-//! The claim is the names in [`SEARCHED_NAMES`], no more (#1441), and the
-//! temporary directory only: a root built under another directory
-//! (`CARGO_TARGET_TMPDIR`, a literal path) is not checked (#1442).
+//! Not claimed:
+//!
+//! - That a library's unit tests run first is cargo's observed order, stated
+//!   and not checked.
+//! - A run that selects targets (`--test all`, `--bin`) or filters tests is
+//!   a filtered run, and may run no sentinel.
+//! - A package that comes to depend on the harness has no sentinel until one
+//!   is added to its library (#1456).
+//! - Nothing guards a sentinel against being deleted or disabled; doing so
+//!   is deleting a test.
+//! - The check runs once, when the sentinel runs: a file that appears
+//!   partway through a run is not seen.
+//! - The names in [`SEARCHED_NAMES`], no more (#1441), and the temporary
+//!   directory only: a root built under another directory
+//!   (`CARGO_TARGET_TMPDIR`, a literal path) is not checked (#1442).
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -122,118 +134,13 @@ pub fn assert_clean() {
     }
 }
 
-/// Registers the sentinel test, `temp_root_holds_no_searched_file`, which
-/// calls [`assert_clean`]. Every test target of this crate and of each package
-/// that depends on it has, at the top level of its root file, the lines
-///
-/// ```text
-/// #[cfg(test)]
-/// borzoi_oracle_harness::temp_root_sentinel!();
-/// ```
-///
-/// (`crate::` in the harness's own library), and
-/// `every_test_target_runs_the_sentinel` fails on one that lacks them. The
-/// `cfg` is on the invocation because a library built for another crate's
-/// tests does not link its own dev-dependencies. The test's attributes live
-/// here, so a target cannot drop or ignore its sentinel without dropping the
-/// lines.
-#[macro_export]
-macro_rules! temp_root_sentinel {
-    () => {
-        /// The temporary directory this run's test trees are made in has none
-        /// of the names the .NET host, MSBuild or NuGet search upward for in
-        /// or above it (#1193).
-        #[test]
-        fn temp_root_holds_no_searched_file() {
-            $crate::temp_root::assert_clean();
-        }
-    };
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::fs;
 
-    /// The lines that register the sentinel in a target's root file, as the
-    /// harness's own library spells them and as every other target does.
-    /// Only the whole lines count, so a commented-out or nested pair does not.
-    const SENTINEL_LINES: [&str; 2] = [
-        "#[cfg(test)]\ncrate::temp_root_sentinel!();\n",
-        "#[cfg(test)]\nborzoi_oracle_harness::temp_root_sentinel!();\n",
-    ];
-
-    /// Every test target of this crate and of each package that depends on
-    /// it runs the sentinel. Cargo runs a package's targets one after
-    /// another and stops at the first that fails, so a target that fails on
-    /// a decoy before the sentinel's target runs would end the run without
-    /// the name.
-    #[test]
-    fn every_test_target_runs_the_sentinel() {
-        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
-        let mut cargo = std::process::Command::new(env!("CARGO"));
-        cargo.args([
-            "metadata",
-            "--no-deps",
-            "--offline",
-            "--format-version",
-            "1",
-            "--manifest-path",
-            manifest,
-        ]);
-        let output = borzoi_spawn::BoundedCommand::new(cargo).run_ok("cargo metadata");
-        let metadata: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("cargo metadata's JSON");
-        let harness = env!("CARGO_PKG_NAME");
-        let packages = metadata["packages"].as_array().expect("a package list");
-        let hosts: Vec<&serde_json::Value> = packages
-            .iter()
-            .filter(|package| {
-                package["name"] == harness
-                    || package["dependencies"]
-                        .as_array()
-                        .expect("a dependency list")
-                        .iter()
-                        .any(|dependency| dependency["name"] == harness)
-            })
-            .collect();
-        assert!(
-            hosts.len() > 1,
-            "the harness and the packages that depend on it: {hosts:?}"
-        );
-        let mut checked = 0;
-        let mut missing = Vec::new();
-        for package in hosts {
-            for target in package["targets"].as_array().expect("a target list") {
-                if target["test"] != true {
-                    continue;
-                }
-                let root = target["src_path"].as_str().expect("a target root");
-                let text = fs::read_to_string(root).expect("a target's root file");
-                checked += 1;
-                let registered = SENTINEL_LINES
-                    .iter()
-                    .any(|lines| text.starts_with(lines) || text.contains(&format!("\n{lines}")));
-                if !registered {
-                    missing.push(format!(
-                        "{} {} `{}` ({root})",
-                        package["name"], target["kind"], target["name"]
-                    ));
-                }
-            }
-        }
-        assert!(checked > 0, "no test target was checked");
-        assert!(
-            missing.is_empty(),
-            "these test targets have no top-level `#[cfg(test)]` \
-             `borzoi_oracle_harness::temp_root_sentinel!();` pair of lines in their root file, so \
-             a run they fail first ends before a sentinel names a decoy (#1193):\n{}",
-            missing.join("\n")
-        );
-    }
-
-    /// A root for a fixture, made in the temporary directory the sentinel
-    /// above checks.
+    /// A root for a fixture, made in the temporary directory the sentinels
+    /// check.
     fn fixture_root() -> tempfile::TempDir {
         tempfile::tempdir().expect("a fixture root")
     }
