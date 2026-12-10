@@ -70,7 +70,13 @@ pub fn new() -> io::Result<TempDir> {
 }
 
 /// [`tempfile::tempdir_in`], refused where a search would read above it.
+///
+/// # Panics
+///
+/// Panics if `dir` is relative: the directories above a relative spelling
+/// depend on the working directory, which is not the test's to choose.
 pub fn new_in(dir: impl AsRef<Path>) -> io::Result<TempDir> {
+    let dir = absolute_base(dir.as_ref());
     #[allow(
         clippy::disallowed_methods,
         reason = "this module is the checked wrapper"
@@ -88,12 +94,27 @@ pub fn from_builder(builder: &Builder<'_, '_>) -> io::Result<TempDir> {
 }
 
 /// [`Builder::tempdir_in`], refused where a search would read above it.
+///
+/// # Panics
+///
+/// Panics if `dir` is relative, as [`new_in`] does.
 pub fn from_builder_in(builder: &Builder<'_, '_>, dir: impl AsRef<Path>) -> io::Result<TempDir> {
+    let dir = absolute_base(dir.as_ref());
     #[allow(
         clippy::disallowed_methods,
         reason = "this module is the checked wrapper"
     )]
     checked(builder.tempdir_in(dir))
+}
+
+fn absolute_base(dir: &Path) -> &Path {
+    assert!(
+        dir.is_absolute(),
+        "refusing to make a test tree under the relative path {}: the directories above it \
+         depend on the working directory (#1193)",
+        dir.display()
+    );
+    dir
 }
 
 fn checked(made: io::Result<TempDir>) -> io::Result<TempDir> {
@@ -126,10 +147,9 @@ fn checked(made: io::Result<TempDir>) -> io::Result<TempDir> {
 
 /// The first entry of a [`SEARCHED_NAMES`] name in a directory strictly above
 /// `dir`, with the search that reads it. The directories above are taken both
-/// as `dir` is spelt, made absolute without resolving links, and as it
-/// resolves: our own walks follow the spelling, and the .NET host walks the
-/// physical path. `dir` exists, as a directory a constructor has just made
-/// does. Only a lookup that finds nothing counts as absence: any other
+/// as `dir` is spelt and as it resolves: our own walks follow the spelling,
+/// and the .NET host walks the physical path. `dir` is absolute and exists,
+/// as a directory a constructor has just made is and does. Only a lookup that finds nothing counts as absence: any other
 /// failure, to resolve `dir` or to look an entry up, is the error, naming
 /// the path.
 fn searched_entry_above(dir: &Path) -> io::Result<Option<(PathBuf, &'static str)>> {
@@ -137,9 +157,9 @@ fn searched_entry_above(dir: &Path) -> io::Result<Option<(PathBuf, &'static str)
         let path = path.to_path_buf();
         move |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
     };
-    let spelt = std::path::absolute(dir).map_err(naming(dir))?;
+    assert!(dir.is_absolute(), "{} is relative", dir.display());
     let resolved = std::fs::canonicalize(dir).map_err(naming(dir))?;
-    for spelling in [&spelt, &resolved] {
+    for spelling in [dir, &resolved] {
         for above in spelling.ancestors().skip(1) {
             for &(name, reader) in SEARCHED_NAMES {
                 let entry = above.join(name);
@@ -215,27 +235,6 @@ mod tests {
         Reach::LinkUnderPlanted,
     ];
 
-    /// How the asked-for directory is spelt: absolute, or relative to the
-    /// working directory, which the check makes absolute without resolving
-    /// links.
-    #[derive(Clone, Copy, Debug)]
-    enum Spelling {
-        Absolute,
-        Relative,
-    }
-
-    const SPELLINGS: &[Spelling] = &[Spelling::Absolute, Spelling::Relative];
-
-    /// `path`, absolute, as a path relative to the working directory: up to
-    /// the root, then down.
-    fn relative(path: &Path) -> PathBuf {
-        let cwd = std::env::current_dir().unwrap();
-        let mut spelt: PathBuf = std::iter::repeat_n("..", cwd.components().count() - 1).collect();
-        spelt.push(path.strip_prefix("/").unwrap());
-        assert!(spelt.is_relative());
-        spelt
-    }
-
     /// `root/<top>/d0/d1/d2`, made.
     fn three_deep(root: &Path, top: &str) -> PathBuf {
         let dir = root.join(top).join("d0/d1/d2");
@@ -243,22 +242,18 @@ mod tests {
         dir
     }
 
-    /// Every name, entry kind, height, way of reaching and spelling of the
-    /// directory a constructor is asked to make a directory in: the entry is
-    /// found above the new directory, and each constructor refuses, naming
-    /// the entry's path and the search that reads it. Height 0 is the
+    /// Every name, entry kind, height and way of reaching the directory a
+    /// constructor is asked to make a directory in: the entry is found above
+    /// the new directory, and each constructor refuses, naming the entry's
+    /// path and the search that reads it. Height 0 is the
     /// asked-for directory itself, which holds the new one.
     #[test]
     fn an_entry_above_by_any_route_is_refused() {
         for &(name, reader) in SEARCHED_NAMES {
             for &entry in ENTRIES {
                 for height in 0..=3 {
-                    for (&reach, &spelling) in REACHES
-                        .iter()
-                        .flat_map(|r| SPELLINGS.iter().map(move |s| (r, s)))
-                    {
-                        let case =
-                            format!("{name} as {entry:?}, {height} up, {reach:?}, {spelling:?}");
+                    for &reach in REACHES {
+                        let case = format!("{name} as {entry:?}, {height} up, {reach:?}");
                         let root = unchecked_root();
                         let target = three_deep(root.path(), "tree");
                         let (asked, planted_dir) = match reach {
@@ -285,10 +280,6 @@ mod tests {
                                     link.ancestors().nth(height.max(1)).unwrap().to_path_buf();
                                 (link, planted)
                             }
-                        };
-                        let asked = match spelling {
-                            Spelling::Absolute => asked,
-                            Spelling::Relative => relative(&asked),
                         };
                         let planted = planted_dir.join(name);
                         plant(&planted, entry);
@@ -388,5 +379,126 @@ mod tests {
             error.to_string().contains(&new.display().to_string()),
             "{error}"
         );
+    }
+
+    /// A relative base is refused before anything is made: what lies above
+    /// it depends on the working directory.
+    #[test]
+    fn a_relative_base_is_refused() {
+        let builder = Builder::new();
+        let constructors: [(&str, &dyn Fn() -> io::Result<TempDir>); 2] = [
+            ("new_in", &|| new_in("relative/base")),
+            ("from_builder_in", &|| {
+                from_builder_in(&builder, "relative/base")
+            }),
+        ];
+        for (constructor, make) in constructors {
+            let refused = catch_unwind_silent(|| make().map(|_| ()))
+                .expect_err(&format!("{constructor} took a relative base"));
+            let message = refused
+                .downcast_ref::<String>()
+                .cloned()
+                .unwrap_or_default();
+            assert!(
+                message.contains("relative path relative/base"),
+                "{message:?}"
+            );
+        }
+    }
+
+    /// The names the module's documentation promises to refuse, written out
+    /// here rather than read from [`SEARCHED_NAMES`], so that dropping one
+    /// from the list fails a test.
+    const PROMISED: &[&str] = &[
+        "global.json",
+        "Directory.Build.props",
+        "Directory.Build.targets",
+        "Directory.Build.rsp",
+        "Directory.Packages.props",
+        "nuget.config",
+        "NuGet.config",
+        "NuGet.Config",
+    ];
+
+    const DEFAULT_ROUTE_VAR: &str = "BORZOI_TEMPDIR_DEFAULT_ROUTE_CASE";
+    const DEFAULT_ROUTE_CHILD: &str = "tempdir::tests::default_route_child";
+
+    /// The constructors that take no base make their directory in the
+    /// process's `TMPDIR`, so each case runs in a child copy of this binary
+    /// whose `TMPDIR` is a fixture holding one promised name: [`new`] and
+    /// [`from_builder`] each refuse, naming the planted entry's path.
+    #[cfg(unix)]
+    #[test]
+    fn the_default_route_refuses_every_promised_name() {
+        for &name in PROMISED {
+            let root = unchecked_root();
+            let tmp = fs::canonicalize(root.path()).unwrap().join("tmp");
+            fs::create_dir(&tmp).unwrap();
+            let planted = tmp.join(name);
+            fs::write(&planted, "{}").unwrap();
+            let mut cmd =
+                std::process::Command::new(std::env::current_exe().expect("this test binary"));
+            cmd.args([
+                "--exact",
+                DEFAULT_ROUTE_CHILD,
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("TMPDIR", &tmp)
+            .env(DEFAULT_ROUTE_VAR, &planted);
+            let out = crate::BoundedCommand::new(cmd)
+                .timeout(std::time::Duration::from_secs(300))
+                .run()
+                .unwrap_or_else(|e| panic!("{name}: the child did not run: {e}"));
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success()
+                    && stdout.contains("default-route: new refused, from_builder refused"),
+                "{name}: {}\n--- stdout ---\n{stdout}\n--- stderr ---\n{}",
+                out.status,
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    }
+
+    /// The child entry for [`the_default_route_refuses_every_promised_name`]:
+    /// in a child, whose `TMPDIR` holds the entry the parent planted, each
+    /// constructor that takes no base must refuse, naming it. Run from the
+    /// parent's own sweep (`--ignored`), it finds no case and returns.
+    #[test]
+    #[ignore = "child-process entry for the_default_route_refuses_every_promised_name"]
+    fn default_route_child() {
+        let Some(planted) = crate::stack_probe::requested_case(DEFAULT_ROUTE_VAR) else {
+            return;
+        };
+        let builder = Builder::new();
+        let constructors: [(&str, &dyn Fn() -> io::Result<TempDir>); 2] =
+            [("new", &new), ("from_builder", &|| from_builder(&builder))];
+        let verdicts: Vec<String> = constructors
+            .into_iter()
+            .map(|(constructor, make)| {
+                // A case-insensitive file system finds the entry under the
+                // first spelling probed, so the path is compared without case.
+                match catch_unwind_silent(|| make().map(|_| ())) {
+                    Err(refused) => {
+                        let message = refused
+                            .downcast_ref::<String>()
+                            .cloned()
+                            .unwrap_or_default();
+                        if message
+                            .to_lowercase()
+                            .contains(&format!("{} is above it", planted.to_lowercase()))
+                        {
+                            format!("{constructor} refused")
+                        } else {
+                            format!("{constructor} refused with {message:?}")
+                        }
+                    }
+                    Ok(made) => format!("{constructor} made a directory ({made:?})"),
+                }
+            })
+            .collect();
+        crate::stack_probe::report(&format!("default-route: {}", verdicts.join(", ")));
     }
 }
