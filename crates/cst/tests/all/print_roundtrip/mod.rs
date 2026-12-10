@@ -271,7 +271,7 @@ pub fn linear_pat<V: Version>(pat: Pat<V>) -> LinearPat<V> {
     LinearPat::new(pat).expect("a pattern binding no name twice")
 }
 
-/// Hand-written parameters.
+/// Hand-written parameters, which bind no name twice among them.
 pub fn parameters<V: Version>(pats: Vec1<Pat<V>>) -> Params<V> {
-    Params::new(pats)
+    Params::new(pats).expect("parameters binding no name twice")
 }
