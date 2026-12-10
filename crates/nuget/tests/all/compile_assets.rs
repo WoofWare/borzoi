@@ -436,7 +436,7 @@ fn tempdir(name: &str) -> std::path::PathBuf {
 #[cfg(unix)]
 #[test]
 fn package_file_listing_follows_symlinked_folders_and_refuses_cycles() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let package = temp.path().join("package");
     let elsewhere = temp.path().join("elsewhere");
     std::fs::create_dir_all(elsewhere.join("net8.0")).unwrap();

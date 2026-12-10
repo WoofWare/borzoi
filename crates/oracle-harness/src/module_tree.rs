@@ -436,7 +436,7 @@ mod tests {
 
     #[test]
     fn a_fully_declared_tree_is_clean() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &["common", "cases"]);
         write(tests.join("all/cases.rs"), "#[test] fn t() {}");
         // A nested group, declared all the way down, with a data-only sibling.
@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn an_undeclared_top_level_group_is_caught() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &[]);
         write(tests.join("all/orphan.rs"), "#[test] fn t() { panic!() }");
 
@@ -462,7 +462,7 @@ mod tests {
     /// looks fine from the top, but a case *inside* it is not.
     #[test]
     fn an_undeclared_case_inside_a_declared_group_is_caught() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &["group"]);
         write(tests.join("all/group/mod.rs"), "mod declared;\n");
         write(tests.join("all/group/declared.rs"), "");
@@ -478,7 +478,7 @@ mod tests {
     /// are reachable, so only a missing `mod` line inside `group.rs` is a fault.
     #[test]
     fn the_sibling_file_module_form_is_followed_not_flagged() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &["group"]);
         write(tests.join("all/group.rs"), "mod declared;\n");
         write(tests.join("all/group/declared.rs"), "");
@@ -491,7 +491,7 @@ mod tests {
     /// in from anywhere, so it is dead however main.rs is written.
     #[test]
     fn a_directory_with_no_module_file_is_caught() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &["group"]);
         write(
             tests.join("all/group/case.rs"),
@@ -506,7 +506,7 @@ mod tests {
     /// line itself carries no comment marker.
     #[test]
     fn a_commented_out_declaration_does_not_count_as_one() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &[]);
         fs::write(
             tests.join("all/main.rs"),
@@ -532,7 +532,7 @@ mod tests {
     /// rather than path would wave it through.
     #[test]
     fn a_child_module_named_after_its_group_still_needs_declaring() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &["group"]);
         write(tests.join("all/group.rs"), "mod declared;\n");
         write(tests.join("all/group/declared.rs"), "");
@@ -711,7 +711,7 @@ mod visible;
     /// suite would not mean it ran.
     #[test]
     fn a_cfg_gated_group_is_reported_conditional_not_trusted() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &[]);
         // Separate-line form: the `mod` line alone looks like a plain declaration.
         fs::write(tests.join("all/main.rs"), "#[cfg(any())]\nmod orphan;\n")
@@ -741,7 +741,7 @@ mod visible;
     /// attributes, and does not evaluate `cfg`.
     #[test]
     fn a_deliberately_cfg_gated_case_file_still_passes() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &["gated"]);
         write(
             tests.join("all/gated.rs"),
@@ -757,7 +757,7 @@ mod visible;
     /// form. `fixtures/` is neither.
     #[test]
     fn both_stray_test_target_forms_are_caught() {
-        let tmp = tempfile::tempdir().expect("tempdir");
+        let tmp = crate::tempdir::new().expect("tempdir");
         let tests = scaffold(tmp.path(), &[]);
         write(tests.join("loose.rs"), "");
         write(tests.join("dir_form/main.rs"), "");

@@ -108,7 +108,7 @@ impl Harness {
         fixed: &[(&'static str, &'static str)],
         process: &[(&'static str, &'static str)],
     ) -> Harness {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         let root = std::fs::canonicalize(dir.path()).expect("canonical temp dir");
         let (base, aside) = (root.join("b"), root.join("aside"));
         std::fs::create_dir(&base).expect("create the base");

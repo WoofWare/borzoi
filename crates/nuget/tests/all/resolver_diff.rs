@@ -629,7 +629,7 @@ fn compare_pinned(
     direct: &[(&str, &str)],
     pins: Option<&[(String, String)]>,
 ) -> Comparison {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     let universe = materialize(root.path(), packages);
 
     let direct_reqs = direct
@@ -1596,7 +1596,7 @@ fn with_pins(rng: &mut SplitMix64, mut g: Generated) -> Generated {
 /// it claims (which [`compare`] has held to restore), else the outcome with
 /// the pins against the one without them.
 fn pinning_effect(g: &Generated, pinned: &OurOutcome) -> &'static str {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     materialize(root.path(), &g.packages);
     let direct: Vec<DirectPackageRequirement> = g
         .direct
@@ -1700,7 +1700,7 @@ fn a_resolved_closure_reads_only_the_dependency_lists_of_the_versions_it_rejecte
         let mut rng = SplitMix64(seed);
         for _ in 0..120 {
             let g = generate_multi_version(&mut rng);
-            let root = tempfile::tempdir().expect("root");
+            let root = borzoi_oracle_harness::tempdir::new().expect("root");
             materialize(root.path(), &g.packages);
 
             let direct = g
@@ -2806,7 +2806,7 @@ fn twins_in_a_cycle_spin_the_default_engine() {
 #[test]
 fn twins_in_a_cycle_are_declined() {
     let (packages, direct) = twins_in_a_cycle();
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     materialize(root.path(), &packages);
     let direct: Vec<_> = direct
         .iter()

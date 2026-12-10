@@ -29,6 +29,9 @@
 //! a child process, so an overflow names its case rather than aborting the
 //! test binary.
 //!
+//! [`tempdir`] makes the temporary directories test trees live in, refusing
+//! one with a file above it that the .NET host, MSBuild or NuGet would read.
+//!
 //! Test-only: a `dev-dependency` of the harnesses — and a regular dependency of
 //! `borzoi-corpus-diff`, which is itself an unpublished test shell whose gate
 //! runs in its binary — never of shipping code.
@@ -55,6 +58,7 @@ pub mod restore_globals;
 #[cfg(unix)]
 pub mod sdk_layout;
 pub mod stack_probe;
+pub mod tempdir;
 pub mod version_spelling;
 pub mod workload_oracle;
 pub mod xml_pump;

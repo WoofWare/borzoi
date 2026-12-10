@@ -1093,7 +1093,7 @@ mod tests {
 
     #[test]
     fn check_passes_on_a_match_and_names_the_moved_lines_otherwise() {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = crate::tempdir::new().expect("tempdir");
         let path = dir.path().join("m.txt");
         let m = |es: &[&str]| Manifest::from_entries(es.iter().map(|s| s.to_string())).unwrap();
         std::fs::write(&path, m(&["a 1", "b 2"]).render("hdr")).unwrap();

@@ -180,7 +180,7 @@ fn no_pumped_path_overflows_a_nuspec_reader() {
 
 #[test]
 fn no_pumped_path_overflows_the_config_reader() {
-    let tmp = tempfile::tempdir().expect("a temp dir");
+    let tmp = borzoi_oracle_harness::tempdir::new().expect("a temp dir");
     let seed_file = tmp.path().join("seed.config");
     std::fs::write(&seed_file, ADMITTED_CONFIG).expect("write the seed config");
     assert!(

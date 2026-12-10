@@ -76,9 +76,7 @@ pub fn directory(cwd: Cwd, project_dir: &Path, segments: &[&str], scratch: &Path
             "{} is inside the project",
             scratch.display()
         );
-        tempfile::Builder::new()
-            .prefix("cwd-")
-            .tempdir_in(scratch)
+        crate::tempdir::from_builder_in(tempfile::Builder::new().prefix("cwd-"), scratch)
             .expect("create a working directory")
             .keep()
     };
@@ -131,7 +129,7 @@ mod tests {
 
     #[test]
     fn each_directory_is_what_it_says() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::tempdir::new().unwrap();
         let (project, scratch) = (root.path().join("proj"), root.path().join("scratch"));
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&scratch).unwrap();
@@ -169,7 +167,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "is no unrestored project")]
     fn an_unrestored_project_with_an_obj_is_refused() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::tempdir::new().unwrap();
         std::fs::create_dir(root.path().join("obj")).unwrap();
         directory(
             Cwd::ProjectDirectoryUnrestored,

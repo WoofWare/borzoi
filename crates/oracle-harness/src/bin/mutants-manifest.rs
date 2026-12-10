@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn a_regeneration_writes_only_a_new_or_regular_file() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = borzoi_oracle_harness::tempdir::new().unwrap();
         let base = dir.path();
         assert!(regeneration_destination(&base.join("new.txt")).is_ok());
         std::fs::write(base.join("regular.txt"), "x").unwrap();
@@ -532,7 +532,7 @@ mod tests {
 
     #[test]
     fn the_checkout_must_be_the_graded_commit_and_clean() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = borzoi_oracle_harness::tempdir::new().unwrap();
         let repo = dir.path();
         let git = |args: &[&str]| {
             let mut cmd = git_in(repo).unwrap();
@@ -591,7 +591,7 @@ mod tests {
 
     #[test]
     fn artifacts_are_bounded_regular_files_behind_real_directories() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = borzoi_oracle_harness::tempdir::new().unwrap();
         let base = dir.path();
         std::fs::create_dir(base.join("out")).unwrap();
         std::fs::write(base.join("out/ok.txt"), "fine").unwrap();

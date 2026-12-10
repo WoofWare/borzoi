@@ -94,7 +94,7 @@ pub(crate) mod tests {
     #[test]
     #[cfg(unix)]
     fn only_a_regular_file_is_opened() {
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = borzoi_oracle_harness::tempdir::new().unwrap();
         let dir = tmp.path().to_path_buf();
         make_fifo(&dir.join("pipe"));
         std::os::unix::fs::symlink(dir.join("pipe"), dir.join("pipe-link")).unwrap();

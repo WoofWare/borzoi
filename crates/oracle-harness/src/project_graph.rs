@@ -831,10 +831,9 @@ impl ProjectGraphFixture {
         if let Some(id) = first_cycle(&edges) {
             return Err(format!("project reference cycle through {id}"));
         }
-        let dir = tempfile::Builder::new()
-            .prefix("borzoi-project-graph-")
-            .tempdir()
-            .map_err(|e| format!("create the fixture directory: {e}"))?;
+        let dir =
+            crate::tempdir::from_builder(tempfile::Builder::new().prefix("borzoi-project-graph-"))
+                .map_err(|e| format!("create the fixture directory: {e}"))?;
         // Canonical, so the paths handed to FCS are the ones it reports.
         let root = dir
             .path()

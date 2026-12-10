@@ -1871,7 +1871,7 @@ mod fifo_tests {
     /// deadline, so that an open fails the test rather than hangs it.
     #[test]
     fn a_fifo_where_a_file_is_read_declines() {
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = borzoi_oracle_harness::tempdir::new().unwrap();
         let root = tmp.path().to_path_buf();
         make_fifo(&root.join("pipe"));
         std::os::unix::fs::symlink(root.join("pipe"), root.join("link")).unwrap();
