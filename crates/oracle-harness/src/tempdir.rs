@@ -15,8 +15,14 @@
 //! panics, naming the file, if a directory above it holds an entry of one of
 //! [`SEARCHED_NAMES`]. That environment is hostile to the harness, and a loud
 //! refusal is the answer the repository's `AGENTS.md` asks of a tool in one.
-//! Each crate whose tests make trees bans the `tempfile` constructors in its
-//! `clippy.toml`, so a test makes its directories only here.
+//! Each crate whose tests make trees bans, in its `clippy.toml`, the two
+//! routes into the temporary directory: `tempfile`'s directory constructors
+//! and `std::env::temp_dir`, from which a root could be built by hand. A root
+//! built from another directory (`CARGO_TARGET_TMPDIR`, a literal path) is
+//! made with [`new_in`] or [`from_builder_in`] and is checked, but nothing
+//! makes a test take that route: clippy cannot tell `env!("CARGO_TARGET_TMPDIR")`
+//! from the `env!` reads every crate needs, and such a root is outside this
+//! module's claim (#1442).
 //!
 //! The claim is the names in [`SEARCHED_NAMES`], no more. Four of them each
 //! changed test answers when planted in `TMPDIR` (#1193): `global.json`,

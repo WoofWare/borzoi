@@ -65,7 +65,9 @@ NuGet config. The .NET host, MSBuild and NuGet each read the nearest such file
 above a project, and so do the real `dotnet` processes a test starts, which
 no bound in our code reaches: a stray one in the shared temporary directory
 changed 273 tests' answers (#1193). Each crate that adopts it bans
-`tempfile`'s directory constructors in its `clippy.toml`. A directory that
+`tempfile`'s directory constructors and `std::env::temp_dir` in its
+`clippy.toml`. A root built under another directory (`CARGO_TARGET_TMPDIR`)
+is made with `tempdir::new_in`, but no lint makes a test do so (#1442). A directory that
 holds no tree (a link's home, say) may use `tempfile` under an `allow` that
 says so. The claim is the listed names only: that no other name above a tree
 changes a test's answer is not claimed, and a finding of one more name is

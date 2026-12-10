@@ -420,15 +420,13 @@ fn lists_package_files_as_relative_slash_separated_paths() {
     std::fs::remove_dir_all(&root).unwrap();
 }
 
+/// A fresh directory the caller removes when it is done.
 fn tempdir(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "borzoi-nuget-{name}-{}-{:?}",
-        std::process::id(),
-        std::thread::current().id()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).expect("create temp dir");
-    dir
+    borzoi_oracle_harness::tempdir::from_builder(
+        tempfile::Builder::new().prefix(&format!("borzoi-nuget-{name}-")),
+    )
+    .expect("create temp dir")
+    .keep()
 }
 
 /// A symlinked folder in a package is followed, as restore's enumeration
