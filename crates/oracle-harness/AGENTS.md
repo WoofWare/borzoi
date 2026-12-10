@@ -62,10 +62,14 @@ caller decides what a build inherits (the differentials pass their process's
 `Directory.Packages.props` or NuGet config in or above it. The .NET host,
 MSBuild and NuGet each read such a file above a project, and so do the real
 `dotnet` processes a test starts, which no bound in our code reaches: decoys
-in `TMPDIR` changed 273 tests' answers (#1193). Each crate's test binary has
-a sentinel test, `temp_root_holds_no_searched_file`, so a run in such a
-directory has a failing test that names the file; a new test binary needs
-one too. A filtered run may skip it, and its neighbours still fail beside it.
+in `TMPDIR` changed 273 tests' answers (#1193). Every test target of this
+crate and of each package that depends on it (a library's unit tests, a
+binary's, each integration test) has a sentinel test,
+`temp_root_holds_no_searched_file`, in its root file: cargo stops a run at
+the first target that fails, and that target's sentinel names the file. A new
+target needs one too, and `every_test_target_runs_the_sentinel` fails, naming
+it, until it has one. A filtered run may skip it, and its neighbours still
+fail beside it.
 The claim is the listed names only (#1441) and the temporary directory only:
 a root built under another directory (`CARGO_TARGET_TMPDIR`) is not checked
 (#1442).

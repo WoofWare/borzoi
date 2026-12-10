@@ -31,7 +31,8 @@
 //!
 //! [`temp_root`] checks that the temporary directory test trees are made in
 //! has no file in or above it that the .NET host, MSBuild or NuGet would
-//! read; each crate's test binary runs it as a sentinel test.
+//! read; every test target of this crate and of each package that depends on
+//! it runs it as a sentinel test.
 //!
 //! Test-only: a `dev-dependency` of the harnesses — and a regular dependency of
 //! `borzoi-corpus-diff`, which is itself an unpublished test shell whose gate
@@ -444,4 +445,13 @@ impl Drop for BatchChild {
             io.kill();
         }
     }
+}
+
+/// The temporary directory this run's test trees are made in has none of the
+/// names the .NET host, MSBuild or NuGet search upward for in or above it
+/// (#1193).
+#[cfg(test)]
+#[test]
+fn temp_root_holds_no_searched_file() {
+    crate::temp_root::assert_clean();
 }

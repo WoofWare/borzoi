@@ -11,10 +11,15 @@
 //! made by the real `dotnet` processes the tests start, which no bound in our
 //! code reaches.
 //!
-//! So each crate's test binary has a sentinel test calling [`assert_clean`],
-//! and a run whose temporary directory has a listed name in or above it has
-//! a failing test that names the file. Its neighbours still fail too, each
-//! with its own symptom; the sentinel is the one that names the cause.
+//! So every test target of this crate and of each package that depends on it
+//! (its library's unit tests, its binaries' and each integration test) has a
+//! sentinel test calling [`assert_clean`] in its root file, which
+//! `every_test_target_runs_the_sentinel` checks against `cargo metadata`.
+//! Cargo stops a run at the first target that fails, and whichever target
+//! that is fails its sentinel too, so a run whose temporary directory has a
+//! listed name in or above it has a failing test that names the file. Its
+//! neighbours still fail too, each with its own symptom; the sentinel is the
+//! one that names the cause.
 //!
 //! The claim is the names in [`SEARCHED_NAMES`], no more (#1441), and the
 //! temporary directory only: a root built under another directory
@@ -121,10 +126,69 @@ mod tests {
     use super::*;
     use std::fs;
 
-    /// The sentinel for this crate's own test binary.
+    /// Every test target of this crate and of each package that depends on
+    /// it runs the sentinel. Cargo runs a package's targets one after
+    /// another and stops at the first that fails, so a target that fails on
+    /// a decoy before the sentinel's target runs would end the run without
+    /// the name.
     #[test]
-    fn temp_root_holds_no_searched_file() {
-        assert_clean();
+    fn every_test_target_runs_the_sentinel() {
+        let manifest = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+        let mut cargo = std::process::Command::new(env!("CARGO"));
+        cargo.args([
+            "metadata",
+            "--no-deps",
+            "--offline",
+            "--format-version",
+            "1",
+            "--manifest-path",
+            manifest,
+        ]);
+        let output = borzoi_spawn::BoundedCommand::new(cargo).run_ok("cargo metadata");
+        let metadata: serde_json::Value =
+            serde_json::from_slice(&output.stdout).expect("cargo metadata's JSON");
+        let harness = env!("CARGO_PKG_NAME");
+        let packages = metadata["packages"].as_array().expect("a package list");
+        let hosts: Vec<&serde_json::Value> = packages
+            .iter()
+            .filter(|package| {
+                package["name"] == harness
+                    || package["dependencies"]
+                        .as_array()
+                        .expect("a dependency list")
+                        .iter()
+                        .any(|dependency| dependency["name"] == harness)
+            })
+            .collect();
+        assert!(
+            hosts.len() > 1,
+            "the harness and the packages that depend on it: {hosts:?}"
+        );
+        let mut checked = 0;
+        let mut missing = Vec::new();
+        for package in hosts {
+            for target in package["targets"].as_array().expect("a target list") {
+                if target["test"] != true {
+                    continue;
+                }
+                let root = target["src_path"].as_str().expect("a target root");
+                let text = fs::read_to_string(root).expect("a target's root file");
+                checked += 1;
+                if !text.contains("temp_root::assert_clean()") {
+                    missing.push(format!(
+                        "{} {} `{}` ({root})",
+                        package["name"], target["kind"], target["name"]
+                    ));
+                }
+            }
+        }
+        assert!(checked > 0, "no test target was checked");
+        assert!(
+            missing.is_empty(),
+            "these test targets do not call `temp_root::assert_clean()` in their root file, so \
+             a run they fail first ends before a sentinel names a decoy (#1193):\n{}",
+            missing.join("\n")
+        );
     }
 
     /// A root for a fixture, made in the temporary directory the sentinel

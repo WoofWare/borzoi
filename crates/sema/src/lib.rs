@@ -119,3 +119,12 @@ pub use unify::TypeWalks;
 /// `tests/all/walk_stack_bound.rs` holds every repetition form of the grammar,
 /// alone and under nested modules, to half of it.
 pub const WALK_STACK_BYTES: usize = 32 << 20;
+
+/// The temporary directory this run's test trees are made in has none of the
+/// names the .NET host, MSBuild or NuGet search upward for in or above it
+/// (#1193).
+#[cfg(test)]
+#[test]
+fn temp_root_holds_no_searched_file() {
+    borzoi_oracle_harness::temp_root::assert_clean();
+}
