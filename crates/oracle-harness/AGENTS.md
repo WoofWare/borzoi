@@ -67,7 +67,9 @@ no bound in our code reaches: a stray one in the shared temporary directory
 changed 273 tests' answers (#1193). Each crate that adopts it bans
 `tempfile`'s directory constructors in its `clippy.toml`. A directory that
 holds no tree (a link's home, say) may use `tempfile` under an `allow` that
-says so.
+says so. The claim is the listed names only: that no other name above a tree
+changes a test's answer is not claimed, and a finding of one more name is
+answered by #1441, the trace that derives the list, not by adding the name.
 
 ## Hostile values
 

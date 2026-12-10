@@ -17,6 +17,15 @@
 //! refusal is the answer the repository's `AGENTS.md` asks of a tool in one.
 //! Each crate whose tests make trees bans the `tempfile` constructors in its
 //! `clippy.toml`, so a test makes its directories only here.
+//!
+//! The claim is the names in [`SEARCHED_NAMES`], no more. Four of them each
+//! changed test answers when planted in `TMPDIR` (#1193): `global.json`,
+//! `Directory.Build.props`, `Directory.Build.targets` and
+//! `Directory.Packages.props`. The others are read by searches the tests'
+//! tools make, but no test was shown to depend on them, so refusing them may
+//! refuse more than it must. Whether the list holds every name a test's answer
+//! depends on is not claimed: the decoys tried only names already suspected,
+//! and #1441 is the generator that would find the rest.
 
 use std::io;
 use std::path::{Path, PathBuf};
