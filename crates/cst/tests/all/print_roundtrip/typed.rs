@@ -356,13 +356,6 @@ fn constants<V: Version>(ty: &Ty) -> Option<BoxedStrategy<Expr<V>>> {
 /// The binders a pattern binds, with their types.
 type Bound = Vec<(Ident, Ty)>;
 
-/// Whether `bound` binds no name twice: F#'s checker refuses parameters that
-/// do (FS0038), which the tree does not see.
-fn distinct(bound: &Bound) -> bool {
-    let names: BTreeSet<&str> = bound.iter().map(|(n, _)| n.as_str()).collect();
-    names.len() == bound.len()
-}
-
 /// Whether `bound` binds no upper-case name twice. FCS reads an upper-case
 /// name in a pattern as a variable only if nothing in scope resolves it, so a
 /// repeated one binds twice for name resolution's reason, which the tree
@@ -382,9 +375,14 @@ fn linear<V: Version>((p, bound): (Pat<V>, Bound)) -> Option<(LinearPat<V>, Boun
     Some((LinearPat::new(p).ok()?, bound))
 }
 
-/// The tree's parameters `pats`.
+/// The tree's parameters `pats`, which the caller has checked it admits.
 fn admitted_params<V: Version>(pats: Vec<Pat<V>>) -> Params<V> {
-    Params::new(Vec1::from_vec(pats).expect("non-empty"))
+    Params::new(Vec1::from_vec(pats).expect("non-empty")).expect("checked when drawn")
+}
+
+/// Whether the tree admits `pats` as parameters.
+fn admits_params<V: Version>(pats: Vec<Pat<V>>) -> bool {
+    Params::new(Vec1::from_vec(pats).expect("non-empty")).is_ok()
 }
 
 /// `pat` annotated with `t` unless it is already: a first clause's pattern
@@ -814,7 +812,9 @@ fn simplest<V: Version>(ty: &Ty, sc: &Sc) -> BoxedStrategy<Expr<V>> {
             let inner = sc.clone();
             let b = (**b).clone();
             param::<V>(a, 1)
-                .prop_filter("a name bound twice", |(_, b)| distinct(b))
+                .prop_filter("a name bound twice", |(p, _)| {
+                    admits_params(vec![p.clone()])
+                })
                 .prop_flat_map(move |(p, bound)| {
                     let s = Rc::new(inner.with(vars(&bound)));
                     simplest::<V>(&b, &s).prop_map(move |body| Expr::Lambda {
@@ -1409,7 +1409,9 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
     };
     let curried = two.is_some();
     (
-        param::<V>(&a, 1).prop_filter("a name bound twice", |(_, b)| distinct(b)),
+        param::<V>(&a, 1).prop_filter("a name bound twice", |(p, _)| {
+            admits_params(vec![p.clone()])
+        }),
         any::<bool>(),
     )
         .prop_flat_map(move |((p, bound), split)| {
@@ -1418,10 +1420,11 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                 (Some((b1, b2)), true) => {
                     let b2 = b2.clone();
                     let p = p.clone();
-                    let first = bound.clone();
+                    let first = (p.clone(), bound.clone());
                     param::<V>(b1, 1)
-                        .prop_filter("a name bound twice", move |(_, qb)| {
-                            distinct(&first.iter().chain(qb).cloned().collect())
+                        .prop_filter("a name bound twice", move |(q, qb)| {
+                            upper_once(&first.1.iter().chain(qb).cloned().collect())
+                                && admits_params(vec![first.0.clone(), q.clone()])
                         })
                         .prop_flat_map(move |(q, qb)| {
                             let s = Rc::new(sc.with(vars(&qb)));
@@ -2200,7 +2203,8 @@ fn binding<V: Version>(
                 move |(params, ret, access, name)| {
                     let parts: Vec<_> = params.iter().map(|t| param::<V>(t, 1)).collect();
                     let parts = parts.prop_filter("a name bound twice", |ps| {
-                        distinct(&ps.iter().flat_map(|(_, b)| b.clone()).collect())
+                        upper_once(&ps.iter().flat_map(|(_, b)| b.clone()).collect())
+                            && admits_params(ps.iter().map(|(p, _)| p.clone()).collect())
                     });
                     let s = s.clone();
                     let fty = params

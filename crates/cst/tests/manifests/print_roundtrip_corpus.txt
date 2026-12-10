@@ -5224,7 +5224,7 @@ tests/fsharp/typecheck/sigs/neg17.fsi	signature file
 tests/fsharp/typecheck/sigs/neg17b.fs	kept=38 dropped=0
 tests/fsharp/typecheck/sigs/neg18.fs	kept=35 dropped=68
 tests/fsharp/typecheck/sigs/neg19.fs	kept=0 dropped=3
-tests/fsharp/typecheck/sigs/neg20.fs	kept=71 dropped=109
+tests/fsharp/typecheck/sigs/neg20.fs	kept=69 dropped=111
 tests/fsharp/typecheck/sigs/neg21.fs	kept=2 dropped=15
 tests/fsharp/typecheck/sigs/neg23.fs	kept=15 dropped=19
 tests/fsharp/typecheck/sigs/neg24.fs	kept=77 dropped=13
@@ -5350,7 +5350,7 @@ tests/fsharp/typecheck/sigs/pos08.fs	kept=56 dropped=6
 tests/fsharp/typecheck/sigs/pos09.fs	kept=3 dropped=7
 tests/fsharp/typecheck/sigs/pos10.fs	kept=1 dropped=2
 tests/fsharp/typecheck/sigs/pos11.fs	kept=71 dropped=4
-tests/fsharp/typecheck/sigs/pos12.fs	kept=16 dropped=1
+tests/fsharp/typecheck/sigs/pos12.fs	kept=15 dropped=2
 tests/fsharp/typecheck/sigs/pos1281.fs	kept=6 dropped=0
 tests/fsharp/typecheck/sigs/pos13.fs	kept=3 dropped=2
 tests/fsharp/typecheck/sigs/pos14.fs	kept=1 dropped=2
