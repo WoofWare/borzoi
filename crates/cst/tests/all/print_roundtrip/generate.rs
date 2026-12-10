@@ -16,10 +16,10 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, Float32, Float64,
-    ForDirection, ForSource, ImplFile, LetBang, LetBindings, ListBody, ListComp, LocalBindings,
-    MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace,
-    NamespaceName, NestedModule, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn,
-    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody, ListComp,
+    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
+    Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt,
+    StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -290,6 +290,18 @@ fn as_alias<V: Version>(pat: BoxedStrategy<Pat<V>>) -> BoxedStrategy<AsAlias<V>>
     }
 }
 
+/// A pattern at a site of one pattern.
+fn linear_pat<V: Version>() -> BoxedStrategy<LinearPat<V>> {
+    pat().prop_map(LinearPat::new).boxed()
+}
+
+/// One to `max` parameters.
+fn params<V: Version>(max: usize) -> BoxedStrategy<Params<V>> {
+    prop::collection::vec(pat(), 1..=max)
+        .prop_map(|ps| Params::new(Vec1::from_vec(ps).expect("non-empty")))
+        .boxed()
+}
+
 fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     let leaf = prop_oneof![
         1 => Just(Pat::Wildcard),
@@ -365,14 +377,14 @@ fn binding<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Binding<V>
                 name,
             }
         }),
-        (access(), value_name(), prop::collection::vec(pat(), 1..=3)).prop_map(
-            |(access, name, params)| BindingHead::Function {
+        (access(), value_name(), params(3)).prop_map(|(access, name, params)| {
+            BindingHead::Function {
                 access,
                 name,
-                params: Vec1::from_vec(params).expect("non-empty"),
+                params,
             }
-        ),
-        pat().prop_map(BindingHead::Pattern),
+        }),
+        linear_pat().prop_map(BindingHead::Pattern),
     ];
     (attributes(expr.clone()), any::<bool>(), head, expr)
         .prop_map(|(attributes, is_inline, head, body)| Binding {
@@ -402,7 +414,11 @@ fn let_bindings<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<LetBi
 
 fn clauses<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Vec1<MatchClause<V>>> {
     prop::collection::vec(
-        (pat(), prop::option::weighted(0.25, expr.clone()), expr)
+        (
+            linear_pat(),
+            prop::option::weighted(0.25, expr.clone()),
+            expr,
+        )
             .prop_map(|(pat, guard, result)| MatchClause { pat, guard, result }),
         1..=2,
     )
@@ -415,7 +431,7 @@ fn comp_clauses<V: Version, K: Context>(
     comp: BoxedStrategy<Comp<V, K>>,
 ) -> BoxedStrategy<Vec1<CompClause<V, K>>> {
     prop::collection::vec(
-        (pat(), prop::option::weighted(0.25, expr), comp)
+        (linear_pat(), prop::option::weighted(0.25, expr), comp)
             .prop_map(|(pat, guard, body)| CompClause { pat, guard, body }),
         1..=2,
     )
@@ -602,7 +618,7 @@ fn comp<V: Version, K: Context>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<C
                 (
                     1,
                     Some(
-                        (pat(), for_source(e.clone()), c.clone())
+                        (linear_pat(), for_source(e.clone()), c.clone())
                             .prop_map(|(pat, source, body)| Stmt::ForEach { pat, source, body })
                             .boxed(),
                     ),
@@ -655,12 +671,7 @@ fn comp<V: Version, K: Context>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<C
                     bang.map(|gate| {
                         (pat(), e.clone(), ands)
                             .prop_map(move |(pat, value, ands)| {
-                                CompItem::LetBang(LetBang {
-                                    gate,
-                                    pat,
-                                    value,
-                                    ands,
-                                })
+                                CompItem::LetBang(LetBang::new(gate, pat, value, ands))
                             })
                             .boxed()
                     }),
@@ -732,12 +743,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                 }),
             (b.clone(), ident()).prop_map(|(expr, field)| Expr::FieldGet { expr, field }),
             (long_ident(), b.clone()).prop_map(|(target, value)| Expr::Set { target, value }),
-            (prop::collection::vec(pat(), 1..=2), b.clone()).prop_map(|(params, body)| {
-                Expr::Lambda {
-                    params: Vec1::from_vec(params).expect("non-empty"),
-                    body,
-                }
-            }),
+            (params(2), b.clone()).prop_map(|(params, body)| Expr::Lambda { params, body }),
             clauses(inner.clone()).prop_map(Expr::Function),
             (b.clone(), clauses(inner.clone()))
                 .prop_map(|(scrutinee, clauses)| Expr::Match { scrutinee, clauses }),
@@ -775,7 +781,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
                     body,
                 }),
             (
-                pat(),
+                linear_pat(),
                 for_source(inner.clone()).prop_map(Box::new),
                 b.clone()
             )

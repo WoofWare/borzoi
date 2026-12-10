@@ -248,17 +248,17 @@ impl Printer {
                 self.access(*access);
                 self.out.push(' ');
                 self.value_name(name);
-                for p in params.as_slice() {
+                for p in params.pats().as_slice() {
                     self.out.push(' ');
                     self.pat(p);
                 }
             }
             // `_` bare, as F# refuses a parenthesised head in a recursive
             // group (FS3521).
-            BindingHead::Pattern(Pat::Wildcard) => self.out.push_str(" _"),
+            BindingHead::Pattern(p) if matches!(p.pat(), Pat::Wildcard) => self.out.push_str(" _"),
             BindingHead::Pattern(p) => {
                 self.out.push(' ');
-                self.pat(p);
+                self.pat(p.pat());
             }
         }
         self.out.push_str(" = ");
@@ -435,7 +435,7 @@ impl Printer {
             }
             Expr::Lambda { params, body } => {
                 self.out.push_str("fun");
-                for p in params.as_slice() {
+                for p in params.pats().as_slice() {
                     self.out.push(' ');
                     self.pat(p);
                 }
@@ -526,7 +526,7 @@ impl Printer {
             }
             Expr::ForEach { pat, source, body } => {
                 self.out.push_str("for ");
-                self.pat(pat);
+                self.pat(pat.pat());
                 self.out.push_str(" in ");
                 self.for_source(source);
                 self.out.push_str(" do ");
@@ -661,12 +661,12 @@ impl Printer {
                 CompItem::UseBang(u) => self.use_binding("use! ", &u.name, &u.value),
                 CompItem::LetBang(b) => {
                     self.out.push_str("let! ");
-                    self.pat(&b.pat);
+                    self.pat(b.pat());
                     self.out.push_str(" = ");
-                    self.expr(&b.value);
+                    self.expr(b.value());
                     // Like `and` after `let rec`, `and!` starts a line in its
                     // `let!`'s column.
-                    for and in &b.ands {
+                    for and in b.ands() {
                         self.newline_at(column);
                         self.out.push_str("and! ");
                         self.pat(&and.pat);
@@ -784,7 +784,7 @@ impl Printer {
             }
             Stmt::ForEach { pat, source, body } => {
                 self.out.push_str("for ");
-                self.pat(pat);
+                self.pat(pat.pat());
                 self.out.push_str(" in ");
                 self.for_source(source);
                 self.out.push_str(" do ");
@@ -848,7 +848,7 @@ impl Printer {
         for c in clauses {
             self.newline_at(column);
             self.out.push_str("| ");
-            self.pat(&c.pat);
+            self.pat(c.pat.pat());
             if let Some(guard) = &c.guard {
                 self.out.push_str(" when ");
                 self.expr(guard);
@@ -872,7 +872,7 @@ impl Printer {
     fn clauses<V: Version>(&mut self, clauses: &[MatchClause<V>]) {
         for c in clauses {
             self.out.push_str(" | ");
-            self.pat(&c.pat);
+            self.pat(c.pat.pat());
             if let Some(guard) = &c.guard {
                 self.out.push_str(" when ");
                 self.expr(guard);
@@ -1249,6 +1249,7 @@ mod tests {
     type Binding = crate::tree::Binding<DefaultVersion>;
     type BindingHead = crate::tree::BindingHead<DefaultVersion>;
     type Pat = crate::tree::Pat<DefaultVersion>;
+    type LinearPat = crate::tree::LinearPat<DefaultVersion>;
     type LetBang = crate::tree::LetBang<DefaultVersion, InBuilder>;
     type Comp = crate::tree::Comp<DefaultVersion, InBuilder>;
     type CompItem = crate::tree::CompItem<DefaultVersion, InBuilder>;
@@ -1342,7 +1343,7 @@ mod tests {
         };
         let decl = ModuleDecl::Let(
             ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
-                BindingHead::Pattern(some_x),
+                BindingHead::Pattern(LinearPat::new(some_x)),
                 name("y"),
             ))))
             .unwrap(),
@@ -1436,12 +1437,12 @@ mod tests {
     fn a_computation_expressions_statements_are_bare_and_one_per_line() {
         let body = Comp {
             init: vec![
-                CompItem::LetBang(LetBang {
-                    gate: Available,
-                    pat: Pat::Name(LongIdent::single(id("x"))),
-                    value: name("a"),
-                    ands: Vec::new(),
-                }),
+                CompItem::LetBang(LetBang::new(
+                    Available,
+                    Pat::Name(LongIdent::single(id("x"))),
+                    name("a"),
+                    Vec::new(),
+                )),
                 CompItem::Stmt(Stmt::DoBang {
                     gate: Available,
                     expr: name("b"),
@@ -1539,7 +1540,7 @@ mod tests {
         assert_eq!(let_x(literal), "let x = ([(a); (b)])\n");
         let comprehension = Expr::Array(Some(Box::new(list_comp(CollectionComp::stmt(
             ListStmt::ForEach {
-                pat: Pat::Name(LongIdent::single(id("y"))),
+                pat: LinearPat::new(Pat::Name(LongIdent::single(id("y")))),
                 source: ForSource::Expr(name("ys")),
                 body: Box::new(CollectionComp {
                     init: vec![ListItem::Stmt(ListStmt::Yield(name("y")))],

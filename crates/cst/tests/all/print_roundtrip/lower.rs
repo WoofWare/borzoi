@@ -24,10 +24,10 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
-    Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, ListBody, ListComp,
-    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
-    Namespace, NamespaceName, NestedModule, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr,
-    Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
+    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
+    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
+    Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -49,6 +49,14 @@ type L<T> = Result<T, Decline>;
 
 fn decline<T>(what: &'static str) -> L<T> {
     Err(Decline(what))
+}
+
+fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
+    Ok(LinearPat::new(pat(p)?))
+}
+
+fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
+    Ok(Params::new(ps))
 }
 
 /// What lowering a file kept and dropped.
@@ -294,7 +302,7 @@ fn rec_rank_after<V: Version>(d: &ModuleDecl<V>, rank: u8) -> L<u8> {
         let refused = group.bindings().as_slice().iter().any(|b| match &b.head {
             BindingHead::Name { is_mutable, .. } => *is_mutable,
             BindingHead::Function { .. } => false,
-            BindingHead::Pattern(p) => !matches!(p, Pat::Wildcard),
+            BindingHead::Pattern(p) => !matches!(p.pat(), Pat::Wildcard),
         });
         if refused {
             return decline("module rec: a mutable or pattern let");
@@ -520,26 +528,26 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
         NormalisedPat::LongIdent {
             head,
             typars,
-            args: NormalisedArgPats::Pats(params),
+            args: NormalisedArgPats::Pats(args),
         } if typars.is_empty() => {
             let [name] = head.as_slice() else {
                 return decline("dotted binding name");
             };
             let name = value_name(name)?;
-            match Vec1::from_vec(params.iter().map(pat).collect::<L<Vec<_>>>()?) {
+            match Vec1::from_vec(args.iter().map(pat).collect::<L<Vec<_>>>()?) {
                 None => BindingHead::Name {
                     is_mutable: b.is_mutable,
                     access,
                     name,
                 },
-                Some(params) => {
+                Some(ps) => {
                     if b.is_mutable {
                         return decline("mutable function");
                     }
                     BindingHead::Function {
                         access,
                         name,
-                        params,
+                        params: params(ps)?,
                     }
                 }
             }
@@ -548,7 +556,7 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
             if b.is_mutable || access.is_some() {
                 return decline("mutable or access on a pattern binding");
             }
-            BindingHead::Pattern(pat(p)?)
+            BindingHead::Pattern(linear(p)?)
         }
     };
     Ok(Binding {
@@ -714,7 +722,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             acc
         }
         N::Lambda { args, body } => Expr::Lambda {
-            params: vec1(args, pat)?,
+            params: params(vec1(args, pat)?)?,
             body: Box::new(expr(lambda_body(args, body)?)?),
         },
         N::Match { scrutinee, clauses } => Expr::Match {
@@ -748,7 +756,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             enum_expr,
             body,
         } => Expr::ForEach {
-            pat: pat(p)?,
+            pat: linear(p)?,
             source: Box::new(for_source(enum_expr)?),
             body: b(body)?,
         },
@@ -1118,12 +1126,12 @@ fn comp_binding<V: Version, Ctx: Context>(
                     })
                 })
                 .collect::<L<Vec<_>>>()?;
-            CompItem::LetBang(LetBang {
-                gate: bang::<Ctx>()?,
-                pat: pat(&first.pat)?,
-                value: expr(&first.expr)?,
+            CompItem::LetBang(LetBang::new(
+                bang::<Ctx>()?,
+                pat(&first.pat)?,
+                expr(&first.expr)?,
                 ands,
-            })
+            ))
         }
         _ => return decline("comp: binding keyword"),
     })
@@ -1205,7 +1213,7 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
             enum_expr,
             body,
         } => Stmt::ForEach {
-            pat: pat(p)?,
+            pat: linear(p)?,
             source: for_source(enum_expr)?,
             body: c(body)?,
         },
@@ -1267,7 +1275,7 @@ fn range<V: Version>(e: &NormalisedExpr) -> L<Range<V>> {
 
 fn comp_clause<V: Version, K: Context>(cl: &NormalisedMatchClause) -> L<CompClause<V, K>> {
     Ok(CompClause {
-        pat: pat(&cl.pat)?,
+        pat: linear(&cl.pat)?,
         guard: cl.when.as_deref().map(expr).transpose()?,
         body: comp(&cl.result)?,
     })
@@ -1350,7 +1358,7 @@ fn expr_kind(e: &NormalisedExpr) -> &'static str {
 
 fn match_clause<V: Version>(c: &NormalisedMatchClause) -> L<MatchClause<V>> {
     Ok(MatchClause {
-        pat: pat(&c.pat)?,
+        pat: linear(&c.pat)?,
         guard: c.when.as_deref().map(expr).transpose()?,
         result: expr(&c.result)?,
     })
