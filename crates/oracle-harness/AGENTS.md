@@ -64,12 +64,13 @@ MSBuild and NuGet each read such a file above a project, and so do the real
 `dotnet` processes a test starts, which no bound in our code reaches: decoys
 in `TMPDIR` changed 273 tests' answers (#1193). Every test target of this
 crate and of each package that depends on it (a library's unit tests, a
-binary's, each integration test) has a sentinel test,
-`temp_root_holds_no_searched_file`, in its root file: cargo stops a run at
-the first target that fails, and that target's sentinel names the file. A new
-target needs one too, and `every_test_target_runs_the_sentinel` fails, naming
-it, until it has one. A filtered run may skip it, and its neighbours still
-fail beside it.
+binary's, each integration test) registers a sentinel test,
+`temp_root_holds_no_searched_file`, with `#[cfg(test)]` and
+`borzoi_oracle_harness::temp_root_sentinel!();` at the top level of its root
+file: cargo stops a run at the first target that fails, and that target's
+sentinel names the file. A new target needs the pair too, and
+`every_test_target_runs_the_sentinel` fails, naming it, until it has them. A
+filtered run may skip the sentinel, and its neighbours still fail beside it.
 The claim is the listed names only (#1441) and the temporary directory only:
 a root built under another directory (`CARGO_TARGET_TMPDIR`) is not checked
 (#1442).

@@ -142,10 +142,5 @@ fn all_case_groups_are_declared() {
     );
 }
 
-/// The temporary directory this run's test trees are made in has none of the
-/// names the .NET host, MSBuild or NuGet search upward for in or above it
-/// (#1193).
-#[test]
-fn temp_root_holds_no_searched_file() {
-    borzoi_oracle_harness::temp_root::assert_clean();
-}
+#[cfg(test)]
+borzoi_oracle_harness::temp_root_sentinel!();

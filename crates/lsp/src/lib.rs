@@ -49,11 +49,5 @@ mod test_trace;
 /// option may surface it later.
 pub const BUILD_CONFIGURATION: &str = "Debug";
 
-/// The temporary directory this run's test trees are made in has none of the
-/// names the .NET host, MSBuild or NuGet search upward for in or above it
-/// (#1193).
 #[cfg(test)]
-#[test]
-fn temp_root_holds_no_searched_file() {
-    borzoi_oracle_harness::temp_root::assert_clean();
-}
+borzoi_oracle_harness::temp_root_sentinel!();
