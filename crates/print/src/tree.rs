@@ -1733,7 +1733,7 @@ pub enum UseName<G: Gate> {
 }
 
 /// `let! p = e`, and any `and! q = f`. Their patterns share one set of
-/// names.
+/// names, so F#'s checker refuses one name bound twice among them (FS0038).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
     gate: K::Bang,
@@ -1743,13 +1743,24 @@ pub struct LetBang<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> LetBang<V, K> {
-    /// `let! pat = value` and `ands`.
-    pub fn new(gate: K::Bang, pat: Pat<V>, value: Expr<V>, ands: Vec<AndBang<V>>) -> Self {
-        LetBang {
-            gate,
-            pat,
-            value,
-            ands,
+    /// `let! pat = value` and `ands`, or them back if their patterns bind a
+    /// name twice among them.
+    #[allow(clippy::type_complexity)]
+    pub fn new(
+        gate: K::Bang,
+        pat: Pat<V>,
+        value: Expr<V>,
+        ands: Vec<AndBang<V>>,
+    ) -> Result<Self, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>> {
+        if bound_apart(std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat))).is_ok() {
+            Ok(LetBang {
+                gate,
+                pat,
+                value,
+                ands,
+            })
+        } else {
+            Err(Box::new((pat, value, ands)))
         }
     }
 
@@ -2154,14 +2165,98 @@ impl<V: Version> AliasPat<V> {
     }
 }
 
-/// A pattern whose names are a set of their own: a clause's, a `for`'s or a
-/// pattern `let`'s.
+/// The names `pat` binds whatever is in scope, or the first it binds twice,
+/// which F#'s checker refuses (FS0038).
+///
+/// A single name binds a variable unless name resolution finds a union case,
+/// an exception, an active pattern's case or a literal of that name, and FCS's
+/// parser asks name resolution only of a name starting with an upper-case
+/// letter. So a name that does not start with a capital every Unicode version
+/// agrees on ([`crate::names::leads_stably_uppercase`]) is counted, and an
+/// upper-case one is not: whether it binds is name resolution's business, as
+/// whether a name is bound at all is. Of a constructor's arguments only the
+/// last may bind: before it are an active pattern's arguments, expressions.
+///
+/// FCS keeps one set of names for a whole pattern, and an or-pattern's two
+/// sides each start from the set before it. So the parts of a pattern bind
+/// disjoint sets ([`bound_apart`]), and an or-pattern binds the union of its
+/// sides' sets, each side's checked against the parts around the or-pattern
+/// as the union is. Two sides binding different names is FS0018 (#1446); the
+/// union counts each side's names, so neither escapes the check.
+fn bound<V: Version>(pat: &Pat<V>) -> Result<HashSet<Ident>, Ident> {
+    match pat {
+        Pat::Name(path) => Ok(match path.segments() {
+            [only] if !crate::names::leads_stably_uppercase(only.as_str()) => {
+                HashSet::from([only.clone()])
+            }
+            _ => HashSet::new(),
+        }),
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(HashSet::new()),
+        // A union case or an exception takes one argument, and an active
+        // pattern's arguments before its last are expressions, which bind
+        // nothing.
+        Pat::Ctor { args, .. } => match args.as_slice() {
+            [.., last] => bound(last),
+            [] => Ok(HashSet::new()),
+        },
+        Pat::Tuple(ps) | Pat::Ands(ps) => bound_apart(ps.as_slice()),
+        Pat::List(ps) | Pat::Array(ps) => bound_apart(ps),
+        Pat::Cons { head, tail } => bound_apart([&**head, &**tail]),
+        Pat::Typed { pat, .. } => bound(pat),
+        Pat::As { pat, alias } => {
+            let alias = match alias {
+                AsAlias::Var(v) => HashSet::from([v.ident().clone()]),
+                AsAlias::Pat(a) => bound(a.pat())?,
+            };
+            disjoint_union(bound(pat)?, alias)
+        }
+        Pat::Or(l, r) => {
+            let (l, r) = (bound(l)?, bound(r)?);
+            let (mut big, small) = if l.len() >= r.len() { (l, r) } else { (r, l) };
+            big.extend(small);
+            Ok(big)
+        }
+        Pat::Record(fields) => bound_apart(fields.as_slice().iter().map(|(_, p)| p)),
+    }
+}
+
+/// The names `pats` bind, sharing one set, or the first any binds twice.
+fn bound_apart<'a, V: Version + 'a>(
+    pats: impl IntoIterator<Item = &'a Pat<V>>,
+) -> Result<HashSet<Ident>, Ident> {
+    pats.into_iter()
+        .try_fold(HashSet::new(), |names, p| disjoint_union(names, bound(p)?))
+}
+
+/// `a` and `b` together, or a name both hold. The smaller goes into the
+/// larger, so a name moves into a larger set each time it moves, and a
+/// pattern of `n` names is checked in `O(n log n)`.
+fn disjoint_union(a: HashSet<Ident>, b: HashSet<Ident>) -> Result<HashSet<Ident>, Ident> {
+    let (mut big, small) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    for name in small {
+        if big.contains(&name) {
+            return Err(name);
+        }
+        big.insert(name);
+    }
+    Ok(big)
+}
+
+/// A pattern that binds no name twice, which F#'s checker refuses (FS0038):
+/// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
+/// variable whatever is in scope counts: one that does not start with a
+/// capital ([`crate::names::leads_stably_uppercase`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearPat<V: Version>(Pat<V>);
 
 impl<V: Version> LinearPat<V> {
-    pub fn new(pat: Pat<V>) -> Self {
-        LinearPat(pat)
+    /// `pat`, or `pat` back if it binds a name twice.
+    pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
+        if bound(&pat).is_ok() {
+            Ok(LinearPat(pat))
+        } else {
+            Err(Box::new(pat))
+        }
     }
 
     pub fn pat(&self) -> &Pat<V> {
@@ -2251,5 +2346,36 @@ impl ArrayRank {
 
     pub fn get(self) -> u8 {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ident, LinearPat, LongIdent, Pat};
+    use crate::version::DefaultVersion;
+
+    /// A list of `n` or-patterns, `[(x1 | x1); (x2 | x2); …]`, is checked in
+    /// time near linear in `n`: each name moves only into a larger set. The
+    /// bound is far above that check's time at this `n`, on a loaded machine
+    /// or in a debug build, and far below a quadratic one's, which moves every
+    /// name bound so far at each element.
+    #[test]
+    fn a_list_of_or_patterns_is_checked_in_near_linear_time() {
+        let n = 50_000;
+        let name = |i: usize| {
+            Pat::<DefaultVersion>::Name(LongIdent::single(
+                Ident::new(&format!("x{i}")).expect("an identifier"),
+            ))
+        };
+        let alternatives = (0..n)
+            .map(|i| Pat::Or(Box::new(name(i)), Box::new(name(i))))
+            .collect();
+        let start = std::time::Instant::now();
+        assert!(LinearPat::new(Pat::List(alternatives)).is_ok());
+        let took = start.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(20),
+            "{n} or-patterns took {took:?}"
+        );
     }
 }

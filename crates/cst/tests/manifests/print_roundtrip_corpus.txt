@@ -2317,7 +2317,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/T
 tests/FSharp.Compiler.ComponentTests/Conformance/OverloadResolutionPriority/ORPTestRunner.fs	kept=14 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/OverloadResolutionPriority/OverloadResolutionPriorityTests.fs	kept=22 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/And.fs	kept=8 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/E_IdentBoundTwice.fs	kept=2 dropped=0
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/E_IdentBoundTwice.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern01.fs	kept=6 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern02.fs	kept=8 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern03.fs	kept=8 dropped=0
@@ -6301,8 +6301,8 @@ tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 12.fs	kept=1 dropped
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 13.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 14.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 15.fs	parse errors
-tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 16.fs	kept=1 dropped=0
-tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 17.fs	kept=1 dropped=0
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 16.fs	kept=0 dropped=1
+tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 17.fs	kept=0 dropped=1
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 18.fs	parse errors
 tests/service/data/SyntaxTree/SynType/Typed LetBang AndBang 19.fs	kept=1 dropped=0
 tests/service/data/SyntaxTree/SynType/Typed UseBang 01.fs	kept=1 dropped=0
