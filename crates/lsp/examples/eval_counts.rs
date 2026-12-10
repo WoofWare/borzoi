@@ -99,7 +99,7 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, SystemTime};
 
-use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
+use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi::vfs::Nanos;
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::observed::{
@@ -111,6 +111,13 @@ use borzoi_msbuild::{
 };
 use borzoi_oracle_harness::{BatchChild, BoundedCommand};
 use serde_json::{Value, json};
+
+// The server's hostfxr helper, so this binary serves as one, as `borzoi`
+// does, for the workspaces it measures, which name it
+// (`borzoi::sdk_discovery::HostfxrHelper`).
+#[cfg(unix)]
+#[path = "../src/hostfxr_helper.rs"]
+mod hostfxr_helper;
 
 /// The system allocator, counting calls and requested bytes.
 struct Counting;
@@ -577,6 +584,8 @@ fn msbuild_rows(
 }
 
 fn main() {
+    #[cfg(unix)]
+    hostfxr_helper::run_if_asked();
     let project = std::env::var_os("EVAL_COUNTS_PROJECT")
         .map(PathBuf::from)
         .unwrap_or_else(default_project);
@@ -584,7 +593,10 @@ fn main() {
         .ok()
         .map(|r| r.parse().expect("EVAL_COUNTS_REPS is a number"))
         .unwrap_or(5);
-    let env = SdkDiscoveryEnv::from_process_env();
+    let env = SdkDiscoveryEnv {
+        hostfxr_helper: HostfxrHelper::At(std::env::current_exe().expect("this binary's own path")),
+        ..SdkDiscoveryEnv::from_process_env()
+    };
     let mut workspace = Workspace::with_env(env.clone());
     let extras = workspace.build_properties();
     println!("project {}", project.display());
