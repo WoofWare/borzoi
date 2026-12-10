@@ -2235,6 +2235,127 @@ fn binds_once<'a, V: Version + 'a>(pats: impl IntoIterator<Item = &'a Pat<V>>) -
     pats.into_iter().all(|p| bind_once(p, &mut taken).is_ok())
 }
 
+/// Whether FCS's checker finds no name bound twice among a function's or a
+/// lambda's parameters `pats` (FS0038). Beyond one set of the names they bind
+/// ([`bind_once`]), FCS's `TcSimplePats` reserves two more kinds of name:
+///
+/// - after the first parameter, every name its pattern spells where a
+///   variable could be ([`first_group_names`]), active patterns' arguments
+///   included, so that a later parameter cannot bind one;
+/// - a name of its own making for each parameter that is not a variable,
+///   `_arg` and a number from a count kept per top-level declaration, and
+///   `unitVar` and a number for each `()`. Which number cannot be read off
+///   the parameters alone, so a parameter spelling either is refused.
+fn params_bind_once<V: Version>(pats: &[Pat<V>]) -> bool {
+    let mut spelled = Vec::new();
+    for p in pats {
+        every_name(p, &mut spelled);
+    }
+    if spelled.iter().any(|n| is_generated_arg_name(n.as_str())) {
+        return false;
+    }
+    let Some((first, rest)) = pats.split_first() else {
+        return true;
+    };
+    let mut taken = HashSet::new();
+    if bind_once(first, &mut taken).is_err() {
+        return false;
+    }
+    first_group_names(first, &mut taken);
+    rest.iter().all(|p| bind_once(p, &mut taken).is_ok())
+}
+
+/// Whether `name` is one FCS gives a parameter it names itself: `_arg` or
+/// `unitVar` and a number.
+fn is_generated_arg_name(name: &str) -> bool {
+    ["_arg", "unitVar"].iter().any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Every single name `pat` spells in a pattern's place, whatever binds it.
+fn every_name<V: Version>(pat: &Pat<V>, out: &mut Vec<Ident>) {
+    match pat {
+        Pat::Name(path) => {
+            if let [only] = path.segments() {
+                out.push(only.clone());
+            }
+        }
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+        Pat::Ctor { args, .. } => args.as_slice().iter().for_each(|p| every_name(p, out)),
+        Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| every_name(p, out)),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| every_name(p, out)),
+        Pat::Cons { head, tail } => {
+            every_name(head, out);
+            every_name(tail, out);
+        }
+        Pat::Typed { pat, .. } => every_name(pat, out),
+        Pat::As { pat, alias } => {
+            every_name(pat, out);
+            match alias {
+                AsAlias::Var(v) => out.push(v.ident().clone()),
+                AsAlias::Pat(a) => every_name(a.pat(), out),
+            }
+        }
+        Pat::Or(l, r) => {
+            every_name(l, out);
+            every_name(r, out);
+        }
+        Pat::Record(fields) => fields
+            .as_slice()
+            .iter()
+            .for_each(|(_, p)| every_name(p, out)),
+    }
+}
+
+/// Adds to `taken` the names FCS reserves after a function's or a lambda's
+/// first parameter `pat` (`collectBoundIdTextsFromPat` in `CheckPatterns.fs`):
+/// each name in a variable's place, an active pattern's arguments included,
+/// but none beneath a type annotation. A name counts as [`bind_once`] counts
+/// it.
+fn first_group_names<V: Version>(pat: &Pat<V>, taken: &mut HashSet<Ident>) {
+    match pat {
+        Pat::Name(path) => match path.segments() {
+            [only] if !crate::names::leads_stably_uppercase(only.as_str()) => {
+                taken.insert(only.clone());
+            }
+            _ => {}
+        },
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) | Pat::Typed { .. } => {}
+        Pat::Ctor { args, .. } => args
+            .as_slice()
+            .iter()
+            .for_each(|p| first_group_names(p, taken)),
+        Pat::Tuple(ps) | Pat::Ands(ps) => ps
+            .as_slice()
+            .iter()
+            .for_each(|p| first_group_names(p, taken)),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| first_group_names(p, taken)),
+        Pat::Cons { head, tail } => {
+            first_group_names(head, taken);
+            first_group_names(tail, taken);
+        }
+        Pat::As { pat, alias } => {
+            first_group_names(pat, taken);
+            match alias {
+                AsAlias::Var(v) => {
+                    taken.insert(v.ident().clone());
+                }
+                AsAlias::Pat(a) => first_group_names(a.pat(), taken),
+            }
+        }
+        Pat::Or(l, r) => {
+            first_group_names(l, taken);
+            first_group_names(r, taken);
+        }
+        Pat::Record(fields) => fields
+            .as_slice()
+            .iter()
+            .for_each(|(_, p)| first_group_names(p, taken)),
+    }
+}
+
 /// A pattern that binds no name twice, which F#'s checker refuses (FS0038):
 /// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
 /// variable whatever is in scope counts: one that does not start with a
@@ -2262,7 +2383,9 @@ impl<V: Version> LinearPat<V> {
 }
 
 /// A function's or a lambda's parameters, which share one set of names, so
-/// that F#'s checker refuses one name bound twice among them (FS0038).
+/// that F#'s checker refuses one name bound twice among them (FS0038); FCS
+/// reserves more names among parameters than a pattern binds
+/// (`params_bind_once`).
 ///
 /// FCS binds a tuple parameter's elements one by one, and checks an element
 /// that is not a variable later, in a match of its own, with a set of its own:
@@ -2273,9 +2396,10 @@ impl<V: Version> LinearPat<V> {
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 
 impl<V: Version> Params<V> {
-    /// `pats`, or `pats` back if they bind a name twice among them.
+    /// `pats`, or `pats` back if FCS might find a name bound twice among
+    /// them (`params_bind_once`).
     pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, Vec1<Pat<V>>> {
-        if binds_once(pats.as_slice()) {
+        if params_bind_once(pats.as_slice()) {
             Ok(Params(pats))
         } else {
             Err(pats)

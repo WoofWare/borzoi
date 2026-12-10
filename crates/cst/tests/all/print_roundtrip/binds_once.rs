@@ -15,6 +15,10 @@
 //! upper-case name is FS0038 only if it resolves to nothing, which is name
 //! resolution's business, as an unbound name is: the tree admits it, and
 //! [`Domain::Resolution`] cells pin that FCS's verdict depends on the scope.
+//! A name whose initial some Unicode version reads as upper-case and another
+//! does not is counted, and so are the names FCS gives parameters it names
+//! itself: there the tree need only be sound ([`Domain::Unsure`],
+//! [`Domain::Generated`]).
 //!
 //! Every cell's text is lowered alone through the strict lowering (the
 //! prelude declares a class, which the tree does not model), and checked by
@@ -33,7 +37,10 @@ use crate::common::par_map;
 /// `Lit` resolve in patterns; the lower-case literal `lit` does not, as FCS's
 /// parser reads a lower-case name as a variable. `Ap` is an active pattern
 /// taking an argument, an expression: each name a cell may pass it is a value
-/// (`Xy` binds in a pattern all the same, a value being no pattern's).
+/// (`Xy` binds in a pattern all the same, a value being no pattern's). `Eq`
+/// is a partial active pattern with no result to match, so all its arguments
+/// are expressions. `Ā` starts with a letter Unicode has not always read as
+/// upper-case, and FCS's reads it so: it is a literal, as `Lit` is.
 const PRELUDE: &str = "type U = | A
 type W<'a, 'b> = | Two of 'a * 'b
 type R<'a, 'b> = { a : 'a; b : 'b }
@@ -55,6 +62,11 @@ let _x = 1
 let é = 1
 let Xy = 1
 let v = 1
+let (|Eq|_|) (a : 'a) (v : 'a) = if a = v then Some () else None
+[<Literal>]
+let Ā = 1
+let _arg1 = 1
+let unitVar0 = ()
 ";
 
 /// Whether the tree's verdict on a cell is held to FCS's.
@@ -66,6 +78,14 @@ enum Domain {
     /// The cell repeats an upper-case name, which binds only if it resolves
     /// to nothing: the tree admits the cell, whatever FCS says.
     Resolution,
+    /// The cell repeats a name the tree cannot tell the case of: the tree
+    /// counts it, so it refuses whatever FCS refuses, and more.
+    Unsure,
+    /// The cell spells a name FCS gives a parameter it names itself, `_arg1`
+    /// or `unitVar0`, beside a `_` or a `()`, which FCS names so at a
+    /// function's or a lambda's parameters: the tree refuses whatever FCS
+    /// refuses, and more.
+    Generated,
 }
 
 /// Two names, the first and second occurrence a shape puts in a pattern.
@@ -81,7 +101,28 @@ const NAME_PAIRS: &[(&str, &str, Domain)] = &[
     ("A", "A", Domain::Resolution),
     ("Lit", "Lit", Domain::Resolution),
     ("Xy", "Xy", Domain::Resolution),
+    ("Ā", "Ā", Domain::Unsure),
+    ("_arg1", "_", Domain::Generated),
+    ("_", "_arg1", Domain::Generated),
+    ("unitVar0", "()", Domain::Generated),
+    ("()", "unitVar0", Domain::Generated),
 ];
+
+/// A shape whose first name is an active pattern's argument, an expression,
+/// and whose second binds: FCS accepts it whatever the two names, as `Eq`
+/// has no result to match. The tree cannot tell an active pattern with no
+/// result from one with one, which is name resolution's business, so it reads
+/// a constructor's last argument as a pattern and refuses the shape over one
+/// name repeated.
+const EQ_SHAPE: &str = "(Eq {0}, {1})";
+
+/// Whether a shape puts its first name where an active pattern takes an
+/// expression, which `_` cannot be.
+fn first_is_expression(shape: &str) -> bool {
+    ["Ap {0}", "Eq {0}", "Ap ({0}"]
+        .iter()
+        .any(|at| shape.contains(at))
+}
 
 /// One pattern holding both names, `{0}` the first and `{1}` the second.
 const SHAPES: &[&str] = &[
@@ -99,6 +140,7 @@ const SHAPES: &[&str] = &[
     "(({0}, w) as (v, {1}))",
     "(Ap {0} ({1}, w))",
     "(Ap v ({0}, {1}))",
+    EQ_SHAPE,
 ];
 
 /// A site holding one pattern, `{0}`, in a declaration named `{g}`.
@@ -134,11 +176,17 @@ const TWO_PATTERN_SITES: &[(&str, &str)] = &[
 ];
 
 /// The two patterns a two-pattern site gets from a pair of names: each name
-/// bare, each a tuple's element, and the second nested in a tuple's element.
+/// bare, each a tuple's element, the second nested in a tuple's element, and
+/// the first an active pattern's argument, bare and annotated. FCS reserves
+/// every name the first of a function's or a lambda's parameters spells in a
+/// variable's place, an active pattern's arguments included, but none beneath
+/// an annotation.
 const TWO_PATTERN_SHAPES: &[(&str, &str)] = &[
     ("{0}", "{0}"),
     ("({0}, w)", "(v, {0})"),
     ("({0}, w)", "((v, {0}), u)"),
+    ("(Ap ({0}) (y))", "({0})"),
+    ("(Ap ({0} : _) (y))", "({0})"),
 ];
 
 /// The cells the tree refuses and FCS accepts, each a function's or a
@@ -146,7 +194,9 @@ const TWO_PATTERN_SHAPES: &[(&str, &str)] = &[
 /// and checks an element that is not a variable later, in a match of its own
 /// with a set of names of its own, so a name it repeats from elsewhere in the
 /// parameters is no clash there. The tree checks all the parameters' names in
-/// one set ([`borzoi_print::tree::Params`]), which refuses these too.
+/// one set ([`borzoi_print::tree::Params`]), which refuses these too. The
+/// [`EQ_SHAPE`] cells over one name repeated are over-refused besides, at
+/// every site.
 const OVER_REFUSED: &[&str] = &[
     "let g (((_x | _x)), _x) = 0",
     "let g (((lit | lit)), lit) = 0",
@@ -170,12 +220,14 @@ const OVER_REFUSED: &[&str] = &[
     "let g = fun (é, w) ((v, é), u) -> 0",
 ];
 
-/// One cell: its site and its text, and which names it repeats.
+/// One cell: its site and its text, which names it repeats, and whether it
+/// is an [`EQ_SHAPE`] cell over one name.
 #[derive(Debug, Clone)]
 struct Cell {
     site: &'static str,
     text: String,
     domain: Domain,
+    eq_over_one_name: bool,
 }
 
 fn fill(template: &str, args: &[&str]) -> String {
@@ -190,23 +242,32 @@ fn fill(template: &str, args: &[&str]) -> String {
 fn cells() -> BTreeMap<&'static str, Vec<Cell>> {
     let mut by_site: BTreeMap<&'static str, Vec<Cell>> = BTreeMap::new();
     for &(n1, n2, domain) in NAME_PAIRS {
+        let one_name = n1.trim_matches('`') == n2.trim_matches('`');
         for &(site, template) in ONE_PATTERN_SITES {
-            for shape in SHAPES {
+            for &shape in SHAPES {
+                if n1 == "_" && first_is_expression(shape) {
+                    continue;
+                }
                 let pat = fill(shape, &[n1, n2]);
                 by_site.entry(site).or_default().push(Cell {
                     site,
                     text: fill(template, &[&pat]),
                     domain,
+                    eq_over_one_name: shape == EQ_SHAPE && one_name && domain == Domain::Variables,
                 });
             }
         }
         for &(site, template) in TWO_PATTERN_SITES {
             for &(s1, s2) in TWO_PATTERN_SHAPES {
+                if n1 == "_" && first_is_expression(s1) {
+                    continue;
+                }
                 let (p1, p2) = (fill(s1, &[n1]), fill(s2, &[n2]));
                 by_site.entry(site).or_default().push(Cell {
                     site,
                     text: fill(template, &[&p1, &p2]),
                     domain,
+                    eq_over_one_name: false,
                 });
             }
         }
@@ -250,7 +311,8 @@ fn a_repeated_variable_is_refused_exactly() {
     let checked = par_map(by_site.len(), |i| fcs_codes(&by_site[i].1));
     let mut failures = Vec::new();
     let mut over_refused = Vec::new();
-    let (mut refused, mut admitted) = (0, 0);
+    let mut eq_over_refused = Vec::new();
+    let (mut refused, mut admitted, mut generated_clashes) = (0, 0, 0);
     for ((_, cells), codes) in by_site.iter().zip(checked) {
         for (cell, codes) in cells.iter().zip(codes) {
             let text = cell.text.replace("{g}", "g");
@@ -263,14 +325,25 @@ fn a_repeated_variable_is_refused_exactly() {
                 continue;
             }
             let verdict = tree_verdict(&text);
+            // Where the tree need only be sound, refusing a cell for another
+            // reason is refusing it.
+            let sound_only = matches!(cell.domain, Domain::Unsure | Domain::Generated);
             if let Err(d) = verdict
                 && d != BOUND_TWICE
+                && !sound_only
             {
                 failures.push(format!("{}: declined as {d:?}: {text}", cell.site));
                 continue;
             }
             let tree_refuses = verdict.is_err();
+            if cell.eq_over_one_name {
+                eq_over_refused.push((text.clone(), tree_refuses && !bound_twice));
+            }
+            if cell.domain == Domain::Generated && bound_twice {
+                generated_clashes += 1;
+            }
             match cell.domain {
+                Domain::Variables if cell.eq_over_one_name => {}
                 Domain::Variables if tree_refuses && !bound_twice => over_refused.push(text),
                 Domain::Variables if tree_refuses != bound_twice => failures.push(format!(
                     "{}: the tree {} but FCS {}: {text}",
@@ -286,6 +359,11 @@ fn a_repeated_variable_is_refused_exactly() {
                     "{}: the tree refuses a repeated upper-case name: {text}",
                     cell.site
                 )),
+                Domain::Unsure | Domain::Generated if bound_twice && !tree_refuses => failures
+                    .push(format!(
+                        "{}: the tree admits what FCS reports FS0038 for: {text}",
+                        cell.site
+                    )),
                 _ => {}
             }
             if tree_refuses {
@@ -300,6 +378,13 @@ fn a_repeated_variable_is_refused_exactly() {
     if over_refused != pinned {
         failures.push(format!("the over-refused cells moved:\n{over_refused:#?}"));
     }
+    for (text, over) in &eq_over_refused {
+        if !over {
+            failures.push(format!(
+                "an `Eq` cell over one name is not over-refused: {text}"
+            ));
+        }
+    }
     assert!(
         failures.is_empty(),
         "{} disagreements:\n{}",
@@ -307,8 +392,10 @@ fn a_repeated_variable_is_refused_exactly() {
         failures.join("\n")
     );
     assert!(
-        refused > 0 && admitted > 0,
-        "refused {refused}, admitted {admitted}"
+        refused > 0 && admitted > 0 && generated_clashes > 0 && !eq_over_refused.is_empty(),
+        "refused {refused}, admitted {admitted}, FS0038 over a generated name \
+         {generated_clashes}, `Eq` cells over one name {}",
+        eq_over_refused.len()
     );
 }
 
@@ -324,6 +411,7 @@ fn a_repeated_upper_case_name_is_refused_only_when_it_resolves_to_nothing() {
             site: "match",
             text: fill(ONE_PATTERN_SITES[0].1, &[&fill(SHAPES[0], &[n, n])]),
             domain: Domain::Resolution,
+            eq_over_one_name: false,
         })
         .collect();
     let codes = fcs_codes(&cells);

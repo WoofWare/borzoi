@@ -5350,7 +5350,7 @@ tests/fsharp/typecheck/sigs/pos08.fs	kept=56 dropped=6
 tests/fsharp/typecheck/sigs/pos09.fs	kept=3 dropped=7
 tests/fsharp/typecheck/sigs/pos10.fs	kept=1 dropped=2
 tests/fsharp/typecheck/sigs/pos11.fs	kept=71 dropped=4
-tests/fsharp/typecheck/sigs/pos12.fs	kept=16 dropped=1
+tests/fsharp/typecheck/sigs/pos12.fs	kept=15 dropped=2
 tests/fsharp/typecheck/sigs/pos1281.fs	kept=6 dropped=0
 tests/fsharp/typecheck/sigs/pos13.fs	kept=3 dropped=2
 tests/fsharp/typecheck/sigs/pos14.fs	kept=1 dropped=2
