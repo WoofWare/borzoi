@@ -70,6 +70,7 @@ let Ā = 1
 let Ē = 1
 let ā = 1
 let _arg1 = 1
+let _arg01 = 1
 let unitVar0 = ()
 ";
 
@@ -102,6 +103,7 @@ const NAME_PAIRS: &[(&str, &str, Domain)] = &[
     ("x", "_x", Domain::Variables),
     ("é", "é", Domain::Variables),
     ("lit", "lit", Domain::Variables),
+    ("_arg01", "_", Domain::Variables),
     ("A", "A", Domain::Resolution),
     ("Lit", "Lit", Domain::Resolution),
     ("Xy", "Xy", Domain::Resolution),
@@ -192,8 +194,9 @@ const TWO_PATTERN_SITES: &[(&str, &str)] = &[
 ];
 
 /// The two patterns a two-pattern site gets from a pair of names: each name
-/// bare, each a tuple's element, the second nested in a tuple's element, and
-/// the first an active pattern's argument, bare and annotated. FCS reserves
+/// bare, each a tuple's element, the second nested in a tuple's element, one
+/// a union case's field and the other bare, in both orders, and the first an
+/// active pattern's argument, bare and annotated. FCS reserves
 /// every name the first of a function's or a lambda's parameters spells in a
 /// variable's place, an active pattern's arguments included, but none beneath
 /// an annotation.
@@ -201,39 +204,100 @@ const TWO_PATTERN_SHAPES: &[(&str, &str)] = &[
     ("{0}", "{0}"),
     ("({0}, w)", "(v, {0})"),
     ("({0}, w)", "((v, {0}), u)"),
+    ("{0}", "(Two ({0}, w))"),
+    ("(Two ({0}, w))", "{0}"),
     ("(Ap ({0}) (y))", "({0})"),
     ("(Ap ({0} : _) (y))", "({0})"),
 ];
 
 /// The cells the tree refuses and FCS accepts, each a function's or a
 /// lambda's parameters. FCS binds a tuple parameter's elements one by one,
-/// and checks an element that is not a variable later, in a match of its own
-/// with a set of names of its own, so a name it repeats from elsewhere in the
-/// parameters is no clash there. The tree checks all the parameters' names in
-/// one set ([`borzoi_print::tree::Params`]), which refuses these too. The
+/// and checks a parameter or an element that is not a variable later, in a
+/// match of its own with a set of names of its own, so a name it repeats from
+/// elsewhere in the parameters is no clash there (#1445). The tree checks all
+/// the parameters' names in one set ([`borzoi_print::tree::Params`]), which
+/// refuses these too, and refuses every spelling of a name FCS gives a
+/// parameter it names itself, `_arg01` among them, which FCS never generates.
+/// The
 /// [`EXPRESSION_SHAPES`] cells over one name repeated are over-refused
 /// besides, at every site.
 const OVER_REFUSED: &[&str] = &[
+    "let g (((_arg01 | _arg01)), _) = 0",
     "let g (((_x | _x)), _x) = 0",
     "let g (((lit | lit)), lit) = 0",
     "let g (((x | x)), ``x``) = 0",
     "let g (((x | x)), x) = 0",
     "let g (((é | é)), é) = 0",
+    "let g ((_arg01 : 'a), _) = 0",
+    "let g ((_arg01, _) | (_arg01, _)) = 0",
+    "let g ((_arg01, w) as (v, _)) = 0",
+    "let g (Ap (_arg01 : _) (y)) (_) = 0",
+    "let g (Ap (_arg01) (y)) (_) = 0",
+    "let g (Ap _arg01 (_, w)) = 0",
+    "let g (Ap v (_arg01, _)) = 0",
+    "let g (Eq _arg01, _) = 0",
+    "let g (Two (_arg01, _)) = 0",
+    "let g (Two (_arg01, w)) _ = 0",
+    "let g (_arg01 & _) = 0",
+    "let g (_arg01 :: [_]) = 0",
+    "let g (_arg01 as _) = 0",
+    "let g (_arg01, _) = 0",
+    "let g (_arg01, w) ((v, _), u) = 0",
+    "let g (_arg01, w) (v, _) = 0",
     "let g (_x, w) ((v, _x), u) = 0",
     "let g (lit, w) ((v, lit), u) = 0",
+    "let g (nameof _arg01, _) = 0",
     "let g (x, w) ((v, ``x``), u) = 0",
     "let g (x, w) ((v, x), u) = 0",
     "let g (é, w) ((v, é), u) = 0",
+    "let g = fun (((_arg01 | _arg01)), _) -> 0",
     "let g = fun (((_x | _x)), _x) -> 0",
     "let g = fun (((lit | lit)), lit) -> 0",
     "let g = fun (((x | x)), ``x``) -> 0",
     "let g = fun (((x | x)), x) -> 0",
     "let g = fun (((é | é)), é) -> 0",
+    "let g = fun ((_arg01 : 'a), _) -> 0",
+    "let g = fun ((_arg01, _) | (_arg01, _)) -> 0",
+    "let g = fun ((_arg01, w) as (v, _)) -> 0",
+    "let g = fun (Ap (_arg01 : _) (y)) (_) -> 0",
+    "let g = fun (Ap (_arg01) (y)) (_) -> 0",
+    "let g = fun (Ap _arg01 (_, w)) -> 0",
+    "let g = fun (Ap v (_arg01, _)) -> 0",
+    "let g = fun (Eq _arg01, _) -> 0",
+    "let g = fun (Two (_arg01, _)) -> 0",
+    "let g = fun (Two (_arg01, w)) _ -> 0",
+    "let g = fun (_arg01 & _) -> 0",
+    "let g = fun (_arg01 :: [_]) -> 0",
+    "let g = fun (_arg01 as _) -> 0",
+    "let g = fun (_arg01, _) -> 0",
+    "let g = fun (_arg01, w) ((v, _), u) -> 0",
+    "let g = fun (_arg01, w) (v, _) -> 0",
     "let g = fun (_x, w) ((v, _x), u) -> 0",
     "let g = fun (lit, w) ((v, lit), u) -> 0",
+    "let g = fun (nameof _arg01, _) -> 0",
     "let g = fun (x, w) ((v, ``x``), u) -> 0",
     "let g = fun (x, w) ((v, x), u) -> 0",
     "let g = fun (é, w) ((v, é), u) -> 0",
+    "let g = fun [_arg01; _] -> 0",
+    "let g = fun [|_arg01; _|] -> 0",
+    "let g = fun _arg01 (Two (_, w)) -> 0",
+    "let g = fun _arg01 _ -> 0",
+    "let g = fun _x (Two (_x, w)) -> 0",
+    "let g = fun lit (Two (lit, w)) -> 0",
+    "let g = fun x (Two (``x``, w)) -> 0",
+    "let g = fun x (Two (x, w)) -> 0",
+    "let g = fun { a = _arg01; b = _ } -> 0",
+    "let g = fun é (Two (é, w)) -> 0",
+    "let g [_arg01; _] = 0",
+    "let g [|_arg01; _|] = 0",
+    "let g _arg01 (Two (_, w)) = 0",
+    "let g _arg01 _ = 0",
+    "let g _x (Two (_x, w)) = 0",
+    "let g lit (Two (lit, w)) = 0",
+    "let g x (Two (``x``, w)) = 0",
+    "let g x (Two (x, w)) = 0",
+    "let g { a = _arg01; b = _ } = 0",
+    "let g é (Two (é, w)) = 0",
 ];
 
 /// One cell: its site and its text, which names it repeats, and whether it
