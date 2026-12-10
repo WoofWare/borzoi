@@ -39,8 +39,10 @@ disallowed-methods = [
     # Temporary directories: a test makes them through
     # `borzoi_oracle_harness::tempdir`, which refuses one with a `global.json`,
     # `Directory.Build.*`, `Directory.Packages.props` or NuGet config above it,
-    # since the .NET host, MSBuild and NuGet read the nearest such file above a
-    # project (#1193). These are every `tempfile` constructor of a directory.
+    # since the .NET host, MSBuild and NuGet read such files above a project
+    # (#1193). These are every `tempfile` constructor of a directory;
+    # `std::env::temp_dir`, from which a root could be built by hand, is
+    # banned above.
     { path = "tempfile::tempdir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "tempfile::tempdir_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "tempfile::TempDir::new", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
