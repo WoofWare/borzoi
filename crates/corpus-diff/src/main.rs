@@ -8,7 +8,16 @@ use borzoi_corpus_diff::{
     summarise_inference_demand_census, write_generator_summary, write_json_report_line,
 };
 
+// The server's hostfxr helper, so this binary serves as one
+// (`borzoi::sdk_host::ask_hostfxr`'s precondition) for the workspaces it
+// builds (`borzoi_corpus_diff::hostfxr_helper`).
+#[cfg(unix)]
+#[path = "../../lsp/src/hostfxr_helper.rs"]
+mod hostfxr_helper;
+
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    hostfxr_helper::run_if_asked();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

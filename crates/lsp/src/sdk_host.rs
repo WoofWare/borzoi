@@ -1,6 +1,8 @@
 //! What a `libhostfxr`'s `hostfxr_resolve_sdk2` hands back: [`ask_hostfxr`]
-//! calls it in a helper process and reads its answer off the wire. Nothing
-//! calls it yet: SDK discovery's cross-check (#1300) will.
+//! calls it in a helper process and reads its answer off the wire. SDK
+//! discovery's cross-check (#1300) asks it through [`answers`], which
+//! chooses the library ([`choose_hostfxr`]), records the files the call
+//! reads, and keeps each answer while they hold.
 //!
 //! ## Asking
 //!
@@ -10,8 +12,10 @@
 //! `hostfxr_resolve_sdk2(exe_dir, working_dir, flags = 0)` handed back. Its
 //! domain is absolute paths, on Unix; everything else is an `Err`. It rests
 //! on two preconditions, which it does not check:
-//! - `helper` is this build's `borzoi` binary (`current_exe()`), which runs
-//!   the binary's `hostfxr_helper` module.
+//! - `helper` is a binary of this build whose `main` hands
+//!   [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`'s `run_if_asked`: the
+//!   `borzoi` binary (`current_exe()`), or `borzoi-corpus-diff`, which
+//!   includes that file.
 //! - `library` is a genuine hostfxr, which does nothing to the helper's
 //!   process but call the callback and return. A library that does anything
 //!   else (writes to the helper's descriptors, exits, forges an answer) is
@@ -51,6 +55,7 @@
 //! nothing follows it. Values cannot break the framing, whatever bytes they
 //! hold.
 
+use std::ffi::OsStr;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -58,7 +63,7 @@ use std::time::Duration;
 /// How long the helper may take before [`ask_hostfxr`] gives up.
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
 
-/// The subcommand the `borzoi` binary runs its hostfxr helper under.
+/// The subcommand a helper binary runs its hostfxr helper under.
 pub const HELPER_SUBCOMMAND: &str = "__hostfxr-resolve";
 
 /// The file name of hostfxr's library on this platform.
@@ -72,8 +77,9 @@ pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
 /// helper at `helper`, and return what it handed back ([`HostfxrAnswer`]);
 /// or why not.
 ///
-/// Its preconditions are the module's: `helper` is this build's `borzoi`
-/// binary, and `library` a genuine hostfxr that only calls back and
+/// Its preconditions are the module's: `helper` is a binary of this build
+/// that dispatches [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`, and
+/// `library` a genuine hostfxr that only calls back and
 /// returns. The one place the LSP runs an install's native code to answer a
 /// question about it (#1300 tracks removing it).
 pub fn ask_hostfxr(
@@ -115,6 +121,99 @@ pub fn ask_hostfxr(
         ));
     }
     parse_answer(&output.stdout).map_err(|why| format!("the hostfxr helper's answer {why}"))
+}
+
+/// Which listed `host/fxr` entry's library SDK discovery's cross-check
+/// asks: among `listing`'s names, each with whether its directory holds
+/// [`HOSTFXR_LIBRARY`], the highest canonical version (`canonical_version`:
+/// `major.minor.patch[-prerelease]`, no leading zeros, no build metadata,
+/// every number within `i32`'s range) whose library exists; or why there is
+/// none.
+///
+/// It is the definition of the library asked, not a claim that the muxer
+/// loads it: the muxer's rule (`get_latest_fxr`, `fxr_resolver.cpp`) takes
+/// the highest name that parses, with unsigned numbers and build metadata,
+/// whether or not its library exists, and fails where it does not (#1436).
+/// On canonical names the two orders agree: `fx_ver_t::compare` is semantic
+/// versioning's precedence there, and distinct canonical names are distinct
+/// versions, so the highest is unique and the answer does not depend on the
+/// listing's order.
+pub fn choose_hostfxr<'a>(
+    listing: impl IntoIterator<Item = (&'a OsStr, bool)>,
+) -> Result<&'a OsStr, String> {
+    listing
+        .into_iter()
+        .filter(|(_, has_library)| *has_library)
+        .filter_map(|(name, _)| Some((canonical_version(name.to_str()?)?, name)))
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, name)| name)
+        .ok_or_else(|| "no canonical version listed holds a hostfxr library".to_owned())
+}
+
+/// A canonical version's precedence: its numeric core, then whether it is
+/// a release (a release outranks every prerelease of its core), then its
+/// prerelease identifiers.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    core: [u64; 3],
+    release: bool,
+    pre: Vec<Identifier>,
+}
+
+/// A prerelease identifier, compared as semantic versioning compares them:
+/// numeric ones by value, below every alphanumeric one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Identifier {
+    Numeric(u64),
+    Alphanumeric(String),
+}
+
+/// `text` as a canonical version, `major.minor.patch[-prerelease]` with no
+/// leading zeros, no build metadata and every number within `i32`'s range,
+/// whose spelling is the only one of its version; or `None`.
+fn canonical_version(text: &str) -> Option<Version> {
+    let numeric = |part: &str| {
+        let canonical = !part.is_empty()
+            && part.bytes().all(|b| b.is_ascii_digit())
+            && (part == "0" || !part.starts_with('0'));
+        // The muxer parses a number into an `unsigned` (`fx_ver.cpp`'s
+        // `try_stou`) and keeps it in an `int`; one past `i32`'s range is
+        // not canonical here, as `borzoi_msbuild` declines it.
+        canonical
+            .then(|| part.parse::<i32>().ok())
+            .flatten()
+            .and_then(|n| u64::try_from(n).ok())
+    };
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    let [major, minor, patch] = parts.as_slice() else {
+        return None;
+    };
+    let core = [numeric(major)?, numeric(minor)?, numeric(patch)?];
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => pre
+            .split('.')
+            .map(|id| {
+                if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    None
+                } else if id.bytes().all(|b| b.is_ascii_digit()) {
+                    // An empty identifier is all digits, and no number.
+                    numeric(id).map(Identifier::Numeric)
+                } else {
+                    Some(Identifier::Alphanumeric(id.to_owned()))
+                }
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some(Version {
+        core,
+        release: pre.is_empty(),
+        pre,
+    })
 }
 
 /// The most bytes an answer may hold: the framed values of keys 0 and 3,
@@ -327,6 +426,11 @@ fn encode(answer: &HostfxrAnswer) -> Result<Vec<u8>, Refusal> {
     }
     recorder.finish(answer.returned)
 }
+
+pub mod answers;
+
+#[cfg(all(test, unix))]
+pub(crate) mod hosted;
 
 #[cfg(test)]
 mod tests;

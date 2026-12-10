@@ -133,6 +133,7 @@ fn sdk_supplied_define_constants_suppress_dead_branch_diagnostics() {
         .join("Sdk");
     fs::create_dir_all(&sdk_root).unwrap();
     borzoi_msbuild::test_support::install_host_sdk_of(&sdk_root);
+    crate::common::hostfxr::host(&dotnet);
     fs::write(
         sdk_root.join("Sdk.props"),
         "<Project><PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup></Project>",
@@ -241,15 +242,13 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
 
     let mut ws = crate::common::workspace(env).with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
+    // The host cross-check never confirms a pick under a `global.json` that
+    // lists `sdk.paths` (#1443), so the repo-local SDK is not committed to
+    // and contributes nothing. Once #1443 is lifted, FROM_LOCAL is defined
+    // and the `#else` arm reports nothing.
     assert!(
-        symbols.contains("FROM_LOCAL"),
-        "repo-local SDK should have contributed FROM_LOCAL, got {symbols:?}"
-    );
-
-    let diags = diagnostics_for(SOURCE_WITH_BAD_ELSE_FROM_LOCAL, &symbols);
-    assert!(
-        diags.is_empty(),
-        "expected no diagnostics — FROM_LOCAL should kill the `#else` arm; got {diags:#?}"
+        !symbols.contains("FROM_LOCAL"),
+        "a pick under sdk.paths is not committed (#1443), got {symbols:?}"
     );
 }
 

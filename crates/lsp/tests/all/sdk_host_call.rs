@@ -18,48 +18,11 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrAnswer, Recorder, ResultKey, ask_hostfxr};
+use borzoi::sdk_host::{HostfxrAnswer, Recorder, ResultKey, ask_hostfxr};
 use borzoi_oracle_harness::BoundedCommand;
 
 use crate::common::host_fs;
-
-/// The `borzoi` binary, which `ask_hostfxr` re-runs as its helper.
-fn helper() -> &'static Path {
-    Path::new(env!("CARGO_BIN_EXE_borzoi"))
-}
-
-/// The devshell's install root: the directory of `$DOTNET_ROOT/dotnet`'s
-/// real path.
-fn install_root() -> PathBuf {
-    let real = PathBuf::from(
-        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
-    );
-    host_fs::canonicalize(real.join("dotnet"))
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_path_buf()
-}
-
-/// Every directory under `dir` holding `file`.
-fn holding(dir: &Path, file: &str) -> Vec<PathBuf> {
-    host_fs::read_dir(dir)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| host_fs::symlink_metadata(path.join(file)).is_ok())
-        .collect()
-}
-
-/// The devshell's hostfxr library: the one in its install's `host/fxr`.
-fn real_hostfxr() -> PathBuf {
-    let fxr = install_root().join("host").join("fxr");
-    let [dir] = holding(&fxr, HOSTFXR_LIBRARY)
-        .try_into()
-        .unwrap_or_else(|dirs: Vec<_>| {
-            panic!("expected one hostfxr under {}: {dirs:?}", fxr.display())
-        });
-    dir.join(HOSTFXR_LIBRARY)
-}
+use crate::common::hostfxr::{helper, holding, install_root, real_hostfxr};
 
 /// A synthetic install: an `sdk` directory holding `versions`, each with the
 /// `dotnet.dll` hostfxr looks for. Returns the install's real path.
