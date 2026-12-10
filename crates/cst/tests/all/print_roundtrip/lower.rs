@@ -51,8 +51,11 @@ fn decline<T>(what: &'static str) -> L<T> {
     Err(Decline(what))
 }
 
+/// What the tree refuses of a pattern site that binds a name twice (FS0038).
+pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
+
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
-    Ok(LinearPat::new(pat(p)?))
+    LinearPat::new(pat(p)?).map_err(|_| BOUND_TWICE)
 }
 
 fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
@@ -1126,12 +1129,10 @@ fn comp_binding<V: Version, Ctx: Context>(
                     })
                 })
                 .collect::<L<Vec<_>>>()?;
-            CompItem::LetBang(LetBang::new(
-                bang::<Ctx>()?,
-                pat(&first.pat)?,
-                expr(&first.expr)?,
-                ands,
-            ))
+            CompItem::LetBang(
+                LetBang::new(bang::<Ctx>()?, pat(&first.pat)?, expr(&first.expr)?, ands)
+                    .map_err(|_| BOUND_TWICE)?,
+            )
         }
         _ => return decline("comp: binding keyword"),
     })

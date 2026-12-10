@@ -1343,7 +1343,7 @@ mod tests {
         };
         let decl = ModuleDecl::Let(
             ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
-                BindingHead::Pattern(LinearPat::new(some_x)),
+                BindingHead::Pattern(LinearPat::new(some_x).unwrap()),
                 name("y"),
             ))))
             .unwrap(),
@@ -1437,12 +1437,15 @@ mod tests {
     fn a_computation_expressions_statements_are_bare_and_one_per_line() {
         let body = Comp {
             init: vec![
-                CompItem::LetBang(LetBang::new(
-                    Available,
-                    Pat::Name(LongIdent::single(id("x"))),
-                    name("a"),
-                    Vec::new(),
-                )),
+                CompItem::LetBang(
+                    LetBang::new(
+                        Available,
+                        Pat::Name(LongIdent::single(id("x"))),
+                        name("a"),
+                        Vec::new(),
+                    )
+                    .unwrap(),
+                ),
                 CompItem::Stmt(Stmt::DoBang {
                     gate: Available,
                     expr: name("b"),
@@ -1540,7 +1543,7 @@ mod tests {
         assert_eq!(let_x(literal), "let x = ([(a); (b)])\n");
         let comprehension = Expr::Array(Some(Box::new(list_comp(CollectionComp::stmt(
             ListStmt::ForEach {
-                pat: LinearPat::new(Pat::Name(LongIdent::single(id("y")))),
+                pat: LinearPat::new(Pat::Name(LongIdent::single(id("y")))).unwrap(),
                 source: ForSource::Expr(name("ys")),
                 body: Box::new(CollectionComp {
                     init: vec![ListItem::Stmt(ListStmt::Yield(name("y")))],
