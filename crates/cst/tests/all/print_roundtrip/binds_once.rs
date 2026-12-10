@@ -18,9 +18,11 @@
 //! pattern's result, an annotation, an `as` either side, an `&` either side,
 //! an or-pattern's both sides or either side alone), and for each place an
 //! active pattern or `nameof` takes an expression. A cell wraps a join in at
-//! most one context, around the whole or around either name, over a pair of
-//! names, at a site; a `let!` site takes two or three patterns, the names at
-//! any two of them, either under any context.
+//! most one context, around the whole (a context taking an expression only a
+//! join that is an expression too) or around either name, over a pair of
+//! names, at a site; a `let!` site takes two or three patterns, either such a
+//! pattern at any one of them, or the names at any two of them, either under
+//! any context, the rest `_`.
 //!
 //! What a cell's verdict is held to ([`Domain`]):
 //!
@@ -138,18 +140,21 @@ const SECOND_ONCE: &str = "⟨1'⟩";
 const HOLE: &str = "⟨h⟩";
 const ALT: &str = "⟨alt⟩";
 
-/// A pattern holding both names, and whether its two places take values of
+/// A pattern holding both names; whether its two places take values of
 /// unrelated types, so that a context around one name leaves the pattern
-/// well-typed whatever the other is.
-const JOINS: &[(&str, bool)] = &[
-    ("(⟨0⟩, ⟨1⟩)", true),
-    ("{ a = ⟨0⟩; b = ⟨1⟩ }", true),
-    ("(Two (⟨0⟩, ⟨1⟩))", true),
-    ("(⟨0⟩ & ⟨1⟩)", false),
-    ("[⟨0⟩; ⟨1⟩]", false),
-    ("[|⟨0⟩; ⟨1⟩|]", false),
-    ("(⟨0⟩ :: [⟨1⟩])", false),
-    ("(⟨0⟩ as ⟨1⟩)", false),
+/// well-typed whatever the other is; and whether FCS takes it as an
+/// expression too where an active pattern takes an argument, so that a
+/// context taking an expression takes it whole. FCS refuses a record or a
+/// cons there (FS0723), which the tree does not (#1454).
+const JOINS: &[(&str, bool, bool)] = &[
+    ("(⟨0⟩, ⟨1⟩)", true, true),
+    ("{ a = ⟨0⟩; b = ⟨1⟩ }", true, false),
+    ("(Two (⟨0⟩, ⟨1⟩))", true, true),
+    ("(⟨0⟩ & ⟨1⟩)", false, false),
+    ("[⟨0⟩; ⟨1⟩]", false, true),
+    ("[|⟨0⟩; ⟨1⟩|]", false, true),
+    ("(⟨0⟩ :: [⟨1⟩])", false, false),
+    ("(⟨0⟩ as ⟨1⟩)", false, false),
 ];
 
 /// What a context's hole is to the pattern around it.
@@ -166,7 +171,8 @@ enum Hole {
 }
 
 /// A pattern with one hole, [`HOLE`]; an or-pattern's side holding [`ALT`]
-/// binds the hole's names once each.
+/// binds the hole's names once each. `nameof` takes only a name
+/// ([`takes_only_a_name`]).
 const CONTEXTS: &[(&str, Hole)] = &[
     ("(⟨h⟩, w)", Hole::Pattern),
     ("(w, ⟨h⟩)", Hole::Pattern),
@@ -191,6 +197,11 @@ const CONTEXTS: &[(&str, Hole)] = &[
     ("(Eq ⟨h⟩)", Hole::OverRead),
     ("(nameof ⟨h⟩)", Hole::OverRead),
 ];
+
+/// Whether `context`'s hole takes only a name: `nameof`'s does.
+fn takes_only_a_name(context: &str) -> bool {
+    context.starts_with("(nameof ")
+}
 
 /// `context` around `content`. Where `content` holds both names, its
 /// alternative binds the second only if it is not the first.
@@ -287,10 +298,16 @@ fn is_value(name: &str) -> bool {
 /// each with the kind of hole its context has ([`Hole::Pattern`] for none).
 fn one_patterns(first: &str, second: &str) -> Vec<(String, Hole)> {
     let mut out = Vec::new();
-    for &(join, unrelated) in JOINS {
+    for &(join, unrelated, expression) in JOINS {
         out.push((join.to_owned(), Hole::Pattern));
         for &(context, hole) in CONTEXTS {
-            if hole == Hole::Pattern {
+            let whole = match hole {
+                Hole::Pattern => true,
+                Hole::OverRead | Hole::Expression => {
+                    expression && !takes_only_a_name(context) && is_value(first) && is_value(second)
+                }
+            };
+            if whole {
                 out.push((wrap(context, join), hole));
             }
             if !unrelated {
@@ -309,12 +326,20 @@ fn one_patterns(first: &str, second: &str) -> Vec<(String, Hole)> {
         .collect()
 }
 
-/// Every two or three patterns a `let!` site holds over one pair of names:
-/// the names at any two of them, the rest `_`, and either name under any
-/// context.
+/// Every two or three patterns a `let!` site holds over one pair of names,
+/// the rest `_`: any pattern a site of one pattern holds at any one of them,
+/// or the names at any two of them, either under any context.
 fn let_bang_patterns(first: &str, second: &str) -> Vec<(Vec<String>, Hole)> {
     let mut out = Vec::new();
+    let one = one_patterns(first, second);
     for n in 2..=3 {
+        for k in 0..n {
+            for (p, hole) in &one {
+                let mut pats = vec!["_".to_owned(); n];
+                pats[k] = p.clone();
+                out.push((pats, *hole));
+            }
+        }
         for i in 0..n {
             for j in i + 1..n {
                 let at = |p: String, q: String| {
