@@ -267,16 +267,43 @@ pub fn corpus_semantic_state() -> SemanticState {
 }
 
 /// The workspace the LSP evaluates projects in, with the corpus runner's
-/// extra MSBuild properties.
-fn workspace_with(build_properties: HashMap<String, String>) -> Workspace {
-    if build_properties.is_empty() {
-        Workspace::new()
+/// extra MSBuild properties, confirming SDK picks with hostfxr asked in
+/// [`hostfxr_helper`], as the server does in its own binary.
+pub fn workspace_with(build_properties: HashMap<String, String>) -> Workspace {
+    let mut workspace = Workspace::with_env_and_extra_build_properties(
+        SdkDiscoveryEnv::from_process_env(),
+        build_properties,
+    );
+    workspace.ask_hostfxr_in(hostfxr_helper());
+    workspace
+}
+
+/// The `borzoi-corpus-diff` binary, which serves as the hostfxr helper
+/// (its `main` includes the server's `hostfxr_helper.rs`): this process,
+/// when it is that binary, else the one beside the test binary's directory
+/// (`target/<profile>/borzoi-corpus-diff`). The crate's integration tests
+/// are the only other callers that build workspaces, and for them that is
+/// `CARGO_BIN_EXE_borzoi-corpus-diff`, which cargo builds from the same
+/// sources before the test target (`tests/project_resolution.rs` holds the
+/// two equal). Panics where there is none.
+pub fn hostfxr_helper() -> PathBuf {
+    const NAME: &str = "borzoi-corpus-diff";
+    let exe = std::env::current_exe().expect("this process's own path");
+    let helper = if exe.file_stem().is_some_and(|stem| stem == NAME) {
+        exe
     } else {
-        Workspace::with_env_and_extra_build_properties(
-            SdkDiscoveryEnv::from_process_env(),
-            build_properties,
-        )
-    }
+        exe.parent()
+            .and_then(Path::parent)
+            .expect("a test binary lies in target/<profile>/deps")
+            .join(NAME)
+    };
+    assert!(
+        helper.is_file(),
+        "{} is not built: the corpus runner asks hostfxr through it; build it with \
+         `cargo build -p borzoi-corpus-diff`",
+        helper.display()
+    );
+    helper
 }
 
 /// Load `project` exactly through [`Workspace`] + [`SemanticState`].

@@ -10,8 +10,10 @@
 //! `hostfxr_resolve_sdk2(exe_dir, working_dir, flags = 0)` handed back. Its
 //! domain is absolute paths, on Unix; everything else is an `Err`. It rests
 //! on two preconditions, which it does not check:
-//! - `helper` is this build's `borzoi` binary (`current_exe()`), which runs
-//!   the binary's `hostfxr_helper` module.
+//! - `helper` is a binary of this build whose `main` hands
+//!   [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`'s `run_if_asked`: the
+//!   `borzoi` binary (`current_exe()`), `borzoi-corpus-diff`, or one of the
+//!   crate's examples, which include that file.
 //! - `library` is a genuine hostfxr, which does nothing to the helper's
 //!   process but call the callback and return. A library that does anything
 //!   else (writes to the helper's descriptors, exits, forges an answer) is
@@ -58,7 +60,7 @@ use std::time::Duration;
 /// How long the helper may take before [`ask_hostfxr`] gives up.
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
 
-/// The subcommand the `borzoi` binary runs its hostfxr helper under.
+/// The subcommand a helper binary runs its hostfxr helper under.
 pub const HELPER_SUBCOMMAND: &str = "__hostfxr-resolve";
 
 /// The file name of hostfxr's library on this platform.
@@ -72,8 +74,9 @@ pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
 /// helper at `helper`, and return what it handed back ([`HostfxrAnswer`]);
 /// or why not.
 ///
-/// Its preconditions are the module's: `helper` is this build's `borzoi`
-/// binary, and `library` a genuine hostfxr that only calls back and
+/// Its preconditions are the module's: `helper` is a binary of this build
+/// that dispatches [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`, and
+/// `library` a genuine hostfxr that only calls back and
 /// returns. The one place the LSP runs an install's native code to answer a
 /// question about it (#1300 tracks removing it).
 pub fn ask_hostfxr(

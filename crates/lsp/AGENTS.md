@@ -8,7 +8,15 @@ The LSP server (binary + library):
 diagnostics, project-assets resolution, the C# sidecar (run only for a host
 that sets the `enableCSharpProjectReferences` initialization option, as
 on-demand restore needs `enableOnDemandRestore`: both execute the workspace's
-MSBuild targets). Depends on
+MSBuild targets). One native call runs without an opt-in: SDK discovery asks
+the install root it found which SDK its own `libhostfxr` resolves, loading
+that library in a helper child (`sdk_host`, #1300). The root comes from the
+user's environment (`$DOTNET_ROOT`, else the first `PATH` entry holding an
+install), which is trusted as the `dotnet` the user runs, even where that
+entry is one the user's shell would not run (a `dotnet` that is not
+executable, or one past a shim discovery skips). The user ruled this in
+under #1304, so a review finding that asks for an opt-in or a trusted-root
+guard there is out of domain. Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`
 for `.fsproj` evaluation *at runtime* — every per-file lookup evaluates
