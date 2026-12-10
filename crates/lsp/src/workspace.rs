@@ -58,7 +58,8 @@ use std::path::{Component, Path, PathBuf};
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
     GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
-    SdkResolution, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing, target_frameworks,
+    SdkResolution, SdkResolveError, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing,
+    target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
@@ -1772,17 +1773,29 @@ impl Workspace {
     /// recovers the install root from the returned `SdkPaths::root` (the *SDK
     /// import directory*: layout `<install_root>/sdk/<ver>/Sdks/<name>/Sdk`,
     /// so the install root is five `parent()` calls up). Falls through to
-    /// `roots().first()` when probing fails, then `None`.
+    /// `roots().first()` when probing finds no SDK, then `None`.
+    ///
+    /// Where the resolution declines (`UnsupportedLayout`, by whatever
+    /// route: a build environment that reroutes SDK resolution, a layout
+    /// discovery does not model, a NuGet-pinned version it cannot read), the
+    /// probe names no root: a declined resolution feeds nothing downstream,
+    /// and the first root would be a guess an env's framework packs are then
+    /// read from.
     ///
     /// This is a guess, used only when the authoritative recorded root is
     /// absent — when an SDK *was* resolved, [`Self::dotnet_root_for_project`]
     /// uses that instead, so the probe's multi-root ambiguity never bites.
     fn probe_dotnet_root(&self, project_path: &Path, observer: &Observer) -> Option<PathBuf> {
         let disc = SdkDiscovery::for_project(project_path, &self.env, observer).ok()?;
-        if let Ok(SdkResolution::Single(paths)) = disc.resolve("Microsoft.NET.Sdk", observer)
-            && let Some(install_root) = install_root_from_sdk_path(&paths.root)
-        {
-            return Some(install_root.to_path_buf());
+        match disc.resolve("Microsoft.NET.Sdk", observer) {
+            Ok(SdkResolution::Single(paths)) => {
+                if let Some(install_root) = install_root_from_sdk_path(&paths.root) {
+                    return Some(install_root.to_path_buf());
+                }
+            }
+            Err(SdkResolveError::UnsupportedLayout { .. }) => return None,
+            Ok(SdkResolution::Roots(_))
+            | Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {}
         }
         disc.roots().first().cloned()
     }
@@ -8595,6 +8608,60 @@ mod tests {
                 ws.dotnet_root_for_project(&proj).as_deref(),
                 Some(dotnet.as_path())
             );
+        }
+
+        /// Where resolving `Microsoft.NET.Sdk` declines (`UnsupportedLayout`),
+        /// the probe names no root: a declined resolution feeds nothing
+        /// downstream, where the first root would be a guess an env's
+        /// framework packs are then read from. Each route by which the
+        /// resolution declines here: a build environment that reroutes SDK
+        /// resolution (`MSBuildSDKsPath`), an `sdk` entry whose name the
+        /// host reads as a version discovery does not model, and a
+        /// `msbuild-sdks` pin whose version the global packages folder does
+        /// not hold. Without them the same layout names its root
+        /// (`dotnet_root_for_project_without_sdk_falls_back_to_probe`).
+        #[test]
+        fn dotnet_root_for_project_is_none_where_the_probe_declines() {
+            let layout = |tmp: &Path| {
+                let dotnet = tmp.join("dotnet");
+                install_stub_sdk(&dotnet, "9.0.100", "Microsoft.NET.Sdk", "<Project/>");
+                let proj = tmp.join("proj").join("App.fsproj");
+                write_file(&proj, r#"<Project></Project>"#);
+                write_file(&proj.parent().unwrap().join("Lib.fs"), "");
+                (dotnet, proj)
+            };
+            let none = |env: SdkDiscoveryEnv, proj: &Path, route: &str| {
+                let mut ws = Workspace::with_env(env);
+                assert_eq!(ws.dotnet_root_for_project(proj), None, "{route}");
+            };
+
+            let tmp = TempDir::new().unwrap();
+            let (dotnet, proj) = layout(tmp.path());
+            let mut env = hermetic_env(dotnet);
+            env.build_environment.insert(
+                "MSBuildSDKsPath".to_owned(),
+                tmp.path().join("elsewhere").display().to_string(),
+            );
+            none(env, &proj, "MSBuildSDKsPath");
+
+            let tmp = TempDir::new().unwrap();
+            let (dotnet, proj) = layout(tmp.path());
+            borzoi_msbuild::test_support::install_host_sdk_dir(&dotnet.join("sdk/9.0.100+build"));
+            none(hermetic_env(dotnet), &proj, "an unmodelled version name");
+
+            let tmp = TempDir::new().unwrap();
+            let (dotnet, proj) = layout(tmp.path());
+            write_file(
+                &tmp.path().join("global.json"),
+                r#"{ "msbuild-sdks": { "Microsoft.NET.Sdk": "1.0.0" } }"#,
+            );
+            let packages = tmp.path().join("packages");
+            fs::create_dir_all(&packages).unwrap();
+            let env = SdkDiscoveryEnv {
+                nuget_packages_dir: Some(packages),
+                ..hermetic_env(dotnet)
+            };
+            none(env, &proj, "a pin the packages folder does not hold");
         }
     }
 
