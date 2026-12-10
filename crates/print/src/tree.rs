@@ -2268,15 +2268,77 @@ impl<V: Version> LinearPat<V> {
     }
 }
 
-/// A function's or a lambda's parameters: a nonempty list. Nothing here holds
-/// their names to FCS's rule for a name bound twice, which reads parameters
-/// apart from patterns (#1433).
+/// Whether FCS's checker finds no name bound twice among a function's or a
+/// lambda's parameters `pats` (FS0038). FCS's `TcSimplePats` binds the
+/// parameters' names into one set, as [`bound`] counts them, and reserves
+/// two more kinds of name:
+///
+/// - after the first parameter, every name its pattern spells where a
+///   variable could be (`collectBoundIdTextsFromPat`), so that a later
+///   parameter cannot bind one. The tree reserves every single name the first
+///   parameter spells ([`Pat::names`]), which holds every name it binds and is
+///   more than FCS reserves: FCS reserves none beneath a type annotation, and
+///   none that leads with a capital, which FCS's parser reads as a
+///   constructor's, but [`bound`] counts no such name, so reserving it refuses
+///   nothing.
+/// - a name of its own making for a parameter that is not a variable, `_arg`
+///   and a number, and `unitVar` and a number for `()`. Which number cannot
+///   be read off the parameters alone, so the tree refuses a parameter
+///   spelling either anywhere.
+///
+/// FCS also checks a parameter, or a tuple parameter's element, that is not a
+/// variable later, in a match with a set of names of its own, so it accepts
+/// `fun x (Some x) -> e` and `fun ((x | x), x) -> e`, which the tree refuses
+/// (#1445).
+fn params_bind_once<V: Version>(pats: &[Pat<V>]) -> bool {
+    let mut spelled = Vec::new();
+    for p in pats {
+        p.names(&mut spelled);
+    }
+    if spelled.iter().any(|n| is_generated_param_name(n.as_str())) {
+        return false;
+    }
+    let Some((first, rest)) = pats.split_first() else {
+        return true;
+    };
+    if bound(first).is_err() {
+        return false;
+    }
+    let mut spelled = Vec::new();
+    first.names(&mut spelled);
+    let reserved = spelled.into_iter().collect();
+    rest.iter()
+        .try_fold(reserved, |names, p| disjoint_union(names, bound(p)?))
+        .is_ok()
+}
+
+/// Whether `name` is spelled as one FCS gives a parameter it names itself:
+/// `_arg` or `unitVar` and a number.
+fn is_generated_param_name(name: &str) -> bool {
+    ["_arg", "unitVar"].iter().any(|prefix| {
+        name.strip_prefix(prefix)
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// A function's or a lambda's parameters, which share one set of names, so
+/// that F#'s checker refuses one name bound twice among them (FS0038).
+///
+/// The tree's verdict is sound, not exact: it refuses whatever FCS refuses,
+/// and refuses some parameters FCS accepts (`params_bind_once` says which;
+/// #1445).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 
 impl<V: Version> Params<V> {
-    pub fn new(pats: Vec1<Pat<V>>) -> Self {
-        Params(pats)
+    /// `pats`, or `pats` back if FCS might find a name bound twice among
+    /// them (`params_bind_once`).
+    pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, Vec1<Pat<V>>> {
+        if params_bind_once(pats.as_slice()) {
+            Ok(Params(pats))
+        } else {
+            Err(pats)
+        }
     }
 
     pub fn pats(&self) -> &Vec1<Pat<V>> {

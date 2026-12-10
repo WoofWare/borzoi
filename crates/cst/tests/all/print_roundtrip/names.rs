@@ -160,13 +160,10 @@ fn name_positions(id: &Ident) -> ImplFile {
                 name: ValueName::Ident(id.clone()),
                 params: parameters(Vec1::new(
                     Pat::Name(single(id)),
-                    vec![
-                        Pat::Ctor {
-                            name: path.clone(),
-                            args: Vec1::new(Pat::Name(single(id)), Vec::new()),
-                        },
-                        Pat::Record(Vec1::new((path.clone(), Pat::Wildcard), Vec::new())),
-                    ],
+                    vec![Pat::Record(Vec1::new(
+                        (path.clone(), Pat::Wildcard),
+                        Vec::new(),
+                    ))],
                 )),
             },
             body: Expr::Sequential(
@@ -201,6 +198,22 @@ fn name_positions(id: &Ident) -> ImplFile {
                 )),
             ),
         }))),
+        // A parameter binds a name once, so the name in a constructor's
+        // pattern is a declaration of its own.
+        let_decl(
+            BindingHead::Function {
+                access: None,
+                name: ValueName::Ident(id.clone()),
+                params: parameters(Vec1::new(
+                    Pat::Ctor {
+                        name: path.clone(),
+                        args: Vec1::new(Pat::Name(single(id)), Vec::new()),
+                    },
+                    Vec::new(),
+                )),
+            },
+            name(id),
+        ),
         ModuleDecl::Types(Vec1::new(
             TypeDefn::new(
                 Vec::new(),
