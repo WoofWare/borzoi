@@ -154,6 +154,7 @@ dependencies = [
  "borzoi-stats",
  "borzoi-verdict",
  "crossbeam-channel",
+ "libc",
  "lsp-server",
  "lsp-types",
  "minreq",

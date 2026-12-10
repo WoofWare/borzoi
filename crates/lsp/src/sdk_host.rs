@@ -1,9 +1,33 @@
-//! The answer of a helper process that calls a `libhostfxr`'s
-//! `hostfxr_resolve_sdk2`, on the wire between it and the LSP. Nothing calls
-//! it yet but its tests: the helper and its caller are SDK discovery's
-//! cross-check (#1300), to follow.
+//! What a `libhostfxr`'s `hostfxr_resolve_sdk2` hands back: [`ask_hostfxr`]
+//! calls it in a helper process and reads its answer off the wire. Nothing
+//! calls it yet: SDK discovery's cross-check (#1300) will.
 //!
-//! ## The claim
+//! ## Asking
+//!
+//! [`ask_hostfxr`]`(helper, library, exe_dir, working_dir)` returns exactly
+//! the values of `resolved_sdk_dir` (key 0) and `global_json_state` (key 3),
+//! in order, and the return code that `library`'s
+//! `hostfxr_resolve_sdk2(exe_dir, working_dir, flags = 0)` handed back. Its
+//! domain is absolute paths, on Unix; everything else is an `Err`. It rests
+//! on two preconditions, which it does not check:
+//! - `helper` is this build's `borzoi` binary (`current_exe()`), which runs
+//!   the binary's `hostfxr_helper` module.
+//! - `library` is a genuine hostfxr, which does nothing to the helper's
+//!   process but call the callback and return. A library that does anything
+//!   else (writes to the helper's descriptors, exits, forges an answer) is
+//!   outside the domain.
+//!
+//! The helper runs from `/`, with an empty environment, its standard output
+//! and error pointed at `/dev/null` and its answer on a private descriptor.
+//! It calls the function only where `dladdr` places the `dlsym`'d symbol in
+//! `library` itself (the same device and inode), not in a library it
+//! depends on.
+//!
+//! Whether a user's `dotnet` makes the same call is not claimed: the user's
+//! environment is trusted as the `dotnet` they run (#1304), and the known
+//! ways it can differ are #1436.
+//!
+//! ## The answer on the wire
 //!
 //! [`Recorder::record`]`(key, value)`, once for each value
 //! `hostfxr_resolve_sdk2`'s callback is handed, and then
@@ -26,6 +50,72 @@
 //! is [`RETURNED_TAG`] and the return code as an `i32`, little-endian, and
 //! nothing follows it. Values cannot break the framing, whatever bytes they
 //! hold.
+
+use std::path::Path;
+use std::process::Command;
+use std::time::Duration;
+
+/// How long the helper may take before [`ask_hostfxr`] gives up.
+const HELPER_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The subcommand the `borzoi` binary runs its hostfxr helper under.
+pub const HELPER_SUBCOMMAND: &str = "__hostfxr-resolve";
+
+/// The file name of hostfxr's library on this platform.
+pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
+    "libhostfxr.dylib"
+} else {
+    "libhostfxr.so"
+};
+
+/// Call `library`'s `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` in the
+/// helper at `helper`, and return what it handed back ([`HostfxrAnswer`]);
+/// or why not.
+///
+/// Its preconditions are the module's: `helper` is this build's `borzoi`
+/// binary, and `library` a genuine hostfxr that only calls back and
+/// returns. The one place the LSP runs an install's native code to answer a
+/// question about it (#1300 tracks removing it).
+pub fn ask_hostfxr(
+    helper: &Path,
+    library: &Path,
+    exe_dir: &Path,
+    working_dir: &Path,
+) -> Result<HostfxrAnswer, String> {
+    if cfg!(not(unix)) {
+        return Err(
+            "hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned(),
+        );
+    }
+    for (what, path) in [
+        ("helper", helper),
+        ("library", library),
+        ("exe_dir", exe_dir),
+        ("working_dir", working_dir),
+    ] {
+        if !path.is_absolute() {
+            return Err(format!("the {what} {} is relative", path.display()));
+        }
+    }
+    let mut cmd = Command::new(helper);
+    cmd.arg(HELPER_SUBCOMMAND)
+        .arg(library)
+        .arg(exe_dir)
+        .arg(working_dir)
+        .env_clear()
+        .current_dir("/");
+    let output = crate::observed::Unobserved::SdkHost
+        .run_bounded(cmd, HELPER_DEADLINE)
+        .map_err(|failure| format!("the hostfxr helper gave no answer: {failure:?}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "the hostfxr helper failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    parse_answer(&output.stdout).map_err(|why| format!("the hostfxr helper's answer {why}"))
+}
 
 /// The most bytes an answer may hold: the framed values of keys 0 and 3,
 /// and the return code.
