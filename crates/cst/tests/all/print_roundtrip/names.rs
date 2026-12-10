@@ -217,26 +217,28 @@ fn name_positions(id: &Ident) -> ImplFile {
                 )),
             )
             .expect("a definition"),
-            vec![
-                TypeDefn::new(
+            Vec::new(),
+        )),
+        ModuleDecl::Types(Vec1::new(
+            TypeDefn::new(
+                Vec::new(),
+                None,
+                entity.clone(),
+                Vec::new(),
+                TypeRepr::Union(Vec1::new(
+                    UnionCase::new(
+                        case.clone(),
+                        vec![UnionField {
+                            name: Some(id.clone()),
+                            ty: ty.clone(),
+                        }],
+                    )
+                    .expect("a case"),
                     Vec::new(),
-                    None,
-                    entity.clone(),
-                    Vec::new(),
-                    TypeRepr::Union(Vec1::new(
-                        UnionCase::new(
-                            case.clone(),
-                            vec![UnionField {
-                                name: Some(id.clone()),
-                                ty: ty.clone(),
-                            }],
-                        )
-                        .expect("a case"),
-                        Vec::new(),
-                    )),
-                )
-                .expect("a definition"),
-            ],
+                )),
+            )
+            .expect("a definition"),
+            Vec::new(),
         )),
         ModuleDecl::Exception(
             ExceptionDefn::new(
@@ -249,23 +251,40 @@ fn name_positions(id: &Ident) -> ImplFile {
             .expect("an exception"),
         ),
     ];
+    // Each in a module of its own, as several declare `id` in one space,
+    // which F# refuses in one list (FS0037).
+    let decls = decls
+        .into_iter()
+        .enumerate()
+        .map(|(i, d)| {
+            ModuleDecl::NestedModule(NestedModule {
+                attributes: Vec::new(),
+                access: None,
+                name: EntityName::new(Ident::new(&format!("M{i}")).expect("an identifier"))
+                    .expect("an entity's name"),
+                body: ModuleBody::NonRec(super::one_list(vec![d])),
+            })
+        })
+        .collect();
     ImplFile::NamedModule(NamedModule {
         attributes: Vec::new(),
         access: None,
         name: EntityPath(Vec1::new(entity.clone(), vec![entity.clone()])),
-        body: ModuleBody::NonRec(vec![ModuleDecl::NestedModule(NestedModule {
-            attributes: Vec::new(),
-            access: None,
-            name: entity,
-            body: ModuleBody::NonRec(decls),
-        })]),
+        body: ModuleBody::NonRec(super::one_list(vec![ModuleDecl::NestedModule(
+            NestedModule {
+                attributes: Vec::new(),
+                access: None,
+                name: entity,
+                body: ModuleBody::NonRec(super::one_list(decls)),
+            },
+        )])),
     })
 }
 
 /// A file using `t` as a type parameter and a type variable.
 fn typar_positions(t: &TyparName) -> ImplFile {
     let id = Ident::new("T").expect("an identifier");
-    ImplFile::AnonModule(vec![ModuleDecl::Types(Vec1::new(
+    ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Types(Vec1::new(
         TypeDefn::new(
             Vec::new(),
             None,
@@ -278,7 +297,7 @@ fn typar_positions(t: &TyparName) -> ImplFile {
         )
         .expect("a definition"),
         Vec::new(),
-    ))])
+    ))]))
 }
 
 fn report(failures: Vec<String>) {
@@ -368,7 +387,7 @@ fn every_operator_round_trips(max_len: usize) {
                 rhs: Box::new(a()),
             }));
         }
-        round_trips(&ImplFile::AnonModule(decls))
+        round_trips(&ImplFile::AnonModule(super::one_list(decls)))
             .err()
             .map(|e| format!("{:?}: {e}", op.as_str()))
     });

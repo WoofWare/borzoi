@@ -17,9 +17,9 @@ use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, Float32, Float64,
     ForDirection, ForSource, ImplFile, LetBang, LetBindings, ListBody, ListComp, LocalBindings,
-    MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NamedModule, Namespace, NamespaceName,
-    NestedModule, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr,
-    UnionCase, UnionField, UseBang, UseBinding, UseName,
+    MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule, Namespace,
+    NamespaceName, NestedModule, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn,
+    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -823,7 +823,7 @@ fn exception() -> BoxedStrategy<ExceptionDefn> {
 
 /// `decls` as a module's body, recursive if `is_rec` and F# admits them as a
 /// recursive group.
-fn module_body<V: Version>() -> impl Fn((bool, Vec<ModuleDecl<V>>)) -> Option<ModuleBody<V>> {
+fn module_body<V: Version>() -> impl Fn((bool, ModuleDecls<V>)) -> Option<ModuleBody<V>> {
     |(is_rec, decls)| {
         if is_rec {
             RecDecls::new(decls).ok().map(ModuleBody::Rec)
@@ -864,7 +864,7 @@ fn type_defn<V: Version>() -> BoxedStrategy<TypeDefn<V>> {
         .boxed()
 }
 
-fn decls<V: Version>() -> BoxedStrategy<Vec<ModuleDecl<V>>> {
+fn decls<V: Version>() -> BoxedStrategy<ModuleDecls<V>> {
     let leaf = prop_oneof![
         4 => let_bindings(expr())
             .prop_filter_map("F# refuses the group in a module", |b| {
@@ -883,7 +883,7 @@ fn decls<V: Version>() -> BoxedStrategy<Vec<ModuleDecl<V>>> {
             attributes(expr()),
             access(),
             entity_name(),
-            (any::<bool>(), prop::collection::vec(inner, 0..=3))
+            (any::<bool>(), declaration_list(inner))
                 .prop_filter_map("F# refuses the recursive group", module_body()),
         )
             .prop_map(|(attributes, access, name, body)| {
@@ -895,7 +895,16 @@ fn decls<V: Version>() -> BoxedStrategy<Vec<ModuleDecl<V>>> {
                 })
             })
     });
-    prop::collection::vec(decl, 0..=3).boxed()
+    declaration_list(decl)
+}
+
+/// Up to three of `decl`, as one list F# admits.
+fn declaration_list<V: Version>(
+    decl: impl Strategy<Value = ModuleDecl<V>> + 'static,
+) -> BoxedStrategy<ModuleDecls<V>> {
+    prop::collection::vec(decl, 0..=3)
+        .prop_filter_map("F# refuses the list", |ds| ModuleDecls::new(ds).ok())
+        .boxed()
 }
 
 pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {

@@ -26,6 +26,7 @@
 
 mod check;
 mod corpus;
+mod duplicates;
 mod fantomas;
 mod gates;
 mod generate;
@@ -39,7 +40,7 @@ use std::io::Write as _;
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::ImplFile;
+use borzoi_print::tree::{ImplFile, ModuleDecl, ModuleDecls};
 use borzoi_print::version::{LanguageVersion, Version};
 
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
@@ -256,4 +257,9 @@ mod generated {
         v11_0: V11_0;
         preview: Preview;
     }
+}
+
+/// Hand-written `decls` as one list, which F# admits.
+pub fn one_list<V: Version>(decls: Vec<ModuleDecl<V>>) -> ModuleDecls<V> {
+    ModuleDecls::new(decls).expect("a list F# admits")
 }

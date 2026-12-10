@@ -37,9 +37,9 @@ use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection,
     ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody, ListComp,
-    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NestedModule, Pat, Range,
-    RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NestedModule,
+    Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase,
+    UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -2084,7 +2084,12 @@ pub fn bindings<V: Version>(
     module_level: bool,
 ) -> BoxedStrategy<(LetBindings<V>, Vec<Var>)> {
     let s = sc.clone();
-    let one = move || binding::<V>(&s, d, module_level);
+    // Two bindings of a recursive group may share a name, which the tree
+    // refuses; one pattern binding a name twice is kept out here.
+    let one = move || {
+        binding::<V>(&s, d, module_level)
+            .prop_filter("a pattern binding a name twice", |(_, vs)| bound_once(vs))
+    };
     let outer = sc.clone();
     prop_oneof![
         3 => one().prop_map(|(b, vs)| (LetBindings::NonRec(Box::new(b)), vs)),
@@ -2099,14 +2104,17 @@ pub fn bindings<V: Version>(
                 !vs.iter().any(|v| outer.vars.iter().any(|w| w.path == v.path))
             }),
     ]
-    .prop_filter("a name bound twice", |(_, vs)| {
-        let names: BTreeSet<Vec<&str>> = vs
-            .iter()
-            .map(|v| v.path.segments().iter().map(Ident::as_str).collect())
-            .collect();
-        names.len() == vs.len()
-    })
     .boxed()
+}
+
+/// Whether `vars` bind no name twice: F#'s checker refuses a pattern that
+/// does (FS0038), which the tree does not see.
+fn bound_once(vars: &[Var]) -> bool {
+    let names: BTreeSet<Vec<&str>> = vars
+        .iter()
+        .map(|v| v.path.segments().iter().map(Ident::as_str).collect())
+        .collect();
+    names.len() == vars.len()
 }
 
 /// One binding, and what it binds.
@@ -2255,27 +2263,36 @@ fn value<V: Version>(ty: &Ty, sc: &Sc, d: u32, module_level: bool) -> BoxedStrat
         .boxed()
 }
 
-/// The names a module has declared in the type namespace.
-type Declared = Rc<BTreeSet<String>>;
+/// The declarations drawn before, in the list being drawn.
+type Before<V> = Rc<Vec<ModuleDecl<V>>>;
 
-/// Up to `n` declarations, each in the scope of the ones before, none
-/// redeclaring a name.
+/// Up to `n` declarations after `before`, each in the scope of the ones
+/// before it, and each one the tree admits after them
+/// ([`ModuleDecls::push`]): the names they declare are drawn freely, so it is
+/// the tree that refuses two of one.
 fn decls<V: Version>(
     n: u32,
     sc: &Sc,
-    declared: &Declared,
+    before: &Before<V>,
     depth: u32,
 ) -> BoxedStrategy<(Vec<ModuleDecl<V>>, Scope, Vec<Var>)> {
     if n == 0 {
         return Just((Vec::new(), (**sc).clone(), Vec::new())).boxed();
     }
-    let declared = declared.clone();
-    decl::<V>(sc, &declared, depth)
-        .prop_flat_map(move |(decl, scope, names, values)| {
-            let mut all = (*declared).clone();
-            all.extend(names);
-            let d = Rc::new(all);
-            decls::<V>(n - 1, &Rc::new(scope), &d, depth).prop_map(
+    let admitted = before.clone();
+    let before = before.clone();
+    decl::<V>(sc, depth)
+        .prop_filter(
+            "F# refuses it after the ones before",
+            move |(decl, _, _)| {
+                let mut list = ModuleDecls::new((*admitted).clone()).expect("an admitted list");
+                list.push(decl.clone()).is_ok()
+            },
+        )
+        .prop_flat_map(move |(decl, scope, values)| {
+            let mut all = (*before).clone();
+            all.push(decl.clone());
+            decls::<V>(n - 1, &Rc::new(scope), &Rc::new(all), depth).prop_map(
                 move |(mut rest, scope, mut later)| {
                     rest.insert(0, decl.clone());
                     let mut values = values.clone();
@@ -2287,42 +2304,24 @@ fn decls<V: Version>(
         .boxed()
 }
 
-/// What one declaration draws: it, the scope after it, the type-namespace
-/// names it declares, and the values it declares, by their paths from the
-/// module it sits in.
-type DeclDraw<V> = (ModuleDecl<V>, Scope, Vec<String>, Vec<Var>);
+/// What one declaration draws: it, the scope after it, and the values it
+/// declares, by their paths from the module it sits in.
+type DeclDraw<V> = (ModuleDecl<V>, Scope, Vec<Var>);
 
-/// A declaration, the scope after it, and the type-namespace names and the
-/// values it declares.
-fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
-    let fresh = {
-        let declared = declared.clone();
-        move || {
-            let declared = declared.clone();
-            type_name().prop_filter("declared already", move |n| !declared.contains(n.as_str()))
-        }
-    };
+/// A declaration, the scope after it, and the values it declares.
+fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
     let s = sc.clone();
     let mut alts: Alts<DeclDraw<V>> = Vec::new();
     {
         let s = s.clone();
-        let declared = declared.clone();
         alts.push((
             4,
             defer(move || {
                 let s2 = s.clone();
-                let declared = declared.clone();
                 bindings::<V>(&s, 3, true)
-                    .prop_filter_map("a module's value declared twice", move |(b, bound)| {
-                        let names: Vec<String> = bound
-                            .iter()
-                            .map(|v| format!("value {}", v.path.segments()[0].as_str()))
-                            .collect();
-                        if names.iter().any(|n| declared.contains(n)) {
-                            return None;
-                        }
+                    .prop_filter_map("F# refuses the group in a module", move |(b, bound)| {
                         let group = ModuleBindings::new(b).ok()?;
-                        Some((ModuleDecl::Let(group), s2.with(bound.clone()), names, bound))
+                        Some((ModuleDecl::Let(group), s2.with(bound.clone()), bound))
                     })
                     .boxed()
             }),
@@ -2335,7 +2334,7 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
             defer(move || {
                 let s2 = s.clone();
                 expr::<V>(&Ty::Unit, &s, 3)
-                    .prop_map(move |e| (ModuleDecl::Expr(e), (*s2).clone(), Vec::new(), Vec::new()))
+                    .prop_map(move |e| (ModuleDecl::Expr(e), (*s2).clone(), Vec::new()))
                     .boxed()
             }),
         ));
@@ -2368,14 +2367,13 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                             _ => None,
                         })
                         .collect();
-                    (ModuleDecl::Open(m), s.with(opened), Vec::new(), Vec::new())
+                    (ModuleDecl::Open(m), s.with(opened), Vec::new())
                 })
                 .boxed(),
         ));
     }
     if !sc.modules.is_empty() {
         let s = sc.clone();
-        let fresh = fresh.clone();
         alts.push((
             1,
             defer(move || {
@@ -2383,7 +2381,7 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                 // Not a name in scope: an abbreviation would shadow its
                 // paths, which the scope does not follow.
                 let taken = s.clone();
-                let name = fresh().prop_filter("a name in scope", move |n| !taken.names(n));
+                let name = type_name().prop_filter("a name in scope", move |n| !taken.names(n));
                 (name, prop::sample::select(s.modules.clone()))
                     .prop_map(move |(name, target)| {
                         (
@@ -2392,7 +2390,6 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                                 target: LongIdent::single(target),
                             },
                             (*s).clone(),
-                            vec![name.as_str().to_owned()],
                             Vec::new(),
                         )
                     })
@@ -2402,7 +2399,6 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
     }
     if depth > 0 {
         let s = sc.clone();
-        let fresh = fresh.clone();
         alts.push((
             2,
             defer(move || {
@@ -2411,7 +2407,8 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                     attributes::<V>(),
                     access(),
                     any::<bool>(),
-                    fresh().prop_filter_map("not an entity's name", |n| EntityName::new(n).ok()),
+                    type_name()
+                        .prop_filter_map("not an entity's name", |n| EntityName::new(n).ok()),
                     0..=3u32,
                 )
                     .prop_flat_map(move |(attributes, access, is_rec, entity, n)| {
@@ -2421,7 +2418,7 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                             vars: s.vars.clone(),
                             modules: s.modules.clone(),
                         });
-                        decls::<V>(n, &inner, &Rc::new(BTreeSet::new()), depth - 1).prop_filter_map(
+                        decls::<V>(n, &inner, &Rc::new(Vec::new()), depth - 1).prop_filter_map(
                             "F# refuses the module",
                             move |(decls, _, values)| {
                                 // The module's own values, by their path from
@@ -2449,13 +2446,14 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                                 let exported_values = exported.clone();
                                 let mut scope = s.with(exported);
                                 scope.modules.push(name.clone());
+                                let list = ModuleDecls::new(decls).ok()?;
                                 let body = if is_rec {
-                                    if !fresh_group(&decls, &s) {
+                                    if !fresh_group(list.decls(), &s) {
                                         return None;
                                     }
-                                    ModuleBody::Rec(RecDecls::new(decls).ok()?)
+                                    ModuleBody::Rec(RecDecls::new(list).ok()?)
                                 } else {
-                                    ModuleBody::NonRec(decls)
+                                    ModuleBody::NonRec(list)
                                 };
                                 Some((
                                     ModuleDecl::NestedModule(NestedModule {
@@ -2465,7 +2463,6 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                                         body,
                                     }),
                                     scope,
-                                    vec![name.as_str().to_owned()],
                                     exported_values.clone(),
                                 ))
                             },
@@ -2477,18 +2474,12 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
     }
     {
         let s = sc.clone();
-        let fresh = fresh.clone();
         alts.push((
             2,
             defer(move || {
                 let s = s.clone();
-                prop::collection::vec((fresh(), type_defn::<V>()), 1..=2)
-                    .prop_filter("a type declared twice", |ds| {
-                        let names: BTreeSet<&str> = ds.iter().map(|(n, _)| n.as_str()).collect();
-                        names.len() == ds.len()
-                    })
+                prop::collection::vec((type_name(), type_defn::<V>()), 1..=2)
                     .prop_filter_map("F# refuses a definition", move |ds| {
-                        let names = ds.iter().map(|(n, _)| n.as_str().to_owned()).collect();
                         let defs = ds
                             .into_iter()
                             .map(|(name, (attributes, access, typars, repr))| {
@@ -2499,7 +2490,6 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
                         Some((
                             ModuleDecl::Types(Vec1::from_vec(defs).expect("non-empty")),
                             (*s).clone(),
-                            names,
                             Vec::new(),
                         ))
                     })
@@ -2514,14 +2504,13 @@ fn decl<V: Version>(sc: &Sc, declared: &Declared, depth: u32) -> BoxedStrategy<D
             defer(move || {
                 let s = s.clone();
                 (
-                    fresh(),
+                    type_name(),
                     prop::collection::vec(union_field(Vec::new()), 0..=2),
                 )
                     .prop_filter_map("F# refuses the exception", move |(name, fields)| {
-                        let names = vec![name.as_str().to_owned()];
                         let exn =
                             ExceptionDefn::new(ExceptionName::new(name).ok()?, fields).ok()?;
-                        Some((ModuleDecl::Exception(exn), (*s).clone(), names, Vec::new()))
+                        Some((ModuleDecl::Exception(exn), (*s).clone(), Vec::new()))
                     })
                     .boxed()
             }),
@@ -2697,8 +2686,10 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
 pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
     let sc = Rc::new(prelude_scope());
     (1..=4u32)
-        .prop_flat_map(move |n| decls::<V>(n, &sc, &Rc::new(BTreeSet::new()), 1))
-        .prop_map(|(decls, _, _)| ImplFile::AnonModule(decls))
+        .prop_flat_map(move |n| decls::<V>(n, &sc, &Rc::new(Vec::new()), 1))
+        .prop_filter_map("F# refuses the list", |(decls, _, _)| {
+            ModuleDecls::new(decls).ok().map(ImplFile::AnonModule)
+        })
         .boxed()
 }
 
@@ -2851,7 +2842,7 @@ fn every_admitted_alias_checks() {
             body,
         };
         let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).expect("a group");
-        ImplFile::AnonModule(vec![ModuleDecl::Let(group)])
+        ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(group)]))
     }
     let names: Vec<Ident> = CANDIDATES
         .iter()
@@ -2985,7 +2976,7 @@ fn namespace_values_are_refused_exactly() {
                 attributes: Vec::new(),
                 access: None,
                 name: entity("M"),
-                body: ModuleBody::NonRec(vec![value()]),
+                body: ModuleBody::NonRec(super::one_list(vec![value()])),
             }),
         ),
     ];
@@ -3003,22 +2994,25 @@ fn namespace_values_are_refused_exactly() {
             (NamespaceName::Global, false),
         ] {
             let body = if is_rec {
-                ModuleBody::Rec(RecDecls::new(vec![decl.clone()]).expect("a recursive group"))
+                ModuleBody::Rec(
+                    RecDecls::new(super::one_list(vec![decl.clone()])).expect("a recursive group"),
+                )
             } else {
-                ModuleBody::NonRec(vec![decl.clone()])
+                ModuleBody::NonRec(super::one_list(vec![decl.clone()]))
             };
             let admitted = Namespace::new(name.clone(), body.clone());
             // What FCS makes of the section, printed as the tree would if
             // it admitted it.
-            let shown = Namespace::<DefaultVersion>::new(name, ModuleBody::NonRec(Vec::new()))
-                .expect("an empty one");
+            let shown =
+                Namespace::<DefaultVersion>::new(name, ModuleBody::NonRec(ModuleDecls::default()))
+                    .expect("an empty one");
             let mut printed = print_impl_file(&ImplFile::Namespaces(Vec1::new(shown, Vec::new())));
             if is_rec {
                 printed = printed.replacen("namespace", "namespace rec", 1);
             }
-            printed.push_str(&print_impl_file(&ImplFile::AnonModule(
+            printed.push_str(&print_impl_file(&ImplFile::AnonModule(super::one_list(
                 body.decls().to_vec(),
-            )));
+            ))));
             let errors = super::check::check_standalone_errors(&printed, DefaultVersion::LANGUAGE);
             if admitted.is_ok() != errors.is_empty() {
                 failures.push(format!(
@@ -3060,11 +3054,14 @@ fn every_header_name_checks() {
                     attributes: Vec::new(),
                     access: None,
                     name: path.clone(),
-                    body: ModuleBody::NonRec(Vec::new()),
+                    body: ModuleBody::NonRec(ModuleDecls::default()),
                 }),
                 ImplFile::Namespaces(Vec1::new(
-                    Namespace::new(NamespaceName::Named(path), ModuleBody::NonRec(Vec::new()))
-                        .expect("a namespace"),
+                    Namespace::new(
+                        NamespaceName::Named(path),
+                        ModuleBody::NonRec(ModuleDecls::default()),
+                    )
+                    .expect("a namespace"),
                     Vec::new(),
                 )),
             ]
