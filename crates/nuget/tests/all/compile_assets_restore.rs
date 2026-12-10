@@ -225,7 +225,7 @@ fn compile_asset_selection_matches_a_real_dotnet_restore() {
         .iter()
         .map(StaticFixture::to_fixture)
         .collect::<Vec<_>>();
-    let workspace = tempfile::tempdir().expect("temp workspace");
+    let workspace = borzoi_oracle_harness::tempdir::new().expect("temp workspace");
     let packages = workspace.path().join("packages");
 
     for fixture in &fixtures {
@@ -634,7 +634,7 @@ fn generated_package_layouts_match_a_real_dotnet_restore() {
         });
     }
 
-    let workspace = tempfile::tempdir().expect("temp workspace");
+    let workspace = borzoi_oracle_harness::tempdir::new().expect("temp workspace");
     let packages = workspace.path().join("packages");
     for fixture in &fixtures {
         install_fixture(&packages, fixture);

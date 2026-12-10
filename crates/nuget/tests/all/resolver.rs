@@ -119,7 +119,7 @@ fn package_ids(result: &borzoi_nuget::ResolvedPackageClosure) -> Vec<String> {
 
 #[test]
 fn non_envelope_project_frameworks_decline_before_resolution() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
 
     for tfm in ["any", "agnostic", "windowsphone81"] {
         let err = resolve_offline(root.path(), &framework(tfm), &[])
@@ -134,8 +134,8 @@ fn non_envelope_project_frameworks_decline_before_resolution() {
 
 #[test]
 fn resolves_direct_package_from_supplied_global_packages_root() {
-    let unused_root = tempfile::tempdir().expect("unused root");
-    let actual_root = tempfile::tempdir().expect("actual root");
+    let unused_root = borzoi_oracle_harness::tempdir::new().expect("unused root");
+    let actual_root = borzoi_oracle_harness::tempdir::new().expect("actual root");
     write_package(actual_root.path(), "Alpha", "1.0.0", &[]);
 
     let err = resolve_offline(
@@ -166,7 +166,7 @@ fn resolves_direct_package_from_supplied_global_packages_root() {
 
 #[test]
 fn walks_transitive_dependency_groups_for_target_framework() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Beta", "2.0.0")]);
     write_package(root.path(), "Beta", "2.0.0", &[]);
 
@@ -183,7 +183,7 @@ fn walks_transitive_dependency_groups_for_target_framework() {
 /// `dgspec::resolve::check_sources` declines a source holding the package.
 #[test]
 fn an_edge_whose_lower_bound_is_not_installed_resolves_to_the_next_installed_version() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "2.0.0", &[]);
 
     let closure = resolve_offline(root.path(), &framework("net8.0"), &[req("Alpha", "1.0.0")])
@@ -208,7 +208,7 @@ fn an_edge_whose_lower_bound_is_not_installed_resolves_to_the_next_installed_ver
 
 #[test]
 fn uncommitted_exact_lower_bound_declines() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_uncommitted_package(root.path(), "Alpha", "1.0.0", &[]);
 
     let err = resolve_offline(root.path(), &framework("net8.0"), &[req("Alpha", "1.0.0")])
@@ -229,7 +229,7 @@ fn uncommitted_exact_lower_bound_declines() {
 /// exclusive lower bound is a package restore cannot find (`NU1101`).
 #[test]
 fn floating_ranges_decline_and_other_shapes_resolve_as_restore_does() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
 
     let floating = resolve_offline(root.path(), &framework("net8.0"), &[req("Alpha", "1.*")])
         .expect_err("floating versions need feed state");
@@ -280,7 +280,7 @@ fn floating_ranges_decline_and_other_shapes_resolve_as_restore_does() {
 /// `a_losing_path_does_not_contribute_its_winners_dependencies`.
 #[test]
 fn cousin_requirements_merge_to_the_higher_version() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Gamma", "1.0.0")]);
     write_package(root.path(), "Beta", "1.0.0", &[dep("Gamma", "2.0.0")]);
     write_package(root.path(), "Gamma", "1.0.0", &[]);
@@ -314,7 +314,7 @@ fn cousin_requirements_merge_to_the_higher_version() {
 /// exact pin that does not is NU1107, and restore fails outright.
 #[test]
 fn cousins_that_cannot_agree_are_a_version_conflict() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Gamma", "[1.0.0]")]);
     write_package(root.path(), "Beta", "1.0.0", &[dep("Gamma", "[2.0.0]")]);
     write_package(root.path(), "Gamma", "1.0.0", &[]);
@@ -341,7 +341,7 @@ fn cousins_that_cannot_agree_are_a_version_conflict() {
 /// selected even though nothing else asked for it.
 #[test]
 fn a_direct_dependency_eclipses_a_deeper_one() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Gamma", "1.0.0")]);
     write_package(root.path(), "Gamma", "3.0.0", &[]);
 
@@ -372,7 +372,7 @@ fn a_direct_dependency_eclipses_a_deeper_one() {
 /// deeper one needs, restore reports NU1605 and fails.
 #[test]
 fn a_direct_dependency_below_a_transitive_one_is_a_downgrade() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Gamma", "2.0.0")]);
     write_package(root.path(), "Gamma", "1.0.0", &[]);
     write_package(root.path(), "Gamma", "2.0.0", &[]);
@@ -398,7 +398,7 @@ fn a_direct_dependency_below_a_transitive_one_is_a_downgrade() {
 /// engines), so the closure is the one without it.
 #[test]
 fn dependency_asset_filters_do_not_change_the_closure() {
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(
         root.path(),
         "Alpha",
@@ -427,7 +427,7 @@ fn dependency_cycles_decline() {
     // `dotnet restore` fails a dependency cycle (NU1108), so resolving one
     // would be an over-resolution; the resolver must decline. (The end-to-end
     // differential against real NuGet lives in `resolver_diff.rs`.)
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Beta", "1.0.0")]);
     write_package(root.path(), "Beta", "1.0.0", &[dep("Alpha", "1.0.0")]);
 
@@ -439,7 +439,7 @@ fn dependency_cycles_decline() {
     );
 
     // A self-cycle is a cycle too.
-    let root = tempfile::tempdir().expect("root");
+    let root = borzoi_oracle_harness::tempdir::new().expect("root");
     write_package(root.path(), "Alpha", "1.0.0", &[dep("Alpha", "1.0.0")]);
     let err = resolve_offline(root.path(), &framework("net8.0"), &[req("Alpha", "1.0.0")])
         .expect_err("a self-cycle must not resolve");
@@ -478,7 +478,7 @@ fn reachable_from_root(edges: &[Vec<usize>]) -> BTreeSet<usize> {
 proptest! {
     #[test]
     fn resolves_generated_acyclic_no_conflict_graphs((count, edges) in acyclic_edges()) {
-        let root = tempfile::tempdir().expect("root");
+        let root = borzoi_oracle_harness::tempdir::new().expect("root");
         for (node, _) in edges.iter().enumerate().take(count) {
             let deps = edges[node]
                 .iter()

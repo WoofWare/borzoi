@@ -31,6 +31,21 @@ disallowed-methods = [
     { path = "std::fs::read_to_string", reason = "read through crate::regular_file, which never opens a FIFO — see crates/nuget/clippy.toml" },
     { path = "std::fs::File::open", reason = "read through crate::regular_file, which never opens a FIFO — see crates/nuget/clippy.toml" },
     { path = "std::fs::OpenOptions::open", reason = "read through crate::regular_file, which never opens a FIFO — see crates/nuget/clippy.toml" },
+    # Temporary directories: a test makes them through
+    # `borzoi_oracle_harness::tempdir`, which refuses one with a `global.json`,
+    # `Directory.Build.*`, `Directory.Packages.props` or NuGet config above it,
+    # since the .NET host, MSBuild and NuGet read the nearest such file above a
+    # project (#1193). These are every `tempfile` constructor of a directory.
+    { path = "tempfile::tempdir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::tempdir_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::TempDir::new", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::TempDir::new_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::TempDir::with_prefix", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::TempDir::with_prefix_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::TempDir::with_suffix", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::TempDir::with_suffix_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::Builder::tempdir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::Builder::tempdir_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
 ]
 
 # `lsp_types::Uri` wraps a `fluent_uri::Uri`, which caches its parsed

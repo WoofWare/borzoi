@@ -16,7 +16,6 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi_oracle_harness::{BatchChild, BatchFailure};
-use tempfile::tempdir;
 
 /// A healthy fake oracle: echoes `ok:<request>` for each input line, exits on EOF.
 fn responder() -> Command {
@@ -99,7 +98,7 @@ fn batch_pairs_each_response_with_its_request() {
 /// the machine is slow to schedule a fresh `sh`.
 #[test]
 fn batch_recovers_from_a_transient_wedge() {
-    let dir = tempdir().unwrap();
+    let dir = borzoi_oracle_harness::tempdir::new().unwrap();
     let record = dir.path().join("first-request");
     let factory = first_spawn_then_responder("IFS= read -r x", &record);
     let mut child =
@@ -114,7 +113,7 @@ fn batch_recovers_from_a_transient_wedge() {
 /// crash already closed.
 #[test]
 fn batch_recovers_from_a_crash() {
-    let dir = tempdir().unwrap();
+    let dir = borzoi_oracle_harness::tempdir::new().unwrap();
     let record = dir.path().join("first-request");
     let factory = first_spawn_then_responder("exit 1", &record);
     let mut child =
@@ -222,7 +221,7 @@ fn batch_try_request_reports_a_silent_child_as_wedged() {
 /// is put to a fresh process, not to the one killed for the last.
 #[test]
 fn batch_serves_the_next_request_after_giving_up() {
-    let dir = tempdir().unwrap();
+    let dir = borzoi_oracle_harness::tempdir::new().unwrap();
     let factory = first_spawn_then_responder("exit 1", &dir.path().join("first-request"));
     let mut child =
         BatchChild::with_factory(Box::new(factory), "fake-oracle", Duration::from_secs(5), 1);
@@ -240,7 +239,7 @@ fn batch_serves_the_next_request_after_giving_up() {
 /// spawned at construction, so building the driver cannot panic either.
 #[test]
 fn batch_try_request_reports_a_spawn_failure() {
-    let dir = tempdir().unwrap();
+    let dir = borzoi_oracle_harness::tempdir::new().unwrap();
     let missing = dir.path().join("no-such-oracle");
     let mut child = BatchChild::with_factory(
         Box::new(move || Command::new(&missing)),

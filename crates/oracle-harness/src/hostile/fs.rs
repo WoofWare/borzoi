@@ -318,7 +318,7 @@ impl Default for HostileFs {
 impl HostileFs {
     /// A fresh fixture in a temporary directory of its own.
     pub fn new() -> Self {
-        let owned = tempfile::tempdir().expect("create a temporary directory");
+        let owned = crate::tempdir::new().expect("create a temporary directory");
         // The canonical path: a harness compares paths with a subject that
         // may canonicalise, and macOS's temporary directory is behind a link.
         let root = owned
@@ -799,6 +799,10 @@ fn bind_socket(dir: &Path, name: &OsStr) -> Result<(), SocketFailure> {
     )]
     let bases = [std::env::temp_dir(), PathBuf::from("/tmp")];
     for base in bases {
+        #[allow(
+            clippy::disallowed_methods,
+            reason = "it holds only a link to the tree, from which nothing searches upward"
+        )]
         let Ok(short) = tempfile::Builder::new().prefix("s").tempdir_in(&base) else {
             continue;
         };
@@ -1131,7 +1135,7 @@ mod tests {
 
     #[test]
     fn a_link_target_never_reuses_a_directory_the_tree_already_has() {
-        let root = tempfile::tempdir().unwrap();
+        let root = crate::tempdir::new().unwrap();
         let (tree, aside) = (root.path().join("t"), root.path().join("a"));
         fs::create_dir_all(tree.join(LINKED).join("0")).unwrap();
         fs::create_dir(&aside).unwrap();

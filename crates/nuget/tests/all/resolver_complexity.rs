@@ -126,7 +126,7 @@ fn write_diamond_chain(root: &Path, depth: usize) {
 
 #[test]
 fn a_pathological_diamond_chain_declines_quickly_instead_of_hanging() {
-    let cache = tempfile::TempDir::new().expect("tempdir");
+    let cache = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     // 2^40 paths through ~121 packages. Chosen so the walk is intractable
     // *without* the bound (~10^12 items ⇒ a genuine hang), while *with* it the
     // walk stops after MAX_ITEMS (200_000) cheap enqueues in well under a
@@ -168,7 +168,7 @@ fn a_pathological_diamond_chain_declines_quickly_instead_of_hanging() {
 
 #[test]
 fn a_realistic_shallow_closure_resolves_well_under_the_bound() {
-    let cache = tempfile::TempDir::new().expect("tempdir");
+    let cache = borzoi_oracle_harness::tempdir::new().expect("tempdir");
 
     // A wide-but-shallow closure with genuine diamonds: an app with ten direct
     // dependencies, each pulling two shared libraries, which share a common

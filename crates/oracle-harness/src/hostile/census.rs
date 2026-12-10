@@ -444,7 +444,7 @@ mod tests {
         let message = message.downcast_ref::<String>().expect("a formatted panic");
         assert!(message.contains("dropped without `finish`"), "{message}");
         // Finished, it is quiet.
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::tempdir::new().unwrap();
         let path = dir.path().join("census.txt");
         let first = Census::new(declared(&[Kind::FsChange]), &[]);
         reach_all(&first, &[]);
@@ -456,7 +456,7 @@ mod tests {
 
     #[test]
     fn finishing_pins_the_manifest_and_fails_on_movement() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::tempdir::new().unwrap();
         let path = dir.path().join("census.txt");
         let run = |excluded: &[(Dimension, &'static str)]| {
             let census = Census::new(declared(&[Kind::FsChange]), excluded);

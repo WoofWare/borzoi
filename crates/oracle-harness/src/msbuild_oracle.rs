@@ -271,7 +271,7 @@ pub fn msbuild_user_extensions_path(environment: &BuildEnvironment) -> &'static 
     if let Some(path) = paths.get(environment) {
         return path;
     }
-    let dir = tempfile::TempDir::new().expect("a directory for the probe");
+    let dir = crate::tempdir::new().expect("a directory for the probe");
     let stub = dir.path().join("Probe.proj");
     std::fs::write(&stub, "<Project/>").expect("the probe project is written");
     let mut cmd = msbuild_command(dir.path(), environment, &BuildInputs::new());
@@ -971,7 +971,7 @@ mod tests {
             inherited_has(own) && !BUILD_ENVIRONMENT_NAMES.contains(&own),
             "the test needs a variable of its own off the build environment's list"
         );
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = crate::tempdir::new().unwrap();
         std::fs::write(tmp.path().join("Probe.proj"), "<Project/>").unwrap();
         let inputs = BuildInputs::new().env("LANG", "Evil").unwrap();
         let environment = inherited();
@@ -1035,7 +1035,7 @@ mod tests {
         let real = super::msbuild_user_extensions_path(&inherited());
         assert!(std::path::Path::new(real).is_absolute(), "{real:?}");
         let host = |script: &str| {
-            let root = tempfile::TempDir::new().unwrap();
+            let root = crate::tempdir::new().unwrap();
             let host = root.path().join("dotnet");
             std::fs::write(&host, format!("#!/bin/sh\n{script}\n")).unwrap();
             #[cfg(unix)]
@@ -1160,7 +1160,7 @@ mod tests {
     /// must read its own logger's output, none removed under it.
     #[test]
     fn concurrent_calls_each_answer() {
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = crate::tempdir::new().unwrap();
         let projects: Vec<_> = (0..6)
             .map(|i| {
                 let dir = tmp.path().join(format!("p{i}"));

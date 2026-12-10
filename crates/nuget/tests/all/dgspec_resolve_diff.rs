@@ -975,7 +975,7 @@ struct Graded {
 /// Restore `packages` and `shape` with B₀, then resolve them with B₁ under
 /// the NuGet B₀ reports, and check certain-implies-exact.
 fn grade(oracle: &mut Oracle, packages: &[Pkg], shape: &Shape) -> Graded {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(&dir.path().join("gp"), packages);
     let text = shape.render(dir.path());
     let spec = parse_dgspec(&text)
@@ -1015,7 +1015,7 @@ fn oracle_environment(changes: &[EnvironmentChange<'_>]) -> BTreeMap<OsString, O
 /// folder of the suite's own, with no user config (restore writes its default
 /// there).
 static SUITE_HOME: LazyLock<tempfile::TempDir> =
-    LazyLock::new(|| tempfile::tempdir().expect("temp dir"));
+    LazyLock::new(|| borzoi_oracle_harness::tempdir::new().expect("temp dir"));
 
 /// The suite's controlled environment, as changes to the one this process
 /// inherited: every variable B₁ has a verdict on removed, and `HOME` at
@@ -1124,7 +1124,7 @@ fn project_of(spec: &DependencyGraphSpec) -> String {
 /// reads a referenced project's pinning, which the default engine does not.
 fn grade_both(oracle: &mut Oracle, packages: &[Pkg], shape: &Shape) -> Graded {
     assert!(!shape.legacy_engine, "the shape selects the engine here");
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(&dir.path().join("gp"), packages);
     let text = shape.render(dir.path());
     let spec = parse_dgspec(&text)
@@ -2102,7 +2102,7 @@ fn a_nuspec_must_state_its_identity() {
 #[test]
 fn a_symlinked_version_folders_metadata_is_validated() {
     let mut oracle = spawn_oracle();
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     let mut package = Pkg::new("A", "1.0.0", vec![]).with_files(&["lib/net8.0/A.dll"]);
     package.min_client_version = Some("99.0.0");
     install(&dir.path().join("elsewhere"), &[package]);
@@ -2143,7 +2143,7 @@ fn a_symlinked_asset_folder_is_followed() {
         vec![Dep::new("A", "[1.0.0, )")],
     )]);
     for (tfm, restores) in [("net9.0", false), ("net8.0", true)] {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         install(&dir.path().join("gp"), &[Pkg::new("A", "1.0.0", vec![])]);
         let assets = dir.path().join("assets");
         fs::create_dir_all(assets.join(tfm)).unwrap();
@@ -2169,7 +2169,7 @@ fn an_empty_project_unique_name_declines() {
         "net8.0",
         vec![Dep::new("A", "[1.0.0, )")],
     )]);
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(&dir.path().join("gp"), &[Pkg::new("A", "1.0.0", vec![])]);
     let mut spec: Value = serde_json::from_str(&shape.render(dir.path())).unwrap();
     let project = the_project(&mut spec).clone();
@@ -2248,7 +2248,7 @@ fn restore_rejects_what_the_sdk_never_writes() {
         ("a NUL in the output path", Box::new(nul_output)),
     ];
     for (label, mutate) in &mutations {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         install(&dir.path().join("gp"), &packages);
         let text = mutate(&shape.render(dir.path()));
         // The reader may decline first (it refuses names equal ignoring case),
@@ -2346,7 +2346,7 @@ fn a_lower_bound_that_compares_equal_to_the_installed_version_warns() {
 #[test]
 fn a_hash_only_version_folder_declines() {
     let mut oracle = spawn_oracle();
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     let mut legacy = Pkg::new("A", "1.0.0", vec![]);
     legacy.hash_only = true;
     let packages = [legacy, Pkg::new("A", "2.0.0", vec![])];
@@ -2388,7 +2388,7 @@ fn a_hash_only_version_folder_declines() {
 #[test]
 fn a_version_folder_spelled_in_another_case_counts_where_the_file_system_finds_it() {
     let mut oracle = spawn_oracle();
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     let packages = [
         Pkg::new("A", "1.0.0-beta", vec![]),
         Pkg::new("A", "2.0.0", vec![]),
@@ -2672,7 +2672,7 @@ fn every_unmodelled_field_declines_by_name() {
 
     let identity = verified();
     for (index, (field, mutate)) in mutations.iter().enumerate() {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         let mut spec = base_spec(dir.path());
         resolve_text(&identity, &spec).unwrap_or_else(|decline| {
             panic!("the base spec must commit before mutation {index}: {decline}")
@@ -2705,7 +2705,7 @@ fn an_unverified_nuget_always_declines() {
     }
     for _ in 0..200 {
         let generated = generate(&mut rng);
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         install(&dir.path().join("gp"), &generated.packages);
         let text = generated.shape.render(dir.path());
         let spec: Value = serde_json::from_str(&text).unwrap();
@@ -3401,7 +3401,7 @@ fn features(
     }
     // The fallback list mattered: without it, the resolver computes another
     // closure.
-    let root = tempfile::tempdir().expect("temp dir");
+    let root = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(root.path(), &generated.packages);
     for (framework, resolved) in shape.frameworks.iter().zip(frameworks) {
         let direct: Vec<DirectPackageRequirement> = framework
@@ -3443,7 +3443,7 @@ fn pinning_effects(generated: &Generated, frameworks: &[ResolvedFramework]) -> V
     }
     let mut unpinned = shape.clone();
     unpinned.transitive_pinning = false;
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(&dir.path().join("gp"), &generated.packages);
     let text = unpinned.render(dir.path());
     let spec = parse_dgspec(&text).expect("the generator stays in the reader's vocabulary");
@@ -3745,7 +3745,7 @@ fn every_single_deletion_from_a_committing_spec_is_graded() {
     shape.no_warn = vec!["NU1701"];
     shape.warn_as_error = vec!["NU1605"];
 
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(&dir.path().join("gp"), &packages);
     let base: Value = serde_json::from_str(&shape.render(dir.path())).expect("JSON");
     let base_spec = parse_dgspec(&base.to_string()).expect("the base spec parses");
@@ -3824,7 +3824,7 @@ fn every_substitution_of_a_committing_specs_strings_is_graded() {
         Framework::new("netstandard2.0", vec![Dep::new("B", "[1.0.0, )")]),
     ]);
     shape.config = Some(SOURCES_CONFIG);
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     install(&dir.path().join("gp"), &packages);
     let base: Value = serde_json::from_str(&shape.render(dir.path())).expect("JSON");
 
@@ -3971,7 +3971,7 @@ fn every_perturbation_of_nuspec_and_config_text_is_graded() {
     let mut graded_variants = 0;
     let mut committed_variants = 0;
     let mut grade_one = |nuspec: String, config: Option<String>, label: String| {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         let mut a = Pkg::new("A", "1.0.0", vec![]).with_files(&["lib/net8.0/A.dll"]);
         a.raw_nuspec = Some(Box::leak(nuspec.into_boxed_str()));
         install(&dir.path().join("gp"), &[a, Pkg::new("B", "1.0.0", vec![])]);
@@ -4723,7 +4723,7 @@ fn every_nuspec_layer_is_held_to_its_domain() {
     for variant in &variants {
         let mut a = Pkg::new("A", "1.0.0", vec![]).with_files(&["lib/net8.0/A.dll"]);
         a.raw_nuspec_bytes = Some(variant.bytes.clone());
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         install(
             &dir.path().join("gp"),
             &[
@@ -6140,7 +6140,7 @@ fn central_package_management_commits() {
     for (label, managed, implicit, version_override, central_a, central_b, pinning, commits) in
         cases
     {
-        let dir = tempfile::tempdir().expect("temp dir");
+        let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
         install(&dir.path().join("gp"), &packages);
         let shape = Shape::new(vec![Framework::new(
             "net8.0",
@@ -6299,7 +6299,7 @@ enum EnvironmentExpectation {
 /// a folder holding the default user config.
 #[test]
 fn restore_is_graded_under_every_environment_b1_admits() {
-    let fixtures = tempfile::tempdir().expect("temp dir");
+    let fixtures = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     let at = |relative: &str| {
         fixtures
             .path()
@@ -6391,7 +6391,7 @@ fn restore_is_graded_under_every_environment_b1_admits() {
 
     // The specs: the fallback-group case, which the legacy variable moves, a
     // plain one, and generated ones.
-    let specs_dir = tempfile::tempdir().expect("temp dir");
+    let specs_dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     let mut specs: Vec<(String, DependencyGraphSpec)> = Vec::new();
     let mut add = |packages: &[Pkg], shape: &Shape| {
         let dir = specs_dir.path().join(specs.len().to_string());
@@ -6481,7 +6481,7 @@ fn restore_is_graded_under_every_environment_b1_admits() {
 /// missing `NUGET_SCRATCH`).
 #[test]
 fn b1_declines_environments_it_cannot_grade() {
-    let dir = tempfile::tempdir().expect("temp dir");
+    let dir = borzoi_oracle_harness::tempdir::new().expect("temp dir");
     let spec = base_spec(dir.path());
     let spec = parse_dgspec(&spec.to_string()).unwrap_or_else(|decline| panic!("{decline}"));
     let project = project_of(&spec);

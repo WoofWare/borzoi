@@ -55,6 +55,20 @@ caller decides what a build inherits (the differentials pass their process's
 `fsc_args_oracle_calibration` holds the reading to real compiling builds
 (the arguments `-getItem` reports, and the file fsc writes).
 
+## Temporary directories
+
+`tempdir` makes every temporary directory a test's tree lives in, with
+`tempfile`'s signatures, and panics, naming the file, when a directory above
+the new one holds a `global.json`, `Directory.Build.props`,
+`Directory.Build.targets`, `Directory.Build.rsp`, `Directory.Packages.props` or
+NuGet config. The .NET host, MSBuild and NuGet each read the nearest such file
+above a project, and so do the real `dotnet` processes a test starts, which
+no bound in our code reaches: a stray one in the shared temporary directory
+changed 273 tests' answers (#1193). Each crate that adopts it bans
+`tempfile`'s directory constructors in its `clippy.toml`. A directory that
+holds no tree (a link's home, say) may use `tempfile` under an `allow` that
+says so.
+
 ## Hostile values
 
 `hostile` holds the strange values every generator should search, once, by the

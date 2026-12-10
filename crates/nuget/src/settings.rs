@@ -1200,7 +1200,7 @@ mod user_config_tests {
     /// host's decides what the model finds at it.
     #[test]
     fn a_user_config_nuget_would_have_to_write_declines() {
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = borzoi_oracle_harness::tempdir::new().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let project = base.join("project");
         std::fs::create_dir(&project).unwrap();
@@ -1230,7 +1230,7 @@ mod fifo_tests {
     /// deadline, so that an open fails the test rather than hangs it.
     #[test]
     fn the_host_never_opens_a_fifo() {
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = borzoi_oracle_harness::tempdir::new().unwrap();
         let dir = tmp.path().to_path_buf();
         make_fifo(&dir.join("NuGet.Config"));
         std::os::unix::fs::symlink(dir.join("NuGet.Config"), dir.join("linked.config")).unwrap();
@@ -1252,7 +1252,7 @@ mod fifo_tests {
     /// host's, above the temporary directory or machine-wide, has a say.
     #[test]
     fn a_walk_config_file_that_exists_and_is_no_regular_file_declines() {
-        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp = borzoi_oracle_harness::tempdir::new().unwrap();
         let base = std::fs::canonicalize(tmp.path()).unwrap();
         let mut folders = Vec::new();
         for kind in ["fifo", "linked-fifo", "dangling", "loop"] {

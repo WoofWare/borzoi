@@ -600,7 +600,7 @@ mod tests {
     /// A workspace of one crate holding `files`, each a path under the crate
     /// and its text.
     fn workspace_of(files: &[(&str, &str)]) -> tempfile::TempDir {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::tempdir::new().unwrap();
         for (path, text) in files {
             let path = dir.path().join("crates/demo").join(path);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();

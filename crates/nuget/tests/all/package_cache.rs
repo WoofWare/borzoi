@@ -73,7 +73,7 @@ fn global_packages_paths_use_lowercase_id_and_normalized_version() {
 #[cfg(unix)]
 #[test]
 fn list_committed_package_versions_follows_symlinked_version_folders() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     write_committed_version(&temp.path().join("store"), "FSharp.Core", "1.0.0");
     let id_folder = temp.path().join("cache").join("fsharp.core");
@@ -96,7 +96,7 @@ fn list_committed_package_versions_follows_symlinked_version_folders() {
 
 #[test]
 fn list_committed_package_versions_returns_sorted_committed_entries() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     let first = write_committed_version(temp.path(), "FSharp.Core", "1.0.0");
     let second = write_committed_version(temp.path(), "FSharp.Core", "2.0.0");
@@ -132,7 +132,7 @@ fn list_committed_package_versions_returns_sorted_committed_entries() {
 /// case-sensitive one.
 #[test]
 fn list_committed_package_versions_counts_the_folders_restore_counts() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     let id_dir = temp.path().join("fsharp.core");
     fs::create_dir_all(&id_dir).expect("id dir");
@@ -166,7 +166,7 @@ fn list_committed_package_versions_counts_the_folders_restore_counts() {
 
 #[test]
 fn list_committed_package_versions_preserves_strict_version_identities() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     write_committed_version(temp.path(), "FSharp.Core", "1.0--0");
     write_committed_version(temp.path(), "FSharp.Core", "1.0-0");
@@ -184,7 +184,7 @@ fn list_committed_package_versions_preserves_strict_version_identities() {
 
 #[test]
 fn list_committed_package_versions_missing_id_dir_is_empty() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
 
     let entries =
@@ -195,7 +195,7 @@ fn list_committed_package_versions_missing_id_dir_is_empty() {
 
 #[test]
 fn list_committed_package_versions_errors_when_id_path_is_not_a_directory() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     fs::write(temp.path().join("fsharp.core"), "not a directory").expect("id file");
 
@@ -210,7 +210,7 @@ fn list_committed_package_versions_errors_when_id_path_is_not_a_directory() {
 #[cfg(unix)]
 #[test]
 fn list_committed_package_versions_errors_when_commit_marker_stat_fails() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     let identity = identity("FSharp.Core", "1.0.0");
     let paths = PackagePaths::new(temp.path(), &identity);
@@ -238,7 +238,7 @@ fn list_committed_package_versions_errors_when_commit_marker_stat_fails() {
 
 #[test]
 fn read_installed_package_requires_commit_marker() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let identity = identity("FSharp.Core", "10.1.204");
     let paths = PackagePaths::new(temp.path(), &identity);
     fs::create_dir_all(&paths.package_dir).expect("package dir");
@@ -273,7 +273,7 @@ fn read_installed_package_requires_commit_marker() {
 
 #[test]
 fn read_installed_package_accepts_utf16_nuspec() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let identity = identity("FSharp.Core", "10.1.204");
     let paths = PackagePaths::new(temp.path(), &identity);
     fs::create_dir_all(&paths.package_dir).expect("package dir");
@@ -295,7 +295,7 @@ fn read_installed_package_accepts_utf16_nuspec() {
 
 #[test]
 fn read_installed_package_requires_nuspec_after_commit_marker() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let identity = identity("FSharp.Core", "10.1.204");
     let paths = PackagePaths::new(temp.path(), &identity);
     fs::create_dir_all(&paths.package_dir).expect("package dir");
@@ -309,7 +309,7 @@ fn read_installed_package_requires_nuspec_after_commit_marker() {
 
 #[test]
 fn read_installed_package_finds_cased_root_nuspec() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let identity = identity("FSharp.Core", "10.1.204");
     let paths = PackagePaths::new(temp.path(), &identity);
     let cased_nuspec_path = paths.package_dir.join("FSharp.Core.nuspec");
@@ -330,7 +330,7 @@ fn read_installed_package_finds_cased_root_nuspec() {
 /// of the committed versions, and refused by the reader by name.
 #[test]
 fn a_hash_only_version_folder_is_installed_but_not_committed() {
-    let temp = tempfile::tempdir().expect("tempdir");
+    let temp = borzoi_oracle_harness::tempdir::new().expect("tempdir");
     let id = PackageId::parse("FSharp.Core").expect("package id parses");
     let committed = write_committed_version(temp.path(), "FSharp.Core", "2.0.0");
     let legacy = PackagePaths::new(temp.path(), &identity("FSharp.Core", "1.0.0"));
