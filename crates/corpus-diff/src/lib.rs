@@ -25,7 +25,7 @@ use borzoi_spawn::{BoundedCommand, ChildFailure};
 use borzoi::handlers::{served_resolution_with_range, smallest_resolution_with_range};
 use borzoi::project_assets::{resolve_assemblies_for_tfm, resolve_assemblies_root_only};
 use borzoi::project_deferral::ProjectEvaluation;
-use borzoi::sdk_discovery::SdkDiscoveryEnv;
+use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
 use borzoi::semantic::{ProjectParses, SemanticState};
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::{
@@ -252,6 +252,10 @@ pub struct LoadLimits {
 pub struct LoadOptions {
     pub limits: LoadLimits,
     pub build_properties: HashMap<String, String>,
+    /// The binary the workspaces ask hostfxr in ([`workspace_with`]): the
+    /// runner names itself, the crate's integration tests
+    /// `CARGO_BIN_EXE_borzoi-corpus-diff`.
+    pub hostfxr_helper: HostfxrHelper,
 }
 
 /// The semantic state the runner resolves projects with: a host that trusts
@@ -267,35 +271,18 @@ pub fn corpus_semantic_state() -> SemanticState {
 }
 
 /// The workspace the LSP evaluates projects in, with the corpus runner's
-/// extra MSBuild properties.
-fn workspace_with(build_properties: HashMap<String, String>) -> Workspace {
-    if build_properties.is_empty() {
-        Workspace::new()
-    } else {
-        Workspace::with_env_and_extra_build_properties(
-            SdkDiscoveryEnv::from_process_env(),
-            build_properties,
-        )
-    }
-}
-
-/// Load `project` exactly through [`Workspace`] + [`SemanticState`].
-pub fn load_lsp_project(project: &Path) -> Result<LoadedProject, LoadSkip> {
-    load_lsp_project_with_limits(project, LoadLimits::default())
-}
-
-/// Load `project` through the LSP semantic path, refusing projects outside
-/// caller-supplied corpus-runner limits before parsing or resolving sources.
-pub fn load_lsp_project_with_limits(
-    project: &Path,
-    limits: LoadLimits,
-) -> Result<LoadedProject, LoadSkip> {
-    load_lsp_project_with_options(
-        project,
-        &LoadOptions {
-            limits,
-            build_properties: HashMap::new(),
+/// extra MSBuild properties, confirming SDK picks with hostfxr asked in
+/// `hostfxr_helper`, as the server does in its own binary.
+pub fn workspace_with(
+    build_properties: HashMap<String, String>,
+    hostfxr_helper: HostfxrHelper,
+) -> Workspace {
+    Workspace::with_env_and_extra_build_properties(
+        SdkDiscoveryEnv {
+            hostfxr_helper,
+            ..SdkDiscoveryEnv::from_process_env()
         },
+        build_properties,
     )
 }
 
@@ -305,7 +292,10 @@ pub fn load_lsp_project_with_options(
     project: &Path,
     options: &LoadOptions,
 ) -> Result<LoadedProject, LoadSkip> {
-    let mut workspace = workspace_with(options.build_properties.clone());
+    let mut workspace = workspace_with(
+        options.build_properties.clone(),
+        options.hostfxr_helper.clone(),
+    );
     let mut semantic = corpus_semantic_state();
     let docs = borzoi::vfs::Vfs::new();
 
@@ -2789,6 +2779,8 @@ pub struct ProjectCorpusRunOptions {
     /// ([`handler_diff`]); `None` is [`handler_diff::SAMPLE_STRIDE`]. A fixture
     /// small enough to ask everything sets one.
     pub handler_sample_stride: Option<NonZeroUsize>,
+    /// The binary the workspaces ask hostfxr in ([`LoadOptions::hostfxr_helper`]).
+    pub hostfxr_helper: HostfxrHelper,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2894,10 +2886,6 @@ impl fmt::Display for CorpusRunFailure {
 
 impl std::error::Error for CorpusRunFailure {}
 
-pub fn run_project_corpus_diff(projects: ProjectCandidates) -> CorpusRun {
-    run_project_corpus_diff_with_options(projects, ProjectCorpusRunOptions::default())
-}
-
 pub fn run_project_corpus_diff_with_options(
     projects: ProjectCandidates,
     options: ProjectCorpusRunOptions,
@@ -2916,6 +2904,7 @@ pub fn run_project_corpus_diff_with_options(
     let load_options = LoadOptions {
         limits: LoadLimits { max_files },
         build_properties: options.build_properties,
+        hostfxr_helper: options.hostfxr_helper,
     };
     let stride = options
         .handler_sample_stride
@@ -3030,12 +3019,13 @@ fn compare_project_handlers(
     let perturbed = perturbed_project(loaded, oracle);
     let perturbed_at = started.elapsed();
     let build_properties = load_options.build_properties.clone();
+    let hostfxr_helper = load_options.hostfxr_helper.clone();
     // A file two projects compile is answered by whichever the server finds it
     // owned by, which need not be this one; the oracle's answers are this
     // project's, so only a file the server would answer as this project's is
     // probed. Decided by the server's own ownership rule, in a workspace like
     // the one each server below starts with.
-    let mut workspace = workspace_with(build_properties.clone());
+    let mut workspace = workspace_with(build_properties.clone(), hostfxr_helper.clone());
     let this_project = path_key(&loaded.project);
     let owned: Vec<bool> = loaded
         .parses
@@ -3049,7 +3039,8 @@ fn compare_project_handlers(
         .collect();
     let start_server = || {
         let build_properties = build_properties.clone();
-        lsp_client::LspClient::start(move || workspace_with(build_properties))
+        let hostfxr_helper = hostfxr_helper.clone();
+        lsp_client::LspClient::start(move || workspace_with(build_properties, hostfxr_helper))
     };
     let sample_keys: Vec<String> = loaded
         .parses
@@ -5321,6 +5312,7 @@ impl ProjectCorpusRunOptions {
                 raw.msbuild_properties,
             )?,
             handler_sample_stride: parse_handler_stride(raw.handler_sample_stride)?,
+            hostfxr_helper: HostfxrHelper::Unset,
         })
     }
 }

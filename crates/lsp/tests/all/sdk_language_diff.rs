@@ -532,9 +532,12 @@ const STRADDLING: &str = "match x with\n";
 /// the compiler's support check: the test's own, one with `DOTNET_HOST_PATH`
 /// set, as `dotnet build` sets it (the evaluation cannot decide the SDK's gate
 /// on it either way, and the compiler is the SDK's under both arms), and one
-/// with `SKIP_VERSION_SUPPORTED_CHECK=1`, which lifts the floor.
+/// with `SKIP_VERSION_SUPPORTED_CHECK=1`, which lifts the floor. Each asks
+/// hostfxr in the `borzoi` binary ([`crate::common::hostfxr::checked`]), so
+/// the workspaces built over them and the `.fsproj` diagnostics rendered
+/// under them confirm SDK picks alike.
 fn environments() -> Vec<(&'static str, SdkDiscoveryEnv, bool)> {
-    let mut plain = SdkDiscoveryEnv::from_process_env();
+    let mut plain = crate::common::hostfxr::checked(SdkDiscoveryEnv::from_process_env());
     plain
         .build_environment
         .retain(|name, _| name != "SKIP_VERSION_SUPPORTED_CHECK");
