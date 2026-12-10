@@ -13,11 +13,12 @@
 //!
 //! Every function here makes a directory as its `tempfile` namesake does, then
 //! panics, naming the file, if a directory above it holds an entry of one of
-//! [`SEARCHED_NAMES`]. That environment is hostile to the harness, and a loud
+//! [`SEARCHED_NAMES`], or if whether one does cannot be looked up. That environment is hostile to the harness, and a loud
 //! refusal is the answer the repository's `AGENTS.md` asks of a tool in one.
 //! Each crate whose tests make trees bans, in its `clippy.toml`, the two
-//! routes into the temporary directory: `tempfile`'s directory constructors
-//! and `std::env::temp_dir`, from which a root could be built by hand. A root
+//! routes into the temporary directory: `tempfile`'s directory constructors,
+//! and `std::env::temp_dir` and `tempfile::env::temp_dir`, from which a root
+//! could be built by hand. A root
 //! built from another directory (`CARGO_TARGET_TMPDIR`, a literal path) is
 //! made with [`new_in`] or [`from_builder_in`] and is checked, but nothing
 //! makes a test take that route: clippy cannot tell `env!("CARGO_TARGET_TMPDIR")`
@@ -97,41 +98,60 @@ pub fn from_builder_in(builder: &Builder<'_, '_>, dir: impl AsRef<Path>) -> io::
 
 fn checked(made: io::Result<TempDir>) -> io::Result<TempDir> {
     let dir = made?;
-    if let Some((entry, reader)) = searched_entry_above(dir.path()) {
-        let names: Vec<&str> = SEARCHED_NAMES.iter().map(|(name, _)| *name).collect();
-        panic!(
+    let names = || {
+        SEARCHED_NAMES
+            .iter()
+            .map(|(name, _)| *name)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    match searched_entry_above(dir.path()) {
+        Ok(None) => Ok(dir),
+        Ok(Some((entry, reader))) => panic!(
             "refusing to make a test tree at {}: {} is above it, and {reader} reads such an \
              entry above a project, so the test's answer would depend on it. \
              Set TMPDIR to a directory with none of {} above it (#1193).",
             dir.path().display(),
             entry.display(),
-            names.join(", "),
-        );
+            names(),
+        ),
+        Err(unchecked) => panic!(
+            "refusing to make a test tree at {}: whether any of {} is above it could not be \
+             checked: {unchecked} (#1193).",
+            dir.path().display(),
+            names(),
+        ),
     }
-    Ok(dir)
 }
 
 /// The first entry of a [`SEARCHED_NAMES`] name in a directory strictly above
 /// `dir`, with the search that reads it. The directories above are taken both
-/// as `dir` is spelt and as it resolves: our own walks follow the spelling,
-/// and the .NET host walks the physical path. A relative spelling is not
-/// walked, since its last ancestor is the empty path, which names the working
-/// directory; its resolved path holds every directory above it. `dir`
-/// exists, as a directory a constructor has just made does.
-pub fn searched_entry_above(dir: &Path) -> Option<(PathBuf, &'static str)> {
-    let resolved = std::fs::canonicalize(dir).ok();
-    [dir.is_absolute().then_some(dir), resolved.as_deref()]
-        .into_iter()
-        .flatten()
-        .flat_map(|spelling| spelling.ancestors().skip(1))
-        .find_map(|above| {
-            SEARCHED_NAMES.iter().find_map(|&(name, reader)| {
+/// as `dir` is spelt, made absolute without resolving links, and as it
+/// resolves: our own walks follow the spelling, and the .NET host walks the
+/// physical path. `dir` exists, as a directory a constructor has just made
+/// does. Only a lookup that finds nothing counts as absence: any other
+/// failure, to resolve `dir` or to look an entry up, is the error, naming
+/// the path.
+fn searched_entry_above(dir: &Path) -> io::Result<Option<(PathBuf, &'static str)>> {
+    let naming = |path: &Path| {
+        let path = path.to_path_buf();
+        move |error: io::Error| io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+    };
+    let spelt = std::path::absolute(dir).map_err(naming(dir))?;
+    let resolved = std::fs::canonicalize(dir).map_err(naming(dir))?;
+    for spelling in [&spelt, &resolved] {
+        for above in spelling.ancestors().skip(1) {
+            for &(name, reader) in SEARCHED_NAMES {
                 let entry = above.join(name);
-                std::fs::symlink_metadata(&entry)
-                    .is_ok()
-                    .then_some((entry, reader))
-            })
-        })
+                match std::fs::symlink_metadata(&entry) {
+                    Ok(_) => return Ok(Some((entry, reader))),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                    Err(error) => return Err(naming(&entry)(error)),
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[cfg(test)]
@@ -195,6 +215,27 @@ mod tests {
         Reach::LinkUnderPlanted,
     ];
 
+    /// How the asked-for directory is spelt: absolute, or relative to the
+    /// working directory, which the check makes absolute without resolving
+    /// links.
+    #[derive(Clone, Copy, Debug)]
+    enum Spelling {
+        Absolute,
+        Relative,
+    }
+
+    const SPELLINGS: &[Spelling] = &[Spelling::Absolute, Spelling::Relative];
+
+    /// `path`, absolute, as a path relative to the working directory: up to
+    /// the root, then down.
+    fn relative(path: &Path) -> PathBuf {
+        let cwd = std::env::current_dir().unwrap();
+        let mut spelt: PathBuf = std::iter::repeat_n("..", cwd.components().count() - 1).collect();
+        spelt.push(path.strip_prefix("/").unwrap());
+        assert!(spelt.is_relative());
+        spelt
+    }
+
     /// `root/<top>/d0/d1/d2`, made.
     fn three_deep(root: &Path, top: &str) -> PathBuf {
         let dir = root.join(top).join("d0/d1/d2");
@@ -202,17 +243,22 @@ mod tests {
         dir
     }
 
-    /// Every name, entry kind, height and way of reaching the directory a
-    /// constructor is asked to make a directory in: the entry is found above
-    /// the new directory, and each constructor refuses, naming it. Height 0
-    /// is the asked-for directory itself, which holds the new one.
+    /// Every name, entry kind, height, way of reaching and spelling of the
+    /// directory a constructor is asked to make a directory in: the entry is
+    /// found above the new directory, and each constructor refuses, naming
+    /// the entry's path and the search that reads it. Height 0 is the
+    /// asked-for directory itself, which holds the new one.
     #[test]
     fn an_entry_above_by_any_route_is_refused() {
         for &(name, reader) in SEARCHED_NAMES {
             for &entry in ENTRIES {
                 for height in 0..=3 {
-                    for &reach in REACHES {
-                        let case = format!("{name} as {entry:?}, {height} up, {reach:?}");
+                    for (&reach, &spelling) in REACHES
+                        .iter()
+                        .flat_map(|r| SPELLINGS.iter().map(move |s| (r, s)))
+                    {
+                        let case =
+                            format!("{name} as {entry:?}, {height} up, {reach:?}, {spelling:?}");
                         let root = unchecked_root();
                         let target = three_deep(root.path(), "tree");
                         let (asked, planted_dir) = match reach {
@@ -240,11 +286,15 @@ mod tests {
                                 (link, planted)
                             }
                         };
+                        let asked = match spelling {
+                            Spelling::Absolute => asked,
+                            Spelling::Relative => relative(&asked),
+                        };
                         let planted = planted_dir.join(name);
                         plant(&planted, entry);
                         let new = asked.join("new");
                         fs::create_dir(&new).unwrap();
-                        let found = searched_entry_above(&new);
+                        let found = searched_entry_above(&new).unwrap();
                         let found_dir = found.as_ref().and_then(|(p, _)| p.parent());
                         assert!(
                             found_dir.is_some_and(|d| {
@@ -261,6 +311,7 @@ mod tests {
                             }),
                             "{case}: found {found:?}"
                         );
+                        let (found_entry, _) = found.unwrap();
                         let builder = Builder::new();
                         let constructors: [(&str, &dyn Fn() -> io::Result<TempDir>); 2] = [
                             ("new_in", &|| new_in(&asked)),
@@ -274,10 +325,10 @@ mod tests {
                                 .cloned()
                                 .unwrap_or_default();
                             assert!(
-                                message
-                                    .to_ascii_lowercase()
-                                    .contains(&name.to_ascii_lowercase())
-                                    && message.contains(reader),
+                                message.contains(&format!(
+                                    "{} is above it, and {reader} reads",
+                                    found_entry.display()
+                                )),
                                 "{case}: {constructor} refused with {message:?}"
                             );
                         }
@@ -307,8 +358,35 @@ mod tests {
         }
         let new = asked.join("new");
         fs::create_dir(&new).unwrap();
-        assert_eq!(searched_entry_above(&new).map(|(p, _)| p), None);
+        assert_eq!(searched_entry_above(&new).unwrap().map(|(p, _)| p), None);
         assert!(new_in(&asked).is_ok());
         assert!(from_builder_in(Builder::new().prefix("p"), &asked).is_ok());
+    }
+
+    /// A directory whose ancestors cannot be searched is not taken for one
+    /// with nothing above it: the check fails, naming the path. A process
+    /// the permission does not bind (root, say) can search them anyway, so
+    /// there the state cannot be made, and the case says so.
+    #[cfg(unix)]
+    #[test]
+    fn an_unsearchable_directory_above_is_an_error() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = unchecked_root();
+        let locked = root.path().join("locked");
+        let new = locked.join("d0/new");
+        fs::create_dir_all(&new).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let searchable = fs::read_dir(&locked).is_ok();
+        let checked = searched_entry_above(&new);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        if searchable {
+            eprintln!("this process searches a mode-000 directory, so the state is unmakeable");
+            return;
+        }
+        let error = checked.expect_err("an unsearchable directory was taken for an empty one");
+        assert!(
+            error.to_string().contains(&new.display().to_string()),
+            "{error}"
+        );
     }
 }

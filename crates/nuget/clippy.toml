@@ -36,7 +36,8 @@ disallowed-methods = [
     # `Directory.Build.*`, `Directory.Packages.props` or NuGet config above it,
     # since the .NET host, MSBuild and NuGet read such files above a project
     # (#1193). These are every `tempfile` constructor of a directory, and
-    # `std::env::temp_dir`, from which a test would build a root by hand.
+    # `std::env::temp_dir` and `tempfile::env::temp_dir`, from which a test
+    # would build a root by hand.
     { path = "tempfile::tempdir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "tempfile::tempdir_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "tempfile::TempDir::new", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
@@ -47,6 +48,7 @@ disallowed-methods = [
     { path = "tempfile::TempDir::with_suffix_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "tempfile::Builder::tempdir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "tempfile::Builder::tempdir_in", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
+    { path = "tempfile::env::temp_dir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
     { path = "std::env::temp_dir", reason = "make test directories through borzoi_oracle_harness::tempdir — see crates/oracle-harness/src/tempdir.rs" },
 ]
 
