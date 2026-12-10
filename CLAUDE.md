@@ -14,9 +14,9 @@ Your own answer to these questions is anchored on your current framing, so don't
 
 The request goes to the coordinator if you were spawned by one, otherwise to the user. Give the reviewer the code and the review logs rather than your conclusion, and send nothing more to codex until it reports.
 
-At round 5, a review that names a narrower claim is acted on without waiting for the user.
+When the trigger is a real defect at round 5 and the independent design review names a narrower claim, act on its answer without waiting for the user. A codex round's own advice to narrow is not that answer.
 Park the branch, file what the narrower claim leaves out as issues, and start again from `origin`'s `main` at round 1.
-The narrower claim must delete or decline something: a review that answers with a different list or a different design in place of the current one still goes to the user, as does one that finds nothing narrower.
+The narrower claim must delete or decline something: an independent review that answers with a different list or a different design in place of the current one still goes to the user, as does one that finds nothing narrower.
 A piece of work restarts once. If the restarted change reaches round 5 with a real defect, stop and ask the user.
 Say in the pull request's description that the change is a restart, which branch it restarts, and how many rounds each took.
 
