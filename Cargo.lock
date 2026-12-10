@@ -212,6 +212,7 @@ dependencies = [
  "borzoi-spawn",
  "borzoi-stats",
  "borzoi-verdict",
+ "libc",
  "lsp-server",
  "lsp-types",
  "proptest",

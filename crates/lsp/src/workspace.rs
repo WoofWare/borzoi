@@ -1281,6 +1281,18 @@ impl Workspace {
         &self.env
     }
 
+    /// Ask the install's hostfxr in `helper`
+    /// ([`crate::sdk_discovery::HostfxrHelper`]): a binary of this build that
+    /// dispatches the helper's subcommand, which passes its own path. Set
+    /// before any project is evaluated.
+    pub fn ask_hostfxr_in(&mut self, helper: PathBuf) {
+        assert!(
+            self.projects.is_empty(),
+            "the hostfxr helper is set before any project is evaluated"
+        );
+        self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(helper);
+    }
+
     /// The MSBuild build-global bag every project evaluation in this workspace
     /// starts from: the `dotnet build` defaults (`default_build_properties`)
     /// overlaid with whatever the caller pinned at construction.
@@ -8262,7 +8274,7 @@ mod tests {
                 .join(sdk_name)
                 .join("Sdk");
             fs::create_dir_all(&sdk_root).unwrap();
-            borzoi_msbuild::test_support::install_host_sdk_of(&sdk_root);
+            crate::sdk_host::hosted::install_sdk_of(&sdk_root);
             fs::write(sdk_root.join("Sdk.props"), sdk_props_body).unwrap();
             fs::write(sdk_root.join("Sdk.targets"), "<Project/>").unwrap();
         }
@@ -8272,10 +8284,10 @@ mod tests {
         /// from picking up a real `dotnet` if one is installed on the
         /// host running the tests.
         fn hermetic_env(dotnet_root: PathBuf) -> SdkDiscoveryEnv {
-            SdkDiscoveryEnv {
+            crate::sdk_host::hosted::checked(SdkDiscoveryEnv {
                 dotnet_root: Some(dotnet_root),
                 ..SdkDiscoveryEnv::default()
-            }
+            })
         }
 
         #[test]
@@ -8610,7 +8622,7 @@ mod tests {
         fn install_sdk(dotnet: &Path, version: &str, define: &str) {
             let sdk = dotnet.join(format!("sdk/{version}/Sdks/Microsoft.NET.Sdk/Sdk"));
             fs::create_dir_all(&sdk).unwrap();
-            borzoi_msbuild::test_support::install_host_sdk_of(&sdk);
+            crate::sdk_host::hosted::install_sdk_of(&sdk);
             fs::write(
                 sdk.join("Sdk.props"),
                 format!(
@@ -8671,7 +8683,7 @@ mod tests {
                     ..SdkDiscoveryEnv::default()
                 }
             };
-            (project, env)
+            (project, crate::sdk_host::hosted::checked(env))
         }
 
         /// What a cached evaluation is: the served pass, with the whole read
@@ -8803,7 +8815,7 @@ mod tests {
                 macho_muxer(0x0100_000c),
             )
             .unwrap();
-            (project, env)
+            (project, crate::sdk_host::hosted::checked(env))
         }
 
         /// The read-set soundness property over an install state, which a
@@ -9599,7 +9611,10 @@ mod tests {
                 )]),
                 ..SdkDiscoveryEnv::default()
             };
-            (root.join("repo/App/A.fs"), env)
+            (
+                root.join("repo/App/A.fs"),
+                crate::sdk_host::hosted::checked(env),
+            )
         }
 
         /// A NuGet config choosing `folder` as the global packages folder.
