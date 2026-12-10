@@ -39,8 +39,10 @@ use crate::common::par_map;
 /// taking an argument, an expression: each name a cell may pass it is a value
 /// (`Xy` binds in a pattern all the same, a value being no pattern's). `Eq`
 /// is a partial active pattern with no result to match, so all its arguments
-/// are expressions. `Ā` starts with a letter Unicode has not always read as
-/// upper-case, and FCS's reads it so: it is a literal, as `Lit` is.
+/// are expressions. `Ā` and `Ē` start with letters the tree cannot tell the
+/// case of, and FCS reads as upper-case: `Ā` is a literal, as `Lit` is, and
+/// `Ē` a value, which a pattern binds as it binds `Xy`. FCS reads `ā` as
+/// lower-case, so a pattern binds it.
 const PRELUDE: &str = "type U = | A
 type W<'a, 'b> = | Two of 'a * 'b
 type R<'a, 'b> = { a : 'a; b : 'b }
@@ -65,6 +67,8 @@ let v = 1
 let (|Eq|_|) (a : 'a) (v : 'a) = if a = v then Some () else None
 [<Literal>]
 let Ā = 1
+let Ē = 1
+let ā = 1
 let _arg1 = 1
 let unitVar0 = ()
 ";
@@ -102,6 +106,8 @@ const NAME_PAIRS: &[(&str, &str, Domain)] = &[
     ("Lit", "Lit", Domain::Resolution),
     ("Xy", "Xy", Domain::Resolution),
     ("Ā", "Ā", Domain::Unsure),
+    ("Ē", "Ē", Domain::Unsure),
+    ("ā", "ā", Domain::Unsure),
     ("_arg1", "_", Domain::Generated),
     ("_", "_arg1", Domain::Generated),
     ("unitVar0", "()", Domain::Generated),
@@ -312,7 +318,8 @@ fn a_repeated_variable_is_refused_exactly() {
     let mut failures = Vec::new();
     let mut over_refused = Vec::new();
     let mut eq_over_refused = Vec::new();
-    let (mut refused, mut admitted, mut generated_clashes) = (0, 0, 0);
+    let (mut refused, mut admitted) = (0, 0);
+    let (mut generated_clashes, mut unsure_clashes) = (0, 0);
     for ((_, cells), codes) in by_site.iter().zip(checked) {
         for (cell, codes) in cells.iter().zip(codes) {
             let text = cell.text.replace("{g}", "g");
@@ -341,6 +348,9 @@ fn a_repeated_variable_is_refused_exactly() {
             }
             if cell.domain == Domain::Generated && bound_twice {
                 generated_clashes += 1;
+            }
+            if cell.domain == Domain::Unsure && bound_twice {
+                unsure_clashes += 1;
             }
             match cell.domain {
                 Domain::Variables if cell.eq_over_one_name => {}
@@ -392,9 +402,14 @@ fn a_repeated_variable_is_refused_exactly() {
         failures.join("\n")
     );
     assert!(
-        refused > 0 && admitted > 0 && generated_clashes > 0 && !eq_over_refused.is_empty(),
+        refused > 0
+            && admitted > 0
+            && generated_clashes > 0
+            && unsure_clashes > 0
+            && !eq_over_refused.is_empty(),
         "refused {refused}, admitted {admitted}, FS0038 over a generated name \
-         {generated_clashes}, `Eq` cells over one name {}",
+         {generated_clashes}, over an unsure name {unsure_clashes}, `Eq` cells \
+         over one name {}",
         eq_over_refused.len()
     );
 }

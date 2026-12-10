@@ -2178,9 +2178,18 @@ impl<V: Version> AliasPat<V> {
 /// upper-case one is not: whether it binds is name resolution's business, as
 /// whether a name is bound at all is. Of a constructor's arguments only the
 /// last may bind: before it are an active pattern's arguments, expressions.
-fn bind_once<V: Version>(pat: &Pat<V>, taken: &mut HashSet<Ident>) -> Result<(), Ident> {
-    let add = |name: &Ident, taken: &mut HashSet<Ident>| {
+///
+/// `added` gets each name as `taken` does. An or-pattern takes its left
+/// side's names back out of `taken` before its right side, and puts them back
+/// after, so a name is moved once for each or-pattern around it.
+fn bind_once<V: Version>(
+    pat: &Pat<V>,
+    taken: &mut HashSet<Ident>,
+    added: &mut Vec<Ident>,
+) -> Result<(), Ident> {
+    let add = |name: &Ident, taken: &mut HashSet<Ident>, added: &mut Vec<Ident>| {
         if taken.insert(name.clone()) {
+            added.push(name.clone());
             Ok(())
         } else {
             Err(name.clone())
@@ -2188,7 +2197,9 @@ fn bind_once<V: Version>(pat: &Pat<V>, taken: &mut HashSet<Ident>) -> Result<(),
     };
     match pat {
         Pat::Name(path) => match path.segments() {
-            [only] if !crate::names::leads_stably_uppercase(only.as_str()) => add(only, taken),
+            [only] if !crate::names::leads_stably_uppercase(only.as_str()) => {
+                add(only, taken, added)
+            }
             _ => Ok(()),
         },
         Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(()),
@@ -2196,43 +2207,53 @@ fn bind_once<V: Version>(pat: &Pat<V>, taken: &mut HashSet<Ident>) -> Result<(),
         // pattern's arguments before its last are expressions, which bind
         // nothing.
         Pat::Ctor { args, .. } => match args.as_slice() {
-            [.., last] => bind_once(last, taken),
+            [.., last] => bind_once(last, taken, added),
             [] => Ok(()),
         },
-        Pat::Tuple(ps) | Pat::Ands(ps) => {
-            ps.as_slice().iter().try_for_each(|p| bind_once(p, taken))
-        }
-        Pat::List(ps) | Pat::Array(ps) => ps.iter().try_for_each(|p| bind_once(p, taken)),
+        Pat::Tuple(ps) | Pat::Ands(ps) => ps
+            .as_slice()
+            .iter()
+            .try_for_each(|p| bind_once(p, taken, added)),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().try_for_each(|p| bind_once(p, taken, added)),
         Pat::Cons { head, tail } => {
-            bind_once(head, taken)?;
-            bind_once(tail, taken)
+            bind_once(head, taken, added)?;
+            bind_once(tail, taken, added)
         }
-        Pat::Typed { pat, .. } => bind_once(pat, taken),
+        Pat::Typed { pat, .. } => bind_once(pat, taken, added),
         Pat::As { pat, alias } => {
-            bind_once(pat, taken)?;
+            bind_once(pat, taken, added)?;
             match alias {
-                AsAlias::Var(v) => add(v.ident(), taken),
-                AsAlias::Pat(a) => bind_once(a.pat(), taken),
+                AsAlias::Var(v) => add(v.ident(), taken, added),
+                AsAlias::Pat(a) => bind_once(a.pat(), taken, added),
             }
         }
         Pat::Or(l, r) => {
-            let mut right = taken.clone();
-            bind_once(l, taken)?;
-            bind_once(r, &mut right)?;
-            taken.extend(right);
+            let mark = added.len();
+            bind_once(l, taken, added)?;
+            let left = added.split_off(mark);
+            for name in &left {
+                taken.remove(name);
+            }
+            bind_once(r, taken, added)?;
+            for name in left {
+                if taken.insert(name.clone()) {
+                    added.push(name);
+                }
+            }
             Ok(())
         }
         Pat::Record(fields) => fields
             .as_slice()
             .iter()
-            .try_for_each(|(_, p)| bind_once(p, taken)),
+            .try_for_each(|(_, p)| bind_once(p, taken, added)),
     }
 }
 
 /// Whether `pats`, sharing one set of names, bind none twice.
 fn binds_once<'a, V: Version + 'a>(pats: impl IntoIterator<Item = &'a Pat<V>>) -> bool {
-    let mut taken = HashSet::new();
-    pats.into_iter().all(|p| bind_once(p, &mut taken).is_ok())
+    let (mut taken, mut added) = (HashSet::new(), Vec::new());
+    pats.into_iter()
+        .all(|p| bind_once(p, &mut taken, &mut added).is_ok())
 }
 
 /// Whether FCS's checker finds no name bound twice among a function's or a
@@ -2249,7 +2270,7 @@ fn binds_once<'a, V: Version + 'a>(pats: impl IntoIterator<Item = &'a Pat<V>>) -
 fn params_bind_once<V: Version>(pats: &[Pat<V>]) -> bool {
     let mut spelled = Vec::new();
     for p in pats {
-        every_name(p, &mut spelled);
+        p.names(&mut spelled);
     }
     if spelled.iter().any(|n| is_generated_arg_name(n.as_str())) {
         return false;
@@ -2257,12 +2278,13 @@ fn params_bind_once<V: Version>(pats: &[Pat<V>]) -> bool {
     let Some((first, rest)) = pats.split_first() else {
         return true;
     };
-    let mut taken = HashSet::new();
-    if bind_once(first, &mut taken).is_err() {
+    let (mut taken, mut added) = (HashSet::new(), Vec::new());
+    if bind_once(first, &mut taken, &mut added).is_err() {
         return false;
     }
     first_group_names(first, &mut taken);
-    rest.iter().all(|p| bind_once(p, &mut taken).is_ok())
+    rest.iter()
+        .all(|p| bind_once(p, &mut taken, &mut added).is_ok())
 }
 
 /// Whether `name` is one FCS gives a parameter it names itself: `_arg` or
@@ -2272,41 +2294,6 @@ fn is_generated_arg_name(name: &str) -> bool {
         name.strip_prefix(prefix)
             .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
     })
-}
-
-/// Every single name `pat` spells in a pattern's place, whatever binds it.
-fn every_name<V: Version>(pat: &Pat<V>, out: &mut Vec<Ident>) {
-    match pat {
-        Pat::Name(path) => {
-            if let [only] = path.segments() {
-                out.push(only.clone());
-            }
-        }
-        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-        Pat::Ctor { args, .. } => args.as_slice().iter().for_each(|p| every_name(p, out)),
-        Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| every_name(p, out)),
-        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| every_name(p, out)),
-        Pat::Cons { head, tail } => {
-            every_name(head, out);
-            every_name(tail, out);
-        }
-        Pat::Typed { pat, .. } => every_name(pat, out),
-        Pat::As { pat, alias } => {
-            every_name(pat, out);
-            match alias {
-                AsAlias::Var(v) => out.push(v.ident().clone()),
-                AsAlias::Pat(a) => every_name(a.pat(), out),
-            }
-        }
-        Pat::Or(l, r) => {
-            every_name(l, out);
-            every_name(r, out);
-        }
-        Pat::Record(fields) => fields
-            .as_slice()
-            .iter()
-            .for_each(|(_, p)| every_name(p, out)),
-    }
 }
 
 /// Adds to `taken` the names FCS reserves after a function's or a lambda's
@@ -2475,5 +2462,36 @@ impl ArrayRank {
 
     pub fn get(self) -> u8 {
         self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ident, LinearPat, LongIdent, Pat};
+    use crate::version::DefaultVersion;
+
+    /// A list of `n` or-patterns, `[(x1 | x1); (x2 | x2); …]`, is checked in
+    /// time linear in `n`: an or-pattern moves only its own sides' names. The
+    /// bound is far above the linear check's time at this `n`, on a loaded
+    /// machine or in a debug build, and far below a quadratic one's, which
+    /// moves every name before each or-pattern.
+    #[test]
+    fn a_list_of_or_patterns_is_checked_in_linear_time() {
+        let n = 50_000;
+        let name = |i: usize| {
+            Pat::<DefaultVersion>::Name(LongIdent::single(
+                Ident::new(&format!("x{i}")).expect("an identifier"),
+            ))
+        };
+        let alternatives = (0..n)
+            .map(|i| Pat::Or(Box::new(name(i)), Box::new(name(i))))
+            .collect();
+        let start = std::time::Instant::now();
+        assert!(LinearPat::new(Pat::List(alternatives)).is_ok());
+        let took = start.elapsed();
+        assert!(
+            took < std::time::Duration::from_secs(20),
+            "{n} or-patterns took {took:?}"
+        );
     }
 }
