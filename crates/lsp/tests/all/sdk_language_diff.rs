@@ -620,7 +620,7 @@ fn a_project_reads_langversion_with_its_sdks_compiler() {
             let diags = borzoi::fsproj_diagnostics::diagnostics_for(
                 &text,
                 &fsproj,
-                &env,
+                workspace.env(),
                 &workspace.build_properties(),
             );
             let reported: Vec<_> = diags

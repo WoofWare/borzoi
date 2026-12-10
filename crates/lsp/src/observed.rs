@@ -368,13 +368,12 @@ pub enum Unobserved {
     /// observer (`restore::restore_to_scratch_assemblies`).
     Restore,
     /// A hostfxr asked which SDK it resolves
-    /// (`crate::sdk_host::ask_hostfxr`), in a helper child: what that
-    /// hostfxr reads to answer (the install's `sdk` directory, the
-    /// `global.json` walk from the working directory) is not observed, nor
-    /// is the helper's own check that the library defines the function it
-    /// calls (the `metadata` of the library and of the file `dladdr` names).
-    /// No stage routes it; the caller that serves its answer (#1300) must
-    /// validate those reads itself.
+    /// (`crate::sdk_host::ask_hostfxr`), in a helper child, and the
+    /// helper's own check that the library defines the function it calls
+    /// (the `metadata` of the library and of the file `dladdr` names). What
+    /// that hostfxr reads to answer is recorded before it is asked, through
+    /// an observer, by `crate::sdk_host::answers::record_inputs`, and an
+    /// answer is served only while those reads hold.
     SdkHost,
 }
 

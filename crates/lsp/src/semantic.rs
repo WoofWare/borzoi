@@ -6531,34 +6531,38 @@ mod tests {
     /// A project that records no SDK root takes the env's dotnet root from a
     /// probe of a bare `Microsoft.NET.Sdk` (`Workspace::dotnet_root_for_project`),
     /// which the cached fold's fast path never runs again. So the env records
-    /// what the probe read, and an SDK installed in an earlier `global.json`
-    /// `sdk.paths` root, which moves the probe's answer, drops the env and
-    /// the fold with it: the next lookup resolves against the new root
-    /// (found by Codex, where a structural watch event had dropped the fold).
+    /// what the probe read, and a change that moves the probe's answer drops
+    /// the env and the fold with it: the next lookup resolves against the new
+    /// root (found by Codex, where a structural watch event had dropped the
+    /// fold). Here the answer moves as the `dotnet` on `PATH` is retargeted
+    /// from one hosted install to another.
     #[test]
     fn an_env_records_what_choosing_its_dotnet_root_read() {
         let tmp = TempDir::new().unwrap();
         let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
         let first = root.join("first");
         let second = root.join("second");
-        let install = |dotnet: &Path| {
+        for dotnet in [&first, &second] {
             let sdk = dotnet.join("sdk/9.0.100/Sdks/Microsoft.NET.Sdk/Sdk");
             std::fs::create_dir_all(&sdk).unwrap();
-            borzoi_msbuild::test_support::install_host_sdk_of(&sdk);
+            crate::sdk_host::hosted::install_sdk_of(&sdk);
             std::fs::write(sdk.join("Sdk.props"), "<Project/>").unwrap();
             std::fs::write(sdk.join("Sdk.targets"), "<Project/>").unwrap();
-        };
-        std::fs::create_dir_all(&first).unwrap();
-        install(&second);
-        write(
-            &root.join("global.json"),
-            r#"{ "sdk": { "paths": ["first", "second"] } }"#,
-        );
+            write(&dotnet.join("dotnet"), "");
+        }
+        let bin = root.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::os::unix::fs::symlink(first.join("dotnet"), bin.join("dotnet")).unwrap();
         let proj = root.join("app/P.fsproj");
         write(&proj, &fsproj(&["A.fs"]));
         write(&root.join("app/A.fs"), "module A\nlet x = 1\n");
 
-        let mut ws = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv::default());
+        let mut ws = Workspace::with_env(crate::sdk_host::hosted::checked(
+            crate::sdk_discovery::SdkDiscoveryEnv {
+                search_path: Some(bin.clone().into_os_string()),
+                ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+            },
+        ));
         let mut sema = SemanticState::new();
         let docs = Vfs::new();
         let old = crate::vfs::Nanos(i128::MAX / 2);
@@ -6570,19 +6574,54 @@ mod tests {
             ws.end_generation();
             env
         };
-        assert_eq!(ws.dotnet_root_for_project(&proj), Some(second.clone()));
+        assert_eq!(ws.dotnet_root_for_project(&proj), Some(first.clone()));
         let before = fold(&mut ws, &mut sema);
         assert!(
             Arc::ptr_eq(&before, &fold(&mut ws, &mut sema)),
             "a cached fold"
         );
-        install(&first);
-        assert_eq!(ws.dotnet_root_for_project(&proj), Some(first.clone()));
+        std::fs::remove_file(bin.join("dotnet")).unwrap();
+        std::os::unix::fs::symlink(second.join("dotnet"), bin.join("dotnet")).unwrap();
+        assert_eq!(ws.dotnet_root_for_project(&proj), Some(second.clone()));
         let after = fold(&mut ws, &mut sema);
         assert!(
             !Arc::ptr_eq(&before, &after),
             "the env chosen by the old probe answer was served"
         );
+    }
+
+    /// The probe under a `global.json` that lists `sdk.paths`: the host
+    /// cross-check never confirms a pick there (#1443), so the probe
+    /// resolves no SDK and its answer is the first listed root, before and
+    /// after an SDK is installed in it. Once #1443 is lifted the answers are
+    /// `second`, then `first`.
+    #[test]
+    fn the_probe_under_sdk_paths_declines_to_the_first_root() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let first = root.join("first");
+        let second = root.join("second");
+        let install = |dotnet: &Path| {
+            let sdk = dotnet.join("sdk/9.0.100/Sdks/Microsoft.NET.Sdk/Sdk");
+            std::fs::create_dir_all(&sdk).unwrap();
+            crate::sdk_host::hosted::install_sdk_of(&sdk);
+            std::fs::write(sdk.join("Sdk.props"), "<Project/>").unwrap();
+            std::fs::write(sdk.join("Sdk.targets"), "<Project/>").unwrap();
+        };
+        std::fs::create_dir_all(&first).unwrap();
+        install(&second);
+        write(
+            &root.join("global.json"),
+            r#"{ "sdk": { "paths": ["first", "second"] } }"#,
+        );
+        let proj = root.join("app/P.fsproj");
+        write(&proj, &fsproj(&["A.fs"]));
+        let mut ws = Workspace::with_env(crate::sdk_host::hosted::checked(
+            crate::sdk_discovery::SdkDiscoveryEnv::default(),
+        ));
+        assert_eq!(ws.dotnet_root_for_project(&proj), Some(first.clone()));
+        install(&first);
+        assert_eq!(ws.dotnet_root_for_project(&proj), Some(first.clone()));
     }
 
     /// The envs are keyed on neither trust opt-in, so turning either on or

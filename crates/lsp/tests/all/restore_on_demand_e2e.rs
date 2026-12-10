@@ -26,6 +26,9 @@ const FSHARP_CORE_VERSION: &str = "10.1.204";
 fn restoring_state() -> State {
     crate::common::assert_host_has_a_user_nuget_config();
     let mut state = State::default();
+    state
+        .workspace
+        .ask_hostfxr_in(crate::common::hostfxr::helper().to_path_buf());
     state.semantic.set_on_demand_restore_enabled(true);
     state
 }

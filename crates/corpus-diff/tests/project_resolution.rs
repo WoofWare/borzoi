@@ -6,7 +6,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use borzoi::position::position_to_offset;
 use borzoi::semantic::ProjectParses;
-use borzoi::workspace::Workspace;
 use borzoi_assembly::{
     Access, AssemblyIdentity, Entity, EntityKind, Field, Member, Nullability, Primitive, TypeRef,
     UnionCases, Version,
@@ -600,7 +599,7 @@ fn the_oracle_reference_set_is_the_set_the_env_is_built_from() {
         loaded.project_assets
     );
 
-    let mut workspace = Workspace::new();
+    let mut workspace = borzoi_corpus_diff::workspace_with(Default::default());
     let mut semantic = borzoi_corpus_diff::corpus_semantic_state();
     let dotnet_root = workspace.dotnet_root_for_project(&app);
     let tfm = workspace.served_tfm_for_project(&app);
