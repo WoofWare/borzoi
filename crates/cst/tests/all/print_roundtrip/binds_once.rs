@@ -27,14 +27,16 @@
 //! What a cell's verdict is held to ([`Domain`]):
 //!
 //! * **Exact.** Every name the cell repeats is one FCS's parser reads as a
-//!   variable, and nothing in it hangs on name resolution: the tree refuses
-//!   the cell exactly when FCS reports FS0038, and refuses it as
-//!   [`BOUND_TWICE`].
+//!   variable, and nothing in it hangs on name resolution, nor on whether a
+//!   name is read as an expression or a pattern: the tree refuses the cell
+//!   exactly when FCS reports FS0038, and refuses it as [`BOUND_TWICE`].
 //! * **Sound.** The tree refuses whatever FCS reports FS0038 for, and may
 //!   refuse more: a name whose initial some Unicode version reads as
-//!   upper-case and another does not, which the tree counts; and a name an
-//!   active pattern with no result or `nameof` takes, an expression the tree
-//!   reads as a constructor's last argument, a pattern (#1449).
+//!   upper-case and another does not, which the tree counts; and, in a cell
+//!   repeating a name, a name an active pattern with no result or `nameof`
+//!   takes, an expression the tree reads as a constructor's last argument, a
+//!   pattern (#1449). A cell over two different names binds neither twice
+//!   however it reads them, so it is held to *Exact*.
 //! * **Admitted.** The cell repeats an upper-case name, which binds only if
 //!   it resolves to nothing, as whether a name is bound at all is name
 //!   resolution's business: the tree admits it, whatever FCS says.
@@ -280,12 +282,14 @@ struct Cell {
     over_read: bool,
 }
 
-/// The domain of a cell over `names` holding a hole of kind `hole`.
-fn domain(names: Names, hole: Hole) -> Domain {
+/// The domain of a cell over `names`, which `repeats` one name or not,
+/// holding a hole of kind `hole`.
+fn domain(names: Names, repeats: bool, hole: Hole) -> Domain {
     match (names, hole) {
         (Names::Resolution, _) => Domain::Admitted,
-        (Names::Unsure, _) | (_, Hole::OverRead) => Domain::Sound,
-        (Names::Variables, Hole::Pattern | Hole::Expression) => Domain::Exact,
+        (Names::Unsure, _) => Domain::Sound,
+        (Names::Variables, Hole::OverRead) if repeats => Domain::Sound,
+        (Names::Variables, Hole::Pattern | Hole::Expression | Hole::OverRead) => Domain::Exact,
     }
 }
 
@@ -368,12 +372,13 @@ fn let_bang_patterns(first: &str, second: &str) -> Vec<(Vec<String>, Hole)> {
 fn cells() -> BTreeMap<&'static str, Vec<Cell>> {
     let mut by_site: BTreeMap<&'static str, Vec<Cell>> = BTreeMap::new();
     for &(first, second, names) in NAME_PAIRS {
+        let repeats = same_name(first, second);
         for (pat, hole) in one_patterns(first, second) {
             for &(site, template) in ONE_PATTERN_SITES {
                 by_site.entry(site).or_default().push(Cell {
                     site,
                     text: template.replace(HOLE, &pat),
-                    domain: domain(names, hole),
+                    domain: domain(names, repeats, hole),
                     over_read: hole == Hole::OverRead,
                 });
             }
@@ -382,7 +387,7 @@ fn cells() -> BTreeMap<&'static str, Vec<Cell>> {
             by_site.entry("let! and!").or_default().push(Cell {
                 site: "let! and!",
                 text: let_bang(&pats),
-                domain: domain(names, hole),
+                domain: domain(names, repeats, hole),
                 over_read: hole == Hole::OverRead,
             });
         }
@@ -404,14 +409,17 @@ const CELLS_PER_FILE: usize = 300;
 /// FCS's error codes for each of `cells`, checked as one file.
 fn fcs_codes(cells: &[Cell]) -> Vec<Vec<i64>> {
     let mut source = format!("module M\n{PRELUDE}");
+    let mut lines = source.lines().count() as u64;
     let mut ranges = Vec::new();
     for (i, cell) in cells.iter().enumerate() {
-        let first = source.lines().count() as u64 + 1;
         let text = cell.text.replace("{g}", &format!("g{i}"));
         source.push_str(&text);
         source.push('\n');
-        ranges.push(first..=source.lines().count() as u64);
+        let first = lines + 1;
+        lines += text.lines().count() as u64;
+        ranges.push(first..=lines);
     }
+    debug_assert_eq!(lines, source.lines().count() as u64);
     let mut codes = vec![Vec::new(); cells.len()];
     for (line, code, message) in check_standalone_errors(&source, DefaultVersion::LANGUAGE) {
         let i = ranges
@@ -439,7 +447,7 @@ fn a_repeated_variable_is_refused_exactly() {
     // How many cells of each domain the tree refuses and FCS reports FS0038
     // for, keyed (domain, tree refuses, FCS reports FS0038).
     let mut census: BTreeMap<(Domain, bool, bool), usize> = BTreeMap::new();
-    let (mut sound_bound_twice, mut over_read_refused) = (0, 0);
+    let (mut sound_bound_twice, mut over_read_refused, mut over_read_exact) = (0, 0, 0);
     for (cells, codes) in chunks.iter().zip(checked) {
         for (cell, codes) in cells.iter().zip(codes) {
             let text = cell.text.replace("{g}", "g");
@@ -456,6 +464,9 @@ fn a_repeated_variable_is_refused_exactly() {
             *census
                 .entry((cell.domain, tree_refuses, bound_twice))
                 .or_default() += 1;
+            if cell.over_read && cell.domain == Domain::Exact {
+                over_read_exact += 1;
+            }
             let wrong = match cell.domain {
                 Domain::Exact => match verdict {
                     Err(d) if d != BOUND_TWICE => Some(format!("declines as {d:?}")),
@@ -501,11 +512,13 @@ fn a_repeated_variable_is_refused_exactly() {
             && count(Domain::Exact, false, false) > 0
             && sound_bound_twice > 0
             && over_read_refused > 0
+            && over_read_exact > 0
             && count(Domain::Admitted, false, true) > 0
             && count(Domain::Admitted, false, false) > 0,
         "a domain graded nothing: {census:?}, refused as bound twice where \
          FCS reports FS0038 {sound_bound_twice}, an expression read as a \
-         pattern refused {over_read_refused}"
+         pattern refused {over_read_refused}, held exactly over two names \
+         {over_read_exact}"
     );
 }
 
