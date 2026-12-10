@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use borzoi::sdk_discovery::HostfxrHelper;
 use borzoi_corpus_diff::{
     ProjectCandidateSettings, check_project_corpus_run, corpus_runner_config_from_env,
     project_candidates_from_settings, project_corpus_run_options_from_env,
@@ -8,7 +9,16 @@ use borzoi_corpus_diff::{
     summarise_inference_demand_census, write_generator_summary, write_json_report_line,
 };
 
+// The server's hostfxr helper, so this binary serves as one
+// (`borzoi::sdk_host::ask_hostfxr`'s precondition) for the workspaces it
+// builds (`ProjectCorpusRunOptions::hostfxr_helper`).
+#[cfg(unix)]
+#[path = "../../lsp/src/hostfxr_helper.rs"]
+mod hostfxr_helper;
+
 fn main() -> ExitCode {
+    #[cfg(unix)]
+    hostfxr_helper::run_if_asked();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
@@ -24,7 +34,11 @@ fn run() -> Result<(), String> {
     // identity and is no longer recoverable once selection has happened.
     let settings = ProjectCandidateSettings::from_env().map_err(|err| err.to_string())?;
     let projects = project_candidates_from_settings(settings.clone());
-    let options = project_corpus_run_options_from_env().map_err(|err| err.to_string())?;
+    let mut options = project_corpus_run_options_from_env().map_err(|err| err.to_string())?;
+    options.hostfxr_helper = HostfxrHelper::At(
+        std::env::current_exe()
+            .map_err(|err| format!("cannot name this binary, the hostfxr helper: {err}"))?,
+    );
     let config = corpus_runner_config_from_env().map_err(|err| err.to_string())?;
     let run = run_project_corpus_diff_with_options(projects, options);
     eprint!("{}", render_project_corpus_run_report(&run));

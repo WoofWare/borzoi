@@ -1282,6 +1282,18 @@ impl Workspace {
         &self.env
     }
 
+    /// Name `helper` as the hostfxr helper
+    /// ([`crate::sdk_discovery::HostfxrHelper`]): a binary of this build that
+    /// dispatches the helper's subcommand, which passes its own path. Set
+    /// before any project is evaluated.
+    pub fn ask_hostfxr_in(&mut self, helper: PathBuf) {
+        assert!(
+            self.projects.is_empty(),
+            "the hostfxr helper is set before any project is evaluated"
+        );
+        self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(helper);
+    }
+
     /// The MSBuild build-global bag every project evaluation in this workspace
     /// starts from: the `dotnet build` defaults (`default_build_properties`)
     /// overlaid with whatever the caller pinned at construction.

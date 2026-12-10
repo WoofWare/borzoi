@@ -1,10 +1,12 @@
-//! The hostfxr helper: the `borzoi` binary re-run as
+//! The hostfxr helper: a binary of this build re-run as
 //! `borzoi::sdk_host::HELPER_SUBCOMMAND`, which `borzoi::sdk_host::ask_hostfxr`
-//! runs as a child. It is the binary's alone, so no library caller can load
-//! native code into its own process through it, or have its standard streams
-//! redirected. Its `unsafe` is the setting up of its private channels, the
-//! loading of the library and the call into it, and the callback's read of
-//! the string hostfxr hands it.
+//! runs as a child. Each binary that can serve as one (`borzoi`, and
+//! `borzoi-corpus-diff` and the crate's examples, which include this file)
+//! calls [`run_if_asked`] first in its `main`. It is the binaries' alone, so
+//! no library caller can load native code into its own process through it,
+//! or have its standard streams redirected. Its `unsafe` is the setting up
+//! of its private channels, the loading of the library and the call into
+//! it, and the callback's read of the string hostfxr hands it.
 
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::File;
@@ -37,6 +39,15 @@ extern "C" fn keep(key: i32, value: *const libc::c_char) {
     recorder.record(key, value);
 }
 
+/// Where this process was started as the helper (its first argument is
+/// `HELPER_SUBCOMMAND`), run as it and exit; otherwise return.
+pub fn run_if_asked() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(OsStr::new(borzoi::sdk_host::HELPER_SUBCOMMAND)) {
+        std::process::exit(main(args.collect()));
+    }
+}
+
 /// Run the helper over `args` (the library, `exe_dir` and
 /// `working_dir`, after the subcommand): set up its private channels
 /// (`private_channels`), load the library, call
@@ -46,7 +57,7 @@ extern "C" fn keep(key: i32, value: *const libc::c_char) {
 /// bytes on the private reason channel, non-zero where the channels, the
 /// arguments, the library or the function cannot be had, or the recorder
 /// refuses the answer.
-pub fn main(args: Vec<OsString>) -> i32 {
+fn main(args: Vec<OsString>) -> i32 {
     let (mut answer, mut reason) = match private_channels() {
         Ok(channels) => channels,
         Err(why) => {

@@ -324,6 +324,28 @@ pub struct SdkDiscoveryEnv {
     /// of information: it says "no environment variables are set", which is
     /// what a hermetic caller means.
     pub build_environment: HashMap<String, String>,
+    /// The hostfxr helper ([`HostfxrHelper`]). Not read from the
+    /// environment: the `borzoi` binary names itself (`main.rs`), and so must
+    /// every harness that builds a workspace.
+    pub hostfxr_helper: HostfxrHelper,
+}
+
+/// The binary to run `crate::sdk_host::ask_hostfxr` in: a binary of this
+/// build whose `main` dispatches the helper's subcommand to
+/// `hostfxr_helper.rs` (`borzoi` itself, `borzoi-corpus-diff`, the crate's
+/// examples). There is no default helper: an environment that names none
+/// is [`HostfxrHelper::Unset`].
+///
+/// Nothing reads it yet. SDK discovery's host cross-check (#1455) will ask
+/// the install's hostfxr in it, and will panic on `Unset`, naming the fix,
+/// rather than decline.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HostfxrHelper {
+    /// No helper named.
+    #[default]
+    Unset,
+    /// The helper binary at this path.
+    At(PathBuf),
 }
 
 impl Default for SdkDiscoveryEnv {
@@ -337,6 +359,7 @@ impl Default for SdkDiscoveryEnv {
             dotnet_cli_home: None,
             workload_overrides_present: false,
             build_environment: HashMap::new(),
+            hostfxr_helper: HostfxrHelper::Unset,
         }
     }
 }
@@ -407,6 +430,7 @@ impl SdkDiscoveryEnv {
             // per-name lookup), so the property snapshot is filled by the
             // effectful `from_process_env`; a hand-built env stays hermetic.
             build_environment: HashMap::new(),
+            hostfxr_helper: HostfxrHelper::Unset,
             dotnet_root: get("DOTNET_ROOT").map(PathBuf::from),
             nuget_packages_dir: get("NUGET_PACKAGES").map(PathBuf::from),
             home_dir,
