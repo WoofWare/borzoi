@@ -19,8 +19,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use borzoi::sdk_host::{
     HOSTFXR_LIBRARY, HostfxrAnswer, HostfxrServers, ResultKey, ServeLimits, ask_hostfxr,
@@ -380,14 +379,8 @@ fn hostpolicy() -> PathBuf {
     holding(&shared, &name).pop().expect("a runtime").join(name)
 }
 
-/// Build `source` with `rustc` as a library named `name` in a directory
-/// kept for the test binary's life.
-fn stand_in(name: &str, source: &str) -> PathBuf {
-    static DIR: OnceLock<PathBuf> = OnceLock::new();
-    let dir = DIR.get_or_init(|| {
-        let dir = tempfile::TempDir::new().unwrap().keep();
-        host_fs::canonicalize(dir).unwrap()
-    });
+/// Build `source` with `rustc` as a library named `name` in `dir`.
+fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
     let source_path = dir.join(format!("{name}.rs"));
     std::fs::write(&source_path, source).unwrap();
     let library = dir.join(format!("lib{name}.{}", std::env::consts::DLL_EXTENSION));
@@ -408,31 +401,36 @@ fn stand_in(name: &str, source: &str) -> PathBuf {
     library
 }
 
-/// A stand-in whose call depends on `exe_dir`: `/sleep` sleeps for good,
-/// `/abort` aborts, and anything else reports whether the call ran from `/`
-/// with no environment and its standard input at its end, after printing
-/// to standard output and error; its answer names `/ok`, or `/bad` and
-/// what was wrong.
-fn behaving() -> &'static Path {
-    static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        stand_in(
-            "behaving",
-            r#"
+/// A stand-in, built in `dir`, whose call depends on `exe_dir`: `/sleep`
+/// writes a file named for its process id into `working_dir` and sleeps for
+/// good, `/abort` aborts, and anything else reports whether the call ran
+/// from `/` with no environment and its standard input at its end, after
+/// printing to standard output and error; its answer names `/ok`, or `/bad`
+/// and what was wrong.
+fn behaving(dir: &Path) -> PathBuf {
+    stand_in(
+        dir,
+        "behaving",
+        r#"
 use std::ffi::CStr;
 use std::io::{Read, Write};
 #[no_mangle]
 pub extern "C" fn hostfxr_resolve_sdk2(
     exe_dir: *const std::ffi::c_char,
-    _working_dir: *const std::ffi::c_char,
+    working_dir: *const std::ffi::c_char,
     _flags: i32,
     keep: extern "C" fn(i32, *const std::ffi::c_char),
 ) -> i32 {
     let exe_dir = unsafe { CStr::from_ptr(exe_dir) }.to_bytes();
     match exe_dir {
-        b"/sleep" => loop {
-            std::thread::sleep(std::time::Duration::from_secs(60));
-        },
+        b"/sleep" => {
+            let working_dir = unsafe { CStr::from_ptr(working_dir) }.to_str().unwrap();
+            let pid = std::path::Path::new(working_dir).join(std::process::id().to_string());
+            let _ = std::fs::write(pid, "");
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+            }
+        }
         b"/abort" => std::process::abort(),
         _ => {}
     }
@@ -461,18 +459,16 @@ pub extern "C" fn hostfxr_resolve_sdk2(
     0
 }
 "#,
-        )
-    })
+    )
 }
 
-/// A stand-in that starts a thread when it is loaded, and whose call
-/// answers `/threaded`.
-fn threaded() -> &'static Path {
-    static LIBRARY: OnceLock<PathBuf> = OnceLock::new();
-    LIBRARY.get_or_init(|| {
-        stand_in(
-            "threaded",
-            r#"
+/// A stand-in, built in `dir`, that starts a thread when it is loaded, and
+/// whose call answers `/threaded`.
+fn threaded(dir: &Path) -> PathBuf {
+    stand_in(
+        dir,
+        "threaded",
+        r#"
 #[used]
 #[cfg_attr(target_os = "linux", link_section = ".init_array")]
 #[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
@@ -494,8 +490,7 @@ pub extern "C" fn hostfxr_resolve_sdk2(
     0
 }
 "#,
-        )
-    })
+    )
 }
 
 /// The stand-in's answer naming `dir`.
@@ -509,13 +504,39 @@ fn named(dir: &str) -> HostfxrAnswer {
     }
 }
 
+/// A scratch directory, by its real path, removed when the test ends.
+fn scratch() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::TempDir::new().unwrap();
+    let path = host_fs::canonicalize(dir.path()).unwrap();
+    (dir, path)
+}
+
+/// A helper script in `dir` that runs `prelude` and then the `borzoi`
+/// binary with the script's own arguments.
+fn wrapping_helper(dir: &Path, prelude: &str) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let script = dir.join("helper.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n{prelude}\nexec '{}' \"$@\"\n",
+            helper().display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    script
+}
+
 /// The call runs from `/`, with no environment, standard input at its end,
 /// and standard output and error away from the response: what it prints
 /// does not reach the parent.
 #[test]
 fn the_call_runs_isolated() {
+    let (_dir, scratch) = scratch();
+    let behaving = behaving(&scratch);
     let mut servers = HostfxrServers::new(helper().to_path_buf());
-    let asked = servers.ask(behaving(), Path::new("/report"), Path::new("/"));
+    let asked = servers.ask(&behaving, Path::new("/report"), Path::new("/"));
     assert_eq!(asked, Ok(named("/ok")));
 }
 
@@ -524,36 +545,156 @@ fn the_call_runs_isolated() {
 /// the server.
 #[test]
 fn a_call_that_hangs_or_aborts_is_declined_by_a_live_server() {
+    let (_dir, scratch) = scratch();
+    let behaving = behaving(&scratch);
     let limits = ServeLimits {
         call: Duration::from_millis(300),
         ask: Duration::from_secs(60),
     };
     let mut servers = HostfxrServers::with_limits(helper().to_path_buf(), limits);
-    let asked = servers.ask(behaving(), Path::new("/sleep"), Path::new("/"));
+    let asked = servers.ask(&behaving, Path::new("/sleep"), Path::new("/"));
     assert!(
         matches!(&asked, Err(why) if why.contains("bound")),
         "{asked:?}"
     );
-    let asked = servers.ask(behaving(), Path::new("/abort"), Path::new("/"));
+    let asked = servers.ask(&behaving, Path::new("/abort"), Path::new("/"));
     assert!(
         matches!(&asked, Err(why) if why.contains("status")),
         "{asked:?}"
     );
-    let asked = servers.ask(behaving(), Path::new("/report"), Path::new("/"));
+    let asked = servers.ask(&behaving, Path::new("/report"), Path::new("/"));
     assert_eq!(asked, Ok(named("/ok")));
     assert_eq!(servers.spawns(), 1);
+}
+
+/// A call still running when the ask's deadline kills its server ends at
+/// its own bound all the same: each fork that started is gone soon after
+/// the bound, though no server is left to kill it.
+#[test]
+fn a_call_outlives_no_bound_when_its_server_is_killed() {
+    let (_dir, scratch) = scratch();
+    let behaving = behaving(&scratch);
+    let pids = scratch.join("pids");
+    std::fs::create_dir(&pids).unwrap();
+    let limits = ServeLimits {
+        call: Duration::from_secs(4),
+        ask: Duration::from_secs(2),
+    };
+    let mut servers = HostfxrServers::with_limits(helper().to_path_buf(), limits);
+    let asked = servers.ask(&behaving, Path::new("/sleep"), &pids);
+    assert!(
+        matches!(&asked, Err(why) if why.contains("failed twice")),
+        "{asked:?}"
+    );
+    let started = Instant::now();
+    let forks = loop {
+        let forks: Vec<u32> = host_fs::read_dir(&pids)
+            .unwrap()
+            .map(|entry| {
+                entry
+                    .unwrap()
+                    .file_name()
+                    .to_str()
+                    .unwrap()
+                    .parse()
+                    .unwrap()
+            })
+            .collect();
+        if forks.len() == 2 || started.elapsed() > Duration::from_secs(2) {
+            break forks;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(!forks.is_empty(), "no fork started its call");
+    // SAFETY: `kill` with signal 0 sends nothing; it says whether the
+    // process exists.
+    let running = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    while forks.iter().any(|&pid| running(pid)) && started.elapsed() < Duration::from_secs(30) {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let left: Vec<u32> = forks.into_iter().filter(|&pid| running(pid)).collect();
+    assert!(
+        left.is_empty(),
+        "forks still running past their bound: {left:?}"
+    );
 }
 
 /// A server that runs more than one thread does not fork: its ask is an
 /// `Err`, not the call's answer.
 #[test]
 fn a_server_running_threads_does_not_fork() {
+    let (_dir, scratch) = scratch();
+    let threaded = threaded(&scratch);
     let mut servers = HostfxrServers::new(helper().to_path_buf());
-    let asked = servers.ask(threaded(), Path::new("/"), Path::new("/"));
+    let asked = servers.ask(&threaded, Path::new("/"), Path::new("/"));
     assert!(
         matches!(&asked, Err(why) if why.contains("threads")),
         "{asked:?}"
     );
+}
+
+/// A server whose library cannot be loaded is not kept: the next ask
+/// loads it again in a new server.
+#[test]
+fn a_library_that_cannot_be_loaded_is_loaded_again_next_time() {
+    let (_dir, scratch) = scratch();
+    let (root, working, _) = simple_question(&scratch);
+    let mut servers = HostfxrServers::new(helper().to_path_buf());
+    for spawns in 1..=2 {
+        let asked = servers.ask(&hostpolicy(), &root, &working);
+        assert!(
+            matches!(&asked, Err(why) if why.contains("dlsym")),
+            "{asked:?}"
+        );
+        assert_eq!(servers.server_id(&hostpolicy()), None);
+        assert_eq!(servers.spawns(), spawns);
+    }
+}
+
+/// A library whose link moves to another file after it is stamped, before
+/// its server loads it, is refused: the server names the file it loaded,
+/// which is not the one stamped. Once the link is back, a new server loads
+/// the stamped file and answers.
+#[test]
+fn a_server_that_loaded_another_file_is_refused() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = simple_question(&scratch);
+    let other = behaving(&scratch);
+    let link = scratch.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
+    let marker = scratch.join("move-the-link");
+    std::fs::write(&marker, "").unwrap();
+    let helper = wrapping_helper(
+        &scratch,
+        &format!(
+            "if [ -e '{marker}' ]; then /bin/rm '{marker}'; /bin/ln -sfn '{other}' '{link}'; fi",
+            marker = marker.display(),
+            other = other.display(),
+            link = link.display()
+        ),
+    );
+    let mut servers = HostfxrServers::new(helper);
+    let asked = servers.ask(&link, &root, &working);
+    assert!(
+        matches!(&asked, Err(why) if why.contains("loaded the file")),
+        "{asked:?}"
+    );
+    assert_eq!(servers.server_id(&link), None);
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
+    assert_eq!(servers.ask(&link, &root, &working), Ok(answer));
+    assert_eq!(servers.spawns(), 2);
+}
+
+/// A server started with `SIGCHLD` ignored still waits for its forks, and
+/// answers.
+#[test]
+fn a_server_started_ignoring_its_children_still_answers() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = simple_question(&scratch);
+    let helper = wrapping_helper(&scratch, "trap '' CHLD");
+    let mut servers = HostfxrServers::new(helper);
+    assert_eq!(servers.ask(&real_hostfxr(), &root, &working), Ok(answer));
 }
 
 /// Relative paths are refused before anything is spawned.

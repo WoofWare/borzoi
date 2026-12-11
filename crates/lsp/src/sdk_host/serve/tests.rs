@@ -19,6 +19,7 @@ fn path_bytes() -> impl Strategy<Value = Vec<u8>> {
 enum Response {
     Answer(Vec<(i32, Vec<u8>)>, i32),
     Reason(Vec<u8>),
+    Ready(u64, u64),
 }
 
 impl Response {
@@ -32,6 +33,10 @@ impl Response {
                 encode_answer(&recorder.finish(*returned).expect("a recordable answer"))
             }
             Response::Reason(why) => encode_reason(why),
+            Response::Ready(dev, ino) => encode_ready(FileIdentity {
+                dev: *dev,
+                ino: *ino,
+            }),
         }
     }
 
@@ -53,6 +58,10 @@ impl Response {
                 returned: *returned,
             }),
             Response::Reason(why) => Served::Reason(why[..why.len().min(REASON_LIMIT)].to_vec()),
+            Response::Ready(dev, ino) => Served::Ready(FileIdentity {
+                dev: *dev,
+                ino: *ino,
+            }),
         }
     }
 }
@@ -66,6 +75,7 @@ fn response() -> impl Strategy<Value = Response> {
         (proptest::collection::vec(value, 0..4), any::<i32>())
             .prop_map(|(values, returned)| Response::Answer(values, returned)),
         proptest::collection::vec(any::<u8>(), 0..40).prop_map(Response::Reason),
+        (any::<u64>(), any::<u64>()).prop_map(|(dev, ino)| Response::Ready(dev, ino)),
         Just(Response::Reason(vec![b'r'; REASON_LIMIT])),
         Just(Response::Reason(vec![b'r'; REASON_LIMIT + 1])),
         Just(Response::Reason(vec![b'r'; 4 * REASON_LIMIT])),
@@ -134,6 +144,7 @@ proptest! {
         }
         match parse_response(&bytes) {
             Ok(Served::Reason(why)) => prop_assert_eq!(encode_reason(&why), bytes),
+            Ok(Served::Ready(loaded)) => prop_assert_eq!(encode_ready(loaded), bytes),
             Ok(Served::Answer(answer)) => {
                 prop_assert_eq!(encode_answer(&super::super::encode(&answer).unwrap()), bytes)
             }
@@ -169,4 +180,15 @@ fn an_unknown_tag_is_refused() {
 #[test]
 fn a_call_is_bounded_inside_the_ask() {
     assert!(ServeLimits::DEFAULT.call < ServeLimits::DEFAULT.ask);
+}
+
+/// A ready response names a device and an inode, sixteen bytes; any other
+/// length is refused.
+#[test]
+fn a_ready_response_holds_a_device_and_an_inode() {
+    for length in [0, 8, 15, 17, 24] {
+        let mut ready = vec![READY_TAG];
+        field(&mut ready, &vec![1; length]);
+        assert!(parse_response(&ready).is_err(), "{length} bytes");
+    }
 }

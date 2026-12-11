@@ -100,6 +100,26 @@ fn a_response_over_the_limit_or_cut_short_fails() {
     );
 }
 
+/// A response that has come before its request is sent fails the request,
+/// rather than answering it.
+#[test]
+fn a_response_that_came_unasked_fails() {
+    let mut child = ResidentChild::spawn(sh(r"printf '\000\000\000\000'; cat"), 256).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    let asked = child.ask(b"anything", DEADLINE);
+    assert!(matches!(asked, Err(ResidentFailure::Unasked)), "{asked:?}");
+}
+
+/// A child that stops reading and then responds has not been asked the
+/// whole request: the request fails, though a response came.
+#[test]
+fn a_request_not_written_whole_fails() {
+    let script = r"sleep 0.3; exec 0<&-; printf '\000\000\000\000'; sleep 30";
+    let mut child = ResidentChild::spawn(sh(script), 256).unwrap();
+    let asked = child.ask(&vec![b'x'; 1 << 20], DEADLINE);
+    assert!(matches!(asked, Err(ResidentFailure::Write(_))), "{asked:?}");
+}
+
 /// A child is killed when it is dropped.
 #[test]
 fn a_dropped_child_is_killed() {

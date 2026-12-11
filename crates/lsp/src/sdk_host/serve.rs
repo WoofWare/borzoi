@@ -11,13 +11,17 @@
 //! `ask_hostfxr`'s, and a request whose frame is over [`REQUEST_LIMIT`]
 //! is an `Err`.
 //!
-//! Every answer comes from a child spawned after a reading of `library`'s
-//! stamp (`LibraryStamp`: its device, inode, size, mtime and ctime, read through
-//! its links) that equals the reading taken when the ask began: each ask
-//! takes one, and replaces the child where it differs from the one taken
-//! before the child was spawned. Not claimed: a library replaced after that
-//! reading, before the call (the window `ask_hostfxr` has between its
-//! `dladdr` check and its call), or a rewrite that moves none of the
+//! Every answer comes from a child that loaded `library` from the file
+//! whose stamp (`LibraryStamp`: its device, inode, size, mtime and ctime,
+//! read through its links) was read before the child was spawned, and equals
+//! the reading taken when the ask began. Each ask takes a reading, and
+//! replaces the child where it differs. A child is kept only once it has
+//! said which file it loaded (the device and inode of the file mapped at the
+//! function's address) and that file is the one stamped.
+//!
+//! Not claimed: a library replaced after the reading taken when an ask
+//! began, before the call (the window `ask_hostfxr` has between its
+//! `dladdr` check and its call); or a rewrite that moves none of the
 //! stamp's fields.
 //!
 //! ## The child
@@ -26,12 +30,15 @@
 //! `ask_hostfxr`'s isolation (from `/`, an empty environment, its standard
 //! streams at `/dev/null` and its channels private), it loads the library
 //! and checks it as `ask_hostfxr`'s helper does, and never calls into it.
+//! Its first response says which file it loaded, or why it cannot serve, in
+//! which case it is not kept and the next ask loads the library again.
 //! For each request it forks, once it has checked that it runs a single
 //! thread; the fork calls `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)`,
 //! writes its answer, and exits. The child waits for it under a bound and
-//! kills it past the bound. So every call starts from the state a fresh
-//! helper has after loading the library, whatever the library keeps between
-//! calls.
+//! kills it past the bound, and the fork arms a timer that ends it a second
+//! past the bound in case the child is gone. So every call starts from the state a
+//! fresh helper has after loading the library, whatever the library keeps
+//! between calls.
 //!
 //! A child that misses the ask's deadline or ends is killed, and the ask is
 //! retried once in a fresh child; a second failure is the ask's `Err`. An
@@ -39,15 +46,17 @@
 //!
 //! ## The wire
 //!
-//! Requests and responses travel in [`borzoi_spawn::frame`]s. A request
-//! ([`encode_request`]) is two fields, `exe_dir` and `working_dir`, each a
-//! `u32` little-endian length and its bytes. A response is a tag, then one
-//! field: [`ANSWER_TAG`] and an answer [`super::Recorder::finish`] encoded,
-//! or [`REASON_TAG`] and at most [`REASON_LIMIT`] bytes of reason. Nothing
-//! follows the last field, so a cut or lengthened payload is no payload.
+//! Requests and responses travel in [`borzoi_spawn::frame`]s. The first
+//! request is empty, a greeting. A request ([`encode_request`]) is two
+//! fields, `exe_dir` and `working_dir`, each a `u32` little-endian length
+//! and its bytes. A response is a tag, then one field: [`READY_TAG`] and the
+//! loaded file's device and inode (two `u64`s, little-endian), only to the
+//! greeting; [`ANSWER_TAG`] and an answer [`super::Recorder::finish`]
+//! encoded; or [`REASON_TAG`] and at most [`REASON_LIMIT`] bytes of reason.
+//! Nothing follows the last field, so a cut or lengthened payload is no
+//! payload.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -71,6 +80,10 @@ pub const ANSWER_TAG: u8 = b'A';
 
 /// A response that carries a reason.
 pub const REASON_TAG: u8 = b'E';
+
+/// The server's first response: it has loaded the library, from the file
+/// it names.
+pub const READY_TAG: u8 = b'R';
 
 /// The bytes a field spends on its length.
 const FIELD_LENGTH: usize = 4;
@@ -132,13 +145,33 @@ pub fn parse_request(mut bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
     Ok((exe_dir, working_dir))
 }
 
+/// A file's device and inode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub dev: u64,
+    pub ino: u64,
+}
+
 /// What a server responds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Served {
+    /// It has loaded the library, from the file mapped at
+    /// `hostfxr_resolve_sdk2`'s address.
+    Ready(FileIdentity),
     /// The answer [`super::Recorder::finish`] encoded, read back.
     Answer(HostfxrAnswer),
     /// Why there is no answer.
     Reason(Vec<u8>),
+}
+
+/// The response saying the server has loaded the library from the file
+/// `loaded`.
+pub fn encode_ready(loaded: FileIdentity) -> Vec<u8> {
+    let mut identity = loaded.dev.to_le_bytes().to_vec();
+    identity.extend(loaded.ino.to_le_bytes());
+    let mut out = vec![READY_TAG];
+    field(&mut out, &identity);
+    out
 }
 
 /// The response carrying `answer`, as [`super::Recorder::finish`] encoded
@@ -169,6 +202,19 @@ pub fn parse_response(bytes: &[u8]) -> Result<Served, String> {
         return Err("the response goes on past its field".to_owned());
     }
     match tag {
+        READY_TAG => match <[u8; 16]>::try_from(body) {
+            Ok(identity) => {
+                let (dev, ino) = identity.split_at(8);
+                Ok(Served::Ready(FileIdentity {
+                    dev: u64::from_le_bytes(dev.try_into().expect("eight bytes")),
+                    ino: u64::from_le_bytes(ino.try_into().expect("eight bytes")),
+                }))
+            }
+            Err(_) => Err(format!(
+                "the ready response holds {} bytes, not a device and an inode",
+                body.len()
+            )),
+        },
         ANSWER_TAG => parse_answer(body)
             .map(Served::Answer)
             .map_err(|why| format!("the answer {why}")),
@@ -217,7 +263,25 @@ struct LibraryStamp {
 }
 
 impl LibraryStamp {
+    /// `library`'s stamp now; or why it cannot be read: always, here.
+    #[cfg(not(unix))]
+    fn read(library: &Path) -> Result<LibraryStamp, String> {
+        Err(format!(
+            "the library {} is not stamped on this platform",
+            library.display()
+        ))
+    }
+
+    /// The device and inode of the file stamped.
+    fn identity(&self) -> FileIdentity {
+        FileIdentity {
+            dev: self.dev,
+            ino: self.ino,
+        }
+    }
+
     /// `library`'s stamp now; or why it cannot be read.
+    #[cfg(unix)]
     fn read(library: &Path) -> Result<LibraryStamp, String> {
         use std::os::unix::fs::MetadataExt;
         let metadata = crate::observed::Unobserved::SdkHost
@@ -315,18 +379,50 @@ impl HostfxrServers {
         }
         let mut failures = Vec::new();
         for _ in 0..2 {
-            let server = match self.servers.entry(library.to_path_buf()) {
-                Entry::Occupied(server) => server.into_mut(),
-                Entry::Vacant(slot) => {
-                    let child = spawn(&self.helper, library, self.limits.call)?;
-                    self.spawns += 1;
-                    slot.insert(Server { stamp, child })
+            if !self.servers.contains_key(library) {
+                let mut child = spawn(&self.helper, library, self.limits.call)?;
+                self.spawns += 1;
+                let hello = match child.ask(&[], self.limits.ask) {
+                    Ok(hello) => hello,
+                    Err(failure) => {
+                        failures.push(failure.to_string());
+                        continue;
+                    }
+                };
+                match parse_response(&hello)? {
+                    Served::Ready(loaded) if loaded == stamp.identity() => {}
+                    Served::Ready(loaded) => {
+                        return Err(format!(
+                            "the hostfxr server loaded the file {loaded:?}, not the file \
+                             {} named when it was stamped ({:?})",
+                            library.display(),
+                            stamp.identity(),
+                        ));
+                    }
+                    Served::Reason(why) => {
+                        return Err(format!(
+                            "the hostfxr server cannot serve the library: {}",
+                            String::from_utf8_lossy(&why)
+                        ));
+                    }
+                    Served::Answer(_) => {
+                        return Err("the hostfxr server answered before it was asked".to_owned());
+                    }
                 }
-            };
+                self.servers
+                    .insert(library.to_path_buf(), Server { stamp, child });
+            }
+            let server = self
+                .servers
+                .get_mut(library)
+                .expect("a server was found or put there");
             match server.child.ask(&request, self.limits.ask) {
                 Ok(response) => {
                     return match parse_response(&response)? {
                         Served::Answer(answer) => Ok(answer),
+                        Served::Ready(_) => {
+                            Err("the hostfxr server said it was ready, not an answer".to_owned())
+                        }
                         Served::Reason(why) => Err(format!(
                             "the hostfxr server gave no answer: {}",
                             String::from_utf8_lossy(&why)
