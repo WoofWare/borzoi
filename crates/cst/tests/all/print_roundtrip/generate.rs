@@ -305,7 +305,7 @@ fn params<V: Version>(max: usize) -> BoxedStrategy<Params<V>> {
         .boxed()
 }
 
-fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
+pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     let leaf = prop_oneof![
         1 => Just(Pat::Wildcard),
         4 => long_ident().prop_map(Pat::Name),

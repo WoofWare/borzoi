@@ -89,6 +89,25 @@ pub fn lower_file_strict<V: Version>(root: &NormalisedRoot) -> L<ImplFile<V>> {
     }
 }
 
+/// The pattern of `let (p) = …`, `root`'s one declaration, lowered alone,
+/// with no check of the names it binds: how the tree reads `p` wherever it
+/// sits.
+pub fn lone_binding_pattern<V: Version>(root: &NormalisedRoot) -> L<Pat<V>> {
+    let NormalisedRoot::Impl(f) = root else {
+        return decline("signature file");
+    };
+    let [NormalisedModule { decls, .. }] = f.modules.as_slice() else {
+        return decline("file shape");
+    };
+    let [NormalisedDecl::Let { bindings, .. }] = decls.as_slice() else {
+        return decline("not one let");
+    };
+    let [b] = bindings.as_slice() else {
+        return decline("not one binding");
+    };
+    pat(&b.pat)
+}
+
 fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> {
     let NormalisedRoot::Impl(f) = root else {
         return decline("signature file");
