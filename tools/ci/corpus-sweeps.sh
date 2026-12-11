@@ -126,7 +126,15 @@ run_step() { # name
       ignored --test all \
         infer_incremental_diff::incremental_equals_batch_over_a_corpus_sample
       ;;
-    infer-extension-damage) ignored --test all infer_extension_damage_sweep::full_sweep ;;
+    infer-extension-damage)
+      # Each a whole matrix whose sample the ordinary suite runs: every
+      # perturbation of every extension-damage seed, and every cell of the
+      # inline-oracle identity (`fcs_dump_inline_identity`), whose fresh twin
+      # children make it too slow for the inner loop.
+      ignored_filters \
+        infer_extension_damage_sweep::full_sweep \
+        fcs_dump_inline_identity::every_inline_request_is_answered_as_its_twin_is
+      ;;
     lsp-parser-corpus)
       # Both keep the server alive whatever the user opens: the parser on
       # real F#, and every document request on two path-equal buffers under

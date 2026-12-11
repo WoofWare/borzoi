@@ -80,3 +80,6 @@ sha1.workspace = true
 # A directory that removes itself, for the stand-in oracle of the child
 # budget test (`tests/all/common/mod.rs`).
 tempfile.workspace = true
+# `ENAMETOOLONG`, the errno the inline oracle names when a carried name is too
+# long for the disk to look up (`tests/all/fcs_dump_inline_identity.rs`).
+libc.workspace = true
