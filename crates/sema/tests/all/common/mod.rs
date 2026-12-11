@@ -307,10 +307,11 @@ pub fn try_invoke_fcs_dump_with_refs(
 /// support floor, and the project-graph pool ([`fcs_graph_batch_pool`]).
 const FCS_POOLS: usize = 4;
 
-/// Process-wide cap on live resident `fcs-dump` children, the pools' and
-/// [`with_fcs_graph_child`]'s together ([`CHILDREN`]). Each child is a warm
-/// FCS/.NET process holding hundreds of MB and lives until the test binary
-/// exits, so the default is deliberately modest (and, like `cst`, a machine
+/// Process-wide cap on live `fcs-dump` children, the pools',
+/// [`with_fcs_graph_child`]'s and the one-shot children's ([`budgeted`])
+/// together ([`CHILDREN`]). Each child is an FCS/.NET process holding
+/// hundreds of MB, and a pool's lives until the test binary exits unless
+/// evicted, so the default is deliberately modest (and, like `cst`, a machine
 /// with sibling worktrees running their own suites should not be crowded
 /// out); override with `BORZOI_FCS_CHILDREN`, any count from one up.
 fn fcs_children_budget() -> usize {
@@ -580,6 +581,131 @@ fn a_waiting_caller_is_woken_when_a_child_comes_free() {
     answer
         .recv_timeout(Duration::from_secs(10))
         .expect("the waiting caller was not woken when the child came free");
+}
+
+/// Set in this binary when [`one_shot_children_count_against_the_budget`]
+/// runs it again, to the directory the oracle's stand-in counts children in:
+/// that run starts the workload rather than the check.
+const BUDGET_PROBE: &str = "BORZOI_TEST_BUDGET_PROBE";
+
+/// The stand-in for the oracle in [`one_shot_children_count_against_the_budget`],
+/// which starts no FCS runtime. As each child starts, it adds itself (its
+/// process id) to the probe directory's `live`, and appends to `seen` how many
+/// of the children there are alive; told to (`PROBE_WAIT`), it first waits up
+/// to a minute for another to be alive. As a `file-batch` child it then
+/// answers `{}` to each request line until its input ends, as a resident
+/// child would; as any other, it reads its input to the end and lives a
+/// second more, so that children the budget lets overlap do.
+const BUDGET_STAND_IN: &str = r#"#!/bin/sh
+alive() {
+  n=0
+  for f in "$PROBE_DIR"/live/*; do
+    [ -e "$f" ] && kill -0 "$(basename "$f")" 2>/dev/null && n=$((n + 1))
+  done
+  echo "$n"
+}
+: > "$PROBE_DIR/live/$$"
+if [ -n "$PROBE_WAIT" ]; then
+  i=0
+  while [ "$(alive)" -lt 2 ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done
+fi
+alive >> "$PROBE_DIR/seen"
+if [ "$1" = file-batch ]; then
+  while read -r _; do echo '{}'; done
+else
+  cat > /dev/null
+  sleep 1
+fi
+"#;
+
+/// Under a budget of one child (`BORZOI_FCS_CHILDREN=1`), no two oracle
+/// children are alive at once, one-shot children included. This binary runs
+/// itself again under that budget, the oracle replaced by a stand-in that
+/// counts the children alive as each starts ([`BUDGET_STAND_IN`]) and starts
+/// no FCS runtime, over a workload that wants five children at once: two
+/// one-shot `uses-census-batch` children, two one-shot `attrs-batch`
+/// children, and one pooled. The most ever alive must be one. Not vacuous:
+/// under a budget of four, each child waiting at its start for another, two
+/// are.
+#[test]
+fn one_shot_children_count_against_the_budget() {
+    if let Some(dir) = std::env::var_os(BUDGET_PROBE) {
+        let file = PathBuf::from(dir).join("Probe.fs");
+        std::fs::write(&file, "module Probe\nlet probe = 1\n").expect("write the probe's source");
+        std::thread::scope(|scope| {
+            for k in 0..5 {
+                let file = &file;
+                scope.spawn(move || match k {
+                    0 | 1 => {
+                        invoke_fcs_dump_census(std::slice::from_ref(file));
+                    }
+                    2 | 3 => {
+                        invoke_fcs_dump_attrs_batch(std::slice::from_ref(file));
+                    }
+                    _ => {
+                        invoke_fcs_dump("uses", file);
+                    }
+                });
+            }
+        });
+        return;
+    }
+    let most_alive = |cap: &str, wait: bool| -> (usize, usize) {
+        let dir = tempfile::tempdir().expect("create the probe directory");
+        let dir = dir
+            .path()
+            .canonicalize()
+            .expect("canonicalise the probe directory");
+        std::fs::create_dir(dir.join("live")).expect("create the live directory");
+        let stand_in = dir.join("fcs-dump");
+        std::fs::write(&stand_in, BUDGET_STAND_IN).expect("write the stand-in");
+        std::fs::set_permissions(
+            &stand_in,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make the stand-in executable");
+        let mut cmd = Command::new(std::env::current_exe().expect("this test binary"));
+        cmd.args([
+            "--exact",
+            "common::one_shot_children_count_against_the_budget",
+            "--nocapture",
+        ])
+        .env(BUDGET_PROBE, &dir)
+        .env("BORZOI_FCS_CHILDREN", cap)
+        .env("BORZOI_FCS_DUMP", &stand_in)
+        .env("PROBE_DIR", &dir);
+        if wait {
+            cmd.env("PROBE_WAIT", "1");
+        }
+        let out = BoundedCommand::new(cmd)
+            .timeout(PROJECT_TIMEOUT)
+            .run_ok("the budget probe's run of this binary");
+        assert!(
+            String::from_utf8_lossy(&out.stdout).contains("1 passed"),
+            "the probe's workload did not run:\n{}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        let seen: Vec<usize> = std::fs::read_to_string(dir.join("seen"))
+            .expect("read what the stand-in saw")
+            .lines()
+            .map(|l| l.trim().parse().expect("a count"))
+            .collect();
+        (seen.len(), seen.into_iter().max().unwrap_or(0))
+    };
+    let (started, most) = most_alive("1", false);
+    assert!(
+        started >= 5,
+        "{started} children started, fewer than the workload's five"
+    );
+    assert_eq!(
+        most, 1,
+        "under a budget of one, {most} oracle children were alive at once"
+    );
+    let (_, most) = most_alive("4", true);
+    assert!(
+        most >= 2,
+        "under a budget of four, the probe saw at most {most} children alive at once"
+    );
 }
 
 /// The cap holds however many callers want a child at once, a caller still
@@ -1053,7 +1179,17 @@ fn census_driver(
     joined
 }
 
-/// One `fcs-dump <subcommand>` child over `paths`, its stdout.
+/// Run `run`, which starts a one-shot oracle child and waits for it to end,
+/// holding one count against the process's budget ([`CHILDREN`]) for the
+/// whole of it: a one-shot child is as heavy as a resident one. Every
+/// one-shot oracle child of these tests is run here ([`census_child`]).
+fn budgeted<T>(run: impl FnOnce() -> T) -> T {
+    let _permit = CHILDREN.permit(evict_an_idle_child);
+    run()
+}
+
+/// One `fcs-dump <subcommand>` child over `paths`, counted against the child
+/// budget ([`budgeted`]), its stdout.
 fn census_child(subcommand: &'static str, paths: &[PathBuf], refs: &[&Path]) -> String {
     let mut cmd = fcs_dump_command(subcommand);
     if !refs.is_empty() {
@@ -1064,10 +1200,12 @@ fn census_child(subcommand: &'static str, paths: &[PathBuf], refs: &[&Path]) -> 
             .join(";");
         cmd.env("BORZOI_FCS_EXTRA_REFS", joined);
     }
-    let out = BoundedCommand::new(cmd)
-        .stdin_lines(paths.iter().map(|p| p.display().to_string()))
-        .timeout(PROJECT_TIMEOUT)
-        .run_ok(format_args!("fcs-dump {subcommand}"));
+    let out = budgeted(|| {
+        BoundedCommand::new(cmd)
+            .stdin_lines(paths.iter().map(|p| p.display().to_string()))
+            .timeout(PROJECT_TIMEOUT)
+            .run_ok(format_args!("fcs-dump {subcommand}"))
+    });
     String::from_utf8(out.stdout).expect("fcs-dump stdout is UTF-8")
 }
 
