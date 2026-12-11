@@ -1,6 +1,8 @@
 //! What a `libhostfxr`'s `hostfxr_resolve_sdk2` hands back: [`ask_hostfxr`]
-//! calls it in a helper process and reads its answer off the wire. Nothing
-//! calls it yet: SDK discovery's cross-check (#1455) will.
+//! calls it in a helper process and reads its answer off the wire, and
+//! [`HostfxrServers::ask`] asks the same of a resident helper that forks for
+//! each call (`serve`'s module docs). Nothing calls either yet: SDK
+//! discovery's cross-check (#1455) will.
 //!
 //! ## Asking
 //!
@@ -56,6 +58,13 @@
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
+
+mod serve;
+
+pub use serve::{
+    HostfxrServers, REASON_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT, SERVE_SUBCOMMAND, ServeLimits,
+    encode_answer, encode_reason, parse_request,
+};
 
 /// How long the helper may take before [`ask_hostfxr`] gives up.
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
