@@ -51,13 +51,25 @@ impl fmt::Display for FrameError {
 
 impl std::error::Error for FrameError {}
 
+/// The most bytes a payload may hold to be framed: its length must fit a
+/// `u32`, and the frame, length included, a `Vec`.
+const MOST_ENCODED: usize = {
+    let wire = u32::MAX as usize;
+    let vec = isize::MAX.unsigned_abs() - LENGTH_BYTES;
+    if wire < vec { wire } else { vec }
+};
+
 /// `payload` framed: its length, then its bytes; or
-/// [`FrameError::Oversize`] where its length does not fit a `u32`.
+/// [`FrameError::Oversize`] where it holds more than a `u32` counts or a
+/// `Vec` holds with the length.
 pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
-    let length = u32::try_from(payload.len()).map_err(|_| FrameError::Oversize {
-        length: payload.len() as u64,
-        limit: u64::from(u32::MAX),
-    })?;
+    if payload.len() > MOST_ENCODED {
+        return Err(FrameError::Oversize {
+            length: payload.len() as u64,
+            limit: MOST_ENCODED as u64,
+        });
+    }
+    let length = u32::try_from(payload.len()).expect("at most MOST_ENCODED, which fits a u32");
     let mut out = Vec::with_capacity(LENGTH_BYTES + payload.len());
     out.extend(length.to_le_bytes());
     out.extend_from_slice(payload);
@@ -74,7 +86,8 @@ pub fn write(writer: &mut impl Write, payload: &[u8]) -> Result<(), FrameError> 
 /// The next frame's payload from `reader`; `None` where the stream ends
 /// before a frame begins; or why not. A frame longer than `limit` (at most
 /// `isize::MAX`, the most a `Vec` holds) is [`FrameError::Oversize`], and
-/// its payload is left unread.
+/// its payload is left unread. The payload grows as its bytes arrive, so a
+/// frame that names a length and ends early costs only what it held.
 pub fn read(reader: &mut impl Read, limit: usize) -> Result<Option<Vec<u8>>, FrameError> {
     let limit = bounded(limit);
     let mut length = [0; LENGTH_BYTES];
@@ -92,8 +105,15 @@ pub fn read(reader: &mut impl Read, limit: usize) -> Result<Option<Vec<u8>>, Fra
     if length > limit {
         return Err(too_long());
     }
-    let mut payload = vec![0; length];
-    if fill(reader, &mut payload)? < length {
+    // Grow the payload with the bytes that arrive, not the length the frame
+    // names: a frame cut short costs what was read.
+    let mut payload = Vec::new();
+    reader
+        .by_ref()
+        .take(length as u64)
+        .read_to_end(&mut payload)
+        .map_err(FrameError::Io)?;
+    if payload.len() < length {
         return Err(FrameError::Truncated);
     }
     Ok(Some(payload))

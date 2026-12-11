@@ -38,12 +38,14 @@ impl Read for Choppy {
 }
 
 /// Payloads short, empty, or at the edge of the limit the tests read with.
-const LIMIT: usize = 64;
+const LIMIT: usize = 512;
 
 fn payload() -> impl Strategy<Value = Vec<u8>> {
     prop_oneof![
         8 => proptest::collection::vec(any::<u8>(), 0..24),
         1 => Just(vec![]),
+        1 => Just(vec![7; 256]),
+        1 => Just(vec![7; 300]),
         1 => Just(vec![7; LIMIT]),
     ]
 }
@@ -167,16 +169,113 @@ fn the_limit_is_inclusive() {
     ));
 }
 
-/// A stream that fails mid-frame is [`FrameError::Io`], not an end.
+/// A stream that fails is [`FrameError::Io`], not an end or a cut: before
+/// a frame begins, inside its length, and inside its payload.
 #[test]
 fn a_failing_stream_is_an_io_error() {
-    struct Failing;
+    /// `bytes`, then a failure.
+    struct Failing(Cursor<Vec<u8>>);
     impl Read for Failing {
-        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
-            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            match self.0.read(buf)? {
+                0 => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+                n => Ok(n),
+            }
         }
     }
-    assert!(matches!(read(&mut Failing, 8), Err(FrameError::Io(_))));
+    for before in [&b""[..], b"\x05\x00", b"\x05\x00\x00\x00ab"] {
+        let read = read(&mut Failing(Cursor::new(before.to_vec())), 8);
+        assert!(
+            matches!(read, Err(FrameError::Io(_))),
+            "{before:?}: {read:?}"
+        );
+    }
+}
+
+/// A frame's length is all four of its bytes, low byte first: lengths of
+/// 256 and 65,536 bytes have zero low bytes.
+#[test]
+fn every_byte_of_a_length_counts() {
+    for (length, header) in [(256, [0, 1, 0, 0]), (65_536, [0, 0, 1, 0])] {
+        let payload = vec![9; length];
+        let framed = encode(&payload).unwrap();
+        assert_eq!(framed[..LENGTH_BYTES], header);
+        assert_eq!(
+            read(&mut Cursor::new(framed), length).unwrap(),
+            Some(payload)
+        );
+    }
+}
+
+/// The allocator of this test binary: the system's, noting the largest
+/// block each thread asks for while it watches ([`largest_allocation`]).
+struct Noting;
+
+thread_local! {
+    /// The largest block this thread has asked for while watching; `None`
+    /// while it is not watching.
+    static LARGEST: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+impl Noting {
+    fn note(size: usize) {
+        let _ = LARGEST.try_with(|largest| {
+            if let Some(seen) = largest.get() {
+                largest.set(Some(seen.max(size)));
+            }
+        });
+    }
+}
+
+// SAFETY: every call is passed to `System` unchanged; noting a size touches
+// only a thread-local cell, which allocates nothing.
+unsafe impl std::alloc::GlobalAlloc for Noting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        Noting::note(layout.size());
+        // SAFETY: the caller's.
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
+        Noting::note(layout.size());
+        // SAFETY: the caller's.
+        unsafe { std::alloc::System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        Noting::note(new_size);
+        // SAFETY: the caller's.
+        unsafe { std::alloc::System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        // SAFETY: the caller's.
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Noting = Noting;
+
+/// `f`'s result, and the largest block this thread asked for while it ran.
+fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    LARGEST.with(|largest| largest.set(Some(0)));
+    let result = f();
+    let largest = LARGEST.with(|largest| largest.take()).unwrap_or(0);
+    (result, largest)
+}
+
+/// A frame that names a length far past what follows is cut short, and
+/// costs what it held: no block the size of the length it names is ever
+/// asked for, as the payload grows with the bytes that arrive.
+#[test]
+fn a_cut_frame_costs_what_it_held() {
+    let mut bytes = u32::MAX.to_le_bytes().to_vec();
+    bytes.extend(b"only this");
+    let mut reader = Cursor::new(bytes);
+    let (read, largest) = largest_allocation(|| read(&mut reader, usize::MAX));
+    assert!(matches!(read, Err(FrameError::Truncated)), "{read:?}");
+    assert!(largest < 1 << 20, "asked for a block of {largest} bytes");
 }
 
 /// The limit is at most `isize::MAX`, whatever the caller asks: no `Vec`
