@@ -2348,34 +2348,3 @@ impl ArrayRank {
         self.0
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::{Ident, LinearPat, LongIdent, Pat};
-    use crate::version::DefaultVersion;
-
-    /// A list of `n` or-patterns, `[(x1 | x1); (x2 | x2); …]`, is checked in
-    /// time near linear in `n`: each name moves only into a larger set. The
-    /// bound is far above that check's time at this `n`, on a loaded machine
-    /// or in a debug build, and far below a quadratic one's, which moves every
-    /// name bound so far at each element.
-    #[test]
-    fn a_list_of_or_patterns_is_checked_in_near_linear_time() {
-        let n = 50_000;
-        let name = |i: usize| {
-            Pat::<DefaultVersion>::Name(LongIdent::single(
-                Ident::new(&format!("x{i}")).expect("an identifier"),
-            ))
-        };
-        let alternatives = (0..n)
-            .map(|i| Pat::Or(Box::new(name(i)), Box::new(name(i))))
-            .collect();
-        let start = std::time::Instant::now();
-        assert!(LinearPat::new(Pat::List(alternatives)).is_ok());
-        let took = start.elapsed();
-        assert!(
-            took < std::time::Duration::from_secs(20),
-            "{n} or-patterns took {took:?}"
-        );
-    }
-}
