@@ -275,6 +275,7 @@ crates/oracle-harness/src/mutants.rs	not-applicable	the generator draws cargo-mu
 crates/oracle-harness/src/odd_entry.rs	pending	2
 crates/oracle-harness/src/project_graph.rs	pending	2
 crates/oracle-harness/src/repetition_shapes.rs	pending	3
+crates/oracle-harness/src/temp_root.rs	not-applicable	its grid is the check's whole domain, enumerated: every searched name, as each kind of entry a lookup sees, at each height in or above the root, reached directly and through a link either way; the subject is an in-repo harness check of the temporary directory our tests run under, in our developer and CI environments only (AGENTS.md, in-repo tooling)
 crates/oracle-harness/src/xml_pump.rs	pending	3
 crates/sema/src/assembly_env.rs	pending	3
 crates/sema/src/assembly_env/type_index.rs	pending	3
