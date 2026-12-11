@@ -304,6 +304,7 @@ dependencies = [
  "borzoi-stats",
  "ena",
  "foldhash",
+ "libc",
  "proc-macro2",
  "proptest",
  "serde",
