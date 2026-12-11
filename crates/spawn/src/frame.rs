@@ -7,7 +7,9 @@
 //! declines everything else: a stream that ends inside a frame
 //! ([`FrameError::Truncated`]), and a frame longer than the reader's limit
 //! ([`FrameError::Oversize`]), whose payload it leaves unread. The limit is
-//! at most `isize::MAX`, the most a `Vec` holds, whatever the caller asks.
+//! at most `isize::MAX`, the most a `Vec` holds, whatever the caller asks,
+//! and bounds what a read costs: a frame within it costs the length it
+//! names.
 //! It never panics, whatever bytes it is handed.
 
 use std::fmt;
@@ -79,8 +81,8 @@ pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
 /// The next frame's payload from `reader`; `None` where the stream ends
 /// before a frame begins; or why not. A frame longer than `limit` (at most
 /// `isize::MAX`, the most a `Vec` holds) is [`FrameError::Oversize`], and
-/// its payload is left unread. The payload grows as its bytes arrive, so a
-/// frame that names a length and ends early costs only what it held.
+/// its payload is left unread. A frame within the limit costs the length it
+/// names, whether or not its bytes arrive: at most the limit.
 pub fn read(reader: &mut impl Read, limit: usize) -> Result<Option<Vec<u8>>, FrameError> {
     let limit = bounded(limit);
     let mut length = [0; LENGTH_BYTES];
@@ -98,15 +100,8 @@ pub fn read(reader: &mut impl Read, limit: usize) -> Result<Option<Vec<u8>>, Fra
     if length > limit {
         return Err(too_long());
     }
-    // Grow the payload with the bytes that arrive, not the length the frame
-    // names: a frame cut short costs what was read.
-    let mut payload = Vec::new();
-    reader
-        .by_ref()
-        .take(length as u64)
-        .read_to_end(&mut payload)
-        .map_err(FrameError::Io)?;
-    if payload.len() < length {
+    let mut payload = vec![0; length];
+    if fill(reader, &mut payload)? < length {
         return Err(FrameError::Truncated);
     }
     Ok(Some(payload))

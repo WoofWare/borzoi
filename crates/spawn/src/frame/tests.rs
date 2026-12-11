@@ -294,17 +294,37 @@ fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
     (result, largest)
 }
 
-/// A frame that names a length far past what follows is cut short, and
-/// costs what it held: no block the size of the length it names is ever
-/// asked for, as the payload grows with the bytes that arrive.
+/// A read costs at most its limit: a frame naming a length past the limit
+/// is refused before any block that size is asked for, and one naming a
+/// length within it costs that length, though its bytes never come.
 #[test]
-fn a_cut_frame_costs_what_it_held() {
-    let mut bytes = u32::MAX.to_le_bytes().to_vec();
-    bytes.extend(b"only this");
-    let mut reader = Cursor::new(bytes);
-    let (read, largest) = largest_allocation(|| read(&mut reader, usize::MAX));
-    assert!(matches!(read, Err(FrameError::Truncated)), "{read:?}");
-    assert!(largest < 1 << 20, "asked for a block of {largest} bytes");
+fn a_read_costs_at_most_its_limit() {
+    const LIMIT: usize = 1 << 20;
+    for (named, refused) in [
+        (u32::MAX, true),
+        (LIMIT as u32 + 1, true),
+        (LIMIT as u32, false),
+    ] {
+        let mut bytes = named.to_le_bytes().to_vec();
+        bytes.extend(b"only this");
+        let mut reader = Cursor::new(bytes);
+        let (read, largest) = largest_allocation(|| read(&mut reader, LIMIT));
+        if refused {
+            assert!(
+                matches!(read, Err(FrameError::Oversize { .. })),
+                "{named}: {read:?}"
+            );
+        } else {
+            assert!(
+                matches!(read, Err(FrameError::Truncated)),
+                "{named}: {read:?}"
+            );
+        }
+        assert!(
+            largest <= LIMIT,
+            "{named}: asked for a block of {largest} bytes"
+        );
+    }
 }
 
 /// The limit is at most `isize::MAX`, whatever the caller asks: no `Vec`
