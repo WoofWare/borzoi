@@ -117,6 +117,7 @@ crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
+crates/lsp/src/sdk_host/serve/tests.rs	not-applicable	an in-memory codec: its generators are path bytes (short and arbitrary, or at the request's limit), recorded answers and reasons of any length, cuts and extensions, and arbitrary byte strings, graded against the encoders that produce them; no name, file, environment or process boundary is crossed
 crates/lsp/src/sdk_host/tests.rs	not-applicable	an in-memory codec: its generators are keys, byte-arbitrary values at the buffer's edges, and arbitrary or damaged byte strings, graded against the recorder that produces them; no name, file, environment or process boundary is crossed
 crates/lsp/src/semantic.rs	pending	3
 crates/lsp/src/server.rs	draws	uri_classifier_names=name
@@ -145,6 +146,7 @@ crates/lsp/tests/all/parser_corpus_sweep.rs	pending	3
 crates/lsp/tests/all/path_equal_buffers.rs	draws	path_equal_buffers_source=source
 crates/lsp/tests/all/project_check_records.rs	draws	project_check_requests=wire
 crates/lsp/tests/all/restore_hostile_config_matrix.rs	pending	3
+crates/lsp/tests/all/sdk_host_serve.rs	not-applicable	generates SDK installs and global.json layouts to hold the resident hostfxr server to a fresh helper over the same paths; a path reaches the server only as bytes in a request, whose round trip for arbitrary bytes the codec's in-memory generator grades, and what hostfxr makes of a name is the same code in both, which is what is compared
 crates/lsp/tests/all/sdk_resolution_exactness_diff.rs	pending	3
 crates/lsp/tests/all/served_reference_grid.rs	not-applicable	crosses each reference diagnostic with every state of the closed reference-verdict enum, one witness project per state whose verdict is asserted first; the enum is the dimension, and the routes by which MSBuild input reaches each state are the msbuild reference differentials'
 crates/lsp/tests/all/syntactic_diagnostics_diff.rs	pending	3
