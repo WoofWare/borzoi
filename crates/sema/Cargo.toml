@@ -77,3 +77,6 @@ serde_json.workspace = true
 # matrix it generates: that corpus is repo source rather than a pinned external
 # tree, so nothing else can say when two observations measured the same thing.
 sha1.workspace = true
+# A directory that removes itself, for the stand-in oracle of the child
+# budget test (`tests/all/common/mod.rs`).
+tempfile.workspace = true
