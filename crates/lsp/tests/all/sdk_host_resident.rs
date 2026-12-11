@@ -511,23 +511,6 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
     (dir, path)
 }
 
-/// A helper script in `dir` that runs `prelude` and then the `borzoi`
-/// binary with the script's own arguments.
-fn wrapping_helper(dir: &Path, prelude: &str) -> PathBuf {
-    use std::os::unix::fs::PermissionsExt;
-    let script = dir.join("helper.sh");
-    std::fs::write(
-        &script,
-        format!(
-            "#!/bin/sh\n{prelude}\nexec '{}' \"$@\"\n",
-            helper().display()
-        ),
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
-    script
-}
-
 /// The call runs from `/`, with no environment, standard input at its end,
 /// and standard output and error away from the response: what it prints
 /// does not reach the parent.
@@ -552,7 +535,7 @@ fn a_call_that_hangs_or_aborts_is_declined_by_a_live_server() {
         ask: Duration::from_secs(60),
     };
     let mut servers = HostfxrServers::with_limits(helper().to_path_buf(), limits);
-    let asked = servers.ask(&behaving, Path::new("/sleep"), Path::new("/"));
+    let asked = servers.ask(&behaving, Path::new("/sleep"), &scratch);
     assert!(
         matches!(&asked, Err(why) if why.contains("bound")),
         "{asked:?}"
@@ -651,50 +634,106 @@ fn a_library_that_cannot_be_loaded_is_loaded_again_next_time() {
     }
 }
 
-/// A library whose link moves to another file after it is stamped, before
-/// its server loads it, is refused: the server names the file it loaded,
-/// which is not the one stamped. Once the link is back, a new server loads
-/// the stamped file and answers.
-#[test]
-fn a_server_that_loaded_another_file_is_refused() {
-    let (_dir, scratch) = scratch();
-    let (root, working, answer) = simple_question(&scratch);
-    let other = behaving(&scratch);
-    let link = scratch.join(HOSTFXR_LIBRARY);
-    std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
-    let marker = scratch.join("move-the-link");
-    std::fs::write(&marker, "").unwrap();
-    let helper = wrapping_helper(
-        &scratch,
-        &format!(
-            "if [ -e '{marker}' ]; then /bin/rm '{marker}'; /bin/ln -sfn '{other}' '{link}'; fi",
-            marker = marker.display(),
-            other = other.display(),
-            link = link.display()
-        ),
-    );
-    let mut servers = HostfxrServers::new(helper);
-    let asked = servers.ask(&link, &root, &working);
-    assert!(
-        matches!(&asked, Err(why) if why.contains("loaded the file")),
-        "{asked:?}"
-    );
-    assert_eq!(servers.server_id(&link), None);
-    std::fs::remove_file(&link).unwrap();
-    std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
-    assert_eq!(servers.ask(&link, &root, &working), Ok(answer));
-    assert_eq!(servers.spawns(), 2);
-}
-
-/// A server started with `SIGCHLD` ignored still waits for its forks, and
-/// answers.
+/// A server started with `SIGCHLD` ignored, which on Linux would have its
+/// forks reaped before it waits for them, still waits for its forks, and
+/// answers. The helper is a native wrapper, built with `rustc`, that
+/// ignores `SIGCHLD` and then runs the `borzoi` binary in its place: a
+/// shell's `trap` does not reliably leave the signal ignored across `exec`.
 #[test]
 fn a_server_started_ignoring_its_children_still_answers() {
     let (_dir, scratch) = scratch();
     let (root, working, answer) = simple_question(&scratch);
-    let helper = wrapping_helper(&scratch, "trap '' CHLD");
-    let mut servers = HostfxrServers::new(helper);
+    let source = scratch.join("ignoring.rs");
+    std::fs::write(
+        &source,
+        format!(
+            r#"
+use std::os::unix::process::CommandExt;
+extern "C" {{
+    fn signal(signal: i32, handler: usize) -> usize;
+}}
+fn main() {{
+    let child = if cfg!(target_os = "macos") {{ 20 }} else {{ 17 }};
+    assert_ne!(unsafe {{ signal(child, 1) }}, usize::MAX);
+    let error = std::process::Command::new({borzoi:?})
+        .args(std::env::args_os().skip(1))
+        .exec();
+    panic!("{{error}}");
+}}
+"#,
+            borzoi = helper()
+        ),
+    )
+    .unwrap();
+    let wrapper = scratch.join("ignoring");
+    let mut rustc = Command::new("rustc");
+    rustc
+        .args(["--edition", "2021", "-o"])
+        .arg(&wrapper)
+        .arg(&source);
+    let built = BoundedCommand::new(rustc)
+        .timeout(Duration::from_secs(300))
+        .run()
+        .expect("rustc finishes before its deadline");
+    assert!(
+        built.status.success(),
+        "the wrapper does not build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut servers = HostfxrServers::new(wrapper);
     assert_eq!(servers.ask(&real_hostfxr(), &root, &working), Ok(answer));
+}
+
+/// A server whose response to a request cannot be read is not asked again:
+/// the next ask goes to a new server. The helper is a script that greets as
+/// a server does, answers the first request with a payload no server
+/// writes, and the next with a well-formed answer naming `/stale`, which a
+/// server kept after the unreadable response would hand to the next ask.
+#[test]
+fn a_server_whose_response_cannot_be_read_is_replaced() {
+    use borzoi::sdk_host::{Recorder, encode_answer, encode_ready};
+    use borzoi::spawn::frame;
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, scratch) = scratch();
+    let ready = scratch.join("ready");
+    std::fs::write(&ready, frame::encode(&encode_ready()).unwrap()).unwrap();
+    let unreadable = scratch.join("unreadable");
+    std::fs::write(&unreadable, frame::encode(b"X\0\0\0\0").unwrap()).unwrap();
+    let mut recorder = Recorder::new();
+    recorder.record(0, Some(b"/stale"));
+    recorder.record(3, Some(b"valid"));
+    let stale = scratch.join("stale");
+    let answer = encode_answer(&recorder.finish(0).unwrap());
+    std::fs::write(&stale, frame::encode(&answer).unwrap()).unwrap();
+    // The greeting is an empty frame (4 bytes); a request for `/` and `/`
+    // is a frame of two one-byte fields (4 + 2 * (4 + 1) bytes).
+    let script = scratch.join("helper.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             /usr/bin/head -c 4 >/dev/null; /bin/cat '{ready}'\n\
+             /usr/bin/head -c 14 >/dev/null; /bin/cat '{unreadable}'\n\
+             /usr/bin/head -c 14 >/dev/null; /bin/cat '{stale}'\n\
+             /bin/sleep 30\n",
+            ready = ready.display(),
+            unreadable = unreadable.display(),
+            stale = stale.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut servers = HostfxrServers::new(script);
+    let library = real_hostfxr();
+    for spawns in 1..=2 {
+        let asked = servers.ask(&library, Path::new("/"), Path::new("/"));
+        assert!(
+            matches!(&asked, Err(why) if why.contains("tag")),
+            "ask {spawns}: {asked:?}"
+        );
+        assert_eq!(servers.server_id(&library), None);
+        assert_eq!(servers.spawns(), spawns);
+    }
 }
 
 /// Relative paths are refused before anything is spawned.

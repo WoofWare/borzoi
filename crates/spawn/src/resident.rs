@@ -4,7 +4,7 @@
 use std::fmt;
 use std::io;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -16,20 +16,22 @@ use crate::spawn_serialised;
 /// [`frame`], in lock step. Its standard error is
 /// `/dev/null`.
 ///
+/// Responses are matched to requests by position, so the child must write
+/// exactly one response to each request, after reading it. A child that
+/// writes more is outside that precondition: its extra frames answer later
+/// requests. The reader holds at most one unread response besides the one
+/// it is reading, so such a child costs bounded memory.
+///
 /// Every [`ask`](ResidentChild::ask) is bounded: it returns the child's
 /// response, once the whole request has been written, or fails once its
 /// deadline passes. Two threads per child keep it so: one writes the
 /// requests and reports each write, so a child that stops reading cannot
 /// block the caller, and one reads the responses, so the caller can wait on
-/// a channel with a timeout. The reader holds at most one unread response
-/// besides the one it is reading, and a response that arrives before its
-/// request is sent fails that request, so a child that writes more than it
-/// is asked costs bounded memory and is never read as an answer. A failure
-/// of any kind (a deadline passed, the child ended, a request was not
-/// written whole, a response could not be read or came unasked) kills and
-/// reaps the child, and every later `ask` fails at once: a child that
-/// missed a response could hand it to the next request. The child is killed
-/// and reaped on drop as well.
+/// a channel with a timeout. A failure of any kind (a deadline passed, the
+/// child ended, a request was not written whole, a response could not be
+/// read) kills and reaps the child, and every later `ask` fails at once: a
+/// child that missed a response could hand it to the next request. The
+/// child is killed and reaped on drop as well.
 ///
 /// Each thread ends when the child's end of its pipe closes. A descendant
 /// of the child that holds a copy of that end keeps the thread waiting
@@ -51,9 +53,6 @@ pub enum ResidentFailure {
     /// The request could not be written whole: the child stopped reading.
     /// The child has been killed.
     Write(io::Error),
-    /// A response came before its request was sent. The child has been
-    /// killed.
-    Unasked,
     /// No response came before the deadline. The child has been killed.
     Wedged {
         /// The deadline it missed.
@@ -80,12 +79,6 @@ impl fmt::Display for ResidentFailure {
                     "the request could not be written whole: {e}; killed the child"
                 )
             }
-            ResidentFailure::Unasked => {
-                write!(
-                    f,
-                    "the child responded before it was asked; killed the child"
-                )
-            }
             ResidentFailure::Wedged { after } => {
                 write!(f, "no response within {after:?}; killed the child")
             }
@@ -108,7 +101,8 @@ impl std::error::Error for ResidentFailure {}
 impl ResidentChild {
     /// Spawn `cmd` ([`spawn_serialised`]) with its standard input and output
     /// piped and its standard error at `/dev/null`. Its responses may be at
-    /// most `response_limit` bytes.
+    /// most `response_limit` bytes. Where its threads cannot be started, the
+    /// child is killed and reaped, and that is the `Err`.
     pub fn spawn(mut cmd: Command, response_limit: usize) -> io::Result<Self> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -118,17 +112,25 @@ impl ResidentChild {
         let mut stdout = child.stdout.take().expect("stdout piped");
         let (requests, to_write) = mpsc::channel::<Vec<u8>>();
         let (report, written) = mpsc::channel();
-        thread::spawn(move || write_requests(stdin, to_write, report));
         let (send_response, responses) = mpsc::sync_channel(1);
-        thread::spawn(move || {
-            loop {
-                let next = frame::read(&mut stdout, response_limit);
-                let last = !matches!(next, Ok(Some(_)));
-                if send_response.send(next).is_err() || last {
-                    break;
-                }
-            }
-        });
+        let started = thread::Builder::new()
+            .spawn(move || write_requests(stdin, to_write, report))
+            .and_then(|_| {
+                thread::Builder::new().spawn(move || {
+                    loop {
+                        let next = frame::read(&mut stdout, response_limit);
+                        let last = !matches!(next, Ok(Some(_)));
+                        if send_response.send(next).is_err() || last {
+                            break;
+                        }
+                    }
+                })
+            });
+        if let Err(e) = started {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
         Ok(ResidentChild {
             child,
             requests: Some(requests),
@@ -147,24 +149,33 @@ impl ResidentChild {
     /// been written whole; or fail once `deadline` has passed since the
     /// call. Any failure kills the child.
     pub fn ask(&mut self, request: &[u8], deadline: Duration) -> Result<Vec<u8>, ResidentFailure> {
+        let until = Instant::now().checked_add(deadline);
         if self.failed {
             return Err(ResidentFailure::Failed);
         }
-        let result = self.exchange(request, deadline);
+        let result = self.exchange(request, deadline, until);
         if result.is_err() {
             self.fail();
         }
         result
     }
 
-    fn exchange(&mut self, request: &[u8], deadline: Duration) -> Result<Vec<u8>, ResidentFailure> {
+    /// [`ask`](ResidentChild::ask)'s exchange, waiting until `until` (no
+    /// later than `deadline` from the call; `None` where that instant is past
+    /// what the clock holds, so for good).
+    fn exchange(
+        &mut self,
+        request: &[u8],
+        deadline: Duration,
+        until: Option<Instant>,
+    ) -> Result<Vec<u8>, ResidentFailure> {
+        let left = || match until {
+            Some(until) => until.saturating_duration_since(Instant::now()),
+            None => Duration::MAX,
+        };
         let framed = frame::encode(request).map_err(ResidentFailure::Request)?;
-        let until = Instant::now() + deadline;
-        match self.responses.try_recv() {
-            Err(TryRecvError::Empty) => {}
-            Ok(Ok(Some(_))) => return Err(ResidentFailure::Unasked),
-            Ok(Err(e)) => return Err(ResidentFailure::Response(e)),
-            Ok(Ok(None)) | Err(TryRecvError::Disconnected) => return Err(ResidentFailure::Ended),
+        if left().is_zero() {
+            return Err(ResidentFailure::Wedged { after: deadline });
         }
         let sent = self
             .requests
@@ -173,10 +184,7 @@ impl ResidentChild {
         if !sent {
             return Err(ResidentFailure::Ended);
         }
-        match self
-            .written
-            .recv_timeout(until.saturating_duration_since(Instant::now()))
-        {
+        match self.written.recv_timeout(left()) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => return Err(ResidentFailure::Write(e)),
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -184,10 +192,7 @@ impl ResidentChild {
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ResidentFailure::Ended),
         }
-        match self
-            .responses
-            .recv_timeout(until.saturating_duration_since(Instant::now()))
-        {
+        match self.responses.recv_timeout(left()) {
             Ok(Ok(Some(response))) => Ok(response),
             Ok(Ok(None)) => Err(ResidentFailure::Ended),
             Ok(Err(e)) => Err(ResidentFailure::Response(e)),

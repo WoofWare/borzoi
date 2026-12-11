@@ -62,8 +62,8 @@ use std::time::Duration;
 mod serve;
 
 pub use serve::{
-    FileIdentity, HostfxrServers, REASON_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT, SERVE_SUBCOMMAND,
-    ServeLimits, encode_answer, encode_ready, encode_reason, parse_request,
+    HostfxrServers, REASON_LIMIT, REQUEST_LIMIT, RESPONSE_LIMIT, SERVE_SUBCOMMAND, ServeLimits,
+    encode_answer, encode_ready, encode_reason, parse_request,
 };
 
 /// How long the helper may take before [`ask_hostfxr`] gives up.

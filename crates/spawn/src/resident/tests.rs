@@ -58,10 +58,27 @@ fn a_wedged_child_is_killed_at_the_deadline() {
     assert!(matches!(again, Err(ResidentFailure::Failed)), "{again:?}");
 }
 
-/// A child that ends without responding is a failure, not a response.
+/// A response that comes after its request's deadline is never read as the
+/// next request's: the child that missed the deadline is killed, so the
+/// next request fails rather than reading the late answer.
+#[test]
+fn a_late_answer_is_never_read_as_the_next() {
+    let mut child = ResidentChild::spawn(sh("sleep 1; exec cat"), 256).unwrap();
+    let asked = child.ask(b"first", Duration::from_millis(200));
+    assert!(
+        matches!(asked, Err(ResidentFailure::Wedged { .. })),
+        "{asked:?}"
+    );
+    std::thread::sleep(Duration::from_millis(1500));
+    let again = child.ask(b"second", DEADLINE);
+    assert!(again.is_err(), "the late answer was read: {again:?}");
+}
+
+/// A child that reads its request and ends without responding is a
+/// failure, not a response.
 #[test]
 fn a_child_that_ends_gives_no_response() {
-    let mut child = ResidentChild::spawn(Command::new("true"), 256).unwrap();
+    let mut child = ResidentChild::spawn(sh("head -c 12 >/dev/null"), 256).unwrap();
     let asked = child.ask(b"anything", DEADLINE);
     assert!(matches!(asked, Err(ResidentFailure::Ended)), "{asked:?}");
 }
@@ -100,14 +117,12 @@ fn a_response_over_the_limit_or_cut_short_fails() {
     );
 }
 
-/// A response that has come before its request is sent fails the request,
-/// rather than answering it.
+/// A deadline past what the clock holds waits for good, rather than
+/// panicking.
 #[test]
-fn a_response_that_came_unasked_fails() {
-    let mut child = ResidentChild::spawn(sh(r"printf '\000\000\000\000'; cat"), 256).unwrap();
-    std::thread::sleep(Duration::from_millis(500));
-    let asked = child.ask(b"anything", DEADLINE);
-    assert!(matches!(asked, Err(ResidentFailure::Unasked)), "{asked:?}");
+fn a_deadline_past_the_clock_waits_for_good() {
+    let mut child = ResidentChild::spawn(Command::new("cat"), 256).unwrap();
+    assert_eq!(child.ask(b"any", Duration::MAX).unwrap(), b"any");
 }
 
 /// A child that stops reading and then responds has not been asked the

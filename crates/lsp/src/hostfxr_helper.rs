@@ -215,10 +215,8 @@ fn same_file(a: &OsStr, b: &OsStr) -> bool {
 /// unseen). It loads the library and checks it as the helper does
 /// ([`load`]), and never calls into it.
 ///
-/// Its first request is a greeting, which it answers with the device and
-/// inode of the file mapped at `hostfxr_resolve_sdk2`'s address
-/// ([`mapped_file`]), or the reason the library cannot be had, after which
-/// it exits. Then, for each request framed on its private request channel,
+/// Its first request is a greeting, which it answers with readiness, or the
+/// reason the library cannot be had, after which it exits. Then, for each request framed on its private request channel,
 /// it frames a response on its private response channel ([`serve_one`]),
 /// until the request channel ends. Returns the process's exit status: 0 at
 /// the end of the requests; non-zero, with no response, where the channels
@@ -240,10 +238,9 @@ fn serve(args: Vec<OsString>) -> i32 {
             let library = CString::new(library.as_encoded_bytes().to_vec());
             let bound = bound.to_str().and_then(|bound| bound.parse::<u64>().ok());
             match (library, bound) {
-                (Ok(library), Some(bound)) => load(&library).and_then(|resolve| {
-                    let file = mapped_file(resolve as usize)?;
-                    Ok((resolve, Duration::from_millis(bound), file))
-                }),
+                (Ok(library), Some(bound)) => {
+                    load(&library).map(|resolve| (resolve, Duration::from_millis(bound)))
+                }
                 _ => Err("expected a library with no NUL and a bound in milliseconds".to_owned()),
             }
         }
@@ -255,8 +252,8 @@ fn serve(args: Vec<OsString>) -> i32 {
         Err(_) => return 6,
     }
     let (resolve, bound) = match loaded {
-        Ok((resolve, bound, file)) => {
-            let ready = borzoi::sdk_host::encode_ready(file);
+        Ok((resolve, bound)) => {
+            let ready = borzoi::sdk_host::encode_ready();
             if frame::write(&mut responses, &ready).is_err() {
                 return 6;
             }
@@ -283,104 +280,6 @@ fn serve(args: Vec<OsString>) -> i32 {
             return 6;
         }
     }
-}
-
-/// The device and inode of the file mapped at `address` in this process;
-/// or why they cannot be read. The loader maps a library's code from the
-/// file it opened, so this names the file the library was loaded from,
-/// whatever its path names now.
-#[cfg(target_os = "macos")]
-fn mapped_file(address: usize) -> Result<borzoi::sdk_host::FileIdentity, String> {
-    /// `struct proc_regioninfo` (`sys/proc_info.h`).
-    #[repr(C)]
-    struct RegionInfo {
-        flags: [u32; 4],
-        offset: u64,
-        counts: [u32; 14],
-        address: u64,
-        size: u64,
-    }
-    /// `struct proc_regionwithpathinfo` (`sys/proc_info.h`).
-    #[repr(C)]
-    struct RegionWithPath {
-        region: RegionInfo,
-        vnode: libc::vnode_info_path,
-    }
-    /// `PROC_PIDREGIONPATHINFO` (`sys/proc_info.h`).
-    const REGION_PATH_INFO: libc::c_int = 8;
-    // SAFETY: `proc_pidinfo` writes at most the size it is told into a
-    // zeroed `RegionWithPath`, laid out as the kernel's
-    // `proc_regionwithpathinfo`, whose fields are read only where it wrote
-    // the whole of it.
-    unsafe {
-        let mut info: RegionWithPath = std::mem::zeroed();
-        let size = std::mem::size_of::<RegionWithPath>() as libc::c_int;
-        let written = libc::proc_pidinfo(
-            libc::getpid(),
-            REGION_PATH_INFO,
-            address as u64,
-            (&mut info as *mut RegionWithPath).cast(),
-            size,
-        );
-        let region = info.region.address..info.region.address.saturating_add(info.region.size);
-        if written != size || !region.contains(&(address as u64)) {
-            return Err("the file the library was loaded from cannot be read".to_owned());
-        }
-        let stat = &info.vnode.vip_vi.vi_stat;
-        Ok(borzoi::sdk_host::FileIdentity {
-            dev: stat.vst_dev as libc::dev_t as u64,
-            ino: stat.vst_ino,
-        })
-    }
-}
-
-/// The device and inode of the file mapped at `address` in this process
-/// (its line of `/proc/self/maps`); or why they cannot be read. The loader
-/// maps a library's code from the file it opened, so this names the file
-/// the library was loaded from, whatever its path names now.
-#[cfg(target_os = "linux")]
-fn mapped_file(address: usize) -> Result<borzoi::sdk_host::FileIdentity, String> {
-    let maps = borzoi::observed::Unobserved::SdkHost
-        .read_to_string("/proc/self/maps")
-        .map_err(|e| format!("the process's mappings cannot be read: {e}"))?;
-    let unreadable = || "the file the library was loaded from cannot be read".to_owned();
-    for line in maps.lines() {
-        let mut fields = line.split_ascii_whitespace();
-        let (Some(range), Some(_perms), Some(_offset), Some(device), Some(inode)) = (
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-            fields.next(),
-        ) else {
-            continue;
-        };
-        let Some((start, end)) = range.split_once('-') else {
-            continue;
-        };
-        let hex = |text: &str| usize::from_str_radix(text, 16).ok();
-        let (Some(start), Some(end)) = (hex(start), hex(end)) else {
-            continue;
-        };
-        if !(start..end).contains(&address) {
-            continue;
-        }
-        let (major, minor) = device.split_once(':').ok_or_else(unreadable)?;
-        let number = |text: &str| u32::from_str_radix(text, 16).map_err(|_| unreadable());
-        let ino = inode.parse::<u64>().map_err(|_| unreadable())?;
-        return Ok(borzoi::sdk_host::FileIdentity {
-            dev: libc::makedev(number(major)?, number(minor)?),
-            ino,
-        });
-    }
-    Err(unreadable())
-}
-
-/// The file mapped at an address: unknown here, so the server serves
-/// nothing.
-#[cfg(not(any(target_os = "macos", target_os = "linux")))]
-fn mapped_file(_: usize) -> Result<borzoi::sdk_host::FileIdentity, String> {
-    Err("the file the library was loaded from cannot be read on this platform".to_owned())
 }
 
 /// The server's request and response channels: private copies of its
