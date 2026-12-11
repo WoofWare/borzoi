@@ -44,6 +44,8 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub mod frame;
+
 /// The process-global spawn critical section. See the module docs: it must be the
 /// only one in the process, or it is not an exclusion at all.
 static SPAWN_LOCK: Mutex<()> = Mutex::new(());
