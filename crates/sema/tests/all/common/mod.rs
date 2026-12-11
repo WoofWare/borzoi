@@ -874,7 +874,27 @@ fn spawn_fcs_batch_child_with_env(
     attempts: u32,
     env: &[(&'static str, &'static str)],
 ) -> BatchChild {
+    spawn_fcs_batch_child_in(oracle, subcommand, timeout, attempts, env, None, None)
+}
+
+/// [`spawn_fcs_batch_child_with_env`], with the child's working directory
+/// `cwd` when given (this process's otherwise), and its inline root `root`
+/// when given (`--inline-root`; a child without one takes no inline text,
+/// and a child with one takes nothing else).
+fn spawn_fcs_batch_child_in(
+    oracle: Oracle,
+    subcommand: &'static str,
+    timeout: Duration,
+    attempts: u32,
+    env: &[(&'static str, &'static str)],
+    cwd: Option<&Path>,
+    root: Option<&Path>,
+) -> BatchChild {
     let env = env.to_vec();
+    let cwd = cwd.map(Path::to_path_buf);
+    let root_args: Vec<String> = root
+        .map(|r| vec!["--inline-root".to_owned(), r.display().to_string()])
+        .unwrap_or_default();
     let (variable, tool) = match oracle {
         Oracle::Current => ("BORZOI_FCS_DUMP", "fcs-dump"),
         Oracle::Legacy => ("BORZOI_FCS_DUMP_LEGACY", "fcs-dump-legacy"),
@@ -882,7 +902,10 @@ fn spawn_fcs_batch_child_with_env(
     let make: Box<dyn FnMut() -> Command + Send> = if let Some(bin) = std::env::var_os(variable) {
         Box::new(move || {
             let mut c = Command::new(&bin);
-            c.arg(subcommand).envs(env.iter().copied());
+            c.arg(subcommand).args(&root_args).envs(env.iter().copied());
+            if let Some(cwd) = &cwd {
+                c.current_dir(cwd);
+            }
             c
         })
     } else {
@@ -892,7 +915,13 @@ fn spawn_fcs_batch_child_with_env(
             .to_owned();
         Box::new(move || {
             let mut c = Command::new("dotnet");
-            c.arg(&dll).arg(subcommand).envs(env.iter().copied());
+            c.arg(&dll)
+                .arg(subcommand)
+                .args(&root_args)
+                .envs(env.iter().copied());
+            if let Some(cwd) = &cwd {
+                c.current_dir(cwd);
+            }
             c
         })
     };
@@ -1071,6 +1100,32 @@ pub fn with_fcs_graph_child<T>(
     answer
 }
 
+/// Run `f` on a child of its own running the current oracle's `subcommand`
+/// (a resident op), with working directory `cwd` and inline root `root` when
+/// given, counted against the process-wide cap ([`CHILDREN`]), trying each
+/// request on itself alone, and ended cleanly once `f` returns
+/// ([`with_fcs_graph_child`]).
+pub fn with_fcs_child_in<T>(
+    subcommand: &'static str,
+    cwd: &Path,
+    root: Option<&Path>,
+    f: impl FnOnce(&mut BatchChild) -> T,
+) -> T {
+    let _permit = CHILDREN.permit(evict_an_idle_child);
+    let mut child = spawn_fcs_batch_child_in(
+        Oracle::Current,
+        subcommand,
+        PROJECT_TIMEOUT,
+        1,
+        &[],
+        Some(cwd),
+        root,
+    );
+    let answer = f(&mut child);
+    child.finish(Duration::from_secs(10));
+    answer
+}
+
 /// Run `fcs-dump uses-census-batch` over `paths` (any order; **each file is
 /// type-checked in isolation**) and return its JSONL stdout — one
 /// `{ Path, Ok, Error, HasCheckErrors, Uses }` object per line. The tolerant
@@ -1185,7 +1240,8 @@ fn census_driver(
 /// Run `run`, which starts a one-shot oracle child and waits for it to end,
 /// holding one count against the process's budget ([`CHILDREN`]) for the
 /// whole of it: a one-shot child is as heavy as a resident one. Every
-/// one-shot oracle child of these tests is run here ([`census_child`]).
+/// one-shot oracle child of these tests is run here ([`census_child`],
+/// [`fcs_dump_in`]).
 fn budgeted<T>(run: impl FnOnce() -> T) -> T {
     let _permit = CHILDREN.permit(evict_an_idle_child);
     run()
@@ -1210,6 +1266,27 @@ fn census_child(subcommand: &'static str, paths: &[PathBuf], refs: &[&Path]) -> 
             .run_ok(format_args!("fcs-dump {subcommand}"))
     });
     String::from_utf8(out.stdout).expect("fcs-dump stdout is UTF-8")
+}
+
+/// One `fcs-dump <subcommand> <args>` child, with working directory `cwd`
+/// and `env` beside what it inherits, handed `stdin` verbatim, counted
+/// against the child budget ([`budgeted`]): its output, a failure included.
+pub fn fcs_dump_in(
+    subcommand: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    stdin: Vec<u8>,
+) -> std::process::Output {
+    let mut cmd = fcs_dump_command(subcommand);
+    cmd.args(args).current_dir(cwd).envs(env.iter().copied());
+    budgeted(|| {
+        BoundedCommand::new(cmd)
+            .stdin_bytes(stdin)
+            .timeout(PROJECT_TIMEOUT)
+            .run()
+    })
+    .unwrap_or_else(|e| panic!("fcs-dump {subcommand}: {e}"))
 }
 
 /// Budget for one whole-project fcs-dump run — a census sweep, or a `uses-project`
