@@ -373,7 +373,7 @@ pub enum Unobserved {
     /// `global.json` walk from the working directory) is not observed, nor
     /// is the helper's own check that the library defines the function it
     /// calls (the `metadata` of the library and of the file `dladdr` names).
-    /// No stage routes it; the caller that serves its answer (#1300) must
+    /// No stage routes it; the caller that serves its answer (#1455) must
     /// validate those reads itself.
     SdkHost,
 }
