@@ -6,8 +6,8 @@ The one place in the workspace a child
 process is spawned: the process-global spawn lock (macOS leaks raw pipe
 descriptors between concurrent spawns, which hangs the reader of an *exited*
 child — see the crate docs), and `BoundedCommand`, which runs a child under a
-deadline with its stdin streamed and both output pipes drained. `frame` is the
-length-prefixed codec a child that answers many requests speaks. Everything that
+deadline with its stdin streamed and both output pipes drained. `frame` is a
+length-prefixed codec. Everything that
 shells out goes through it — the LSP library, every test harness, the oracle
 drivers — because a per-crate lock is not an exclusion. `clippy.toml` bans
 direct `Command::{spawn,status,output}` to enforce that. No dependencies.

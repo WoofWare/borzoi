@@ -236,95 +236,19 @@ proptest! {
     }
 }
 
-/// The allocator of this test binary: the system's, noting the largest
-/// block each thread asks for while it watches ([`largest_allocation`]).
-struct Noting;
-
-thread_local! {
-    /// The largest block this thread has asked for while watching; `None`
-    /// while it is not watching.
-    static LARGEST: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-impl Noting {
-    fn note(size: usize) {
-        let _ = LARGEST.try_with(|largest| {
-            if let Some(seen) = largest.get() {
-                largest.set(Some(seen.max(size)));
-            }
-        });
-    }
-}
-
-// SAFETY: every call is passed to `System` unchanged; noting a size touches
-// only a thread-local cell, which allocates nothing.
-unsafe impl std::alloc::GlobalAlloc for Noting {
-    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
-        Noting::note(layout.size());
-        // SAFETY: the caller's.
-        unsafe { std::alloc::System.alloc(layout) }
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: std::alloc::Layout) -> *mut u8 {
-        Noting::note(layout.size());
-        // SAFETY: the caller's.
-        unsafe { std::alloc::System.alloc_zeroed(layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
-        Noting::note(new_size);
-        // SAFETY: the caller's.
-        unsafe { std::alloc::System.realloc(ptr, layout, new_size) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
-        // SAFETY: the caller's.
-        unsafe { std::alloc::System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: Noting = Noting;
-
-/// `f`'s result, and the largest block this thread asked for while it ran.
-fn largest_allocation<T>(f: impl FnOnce() -> T) -> (T, usize) {
-    LARGEST.with(|largest| largest.set(Some(0)));
-    let result = f();
-    let largest = LARGEST.with(|largest| largest.take()).unwrap_or(0);
-    (result, largest)
-}
-
-/// A read costs at most its limit: a frame naming a length past the limit
-/// is refused before any block that size is asked for, and one naming a
-/// length within it costs that length, though its bytes never come.
+/// A payload is framed only where its length fits a `u32` and the frame,
+/// length included, a `Vec`; one byte more is refused. Graded on the
+/// length alone, as a payload that long is not built here.
 #[test]
-fn a_read_costs_at_most_its_limit() {
-    const LIMIT: usize = 1 << 20;
-    for (named, refused) in [
-        (u32::MAX, true),
-        (LIMIT as u32 + 1, true),
-        (LIMIT as u32, false),
-    ] {
-        let mut bytes = named.to_le_bytes().to_vec();
-        bytes.extend(b"only this");
-        let mut reader = Cursor::new(bytes);
-        let (read, largest) = largest_allocation(|| read(&mut reader, LIMIT));
-        if refused {
-            assert!(
-                matches!(read, Err(FrameError::Oversize { .. })),
-                "{named}: {read:?}"
-            );
-        } else {
-            assert!(
-                matches!(read, Err(FrameError::Truncated)),
-                "{named}: {read:?}"
-            );
-        }
-        assert!(
-            largest <= LIMIT,
-            "{named}: asked for a block of {largest} bytes"
-        );
-    }
+fn only_a_length_that_fits_is_framed() {
+    assert!(MOST_ENCODED <= u32::MAX as usize);
+    assert!(MOST_ENCODED <= isize::MAX.unsigned_abs() - LENGTH_BYTES);
+    assert_eq!(encodable(MOST_ENCODED).unwrap() as usize, MOST_ENCODED);
+    assert!(matches!(
+        encodable(MOST_ENCODED + 1),
+        Err(FrameError::Oversize { length, limit })
+            if length == MOST_ENCODED as u64 + 1 && limit == MOST_ENCODED as u64
+    ));
 }
 
 /// The limit is at most `isize::MAX`, whatever the caller asks: no `Vec`

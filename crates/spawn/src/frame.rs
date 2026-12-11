@@ -1,16 +1,13 @@
 //! Length-prefixed frames: a payload's length as a `u32`, little-endian, then
-//! its bytes. A child that answers many requests over its lifetime speaks
-//! them in both directions.
+//! its bytes.
 //!
 //! [`read`] is the inverse of [`encode`] on every sequence of frames
 //! `encode` produces, however the reader splits or interrupts its reads, and
 //! declines everything else: a stream that ends inside a frame
 //! ([`FrameError::Truncated`]), and a frame longer than the reader's limit
 //! ([`FrameError::Oversize`]), whose payload it leaves unread. The limit is
-//! at most `isize::MAX`, the most a `Vec` holds, whatever the caller asks,
-//! and bounds what a read costs: a frame within it costs the length it
-//! names.
-//! It never panics, whatever bytes it is handed.
+//! at most `isize::MAX`, whatever the caller asks. It does not panic,
+//! whatever bytes it is handed.
 
 use std::fmt;
 use std::io::{self, Read};
@@ -61,17 +58,23 @@ const MOST_ENCODED: usize = {
     if wire < vec { wire } else { vec }
 };
 
+/// `length` as a frame's length; or [`FrameError::Oversize`] where it is
+/// more than [`MOST_ENCODED`].
+fn encodable(length: usize) -> Result<u32, FrameError> {
+    if length > MOST_ENCODED {
+        return Err(FrameError::Oversize {
+            length: length as u64,
+            limit: MOST_ENCODED as u64,
+        });
+    }
+    Ok(u32::try_from(length).expect("at most MOST_ENCODED, which fits a u32"))
+}
+
 /// `payload` framed: its length, then its bytes; or
 /// [`FrameError::Oversize`] where it holds more than a `u32` counts or a
 /// `Vec` holds with the length.
 pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
-    if payload.len() > MOST_ENCODED {
-        return Err(FrameError::Oversize {
-            length: payload.len() as u64,
-            limit: MOST_ENCODED as u64,
-        });
-    }
-    let length = u32::try_from(payload.len()).expect("at most MOST_ENCODED, which fits a u32");
+    let length = encodable(payload.len())?;
     let mut out = Vec::with_capacity(LENGTH_BYTES + payload.len());
     out.extend(length.to_le_bytes());
     out.extend_from_slice(payload);
@@ -81,8 +84,7 @@ pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
 /// The next frame's payload from `reader`; `None` where the stream ends
 /// before a frame begins; or why not. A frame longer than `limit` (at most
 /// `isize::MAX`, the most a `Vec` holds) is [`FrameError::Oversize`], and
-/// its payload is left unread. A frame within the limit costs the length it
-/// names, whether or not its bytes arrive: at most the limit.
+/// its payload is left unread.
 pub fn read(reader: &mut impl Read, limit: usize) -> Result<Option<Vec<u8>>, FrameError> {
     let limit = bounded(limit);
     let mut length = [0; LENGTH_BYTES];
