@@ -2268,7 +2268,9 @@ impl<V: Version> LinearPat<V> {
     }
 }
 
-/// A function's or a lambda's parameters, which share one set of names.
+/// A function's or a lambda's parameters: a nonempty list. Nothing here holds
+/// their names to FCS's rule for a name bound twice, which reads parameters
+/// apart from patterns (#1433).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 

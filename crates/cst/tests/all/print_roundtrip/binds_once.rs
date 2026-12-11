@@ -368,6 +368,16 @@ fn for_each_slot_list<'a>(by_size: &'a [Vec<P>], max: usize, f: &mut dyn FnMut(&
     extend(by_size, max, &mut Vec::new(), f);
 }
 
+/// Calls `f` on every list of one to three patterns over `alphabet`, of up
+/// to `max` nodes in all, keeping only the patterns of fewer nodes: one of
+/// `max` nodes fills the budget, so it stands alone, and is checked as it is
+/// made.
+fn for_each_slot_list_up_to(alphabet: &Alphabet, max: usize, f: &mut dyn FnMut(&[&P])) {
+    let smaller = up_to(alphabet, max - 1);
+    for_each_slot_list(&smaller, max, &mut |slots| f(slots));
+    compose(alphabet, max, &smaller, &mut |p| f(&[&p]));
+}
+
 /// How many nodes `p` holds, as [`compose`] counts them.
 fn size(p: &P) -> usize {
     1 + match p {
@@ -444,8 +454,7 @@ fn let_bang_refuses_what_the_reference_refuses() {
     let mut failures = Vec::new();
     let mut census: BTreeMap<(usize, bool), usize> = BTreeMap::new();
     for alphabet in [full(), deep()] {
-        let by_size = up_to(&alphabet, LET_BANG_SIZE);
-        for_each_slot_list(&by_size, LET_BANG_SIZE, &mut |slots| {
+        for_each_slot_list_up_to(&alphabet, LET_BANG_SIZE, &mut |slots| {
             let expected = reference_binds_twice(slots);
             *census.entry((slots.len(), expected)).or_default() += 1;
             if let_bang(slots[0], &slots[1..]).is_err() != expected {
