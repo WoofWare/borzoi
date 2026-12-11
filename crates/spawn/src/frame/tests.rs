@@ -192,11 +192,16 @@ fn a_failing_stream_is_an_io_error() {
     }
 }
 
-/// A frame's length is all four of its bytes, low byte first: lengths of
-/// 256 and 65,536 bytes have zero low bytes.
+/// Encoding writes a payload's length as all four bytes, low byte first:
+/// lengths of 256, 65,536 and 16,777,216 bytes each have a single nonzero
+/// byte, in each place but the lowest.
 #[test]
-fn every_byte_of_a_length_counts() {
-    for (length, header) in [(256, [0, 1, 0, 0]), (65_536, [0, 0, 1, 0])] {
+fn encoding_writes_every_byte_of_a_length() {
+    for (length, header) in [
+        (256, [0, 1, 0, 0]),
+        (65_536, [0, 0, 1, 0]),
+        (16_777_216, [0, 0, 0, 1]),
+    ] {
         let payload = vec![9; length];
         let framed = encode(&payload).unwrap();
         assert_eq!(framed[..LENGTH_BYTES], header);
@@ -204,6 +209,30 @@ fn every_byte_of_a_length_counts() {
             read(&mut Cursor::new(framed), length).unwrap(),
             Some(payload)
         );
+    }
+}
+
+proptest! {
+    /// Reading takes a length from all four of its bytes, low byte first:
+    /// any length over the limit is refused naming exactly that length, and
+    /// any length within it, with nothing after, is cut short.
+    #[test]
+    fn reading_takes_every_byte_of_a_length(
+        length in prop_oneof![any::<u32>(), 0u32..1024],
+        limit in 0usize..1024,
+    ) {
+        let header = length.to_le_bytes().to_vec();
+        let read = read(&mut Cursor::new(header), limit);
+        if length as usize > limit {
+            prop_assert!(
+                matches!(read, Err(FrameError::Oversize { length: named, .. }) if named == u64::from(length)),
+                "{read:?}"
+            );
+        } else if length == 0 {
+            prop_assert_eq!(read.unwrap(), Some(vec![]));
+        } else {
+            prop_assert!(matches!(read, Err(FrameError::Truncated)), "{read:?}");
+        }
     }
 }
 

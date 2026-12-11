@@ -11,7 +11,7 @@
 //! It never panics, whatever bytes it is handed.
 
 use std::fmt;
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 
 /// The bytes a frame spends on its length.
 pub const LENGTH_BYTES: usize = 4;
@@ -74,13 +74,6 @@ pub fn encode(payload: &[u8]) -> Result<Vec<u8>, FrameError> {
     out.extend(length.to_le_bytes());
     out.extend_from_slice(payload);
     Ok(out)
-}
-
-/// Write `payload` to `writer` as one frame ([`encode`]), and flush it.
-pub fn write(writer: &mut impl Write, payload: &[u8]) -> Result<(), FrameError> {
-    let framed = encode(payload)?;
-    writer.write_all(&framed).map_err(FrameError::Io)?;
-    writer.flush().map_err(FrameError::Io)
 }
 
 /// The next frame's payload from `reader`; `None` where the stream ends
