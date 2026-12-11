@@ -36,10 +36,10 @@
 //! FCS checks one pattern alike at every site, so the domain's patterns of
 //! up to [`EVERY_SITE_SIZE`] nodes are checked at every site and the rest at
 //! a `match`'s clause alone. The sites are each place the tree holds a
-//! [`LinearPat`] (a module's and a function's pattern `let`, the clauses of
-//! `match`, `function` and `try … with` as expressions and as a builder's or
-//! a list's statements, and `for … in` in each), and a `let!` with its
-//! `and!`s.
+//! [`LinearPat`] (a module's, a function's, a builder's and a list's pattern
+//! `let`, the clauses of `match` and `try … with` as expressions and as a
+//! builder's or a list's statements, of `function` and a builder's `match!`,
+//! and `for … in` in each), and a `let!` with its `and!`s.
 //!
 //! Outside the domain the claim is the first property alone. There the
 //! reference's reading, and so the tree's, differs from FCS's:
@@ -61,6 +61,7 @@
 //! Inside it too, an or-pattern whose sides bind different names is FS0018,
 //! which the tree does not refuse (#1446).
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use borzoi_print::names::{Ident, LongIdent, VarName, leads_stably_uppercase};
@@ -343,27 +344,28 @@ fn for_each_up_to(alphabet: &Alphabet, max: usize, f: &mut dyn FnMut(&P)) {
     compose(alphabet, max, &smaller, &mut |p| f(&p));
 }
 
-/// Every list of one to three patterns from `by_size`, of up to `max` nodes
-/// in all.
-fn slot_lists(by_size: &[Vec<P>], max: usize) -> Vec<Vec<&P>> {
-    let mut out: Vec<Vec<&P>> = vec![Vec::new()];
-    let mut lists = Vec::new();
-    for _ in 0..3 {
-        let mut longer = Vec::new();
-        for list in &out {
-            let used: usize = list.iter().map(|p| size(p)).sum();
-            for n in 1..=max.saturating_sub(used) {
-                for p in by_size.get(n).into_iter().flatten() {
-                    let mut l = list.clone();
-                    l.push(p);
-                    longer.push(l);
-                }
+/// Calls `f` on every list of one to three patterns from `by_size`, of up
+/// to `max` nodes in all.
+fn for_each_slot_list<'a>(by_size: &'a [Vec<P>], max: usize, f: &mut dyn FnMut(&[&'a P])) {
+    fn extend<'a>(
+        by_size: &'a [Vec<P>],
+        room: usize,
+        list: &mut Vec<&'a P>,
+        f: &mut dyn FnMut(&[&'a P]),
+    ) {
+        if list.len() == 3 {
+            return;
+        }
+        for n in 1..=room {
+            for p in by_size.get(n).into_iter().flatten() {
+                list.push(p);
+                f(list);
+                extend(by_size, room - n, list, f);
+                list.pop();
             }
         }
-        lists.extend(longer.iter().cloned());
-        out = longer;
     }
-    lists
+    extend(by_size, max, &mut Vec::new(), f);
 }
 
 /// How many nodes `p` holds, as [`compose`] counts them.
@@ -443,13 +445,13 @@ fn let_bang_refuses_what_the_reference_refuses() {
     let mut census: BTreeMap<(usize, bool), usize> = BTreeMap::new();
     for alphabet in [full(), deep()] {
         let by_size = up_to(&alphabet, LET_BANG_SIZE);
-        for slots in slot_lists(&by_size, LET_BANG_SIZE) {
-            let expected = reference_binds_twice(&slots);
+        for_each_slot_list(&by_size, LET_BANG_SIZE, &mut |slots| {
+            let expected = reference_binds_twice(slots);
             *census.entry((slots.len(), expected)).or_default() += 1;
             if let_bang(slots[0], &slots[1..]).is_err() != expected {
                 failures.push(format!("the reference refuses: {expected}: {slots:?}"));
             }
-        }
+        });
     }
     assert!(failures.is_empty(), "{}", report(&failures));
     eprintln!("(patterns, the reference refuses) -> let!s: {census:?}");
@@ -864,6 +866,16 @@ const SITES: &[(&str, &str, Option<Ty>)] = &[
         Some(Ty::Exn),
     ),
     (
+        "computation match!",
+        "let {g} = bld { match! failwith \"\" with | ⟨h⟩ -> return 0 }",
+        None,
+    ),
+    (
+        "computation let",
+        "let {g} =\n    bld {\n        let (⟨h⟩) = failwith \"\"\n        return 0\n    }",
+        None,
+    ),
+    (
         "computation for",
         "let {g} = bld { for ⟨h⟩ in [failwith \"\"] do () }",
         None,
@@ -876,6 +888,16 @@ const SITES: &[(&str, &str, Option<Ty>)] = &[
     (
         "list for",
         "let {g} = [ for ⟨h⟩ in [failwith \"\"] -> 0 ]",
+        None,
+    ),
+    (
+        "list try",
+        "let {g} = [ try yield 0 with | ⟨h⟩ -> yield 0 ]",
+        Some(Ty::Exn),
+    ),
+    (
+        "list let",
+        "let {g} =\n    [\n        let (⟨h⟩) = failwith \"\"\n        yield 0\n    ]",
         None,
     ),
     (
@@ -945,9 +967,20 @@ fn domain_patterns() -> (Vec<P>, Vec<P>) {
             }
         });
     }
+    // The enumerations share patterns; two that differ must not render
+    // alike, or the second would go unchecked.
     let dedup = |ps: &mut Vec<P>| {
-        let mut seen = BTreeSet::new();
-        ps.retain(|p| seen.insert(render(p)));
+        let mut seen: BTreeMap<String, P> = BTreeMap::new();
+        ps.retain(|p| match seen.entry(render(p)) {
+            Entry::Vacant(v) => {
+                v.insert(p.clone());
+                true
+            }
+            Entry::Occupied(o) => {
+                assert_eq!(o.get(), p, "two patterns render as {:?}", o.key());
+                false
+            }
+        });
     };
     dedup(&mut small);
     dedup(&mut rest);
@@ -988,15 +1021,15 @@ fn cells() -> Vec<Cell> {
         }
         by_size
     };
-    for slots in slot_lists(&by_size, DOMAIN_LET_BANG_SIZE) {
-        if slots.len() >= 2 && typed_together(&slots) {
+    for_each_slot_list(&by_size, DOMAIN_LET_BANG_SIZE, &mut |slots| {
+        if slots.len() >= 2 && typed_together(slots) {
             out.push(Cell {
                 site: "let! and!",
-                text: let_bang_text(&slots),
-                refuses: reference_binds_twice(&slots),
+                text: let_bang_text(slots),
+                refuses: reference_binds_twice(slots),
             });
         }
-    }
+    });
     out
 }
 
