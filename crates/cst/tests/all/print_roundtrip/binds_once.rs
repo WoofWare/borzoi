@@ -994,24 +994,27 @@ fn domain_patterns() -> (Vec<P>, Vec<P>) {
             }
         });
     }
-    // The enumerations share patterns; two that differ must not render
-    // alike, or the second would go unchecked.
-    let dedup = |ps: &mut Vec<P>| {
-        let mut seen: BTreeMap<String, P> = BTreeMap::new();
-        ps.retain(|p| match seen.entry(render(p)) {
-            Entry::Vacant(v) => {
-                v.insert(p.clone());
-                true
-            }
-            Entry::Occupied(o) => {
-                assert_eq!(o.get(), p, "two patterns render as {:?}", o.key());
-                false
-            }
-        });
-    };
-    dedup(&mut small);
-    dedup(&mut rest);
+    for ps in [&mut small, &mut rest] {
+        let mut seen = BTreeMap::new();
+        ps.retain(|p| first_rendering(&mut seen, p));
+    }
     (small, rest)
+}
+
+/// Whether `p` is the first pattern `seen` meets that renders as it does,
+/// recording it if so. The enumerations share patterns, and two that differ
+/// must not render alike, or the second would go unchecked.
+fn first_rendering(seen: &mut BTreeMap<String, P>, p: &P) -> bool {
+    match seen.entry(render(p)) {
+        Entry::Vacant(v) => {
+            v.insert(p.clone());
+            true
+        }
+        Entry::Occupied(o) => {
+            assert_eq!(o.get(), p, "two patterns render as {:?}", o.key());
+            false
+        }
+    }
 }
 
 /// Every cell of the domain.
@@ -1421,15 +1424,28 @@ fn collect(p: &P, out: &mut BTreeSet<String>, rules: Rules) {
     }
 }
 
-/// The generated names the alphabets spell: `_arg` with a number up to this,
-/// and `unitVar` with one.
-const MAX_SPELLED_DRAW: usize = 2;
-
 /// Whether FCS refuses `params` after some number of draws: the tree cannot
-/// see how many names the declaration around it has drawn, and past
-/// [`MAX_SPELLED_DRAW`] no draw is spelled.
+/// see how many names the declaration around it has drawn.
+///
+/// Which number matters only through the `_argN` the parameters draw, and
+/// those collide only with an `_argK` the parameters spell. The parameters
+/// draw at most one name a node, `D` in all, so a count of draws `d` puts a
+/// draw on `K` only when `K - D <= d < K`. No draws is tried, and every
+/// such `d` for every `K` that follows `_arg` anywhere in the parameters'
+/// `Debug` text, which holds each of their identifiers; a `K` read where no
+/// name is spelled only adds counts to try, and one past `usize` is never
+/// drawn.
 fn reference_params_may_bind_twice(params: &[&P]) -> bool {
-    (0..=MAX_SPELLED_DRAW).any(|drawn| reference_params_bind_twice(params, drawn, FCS_RULES))
+    let draws: usize = params.iter().map(|p| size(p)).sum();
+    let text = format!("{params:?}");
+    let spelled = text.split("_arg").skip(1).filter_map(|after| {
+        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+        after[..digits].parse::<usize>().ok()
+    });
+    let counts = spelled.flat_map(|k| k.saturating_sub(draws)..k);
+    std::iter::once(0)
+        .chain(counts)
+        .any(|drawn| reference_params_bind_twice(params, drawn, FCS_RULES))
 }
 
 /// Whether the tree refuses `params` as parameters.
@@ -1471,6 +1487,27 @@ fn parameters_alphabet() -> Alphabet {
 
 /// The most nodes a list of parameters holds in all.
 const PARAMS_SIZE: usize = 5;
+
+/// A spelled `_argK` collides with a parameter's draw after however many
+/// draws put the draw on `K`, which no fixed bound on `K` covers.
+#[test]
+fn every_spelled_draw_is_reached() {
+    for k in [1, 2, 3, 4, 5, 9, 10, 64, 1_000_000] {
+        let spelled = name(&format!("_arg{k}"));
+        let wildcards = Pat::Tuple(two(vec![Pat::Wildcard, Pat::Wildcard, Pat::Wildcard]));
+        for params in [
+            vec![&spelled, &Pat::Wildcard],
+            vec![&spelled, &wildcards],
+            vec![&wildcards, &spelled],
+        ] {
+            assert!(
+                reference_params_may_bind_twice(&params),
+                "the reference never draws onto `_arg{k}`: {params:?}"
+            );
+            assert!(params_refused(&params), "admitted: {params:?}");
+        }
+    }
+}
 
 #[test]
 fn params_refuse_what_the_reference_refuses() {
@@ -1558,7 +1595,7 @@ const PARAM_SITES: &[(&str, &str)] = &[
 /// Every parameters cell of the domain, each with its parameters.
 fn param_cells() -> Vec<(Cell, Vec<P>)> {
     let by_size: Vec<Vec<P>> = {
-        let mut seen = BTreeSet::new();
+        let mut seen = BTreeMap::new();
         up_to(&parameters_domain_alphabet(), DOMAIN_PARAMS_SIZE)
             .into_iter()
             .map(|ps| {
@@ -1567,8 +1604,8 @@ fn param_cells() -> Vec<(Cell, Vec<P>)> {
                         param_in_domain(p)
                             && (matches!(p, Pat::Const(Const::Unit))
                                 || typed_at(p, &None).is_some())
-                            && seen.insert(render(p))
                     })
+                    .filter(|p| first_rendering(&mut seen, p))
                     .collect()
             })
             .collect()
