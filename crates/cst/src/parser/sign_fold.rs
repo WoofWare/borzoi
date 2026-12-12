@@ -51,6 +51,7 @@ fn folds_into(filtered: &FilteredTokens<'_>, i: usize) -> bool {
     match filtered.kind(i) {
         FilteredKind::Token(
             TokenKind::Int
+            | TokenKind::MalformedNumeric
             | TokenKind::XInt
             | TokenKind::Float64
             | TokenKind::Float32

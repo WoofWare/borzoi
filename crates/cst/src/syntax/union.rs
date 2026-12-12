@@ -2901,11 +2901,15 @@ impl LibraryOnlyFieldGetExpr {
     /// `op_ColonColon`, fixed by the grammar, so it has no accessor.) Decodes any
     /// `INT32` spelling: decimal, `0x`/`0o`/`0b` radix, and the int32 `l` suffix.
     /// The 32-bit pattern is reinterpreted as `i32` exactly as FCS does, so a
-    /// high-bit literal is negative (`0xFFFFFFFF` → `-1`). `None` only on
-    /// malformed input or a literal wider than 32 bits (which FCS rejects too).
+    /// high-bit literal is negative (`0xFFFFFFFF` → `-1`). The malformed
+    /// literal (`0x_1`, FS1156) is FCS's `INT32` 0. `None` only on malformed
+    /// input or a literal wider than 32 bits (which FCS rejects too).
     pub fn field_num(&self) -> Option<i32> {
         accessor!("LibraryOnlyFieldGetExpr::field_num");
         let tok = token(&self.0, SyntaxKind::INT32_LIT)?;
+        if crate::lexer::is_malformed_numeric(tok.text()) {
+            return Some(0);
+        }
         let owned = tok.text().replace('_', "");
         // Drop the int32 `l`/`L` suffix if present (never a hex digit, so this is
         // unambiguous), then decode the decimal / `0x`/`0o`/`0b` body.

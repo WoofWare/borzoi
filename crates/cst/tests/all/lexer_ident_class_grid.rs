@@ -312,7 +312,7 @@ fn diff_identifier_class_every_bmp_character() {
 /// BMP outside ASCII (`\Cs` has none on its own: a surrogate is no scalar
 /// value), and supplementary-plane characters of several categories, each of
 /// which FCS reads as the two `\Cs` code units of its surrogate pair.
-const CATEGORY_CHARS: &[(&str, char)] = &[
+pub(crate) const CATEGORY_CHARS: &[(&str, char)] = &[
     ("Lu", '\u{c0}'),
     ("Ll", '\u{df}'),
     ("Lt", '\u{1c5}'),

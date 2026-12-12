@@ -668,6 +668,7 @@ impl<'src> Parser<'src> {
                         | Token::VerbatimString
                         | Token::TripleString
                         | Token::Int(_)
+                        | Token::MalformedNumeric(_)
                         | Token::XInt(_),
                     )),
                     _,
