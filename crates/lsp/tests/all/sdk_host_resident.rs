@@ -353,3 +353,56 @@ fn a_relative_helper_is_run_as_no_server() {
     );
     assert_eq!(resident.spawns(), 0);
 }
+
+/// A server whose response misses [`SERVER_ASK`] is dropped, and a later
+/// ask never reads that late response: here a server that reads its
+/// request and ends, leaving a process that holds its output and writes a
+/// well-formed `/stale` answer after the deadline. The first ask, and the
+/// one after the late write, are each the fresh helper's (the script, which
+/// as a fresh helper fails at once); the later server the second ask spawns
+/// ends at once, as the script serves only once.
+#[test]
+fn a_late_response_is_never_read_as_a_later_ask_s() {
+    use borzoi::sdk_host::{Recorder, SERVER_ASK, encode_answer};
+    use borzoi::spawn::frame;
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, scratch) = scratch();
+    let mut recorder = Recorder::new();
+    recorder.record(0, Some(b"/stale"));
+    recorder.record(3, Some(b"valid"));
+    let stale = scratch.join("stale");
+    let answer = encode_answer(&recorder.finish(0).unwrap());
+    std::fs::write(&stale, frame::encode(&answer).unwrap()).unwrap();
+    let served = scratch.join("served");
+    let late = SERVER_ASK.as_secs() + 2;
+    // A request for `/` and `/` is a frame of two one-byte fields
+    // (4 + 2 * (4 + 1) bytes).
+    let script = scratch.join("helper.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = __hostfxr-serve ] || exit 1\n\
+             [ -e '{served}' ] && exit 1\n\
+             : > '{served}'\n\
+             /usr/bin/head -c 14 >/dev/null\n\
+             ( /bin/sleep {late}; /bin/cat '{stale}' ) &\n\
+             exit 0\n",
+            served = served.display(),
+            stale = stale.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut resident = ResidentHostfxr::new(script);
+    let library = hostfxr_path(&real_hostfxr());
+    let root = hostfxr_path(Path::new("/"));
+    let asked = resident.ask(&library, &root, &root);
+    assert!(asked.is_err(), "the first ask: {asked:?}");
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
+    std::thread::sleep(Duration::from_secs(3));
+    let asked = resident.ask(&library, &root, &root);
+    assert!(asked.is_err(), "the second ask: {asked:?}");
+    assert_eq!((resident.spawns(), resident.fallbacks()), (2, 2));
+    assert_eq!(resident.server_id(), None);
+}

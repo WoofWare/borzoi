@@ -21,12 +21,12 @@ pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 /// **Precondition:** the child writes exactly one response to each request,
 /// after reading it; responses are matched to requests by position.
 ///
-/// [`ask`](ResidentChild::ask) returns the child's response once the whole
-/// request has been written and the response has come, and fails where
-/// either has not come by its deadline. Any failure kills the child, and
-/// every later `ask` fails at once, so a response that missed its deadline
-/// is never read as the next request's. The child is killed on drop as well. Killing rests on the
-/// crate's reaping precondition (#1462).
+/// [`ask`](ResidentChild::ask) takes the child and hands it back with the
+/// response once the whole request has been written and the response has
+/// come; a failure consumes it, killing the child. So no request is asked
+/// of a child that failed, and every response `ask` returns is the one the
+/// child wrote to that request, however late it came. The child is killed
+/// on drop. Killing rests on the crate's reaping precondition (#1462).
 pub struct ResidentChild {
     child: Child,
     requests: Sender<Vec<u8>>,
@@ -95,23 +95,25 @@ impl ResidentChild {
         self.child.id()
     }
 
-    /// Send `request` and return the child's response, once the request has
-    /// been written whole and the response has come; or fail, where either
-    /// has not come by `deadline` from the call. A deadline over
-    /// [`MOST_DEADLINE`] fails. Any failure kills the child.
-    pub fn ask(&mut self, request: &[u8], deadline: Duration) -> Result<Vec<u8>, ResidentFailure> {
+    /// Send `request` and return the child, with its response, once the
+    /// request has been written whole and the response has come; or fail,
+    /// killing the child. Each wait ends at `deadline` from the call, and
+    /// one that ends with nothing fails. A response that comes after the
+    /// deadline, before its wait ends, may be returned: no timing is
+    /// claimed. A deadline over [`MOST_DEADLINE`] fails.
+    pub fn ask(
+        mut self,
+        request: &[u8],
+        deadline: Duration,
+    ) -> Result<(Self, Vec<u8>), ResidentFailure> {
         let until = Instant::now() + deadline.min(MOST_DEADLINE);
-        let result = if deadline > MOST_DEADLINE {
-            Err(failure(format_args!(
+        if deadline > MOST_DEADLINE {
+            return Err(failure(format_args!(
                 "the deadline {deadline:?} is over {MOST_DEADLINE:?}"
-            )))
-        } else {
-            self.exchange(request, until)
-        };
-        if result.is_err() {
-            self.fail();
+            )));
         }
-        result
+        let response = self.exchange(request, until)?;
+        Ok((self, response))
     }
 
     /// [`ask`](ResidentChild::ask)'s exchange, which must end by `until`.
@@ -144,18 +146,13 @@ impl ResidentChild {
         };
         Ok(response)
     }
-
-    /// Kill and reap the child: a later request cannot be written to it, so
-    /// it fails.
-    fn fail(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 impl Drop for ResidentChild {
+    /// Kill and reap the child.
     fn drop(&mut self) {
-        self.fail();
+        let _ = self.child.kill();
+        let _ = self.child.wait();
     }
 }
 

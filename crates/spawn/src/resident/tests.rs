@@ -36,45 +36,31 @@ fn a_child_answers_each_request_in_turn() {
         })
         .collect();
     for request in &requests {
-        assert_eq!(&child.ask(request, DEADLINE).unwrap(), request);
+        let (next, response) = child.ask(request, DEADLINE).unwrap();
+        assert_eq!(&response, request);
+        child = next;
     }
 }
 
-/// A child that answers nothing is killed once the deadline passes, and
-/// every later request fails at once.
+/// A child that answers nothing is killed once the deadline passes.
 #[test]
 fn a_wedged_child_is_killed_at_the_deadline() {
-    let mut child = ResidentChild::spawn(sh("cat >/dev/null")).unwrap();
+    let child = ResidentChild::spawn(sh("cat >/dev/null")).unwrap();
     let id = child.id();
     let started = Instant::now();
     let asked = child.ask(b"anything", Duration::from_millis(200));
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
     assert!(started.elapsed() < Duration::from_secs(10));
     assert!(!alive(id), "the wedged child was not killed");
-    let again = child.ask(b"anything", DEADLINE);
-    assert!(again.is_err(), "{again:?}");
-}
-
-/// A response that comes after its request's deadline is never read as the
-/// next request's: the child that missed the deadline is killed, so the
-/// next request fails rather than reading the late answer.
-#[test]
-fn a_late_answer_is_never_read_as_the_next() {
-    let mut child = ResidentChild::spawn(sh("sleep 1; exec cat")).unwrap();
-    let asked = child.ask(b"first", Duration::from_millis(200));
-    assert!(asked.is_err(), "{asked:?}");
-    std::thread::sleep(Duration::from_millis(1500));
-    let again = child.ask(b"second", DEADLINE);
-    assert!(again.is_err(), "the late answer was read: {again:?}");
 }
 
 /// A child that reads its request and ends without responding is a
 /// failure, not a response.
 #[test]
 fn a_child_that_ends_gives_no_response() {
-    let mut child = ResidentChild::spawn(sh("head -c 12 >/dev/null")).unwrap();
+    let child = ResidentChild::spawn(sh("head -c 12 >/dev/null")).unwrap();
     let asked = child.ask(b"anything", DEADLINE);
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
 }
 
 /// A response naming more than a frame holds fails, and so does one cut
@@ -82,26 +68,26 @@ fn a_child_that_ends_gives_no_response() {
 #[test]
 fn a_response_over_the_most_or_cut_short_fails() {
     let script = r"read -r _; printf '\001\000\020\000'; sleep 30";
-    let mut child = ResidentChild::spawn(sh(script)).unwrap();
+    let child = ResidentChild::spawn(sh(script)).unwrap();
     let id = child.id();
     let asked = child.ask(b"\n", DEADLINE);
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
     assert!(!alive(id), "the child was not killed");
     let script = r"read -r _; printf '\005\000\000\000ab'";
-    let mut child = ResidentChild::spawn(sh(script)).unwrap();
+    let child = ResidentChild::spawn(sh(script)).unwrap();
     let id = child.id();
     let asked = child.ask(b"\n", DEADLINE);
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
     assert!(!alive(id), "the child was not killed");
 }
 
 /// A request over what a frame holds fails, and the child is killed.
 #[test]
 fn a_request_over_the_most_fails() {
-    let mut child = ResidentChild::spawn(Command::new("cat")).unwrap();
+    let child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let id = child.id();
     let asked = child.ask(&vec![0; frame::MOST + 1], DEADLINE);
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
     assert!(!alive(id), "the child was not killed");
 }
 
@@ -109,11 +95,12 @@ fn a_request_over_the_most_fails() {
 /// child is killed.
 #[test]
 fn a_deadline_over_the_most_fails() {
-    let mut child = ResidentChild::spawn(Command::new("cat")).unwrap();
+    let child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let id = child.id();
-    assert_eq!(child.ask(b"any", MOST_DEADLINE).unwrap(), b"any");
+    let (child, response) = child.ask(b"any", MOST_DEADLINE).unwrap();
+    assert_eq!(response, b"any");
     let asked = child.ask(b"any", MOST_DEADLINE + Duration::from_millis(1));
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
     assert!(!alive(id), "the child was not killed");
 }
 
@@ -122,10 +109,10 @@ fn a_deadline_over_the_most_fails() {
 #[test]
 fn a_request_not_written_whole_fails() {
     let script = r"sleep 0.3; exec 0<&-; printf '\000\000\000\000'; sleep 30";
-    let mut child = ResidentChild::spawn(sh(script)).unwrap();
+    let child = ResidentChild::spawn(sh(script)).unwrap();
     let id = child.id();
     let asked = child.ask(&vec![b'x'; frame::MOST], DEADLINE);
-    assert!(asked.is_err(), "{asked:?}");
+    assert!(asked.is_err(), "{:?}", asked.map(|(_, response)| response));
     assert!(!alive(id), "the child was not killed");
 }
 

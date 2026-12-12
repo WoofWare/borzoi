@@ -28,6 +28,14 @@
 //! put back with the same stamp before a later ask, which the server serves
 //! from what it loaded until the stamp next moves (#1461); and a rewrite
 //! that moves none of the stamp's fields.
+//!
+//! It rests on one precondition, which it does not check: this process
+//! ignores neither `SIGCHLD` nor `SIGALRM`, so the server it spawns starts
+//! with both at their defaults, the server's own precondition (#1502 tracks
+//! the server establishing it). A violation costs liveness and a leaked
+//! process, never a wrong answer: a server that cannot wait for its fork
+//! ends, and a fork whose timer does not end it outlives the server that
+//! [`SERVER_ASK`] kills, while the ask falls back to the fresh helper.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -164,8 +172,17 @@ impl ResidentHostfxr {
                 server,
             });
         }
-        let slot = self.slot.as_mut()?;
-        let response = slot.server.ask(&request, SERVER_ASK).ok()?;
+        let Slot {
+            library,
+            stamp,
+            server,
+        } = self.slot.take()?;
+        let (server, response) = server.ask(&request, SERVER_ASK).ok()?;
+        self.slot = Some(Slot {
+            library,
+            stamp,
+            server,
+        });
         match parse_response(&response) {
             Ok(Reply::Answer(answer)) => Some(answer),
             _ => None,
