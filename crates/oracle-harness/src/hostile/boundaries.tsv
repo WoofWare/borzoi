@@ -50,6 +50,7 @@ crates/cst/src/lexer/numeric.rs	not-applicable	holds the numeric scanner to its 
 crates/cst/src/lexfilter/position_tests.rs	pending	3
 crates/cst/src/lexfilter/undentation_tests.rs	pending	3
 crates/cst/src/parser/tests/expressions.rs	pending	3
+crates/cst/src/parser/tests/report_only.rs	not-applicable	a closed grid of the prefix operators, the keywords whose after-prefix diagnostic is a report, their bodies, the places an expression sits and the module layouts and followers around it, each cell's tree held to the same parse with the reports dropped; the token sequences are the dimension, so no value is drawn from a hostile alphabet
 crates/cst/src/parser/tests/tabs.rs	pending	3
 crates/cst/src/parser/tree_builder.rs	pending	3
 crates/cst/src/parser/warn_directives.rs	pending	3

@@ -1359,11 +1359,11 @@ impl<'src> Parser<'src> {
     }
 
     /// `true` if the current token heads a keyword construct that FCS's grammar
-    /// has only at `declExpr` level ([`is_decl_expr_keyword`]). Each is dispatched
+    /// has only at `declExpr` level ([`decl_expr_keyword`]). Each is dispatched
     /// from [`Self::parse_minus_expr`], so the Pratt loop would otherwise take
     /// it as a `minusExpr` LHS.
     pub(super) fn at_decl_expr_construct_head(&self) -> bool {
-        matches!(self.peek(), Some((Ok(tok), _)) if is_decl_expr_keyword(tok))
+        matches!(self.peek(), Some((Ok(tok), _)) if decl_expr_keyword(tok).is_some())
     }
 
     /// `true` if the current filtered token can lead a fresh expression
@@ -1617,59 +1617,79 @@ impl<'src> Parser<'src> {
     }
 }
 
-/// Whether `tok` heads a construct that FCS's grammar has only at `declExpr`
-/// level, never as a `minusExpr`. The set is FIRST(`declExpr`) minus
-/// FIRST(`minusExpr`) in FCS's `pars.fsy`, restricted to the tokens spelt as
-/// keywords: `fixed`, `lazy`, `assert`, `if`, `match`/`match!`, `try`,
-/// `while`/`while!`, `for`, `let`/`use` (`LET`), `let!`/`use!` (`BINDER`),
-/// `do`, `do!`, `extern` (which heads a `cPrototype`, and so a
-/// `defnBindings IN …` expression), `yield`/`return` (`YIELD`),
-/// `yield!`/`return!` (`YIELD_BANG`), and a lambda in either spelling
-/// ([`DualKeyword::lambda_head`]). Each counts in its raw spelling and in the
-/// offside relabel LexFilter gives it, if any, so a context LexFilter leaves
-/// raw (a module header's attributes) is covered too.
-/// `tests/all/parser_diff_prefix_keyword_grid.rs` computes the set from the
-/// grammar and holds this predicate to it.
+/// Where the diagnostic for a [`decl_expr_keyword`] directly after a prefix
+/// operator goes ([`Parser::maybe_warn_keyword_after_prefix`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AfterPrefixSink {
+    /// `Parser::errors`. `parse_module_let`'s cleanliness check counts these,
+    /// so the diagnostic steers the module-let recovery that follows. These
+    /// keywords stay here because moving them to [`Self::Reports`] changes
+    /// module-let recovery on input FCS rejects, losing a declaration main
+    /// keeps where it keeps one main loses (#1486). FCS's recovery there is
+    /// its LALR `recover`, and modelling it is #1493.
+    Errors,
+    /// `Parser::reports` ([`Reports`]), which the
+    /// parser cannot read back: the diagnostic only reports, and the tree is
+    /// the one built without it.
+    Reports,
+}
+
+/// Where the diagnostic goes if `tok` heads a construct that FCS's grammar
+/// has only at `declExpr` level, never as a `minusExpr`; `None` for any other
+/// token. The set is FIRST(`declExpr`) minus FIRST(`minusExpr`) in FCS's
+/// `pars.fsy`, restricted to the tokens spelt as keywords: `fixed`, `lazy`,
+/// `assert`, `if`, `match`/`match!`, `try`, `while`/`while!`, `for`,
+/// `let`/`use` (`LET`), `let!`/`use!` (`BINDER`), `do`, `do!`, `extern`
+/// (which heads a `cPrototype`, and so a `defnBindings IN …` expression),
+/// `yield`/`return` (`YIELD`), `yield!`/`return!` (`YIELD_BANG`), and a lambda
+/// in either spelling ([`DualKeyword::lambda_head`]). Each counts in its raw
+/// spelling and in the offside relabel LexFilter gives it, if any, so a
+/// context LexFilter leaves raw (a module header's attributes) is covered
+/// too. `tests/all/parser_diff_prefix_keyword_grid.rs` computes the set from
+/// the grammar and holds this function to it.
 ///
 /// Such a construct is neither a `<-` assignment target
 /// ([`Parser::at_decl_expr_construct_head`]) nor a prefix operator's operand
 /// ([`Parser::maybe_warn_keyword_after_prefix`]); both ask this one function,
 /// so the two cannot disagree about which keywords these are.
-pub(super) fn is_decl_expr_keyword(tok: &FilteredToken<'_>) -> bool {
-    DualKeyword::lambda_head(tok).is_some()
-        || matches!(
-            tok,
-            FilteredToken::Raw(
-                Token::Fixed
-                    | Token::Lazy
-                    | Token::Assert
-                    | Token::If
-                    | Token::Match
-                    | Token::MatchBang
-                    | Token::Try
-                    | Token::While
-                    | Token::WhileBang
-                    | Token::For
-                    | Token::Let
-                    | Token::Use
-                    | Token::LetBang
-                    | Token::UseBang
-                    | Token::Do
-                    | Token::DoBang
-                    | Token::Extern
-                    | Token::Yield
-                    | Token::Return
-                    | Token::YieldBang
-                    | Token::ReturnBang
-            ) | FilteredToken::Virtual(
-                Virtual::Lazy
-                    | Virtual::Assert
-                    | Virtual::Let
-                    | Virtual::Binder
-                    | Virtual::Do
-                    | Virtual::DoBang
-            )
+pub(super) fn decl_expr_keyword(tok: &FilteredToken<'_>) -> Option<AfterPrefixSink> {
+    if DualKeyword::lambda_head(tok).is_some() {
+        return Some(AfterPrefixSink::Errors);
+    }
+    match tok {
+        FilteredToken::Raw(
+            Token::Fixed
+            | Token::Lazy
+            | Token::Assert
+            | Token::If
+            | Token::Match
+            | Token::MatchBang
+            | Token::Try
+            | Token::While
+            | Token::WhileBang
+            | Token::For
+            | Token::Let
+            | Token::Yield
+            | Token::Return
+            | Token::YieldBang
+            | Token::ReturnBang,
         )
+        | FilteredToken::Virtual(Virtual::Lazy | Virtual::Assert | Virtual::Let) => {
+            Some(AfterPrefixSink::Errors)
+        }
+        FilteredToken::Raw(
+            Token::Use
+            | Token::LetBang
+            | Token::UseBang
+            | Token::Do
+            | Token::DoBang
+            | Token::Extern,
+        )
+        | FilteredToken::Virtual(Virtual::Binder | Virtual::Do | Virtual::DoBang) => {
+            Some(AfterPrefixSink::Reports)
+        }
+        _ => None,
+    }
 }
 
 /// One statement separator as [`Parser::finish_seq_block`] meets it.

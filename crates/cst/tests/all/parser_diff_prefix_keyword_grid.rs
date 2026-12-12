@@ -18,8 +18,9 @@
 //! Each cell is graded by [`outcome`]: FCS decides whether it parses, a cell
 //! both accept has its tree compared, and a cell both reject has its
 //! recovered trees graded. A cell with a prefix must agree with FCS and have
-//! an error at the keyword, from FCS and from us, except that a binding
-//! keyword's recovery is declined ([`RECOVERY_DECLINED_TOKENS`]). A declined
+//! an error at the keyword, from FCS and from us, except that the recovery
+//! after a binding keyword, `do`, `do!` or `extern` is declined
+//! ([`RECOVERY_DECLINED_TOKENS`]). A declined
 //! recovery, and a neighbour that diverges from FCS, are outside this grid's
 //! claim and pinned in `tests/manifests/prefix_keyword_grid.txt`. The
 //! neighbours there are `do`/`do!` as an operand (#1394), a non-block binder
@@ -301,14 +302,20 @@ fn prefixes_cover_the_grammar() {
 }
 
 /// The FCS tokens of the keywords whose recovery after a prefix this grid
-/// declines: a binding (`let`, `use`, `let!`, `use!`), which LexFilter opens
-/// there as a non-block `CtxtLetDecl`. We do not parse a non-block binding
-/// soundly in that position: left unparsed, a complete one's `in` closes the
-/// enclosing `let`, and parsed, an incomplete one reads past an enclosing `)`
-/// into the next declaration (#1401; #1395 without a prefix). The verdict and
-/// the error at the keyword are still held to FCS; a divergent recovery is
-/// pinned in the grid's manifest.
-const RECOVERY_DECLINED_TOKENS: &[&str] = &["LET", "BINDER"];
+/// declines. The verdict and the error at the keyword are still held to FCS,
+/// a declaration FCS keeps that we lose must be `main`'s loss too, and a
+/// divergent recovery is pinned in the grid's manifest.
+///
+/// - A binding (`let`, `use`, `let!`, `use!`), which LexFilter opens there as
+///   a non-block `CtxtLetDecl`. We do not parse a non-block binding soundly in
+///   that position: left unparsed, a complete one's `in` closes the enclosing
+///   `let`, and parsed, an incomplete one reads past an enclosing `)` into the
+///   next declaration (#1401; #1395 without a prefix).
+/// - `do`, `do!` and `extern`, whose diagnostic is a report that leaves the
+///   tree as it is without it (the parser's `AfterPrefixSink::Reports`), so
+///   the recovered tree is `main`'s. FCS's recovery after them is its LALR
+///   `recover` (#1493), and where it places what follows differs (#1495).
+const RECOVERY_DECLINED_TOKENS: &[&str] = &["LET", "BINDER", "DO", "DO_BANG", "EXTERN"];
 
 /// The spellings of [`RECOVERY_DECLINED_TOKENS`], each of which must be among
 /// the scanned keywords.
@@ -416,7 +423,9 @@ fn outcome(source: &str, json: &str, ours: &Parse) -> Result<bool, Divergence> {
             if verdict.relation != Relation::Divergent && lost.is_empty() {
                 return Ok(false);
             }
-            DivergenceKind::Recovery(verdict.token())
+            // With the offending units' keys, so that a further divergence in
+            // a cell that already diverges moves its line.
+            DivergenceKind::Recovery(verdict.token_with_offenders())
         }
     };
     Err(Divergence { kind, lost })

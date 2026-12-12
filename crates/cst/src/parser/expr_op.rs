@@ -124,7 +124,7 @@ impl<'src> Parser<'src> {
         // directly, after the condition's `parse_expr` has already stopped.)
         // FCS rejects `- do …` / `& do …` at the grammar level (a `declExpr`,
         // not a `minusExpr` operand); like `do!` above, `do` is a
-        // [`is_decl_expr_keyword`], so `maybe_warn_keyword_after_prefix` reports it
+        // [`decl_expr_keyword`], so `maybe_warn_keyword_after_prefix` reports it
         // at the prefix sites and this builds the recovery tree.
         if matches!(
             self.peek(),
@@ -847,7 +847,7 @@ impl<'src> Parser<'src> {
     }
 
     /// FCS rejects `- if …` / `& if …` / `- match …` / `& match …` (and every
-    /// other [`is_decl_expr_keyword`] construct) at the grammar level:
+    /// other [`decl_expr_keyword`] construct) at the grammar level:
     /// `minusExpr`'s operand is `minusExpr`, not `declExpr`,
     /// and the FCS parser raises a "syntax error" against the `IF` / `MATCH`
     /// token. Our `Token::If` and `Token::Match` both sit in
@@ -864,9 +864,9 @@ impl<'src> Parser<'src> {
         // Every keyword construct FCS has only at `declExpr` level, in either
         // spelling: the same-line raw `Token::Lazy` and the offside `OLAZY`
         // relabel (`- lazy⏎ …`) alike, so neither slips through.
-        if !is_decl_expr_keyword(&ft) {
+        let Some(sink) = decl_expr_keyword(&ft) else {
             return;
-        }
+        };
         // Directly after: the keyword is the next source token after the
         // prefix, which the caller has emitted. A token LexFilter swallowed
         // can sit between them (the `)` of `while (upcast) do …`), and then
@@ -879,13 +879,19 @@ impl<'src> Parser<'src> {
         }
         // The keyword as written: an offside relabel spans its raw keyword.
         let keyword = &self.source[span.clone()];
-        self.errors.push(ParseError {
+        let error = ParseError {
             message: format!(
                 "`{keyword}` cannot appear directly after a prefix operator; \
                  wrap the expression in parentheses"
             ),
             span,
-        });
+        };
+        // Recovery reads `errors` but not `reports` ([`AfterPrefixSink`] says
+        // which keyword goes where, and why).
+        match sink {
+            AfterPrefixSink::Errors => self.errors.push(error),
+            AfterPrefixSink::Reports => self.reports.push(error),
+        }
     }
 
     /// `true` if the current filtered token is an operator-text the

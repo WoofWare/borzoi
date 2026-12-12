@@ -49,7 +49,7 @@ use crate::lexfilter::{
 use crate::syntax::{SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
 use dual_keyword::{DualKeyword, KeywordForm};
-use expr::is_decl_expr_keyword;
+use expr::{AfterPrefixSink, decl_expr_keyword};
 use filtered_cursor::FilteredCursor;
 
 /// FCS's `parsAugmentationsIllegalOnDelegateType` (`FSComp.txt:545`) — a
@@ -159,6 +159,7 @@ mod filtered_cursor;
 mod measure;
 mod numeric;
 mod pat;
+mod reports;
 mod sign_fold;
 mod strings;
 mod tree_builder;
@@ -185,6 +186,7 @@ use numeric::{
     validate_xint_int32,
 };
 use pat::PatCtx;
+use reports::Reports;
 use tree_builder::TreeBuilder;
 
 /// Outcome of a parse. Holds the tree plus diagnostics partitioned by
@@ -854,6 +856,7 @@ fn parse_tree(
     let mut errors: Vec<ParseDiagnostic> = parser
         .errors
         .into_iter()
+        .chain(parser.reports.into_vec())
         .chain(directive_errors)
         .map(ParseError::recovery)
         .collect();
@@ -1436,6 +1439,9 @@ struct Parser<'src> {
     raw_consumed_end: usize,
     builder: TreeBuilder,
     errors: Vec<ParseError>,
+    /// Diagnostics that perform no recovery, which the parser cannot read
+    /// back ([`Reports`]).
+    reports: Reports,
     /// Whether the binding [`Self::parse_binding_with_modifiers`] finished
     /// last owns the `OBLOCKEND` at the cursor: its RHS opened an offside
     /// block after the `=` and closed it cleanly ([`Self::rhs_closed_cleanly`]).
@@ -1548,6 +1554,14 @@ pub const MAX_TREE_HEIGHT: usize = 1024;
 /// stop. `tests/all/parser_tree_height.rs` checks the guarantee over the
 /// grammar's repetition forms, alone and nested in modules.
 const TREE_HEIGHT_STOP: usize = MAX_TREE_HEIGHT - 64;
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only: whether [`Reports::push`] drops each report, so a test can
+    /// compare the tree built with the reports against the tree built
+    /// without them (`tests/report_only.rs`).
+    static SUPPRESS_REPORTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 #[cfg(test)]
 mod tests;

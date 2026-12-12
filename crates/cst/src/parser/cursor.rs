@@ -30,6 +30,7 @@ impl<'src> Parser<'src> {
             raw_consumed_end: 0,
             builder: TreeBuilder::new(),
             errors: Vec::new(),
+            reports: Reports::default(),
             last_binding_owns_close: false,
             rhs_closed_cleanly: false,
             in_place_recoveries: 0,
