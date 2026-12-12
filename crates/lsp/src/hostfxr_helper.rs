@@ -13,7 +13,7 @@
 //! ([`serve`]): it loads a library once and answers each framed request in
 //! a fork of itself, as the helper would.
 
-use std::ffi::{CStr, CString, OsStr, OsString};
+use std::ffi::{CStr, OsStr, OsString};
 use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -21,7 +21,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 
-use borzoi::sdk_host::{REASON_LIMIT, Recorder};
+use borzoi::sdk_host::{HostfxrPath, REASON_LIMIT, Recorder};
 
 /// What `hostfxr_resolve_sdk2`'s callback has been handed.
 static RECORDER: Mutex<Recorder> = Mutex::new(Recorder::new());
@@ -79,13 +79,17 @@ fn main(args: Vec<OsString>) -> i32 {
     let [library, exe_dir, working_dir] = args.as_slice() else {
         return fail(2, "expected a library, an exe_dir and a working_dir");
     };
-    let c = |arg: &OsString| CString::new(arg.as_encoded_bytes().to_vec()).ok();
-    let (Some(library), Some(exe_dir), Some(working_dir)) =
-        (c(library), c(exe_dir), c(working_dir))
-    else {
-        return fail(2, "an argument holds a NUL");
+    let parse = |arg: &OsString| HostfxrPath::parse(arg.as_encoded_bytes());
+    let (library, exe_dir, working_dir) = match (parse(library), parse(exe_dir), parse(working_dir))
+    {
+        (Ok(library), Ok(exe_dir), Ok(working_dir)) => (library, exe_dir, working_dir),
+        (Err(why), _, _) | (_, Err(why), _) | (_, _, Err(why)) => return fail(2, &why),
     };
-    let returned = match call(&library, &exe_dir, &working_dir) {
+    let returned = match call(
+        library.as_c_str(),
+        exe_dir.as_c_str(),
+        working_dir.as_c_str(),
+    ) {
         Ok(returned) => returned,
         Err(why) => return fail(3, &why),
     };
@@ -227,13 +231,17 @@ fn serve(args: Vec<OsString>) -> i32 {
 /// The resident server: everything that forks.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod server {
-    use std::ffi::{CStr, CString, OsString};
+    use std::ffi::{CStr, OsString};
     use std::fs::File;
     use std::io::Write;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
     use std::time::{Duration, Instant};
 
-    use borzoi::sdk_host::{CALL_BOUND, REASON_LIMIT};
+    use borzoi::sdk_host::{CALL_BOUND, HostfxrPath, REASON_LIMIT};
+
+    /// How long past its bound a fork's own timer ends it: the server kills it
+    /// at the bound, so the timer is for a fork whose server is gone.
+    const FORK_GRACE: Duration = Duration::from_secs(1);
 
     use super::{RECORDER, ResolveSdk2, keep, load};
 
@@ -241,7 +249,8 @@ mod server {
     /// subcommand). It sets up its private channels (`serve_channels`) and
     /// resets `SIGCHLD` to its default, so a `SIGCHLD` ignored by whatever
     /// spawned it does not have its forks reaped unseen. It loads the library
-    /// and checks it as the helper does ([`load`]).
+    /// and checks it as the helper does ([`load`]), its path read as the
+    /// helper reads it ([`HostfxrPath::parse`]).
     ///
     /// Then, for each request framed on its private request channel, it frames
     /// one response on its private response channel ([`serve_one`]), and exits
@@ -265,10 +274,8 @@ mod server {
             code
         };
         let loaded = match args.as_slice() {
-            [library] => match CString::new(library.as_encoded_bytes().to_vec()) {
-                Ok(library) => load(&library),
-                Err(_) => Err("the library holds a NUL".to_owned()),
-            },
+            [library] => HostfxrPath::parse(library.as_encoded_bytes())
+                .and_then(|library| load(library.as_c_str())),
             _ => Err("expected a library".to_owned()),
         };
         let resolve = match loaded {
@@ -341,7 +348,8 @@ mod server {
     /// or a reason. It forks only while this process runs a single thread, as
     /// a fork of a process running more could hold a lock another thread held,
     /// and waits for the fork under [`CALL_BOUND`], killing it past the bound.
-    /// A relative path is a reason, as `ask_hostfxr` refuses one.
+    /// A path [`HostfxrPath::parse`] refuses is a reason, as `ask_hostfxr`
+    /// refuses it.
     fn serve_one(resolve: ResolveSdk2, request: &[u8], channels: [RawFd; 3]) -> Vec<u8> {
         use borzoi::sdk_host::encode_reason;
         let reason = |why: &str| encode_reason(why.as_bytes());
@@ -349,13 +357,11 @@ mod server {
             Ok(paths) => paths,
             Err(why) => return reason(&why),
         };
-        if !exe_dir.starts_with(b"/") || !working_dir.starts_with(b"/") {
-            return reason("a path is relative");
-        }
-        let (Ok(exe_dir), Ok(working_dir)) = (CString::new(exe_dir), CString::new(working_dir))
-        else {
-            return reason("an argument holds a NUL");
-        };
+        let (exe_dir, working_dir) =
+            match (HostfxrPath::parse(exe_dir), HostfxrPath::parse(working_dir)) {
+                (Ok(exe_dir), Ok(working_dir)) => (exe_dir, working_dir),
+                (Err(why), _) | (_, Err(why)) => return reason(&why),
+            };
         let until = Instant::now() + CALL_BOUND;
         match threads() {
             Ok(1) => {}
@@ -381,8 +387,8 @@ mod server {
         if pid == 0 {
             in_fork(
                 resolve,
-                &exe_dir,
-                &working_dir,
+                exe_dir.as_c_str(),
+                working_dir.as_c_str(),
                 write_end,
                 read_end,
                 channels,
@@ -392,8 +398,8 @@ mod server {
         collect(pid, read_end, until)
     }
 
-    /// In the fork: arm a timer that ends it [`FORK_GRACE`] past [`CALL_BOUND`]
-    /// ([`end_at`]), so it ends even where the server is gone; call
+    /// In the fork: arm its own timer ([`end_at`]), so it ends even where the
+    /// server is gone; call
     /// `resolve(exe_dir, working_dir, 0, keep)`; write the framed answer
     /// [`RECORDER`] encodes (or why there is none) on the pipe; and exit.
     fn in_fork(
@@ -437,10 +443,6 @@ mod server {
         // the server's process registered.
         unsafe { libc::_exit(status) }
     }
-
-    /// How long past its bound a fork's own timer ends it: the server kills it
-    /// at the bound, so the timer is for a fork whose server is gone.
-    const FORK_GRACE: Duration = Duration::from_secs(1);
 
     /// Arm a real-time timer that ends this process at `bound`: `SIGALRM` at
     /// its default action (to end the process), unblocked, whatever the

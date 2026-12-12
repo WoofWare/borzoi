@@ -99,15 +99,16 @@ pub fn ask_hostfxr(
             "hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned(),
         );
     }
+    if !helper.is_absolute() {
+        return Err(format!("the helper {} is relative", helper.display()));
+    }
     for (what, path) in [
-        ("helper", helper),
         ("library", library),
         ("exe_dir", exe_dir),
         ("working_dir", working_dir),
     ] {
-        if !path.is_absolute() {
-            return Err(format!("the {what} {} is relative", path.display()));
-        }
+        HostfxrPath::parse(path.as_os_str().as_encoded_bytes())
+            .map_err(|why| format!("the {what} {}: {why}", path.display()))?;
     }
     let mut cmd = Command::new(helper);
     cmd.arg(HELPER_SUBCOMMAND)
@@ -127,6 +128,38 @@ pub fn ask_hostfxr(
         ));
     }
     parse_answer(&output.stdout).map_err(|why| format!("the hostfxr helper's answer {why}"))
+}
+
+/// The longest path, in bytes, a hostfxr is asked about or asked to load:
+/// well within what a helper's arguments hold on every platform it runs on.
+pub const MOST_PATH: usize = 4096;
+
+/// A path a hostfxr is asked about, or asked to load: absolute, at most
+/// [`MOST_PATH`] bytes, and holding no NUL byte. Every such path, whether
+/// it reaches hostfxr in a helper's arguments ([`ask_hostfxr`] and the
+/// helper itself) or in a resident server's request, is read through
+/// [`HostfxrPath::parse`], so the two refuse the same paths.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HostfxrPath(std::ffi::CString);
+
+impl HostfxrPath {
+    /// `bytes` as such a path; or why it is not one.
+    pub fn parse(bytes: &[u8]) -> Result<HostfxrPath, String> {
+        if !bytes.starts_with(b"/") {
+            return Err("the path is relative".to_owned());
+        }
+        if bytes.len() > MOST_PATH {
+            return Err(format!("the path is longer than {MOST_PATH} bytes"));
+        }
+        std::ffi::CString::new(bytes)
+            .map(HostfxrPath)
+            .map_err(|_| "the path holds a NUL".to_owned())
+    }
+
+    /// The path, NUL-terminated.
+    pub fn as_c_str(&self) -> &std::ffi::CStr {
+        &self.0
+    }
 }
 
 /// The most bytes an answer may hold: the framed values of keys 0 and 3,

@@ -451,6 +451,9 @@ fn request(exe_dir: &Path, working_dir: &Path) -> Vec<u8> {
 /// How long a server run in these tests may take.
 const RUN: Duration = Duration::from_secs(120);
 
+/// How long the tests wait for a killed or timed-out call to be gone.
+const GONE: Duration = Duration::from_secs(60);
+
 /// The answer, or the reason, a response holds.
 fn answer(response: &Result<borzoi::sdk_host::Served, String>) -> Result<HostfxrAnswer, String> {
     match response {
@@ -606,49 +609,102 @@ fn a_call_that_hangs_or_aborts_is_declined() {
     assert!(!running, "the server answered without ending the call");
 }
 
-/// A request naming a relative path is answered with a reason, as a fresh
-/// helper refuses one, not with hostfxr's answer for it.
-#[test]
-fn a_relative_path_is_declined() {
-    let (_dir, scratch) = scratch();
-    let (root, working, expected) = simple_question(&scratch);
-    let requests = [
-        encode_request(b"relative", b"/").unwrap(),
-        encode_request(b"/", b"relative").unwrap(),
-        request(&root, &working),
-    ];
-    let served = serve(helper(), &real_hostfxr(), &requests, RUN).unwrap();
-    let answers: Vec<_> = served.responses.iter().map(answer).collect();
-    assert_eq!(answers.len(), 3, "{answers:?}");
-    for declined in &answers[..2] {
-        assert!(
-            matches!(declined, Err(why) if why.contains("relative")),
-            "{answers:?}"
-        );
-    }
-    assert_eq!(answers[2], Ok(expected));
+/// The paths the decline differential asks with: each a dimension the
+/// helper's arguments and a server's requests could treat apart.
+fn asked_paths(valid: &Path) -> Vec<(&'static str, Vec<u8>)> {
+    use std::os::unix::ffi::OsStrExt;
+    let long = |length: usize| {
+        let mut path = b"/".to_vec();
+        path.resize(length, b'a');
+        path
+    };
+    let mut interior_nul = valid.as_os_str().as_bytes().to_vec();
+    interior_nul.extend(b"\0/more");
+    vec![
+        ("valid", valid.as_os_str().as_bytes().to_vec()),
+        ("relative", valid.as_os_str().as_bytes()[1..].to_vec()),
+        ("length 4095", long(4095)),
+        ("length 4096", long(4096)),
+        ("length 4097", long(4097)),
+        ("near the per-argument limit", long(128 * 1024 - 1)),
+        ("interior NUL", interior_nul),
+        ("non-UTF-8", b"/tmp/\xff\xfe/x".to_vec()),
+        ("empty", Vec::new()),
+    ]
 }
 
-/// A request that is not one, or names a path holding a NUL, is answered
-/// with a reason, and the server goes on answering.
+/// Over every library, `exe_dir` and `working_dir` of [`asked_paths`] (the
+/// library's from the real hostfxr), the server's response is the fresh
+/// helper's: the same answer, or a decline where it declines. Every
+/// question the fresh helper answers is answered, so a server that
+/// declined everything fails, as does one that answers where the helper
+/// refuses.
+#[test]
+fn a_server_declines_where_a_fresh_helper_does() {
+    use std::os::unix::ffi::OsStrExt;
+    let (_dir, scratch) = scratch();
+    let (root, working, _) = simple_question(&scratch);
+    let libraries = asked_paths(&real_hostfxr());
+    let exe_dirs = asked_paths(&root);
+    let working_dirs = asked_paths(&working);
+    let path = |bytes: &[u8]| PathBuf::from(std::ffi::OsStr::from_bytes(bytes));
+    let mut answered = 0;
+    for (library_kind, library) in &libraries {
+        let mut questions = Vec::new();
+        let mut requests = Vec::new();
+        for (exe_kind, exe_dir) in &exe_dirs {
+            for (working_kind, working_dir) in &working_dirs {
+                let fresh =
+                    ask_hostfxr(helper(), &path(library), &path(exe_dir), &path(working_dir));
+                questions.push((format!("{library_kind}, {exe_kind}, {working_kind}"), fresh));
+                requests.push(encode_request(exe_dir, working_dir).unwrap());
+            }
+        }
+        // A library holding a NUL cannot even be put in a server's
+        // arguments: that refusal is the server's.
+        let served = match serve(helper(), &path(library), &requests, RUN) {
+            Ok(served) => Some(served),
+            Err(ChildFailure::Spawn(_)) => None,
+            Err(other) => panic!("{library_kind}: {other}"),
+        };
+        if let Some(served) = served.filter(|served| served.status.success()) {
+            assert_eq!(served.responses.len(), questions.len(), "{library_kind}");
+            for ((case, fresh), response) in questions.iter().zip(&served.responses) {
+                match (fresh, answer(response)) {
+                    (Ok(fresh), Ok(served)) => {
+                        assert_eq!(&served, fresh, "{case}");
+                        answered += 1;
+                    }
+                    (Err(_), Err(_)) => {}
+                    (fresh, served) => panic!("{case}: fresh {fresh:?}, served {served:?}"),
+                }
+            }
+        } else {
+            for (case, fresh) in &questions {
+                assert!(
+                    fresh.is_err(),
+                    "{case}: the server refused the library, the helper answered {fresh:?}"
+                );
+            }
+        }
+    }
+    // valid, 4095, 4096 and non-UTF-8 for each of `exe_dir` and
+    // `working_dir`, from the valid library: the paths every reader takes.
+    assert_eq!(answered, 16, "the questions both answer");
+}
+
+/// A request that is not one is answered with a reason, and the server
+/// goes on answering.
 #[test]
 fn a_request_it_cannot_read_is_declined() {
     let (_dir, scratch) = scratch();
     let (root, working, expected) = simple_question(&scratch);
-    let requests = [
-        b"not a request".to_vec(),
-        encode_request(b"/with\0nul", b"/").unwrap(),
-        request(&root, &working),
-    ];
+    let requests = [b"not a request".to_vec(), request(&root, &working)];
     let served = serve(helper(), &real_hostfxr(), &requests, RUN).unwrap();
     let answers: Vec<_> = served.responses.iter().map(answer).collect();
-    assert_eq!(answers.len(), 3, "{answers:?}");
-    assert!(answers[0].is_err() && answers[1].is_err(), "{answers:?}");
-    assert!(
-        matches!(&answers[1], Err(why) if why.contains("NUL")),
-        "{answers:?}"
-    );
-    assert_eq!(answers[2], Ok(expected));
+    assert_eq!(answers.len(), 2, "{answers:?}");
+    assert!(answers[0].is_err(), "{answers:?}");
+    assert_eq!(answers[1], Ok(expected));
 }
 
 /// A call still running when its server is killed ends at its own bound
@@ -660,6 +716,7 @@ fn a_call_outlives_no_bound_when_its_server_is_killed() {
     let behaving = behaving(&scratch);
     let pids = scratch.join("pids");
     std::fs::create_dir(&pids).unwrap();
+    let started = Instant::now();
     let run = serve(
         helper(),
         &behaving,
@@ -683,11 +740,10 @@ fn a_call_outlives_no_bound_when_its_server_is_killed() {
         })
         .collect();
     assert_eq!(forks.len(), 1, "the call started");
-    let started = Instant::now();
     // SAFETY: `kill` with signal 0 sends nothing; it says whether the
     // process exists.
     let running = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    while running(forks[0]) && started.elapsed() < Duration::from_secs(30) {
+    while running(forks[0]) && started.elapsed() < GONE {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(
@@ -815,6 +871,7 @@ fn a_call_outlives_no_bound_though_its_alarm_was_silenced() {
         assert_eq!(sigaddset(set.as_mut_ptr(), SIGALRM), 0);
         assert_eq!(sigprocmask(SIG_BLOCK, set.as_ptr(), std::ptr::null_mut()), 0);",
     );
+    let started = Instant::now();
     let run = serve(
         &wrapper,
         &behaving,
@@ -838,11 +895,10 @@ fn a_call_outlives_no_bound_though_its_alarm_was_silenced() {
         })
         .collect();
     assert_eq!(forks.len(), 1, "the call started");
-    let started = Instant::now();
     // SAFETY: `kill` with signal 0 sends nothing; it says whether the
     // process exists.
     let running = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    while running(forks[0]) && started.elapsed() < Duration::from_secs(30) {
+    while running(forks[0]) && started.elapsed() < GONE {
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(
