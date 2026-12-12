@@ -18,8 +18,12 @@ pub const MOST_DEADLINE: Duration = Duration::from_secs(60);
 /// and responses come back on its standard output, each one [`frame`]d, in
 /// lock step.
 ///
-/// **Precondition:** the child writes exactly one response to each request,
-/// after reading it; responses are matched to requests by position.
+/// **Preconditions:** the child writes exactly one response to each
+/// request, after reading it; responses are matched to requests by
+/// position. And no descendant of the child holds its standard input or
+/// output after the child dies: one that does keeps the two threads that
+/// write requests and read responses, and their buffers, until it lets go
+/// (#1504). That costs resources, never a wrong answer.
 ///
 /// [`ask`](ResidentChild::ask) takes the child and hands it back with the
 /// response once the whole request has been written and the response has
