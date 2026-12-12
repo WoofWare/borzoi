@@ -348,7 +348,7 @@ mod server {
     /// The response to `request`: what a fork of this process writes once it
     /// has called `resolve(exe_dir, working_dir, 0, keep)` ([`in_fork`]), read
     /// to its end and forwarded where the fork exits with status 0; or a
-    /// reason. It forks only while this process runs a single thread, as a
+    /// reason, naming the signal that ended the fork where one did. It forks only while this process runs a single thread, as a
     /// fork of a process running more could hold a lock another thread held.
     /// A request [`borzoi::sdk_host::parse_request`] refuses is a reason. An
     /// `Err` is why the server cannot go on: a fork it cannot wait for.
@@ -403,6 +403,11 @@ mod server {
         }
         if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
             Ok(out)
+        } else if libc::WIFSIGNALED(status) {
+            reason(&format!(
+                "the call's process was ended by signal {}",
+                libc::WTERMSIG(status)
+            ))
         } else {
             reason(&format!("the call's process ended with status {status:#x}"))
         }

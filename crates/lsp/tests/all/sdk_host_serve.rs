@@ -400,7 +400,7 @@ fn scratch() -> (tempfile::TempDir, PathBuf) {
 /// descriptor open past its standard streams, so the descriptors a call
 /// finds open past them are the server's doing: whatever this test process
 /// leaves open without close-on-exec (a build tool's jobserver, say) is
-/// closed before the server runs.
+/// marked close-on-exec before the server runs.
 fn server(library: &Path) -> Command {
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(helper());
@@ -409,12 +409,13 @@ fn server(library: &Path) -> Command {
         .env_clear()
         .current_dir("/");
     // SAFETY: the closure runs in the child between `fork` and `exec`, after
-    // its standard streams are in place, and calls only `close`, which is
-    // async-signal-safe, on descriptors past them.
+    // its standard streams are in place, and calls only `fcntl`, which is
+    // async-signal-safe, on descriptors past them. It closes none: the
+    // descriptor `std` reports a failed `exec` on stays open until `exec`.
     unsafe {
         cmd.pre_exec(|| {
             for fd in 3..1024 {
-                libc::close(fd);
+                libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
             }
             Ok(())
         });
@@ -773,10 +774,10 @@ fn the_call_runs_isolated() {
     );
 }
 
-/// A call that does not return is ended by its fork's own timer and
-/// answered with a reason, not with the answer the call gives once it
-/// wakes; a call that aborts is answered with a reason; and the server
-/// goes on answering.
+/// A call that does not return is ended by its fork's own timer (the
+/// reason names `SIGALRM`) and answered with a reason, not with the answer
+/// the call gives once it wakes; a call that aborts is answered with a
+/// reason naming `SIGABRT`; and the server goes on answering.
 #[test]
 fn a_call_that_does_not_return_or_aborts_is_declined() {
     let (_dir, scratch) = scratch();
@@ -790,10 +791,10 @@ fn a_call_that_does_not_return_or_aborts_is_declined() {
         .iter()
         .map(answer)
         .collect();
-    assert!(
-        matches!(&answers[..], [Err(slept), Err(aborted), Ok(report)]
-            if slept.contains("status") && aborted.contains("status") && *report == named("/ok")),
-        "{answers:?}"
+    let ended = |signal: i32| Err(format!("the call's process was ended by signal {signal}"));
+    assert_eq!(
+        answers,
+        [ended(libc::SIGALRM), ended(libc::SIGABRT), Ok(named("/ok"))]
     );
 }
 
@@ -823,6 +824,12 @@ fn a_call_ends_when_its_server_is_killed() {
     }
     let forks = forks(&pids);
     assert_eq!(forks.len(), 1, "the call started");
+    assert_ne!(
+        u32::try_from(forks[0]).ok(),
+        Some(child.id()),
+        "the call ran in a fork, not in the server"
+    );
+    assert!(running(forks[0]), "the call is still running");
     child.kill().unwrap();
     child.wait().unwrap();
     drop(stdin);
