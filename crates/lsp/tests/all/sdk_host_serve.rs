@@ -347,17 +347,31 @@ pub extern "C" fn hostfxr_resolve_sdk2(
 }
 
 /// A stand-in, built in `dir`, that starts a thread when it is loaded, and
-/// whose call answers `/threaded`.
+/// whose call answers `/threaded`. It also registers a `pthread_atfork`
+/// handler that ends the process loading it with status [`FORKED`] the
+/// moment that process forks, before the fork is made.
 fn threaded(dir: &Path) -> PathBuf {
     stand_in(
         dir,
         "threaded",
-        r#"
+        &r#"
 #[used]
 #[cfg_attr(target_os = "linux", link_section = ".init_array")]
 #[cfg_attr(target_os = "macos", link_section = "__DATA,__mod_init_func")]
 static START: extern "C" fn() = start;
+extern "C" {
+    fn pthread_atfork(
+        prepare: Option<extern "C" fn()>,
+        parent: Option<extern "C" fn()>,
+        child: Option<extern "C" fn()>,
+    ) -> i32;
+    fn _exit(status: i32) -> !;
+}
+extern "C" fn forking() {
+    unsafe { _exit(FORKED_STATUS) }
+}
 extern "C" fn start() {
+    assert_eq!(unsafe { pthread_atfork(Some(forking), None, None) }, 0);
     std::thread::spawn(|| loop {
         std::thread::sleep(std::time::Duration::from_secs(3600));
     });
@@ -373,9 +387,13 @@ pub extern "C" fn hostfxr_resolve_sdk2(
     keep(3, c"valid".as_ptr());
     0
 }
-"#,
+"#
+        .replace("FORKED_STATUS", &FORKED.to_string()),
     )
 }
+
+/// The status [`threaded`]'s fork handler ends its process with.
+const FORKED: i32 = 97;
 
 /// The stand-in's answer naming `dir`.
 fn named(dir: &str) -> HostfxrAnswer {
@@ -840,8 +858,10 @@ fn a_call_ends_when_its_server_is_killed() {
     assert!(!running(forks[0]), "the fork outlived its server");
 }
 
-/// A server that runs more than one thread does not fork: its reply is a
-/// reason, not the call's answer.
+/// A server that runs more than one thread does not fork: it is not ended
+/// by the stand-in's fork handler (a run ended so is neither served nor
+/// refused, which fails the test), and its reply is a reason, not the
+/// call's answer.
 #[test]
 fn a_server_running_threads_does_not_fork() {
     let (_dir, scratch) = scratch();
