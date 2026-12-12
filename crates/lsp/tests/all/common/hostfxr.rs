@@ -6,9 +6,15 @@
 use std::path::{Path, PathBuf};
 
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
-use borzoi::sdk_host::HOSTFXR_LIBRARY;
+use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrPath};
 
 use super::host_fs;
+
+/// `path` as a [`HostfxrPath`], which it must be.
+pub fn hostfxr_path(path: &Path) -> HostfxrPath {
+    HostfxrPath::parse(path.as_os_str().as_encoded_bytes())
+        .unwrap_or_else(|why| panic!("{}: {why}", path.display()))
+}
 
 /// The `borzoi` binary, which `ask_hostfxr` re-runs as its helper.
 pub fn helper() -> &'static Path {
