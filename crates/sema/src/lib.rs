@@ -30,11 +30,11 @@
 //! [`InferredFile`] holds only the [`Ty`]s it is certain of: expressions',
 //! binders', and receivers' at a member access, plus the member each
 //! resolved member access names. The LSP serves these as hover types,
-//! go-to-definition on members and dot-completion. Everything else defers
-//! with a recorded reason ([`Incomplete`], [`PrecedingGap`]), the same
-//! say-nothing-when-unsure contract resolution uses. It too is differentially
-//! tested against FCS. Under the hood the `unify` module's [`ena`]-backed
-//! union-find substrate unifies each equality as the walk generates it.
+//! go-to-definition on members and dot-completion. Everything else is left
+//! absent, the same say-nothing-when-unsure contract resolution uses. It too
+//! is differentially tested against FCS. Under the hood the `unify` module's
+//! [`ena`]-backed union-find substrate unifies each equality as the walk
+//! generates it.
 
 mod assembly_env;
 mod binders;
