@@ -868,11 +868,10 @@ impl<'src> Parser<'src> {
         let Some(keyword) = decl_expr_keyword(&ft) else {
             return;
         };
-        #[cfg(test)]
-        if super::SUPPRESS_REPORTS.get() {
-            return;
-        }
-        self.errors.push(ParseError {
+        // The keyword's construct is parsed as it would be anywhere else; this
+        // only reports FCS's error at the keyword, so it must not move the
+        // recovery that follows (`parse_module_let`'s cleanliness check).
+        self.reports.push(ParseError {
             message: format!(
                 "`{keyword}` cannot appear directly after a prefix operator; \
                  wrap the expression in parentheses"
