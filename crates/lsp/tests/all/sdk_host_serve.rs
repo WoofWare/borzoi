@@ -895,13 +895,17 @@ fn a_request_it_cannot_read_is_declined() {
 
 /// A request frame naming more than a frame holds ends the server, with a
 /// reason and no reply to it, after replying to the requests before it.
+/// The frame is whole (its length, then that many bytes) and a valid
+/// request follows it, so only the limit ends the server: one that read the
+/// frame would reply to it and to the request after it, and exit 0.
 #[test]
 fn a_request_over_the_limit_ends_the_server() {
     let (_dir, scratch) = scratch();
     let (root, working, expected) = simple_question(&scratch);
     let mut stdin = frame::encode(&request(&root, &working)).unwrap();
     stdin.extend((frame::MOST as u32 + 1).to_le_bytes());
-    stdin.extend(b"more");
+    stdin.extend(vec![b'p'; frame::MOST + 1]);
+    stdin.extend(frame::encode(&request(&root, &working)).unwrap());
     let output = run_raw(&real_hostfxr(), stdin, RUN).unwrap();
     assert!(!output.status.success(), "{:?}", output.status);
     assert!(!output.stderr.is_empty(), "no reason");
