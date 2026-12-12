@@ -298,10 +298,12 @@ fn linear_pat<V: Version>() -> BoxedStrategy<LinearPat<V>> {
         .boxed()
 }
 
-/// One to `max` parameters.
+/// One to `max` parameters binding no name twice among them.
 fn params<V: Version>(max: usize) -> BoxedStrategy<Params<V>> {
     prop::collection::vec(pat(), 1..=max)
-        .prop_map(|ps| Params::new(Vec1::from_vec(ps).expect("non-empty")))
+        .prop_filter_map("a name bound twice", |ps| {
+            Params::new(Vec1::from_vec(ps).expect("non-empty")).ok()
+        })
         .boxed()
 }
 
