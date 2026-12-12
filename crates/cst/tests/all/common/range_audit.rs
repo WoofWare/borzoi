@@ -531,8 +531,11 @@ pub(super) fn impl_decl_unclosed_begin(decl: &ModuleDecl) -> Option<usize> {
 /// unclosed-`begin` grid (a name, an application, a sequence and the keyword
 /// expressions) and of the operand-less-keyword grid's `begin` context. Any
 /// other body is declined (#1419), and its declaration starts at the `begin`.
-/// `None` there and when the declaration does not start with an unclosed
-/// `begin`.
+/// So is a body our parser recovered anywhere inside (an `ERROR` node or an
+/// empty node in it, as an unfinished `function` or infix leaves; an empty
+/// token is the lex filter's, as between a sequence's lines): FCS's recovery
+/// there can range the whole body from elsewhere. `None` there and when the
+/// declaration does not start with an unclosed `begin`.
 fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
     let first_token = |node: &SyntaxNode| {
         node.descendants_with_tokens()
@@ -540,7 +543,7 @@ fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
             .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
     };
     let mut first = first_token(decl)?;
-    let mut opened = false;
+    let mut body = None;
     while first.kind() == SyntaxKind::BEGIN_TOK {
         let paren = first.parent()?;
         let closed = paren
@@ -550,9 +553,13 @@ fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
         if paren.kind() != SyntaxKind::PAREN_EXPR || closed {
             break;
         }
-        first = first_token(&paren.children().next()?)?;
-        opened = true;
+        let inner = paren.children().next()?;
+        first = first_token(&inner)?;
+        body = Some(inner);
     }
+    let complete = body?
+        .descendants()
+        .all(|node| node.kind() != SyntaxKind::ERROR && !node.text_range().is_empty());
     let claimed = matches!(
         first.kind(),
         SyntaxKind::IDENT_TOK
@@ -560,7 +567,7 @@ fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
             | SyntaxKind::YIELD_BANG_TOK
             | SyntaxKind::LAZY_TOK
     );
-    (opened && claimed).then(|| usize::from(first.text_range().start()))
+    (complete && claimed).then(|| usize::from(first.text_range().start()))
 }
 
 pub(super) fn sig_decl_ast_range(decl: &SigDecl) -> Range<usize> {

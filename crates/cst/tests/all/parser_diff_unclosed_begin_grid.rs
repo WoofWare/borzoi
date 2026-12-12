@@ -311,42 +311,58 @@ const KEYS_MUST_BE_CHECKED: &[&str] = &[
     "return! x",
 ];
 
-/// An unclosed `begin` holding each of [`CLASS_BODIES`], on its line or the
-/// next, at the end of the file or before a declaration, at the top level and
-/// under `module M`: wherever the body's start is claimed and the recovered
-/// trees are equal, the units are keyed alike. A declined body, and one whose
-/// tree differs from FCS's (FCS's own recovery of an unfinished `fun` or
-/// `match` builds a tree of its own, #1417), makes no claim.
+/// What a claimed body opens with before one of [`CLASS_BODIES`], so that
+/// the class body sits inside a claimed body (a sequence, a keyword's
+/// operand, an argument) and its own recovery, if any, is nested in it.
+const CLAIMED_PREFIXES: &[&str] = &["x; ", "yield ", "lazy ", "f "];
+
+/// Each source [`unclosed_begin_keys_agree_where_trees_do`] grades, with
+/// whether its keys must be checked: an unclosed `begin` holding each of
+/// [`CLASS_BODIES`], on its line or the next, and each after each of
+/// [`CLAIMED_PREFIXES`] on its line, at the end of the file or before a
+/// declaration, at the top level and under `module M`.
+fn key_cells() -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for container in ["@", "module M\n@"] {
+        for trailer in ["", "\n", "\nlet after = 1\n"] {
+            for body in CLASS_BODIES {
+                let must = KEYS_MUST_BE_CHECKED.contains(body) && trailer.is_empty();
+                for gap in [" ", "\n  "] {
+                    let source = container.replace(HOLE, &format!("begin{gap}{body}{trailer}"));
+                    out.push((source, must && gap == " "));
+                }
+                for prefix in CLAIMED_PREFIXES {
+                    let source = container.replace(HOLE, &format!("begin {prefix}{body}{trailer}"));
+                    out.push((source, false));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Each of [`key_cells`]: wherever the body's start is claimed and the
+/// recovered trees are equal, the units are keyed alike. A declined body, and
+/// one whose tree differs from FCS's (FCS's own recovery of an unfinished
+/// `fun` or `match` builds a tree of its own, #1417), makes no claim.
 #[test]
 fn unclosed_begin_keys_agree_where_trees_do() {
     let mut failures = Vec::new();
     let mut unchecked = Vec::new();
-    for container in ["@", "module M\n@"] {
-        for gap in [" ", "\n  "] {
-            for trailer in ["", "\n", "\nlet after = 1\n"] {
-                for body in CLASS_BODIES {
-                    let source = container.replace(HOLE, &format!("begin{gap}{body}{trailer}"));
-                    let checked = catch_unwind_silent(|| {
-                        let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
-                        tmp.write_all(source.as_bytes()).expect("write source");
-                        let json = fcs_ast_batch(tmp.path());
-                        claimed_keys_agree_where_trees_do(&parse(&source), &json, &source)
-                    });
-                    match checked {
-                        Ok(true) => {}
-                        Ok(false) => {
-                            let must = KEYS_MUST_BE_CHECKED.contains(body);
-                            if must && gap == " " && trailer.is_empty() {
-                                unchecked.push(format!("{source:?}"));
-                            }
-                        }
-                        Err(_) => {
-                            let message =
-                                take_silenced_panic().map_or_else(String::new, |p| p.message);
-                            failures.push(message.lines().next().unwrap_or_default().to_owned());
-                        }
-                    }
-                }
+    for (source, must) in key_cells() {
+        let checked = catch_unwind_silent(|| {
+            let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+            tmp.write_all(source.as_bytes()).expect("write source");
+            let json = fcs_ast_batch(tmp.path());
+            claimed_keys_agree_where_trees_do(&parse(&source), &json, &source)
+        });
+        match checked {
+            Ok(true) => {}
+            Ok(false) if must => unchecked.push(format!("{source:?}")),
+            Ok(false) => {}
+            Err(_) => {
+                let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+                failures.push(message.lines().next().unwrap_or_default().to_owned());
             }
         }
     }
