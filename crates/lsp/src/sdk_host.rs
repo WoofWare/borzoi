@@ -1,6 +1,8 @@
 //! What a `libhostfxr`'s `hostfxr_resolve_sdk2` hands back: [`ask_hostfxr`]
-//! calls it in a helper process and reads its answer off the wire. Nothing
-//! calls it yet: SDK discovery's cross-check (#1455) will.
+//! calls it in a helper process and reads its answer off the wire. The same
+//! helper binary also serves the question resident ([`SERVE_SUBCOMMAND`]),
+//! over the wire `serve` describes. Nothing calls either yet: SDK
+//! discovery's cross-check (#1455) will.
 //!
 //! ## Asking
 //!
@@ -31,6 +33,14 @@
 //! Whether a user's `dotnet` makes the same call is not claimed: the user's
 //! environment is trusted as the `dotnet` they run (#1304), and the known
 //! ways it can differ are #1436.
+//!
+//! Nor is any answer claimed where a file hostfxr reads (a workspace's
+//! `global.json`, or another under the working directory or the install)
+//! resolves into the reading process's own namespace: `/dev/fd/N`,
+//! `/dev/std*`, `/proc/self/*` or `/proc/<its pid>/*`. There the answer
+//! depends on which process asks (a helper and the resident server's fork
+//! hold different descriptors, as would the user's `dotnet`), so no answer
+//! is the right one (#1499, under #1304).
 //!
 //! ## The answer on the wire
 //!
@@ -66,6 +76,13 @@ use std::path::Path;
 use std::process::Command;
 #[cfg(unix)]
 use std::time::Duration;
+
+mod serve;
+
+pub use serve::{
+    CALL_BOUND, REASON_LIMIT, Reply, SERVE_SUBCOMMAND, encode_answer, encode_reason,
+    encode_request, parse_request, parse_response,
+};
 
 /// How long the helper may take before [`ask_hostfxr`] gives up.
 #[cfg(unix)]
@@ -144,7 +161,7 @@ pub const MOST_PATH: usize = 4096;
 /// A path a hostfxr is asked to load, or asked about: absolute (its first
 /// byte is `/`), at most [`MOST_PATH`] bytes, and holding no NUL byte. Its
 /// one constructor is [`HostfxrPath::parse`].
-#[derive(Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostfxrPath(CString);
 
 /// Why bytes are not a [`HostfxrPath`]: the first of the three checks, in

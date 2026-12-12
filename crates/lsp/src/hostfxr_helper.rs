@@ -4,9 +4,14 @@
 //! `borzoi-corpus-diff` and the crate's examples, which include this file)
 //! calls [`run_if_asked`] first in its `main`. It is the binaries' alone, so
 //! no library caller can load native code into its own process through it,
-//! or have its standard streams redirected. Its `unsafe` is the setting up
-//! of its private channels, the loading of the library and the call into
-//! it, and the callback's read of the string hostfxr hands it.
+//! fork it, or have its standard streams redirected. Its `unsafe` is the
+//! setting up of its private channels, the loading of the library and the
+//! call into it, the callback's read of the string hostfxr hands it, and the
+//! server's forks, its waits for them and its count of its own threads.
+//!
+//! As `borzoi::sdk_host::SERVE_SUBCOMMAND` it is the resident server
+//! ([`serve`]): it loads a library once and answers each framed request in
+//! a fork of itself, as the helper would.
 
 use std::ffi::{CStr, OsStr, OsString};
 use std::fs::File;
@@ -16,11 +21,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::MetadataExt;
 use std::sync::Mutex;
 
-use borzoi::sdk_host::{HostfxrPath, Recorder};
-
-/// The most bytes of a reason the helper writes: a loader's message can name
-/// what the library holds, at any length.
-const REASON_LIMIT: usize = 1024;
+use borzoi::sdk_host::{HostfxrPath, REASON_LIMIT, Recorder};
 
 /// What `hostfxr_resolve_sdk2`'s callback has been handed.
 static RECORDER: Mutex<Recorder> = Mutex::new(Recorder::new());
@@ -40,11 +41,16 @@ extern "C" fn keep(key: i32, value: *const libc::c_char) {
 }
 
 /// Where this process was started as the helper (its first argument is
-/// `HELPER_SUBCOMMAND`), run as it and exit; otherwise return.
+/// `HELPER_SUBCOMMAND`) or the server (`SERVE_SUBCOMMAND`), run as it and
+/// exit; otherwise return.
 pub fn run_if_asked() {
     let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(OsStr::new(borzoi::sdk_host::HELPER_SUBCOMMAND)) {
+    let first = args.next();
+    if first.as_deref() == Some(OsStr::new(borzoi::sdk_host::HELPER_SUBCOMMAND)) {
         std::process::exit(main(args.collect()));
+    }
+    if first.as_deref() == Some(OsStr::new(borzoi::sdk_host::SERVE_SUBCOMMAND)) {
+        std::process::exit(serve(args.collect()));
     }
 }
 
@@ -141,22 +147,30 @@ type ResolveSdk2 = unsafe extern "C" fn(
     extern "C" fn(i32, *const libc::c_char),
 ) -> i32;
 
-/// Load `library`, find `hostfxr_resolve_sdk2` in it and call it; or why
-/// not. The symbol found must be defined in `library` itself: `dlsym`
-/// searches the library's dependencies too, so `dladdr` must name a file
-/// that is `library` (the same device and inode, which a link to it also
-/// is).
+/// Load `library`, find `hostfxr_resolve_sdk2` in it ([`load`]) and call
+/// it; or why not.
 fn call(library: &CStr, exe_dir: &CStr, working_dir: &CStr) -> Result<i32, String> {
+    let resolve = load(library)?;
+    // SAFETY: `resolve` is the exported `hostfxr_resolve_sdk2`, whose C
+    // signature is `ResolveSdk2`, of a library never closed; it is called
+    // with NUL-terminated strings that outlive the call and a callback of
+    // the type it takes.
+    Ok(unsafe { resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep) })
+}
+
+/// Load `library` and find `hostfxr_resolve_sdk2` in it; or why not. The
+/// symbol found must be defined in `library` itself: `dlsym` searches the
+/// library's dependencies too, so `dladdr` must name a file that is
+/// `library` (the same device and inode, which a link to it also is).
+fn load(library: &CStr) -> Result<ResolveSdk2, String> {
     // SAFETY: `dlopen` and `dlsym` are given NUL-terminated strings that
     // outlive the calls; a null handle or symbol is returned as an error
     // before use, with `dlerror`'s string (null, or NUL-terminated and
     // valid until the next loader call) copied at once. `dladdr` fills a
     // zeroed `Dl_info`, whose file name is read only where it succeeded and
-    // the name is not null. The symbol is
-    // the exported `hostfxr_resolve_sdk2`, whose C signature is
-    // `ResolveSdk2`; it is called with NUL-terminated strings that
-    // outlive the call and a callback of the type it takes. The library
-    // is never closed, so nothing it hands out outlives it.
+    // the name is not null. The symbol is the exported
+    // `hostfxr_resolve_sdk2`, whose C signature is `ResolveSdk2`. The
+    // library is never closed, so the function outlives every call to it.
     unsafe {
         let error = || {
             let error = libc::dlerror();
@@ -185,8 +199,9 @@ fn call(library: &CStr, exe_dir: &CStr, working_dir: &CStr) -> Result<i32, Strin
                 defined_in.to_string_lossy()
             ));
         }
-        let resolve = std::mem::transmute::<*mut libc::c_void, ResolveSdk2>(symbol);
-        Ok(resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep))
+        Ok(std::mem::transmute::<*mut libc::c_void, ResolveSdk2>(
+            symbol,
+        ))
     }
 }
 
@@ -197,5 +212,322 @@ fn same_file(a: &OsStr, b: &OsStr) -> bool {
     match (metadata(a), metadata(b)) {
         (Ok(a), Ok(b)) => (a.dev(), a.ino()) == (b.dev(), b.ino()),
         _ => false,
+    }
+}
+
+/// Run the resident server over `args` (the library, after the
+/// subcommand): [`server::serve`], on macOS and Linux, where it counts its
+/// threads; elsewhere a non-zero status.
+fn serve(args: Vec<OsString>) -> i32 {
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    {
+        server::serve(args)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        let _ = args;
+        eprintln!("the resident hostfxr server does not run on this platform");
+        1
+    }
+}
+
+/// The resident server: everything that forks.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod server {
+    use std::ffi::{CStr, OsString};
+    use std::fs::File;
+    use std::io::{Read, Write};
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+
+    use borzoi::sdk_host::{CALL_BOUND, HostfxrPath, REASON_LIMIT};
+    use borzoi::spawn::frame;
+
+    use super::{RECORDER, ResolveSdk2, keep, load};
+
+    /// Run the resident server over `args` (the library, after the
+    /// subcommand). It sets up its private channels (`serve_channels`), and
+    /// loads the library and checks it as the helper does ([`load`]), its
+    /// path read as the helper reads it ([`HostfxrPath::parse`]).
+    ///
+    /// Then, for each request framed on its private request channel, it
+    /// frames one response on its private response channel ([`serve_one`]),
+    /// and exits 0 when the request channel ends between frames. Otherwise
+    /// it exits non-zero, saying why on its private reason channel.
+    ///
+    /// Its precondition, which it does not check: it starts with `SIGCHLD`
+    /// and `SIGALRM` at their default dispositions and unblocked, as a child
+    /// `std`'s `Command` spawns from a process that ignores neither, so its
+    /// forks are its own to wait for and each fork's timer ends the fork.
+    pub(super) fn serve(args: Vec<OsString>) -> i32 {
+        let (mut requests, mut responses, mut reasons) = match serve_channels() {
+            Ok(channels) => channels,
+            Err(why) => {
+                eprintln!("{why}");
+                return 1;
+            }
+        };
+        let channels = [
+            requests.as_raw_fd(),
+            responses.as_raw_fd(),
+            reasons.as_raw_fd(),
+        ];
+        let mut fail = |why: &str| {
+            let why = why.as_bytes();
+            let _ = reasons.write_all(&why[..why.len().min(REASON_LIMIT)]);
+            1
+        };
+        let library = match args.as_slice() {
+            [library] => {
+                HostfxrPath::parse(library.as_encoded_bytes()).map_err(|why| why.to_string())
+            }
+            _ => Err("expected a library".to_owned()),
+        };
+        let resolve = match library.and_then(|library| load(library.as_c_str())) {
+            Ok(resolve) => resolve,
+            Err(why) => return fail(&why),
+        };
+        loop {
+            let request = match frame::read(&mut requests) {
+                Ok(Some(request)) => request,
+                Ok(None) => return 0,
+                Err(e) => return fail(&format!("the requests cannot be read: {e}")),
+            };
+            let response = match serve_one(resolve, &request, channels) {
+                Ok(response) => response,
+                Err(why) => return fail(&why),
+            };
+            let written = frame::encode(&response)
+                .map_err(|e| e.to_string())
+                .and_then(|framed| responses.write_all(&framed).map_err(|e| e.to_string()));
+            if let Err(why) = written {
+                return fail(&format!("the response cannot be written: {why}"));
+            }
+        }
+    }
+
+    /// The server's request, response and reason channels: private copies of
+    /// its standard input, output and error, closed on exec, after which all
+    /// three standard streams are pointed at `/dev/null`. Nothing the library
+    /// prints reaches the response or reason channel, and nothing it reads
+    /// takes from the request channel.
+    fn serve_channels() -> Result<(File, File, File), String> {
+        // SAFETY: as in `private_channels`: `fcntl(F_DUPFD_CLOEXEC)`, `open` and
+        // `dup2` act on the process's own descriptors 0 to 2 and on a
+        // NUL-terminated literal path, each result is checked before use, and
+        // each fresh descriptor is wrapped in an `OwnedFd` exactly once.
+        unsafe {
+            let requests = libc::fcntl(0, libc::F_DUPFD_CLOEXEC, 3);
+            let responses = libc::fcntl(1, libc::F_DUPFD_CLOEXEC, 3);
+            let reasons = libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3);
+            if requests < 0 || responses < 0 || reasons < 0 {
+                return Err("the standard streams cannot be copied".to_owned());
+            }
+            let (requests, responses, reasons) = (
+                OwnedFd::from_raw_fd(requests),
+                OwnedFd::from_raw_fd(responses),
+                OwnedFd::from_raw_fd(reasons),
+            );
+            let null = libc::open(c"/dev/null".as_ptr(), libc::O_RDWR | libc::O_CLOEXEC);
+            if null < 0 {
+                return Err("/dev/null cannot be opened".to_owned());
+            }
+            let null = OwnedFd::from_raw_fd(null);
+            for stream in 0..=2 {
+                if libc::dup2(null.as_raw_fd(), stream) < 0 {
+                    return Err("the standard streams cannot be pointed at /dev/null".to_owned());
+                }
+            }
+            Ok((
+                File::from(requests),
+                File::from(responses),
+                File::from(reasons),
+            ))
+        }
+    }
+
+    /// The response to `request`: what a fork of this process writes once it
+    /// has called `resolve(exe_dir, working_dir, 0, keep)` ([`in_fork`]), read
+    /// to its end and forwarded where the fork exits with status 0; or a
+    /// reason, naming the signal that ended the fork where one did. It forks only while this process runs a single thread, as a
+    /// fork of a process running more could hold a lock another thread held.
+    /// A request [`borzoi::sdk_host::parse_request`] refuses is a reason. An
+    /// `Err` is why the server cannot go on: a fork it cannot wait for.
+    fn serve_one(
+        resolve: ResolveSdk2,
+        request: &[u8],
+        channels: [RawFd; 3],
+    ) -> Result<Vec<u8>, String> {
+        use borzoi::sdk_host::encode_reason;
+        let reason = |why: &str| Ok(encode_reason(why.as_bytes()));
+        let (exe_dir, working_dir) = match borzoi::sdk_host::parse_request(request) {
+            Ok(paths) => paths,
+            Err(why) => return reason(&why),
+        };
+        match threads() {
+            Ok(1) => {}
+            Ok(n) => return reason(&format!("the server runs {n} threads, so it does not fork")),
+            Err(why) => return reason(&why),
+        }
+        let mut ends = [0; 2];
+        // SAFETY: `pipe` fills the two-element array it is handed; both ends
+        // are this function's, wrapped in an `OwnedFd` once each, and `fork`
+        // runs while this process has the one thread `threads` counted, so the
+        // fork's copy of the process holds no lock another thread held.
+        let (read_end, write_end, pid) = unsafe {
+            if libc::pipe(ends.as_mut_ptr()) < 0 {
+                return reason("no pipe for the call's answer");
+            }
+            let (read_end, write_end) =
+                (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1]));
+            (read_end, write_end, libc::fork())
+        };
+        if pid < 0 {
+            return reason("the server cannot fork");
+        }
+        if pid == 0 {
+            in_fork(
+                resolve,
+                exe_dir.as_c_str(),
+                working_dir.as_c_str(),
+                write_end,
+                read_end,
+                channels,
+            );
+        }
+        drop(write_end);
+        let mut out = Vec::new();
+        let read = File::from(read_end).read_to_end(&mut out);
+        let status = wait(pid)?;
+        if let Err(e) = read {
+            return reason(&format!("the call's answer cannot be read: {e}"));
+        }
+        if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
+            Ok(out)
+        } else if libc::WIFSIGNALED(status) {
+            reason(&format!(
+                "the call's process was ended by signal {}",
+                libc::WTERMSIG(status)
+            ))
+        } else {
+            reason(&format!("the call's process ended with status {status:#x}"))
+        }
+    }
+
+    /// In the fork: close the server's channels and the pipe's read end, so
+    /// that only the pipe's write end is open past the standard streams; arm
+    /// its timer ([`arm_timer`]); call `resolve(exe_dir, working_dir, 0,
+    /// keep)`; write the framed answer [`RECORDER`] encodes (or why there is
+    /// none) on the pipe; and exit.
+    fn in_fork(
+        resolve: ResolveSdk2,
+        exe_dir: &CStr,
+        working_dir: &CStr,
+        write_end: OwnedFd,
+        read_end: OwnedFd,
+        channels: [RawFd; 3],
+    ) -> ! {
+        use borzoi::sdk_host::{encode_answer, encode_reason};
+        let answer = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            drop(read_end);
+            for channel in channels {
+                // SAFETY: the server's channels are open descriptors of this
+                // process, closed here once; the fork never returns to the code
+                // that owns them.
+                unsafe { libc::close(channel) };
+            }
+            if !arm_timer() {
+                return false;
+            }
+            // SAFETY: as in `call`: `resolve` is the exported
+            // `hostfxr_resolve_sdk2` of a library never closed, called with
+            // NUL-terminated strings that outlive the call and a callback of
+            // the type it takes.
+            let returned = unsafe { resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep) };
+            let out = match RECORDER.lock() {
+                Ok(recorder) => match recorder.finish(returned) {
+                    Ok(out) => encode_answer(&out),
+                    Err(refusal) => encode_reason(refusal.to_string().as_bytes()),
+                },
+                Err(_) => encode_reason(b"the values recorded cannot be read"),
+            };
+            File::from(write_end).write_all(&out).is_ok()
+        }));
+        let status = if matches!(answer, Ok(true)) { 0 } else { 1 };
+        // SAFETY: `_exit` ends the fork at once, running none of the handlers
+        // the server's process registered.
+        unsafe { libc::_exit(status) }
+    }
+
+    /// Arm a real-time timer whose `SIGALRM` comes once [`CALL_BOUND`] has
+    /// passed, and, at its default disposition (the server's precondition),
+    /// ends this process. Whether it was armed.
+    fn arm_timer() -> bool {
+        let timer = libc::itimerval {
+            it_interval: libc::timeval {
+                tv_sec: 0,
+                tv_usec: 0,
+            },
+            it_value: libc::timeval {
+                tv_sec: CALL_BOUND.as_secs() as libc::time_t,
+                tv_usec: CALL_BOUND.subsec_micros() as libc::suseconds_t,
+            },
+        };
+        // SAFETY: `setitimer` sets this process's own real-time timer from a
+        // value that outlives the call.
+        unsafe { libc::setitimer(libc::ITIMER_REAL, &timer, std::ptr::null_mut()) == 0 }
+    }
+
+    /// Wait for the fork `pid` to end, and return its wait status; or why it
+    /// cannot be waited for, which the server's precondition rules out.
+    fn wait(pid: libc::pid_t) -> Result<libc::c_int, String> {
+        loop {
+            let mut status = 0;
+            // SAFETY: `waitpid` on this process's own fork, with a status it
+            // may write to.
+            if unsafe { libc::waitpid(pid, &mut status, 0) } == pid {
+                return Ok(status);
+            }
+            let e = std::io::Error::last_os_error();
+            if e.kind() != std::io::ErrorKind::Interrupted {
+                return Err(format!("the call's process cannot be waited for: {e}"));
+            }
+        }
+    }
+
+    /// How many threads this process runs; or why that cannot be read.
+    #[cfg(target_os = "macos")]
+    fn threads() -> Result<usize, String> {
+        // SAFETY: `proc_pidinfo` writes at most the size it is told into a
+        // zeroed `proc_taskinfo`, whose fields are read only where it wrote the
+        // whole of it.
+        unsafe {
+            let mut info: libc::proc_taskinfo = std::mem::zeroed();
+            let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+            let written = libc::proc_pidinfo(
+                libc::getpid(),
+                libc::PROC_PIDTASKINFO,
+                0,
+                (&mut info as *mut libc::proc_taskinfo).cast(),
+                size,
+            );
+            if written != size {
+                return Err("the server's threads cannot be counted".to_owned());
+            }
+            usize::try_from(info.pti_threadnum).map_err(|_| "a negative thread count".to_owned())
+        }
+    }
+
+    /// How many threads this process runs; or why that cannot be read.
+    #[cfg(target_os = "linux")]
+    fn threads() -> Result<usize, String> {
+        let tasks = borzoi::observed::Unobserved::SdkHost
+            .read_dir("/proc/self/task")
+            .map_err(|e| format!("the server's threads cannot be counted: {e}"))?;
+        let mut count = 0;
+        for task in tasks {
+            task.map_err(|e| format!("the server's threads cannot be counted: {e}"))?;
+            count += 1;
+        }
+        Ok(count)
     }
 }
