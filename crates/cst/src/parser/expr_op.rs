@@ -868,6 +868,10 @@ impl<'src> Parser<'src> {
         let Some(keyword) = decl_expr_keyword(&ft) else {
             return;
         };
+        #[cfg(test)]
+        if super::SUPPRESS_REPORTS.get() {
+            return;
+        }
         self.errors.push(ParseError {
             message: format!(
                 "`{keyword}` cannot appear directly after a prefix operator; \

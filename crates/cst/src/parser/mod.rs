@@ -1529,4 +1529,12 @@ pub const MAX_TREE_HEIGHT: usize = 1024;
 const TREE_HEIGHT_STOP: usize = MAX_TREE_HEIGHT - 64;
 
 #[cfg(test)]
+thread_local! {
+    /// Test-only: whether report-only diagnostics are dropped unpushed, so a
+    /// test can compare the tree built with them against the tree built
+    /// without them (`tests/report_only.rs`).
+    static SUPPRESS_REPORTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
 mod tests;

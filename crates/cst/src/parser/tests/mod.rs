@@ -10,6 +10,7 @@ mod expressions;
 mod interp;
 mod literals;
 mod patterns;
+mod report_only;
 mod reserved_idents;
 mod structure;
 mod tabs;
