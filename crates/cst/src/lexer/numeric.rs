@@ -5,9 +5,16 @@
 //! first. Every rule that can match at an ASCII digit is a numeric one, the
 //! malformed literal last, so [`scan_numeric`] computes each rule's longest
 //! match at the digit, keeps the longest (the earlier on a tie), and lets the
-//! malformed literal win only when it is strictly longer. Each rule is read as
-//! the set of ends its regular expression can reach, so the reading is the
-//! rule's own, not a hand-fused automaton.
+//! malformed literal win only when it is strictly longer.
+//!
+//! A rule can end in many places (`integer` after each of its digits), but
+//! only its longest end decides the match. Every shorter end of `int`, `xint`
+//! or `float` is followed by a digit, a separator, `.`, `e` or `E`. No suffix
+//! starts with any of those, so a suffix can follow only the longest end. The
+//! identifier run that starts at a shorter end stops no later than the run
+//! from the longest end, or no later than the longest end itself. So the scan
+//! is one pass with no allocation. A test holds it to a reference that reads
+//! each rule as the whole set of ends its regular expression can reach.
 //!
 //! `digit` is `lex.fsl`'s `\Nd`, of which this reads the ASCII digits alone: a
 //! non-ASCII `\Nd` digit is an identifier character here, where FCS continues
@@ -87,125 +94,106 @@ pub(super) fn numeric_lexeme(text: &str) -> (Token<'_>, usize) {
     (token, len)
 }
 
+/// Whether `text` is, whole, the malformed literal: a numeric token's text
+/// that FCS reads as the `INT32` 0 with FS1156, whatever it would decode to
+/// were it well formed (`0x_1` is not `0x1`).
+pub(crate) fn is_malformed_numeric(text: &str) -> bool {
+    text.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && scan_numeric(text) == (NumericKind::Malformed, text.len())
+}
+
 /// The numeric lexeme at the start of `text`, which opens with an ASCII digit:
 /// what it lexes to and its byte length.
 fn scan_numeric(text: &str) -> (NumericKind, usize) {
     let b = text.as_bytes();
-    debug_assert!(b.first().is_some_and(u8::is_ascii_digit));
     let at = |i: usize| b.get(i).copied();
-    // Ends of `integer` = digit ((digit | separator)* digit)? from `i`.
-    let integer = |i: usize| -> Vec<usize> {
-        let mut ends = Vec::new();
-        if at(i).is_some_and(|c| c.is_ascii_digit()) {
-            let mut j = i;
-            while let Some(c) = at(j) {
-                match c {
-                    b'0'..=b'9' => ends.push(j + 1),
-                    b'_' if j > i => {}
-                    _ => break,
-                }
-                j += 1;
-            }
-        }
-        ends
+    let decimal = |c: u8| c.is_ascii_digit();
+    // The longest ends of `int`, `xint` (`0`, a radix letter, then digits of
+    // that radix) and `float`.
+    let int = digits_end(b, 0, decimal).expect("a numeric lexeme opens with an ASCII digit");
+    // The common case, a decimal integer followed by nothing any rule takes:
+    // every radix, exponent and suffix opens with a letter or `.`, and an
+    // identifier character is a letter, a digit, `_`, `'` or not ASCII.
+    if at(int).is_none_or(|c| {
+        c.is_ascii() && !c.is_ascii_alphanumeric() && !matches!(c, b'_' | b'\'' | b'.')
+    }) {
+        return (NumericKind::Int, int);
+    }
+    let xint = match (at(0), at(1)) {
+        (Some(b'0'), Some(b'x' | b'X')) => digits_end(b, 2, |c| c.is_ascii_hexdigit()),
+        (Some(b'0'), Some(b'o' | b'O')) => digits_end(b, 2, |c| (b'0'..=b'7').contains(&c)),
+        (Some(b'0'), Some(b'b' | b'B')) => digits_end(b, 2, |c| c == b'0' || c == b'1'),
+        _ => None,
     };
-    // Ends of `xinteger` from the start: `0`, a radix letter, then digits of
-    // that radix with separators between them.
-    let xinteger: Vec<usize> = {
-        let radix: Option<fn(u8) -> bool> = match (at(0), at(1)) {
-            (Some(b'0'), Some(b'x' | b'X')) => Some(|c| c.is_ascii_hexdigit()),
-            (Some(b'0'), Some(b'o' | b'O')) => Some(|c| (b'0'..=b'7').contains(&c)),
-            (Some(b'0'), Some(b'b' | b'B')) => Some(|c| c == b'0' || c == b'1'),
-            _ => None,
-        };
-        let mut ends = Vec::new();
-        if let Some(is_digit) = radix
-            && at(2).is_some_and(is_digit)
-        {
-            let mut j = 2;
-            while let Some(c) = at(j) {
-                if is_digit(c) {
-                    ends.push(j + 1);
-                } else if c != b'_' {
-                    break;
-                }
-                j += 1;
-            }
-        }
-        ends
-    };
-    let int = integer(0);
     // `floatp` = integer '.' integer?, and `floate` = integer ('.' integer?)?
-    // ('e' | 'E') ['+' '-']? integer.
-    let float: Vec<usize> = {
-        let mut ends = Vec::new();
-        let mut mantissas = int.clone();
-        for &e in &int {
-            if at(e) == Some(b'.') {
-                ends.push(e + 1);
-                ends.extend(integer(e + 1));
-                mantissas.push(e + 1);
-                mantissas.extend(integer(e + 1));
-            }
-        }
-        for m in mantissas {
-            if matches!(at(m), Some(b'e' | b'E')) {
-                let k = m + 1 + usize::from(matches!(at(m + 1), Some(b'+' | b'-')));
-                ends.extend(integer(k));
-            }
-        }
-        ends
+    // ('e' | 'E') ['+' '-']? integer, whose mantissa can only be the longer of
+    // the integer and `floatp`: a shorter one is followed by a digit, a
+    // separator or `.`.
+    let floatp =
+        (at(int) == Some(b'.')).then(|| digits_end(b, int + 1, decimal).unwrap_or(int + 1));
+    let mantissa = floatp.unwrap_or(int);
+    let floate = if matches!(at(mantissa), Some(b'e' | b'E')) {
+        let k = mantissa + 1 + usize::from(matches!(at(mantissa + 1), Some(b'+' | b'-')));
+        digits_end(b, k, decimal)
+    } else {
+        None
     };
-    // The longest end of `base` followed by one of `suffixes`.
-    let suffixed = |base: &[usize], suffixes: &[&str]| -> Option<usize> {
-        base.iter()
-            .flat_map(|&e| {
-                suffixes
-                    .iter()
-                    .filter(move |s| b[e..].starts_with(s.as_bytes()))
-                    .map(move |s| e + s.len())
-            })
+    let float = floate.or(floatp);
+    // `base`'s longest end followed by the longest of `suffixes` there.
+    let suffixed = |base: Option<usize>, suffixes: &[&str]| -> Option<usize> {
+        let e = base?;
+        suffixes
+            .iter()
+            .filter(|s| b[e..].starts_with(s.as_bytes()))
+            .map(|s| e + s.len())
             .max()
     };
-    let int_or_float: Vec<usize> = int.iter().chain(&float).copied().collect();
+    let int_or_float =
+        |suffixes: &[&str]| suffixed(Some(int), suffixes).max(suffixed(float, suffixes));
+    // `(int | xint | float) ident_char+`: the identifier run from the longest
+    // of the three ends. A run from a shorter end ends no later than that one,
+    // or no later than the longest end, which an earlier rule reaches.
+    let longest = int.max(xint.unwrap_or(0)).max(float.unwrap_or(0));
+    let run = ident_char_run(&text[longest..]);
+    let malformed = (run > 0).then_some(longest + run);
     use NumericKind::*;
     // `lex.fsl`'s numeric rules in their written order. `uint8` and its kin
     // take `(xinteger | integer)`, which lex to different tokens, so each is
     // two rows; the two never match at one end (only `xinteger` holds a radix
     // letter).
     let rules = [
-        (IntSuffixed, suffixed(&int, &["y"])),
-        (XIntSuffixed, suffixed(&xinteger, &["y"])),
-        (XIntSuffixed, suffixed(&xinteger, &["uy"])),
-        (IntSuffixed, suffixed(&int, &["uy"])),
-        (IntSuffixed, suffixed(&int, &["s"])),
-        (XIntSuffixed, suffixed(&xinteger, &["s"])),
-        (XIntSuffixed, suffixed(&xinteger, &["us"])),
-        (IntSuffixed, suffixed(&int, &["us"])),
-        (IntDotDot, suffixed(&int, &[".."])),
-        (XInt, xinteger.iter().copied().max()),
-        (Int, int.iter().copied().max()),
-        (XIntSuffixed, suffixed(&xinteger, &["l"])),
-        (IntSuffixed, suffixed(&int, &["l"])),
-        (XIntSuffixed, suffixed(&xinteger, &["u"])),
-        (IntSuffixed, suffixed(&int, &["u"])),
-        (XIntSuffixed, suffixed(&xinteger, &["ul"])),
-        (IntSuffixed, suffixed(&int, &["ul"])),
-        (XIntSuffixed, suffixed(&xinteger, &["L"])),
-        (IntSuffixed, suffixed(&int, &["L"])),
-        (XIntSuffixed, suffixed(&xinteger, &["uL", "UL"])),
-        (IntSuffixed, suffixed(&int, &["uL", "UL"])),
-        (XIntSuffixed, suffixed(&xinteger, &["n"])),
-        (IntSuffixed, suffixed(&int, &["n"])),
-        (XIntSuffixed, suffixed(&xinteger, &["un"])),
-        (IntSuffixed, suffixed(&int, &["un"])),
-        (Float32, suffixed(&int_or_float, &["f", "F"])),
-        (Float64, float.iter().copied().max()),
-        (Decimal, suffixed(&int_or_float, &["m", "M"])),
-        (XIeee32, suffixed(&xinteger, &["lf"])),
-        (XIeee64, suffixed(&xinteger, &["LF"])),
-        (BigNum, suffixed(&int, &["I", "N", "Z", "Q", "R", "G"])),
-        (Malformed, malformed_end(text, &int, &xinteger, &float)),
+        (IntSuffixed, suffixed(Some(int), &["y"])),
+        (XIntSuffixed, suffixed(xint, &["y"])),
+        (XIntSuffixed, suffixed(xint, &["uy"])),
+        (IntSuffixed, suffixed(Some(int), &["uy"])),
+        (IntSuffixed, suffixed(Some(int), &["s"])),
+        (XIntSuffixed, suffixed(xint, &["s"])),
+        (XIntSuffixed, suffixed(xint, &["us"])),
+        (IntSuffixed, suffixed(Some(int), &["us"])),
+        (IntDotDot, suffixed(Some(int), &[".."])),
+        (XInt, xint),
+        (Int, Some(int)),
+        (XIntSuffixed, suffixed(xint, &["l"])),
+        (IntSuffixed, suffixed(Some(int), &["l"])),
+        (XIntSuffixed, suffixed(xint, &["u"])),
+        (IntSuffixed, suffixed(Some(int), &["u"])),
+        (XIntSuffixed, suffixed(xint, &["ul"])),
+        (IntSuffixed, suffixed(Some(int), &["ul"])),
+        (XIntSuffixed, suffixed(xint, &["L"])),
+        (IntSuffixed, suffixed(Some(int), &["L"])),
+        (XIntSuffixed, suffixed(xint, &["uL", "UL"])),
+        (IntSuffixed, suffixed(Some(int), &["uL", "UL"])),
+        (XIntSuffixed, suffixed(xint, &["n"])),
+        (IntSuffixed, suffixed(Some(int), &["n"])),
+        (XIntSuffixed, suffixed(xint, &["un"])),
+        (IntSuffixed, suffixed(Some(int), &["un"])),
+        (Float32, int_or_float(&["f", "F"])),
+        (Float64, float),
+        (Decimal, int_or_float(&["m", "M"])),
+        (XIeee32, suffixed(xint, &["lf"])),
+        (XIeee64, suffixed(xint, &["LF"])),
+        (BigNum, suffixed(Some(int), &["I", "N", "Z", "Q", "R", "G"])),
+        (Malformed, malformed),
     ];
     let mut best = (Int, 0);
     for (kind, end) in rules {
@@ -219,31 +207,31 @@ fn scan_numeric(text: &str) -> (NumericKind, usize) {
     best
 }
 
-/// The longest end of `(int | xint | float) ident_char+`: the end of the run
-/// of identifier characters after each end of the three, where there is one.
-/// Every end inside one run shares the run's end, so each run is read once.
-fn malformed_end(text: &str, int: &[usize], xint: &[usize], float: &[usize]) -> Option<usize> {
-    let mut starts: Vec<usize> = int.iter().chain(xint).chain(float).copied().collect();
-    starts.sort_unstable();
-    starts.dedup();
-    let mut best = None;
-    let mut run = 0..0;
-    for e in starts {
-        if !run.contains(&e) {
-            run = e..e + ident_char_run(&text[e..]);
-        }
-        if run.end > e {
-            best = Some(run.end);
+/// The longest end of `digit ((digit | separator)* digit)?` from `i`, for the
+/// radix whose digits `is_digit` holds: past the last digit of the run of
+/// digits and separators that opens with a digit at `i`. `None` when no digit
+/// is at `i`.
+fn digits_end(b: &[u8], i: usize, is_digit: impl Fn(u8) -> bool) -> Option<usize> {
+    if !b.get(i).copied().is_some_and(&is_digit) {
+        return None;
+    }
+    let mut end = i + 1;
+    for (j, &c) in b.iter().enumerate().skip(i + 1) {
+        if is_digit(c) {
+            end = j + 1;
+        } else if c != b'_' {
+            break;
         }
     }
-    best
+    Some(end)
 }
 
 #[cfg(test)]
 mod tests {
     use logos::Logos;
+    use proptest::prelude::*;
 
-    use super::{Token, ident_char_run};
+    use super::{Token, ident_char_run, scan_numeric};
 
     /// [`ident_char_run`]'s class is [`Token::Ident`]'s continuation class:
     /// over every scalar value `c`, `x{c}` lexes as one identifier exactly
@@ -262,5 +250,219 @@ mod tests {
             }
         }
         assert!(differ.is_empty(), "the classes differ at {differ:?}");
+    }
+
+    /// The scanner [`scan_numeric`] is held to: each rule read as the whole
+    /// set of ends its regular expression can reach, and the malformed
+    /// literal as the identifier run after each of them.
+    mod reference {
+        use super::super::{NumericKind, ident_char_run};
+
+        pub(super) fn scan_numeric(text: &str) -> (NumericKind, usize) {
+            let b = text.as_bytes();
+            let at = |i: usize| b.get(i).copied();
+            // Ends of `integer` = digit ((digit | separator)* digit)? from `i`.
+            let integer = |i: usize| -> Vec<usize> {
+                let mut ends = Vec::new();
+                if at(i).is_some_and(|c| c.is_ascii_digit()) {
+                    let mut j = i;
+                    while let Some(c) = at(j) {
+                        match c {
+                            b'0'..=b'9' => ends.push(j + 1),
+                            b'_' if j > i => {}
+                            _ => break,
+                        }
+                        j += 1;
+                    }
+                }
+                ends
+            };
+            // Ends of `xinteger` from the start: `0`, a radix letter, then
+            // digits of that radix with separators between them.
+            let xinteger: Vec<usize> = {
+                let radix: Option<fn(u8) -> bool> = match (at(0), at(1)) {
+                    (Some(b'0'), Some(b'x' | b'X')) => Some(|c| c.is_ascii_hexdigit()),
+                    (Some(b'0'), Some(b'o' | b'O')) => Some(|c| (b'0'..=b'7').contains(&c)),
+                    (Some(b'0'), Some(b'b' | b'B')) => Some(|c| c == b'0' || c == b'1'),
+                    _ => None,
+                };
+                let mut ends = Vec::new();
+                if let Some(is_digit) = radix
+                    && at(2).is_some_and(is_digit)
+                {
+                    let mut j = 2;
+                    while let Some(c) = at(j) {
+                        if is_digit(c) {
+                            ends.push(j + 1);
+                        } else if c != b'_' {
+                            break;
+                        }
+                        j += 1;
+                    }
+                }
+                ends
+            };
+            let int = integer(0);
+            // `floatp` = integer '.' integer?, and `floate` = integer ('.'
+            // integer?)? ('e' | 'E') ['+' '-']? integer.
+            let float: Vec<usize> = {
+                let mut ends = Vec::new();
+                let mut mantissas = int.clone();
+                for &e in &int {
+                    if at(e) == Some(b'.') {
+                        ends.push(e + 1);
+                        ends.extend(integer(e + 1));
+                        mantissas.push(e + 1);
+                        mantissas.extend(integer(e + 1));
+                    }
+                }
+                for m in mantissas {
+                    if matches!(at(m), Some(b'e' | b'E')) {
+                        let k = m + 1 + usize::from(matches!(at(m + 1), Some(b'+' | b'-')));
+                        ends.extend(integer(k));
+                    }
+                }
+                ends
+            };
+            // The longest end of `base` followed by one of `suffixes`.
+            let suffixed = |base: &[usize], suffixes: &[&str]| -> Option<usize> {
+                base.iter()
+                    .flat_map(|&e| {
+                        suffixes
+                            .iter()
+                            .filter(move |s| b[e..].starts_with(s.as_bytes()))
+                            .map(move |s| e + s.len())
+                    })
+                    .max()
+            };
+            let int_or_float: Vec<usize> = int.iter().chain(&float).copied().collect();
+            use NumericKind::*;
+            let rules = [
+                (IntSuffixed, suffixed(&int, &["y"])),
+                (XIntSuffixed, suffixed(&xinteger, &["y"])),
+                (XIntSuffixed, suffixed(&xinteger, &["uy"])),
+                (IntSuffixed, suffixed(&int, &["uy"])),
+                (IntSuffixed, suffixed(&int, &["s"])),
+                (XIntSuffixed, suffixed(&xinteger, &["s"])),
+                (XIntSuffixed, suffixed(&xinteger, &["us"])),
+                (IntSuffixed, suffixed(&int, &["us"])),
+                (IntDotDot, suffixed(&int, &[".."])),
+                (XInt, xinteger.iter().copied().max()),
+                (Int, int.iter().copied().max()),
+                (XIntSuffixed, suffixed(&xinteger, &["l"])),
+                (IntSuffixed, suffixed(&int, &["l"])),
+                (XIntSuffixed, suffixed(&xinteger, &["u"])),
+                (IntSuffixed, suffixed(&int, &["u"])),
+                (XIntSuffixed, suffixed(&xinteger, &["ul"])),
+                (IntSuffixed, suffixed(&int, &["ul"])),
+                (XIntSuffixed, suffixed(&xinteger, &["L"])),
+                (IntSuffixed, suffixed(&int, &["L"])),
+                (XIntSuffixed, suffixed(&xinteger, &["uL", "UL"])),
+                (IntSuffixed, suffixed(&int, &["uL", "UL"])),
+                (XIntSuffixed, suffixed(&xinteger, &["n"])),
+                (IntSuffixed, suffixed(&int, &["n"])),
+                (XIntSuffixed, suffixed(&xinteger, &["un"])),
+                (IntSuffixed, suffixed(&int, &["un"])),
+                (Float32, suffixed(&int_or_float, &["f", "F"])),
+                (Float64, float.iter().copied().max()),
+                (Decimal, suffixed(&int_or_float, &["m", "M"])),
+                (XIeee32, suffixed(&xinteger, &["lf"])),
+                (XIeee64, suffixed(&xinteger, &["LF"])),
+                (BigNum, suffixed(&int, &["I", "N", "Z", "Q", "R", "G"])),
+                (Malformed, malformed_end(text, &int, &xinteger, &float)),
+            ];
+            let mut best = (Int, 0);
+            for (kind, end) in rules {
+                if let Some(end) = end
+                    && end > best.1
+                {
+                    best = (kind, end);
+                }
+            }
+            best
+        }
+
+        /// The longest end of `(int | xint | float) ident_char+`: the end of
+        /// the run of identifier characters after each end of the three,
+        /// where there is one.
+        fn malformed_end(
+            text: &str,
+            int: &[usize],
+            xint: &[usize],
+            float: &[usize],
+        ) -> Option<usize> {
+            let mut starts: Vec<usize> = int.iter().chain(xint).chain(float).copied().collect();
+            starts.sort_unstable();
+            starts.dedup();
+            let mut best = None;
+            for e in starts {
+                let run = ident_char_run(&text[e..]);
+                if run > 0 {
+                    best = best.max(Some(e + run));
+                }
+            }
+            best
+        }
+    }
+
+    /// The symbols the numeric rules are spelled in, one of each class they
+    /// distinguish (binary, octal, decimal and hex-only digits, the
+    /// separator, `.`, an exponent's sign, every radix, exponent and suffix
+    /// letter), an identifier character of each other kind (an ASCII letter
+    /// no rule names, `'`, a non-ASCII letter, a combining mark and a
+    /// non-ASCII digit), and two characters no rule takes.
+    const SYMBOLS: &[&str] = &[
+        "0", "1", "7", "9", "a", "c", "_", ".", "+", "-", "e", "E", "x", "X", "o", "O", "b", "B",
+        "y", "u", "s", "l", "n", "L", "U", "f", "F", "m", "M", "I", "N", "Z", "Q", "R", "G", "z",
+        "'", "\u{e9}", "\u{301}", "\u{663}", " ", "(",
+    ];
+
+    /// Literals of each shape the rules build a longer match on.
+    const HEADS: &[&str] = &[
+        "0", "1", "1_0", "0x1", "0xa_F", "0o7", "0b1", "1.", "1.0", "1.e5", "1e5", "1e+5",
+        "1.0e-5", "1_0.0_1", "1__", "0x1_", "1..",
+    ];
+
+    fn disagreement(text: &str) -> Option<String> {
+        let fast = scan_numeric(text);
+        let slow = reference::scan_numeric(text);
+        (fast != slow).then(|| format!("{text:?}: {fast:?}, but the reference reads {slow:?}"))
+    }
+
+    /// Every head of [`HEADS`] followed by every string of at most three
+    /// [`SYMBOLS`] scans as the reference does.
+    #[test]
+    fn scan_is_the_reference_on_every_short_tail() {
+        let mut tails = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..3 {
+            frontier = frontier
+                .iter()
+                .flat_map(|s| SYMBOLS.iter().map(move |c| format!("{s}{c}")))
+                .collect();
+            tails.extend(frontier.iter().cloned());
+        }
+        let differ: Vec<String> = HEADS
+            .iter()
+            .flat_map(|h| tails.iter().map(move |t| format!("{h}{t}")))
+            .filter_map(|text| disagreement(&text))
+            .take(20)
+            .collect();
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(4096))]
+
+        /// A head of [`HEADS`] followed by up to 24 [`SYMBOLS`] scans as the
+        /// reference does.
+        #[test]
+        fn scan_is_the_reference(
+            head in proptest::sample::select(HEADS),
+            tail in proptest::collection::vec(proptest::sample::select(SYMBOLS), 0..24),
+        ) {
+            let text = format!("{head}{}", tail.concat());
+            prop_assert_eq!(disagreement(&text), None);
+        }
     }
 }

@@ -25,6 +25,7 @@ mod callbacks;
 pub mod interp;
 mod kind;
 mod numeric;
+pub(crate) use numeric::is_malformed_numeric;
 #[cfg(test)]
 mod tests;
 
