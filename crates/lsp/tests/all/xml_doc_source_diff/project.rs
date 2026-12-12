@@ -86,15 +86,15 @@ fn load(project: &Path, workspace: &mut Workspace, sema: &mut SemanticState) -> 
         workspace,
     );
     drop(_silence);
-    let resolved = resolve_project_files(&parses.files, &env);
+    let resolved = resolve_project_files(parses.files(), &env);
     Loaded {
         ours: OurProject {
-            texts: parses.texts.iter().map(|t| t.to_string()).collect(),
-            files: parses.files.clone(),
+            texts: parses.texts().iter().map(|t| t.to_string()).collect(),
+            files: parses.files().to_vec(),
             resolved,
             env,
         },
-        paths: parses.paths.clone(),
+        paths: parses.paths().to_vec(),
         refs,
         symbols,
         lang_version,

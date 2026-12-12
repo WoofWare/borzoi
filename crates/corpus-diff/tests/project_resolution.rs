@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use borzoi::position::position_to_offset;
 use borzoi::sdk_discovery::HostfxrHelper;
-use borzoi::semantic::ProjectParses;
+use borzoi::semantic::{ParsedItem, ProjectParses};
 use borzoi_assembly::{
     Access, AssemblyIdentity, Entity, EntityKind, Field, Member, Nullability, Primitive, TypeRef,
     UnionCases, Version,
@@ -179,11 +179,17 @@ fn synthetic_loaded_project(src: &str, env: AssemblyEnv) -> LoadedProject {
     let resolved = Arc::new(resolve_project_files(&files, env.as_ref()));
     LoadedProject {
         project: PathBuf::from("/tmp/corpus-diff-synthetic/Synthetic.fsproj"),
-        parses: ProjectParses {
-            files,
-            paths,
-            texts: vec![Arc::<str>::from(src)],
-        },
+        parses: ProjectParses::new(
+            files
+                .into_iter()
+                .zip(paths)
+                .map(|(file, path)| ParsedItem {
+                    file,
+                    path,
+                    text: Arc::<str>::from(src),
+                })
+                .collect(),
+        ),
         resolved,
         assembly_env: env,
         project_assets: ProjectAssetsStatus::NotChecked,
@@ -232,14 +238,18 @@ fn synthetic_multi_file_project(items: &[(&str, &str)]) -> LoadedProject {
     let resolved = Arc::new(resolve_project_files(&files, env.as_ref()));
     LoadedProject {
         project: root.join("Synthetic.fsproj"),
-        parses: ProjectParses {
-            files,
-            paths,
-            texts: items
-                .iter()
-                .map(|(_, src)| Arc::<str>::from(*src))
+        parses: ProjectParses::new(
+            files
+                .into_iter()
+                .zip(paths)
+                .zip(items)
+                .map(|((file, path), (_, src))| ParsedItem {
+                    file,
+                    path,
+                    text: Arc::<str>::from(*src),
+                })
                 .collect(),
-        },
+        ),
         resolved,
         assembly_env: env,
         project_assets: ProjectAssetsStatus::NotChecked,
@@ -350,9 +360,9 @@ fn load_lsp_project(project: &Path) -> Result<LoadedProject, LoadSkip> {
 fn lsp_loader_loads_plain_compile_order_project() {
     let (_tmp, project) = tiny_project();
     let loaded = load_lsp_project(&project).expect("project should load");
-    assert_eq!(loaded.parses.paths.len(), 2);
-    assert!(loaded.parses.paths[0].ends_with("A.fs"));
-    assert!(loaded.parses.paths[1].ends_with("B.fs"));
+    assert_eq!(loaded.parses.paths().len(), 2);
+    assert!(loaded.parses.paths()[0].ends_with("A.fs"));
+    assert!(loaded.parses.paths()[1].ends_with("B.fs"));
     assert_eq!(loaded.define_constants, vec!["LOCAL_TEST"]);
     match &loaded.project_assets {
         ProjectAssetsStatus::Missing { path } => {
@@ -387,12 +397,12 @@ fn lsp_loader_loads_signature_projects() {
     write(&tmp.path().join("B.fs"), "module B\n\nlet y = A.x\n");
     let loaded = load_lsp_project(&project).expect("a signatured project should load");
     assert_eq!(
-        loaded.parses.paths.len(),
+        loaded.parses.paths().len(),
         3,
         "the .fsi keeps its Compile slot"
     );
-    assert!(loaded.parses.paths[0].ends_with("A.fsi"));
-    assert!(loaded.parses.paths[1].ends_with("A.fs"));
+    assert!(loaded.parses.paths()[0].ends_with("A.fsi"));
+    assert!(loaded.parses.paths()[1].ends_with("A.fs"));
 }
 
 /// The claim the refusal was hiding: when a signature exposes a `val`, a
@@ -406,8 +416,8 @@ fn a_sig_exposed_val_matches_an_oracle_declaring_it_in_the_fsi() {
     let imp = "module A\n\nlet x = 1\n";
     let use_src = "module B\n\nlet y = A.x\n";
     let loaded = synthetic_multi_file_project(&[("A.fsi", sig), ("A.fs", imp), ("B.fs", use_src)]);
-    let sig_path = loaded.parses.paths[0].clone();
-    let use_path = loaded.parses.paths[2].clone();
+    let sig_path = loaded.parses.paths()[0].clone();
+    let use_path = loaded.parses.paths()[2].clone();
     let (decl_start, decl_end) = text_range(sig, "x");
     let (use_start, use_end) = text_range(use_src, "A.x");
 
@@ -863,7 +873,7 @@ fn lsp_loader_reports_causal_details_for_uncertain_compile_items() {
 fn an_unoracled_or_pattern_alias_is_not_a_reverse_divergence() {
     let src = "module B\n\ntype T =\n    | A of int\n    | B of int\n\nlet f (t: T) =\n    match t with\n    | A _n\n    | B _n -> _n\n";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     // FCS's view: the binder is declared at the *first* alternative, and the
     // body use points there. Nothing at all is reported for the second
     // alternative's `_n`.
@@ -963,7 +973,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
     let src =
         "module B\n\ntype T =\n    | A of int\n    | B of int\n\nlet f = fun (A _n | B _n) -> _n\n";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let pattern_start = src.find("A _n").expect("pattern start");
     let pattern_end = src.find(") ->").expect("pattern end");
     let first = src.find("A _n").expect("first alternative") + 2;
@@ -1056,7 +1066,7 @@ fn an_enclosing_synthetic_use_does_not_defeat_the_alias_exemption() {
 fn comparison_reports_skipped_oracle_categories() {
     let src = "module B\nlet _ = 1\n";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let comparison = compare(
         &loaded,
         &[FileUses {
@@ -1167,7 +1177,7 @@ fn comparison_reports_skipped_oracle_categories() {
 fn comparison_matches_assembly_oracle_declarations() {
     let src = "module B\nlet _ = Demo.Widget.Value\n";
     let loaded = synthetic_loaded_project(src, synthetic_assembly_env());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let (start, end) = text_range(src, "Demo.Widget.Value");
     let comparison = compare(
         &loaded,
@@ -1227,7 +1237,7 @@ type MarkAttribute () =
 let value = 1
 ";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     // Occurrence 0 is the type's own declaration; occurrence 1 is the written
     // attribute name, which is where FCS reports the use.
     let (use_start, use_end) = nth_text_range(src, "Mark", 1);
@@ -1284,7 +1294,7 @@ let value = 1
 fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
     let src = "module B\nlet x = 1\nlet y = x\n";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let (x_def_start, x_def_end) = nth_text_range(src, "x", 0);
     let (y_def_start, y_def_end) = text_range(src, "y");
     let (use_start, use_end) = nth_text_range(src, "x", 1);
@@ -1350,7 +1360,7 @@ fn a_constructor_record_steps_aside_for_the_name_the_author_wrote() {
 fn an_ungradable_oracle_record_does_not_make_its_range_ambiguous() {
     let src = "module B\nlet x = 1\nlet y = x\n";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let (x_def_start, x_def_end) = nth_text_range(src, "x", 0);
     let (use_start, use_end) = nth_text_range(src, "x", 1);
     let gradable = ProjectUse {
@@ -1447,7 +1457,7 @@ fn string_length_use(span: (usize, usize)) -> ProjectUse {
 fn a_member_answer_inference_supplies_is_put_to_the_oracle() {
     let src = member_access_source();
     let loaded = bcl_loaded_project(src);
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let comparison = compare(
         &loaded,
         &[FileUses {
@@ -1488,7 +1498,7 @@ fn a_member_answer_inference_supplies_is_put_to_the_oracle() {
 fn a_member_answer_is_graded_against_the_oracle_span_it_ends() {
     let src = member_access_source();
     let loaded = bcl_loaded_project(src);
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let comparison = compare(
         &loaded,
         &[FileUses {
@@ -1510,7 +1520,7 @@ fn a_member_answer_is_graded_against_the_oracle_span_it_ends() {
 fn a_wrong_member_answer_is_a_divergence() {
     let src = member_access_source();
     let loaded = bcl_loaded_project(src);
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let comparison = compare(
         &loaded,
         &[FileUses {
@@ -1540,7 +1550,7 @@ fn a_wrong_member_answer_is_a_divergence() {
 fn a_member_answer_the_oracle_is_silent_about_is_a_reverse_divergence() {
     let src = member_access_source();
     let loaded = bcl_loaded_project(src);
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let comparison = compare(
         &loaded,
         &[FileUses {
@@ -1574,7 +1584,7 @@ fn a_member_answer_the_oracle_is_silent_about_is_a_reverse_divergence() {
 fn a_member_entry_the_resolver_answers_over_is_not_reported_twice() {
     let src = "module B\nlet b = System.Object.ReferenceEquals (\"a\", \"b\")\n";
     let loaded = bcl_loaded_project(src);
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let path = text_range(src, "System.Object.ReferenceEquals");
     let comparison = compare(
         &loaded,
@@ -1603,7 +1613,7 @@ fn a_member_entry_the_resolver_answers_over_is_not_reported_twice() {
 fn comparison_reports_wrong_assembly_resolution() {
     let src = "module B\nlet _ = Demo.Widget.Value\n";
     let loaded = synthetic_loaded_project(src, synthetic_assembly_env());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let (start, end) = text_range(src, "Demo.Widget.Value");
     let comparison = compare(
         &loaded,
@@ -1677,8 +1687,8 @@ fn a_qualifier_is_graded_at_the_answer_served_there() {
     let lib = "module Shared\nlet foo = 1\n";
     let using = "module Other\nlet bar = Shared.foo\n";
     let loaded = synthetic_multi_file_project(&[("A.fs", lib), ("B.fs", using)]);
-    let a = loaded.parses.paths[0].clone();
-    let b = loaded.parses.paths[1].clone();
+    let a = loaded.parses.paths()[0].clone();
+    let b = loaded.parses.paths()[1].clone();
     let module_decl = DeclSite {
         file: a.clone(),
         start: text_range(lib, "Shared").0,
@@ -1772,10 +1782,10 @@ fn the_manifest_derives_every_files_matches() {
                     assets: ProjectAssetsStatus::NotChecked,
                     sources: loaded
                         .parses
-                        .paths
+                        .paths()
                         .iter()
                         .cloned()
-                        .zip(loaded.parses.texts.iter().cloned())
+                        .zip(loaded.parses.texts().iter().cloned())
                         .collect(),
                     comparison: Box::new(comparison),
                     handlers: Box::default(),
@@ -1789,7 +1799,7 @@ fn the_manifest_derives_every_files_matches() {
             let ledger: Vec<LedgerItem> = items
                 .iter()
                 .map(|&(file, start, len, name, outcome)| LedgerItem {
-                    file: loaded.parses.paths[file].clone(),
+                    file: loaded.parses.paths()[file].clone(),
                     range: (start, start + len),
                     name: name.to_string(),
                     outcome,
@@ -1798,7 +1808,7 @@ fn the_manifest_derives_every_files_matches() {
             let oracle = |file: usize, keep: &dyn Fn(ItemOutcome) -> bool| {
                 ledger
                     .iter()
-                    .filter(|i| i.file == loaded.parses.paths[file] && keep(i.outcome))
+                    .filter(|i| i.file == loaded.parses.paths()[file] && keep(i.outcome))
                     .count()
             };
             let of_oracle = |o: ItemOutcome| {
@@ -1812,7 +1822,7 @@ fn the_manifest_derives_every_files_matches() {
             let compared = |extra: usize| -> Vec<ComparedFile> {
                 (0..2)
                     .map(|file| ComparedFile {
-                        path: loaded.parses.paths[file].clone(),
+                        path: loaded.parses.paths()[file].clone(),
                         records: oracle(file, &of_oracle) + if file == 1 { extra } else { 0 },
                         definitions: oracle(file, &|o| {
                             o == ItemOutcome::SetAside(SetAside::Definition)
@@ -1858,8 +1868,8 @@ fn the_manifest_lists_each_verdict_and_every_non_match() {
     let loaded = synthetic_multi_file_project(&[("A.fs", lib), ("B.fs", using)]);
     let root = PathBuf::from("/tmp/corpus-diff-synthetic-multi");
     let (a, b) = (
-        loaded.parses.paths[0].clone(),
-        loaded.parses.paths[1].clone(),
+        loaded.parses.paths()[0].clone(),
+        loaded.parses.paths()[1].clone(),
     );
     let decl = |needle: &str| DeclSite {
         file: a.clone(),
@@ -1905,10 +1915,10 @@ fn the_manifest_lists_each_verdict_and_every_non_match() {
                 assets: ProjectAssetsStatus::NotChecked,
                 sources: loaded
                     .parses
-                    .paths
+                    .paths()
                     .iter()
                     .cloned()
-                    .zip(loaded.parses.texts.iter().cloned())
+                    .zip(loaded.parses.texts().iter().cloned())
                     .collect(),
                 comparison: Box::new(comparison),
                 handlers: Box::default(),
@@ -2155,7 +2165,7 @@ fn assert_ledger_accounts_for_counts(loaded: &LoadedProject, comparison: &Compar
         comparison
             .ledger
             .iter()
-            .all(|item| loaded.parses.paths.contains(&item.file)),
+            .all(|item| loaded.parses.paths().contains(&item.file)),
         "every item is keyed by the loaded project's spelling of its file"
     );
 }
@@ -2164,7 +2174,7 @@ fn assert_ledger_accounts_for_counts(loaded: &LoadedProject, comparison: &Compar
 fn comparison_reports_reverse_only_project_resolution() {
     let src = "module B\nlet x = 1\nlet y = x\n";
     let loaded = synthetic_loaded_project(src, AssemblyEnv::default());
-    let file = loaded.parses.paths[0].clone();
+    let file = loaded.parses.paths()[0].clone();
     let (module_start, module_end) = text_range(src, "B");
     let (x_def_start, x_def_end) = nth_text_range(src, "x", 0);
     let (y_def_start, y_def_end) = text_range(src, "y");
@@ -2502,10 +2512,10 @@ fn tiny_project_matches_fcs() {
         .expect("fcs-dump uses-project-batch");
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
     let comparison = compare(&loaded, &fcs);
@@ -2539,10 +2549,10 @@ fn uses_project_records_read_the_branch_the_build_compiled() {
         .expect("fcs-dump uses-project-batch");
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
     let errors: Vec<_> = fcs
@@ -2629,10 +2639,10 @@ fn alias_attribute_project_matches_fcs() {
         .expect("fcs-dump uses-project-batch");
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
     let comparison = compare(&loaded, &fcs);
@@ -2681,12 +2691,16 @@ fn fcs_reports_a_member_access_over_a_span_our_key_ends() {
     write(&path, src);
     let mut loaded = bcl_loaded_project(src);
     loaded.project = tmp.path().join("Synthetic.fsproj");
-    loaded.parses.paths = vec![path.clone()];
+    loaded.parses = ProjectParses::new(vec![ParsedItem {
+        file: loaded.parses.files()[0].clone(),
+        path: path.clone(),
+        text: loaded.parses.texts()[0].clone(),
+    }]);
 
     let json = UsesProjectOracle::default()
         .uses_project(&loaded)
         .expect("fcs-dump uses-project-batch");
-    let sources = vec![(path.clone(), loaded.parses.texts[0].clone())];
+    let sources = vec![(path.clone(), loaded.parses.texts()[0].clone())];
     let fcs = parse_project_uses(&json, &sources).expect("parse FCS uses");
 
     let member = text_range(src, "Length");
@@ -2955,9 +2969,9 @@ fn explain_token_at_position() {
     let loaded = load_lsp_project(&project)
         .unwrap_or_else(|skip| panic!("load {}: {skip:?}", project.display()));
 
-    let file_idx = select_explain_file(&loaded.parses.paths, &file_arg);
+    let file_idx = select_explain_file(loaded.parses.paths(), &file_arg);
 
-    let text = &loaded.parses.texts[file_idx];
+    let text = &loaded.parses.texts()[file_idx];
     let pos = Position {
         line: line.saturating_sub(1),
         character: col.saturating_sub(1),
@@ -2966,7 +2980,7 @@ fn explain_token_at_position() {
     let exp = explain_token(&loaded, file_idx, byte);
     eprintln!(
         "{} @ {line}:{col} (byte {byte})\n{}",
-        loaded.parses.paths[file_idx].display(),
+        loaded.parses.paths()[file_idx].display(),
         exp.render()
     );
 }
@@ -3195,10 +3209,10 @@ fn run_attribute_cell(cell: &AttrCell) -> AttrCellOutcome {
     let json = uses_project_batch(&loaded);
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(&json, &sources)
         .unwrap_or_else(|e| panic!("cell {}: parse FCS uses: {e:?}", cell.label));
@@ -3638,10 +3652,10 @@ fn run_qualifier_cell(cell: &QualCell) -> (LoadedProject, Vec<FileUses>, Compari
     let json = uses_project_batch(&loaded);
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(&json, &sources)
         .unwrap_or_else(|e| panic!("cell {}: parse FCS uses: {e:?}", cell.label));
@@ -3655,10 +3669,10 @@ fn run_qualifier_cell(cell: &QualCell) -> (LoadedProject, Vec<FileUses>, Compari
 fn qualifier_records(loaded: &LoadedProject, fcs: &[FileUses]) -> Vec<(PathBuf, ProjectUse)> {
     let mut out = Vec::new();
     for file in fcs {
-        let Some(idx) = loaded.parses.paths.iter().position(|p| p == &file.path) else {
+        let Some(idx) = loaded.parses.paths().iter().position(|p| p == &file.path) else {
             continue;
         };
-        let text = loaded.parses.texts[idx].as_bytes();
+        let text = loaded.parses.texts()[idx].as_bytes();
         for u in &file.uses {
             if !u.is_from_definition && u.start < u.end && text.get(u.end) == Some(&b'.') {
                 out.push((file.path.clone(), u.clone()));
@@ -3855,7 +3869,7 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
     let using = "module Other\nlet bar = Shared.foo\n";
     let loaded = synthetic_multi_file_project(&[("A.fs", lib), ("B.fs", using)]);
     let root = PathBuf::from("/tmp/corpus-diff-synthetic-multi");
-    let b = loaded.parses.paths[1].clone();
+    let b = loaded.parses.paths()[1].clone();
     // The perturbed copy is longer, so a span in it is not the original's.
     let perturbed_using = "module Other\nlet bar = (* 𝔸 *) Shared.foo\n";
     let probe = |variant, range, handler, probe, expectation, outcome| ProbeItem {
@@ -3918,7 +3932,7 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             PerturbedError::InNoFile { number: 708 },
         ])),
         perturbed_texts: vec![Arc::from(lib), Arc::from(perturbed_using)],
-        owned_elsewhere: vec![loaded.parses.paths[0].clone()],
+        owned_elsewhere: vec![loaded.parses.paths()[0].clone()],
         // The perturbed run was skipped, so only the plain copy's is a line.
         selected: [(
             b.clone(),
@@ -3935,10 +3949,10 @@ fn the_manifest_lists_every_inconsistent_handler_probe() {
             assets: ProjectAssetsStatus::NotChecked,
             sources: loaded
                 .parses
-                .paths
+                .paths()
                 .iter()
                 .cloned()
-                .zip(loaded.parses.texts.iter().cloned())
+                .zip(loaded.parses.texts().iter().cloned())
                 .collect(),
             comparison: Box::new(Comparison::default()),
             handlers: Box::new(handlers),
@@ -4292,10 +4306,10 @@ fn hover_types_are_graded_per_kind() {
     let loaded = load_lsp_project(&dir.path().join("Kinds.fsproj")).expect("loads");
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(
         &UsesProjectOracle::default()
@@ -4460,13 +4474,13 @@ fn no_two_handler_probes_can_trade_outcomes_unseen() {
     let lib = "module Shared\nlet foo = 1\nlet bar = foo + foo\n";
     let loaded = synthetic_multi_file_project(&[("A.fs", lib)]);
     let root = PathBuf::from("/tmp/corpus-diff-synthetic-multi");
-    let a = loaded.parses.paths[0].clone();
+    let a = loaded.parses.paths()[0].clone();
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let (first, second) = (nth_text_range(lib, "foo", 1), nth_text_range(lib, "foo", 2));
     let expectations = [
@@ -4583,13 +4597,13 @@ fn hover_type_manifest(
     let lib = "module Shared\nlet foo = 1\nlet bar = foo + foo\n";
     let loaded = synthetic_multi_file_project(&[("A.fs", lib)]);
     let root = PathBuf::from("/tmp/corpus-diff-synthetic-multi");
-    let a = loaded.parses.paths[0].clone();
+    let a = loaded.parses.paths()[0].clone();
     let sources: Vec<_> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let spans = [nth_text_range(lib, "foo", 1), nth_text_range(lib, "foo", 2)];
     let probes = spans

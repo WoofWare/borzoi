@@ -411,9 +411,9 @@ fn trees(state: &mut State, project: &Path) -> Vec<(PathBuf, SyntaxNode)> {
         .parses_for_project(project, &mut state.workspace, &state.docs)
         .expect("App parses");
     parses
-        .paths
+        .paths()
         .iter()
-        .zip(&parses.files)
+        .zip(parses.files())
         .map(|(path, file)| {
             let root = file
                 .file

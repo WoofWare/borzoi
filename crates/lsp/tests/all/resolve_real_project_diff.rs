@@ -295,7 +295,10 @@ fn project_resolution_matches_fcs() {
             )
         })
         .clone();
-    assert!(!parses.files.is_empty(), "no Compile files for {project:?}");
+    assert!(
+        !parses.files().is_empty(),
+        "no Compile files for {project:?}"
+    );
 
     // The project's resolved `<LangVersion>`, threaded to the FCS oracle below so
     // both sides take the same version-gated syntax branches (our side already
@@ -317,7 +320,11 @@ fn project_resolution_matches_fcs() {
     // duplicate basenames (e.g. two `AssemblyInfo.fs` in different dirs) would
     // cross-match and yield bogus (mis)matches. Refuse such projects.
     {
-        let mut names: Vec<_> = parses.paths.iter().filter_map(|p| p.file_name()).collect();
+        let mut names: Vec<_> = parses
+            .paths()
+            .iter()
+            .filter_map(|p| p.file_name())
+            .collect();
         let total = names.len();
         names.sort_unstable();
         names.dedup();
@@ -378,7 +385,7 @@ fn project_resolution_matches_fcs() {
     // 3. Our whole-project resolution — the signature-aware fold, exactly as
     //    the LSP runs it (a `.fsi`-bearing project folds since Stage 1 of
     //    `docs/fsi-signature-restriction-plan.md`).
-    let proj = resolve_project_files(&parses.files, &env);
+    let proj = resolve_project_files(parses.files(), &env);
 
     // FCS oracle over the same Compile order, reading **exactly** the set above
     // and nothing else. Letting it also resolve the running SDK's framework
@@ -389,7 +396,7 @@ fn project_resolution_matches_fcs() {
     // part of the set our env was built from, and dropping either recreates the
     // same asymmetry from the other end.
     let fcs_refs: Vec<&Path> = ref_dlls.iter().map(PathBuf::as_path).collect();
-    let path_refs: Vec<&Path> = parses.paths.iter().map(PathBuf::as_path).collect();
+    let path_refs: Vec<&Path> = parses.paths().iter().map(PathBuf::as_path).collect();
     let define_refs: Vec<&str> = symbols.iter().map(String::as_str).collect();
     let json = invoke_fcs_dump_project_with_refs(
         &path_refs,
@@ -400,15 +407,15 @@ fn project_resolution_matches_fcs() {
     );
 
     let sources: Vec<(PathBuf, String)> = parses
-        .paths
+        .paths()
         .iter()
-        .zip(parses.texts.iter())
+        .zip(parses.texts().iter())
         .map(|(p, t)| (p.clone(), t.to_string()))
         .collect();
     let fcs_files = parse_fcs_uses_project(&json, &sources);
 
     let mut tally = Tally::default();
-    for (i, path) in parses.paths.iter().enumerate() {
+    for (i, path) in parses.paths().iter().enumerate() {
         // `uses-project` emits one `Files` entry per input path, so every Compile
         // file must appear. A miss would silently skip all of that file's uses
         // (hiding any divergence in it while other files keep the counters
@@ -418,7 +425,7 @@ fn project_resolution_matches_fcs() {
             .find(|f| f.path.file_name() == path.file_name())
             .unwrap_or_else(|| panic!("FCS reported no uses entry for Compile file {path:?}"));
         let rf = proj.file(i);
-        let src = &parses.texts[i];
+        let src = &parses.texts()[i];
 
         // An error in no file is in every file's list: count it once.
         tally.oracle_errors += fu.errors.iter().filter(|e| i == 0 || !e.in_no_file).count();
@@ -473,7 +480,7 @@ fn project_resolution_matches_fcs() {
                             Resolution::Local(_) => (i, rf.resolved_def(r).expect("local def")),
                             _ => unreachable!(),
                         };
-                        let def_path = &parses.paths[def_idx];
+                        let def_path = &parses.paths()[def_idx];
                         let same_file = def_path.file_name() == decl.file.file_name();
                         if same_file && def.range == span(decl.start, decl.end) {
                             tally.in_proj_match += 1;

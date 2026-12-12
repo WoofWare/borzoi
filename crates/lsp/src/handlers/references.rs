@@ -177,11 +177,7 @@ fn project_references(
         return Ok(None);
     };
     let parses = parses.clone();
-    let Some(target_file_idx) = parses
-        .paths
-        .iter()
-        .position(|p| paths_equal(&lexically_normalize(p), &lexically_normalize(&path)))
-    else {
+    let Some(target_file_idx) = parses.index_of(&path) else {
         return Ok(None);
     };
     let Some((target_range, target_res)) =
@@ -197,7 +193,7 @@ fn project_references(
             scan: ReferenceScan::empty(),
         }));
     }
-    if ambiguous_argument_label_ranges(parses.files[target_file_idx].file.syntax())
+    if ambiguous_argument_label_ranges(parses.files()[target_file_idx].file.syntax())
         .contains(&target_range)
     {
         return Ok(Some(ReferencesAnswer {
@@ -285,7 +281,7 @@ fn collect_locations(
 
     // Each file's line index, built the first time a location in it is.
     let line_indexes: Vec<std::cell::OnceCell<LineIndex>> = parses
-        .texts
+        .texts()
         .iter()
         .map(|_| std::cell::OnceCell::new())
         .collect();
@@ -295,15 +291,15 @@ fn collect_locations(
     // files, prefer an open buffer's URI if one matches lexically, else build from
     // the disk path.
     let make_loc = |file_idx: usize, range: TextRange| -> Option<Location> {
-        let uri = if same_path(&parses.paths[file_idx], request_uri) {
+        let uri = if same_path(&parses.paths()[file_idx], request_uri) {
             request_uri.clone()
         } else {
-            preferred_uri(&parses.paths[file_idx], docs)?
+            preferred_uri(&parses.paths()[file_idx], docs)?
         };
         Some(Location {
             uri,
             range: indexed_range_to_lsp(
-                line_indexes[file_idx].get_or_init(|| LineIndex::new(&parses.texts[file_idx])),
+                line_indexes[file_idx].get_or_init(|| LineIndex::new(&parses.texts()[file_idx])),
                 range,
             ),
         })
@@ -324,7 +320,7 @@ fn collect_locations(
         let file = resolved.file(file_idx);
         resolutions_scanned += file.resolutions().len() + file.attribute_resolutions().len();
         let ambiguous_labels =
-            ambiguous_argument_label_ranges(parses.files[file_idx].file.syntax());
+            ambiguous_argument_label_ranges(parses.files()[file_idx].file.syntax());
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
         for (range, _res) in matching_in_file(file, is_target) {
             if ambiguous_labels.contains(&range) {

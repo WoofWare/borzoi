@@ -49,9 +49,9 @@ fn snapshot(p: &ProjectParses) -> Vec<(PathBuf, String, Structure)> {
     (0..p.len())
         .map(|i| {
             (
-                p.paths[i].clone(),
-                p.texts[i].to_string(),
-                p.files[i].file.syntax().structure(),
+                p.paths()[i].clone(),
+                p.texts()[i].to_string(),
+                p.files()[i].file.syntax().structure(),
             )
         })
         .collect()
@@ -114,7 +114,7 @@ fn edit_reparses_only_the_changed_file() {
             .parses_for_project(&proj, workspace, docs)
             .expect("initial parses");
         assert_eq!(p.len(), 2);
-        (p.files[0].clone(), p.files[1].clone())
+        (p.files()[0].clone(), p.files()[1].clone())
     };
 
     // Edit B through a buffer overlay, then the text sync.
@@ -133,17 +133,18 @@ fn edit_reparses_only_the_changed_file() {
         .expect("rebuilt parses");
     assert_eq!(p.len(), 2);
     assert_eq!(
-        p.files[0].file.syntax(),
+        p.files()[0].file.syntax(),
         a0.file.syntax(),
         "unchanged A must be reused, not re-parsed"
     );
     assert_ne!(
-        p.files[1].file.syntax(),
+        p.files()[1].file.syntax(),
         b0.file.syntax(),
         "edited B must be re-parsed to a fresh tree"
     );
     assert_eq!(
-        &*p.texts[1], "let b = 2\n",
+        &*p.texts()[1],
+        "let b = 2\n",
         "B reflects the new buffer text"
     );
 }
@@ -368,11 +369,11 @@ fn linked_file_under_divergent_projects_does_not_thrash() {
             .parses_for_project(&proj_a, workspace, docs)
             .expect("A parses");
         let i = p
-            .paths
+            .paths()
             .iter()
             .position(|path| path.ends_with("Shared.fs"))
             .unwrap();
-        p.files[i].clone()
+        p.files()[i].clone()
     };
 
     // Build B — under the single-entry design this would evict A's Shared.fs
@@ -405,12 +406,12 @@ fn linked_file_under_divergent_projects_does_not_thrash() {
         .parses_for_project(&proj_a, workspace, docs)
         .expect("A rebuilt");
     let i = p
-        .paths
+        .paths()
         .iter()
         .position(|path| path.ends_with("Shared.fs"))
         .unwrap();
     assert_eq!(
-        p.files[i].file.syntax(),
+        p.files()[i].file.syntax(),
         shared0.file.syntax(),
         "the linked Shared.fs must be reused, not re-parsed after building the \
          sibling project (no single-entry thrash)"

@@ -176,11 +176,25 @@ impl ReferencedAssemblyProjection {
 /// [`Vfs`]'s own allocation for its item, so
 /// `SemanticState::validate_cached_fold` can ask the `Vfs` for every item
 /// again and compare by pointer, falling back to the bytes.
+///
+/// The three are private and built together, one [`ParsedItem`] per entry
+/// ([`Self::new`]), so `files()[i]`, `paths()[i]` and `texts()[i]` are always
+/// the same Compile item. [`Self::index_of`] is the one answer to which entry
+/// a path names.
 #[derive(Debug, Clone)]
 pub struct ProjectParses {
-    pub files: Vec<ProjectFile>,
-    pub paths: Vec<PathBuf>,
-    pub texts: Vec<Arc<str>>,
+    files: Vec<ProjectFile>,
+    paths: Vec<PathBuf>,
+    texts: Vec<Arc<str>>,
+}
+
+/// One Compile item's entry in a [`ProjectParses`]: its parse, its absolute
+/// path, and the text the parser saw.
+#[derive(Debug, Clone)]
+pub struct ParsedItem {
+    pub file: ProjectFile,
+    pub path: PathBuf,
+    pub text: Arc<str>,
 }
 
 /// A project's cached [`ProjectParses`], what they read from the project's
@@ -203,12 +217,56 @@ struct CachedParses {
 }
 
 impl ProjectParses {
+    /// The parses of `items`, in Compile order.
+    pub fn new(items: Vec<ParsedItem>) -> Self {
+        let mut files = Vec::with_capacity(items.len());
+        let mut paths = Vec::with_capacity(items.len());
+        let mut texts = Vec::with_capacity(items.len());
+        for ParsedItem { file, path, text } in items {
+            files.push(file);
+            paths.push(path);
+            texts.push(text);
+        }
+        ProjectParses {
+            files,
+            paths,
+            texts,
+        }
+    }
+
     pub fn is_empty(&self) -> bool {
         self.files.is_empty()
     }
 
     pub fn len(&self) -> usize {
         self.files.len()
+    }
+
+    /// Each entry's parse, in Compile order.
+    pub fn files(&self) -> &[ProjectFile] {
+        &self.files
+    }
+
+    /// Each entry's absolute path, in Compile order.
+    pub fn paths(&self) -> &[PathBuf] {
+        &self.paths
+    }
+
+    /// Each entry's text, in Compile order.
+    pub fn texts(&self) -> &[Arc<str>] {
+        &self.texts
+    }
+
+    /// The first entry whose path names `path`: both sides normalised
+    /// lexically and compared under the platform's filesystem case
+    /// sensitivity ([`paths_equal`], the rule
+    /// [`crate::workspace::Workspace::owning_project`] uses), so a `lib.fs`
+    /// request finds a project's `Lib.fs` entry on macOS and Windows.
+    pub fn index_of(&self, path: &Path) -> Option<usize> {
+        let target = lexically_normalize(path);
+        self.paths
+            .iter()
+            .position(|p| paths_equal(&lexically_normalize(p), &target))
     }
 }
 
@@ -1716,7 +1774,9 @@ impl SemanticState {
         // dropped together), so this correctly falls through.
         let mut replaced = None;
         if let Some(cached) = self.project_parses.get(&key) {
-            let want_len = up_to_index.saturating_add(1).min(cached.parses.files.len());
+            let want_len = up_to_index
+                .saturating_add(1)
+                .min(cached.parses.files().len());
             lookup_span.record("requested_files", want_len as i64);
             if let Some((resolved, env)) = self.resolved_projects.get(&key)
                 && resolved.len() >= want_len
@@ -1764,7 +1824,7 @@ impl SemanticState {
         watch.check()?;
         // Resolve `0..want_len`; `up_to_index` is a valid Compile index (or
         // `usize::MAX` for "the whole project"), so `+1` (saturating) then clamp.
-        let want_len = up_to_index.saturating_add(1).min(parses.files.len());
+        let want_len = up_to_index.saturating_add(1).min(parses.files().len());
         lookup_span.record("requested_files", want_len as i64);
         // Assembly env — always returns *some* env (empty if anything is
         // missing). Caches a separate slot. `retryable` is set when a
@@ -1795,7 +1855,7 @@ impl SemanticState {
         // derive from it, so a signature whose implementation lies past the
         // horizon stays paired and a prefix fold answers exactly like the
         // full fold's prefix (codex round 2).
-        let files = &parses.files;
+        let files = parses.files();
         // 3. Fold — incrementally when a previous fold of this project is
         //    reusable, cold otherwise — and cache unless the env was a
         //    transient-failure degradation: caching the resolved project then
@@ -1834,7 +1894,7 @@ impl SemanticState {
                 Some(prev) => {
                     #[cfg(feature = "otel")]
                     let (resolved, reused) = {
-                        let labels: Vec<String> = parses.paths[..want_len]
+                        let labels: Vec<String> = parses.paths()[..want_len]
                             .iter()
                             .map(|p| p.display().to_string())
                             .collect();
@@ -1864,7 +1924,7 @@ impl SemanticState {
                 None => {
                     #[cfg(feature = "otel")]
                     let resolved = {
-                        let labels: Vec<String> = parses.paths[..want_len]
+                        let labels: Vec<String> = parses.paths()[..want_len]
                             .iter()
                             .map(|p| p.display().to_string())
                             .collect();
@@ -2010,7 +2070,7 @@ impl SemanticState {
         let Some(files) = self
             .project_parses
             .get(&key)
-            .map(|cached| cached.parses.files.clone())
+            .map(|cached| cached.parses.files().to_vec())
         else {
             return Ok(None);
         };
@@ -2228,17 +2288,15 @@ impl SemanticState {
             same
         };
         let generation = docs.generation();
-        let current = same_inputs
-            && ((generation.is_some() && cached.validated_in == generation)
-                || cached
-                    .parses
-                    .paths
-                    .iter()
-                    .zip(&cached.parses.texts)
-                    .all(|(path, text)| {
-                        docs.text_of(path)
-                            .is_some_and(|now| Arc::ptr_eq(&now, text) || *now == **text)
-                    }));
+        let current =
+            same_inputs
+                && ((generation.is_some() && cached.validated_in == generation)
+                    || cached.parses.paths().iter().zip(cached.parses.texts()).all(
+                        |(path, text)| {
+                            docs.text_of(path)
+                                .is_some_and(|now| Arc::ptr_eq(&now, text) || *now == **text)
+                        },
+                    ));
         if current {
             cached.validated_in = generation;
             return;
@@ -2280,12 +2338,12 @@ impl SemanticState {
     ) {
         let synced_from_a_buffer =
             |path: &Path, now: &Arc<str>| synced_from_a_buffer(docs, path, now);
-        let unannounced = stale.parses.paths != fresh.paths
+        let unannounced = stale.parses.paths() != fresh.paths()
             || stale
                 .parses
-                .paths
+                .paths()
                 .iter()
-                .zip(stale.parses.texts.iter().zip(&fresh.texts))
+                .zip(stale.parses.texts().iter().zip(fresh.texts()))
                 .filter(|(_, (before, now))| !(Arc::ptr_eq(before, now) || ***before == ***now))
                 .any(|(path, (_, now))| !synced_from_a_buffer(path, now));
         if unannounced {
@@ -2815,18 +2873,20 @@ fn build_parses(
     // deduplication half of FCS's `QualifiedNameOfFile` is stateful across
     // files, so it cannot be computed — or cached — per file).
     let qnofs = borzoi_sema::qualified_names(&files, &paths);
-    let files = files
+    let items = files
         .into_iter()
         .zip(qnofs)
         .zip(recoveries)
-        .map(|((file, qnof), recovery)| ProjectFile::new(file, qnof, recovery))
+        .zip(paths)
+        .zip(texts)
+        .map(|((((file, qnof), recovery), path), text)| ParsedItem {
+            file: ProjectFile::new(file, qnof, recovery),
+            path,
+            text,
+        })
         .collect();
 
-    Ok(Ok(ProjectParses {
-        files,
-        paths,
-        texts,
-    }))
+    Ok(Ok(ProjectParses::new(items)))
 }
 
 /// A Compile prefix resolved, with the env it was resolved against
@@ -4882,6 +4942,10 @@ mod tests {
         prop::collection::vec(("[a-c]{1,2}", any::<bool>(), any::<bool>()), 1..4)
     }
 
+    fn few_segments() -> impl Strategy<Value = Vec<(String, bool, bool)>> {
+        prop::collection::vec(("[ab]", any::<bool>(), any::<bool>()), 1..3)
+    }
+
     proptest! {
         /// Two spellings are one project exactly when the rest of the LSP
         /// treats them as one file: membership matches a buffer to a
@@ -4900,6 +4964,43 @@ mod tests {
             prop_assert_eq!(
                 ProjectId::new(&a) == ProjectId::new(&b),
                 ProjectId::new(&a).identity() == ProjectId::new(&b).identity()
+            );
+        }
+
+        /// A request's path names the first Compile item that is the same
+        /// file under that relation, whatever either spelling. The names are
+        /// few, so items often repeat a file and the first must win.
+        #[test]
+        fn index_of_is_the_first_item_equal_to_the_path(
+            items in prop::collection::vec(few_segments(), 0..6),
+            query in few_segments(),
+        ) {
+            let paths: Vec<PathBuf> = items.iter().map(|s| spelling(s)).collect();
+            let sources: Vec<SourceFile> = paths
+                .iter()
+                .map(|_| {
+                    let parse = borzoi_cst::parser::parse("");
+                    SourceFile::Impl(ImplFile::cast(parse.root).expect("an implementation file"))
+                })
+                .collect();
+            let qnofs = borzoi_sema::qualified_names(&sources, &paths);
+            let parses = ProjectParses::new(
+                sources
+                    .into_iter()
+                    .zip(qnofs)
+                    .zip(&paths)
+                    .map(|((file, qnof), path)| ParsedItem {
+                        file: ProjectFile::new(file, qnof, SyntaxRecovery::Unretained),
+                        path: path.clone(),
+                        text: Arc::from(""),
+                    })
+                    .collect(),
+            );
+            let query = spelling(&query);
+            prop_assert_eq!(
+                parses.index_of(&query),
+                paths.iter().position(|p| ProjectId::new(p) == ProjectId::new(&query)),
+                "{:?} in {:?}", query, paths
             );
         }
     }
@@ -5164,8 +5265,8 @@ mod tests {
             .parses_for_project(&proj, &mut ws, &Vfs::new())
             .expect("project parses");
         assert_eq!(parses.len(), 2);
-        assert!(parses.paths[0].ends_with("A.fs"));
-        assert!(parses.paths[1].ends_with("B.fs"));
+        assert!(parses.paths()[0].ends_with("A.fs"));
+        assert!(parses.paths()[1].ends_with("B.fs"));
     }
 
     #[test]
@@ -5184,7 +5285,7 @@ mod tests {
             let parses = sema
                 .parses_for_project(&proj, &mut ws, &Vfs::new())
                 .expect("project parses");
-            assert!(text_contains(&parses.texts[0], "disk"));
+            assert!(text_contains(&parses.texts()[0], "disk"));
         }
 
         // Now overlay a buffer: the cached parses confirm their texts when
@@ -5197,8 +5298,8 @@ mod tests {
         let parses = sema
             .parses_for_project(&proj, &mut ws, &docs)
             .expect("project parses");
-        assert!(text_contains(&parses.texts[0], "buffer"));
-        assert!(!text_contains(&parses.texts[0], "disk"));
+        assert!(text_contains(&parses.texts()[0], "buffer"));
+        assert!(!text_contains(&parses.texts()[0], "disk"));
     }
 
     #[test]
@@ -5252,10 +5353,10 @@ mod tests {
             .clone();
         assert_eq!(parses.len(), 3, "the .fsi keeps its Compile slot");
         assert!(
-            parses.files[0].file.as_sig().is_some(),
+            parses.files()[0].file.as_sig().is_some(),
             "the .fsi parses under the signature grammar"
         );
-        assert!(parses.files[1].file.as_impl().is_some());
+        assert!(parses.files()[1].file.as_impl().is_some());
 
         let (resolved, env) = sema
             .resolved_project_and_env_for(&proj, &mut ws, &Vfs::new())
@@ -5307,7 +5408,7 @@ mod tests {
             .expect("a namespace-headed .fsi project folds (Stage 1)")
             .clone();
         assert_eq!(parses.len(), 2);
-        assert!(parses.files[0].file.as_sig().is_some());
+        assert!(parses.files()[0].file.as_sig().is_some());
         assert!(
             sema.resolved_project_for(&proj, &mut ws, &Vfs::new())
                 .is_some()
@@ -5337,7 +5438,7 @@ mod tests {
             .expect("an uppercase .FSI project folds (Stage 1)")
             .clone();
         assert!(
-            parses.files[0].file.as_sig().is_some(),
+            parses.files()[0].file.as_sig().is_some(),
             "A.FSI must parse under the signature grammar"
         );
     }
@@ -5397,7 +5498,7 @@ mod tests {
         let parses = sema
             .parses_for_project(&proj, &mut ws, &Vfs::new())
             .expect("trustworthy Compile set must still yield parses");
-        assert_eq!(parses.paths.len(), 1);
+        assert_eq!(parses.paths().len(), 1);
     }
 
     /// A cache *hit* serves the recovery record beside the tree it serves.
@@ -5423,7 +5524,7 @@ mod tests {
         let cold = sema
             .parses_for_project(&proj, &mut ws, &Vfs::new())
             .expect("first parses")
-            .files[0]
+            .files()[0]
             .recovery
             .clone();
         // Forget the *project* memo so the rebuild runs, while leaving the
@@ -5433,7 +5534,7 @@ mod tests {
         let hit = sema
             .parses_for_project(&proj, &mut ws, &Vfs::new())
             .expect("rebuilt parses")
-            .files[0]
+            .files()[0]
             .recovery
             .clone();
 
@@ -5613,13 +5714,13 @@ mod tests {
             &sema
                 .parses_for_project(&proj, &mut ws, &Vfs::new())
                 .expect("first parses")
-                .texts[0],
+                .texts()[0],
         );
         let again = Arc::clone(
             &sema
                 .parses_for_project(&proj, &mut ws, &Vfs::new())
                 .expect("cached parses")
-                .texts[0],
+                .texts()[0],
         );
         // Outside a generation every read allocates afresh, so the same
         // allocation can only be the cached entry's.
@@ -5635,9 +5736,9 @@ mod tests {
                 .parses_for_project(&proj, &mut ws, &Vfs::new())
                 .expect("revalidated parses");
             assert!(
-                text_contains(&parses.texts[0], "second"),
+                text_contains(&parses.texts()[0], "second"),
                 "expected the disk edit, got {:?}",
-                parses.texts[0]
+                parses.texts()[0]
             );
         }
 
@@ -5646,7 +5747,7 @@ mod tests {
         let parses = sema
             .parses_for_project(&proj, &mut ws, &Vfs::new())
             .expect("rebuilt parses");
-        assert!(text_contains(&parses.texts[0], "second"));
+        assert!(text_contains(&parses.texts()[0], "second"));
     }
 
     #[test]
@@ -5675,13 +5776,13 @@ mod tests {
             .expect("project parses");
         let env = AssemblyEnv::default();
         let resolved = resolve_file(
-            parses.files[0]
+            parses.files()[0]
                 .file
                 .as_impl()
                 .expect("an impl Compile item"),
             &ProjectItems::default(),
             &env,
-            &parses.files[0].recovery,
+            &parses.files()[0].recovery,
         );
         let names: Vec<_> = resolved
             .exports()
@@ -5724,9 +5825,9 @@ mod tests {
             .parses_for_project(&proj, &mut ws, &Vfs::new())
             .expect("project parses");
 
-        assert_eq!(parses.len(), 3, "{:?}", parses.paths);
+        assert_eq!(parses.len(), 3, "{:?}", parses.paths());
         let names: Vec<_> = parses
-            .paths
+            .paths()
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().to_string())
             .collect();
@@ -5760,9 +5861,9 @@ mod tests {
             .parses_for_project(&proj, &mut ws, &docs)
             .expect("project parses");
         assert!(
-            text_contains(&parses.texts[0], "buffer"),
+            text_contains(&parses.texts()[0], "buffer"),
             "expected buffer text, got {:?}",
-            parses.texts[0]
+            parses.texts()[0]
         );
     }
 
