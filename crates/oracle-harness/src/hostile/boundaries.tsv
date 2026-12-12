@@ -120,7 +120,7 @@ crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
-crates/lsp/src/sdk_host/tests.rs	not-applicable	an in-memory codec: its generators are keys, byte-arbitrary values at the buffer's edges, and arbitrary or damaged byte strings, graded against the recorder that produces them; no name, file, environment or process boundary is crossed
+crates/lsp/src/sdk_host/tests.rs	not-applicable	an in-memory codec and path parser: its generators are keys, byte-arbitrary values at the buffer's edges, arbitrary or damaged byte strings, graded against the recorder that produces them, and byte strings at the edges of a path's checks, graded against a model of them; no name, file, environment or process boundary is crossed
 crates/lsp/src/semantic.rs	pending	3
 crates/lsp/src/server.rs	draws	uri_classifier_names=name
 crates/lsp/src/uri.rs	pending	3

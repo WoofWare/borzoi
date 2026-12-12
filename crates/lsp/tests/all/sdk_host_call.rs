@@ -11,6 +11,9 @@
 //! One stand-in helper, built with `rustc`, checks that the helper runs
 //! from `/` with an environment holding no variable at all.
 //!
+//! The helper, run directly, refuses an argument `HostfxrPath::parse`
+//! refuses, and goes on to load the library for one it takes.
+//!
 //! Unix only: the helper is.
 #![cfg(unix)]
 
@@ -18,11 +21,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use borzoi::sdk_host::{HostfxrAnswer, Recorder, ResultKey, ask_hostfxr};
+use borzoi::sdk_host::{
+    HELPER_SUBCOMMAND, HostfxrAnswer, MOST_PATH, PathRefusal, Recorder, ResultKey, ask_hostfxr,
+};
 use borzoi_oracle_harness::BoundedCommand;
 
 use crate::common::host_fs;
-use crate::common::hostfxr::{helper, holding, install_root, real_hostfxr};
+use crate::common::hostfxr::{helper, holding, hostfxr_path, install_root, real_hostfxr};
 
 /// A synthetic install: an `sdk` directory holding `versions`, each with the
 /// `dotnet.dll` hostfxr looks for. Returns the install's real path.
@@ -74,7 +79,12 @@ fn with_no_global_json_the_highest_sdk_is_resolved() {
     let root = install(dir.path(), VERSIONS);
     let working = working(dir.path(), None);
     assert_eq!(
-        ask_hostfxr(helper(), &real_hostfxr(), &root, &working),
+        ask_hostfxr(
+            helper(),
+            &hostfxr_path(&real_hostfxr()),
+            &hostfxr_path(&root),
+            &hostfxr_path(&working)
+        ),
         Ok(resolved(&root, "10.0.200-preview.1.25000.1", "not_found"))
     );
 }
@@ -90,7 +100,12 @@ fn the_working_directory_s_pin_is_resolved() {
         Some(r#"{"sdk":{"version":"9.0.100","rollForward":"disable"}}"#),
     );
     assert_eq!(
-        ask_hostfxr(helper(), &real_hostfxr(), &root, &working),
+        ask_hostfxr(
+            helper(),
+            &hostfxr_path(&real_hostfxr()),
+            &hostfxr_path(&root),
+            &hostfxr_path(&working)
+        ),
         Ok(resolved(&root, "9.0.100", "valid"))
     );
 }
@@ -111,7 +126,12 @@ fn a_pin_no_sdk_satisfies_resolves_none() {
         Some(r#"{"sdk":{"version":"8.0.100","rollForward":"disable"}}"#),
     );
     assert_eq!(
-        ask_hostfxr(helper(), &real_hostfxr(), &root, &working),
+        ask_hostfxr(
+            helper(),
+            &hostfxr_path(&real_hostfxr()),
+            &hostfxr_path(&root),
+            &hostfxr_path(&working)
+        ),
         Ok(HostfxrAnswer {
             values: vec![(ResultKey::GlobalJsonState, b"valid".to_vec())],
             returned: SDK_RESOLVE_FAILURE,
@@ -175,7 +195,12 @@ fn a_library_that_does_not_define_the_function_is_an_error() {
     let root = install(&scratch, VERSIONS);
     let working = working(&scratch, None);
     let wrapper = library_linking_hostfxr(&scratch);
-    let asked = ask_hostfxr(helper(), &wrapper, &root, &working);
+    let asked = ask_hostfxr(
+        helper(),
+        &hostfxr_path(&wrapper),
+        &hostfxr_path(&root),
+        &hostfxr_path(&working),
+    );
     assert!(
         matches!(&asked, Err(why) if why.contains("not in the library")),
         "{asked:?}"
@@ -183,7 +208,12 @@ fn a_library_that_does_not_define_the_function_is_an_error() {
     let shared = install_root().join("shared").join("Microsoft.NETCore.App");
     let hostpolicy = format!("libhostpolicy.{}", std::env::consts::DLL_EXTENSION);
     let runtime = holding(&shared, &hostpolicy).pop().expect("a runtime");
-    let asked = ask_hostfxr(helper(), &runtime.join(&hostpolicy), &root, &working);
+    let asked = ask_hostfxr(
+        helper(),
+        &hostfxr_path(&runtime.join(&hostpolicy)),
+        &hostfxr_path(&root),
+        &hostfxr_path(&working),
+    );
     assert!(
         matches!(&asked, Err(why) if why.contains("dlsym")),
         "{asked:?}"
@@ -199,9 +229,9 @@ fn a_reason_is_cut_to_its_limit() {
     assert!((990..1010).contains(&library.len()));
     let asked = ask_hostfxr(
         helper(),
-        Path::new(&library),
-        Path::new("/"),
-        Path::new("/"),
+        &hostfxr_path(Path::new(&library)),
+        &hostfxr_path(Path::new("/")),
+        &hostfxr_path(Path::new("/")),
     );
     let Err(why) = asked else {
         panic!("{asked:?}");
@@ -266,7 +296,12 @@ fn main() {{
         String::from_utf8_lossy(&built.stderr)
     );
     assert_eq!(
-        ask_hostfxr(&stand_in, Path::new("/lib"), Path::new("/"), Path::new("/")),
+        ask_hostfxr(
+            &stand_in,
+            &hostfxr_path(Path::new("/lib")),
+            &hostfxr_path(Path::new("/")),
+            &hostfxr_path(Path::new("/"))
+        ),
         Ok(HostfxrAnswer {
             values: vec![
                 (ResultKey::ResolvedSdkDir, b"/r/sdk/10.0.100".to_vec()),
@@ -275,4 +310,51 @@ fn main() {{
             returned: 0,
         })
     );
+}
+
+/// Run the helper directly over `args`, and return its exit status and what
+/// it wrote on its reason channel (its standard error).
+fn run_helper(args: [&[u8]; 3]) -> (Option<i32>, String) {
+    use std::os::unix::ffi::OsStrExt;
+    let mut cmd = Command::new(helper());
+    cmd.arg(HELPER_SUBCOMMAND)
+        .args(args.map(std::ffi::OsStr::from_bytes))
+        .env_clear()
+        .current_dir("/");
+    let output = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(60))
+        .run()
+        .expect("the helper finishes before its deadline");
+    (
+        output.status.code(),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+    )
+}
+
+/// The helper reads each argument through `HostfxrPath::parse`: an argument
+/// it refuses is exit status 2, with its reason, wherever it stands. Paths
+/// at the limit, which it takes, reach the library's load (status 3). A NUL
+/// cannot stand in an argument, so the third refusal is `parse`'s own test.
+#[test]
+fn the_helper_refuses_what_parse_refuses() {
+    let at_limit = [b"/".as_slice(), &[b'n'; MOST_PATH - 1]].concat();
+    let over = [at_limit.as_slice(), b"n"].concat();
+    for (bad, refusal) in [
+        (b"n".as_slice(), PathRefusal::Relative),
+        (b"", PathRefusal::Relative),
+        (&over, PathRefusal::TooLong),
+    ] {
+        for at in 0..3 {
+            let mut args = [at_limit.as_slice(); 3];
+            args[at] = bad;
+            assert_eq!(
+                run_helper(args),
+                (Some(2), refusal.to_string()),
+                "{refusal:?} at {at}"
+            );
+        }
+    }
+    let (status, reason) = run_helper([at_limit.as_slice(); 3]);
+    assert_eq!(status, Some(3), "{reason}");
+    assert!(reason.contains("dlopen"), "{reason}");
 }

@@ -8,8 +8,11 @@
 //! the values of `resolved_sdk_dir` (key 0) and `global_json_state` (key 3),
 //! in order, and the return code that `library`'s
 //! `hostfxr_resolve_sdk2(exe_dir, working_dir, flags = 0)` handed back. Its
-//! domain is absolute paths, on Unix; everything else is an `Err`. It rests
-//! on two preconditions, which it does not check:
+//! domain is an absolute `helper`, on Unix; everything else is an `Err`. The
+//! other three paths are [`HostfxrPath`]s, so they are absolute, at most
+//! [`MOST_PATH`] bytes long and hold no NUL byte; the helper reads its
+//! arguments through the same [`HostfxrPath::parse`]. It rests on two
+//! preconditions, which it does not check:
 //! - `helper` is a binary of this build whose `main` hands
 //!   [`HELPER_SUBCOMMAND`] to `hostfxr_helper.rs`'s `run_if_asked`: the
 //!   `borzoi` binary (`current_exe()`), `borzoi-corpus-diff`, or one of the
@@ -53,11 +56,19 @@
 //! nothing follows it. Values cannot break the framing, whatever bytes they
 //! hold.
 
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::ffi::{CStr, CString};
+#[cfg(unix)]
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::time::Duration;
 
 /// How long the helper may take before [`ask_hostfxr`] gives up.
+#[cfg(unix)]
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The subcommand a helper binary runs its hostfxr helper under.
@@ -81,30 +92,35 @@ pub const HOSTFXR_LIBRARY: &str = if cfg!(target_os = "macos") {
 /// question about it (#1300 tracks removing it).
 pub fn ask_hostfxr(
     helper: &Path,
-    library: &Path,
-    exe_dir: &Path,
-    working_dir: &Path,
+    library: &HostfxrPath,
+    exe_dir: &HostfxrPath,
+    working_dir: &HostfxrPath,
 ) -> Result<HostfxrAnswer, String> {
-    if cfg!(not(unix)) {
-        return Err(
-            "hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned(),
-        );
+    #[cfg(not(unix))]
+    {
+        let _ = (helper, library, exe_dir, working_dir);
+        Err("hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned())
     }
-    for (what, path) in [
-        ("helper", helper),
-        ("library", library),
-        ("exe_dir", exe_dir),
-        ("working_dir", working_dir),
-    ] {
-        if !path.is_absolute() {
-            return Err(format!("the {what} {} is relative", path.display()));
-        }
+    #[cfg(unix)]
+    ask_on_unix(helper, library, exe_dir, working_dir)
+}
+
+/// [`ask_hostfxr`], on Unix, where a [`HostfxrPath`]'s bytes are an argument.
+#[cfg(unix)]
+fn ask_on_unix(
+    helper: &Path,
+    library: &HostfxrPath,
+    exe_dir: &HostfxrPath,
+    working_dir: &HostfxrPath,
+) -> Result<HostfxrAnswer, String> {
+    if !helper.is_absolute() {
+        return Err(format!("the helper {} is relative", helper.display()));
     }
     let mut cmd = Command::new(helper);
     cmd.arg(HELPER_SUBCOMMAND)
-        .arg(library)
-        .arg(exe_dir)
-        .arg(working_dir)
+        .arg(library.as_os_str())
+        .arg(exe_dir.as_os_str())
+        .arg(working_dir.as_os_str())
         .env_clear()
         .current_dir("/");
     let output = crate::observed::Unobserved::SdkHost
@@ -118,6 +134,65 @@ pub fn ask_hostfxr(
         ));
     }
     parse_answer(&output.stdout).map_err(|why| format!("the hostfxr helper's answer {why}"))
+}
+
+/// The most bytes a [`HostfxrPath`] holds. Neither Linux nor macOS opens a
+/// longer path whole: their `PATH_MAX`, which counts the terminating NUL, is
+/// 4096 and 1024.
+pub const MOST_PATH: usize = 4096;
+
+/// A path a hostfxr is asked to load, or asked about: absolute (its first
+/// byte is `/`), at most [`MOST_PATH`] bytes, and holding no NUL byte. Its
+/// one constructor is [`HostfxrPath::parse`].
+#[derive(Debug)]
+pub struct HostfxrPath(CString);
+
+/// Why bytes are not a [`HostfxrPath`]: the first of the three checks, in
+/// this order, that they fail.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PathRefusal {
+    /// The first byte is not `/`, or there is none.
+    Relative,
+    /// There are more than [`MOST_PATH`] bytes.
+    TooLong,
+    /// A byte is NUL.
+    Nul,
+}
+
+impl std::fmt::Display for PathRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PathRefusal::Relative => write!(f, "the path is relative"),
+            PathRefusal::TooLong => write!(f, "the path is longer than {MOST_PATH} bytes"),
+            PathRefusal::Nul => write!(f, "the path holds a NUL"),
+        }
+    }
+}
+
+impl HostfxrPath {
+    /// `bytes` as a [`HostfxrPath`], unchanged; or why they are not one.
+    pub fn parse(bytes: &[u8]) -> Result<HostfxrPath, PathRefusal> {
+        if !bytes.starts_with(b"/") {
+            return Err(PathRefusal::Relative);
+        }
+        if bytes.len() > MOST_PATH {
+            return Err(PathRefusal::TooLong);
+        }
+        CString::new(bytes)
+            .map(HostfxrPath)
+            .map_err(|_| PathRefusal::Nul)
+    }
+
+    /// The path, NUL-terminated.
+    pub fn as_c_str(&self) -> &CStr {
+        &self.0
+    }
+
+    /// The path, as an argument.
+    #[cfg(unix)]
+    pub fn as_os_str(&self) -> &OsStr {
+        OsStr::from_bytes(self.0.to_bytes())
+    }
 }
 
 /// The most bytes an answer may hold: the framed values of keys 0 and 3,
