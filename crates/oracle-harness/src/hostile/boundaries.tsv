@@ -46,6 +46,7 @@ crates/cst/src/directives/expr.rs	pending	3
 crates/cst/src/directives/line.rs	pending	3
 crates/cst/src/directives/line_store.rs	pending	3
 crates/cst/src/language_version.rs	pending	3
+crates/cst/src/lexer/numeric.rs	not-applicable	holds the numeric scanner to its own set-based reference over strings of the characters the numeric rules of lex.fsl are spelled in, after a literal of each shape; both read one string and nothing else, so no hostile name, path, file state, environment or wire value reaches them, and what FCS reads of those strings is lexer_numeric_glued_grid's to grade
 crates/cst/src/lexfilter/position_tests.rs	pending	3
 crates/cst/src/lexfilter/undentation_tests.rs	pending	3
 crates/cst/src/parser/tests/expressions.rs	pending	3
