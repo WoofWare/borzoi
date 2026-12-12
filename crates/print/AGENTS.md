@@ -38,7 +38,8 @@ names that are each other's derived spellings), patterns that bind one name
 twice (`print_roundtrip::binds_once`, which holds the tree's refusals to a
 transcription of FCS's rule on every pattern up to a size, and the
 transcription to the checker's FS0038 at every site of one pattern and a
-`let!`'s, on a domain of patterns whose names it reads as FCS does), and
+`let!`'s, on a domain of patterns whose names it reads as FCS does; and
+likewise, soundly, a function's or a lambda's parameters), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value

@@ -59,7 +59,7 @@ fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
 }
 
 fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
-    Ok(Params::new(ps))
+    Params::new(ps).map_err(|_| BOUND_TWICE)
 }
 
 /// What lowering a file kept and dropped.
@@ -106,6 +106,28 @@ pub fn lone_binding_pattern<V: Version>(root: &NormalisedRoot) -> L<Pat<V>> {
         return decline("not one binding");
     };
     pat(&b.pat)
+}
+
+/// The parameters of `let g = fun p1 … -> …`, `root`'s one declaration,
+/// lowered alone, with no check of the names they bind: how the tree reads
+/// them wherever they sit.
+pub fn lambda_params<V: Version>(root: &NormalisedRoot) -> L<Vec<Pat<V>>> {
+    let NormalisedRoot::Impl(f) = root else {
+        return decline("signature file");
+    };
+    let [NormalisedModule { decls, .. }] = f.modules.as_slice() else {
+        return decline("file shape");
+    };
+    let [NormalisedDecl::Let { bindings, .. }] = decls.as_slice() else {
+        return decline("not one let");
+    };
+    let [b] = bindings.as_slice() else {
+        return decline("not one binding");
+    };
+    let NormalisedExpr::Lambda { args, .. } = &b.expr else {
+        return decline("not a lambda");
+    };
+    args.iter().map(pat).collect()
 }
 
 fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> {
