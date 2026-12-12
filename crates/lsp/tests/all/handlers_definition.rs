@@ -662,7 +662,7 @@ fn a_source_sync_reaches_every_project_containing_the_file() {
             .parses_for_project(&proj_a, workspace, docs)
             .expect("A parses after the sync")
             .clone();
-        assert!(parses_a.texts[0].contains("after"), "A stale");
+        assert!(parses_a.texts()[0].contains("after"), "A stale");
     }
     {
         let State {
@@ -675,7 +675,7 @@ fn a_source_sync_reaches_every_project_containing_the_file() {
             .parses_for_project(&proj_b, workspace, docs)
             .expect("B parses after the sync")
             .clone();
-        assert!(parses_b.texts[0].contains("after"), "B stale");
+        assert!(parses_b.texts()[0].contains("after"), "B stale");
     }
 }
 

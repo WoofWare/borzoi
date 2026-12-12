@@ -810,7 +810,7 @@ impl UsesProjectOracle {
 
     /// FCS's `uses-project` records for an already-loaded project.
     pub fn uses_project(&mut self, loaded: &LoadedProject) -> Result<String, FcsInvokeError> {
-        self.uses_paths(loaded, &loaded.parses.paths)
+        self.uses_paths(loaded, loaded.parses.paths())
     }
 
     /// FCS's `uses-project` records for `paths`, checked in that order as one
@@ -2972,10 +2972,10 @@ fn visit_project(
         .map_err(|err| (ProjectSkip::FcsInvoke, err.to_string()))?;
     let sources: Vec<(PathBuf, Arc<str>)> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .cloned()
-        .zip(loaded.parses.texts.iter().cloned())
+        .zip(loaded.parses.texts().iter().cloned())
         .collect();
     let fcs = parse_project_uses(&json, &sources)
         .map_err(|err| (ProjectSkip::FcsParse, err.to_string()))?;
@@ -3029,7 +3029,7 @@ fn compare_project_handlers(
     let this_project = path_key(&loaded.project);
     let owned: Vec<bool> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .map(|path| {
             workspace
@@ -3044,13 +3044,13 @@ fn compare_project_handlers(
     };
     let sample_keys: Vec<String> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .map(|path| handler_diff::sample_key(&loaded.project, path))
         .collect();
     let report = handler_diff::compare_handlers(
-        &loaded.parses.paths,
-        &loaded.parses.texts,
+        loaded.parses.paths(),
+        loaded.parses.texts(),
         &owned,
         &sample_keys,
         sample_stride,
@@ -3084,9 +3084,9 @@ fn perturbed_project(
 ) -> handler_diff::PerturbedProject {
     let files: Vec<perturb::Perturbed> = loaded
         .parses
-        .files
+        .files()
         .iter()
-        .zip(&loaded.parses.texts)
+        .zip(loaded.parses.texts())
         .enumerate()
         .map(|(index, (file, text))| {
             // The entry point must stay the last declaration of the last file.
@@ -3106,7 +3106,7 @@ fn perturbed_fcs(
     use handler_diff::{PerturbedError, PerturbedSkip};
     let dir = tempfile::tempdir().map_err(|e| PerturbedSkip::Fcs(e.to_string()))?;
     let mut copies = Vec::new();
-    for (path, file) in loaded.parses.paths.iter().zip(files) {
+    for (path, file) in loaded.parses.paths().iter().zip(files) {
         let relative = path
             .strip_prefix("/")
             .map_err(|_| PerturbedSkip::Fcs(format!("{} is not absolute", path.display())))?;
@@ -3127,7 +3127,7 @@ fn perturbed_fcs(
     let original: HashMap<&Path, &PathBuf> = paths
         .iter()
         .map(PathBuf::as_path)
-        .zip(&loaded.parses.paths)
+        .zip(loaded.parses.paths())
         .collect();
     let respell = |path: &mut PathBuf| {
         if let Some(original) = original.get(path.as_path()) {
@@ -4092,7 +4092,7 @@ pub struct ReverseDivergence {
 /// reads them back.
 fn append_inference_demand_census(path: &Path, loaded: &LoadedProject) {
     use std::io::Write as _;
-    let bytes: Vec<usize> = loaded.parses.texts.iter().map(|t| t.len()).collect();
+    let bytes: Vec<usize> = loaded.parses.texts().iter().map(|t| t.len()).collect();
     let closures = inference_demand_closures(&loaded.resolved);
     let mut rows = String::new();
     for (idx, closure) in closures.iter().enumerate().skip(1) {
@@ -4101,7 +4101,7 @@ fn append_inference_demand_census(path: &Path, loaded: &LoadedProject) {
         rows.push_str(&format!(
             "{}\t{idx}\t{}\t{idx}\t{}\t{prefix_bytes}\t{closure_bytes}\n",
             loaded.project.display(),
-            loaded.parses.paths[idx].display(),
+            loaded.parses.paths()[idx].display(),
             closure.len(),
         ));
     }
@@ -4177,19 +4177,22 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
     let mut comparison = Comparison::default();
     let index_by_path: HashMap<PathBuf, usize> = loaded
         .parses
-        .paths
+        .paths()
         .iter()
         .enumerate()
         .map(|(idx, p)| (path_key(p), idx))
         .collect();
     let mut comparable_fcs_files = Vec::new();
-    let inferred_project =
-        infer_project(&loaded.parses.files, &loaded.resolved, &loaded.assembly_env);
+    let inferred_project = infer_project(
+        loaded.parses.files(),
+        &loaded.resolved,
+        &loaded.assembly_env,
+    );
     // What inference reads of the whole prefix is a fold over the earlier
     // files' declarations (`docs/resolve-what-a-request-reads-plan.md`,
     // Stage 7a): held on every project the gate infers.
     if let Some(divergence) = whole_prefix_facts_divergence(
-        &loaded.parses.files,
+        loaded.parses.files(),
         &loaded.resolved,
         &loaded.assembly_env,
         &inferred_project,
@@ -4219,7 +4222,7 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
                 // the file the same way whichever side named it.
                 path: loaded_idx.map_or_else(
                     || file_uses.path.clone(),
-                    |idx| loaded.parses.paths[idx].clone(),
+                    |idx| loaded.parses.paths()[idx].clone(),
                 ),
                 errors: file_uses.error_diagnostics().cloned().collect(),
             });
@@ -4241,7 +4244,7 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
         };
         comparison.files_compared += 1;
         comparison.compared_files.push(ComparedFile {
-            path: loaded.parses.paths[file_idx].clone(),
+            path: loaded.parses.paths()[file_idx].clone(),
             records: file_uses.uses.len(),
             definitions: file_uses
                 .uses
@@ -4253,7 +4256,7 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
         let rf = loaded.resolved.file(file_idx);
         let (inferred, members) = infer_for_comparison(loaded, &inferred_project, file_idx);
         if let (Some(inferred), Some(impl_file)) =
-            (inferred, loaded.parses.files[file_idx].file.as_impl())
+            (inferred, loaded.parses.files()[file_idx].file.as_impl())
         {
             comparison.inference_census.record(inferred);
             comparison
@@ -4263,7 +4266,7 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
                     rf,
                     &loaded.assembly_env,
                     &PrecedingTypes::default(),
-                    &loaded.parses.files[file_idx].qnof,
+                    &loaded.parses.files()[file_idx].qnof,
                 ));
         }
         let shape = oracle_shape(file_uses);
@@ -4279,7 +4282,7 @@ pub fn compare_project_uses(loaded: &LoadedProject, fcs: &[FileUses]) -> Compari
                 &mut comparison,
             );
             comparison.record(LedgerItem {
-                file: loaded.parses.paths[file_idx].clone(),
+                file: loaded.parses.paths()[file_idx].clone(),
                 range: (u.start, u.end),
                 name: u.name.clone(),
                 outcome,
@@ -4362,7 +4365,7 @@ fn grade_use(
             return ItemOutcome::Deferral {
                 graded,
                 served,
-                cause: DeferralCause::of(loaded.parses.files[file_idx].file.syntax(), rf, range),
+                cause: DeferralCause::of(loaded.parses.files()[file_idx].file.syntax(), rf, range),
             };
         }
         ServedAnswer::Committed(res, surface) => {
@@ -4384,7 +4387,7 @@ fn grade_use(
                         Some((actual_file_idx, def)) => format!(
                             "binder {:?} at {}:{}..{}",
                             def.spelling(&loaded.assembly_env),
-                            loaded.parses.paths[actual_file_idx].display(),
+                            loaded.parses.paths()[actual_file_idx].display(),
                             u32::from(def.range.start()),
                             u32::from(def.range.end())
                         ),
@@ -4430,7 +4433,7 @@ fn served_answer_agrees(
             Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. },
             Ok(expected),
         ) => resolution_def(loaded, file_idx, res).is_some_and(|(actual_file_idx, def)| {
-            path_key(&loaded.parses.paths[actual_file_idx]) == path_key(&expected.file)
+            path_key(&loaded.parses.paths()[actual_file_idx]) == path_key(&expected.file)
                 && range_pair(def.range) == (expected.start, expected.end)
         }),
         (
@@ -4622,9 +4625,9 @@ fn add_unmodelled_binders(
     comparison: &mut Comparison,
 ) {
     let rf = loaded.resolved.file(file_idx);
-    let root = loaded.parses.files[file_idx].file.syntax();
+    let root = loaded.parses.files()[file_idx].file.syntax();
     for binder in unmodelled_binders(rf, root, &oracle_binders(file_uses)) {
-        let path = loaded.parses.paths[file_idx].clone();
+        let path = loaded.parses.paths()[file_idx].clone();
         comparison.record(LedgerItem {
             file: path.clone(),
             range: range_pair(binder.range),
@@ -4710,7 +4713,7 @@ fn add_reverse_divergences(
                     ItemOutcome::UnoracledOrPatternAlias
                 } else {
                     comparison.reverse_divergences.push(ReverseDivergence {
-                        file: loaded.parses.paths[*file_idx].clone(),
+                        file: loaded.parses.paths()[*file_idx].clone(),
                         range: (start, end),
                         actual: resolution_summary(loaded, *file_idx, res),
                         covering_oracles,
@@ -4718,9 +4721,9 @@ fn add_reverse_divergences(
                     ItemOutcome::ReverseDivergence
                 };
             comparison.record(LedgerItem {
-                file: loaded.parses.paths[*file_idx].clone(),
+                file: loaded.parses.paths()[*file_idx].clone(),
                 range: (start, end),
-                name: loaded.parses.texts[*file_idx]
+                name: loaded.parses.texts()[*file_idx]
                     .get(start..end)
                     .unwrap_or("<out of range>")
                     .to_string(),
@@ -4776,7 +4779,7 @@ fn fcs_use_confirms_resolution(
                 return false;
             };
             resolution_def(loaded, file_idx, res).is_some_and(|(actual_file_idx, def)| {
-                path_key(&loaded.parses.paths[actual_file_idx]) == path_key(&expected.file)
+                path_key(&loaded.parses.paths()[actual_file_idx]) == path_key(&expected.file)
                     && range_pair(def.range) == (expected.start, expected.end)
             })
         }
@@ -4873,7 +4876,7 @@ fn resolution_summary(loaded: &LoadedProject, file_idx: usize, res: Resolution) 
                 Some((actual_file_idx, def)) => format!(
                     "project {:?} at {}:{}..{}",
                     def.spelling(&loaded.assembly_env),
-                    loaded.parses.paths[actual_file_idx].display(),
+                    loaded.parses.paths()[actual_file_idx].display(),
                     u32::from(def.range.start()),
                     u32::from(def.range.end())
                 ),
@@ -5069,7 +5072,7 @@ impl TokenExplanation {
 /// already-resolved project — no refetch, no effects.
 pub fn explain_token(loaded: &LoadedProject, file_idx: usize, byte: usize) -> TokenExplanation {
     let file = loaded.resolved.file(file_idx);
-    let text = &loaded.parses.texts[file_idx];
+    let text = &loaded.parses.texts()[file_idx];
     let (token_range, token_text, resolution, resolution_summary) =
         match smallest_resolution_with_range(file, byte) {
             Some((range, res)) => {

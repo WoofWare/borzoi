@@ -1344,7 +1344,7 @@ fn a_guessed_version_is_held_to_the_versions_its_compiler_checks_at() {
                 let mut sema = borzoi::semantic::SemanticState::new();
                 let recovery = sema
                     .parses_for_project(&fsproj, &mut workspace, &borzoi::vfs::Vfs::new())
-                    .map(|parses| parses.files[0].recovery.clone());
+                    .map(|parses| parses.files()[0].recovery.clone());
                 (floor, recovery)
             };
             let facts = SdkLanguageFacts::for_sdk(&compiler.sdk);

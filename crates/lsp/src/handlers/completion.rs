@@ -47,7 +47,6 @@ use borzoi_sema::{
 use lsp_types::{CompletionItem, CompletionParams, CompletionResponse, Position};
 
 use crate::inbox::{Superseded, Watch, never_superseded};
-use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::position_to_offset;
 use crate::server::State;
 
@@ -123,16 +122,12 @@ fn member_candidates(
         return Ok(None);
     };
     let parses = parses.clone();
-    let Some(file_idx) = parses
-        .paths
-        .iter()
-        .position(|p| paths_equal(&lexically_normalize(p), &lexically_normalize(&path)))
-    else {
+    let Some(file_idx) = parses.index_of(&path) else {
         return Ok(None);
     };
     // Completion needs the file's implementation tree; a `.fsi` Compile slot
     // is inert in Stage 1, so decline (no member completion on signatures).
-    let Some(impl_file) = parses.files[file_idx].file.as_impl() else {
+    let Some(impl_file) = parses.files()[file_idx].file.as_impl() else {
         return Ok(None);
     };
 

@@ -55,7 +55,6 @@ use crate::goto_source::{
 use crate::handlers::{
     preferred_uri, range_to_lsp, served_resolution_with_range, smallest_resolution_at,
 };
-use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::position_to_offset;
 use crate::semantic::{ProjectParses, SemanticState};
 use crate::server::State;
@@ -243,7 +242,7 @@ fn project_definition(
         return Ok(None);
     };
     let parses = parses.clone();
-    let Some(file_idx) = find_file_idx(&parses, &path) else {
+    let Some(file_idx) = parses.index_of(&path) else {
         return Ok(None);
     };
     let Some((resolved, _env)) =
@@ -267,7 +266,7 @@ fn project_definition(
             // through to the resolver's verdict.
             // Inference folds the prefix in Compile order (a receiver may be
             // an earlier file's value) and is cached per project.
-            let inferred = match parses.files[file_idx].file.as_impl() {
+            let inferred = match parses.files()[file_idx].file.as_impl() {
                 Some(_) => {
                     semantic.inferred_prefix_watched(&project, file_idx, workspace, docs, watch)?
                 }
@@ -655,18 +654,6 @@ fn location_for_target(target: SourceTarget) -> Option<Location> {
     })
 }
 
-/// Path → index lookup against `parses.paths`. Both sides are normalised
-/// lexically and compared under the platform's filesystem case sensitivity
-/// (same rule [`crate::workspace::Workspace::owning_project`] uses), so a
-/// `lib.fs` cursor lands on a project's `Lib.fs` member on macOS/Windows.
-fn find_file_idx(parses: &ProjectParses, path: &Path) -> Option<usize> {
-    let target = lexically_normalize(path);
-    parses
-        .paths
-        .iter()
-        .position(|p| paths_equal(&lexically_normalize(p), &target))
-}
-
 /// Translate a project-level [`Resolution`] to an LSP [`Location`].
 /// `file_idx` is the cursor's file in `parses` — used so a same-file
 /// [`Resolution::Local`] preserves the *request* URI rather than
@@ -690,7 +677,7 @@ fn location_for_resolution(
             let def = resolved.file(file_idx).def(id);
             Some(Location {
                 uri: request_uri.clone(),
-                range: range_to_lsp(&parses.texts[file_idx], def.range),
+                range: range_to_lsp(&parses.texts()[file_idx], def.range),
             })
         }
         Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
@@ -699,10 +686,10 @@ fn location_for_resolution(
             // at the same path, so a follow-up textDocument/* request keys
             // off the URI the client originally sent. Fall back to
             // constructing a fresh `file://` URI from the path otherwise.
-            let uri = preferred_uri(&parses.paths[other_idx], docs)?;
+            let uri = preferred_uri(&parses.paths()[other_idx], docs)?;
             Some(Location {
                 uri,
-                range: range_to_lsp(&parses.texts[other_idx], def.range),
+                range: range_to_lsp(&parses.texts()[other_idx], def.range),
             })
         }
         // Unreachable: `project_definition` intercepts referenced-assembly

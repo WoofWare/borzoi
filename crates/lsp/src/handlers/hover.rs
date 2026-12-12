@@ -63,7 +63,6 @@ use crate::handlers::{
     smallest_resolution_with_range,
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
-use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::position_to_offset;
 use crate::semantic::{ProjectParses, SemanticState};
 use crate::server::{State, path_extension};
@@ -163,11 +162,7 @@ fn file_prefix(
         return Ok(None);
     };
     let parses = parses.clone();
-    let Some(idx) = parses
-        .paths
-        .iter()
-        .position(|p| paths_equal(&lexically_normalize(p), &lexically_normalize(&path)))
-    else {
+    let Some(idx) = parses.index_of(&path) else {
         return Ok(None);
     };
     // The project's `AssemblyEnv` is an input to inference (Stage 3.3a: a member
@@ -248,7 +243,7 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
     let file = resolved.file(idx);
     // A `.fsi` Compile slot is inert in Stage 1 (no resolutions, no impl
     // tree); the caller classifies a signature buffer single-file.
-    let Some(impl_file) = parses.files[idx].file.as_impl() else {
+    let Some(impl_file) = parses.files()[idx].file.as_impl() else {
         return ProjectClassify::Signature;
     };
     // The explanation must be about the verdict the LSP would *act* on, and
@@ -341,7 +336,7 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     // A `.fsi` Compile slot is inert in Stage 1 (no resolutions, no impl tree
     // to infer over) — decline so the caller's single-file fallback answers
     // for a signature buffer.
-    let impl_file = parses.files[target_file_idx].file.as_impl()?;
+    let impl_file = parses.files()[target_file_idx].file.as_impl()?;
 
     // Inference is folded over the prefix in Compile order (a use of an earlier
     // file's value takes the type that file published) and cached: it enriches
@@ -374,8 +369,14 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
                     _ => None,
                 });
             hover_body(semantic, resolved, file, res, env, ty).map(|mut body| {
-                body.documentation =
-                    source_documentation(&parses.files, resolved, env, target_file_idx, range, res);
+                body.documentation = source_documentation(
+                    parses.files(),
+                    resolved,
+                    env,
+                    target_file_idx,
+                    range,
+                    res,
+                );
                 body
             })
         };

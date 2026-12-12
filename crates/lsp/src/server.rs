@@ -3612,7 +3612,7 @@ mod tests {
                 .semantic
                 .parses_for_project(&proj, &mut state.workspace, &state.docs)
                 .expect("primed parses");
-            assert!(parses.texts[0].contains("disk"));
+            assert!(parses.texts()[0].contains("disk"));
         }
 
         // Overlay a buffer and sync the `.fs` file.
@@ -3628,9 +3628,9 @@ mod tests {
             .parses_for_project(&proj, &mut state.workspace, &state.docs)
             .expect("rebuilt parses");
         assert!(
-            parses.texts[0].contains("buffer") && !parses.texts[0].contains("disk"),
+            parses.texts()[0].contains("buffer") && !parses.texts()[0].contains("disk"),
             "the fold did not see the synced buffer: {:?}",
-            parses.texts[0]
+            parses.texts()[0]
         );
         assert!(
             state.semantic.take_wants_refresh(),

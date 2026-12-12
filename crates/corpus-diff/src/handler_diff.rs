@@ -1775,10 +1775,10 @@ mod tests {
             .expect("loads");
         let sources: Vec<(PathBuf, Arc<str>)> = loaded
             .parses
-            .paths
+            .paths()
             .iter()
             .cloned()
-            .zip(loaded.parses.texts.iter().cloned())
+            .zip(loaded.parses.texts().iter().cloned())
             .collect();
         let mut oracle = crate::UsesProjectOracle::default();
         let fcs = crate::parse_project_uses(

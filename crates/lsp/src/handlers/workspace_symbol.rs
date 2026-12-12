@@ -146,11 +146,11 @@ pub fn handle_watched(
             // URI spellings — defeating the identity dedup and emitting an ugly
             // `…/A/../Shared.fs` Location. `preferred_uri` still prefers an open
             // buffer's own URI when one is path-equal.
-            let path = lexically_normalize(&parses.paths[i]);
+            let path = lexically_normalize(&parses.paths()[i]);
             // A `.fsi` Compile slot has no implementation tree to outline
             // (Stage 1 keeps signature slots inert). Leave it *uncovered* so
             // the single-file fallback below serves an open `.fsi` buffer.
-            let Some(impl_file) = parses.files[i].file.as_impl() else {
+            let Some(impl_file) = parses.files()[i].file.as_impl() else {
                 continue;
             };
             if let Some(uri) = crate::handlers::preferred_uri(&path, &state.docs) {
@@ -158,9 +158,9 @@ pub fn handle_watched(
                     &mut out,
                     &mut seen,
                     &query,
-                    parses.texts[i].as_ref(),
+                    parses.texts()[i].as_ref(),
                     impl_file,
-                    &parses.files[i].recovery,
+                    &parses.files()[i].recovery,
                     &uri,
                 );
             }

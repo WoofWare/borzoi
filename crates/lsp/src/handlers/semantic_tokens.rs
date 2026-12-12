@@ -52,7 +52,6 @@ use lsp_types::{
 };
 
 use crate::inbox::{Superseded, Watch, never_superseded};
-use crate::paths::{lexically_normalize, paths_equal};
 use crate::server::{State, path_extension};
 use std::sync::Arc;
 
@@ -449,11 +448,7 @@ fn project_tokens(
         return Ok(None);
     };
     let parses = parses.clone();
-    let Some(idx) = parses
-        .paths
-        .iter()
-        .position(|p| paths_equal(&lexically_normalize(p), &lexically_normalize(&path)))
-    else {
+    let Some(idx) = parses.index_of(&path) else {
         return Ok(None);
     };
     // The env must be the *exact* one the fold resolved against — a re-fetched
@@ -473,7 +468,7 @@ fn project_tokens(
     // up to it), and any cross-file `Item` it references is declared at an earlier
     // index, so `token_classifier`'s `item_def` lookup stays in-bounds.
     let classify = resolved.token_classifier(idx, &env);
-    Ok(Some(sema_tokens(&parses.texts[idx], classify)))
+    Ok(Some(sema_tokens(&parses.texts()[idx], classify)))
 }
 
 /// Single-file fallback for an orphan / unevaluated-project buffer: resolve the
