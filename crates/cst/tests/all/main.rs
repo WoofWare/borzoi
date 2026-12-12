@@ -28,6 +28,7 @@ mod langversion_gate;
 mod layout_perturbation_sweep;
 mod lexer_diff;
 mod lexer_ident_class_grid;
+mod lexer_numeric_glued_grid;
 mod lexfilter_corpus;
 mod lexfilter_depth;
 mod lexfilter_diff;

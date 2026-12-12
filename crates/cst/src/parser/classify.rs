@@ -25,6 +25,7 @@ use crate::syntax::SyntaxKind;
 pub(super) fn raw_starts_atomic_expr(tok: &Token<'_>) -> bool {
     match tok {
         Token::Int(_)
+        | Token::MalformedNumeric(_)
         | Token::XInt(_)
         | Token::IntSuffixed(_)
         | Token::XIntSuffixed(_)
@@ -238,6 +239,7 @@ pub(super) fn raw_starts_const_payload(tok: &Token<'_>) -> bool {
     matches!(
         tok,
         Token::Int(_)
+            | Token::MalformedNumeric(_)
             | Token::XInt(_)
             | Token::IntSuffixed(_)
             | Token::XIntSuffixed(_)
@@ -287,6 +289,7 @@ pub(super) fn token_is_folded_signed_literal(tok: &Token<'_>) -> bool {
     matches!(
         tok,
         Token::Int(t)
+        | Token::MalformedNumeric(t)
             | Token::XInt(t)
             | Token::IntSuffixed(t)
             | Token::XIntSuffixed(t)
@@ -848,7 +851,7 @@ pub(super) fn raw_starts_postfix_app_head(tok: &Token<'_>) -> bool {
 /// "Unexpected integer literal in type arguments"), so it is excluded here.
 pub(super) fn token_is_int32_exponent(tok: &Token<'_>) -> bool {
     match tok {
-        Token::Int(_) | Token::XInt(_) => true,
+        Token::Int(_) | Token::XInt(_) | Token::MalformedNumeric(_) => true,
         Token::IntSuffixed(text) | Token::XIntSuffixed(text) => {
             matches!(classify_suffixed_int(text), Ok(SyntaxKind::INT32_LIT))
         }
@@ -865,6 +868,8 @@ pub(super) fn token_is_int32_exponent(tok: &Token<'_>) -> bool {
 pub(super) fn int32_exponent_is_zero(tok: &Token<'_>) -> bool {
     let text = match tok {
         Token::Int(t) | Token::XInt(t) | Token::IntSuffixed(t) | Token::XIntSuffixed(t) => *t,
+        // FCS reads a malformed literal as the `INT32` 0.
+        Token::MalformedNumeric(_) => return true,
         _ => return false,
     };
     let (_, body) = split_fold_sign(text);

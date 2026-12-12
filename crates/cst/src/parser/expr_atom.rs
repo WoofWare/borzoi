@@ -2933,6 +2933,11 @@ impl<'src> Parser<'src> {
                 }
                 self.bump_into(SyntaxKind::INT32_LIT);
             }
+            // FCS's malformed numeric literal is the `INT32` 0; its FS1156 is
+            // a lexical diagnostic (`malformed_numeric_diagnostics`).
+            Some((Ok(FilteredToken::Raw(Token::MalformedNumeric(_))), _)) => {
+                self.bump_into(SyntaxKind::INT32_LIT);
+            }
             Some((Ok(FilteredToken::Raw(Token::True | Token::False)), _)) => {
                 self.bump_into(SyntaxKind::BOOL_LIT);
             }
@@ -3561,7 +3566,7 @@ impl<'src> Parser<'src> {
         // non-int32 suffix (`1L` int64, `1u` uint32, …) is a different int type,
         // which FCS rejects here (FS0010).
         let is_int32 = |t: Option<Token>| match t {
-            Some(Token::Int(_) | Token::XInt(_)) => true,
+            Some(Token::Int(_) | Token::XInt(_) | Token::MalformedNumeric(_)) => true,
             Some(Token::IntSuffixed(s) | Token::XIntSuffixed(s)) => {
                 matches!(classify_suffixed_int(s), Ok(SyntaxKind::INT32_LIT))
             }
@@ -3742,7 +3747,6 @@ impl<'src> Parser<'src> {
                 self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
                 self.bump_into(SyntaxKind::HIGH_PRECEDENCE_PAREN_APP_TOK);
                 let _ = self.parse_atomic_expr_head();
-                self.check_adjacent_malformed_numeric();
                 self.builder.finish_node();
                 ends = EndsInAdjacentApp::Yes;
             } else if self.peek_high_precedence_brack_app() {
@@ -3832,6 +3836,7 @@ impl<'src> Parser<'src> {
             Some((
                 Ok(FilteredToken::Raw(
                     Token::Int(_)
+                        | Token::MalformedNumeric(_)
                         | Token::IntSuffixed(_)
                         | Token::XInt(_)
                         | Token::XIntSuffixed(_)

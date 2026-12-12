@@ -205,7 +205,9 @@ fn classify(token: &Token<'_>) -> Option<Hl> {
         // trailing `..` range operator; `highlights` intercepts it to colour
         // only the digits, so this arm is the (graceful) fallback.
         XInt(_) | XIntSuffixed(_) | XIEEE32(_) | XIEEE64(_) | IntSuffixed(_) | BigNum(_)
-        | Decimal(_) | Float32(_) | Float64(_) | IntDotDot(_) | Int(_) => Hl::Number,
+        | Decimal(_) | Float32(_) | Float64(_) | IntDotDot(_) | Int(_) | MalformedNumeric(_) => {
+            Hl::Number
+        }
 
         // The generic operator-char run: `|>`, `>>`, `+`, custom operators.
         // The *fixed* operator/punctuation tokens (`->`, `=`, `<`, brackets, …)

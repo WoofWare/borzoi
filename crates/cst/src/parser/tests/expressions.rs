@@ -3228,6 +3228,40 @@ fn cons_field_set_reaches_ast() {
     assert_eq!(g.field_num(), Some(1), "field number is 1");
 }
 
+/// A malformed field number is FCS's `INT32` 0, with FS1156, whatever its
+/// spelling would decode to were it well formed: `0x_1` is not `0x1`.
+#[test]
+fn malformed_cons_field_number_is_zero() {
+    use crate::syntax::{AstNode, Expr, ImplFile, ModuleDecl};
+    for (source, malformed) in [
+        ("let f c = c.( :: ).0x_1\n", 19..23),
+        ("let f c = c.( :: ).1_\n", 19..21),
+        ("let f c = c.( :: ).0b1_1z\n", 19..25),
+        // The sign folds into the token, and FS1156 is over the lexeme alone.
+        ("let f c = c.( :: ). +1_\n", 21..23),
+        ("let f c = c.( :: ). -1foo\n", 21..25),
+    ] {
+        let parse = parse(source);
+        assert!(
+            parse.errors.iter().any(|e| e.span == malformed
+                && e.message.starts_with("This is not a valid numeric literal")),
+            "{source:?}: FS1156 over {malformed:?}: {:?}",
+            parse.errors
+        );
+        assert_lossless(source, &parse);
+        let file = ImplFile::cast(parse.root.clone()).expect("ImplFile");
+        let module = file.modules().next().expect("module");
+        let ModuleDecl::Let(let_decl) = module.decls().next().expect("a decl") else {
+            panic!("{source:?}: expected a LET_DECL");
+        };
+        let binding = let_decl.bindings().next().expect("a binding");
+        let Some(Expr::LibraryOnlyFieldGet(g)) = binding.expr() else {
+            panic!("{source:?}: a cons-field get, got {:?}", binding.expr());
+        };
+        assert_eq!(g.field_num(), Some(0), "{source:?}: field number is 0");
+    }
+}
+
 /// A *signed* field number is not a cons-field access: `cons.( :: ).-1` lexes
 /// the `.-` as a single operator token (not `DOT` then a sign-folded int), so
 /// the `.( :: ).<int>` lookahead declines — no `LIBRARY_ONLY_FIELD_GET_EXPR`,

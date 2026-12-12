@@ -3378,8 +3378,11 @@ fn normalise_rational_const(r: &RationalConst) -> NormalisedRationalConst {
 
 /// Decode a measure-exponent `INT32_LIT` token text to `i32`, honouring a
 /// [`sign_fold`](borzoi_cst::parser)-merged `-`. Mirrors the
-/// `INT32_LIT` arm of [`normalise_const_lit`].
+/// `INT32_LIT` arm of [`normalise_const_lit`], the malformed literal included.
 fn decode_rational_int(text: &str) -> i32 {
+    if borzoi_cst::lexer::is_malformed_numeric(text) {
+        return 0;
+    }
     let (minus, body) = split_num_sign(text);
     let v = decode_int_body(body) as u32 as i32;
     if minus { v.wrapping_neg() } else { v }
@@ -4285,6 +4288,10 @@ pub fn normalise_const_lit(lit: &SyntaxToken) -> NormalisedConst {
     // token-layer fold. The sign never reaches the *unsigned* kinds — the
     // fold pass excludes unsigned suffixes — so those arms stay magnitude-only.
     match lit.kind() {
+        // FCS reads the malformed literal (FS1156) as the `INT32` 0.
+        SyntaxKind::INT32_LIT if borzoi_cst::lexer::is_malformed_numeric(text) => {
+            NormalisedConst::Int32(0)
+        }
         SyntaxKind::INT32_LIT => {
             let (minus, body) = split_num_sign(text);
             let v = decode_int_body(body) as u32 as i32;
