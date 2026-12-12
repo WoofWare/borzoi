@@ -167,10 +167,12 @@ impl ReferencedAssemblyProjection {
 /// under the implementation grammar, a `.fsi` under the signature grammar
 /// ([`SourceFile`]), and each entry carries its
 /// [`QualifiedNameOfFile`](borzoi_sema::QualifiedNameOfFile) (the sig ↔ impl
-/// pairing key, computed over the whole Compile order). A file that couldn't
-/// be read or didn't parse to its grammar's root is omitted; the file's index
-/// in `files`/`paths`/`texts` is therefore not necessarily its index in the
-/// original `items` list (D5 "under-resolve, never wrong").
+/// pairing key, computed over the whole Compile order). No item is omitted:
+/// `build_parses` pushes one entry per item or refuses the whole project
+/// with a [`FoldRefusal`] (an unreadable item, a parser panic, a parse whose
+/// root is not its grammar's, a tree a doubted language version may change),
+/// so an item's index in `files`/`paths`/`texts` is its index in
+/// `ParsedProject.items`.
 ///
 /// `texts` is also what makes a cached `ProjectParses` checkable: each is the
 /// [`Vfs`]'s own allocation for its item, so
