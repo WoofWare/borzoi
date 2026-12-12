@@ -82,6 +82,7 @@ crates/cst/tests/all/parser_diff_recovery.rs	pending	3
 crates/cst/tests/all/parser_diff_seq_separators.rs	pending	3
 crates/cst/tests/all/parser_diff_srtp_support_matrix.rs	pending	3
 crates/cst/tests/all/parser_diff_successive_args.rs	pending	3
+crates/cst/tests/all/parser_diff_unclosed_begin_grid.rs	not-applicable	a closed table of the bodies, trailers and preceding lines around an unclosed `begin`, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_unfinished.rs	pending	3
 crates/cst/tests/all/parser_ifdef.rs	pending	3
 crates/cst/tests/all/parser_panic_sweep.rs	pending	3

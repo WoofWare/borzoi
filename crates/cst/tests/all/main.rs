@@ -118,6 +118,7 @@ mod parser_diff_typar_intersection;
 mod parser_diff_type_app_expr;
 mod parser_diff_type_relation;
 mod parser_diff_types;
+mod parser_diff_unclosed_begin_grid;
 mod parser_diff_underscore_pat;
 mod parser_diff_unfinished;
 mod parser_diff_when_constraints;
