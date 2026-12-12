@@ -34,7 +34,14 @@
 //! is strictly worse than a failure: a run that stops is diagnosable, one that
 //! hangs is not. [`BoundedCommand`] therefore runs every child under a deadline,
 //! and that deadline covers *collecting the output*, not merely the child's exit —
-//! see its docs for why the difference matters.
+//! see its docs for why the difference matters. [`ResidentChild`] bounds each
+//! request to a child that outlives one, and kills it on any failure.
+//!
+//! **Reaping.** A child is killed by its process id, then waited for. Both
+//! are sound only while the child is this process's own, unreaped: so
+//! everything here assumes the process does not ignore `SIGCHLD`, nothing
+//! else in it reaps children, and a killed child becomes waitable promptly.
+//! #1462 tracks enforcing that.
 
 use std::fmt;
 use std::io::{self, Read, Write};
@@ -45,6 +52,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub mod frame;
+mod resident;
+
+pub use resident::{MOST_DEADLINE, ResidentChild, ResidentFailure};
 
 /// The process-global spawn critical section. See the module docs: it must be the
 /// only one in the process, or it is not an exclusion at all.

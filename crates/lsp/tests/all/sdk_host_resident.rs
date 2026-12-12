@@ -1,0 +1,271 @@
+//! `borzoi::sdk_host::ResidentHostfxr`, the resident accelerator, held to a
+//! fresh `borzoi::sdk_host::ask_hostfxr` helper over the devshell's own
+//! hostfxr: generated installs and working directories asked in a mixed
+//! order, each answer equal to the fresh helper's, all of them from one
+//! server and none from a fallback.
+//!
+//! Then the slot's lifecycle: a library replaced or rewritten is loaded
+//! again, a second library takes the slot, a dead server or one whose
+//! response cannot be read is dropped and the fresh helper answers, and
+//! the next ask gets a new server rather than a stale response.
+//!
+//! macOS and Linux only: the server is.
+#![cfg(any(target_os = "macos", target_os = "linux"))]
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrAnswer, ResidentHostfxr, ask_hostfxr};
+
+use crate::common::host_fs;
+use crate::common::hostfxr::{helper, real_hostfxr};
+use crate::sdk_host_serve::{
+    CASES, Case, Rng, behaving, case, fixed, hostpolicy, named, scratch, simple_question, threaded,
+};
+
+/// Each generated question, and each fixed one, asked three times in a
+/// shuffled order, is answered exactly as a fresh helper answers it. Every
+/// answer comes from the one server: one spawn and no fallback, so an
+/// accelerator that fell back each time, or answered a question with
+/// another's answer, fails.
+#[test]
+fn the_accelerator_answers_as_a_fresh_helper_does() {
+    let (_dir, scratch) = scratch();
+    let real = real_hostfxr();
+    let mut rng = Rng(0x5eed_1456);
+    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(&scratch);
+    for index in 0..CASES {
+        let case = case(&scratch, index, &mut rng);
+        let fresh = ask_hostfxr(helper(), &real, &case.root, &case.working)
+            .expect("a fresh helper answers");
+        cases.push((case, fresh));
+    }
+    let mut order: Vec<usize> = (0..cases.len()).flat_map(|i| [i, i, i]).collect();
+    for i in (1..order.len()).rev() {
+        order.swap(i, rng.below(i + 1));
+    }
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    assert_eq!(resident.server_id(), None, "no server before the first ask");
+    for (asked, &index) in order.iter().enumerate() {
+        let (case, expected) = &cases[index];
+        assert_eq!(
+            resident.ask(&real, &case.root, &case.working).as_ref(),
+            Ok(expected),
+            "ask {asked} (case {index})"
+        );
+    }
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+}
+
+/// A writable copy of the library `of` at `path`, put there by a rename, so
+/// it is a new file wherever one stood.
+fn place_copy(of: &Path, path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let staged = path.with_extension("staged");
+    std::fs::copy(of, &staged).unwrap();
+    std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&staged, path).unwrap();
+}
+
+/// A library replaced at its path is loaded again: once a library with no
+/// `hostfxr_resolve_sdk2` stands there, the answer is the fresh helper's
+/// `Err`, not the old server's answer; once a hostfxr stands there again, a
+/// new server answers.
+#[test]
+fn a_replaced_library_is_loaded_again() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = simple_question(&scratch);
+    let library = scratch.join(HOSTFXR_LIBRARY);
+    place_copy(&real_hostfxr(), &library);
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer.clone()));
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer.clone()));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+    place_copy(&hostpolicy(), &library);
+    let asked = resident.ask(&library, &root, &working);
+    assert!(
+        matches!(&asked, Err(why) if why.contains("dlsym")),
+        "{asked:?}"
+    );
+    assert_eq!((resident.spawns(), resident.fallbacks()), (2, 1));
+    place_copy(&real_hostfxr(), &library);
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (3, 1));
+}
+
+/// A library rewritten in place, its inode kept, is loaded again: its
+/// mtime moved.
+#[test]
+fn a_library_rewritten_in_place_is_loaded_again() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = simple_question(&scratch);
+    let library = scratch.join(HOSTFXR_LIBRARY);
+    place_copy(&real_hostfxr(), &library);
+    let inode = |path: &Path| {
+        use std::os::unix::fs::MetadataExt;
+        host_fs::metadata(path).unwrap().ino()
+    };
+    let before = inode(&library);
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer.clone()));
+    std::fs::write(&library, host_fs::read(real_hostfxr()).unwrap()).unwrap();
+    host_fs::set_modified(
+        &library,
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000),
+    )
+    .unwrap();
+    assert_eq!(inode(&library), before, "the rewrite kept the inode");
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (2, 0));
+}
+
+/// One server at a time: asking about a second library replaces the
+/// first's server, and asking about the first again replaces it back.
+#[test]
+fn one_library_holds_the_slot_at_a_time() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = simple_question(&scratch);
+    let real = real_hostfxr();
+    let link = scratch.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    for (spawns, library) in [(1, &real), (1, &real), (2, &link), (3, &real)] {
+        assert_eq!(resident.ask(library, &root, &working), Ok(answer.clone()));
+        assert_eq!((resident.spawns(), resident.fallbacks()), (spawns, 0));
+    }
+}
+
+/// A server killed between asks is dropped: the fresh helper answers, and
+/// the next ask gets a new server.
+#[test]
+fn a_dead_server_is_dropped() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = simple_question(&scratch);
+    let library = real_hostfxr();
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer.clone()));
+    let id = resident.server_id().expect("a server is running");
+    // SAFETY: `kill` is handed the id of a child this process spawned and
+    // has not reaped.
+    assert_eq!(unsafe { libc::kill(id as libc::pid_t, libc::SIGKILL) }, 0);
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer.clone()));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
+    assert_eq!(resident.server_id(), None);
+    assert_eq!(resident.ask(&library, &root, &working), Ok(answer));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (2, 1));
+}
+
+/// A server whose response cannot be read is dropped: the fresh helper
+/// answers (here a script, which as a fresh helper fails at once), and the
+/// next ask gets a new server, never the well-formed `/stale` answer the old
+/// one would have written next. The helper is a script that, as a server,
+/// answers its first request with a payload no server writes, and its
+/// second with an answer naming `/stale`.
+#[test]
+fn a_server_whose_response_cannot_be_read_is_dropped() {
+    use borzoi::sdk_host::{Recorder, encode_answer};
+    use borzoi::spawn::frame;
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, scratch) = scratch();
+    let unreadable = scratch.join("unreadable");
+    std::fs::write(&unreadable, frame::encode(b"X\0\0\0\0").unwrap()).unwrap();
+    let mut recorder = Recorder::new();
+    recorder.record(0, Some(b"/stale"));
+    recorder.record(3, Some(b"valid"));
+    let stale = scratch.join("stale");
+    let answer = encode_answer(&recorder.finish(0).unwrap()).unwrap();
+    std::fs::write(&stale, frame::encode(&answer).unwrap()).unwrap();
+    // A request for `/` and `/` is a frame of two one-byte fields
+    // (4 + 2 * (4 + 1) bytes).
+    let script = scratch.join("helper.sh");
+    std::fs::write(
+        &script,
+        format!(
+            "#!/bin/sh\n\
+             [ \"$1\" = __hostfxr-serve ] || exit 1\n\
+             /usr/bin/head -c 14 >/dev/null; /bin/cat '{unreadable}'\n\
+             /usr/bin/head -c 14 >/dev/null; /bin/cat '{stale}'\n\
+             /bin/sleep 30\n",
+            unreadable = unreadable.display(),
+            stale = stale.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut resident = ResidentHostfxr::new(script);
+    let library = real_hostfxr();
+    for asks in 1..=2 {
+        let asked = resident.ask(&library, Path::new("/"), Path::new("/"));
+        assert!(asked.is_err(), "ask {asks}: {asked:?}");
+        assert_eq!(resident.server_id(), None);
+        assert_eq!((resident.spawns(), resident.fallbacks()), (asks, asks));
+    }
+}
+
+/// A server that gives a reason rather than an answer is dropped, and the
+/// fresh helper answers: here for a library that starts a thread when
+/// loaded, which the server does not fork for and the helper calls.
+#[test]
+fn a_server_that_gives_a_reason_is_dropped() {
+    let (_dir, scratch) = scratch();
+    let threaded = threaded(&scratch);
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    let asked = resident.ask(&threaded, Path::new("/"), Path::new("/"));
+    assert_eq!(asked, Ok(named("/threaded")));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
+    assert_eq!(resident.server_id(), None);
+}
+
+/// A library whose stamp cannot be read is asked of no server: the fresh
+/// helper answers.
+#[test]
+fn a_library_that_cannot_be_stamped_is_asked_fresh() {
+    let (_dir, scratch) = scratch();
+    let missing = scratch.join("no-such-library");
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    let asked = resident.ask(&missing, Path::new("/"), Path::new("/"));
+    assert!(
+        matches!(&asked, Err(why) if why.contains("dlopen")),
+        "{asked:?}"
+    );
+    assert_eq!((resident.spawns(), resident.fallbacks()), (0, 1));
+}
+
+/// The server runs as the fresh helper does: from `/`, with an empty
+/// environment.
+#[test]
+fn the_server_runs_as_the_helper_does() {
+    let (_dir, scratch) = scratch();
+    let behaving = behaving(&scratch);
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    let asked = resident.ask(&behaving, Path::new("/report"), Path::new("/"));
+    assert_eq!(asked, Ok(named("/ok")));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+}
+
+/// Relative paths are asked of no server, which would read them from its
+/// own directory: the fresh helper refuses them.
+#[test]
+fn a_relative_path_is_asked_of_no_server() {
+    let real = real_hostfxr();
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    for (library, exe_dir, working_dir) in [
+        (Path::new("lib"), Path::new("/"), Path::new("/")),
+        (real.as_path(), Path::new("r"), Path::new("/")),
+        (real.as_path(), Path::new("/"), Path::new("w")),
+    ] {
+        let asked = resident.ask(library, exe_dir, working_dir);
+        assert!(
+            matches!(&asked, Err(why) if why.contains("relative")),
+            "{asked:?}"
+        );
+    }
+    assert_eq!(resident.spawns(), 0);
+    let mut resident = ResidentHostfxr::new(PathBuf::from("helper"));
+    let asked = resident.ask(&real, Path::new("/"), Path::new("/"));
+    assert!(
+        matches!(&asked, Err(why) if why.contains("relative")),
+        "{asked:?}"
+    );
+    assert_eq!(resident.spawns(), 0);
+}

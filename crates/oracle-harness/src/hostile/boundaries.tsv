@@ -146,6 +146,7 @@ crates/lsp/tests/all/parser_corpus_sweep.rs	pending	3
 crates/lsp/tests/all/path_equal_buffers.rs	draws	path_equal_buffers_source=source
 crates/lsp/tests/all/project_check_records.rs	draws	project_check_requests=wire
 crates/lsp/tests/all/restore_hostile_config_matrix.rs	pending	3
+crates/lsp/tests/all/sdk_host_resident.rs	not-applicable	draws the resident server generator's installs and global.json layouts (sdk_host_serve.rs) to hold the accelerator to a fresh helper; it adds no input of its own beyond the library's path and stamp, which its lifecycle tests vary by hand
 crates/lsp/tests/all/sdk_host_serve.rs	not-applicable	generates SDK installs and global.json layouts to hold the resident hostfxr server to a fresh helper over the same paths; a path reaches the server only as bytes in a request, whose round trip for arbitrary bytes the codec's in-memory generator grades, and what hostfxr makes of a name is the same code in both, which is what is compared
 crates/lsp/tests/all/sdk_resolution_exactness_diff.rs	pending	3
 crates/lsp/tests/all/served_reference_grid.rs	not-applicable	crosses each reference diagnostic with every state of the closed reference-verdict enum, one witness project per state whose verdict is asserted first; the enum is the dimension, and the routes by which MSBuild input reaches each state are the msbuild reference differentials'

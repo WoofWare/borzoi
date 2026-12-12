@@ -1,8 +1,10 @@
 //! What a `libhostfxr`'s `hostfxr_resolve_sdk2` hands back: [`ask_hostfxr`]
 //! calls it in a helper process and reads its answer off the wire. The same
 //! helper binary also serves the question resident ([`SERVE_SUBCOMMAND`]),
-//! over the wire `serve` describes. Nothing calls either yet: SDK
-//! discovery's cross-check (#1455) will.
+//! over the wire `serve` describes, and [`ResidentHostfxr`] asks such a
+//! server, falling back to `ask_hostfxr` wherever it does not answer
+//! (`resident`'s module docs). Nothing calls either yet: SDK discovery's
+//! cross-check (#1455) will.
 //!
 //! ## Asking
 //!
@@ -59,7 +61,10 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
+mod resident;
 mod serve;
+
+pub use resident::{ResidentHostfxr, SERVER_ASK};
 
 pub use serve::{
     CALL_BOUND, REASON_LIMIT, RESPONSE_LIMIT, SERVE_SUBCOMMAND, Served, encode_answer,
