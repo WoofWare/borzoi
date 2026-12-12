@@ -56,13 +56,19 @@
 //! nothing follows it. Values cannot break the framing, whatever bytes they
 //! hold.
 
-use std::ffi::{CStr, CString, OsStr};
+#[cfg(unix)]
+use std::ffi::OsStr;
+use std::ffi::{CStr, CString};
+#[cfg(unix)]
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
+#[cfg(unix)]
 use std::process::Command;
+#[cfg(unix)]
 use std::time::Duration;
 
 /// How long the helper may take before [`ask_hostfxr`] gives up.
+#[cfg(unix)]
 const HELPER_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The subcommand a helper binary runs its hostfxr helper under.
@@ -90,11 +96,23 @@ pub fn ask_hostfxr(
     exe_dir: &HostfxrPath,
     working_dir: &HostfxrPath,
 ) -> Result<HostfxrAnswer, String> {
-    if cfg!(not(unix)) {
-        return Err(
-            "hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned(),
-        );
+    #[cfg(not(unix))]
+    {
+        let _ = (helper, library, exe_dir, working_dir);
+        Err("hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned())
     }
+    #[cfg(unix)]
+    ask_on_unix(helper, library, exe_dir, working_dir)
+}
+
+/// [`ask_hostfxr`], on Unix, where a [`HostfxrPath`]'s bytes are an argument.
+#[cfg(unix)]
+fn ask_on_unix(
+    helper: &Path,
+    library: &HostfxrPath,
+    exe_dir: &HostfxrPath,
+    working_dir: &HostfxrPath,
+) -> Result<HostfxrAnswer, String> {
     if !helper.is_absolute() {
         return Err(format!("the helper {} is relative", helper.display()));
     }
@@ -171,6 +189,7 @@ impl HostfxrPath {
     }
 
     /// The path, as an argument.
+    #[cfg(unix)]
     pub fn as_os_str(&self) -> &OsStr {
         OsStr::from_bytes(self.0.to_bytes())
     }
