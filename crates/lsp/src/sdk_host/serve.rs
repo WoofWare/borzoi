@@ -1,6 +1,9 @@
 //! The wire of the resident hostfxr server, [`SERVE_SUBCOMMAND`]
 //! (`hostfxr_helper.rs`), which loads a library once and answers each
-//! request as a fresh [`super::ask_hostfxr`] helper would, in a fork.
+//! request as a fresh [`super::ask_hostfxr`] helper would, in a fork. That
+//! is not claimed where a file hostfxr reads resolves into the reading
+//! process's own namespace (`/dev/fd/N`, `/proc/self/*`, …): there no answer
+//! is the right one (#1499).
 //!
 //! Requests and responses travel in [`borzoi_spawn::frame`]s, one response
 //! to each request, in order. A request ([`encode_request`]) is two fields,

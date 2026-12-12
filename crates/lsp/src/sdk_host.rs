@@ -34,6 +34,14 @@
 //! environment is trusted as the `dotnet` they run (#1304), and the known
 //! ways it can differ are #1436.
 //!
+//! Nor is any answer claimed where a file hostfxr reads (a workspace's
+//! `global.json`, or another under the working directory or the install)
+//! resolves into the reading process's own namespace: `/dev/fd/N`,
+//! `/dev/std*`, `/proc/self/*` or `/proc/<its pid>/*`. There the answer
+//! depends on which process asks (a helper and the resident server's fork
+//! hold different descriptors, as would the user's `dotnet`), so no answer
+//! is the right one (#1499, under #1304).
+//!
 //! ## The answer on the wire
 //!
 //! [`Recorder::record`]`(key, value)`, once for each value
