@@ -1359,11 +1359,19 @@ impl<'src> Parser<'src> {
     }
 
     /// `true` if the current token heads a keyword construct that FCS's grammar
-    /// has only at `declExpr` level ([`decl_expr_keyword`]). Each is dispatched
+    /// has only at `declExpr` level and whose diagnostic after a prefix goes to
+    /// [`AfterPrefixSink::Errors`] ([`decl_expr_keyword`]). Each is dispatched
     /// from [`Self::parse_minus_expr`], so the Pratt loop would otherwise take
     /// it as a `minusExpr` LHS.
+    ///
+    /// An [`AfterPrefixSink::Reports`] keyword is not asked about here. Its
+    /// tree is the one built without knowing the keyword, and refusing its
+    /// `<-` would move the recovery that follows.
     pub(super) fn at_decl_expr_construct_head(&self) -> bool {
-        matches!(self.peek(), Some((Ok(tok), _)) if decl_expr_keyword(tok).is_some())
+        matches!(
+            self.peek(),
+            Some((Ok(tok), _)) if decl_expr_keyword(tok) == Some(AfterPrefixSink::Errors)
+        )
     }
 
     /// `true` if the current filtered token can lead a fresh expression
@@ -1628,9 +1636,10 @@ pub(super) enum AfterPrefixSink {
     /// keeps where it keeps one main loses (#1486). FCS's recovery there is
     /// its LALR `recover`, and modelling it is #1493.
     Errors,
-    /// `Parser::reports` ([`Reports`]), which the
-    /// parser cannot read back: the diagnostic only reports, and the tree is
-    /// the one built without it.
+    /// `Parser::reports` ([`Reports`]), which the parser cannot read back.
+    /// Nothing else about the parse asks about these keywords either (the `<-`
+    /// guard, [`Parser::at_decl_expr_construct_head`], does not), so the tree
+    /// is the one the parser builds without knowing them.
     Reports,
 }
 
@@ -1653,6 +1662,16 @@ pub(super) enum AfterPrefixSink {
 /// ([`Parser::maybe_warn_keyword_after_prefix`]); both ask this one function,
 /// so the two cannot disagree about which keywords these are.
 pub(super) fn decl_expr_keyword(tok: &FilteredToken<'_>) -> Option<AfterPrefixSink> {
+    let sink = decl_expr_keyword_sink(tok);
+    #[cfg(test)]
+    if sink == Some(AfterPrefixSink::Reports) && super::IGNORE_REPORTED_KEYWORDS.get() {
+        return None;
+    }
+    sink
+}
+
+/// [`decl_expr_keyword`], but for its test-only switch.
+fn decl_expr_keyword_sink(tok: &FilteredToken<'_>) -> Option<AfterPrefixSink> {
     if DualKeyword::lambda_head(tok).is_some() {
         return Some(AfterPrefixSink::Errors);
     }

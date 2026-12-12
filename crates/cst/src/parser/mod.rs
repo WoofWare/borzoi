@@ -1557,10 +1557,11 @@ const TREE_HEIGHT_STOP: usize = MAX_TREE_HEIGHT - 64;
 
 #[cfg(test)]
 thread_local! {
-    /// Test-only: whether [`Reports::push`] drops each report, so a test can
-    /// compare the tree built with the reports against the tree built
-    /// without them (`tests/report_only.rs`).
-    static SUPPRESS_REPORTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test-only: whether [`decl_expr_keyword`] treats each
+    /// [`AfterPrefixSink::Reports`] keyword as any other token, so a test can
+    /// compare the tree the parser builds knowing them against the tree it
+    /// builds without (`tests/report_only.rs`).
+    static IGNORE_REPORTED_KEYWORDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(test)]

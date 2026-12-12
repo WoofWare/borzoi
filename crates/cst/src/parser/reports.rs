@@ -17,10 +17,6 @@ pub(super) struct Reports(Vec<ParseError>);
 impl Reports {
     /// Record a report.
     pub(super) fn push(&mut self, report: ParseError) {
-        #[cfg(test)]
-        if super::SUPPRESS_REPORTS.get() {
-            return;
-        }
         self.0.push(report);
     }
 

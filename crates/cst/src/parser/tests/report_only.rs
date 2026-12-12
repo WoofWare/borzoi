@@ -1,17 +1,20 @@
-//! A report never changes the tree: the tree built with the reports is the
-//! tree built with them dropped unpushed ([`SUPPRESS_REPORTS`]). The reports
-//! are the "`kw` cannot appear directly after a prefix operator" diagnostics
-//! for the keywords [`decl_expr_keyword`] sends to
-//! [`AfterPrefixSink::Reports`], so the cells put each of those keywords
-//! directly after each prefix, in each place an expression sits, laid out at
-//! each module nesting with each kind of follower at each indentation.
+//! The keywords whose diagnostic after a prefix is a report
+//! ([`AfterPrefixSink::Reports`]) never change the tree: the tree the parser
+//! builds knowing them is the tree it builds treating them as any other token
+//! ([`IGNORE_REPORTED_KEYWORDS`]). That covers both paths that ask about such
+//! a keyword: the "`kw` cannot appear directly after a prefix operator" report
+//! and the `<-` guard. So the cells put each of those keywords after each
+//! prefix or none, with and without a `<-` after it, in each place an
+//! expression sits, laid out at each module nesting with each kind of
+//! follower at each indentation.
 
 use super::*;
 
-/// What comes before the keyword: each `minusExpr` prefix of FCS's grammar,
-/// glued and spaced, and two prefixes in a row (the prefixes of
-/// `tests/all/parser_diff_prefix_yield_grid.rs`).
+/// What comes before the keyword: nothing, and each `minusExpr` prefix of
+/// FCS's grammar, glued and spaced, and two prefixes in a row (the prefixes
+/// of `tests/all/parser_diff_prefix_yield_grid.rs`).
 const PREFIXES: &[&str] = &[
+    "",
     "-",
     "- ",
     "+",
@@ -33,26 +36,32 @@ const PREFIXES: &[&str] = &[
 ];
 
 /// Each keyword whose diagnostic is a report ([`AfterPrefixSink::Reports`]),
-/// alone and in a complete form. [`reported_keywords_are_the_report_sink`]
+/// alone and in its complete forms. [`reported_keywords_are_the_report_sink`]
 /// holds this list to the classifier.
 const KEYWORDS: &[(&str, &[&str])] = &[
     ("let!", &[" x = y in x"]),
     ("use", &[" x = y in x"]),
     ("use!", &[" x = y in x"]),
-    ("do", &[" x"]),
+    ("do", &[" x", " x done"]),
     ("do!", &[" x"]),
     ("extern", &[" int f()"]),
 ];
 
-/// The hole the prefixed keyword goes in.
+/// What follows the keyword's expression: nothing, or a `<-` assignment to
+/// it, plain or typed, which FCS refuses for a `declExpr`.
+const TAILS: &[&str] = &["", " <- 1", " : int <- 1"];
+
+/// The hole the keyword's expression goes in.
 const HOLE: &str = "@";
 
 /// Where the expression sits on its line: a module-level expression, a `let`
-/// body, a parenthesised argument, a computation expression, and an infix
-/// operand (the places of `parser_diff_prefix_yield_grid`).
+/// body, in parentheses, a parenthesised argument, a computation expression,
+/// and an infix operand (the places of `parser_diff_prefix_yield_grid`, and
+/// parentheses).
 const HOSTS: &[&str] = &[
     "@",
     "let a = @",
+    "let a = (@)",
     "let a = f (@)",
     "let a = seq { @ }",
     "let a = x + @",
@@ -94,15 +103,16 @@ fn contexts() -> Vec<String> {
     out
 }
 
-/// Parse `source` with the report-only diagnostics dropped unpushed.
-fn parse_without_reports(source: &str) -> Parse {
+/// Parse `source` with the [`AfterPrefixSink::Reports`] keywords treated as
+/// any other token.
+fn parse_ignoring_reported_keywords(source: &str) -> Parse {
     struct Restore;
     impl Drop for Restore {
         fn drop(&mut self) {
-            SUPPRESS_REPORTS.set(false);
+            IGNORE_REPORTED_KEYWORDS.set(false);
         }
     }
-    SUPPRESS_REPORTS.set(true);
+    IGNORE_REPORTED_KEYWORDS.set(true);
     let _restore = Restore;
     parse(source)
 }
@@ -110,7 +120,7 @@ fn parse_without_reports(source: &str) -> Parse {
 const AFTER_PREFIX: &str = "cannot appear directly after a prefix operator";
 
 #[test]
-fn report_only_diagnostics_never_change_the_tree() {
+fn reported_keywords_never_change_the_tree() {
     let contexts = contexts();
     let mut cells = 0;
     let mut reported = 0;
@@ -121,24 +131,30 @@ fn report_only_diagnostics_never_change_the_tree() {
         for prefix in PREFIXES {
             for (keyword, bodies) in KEYWORDS {
                 for body in std::iter::once(&"").chain(bodies.iter()) {
-                    let source = context.replace(HOLE, &format!("{prefix}{keyword}{body}"));
-                    cells += 1;
-                    let with = parse(&source);
-                    if !with.errors.iter().any(|e| e.message.contains(AFTER_PREFIX)) {
-                        continue;
-                    }
-                    reported += 1;
-                    contexts_reported.insert(context.as_str());
-                    let without = parse_without_reports(&source);
-                    assert!(
-                        !without
+                    for tail in TAILS {
+                        let source =
+                            context.replace(HOLE, &format!("{prefix}{keyword}{body}{tail}"));
+                        cells += 1;
+                        let knowing = parse(&source);
+                        if knowing
                             .errors
                             .iter()
-                            .any(|e| e.message.contains(AFTER_PREFIX)),
-                        "the suppressed parse of {source:?} still reports a keyword after a prefix",
-                    );
-                    if debug_tree(&with.root) != debug_tree(&without.root) {
-                        differ.push(source);
+                            .any(|e| e.message.contains(AFTER_PREFIX))
+                        {
+                            reported += 1;
+                            contexts_reported.insert(context.as_str());
+                        }
+                        let ignoring = parse_ignoring_reported_keywords(&source);
+                        assert!(
+                            !ignoring
+                                .errors
+                                .iter()
+                                .any(|e| e.message.contains(AFTER_PREFIX)),
+                            "ignoring the reported keywords, {source:?} still reports one",
+                        );
+                        if debug_tree(&knowing.root) != debug_tree(&ignoring.root) {
+                            differ.push(source);
+                        }
                     }
                 }
             }
@@ -155,8 +171,8 @@ fn report_only_diagnostics_never_change_the_tree() {
     );
     assert!(
         differ.is_empty(),
-        "{} of the {reported} cells (of {cells}) that report a keyword after a prefix \
-         build another tree without the report:\n{}",
+        "{} of {cells} cells ({reported} of which report a keyword after a prefix) build \
+         another tree when the parser ignores the reported keywords:\n{}",
         differ.len(),
         differ
             .iter()
@@ -205,7 +221,7 @@ fn do_after_prefix_keeps_the_next_declaration() {
 fn reported_keywords_are_the_report_sink() {
     let reported = |keyword: &str| {
         let source = format!("let v = - {keyword}\n");
-        parse_without_reports(&source)
+        parse_ignoring_reported_keywords(&source)
             .errors
             .iter()
             .all(|e| !e.message.contains(AFTER_PREFIX))

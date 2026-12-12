@@ -1461,6 +1461,8 @@
 "let v = f (use! x = y in x <- 1)\nlet after = 2\n" | FCS accepts, we reject, losing ["Let@0"]
 "let v = f (use! x = y in x)\n" | FCS accepts, we reject, losing ["Let@0"]
 "let v = f (use! x = y in x)\nlet after = 2\n" | FCS accepts, we reject, losing ["Let@0"]
+"let v = let! x = y in x : int <- 1\n" | FCS rejects, we accept
+"let v = let! x = y in x : int <- 1\nlet after = 2\n" | FCS rejects, we accept
 "let v = seq { % let }\nlet after = 2\n" | both reject, recovery outside-damage 1/1/3, losing ["Let@22"]
 "let v = seq { % let! x = y in x : int <- 1 }\n" | both reject, recovery outside-damage 0/0/2, losing ["Let@0"]
 "let v = seq { % let! x = y in x : int <- 1 }\nlet after = 2\n" | both reject, recovery outside-damage 0/0/2 beyond-fcs:1, losing ["Let@0"]
@@ -1784,6 +1786,8 @@
 "let v = seq { downcast use! x = y in x <- 1 }\nlet after = 2\n" | both reject, recovery outside-damage 0/0/2 beyond-fcs:1, losing ["Let@0"]
 "let v = seq { downcast use! x = y in x }\n" | both reject, recovery outside-damage 0/0/2, losing ["Let@0"]
 "let v = seq { downcast use! x = y in x }\nlet after = 2\n" | both reject, recovery outside-damage 0/0/2 beyond-fcs:1, losing ["Let@0"]
+"let v = seq { let! x = y in x : int <- 1 }\n" | FCS rejects, we accept
+"let v = seq { let! x = y in x : int <- 1 }\nlet after = 2\n" | FCS rejects, we accept
 "let v = seq { upcast -let }\nlet after = 2\n" | both reject, recovery outside-damage 1/1/3, losing ["Let@28"]
 "let v = seq { upcast -let! x = y in x : int <- 1 }\n" | both reject, recovery outside-damage 0/0/2, losing ["Let@0"]
 "let v = seq { upcast -let! x = y in x : int <- 1 }\nlet after = 2\n" | both reject, recovery outside-damage 0/0/2 beyond-fcs:1, losing ["Let@0"]
@@ -1822,6 +1826,8 @@
 "let v = seq { upcast use! x = y in x <- 1 }\nlet after = 2\n" | both reject, recovery outside-damage 0/0/2 beyond-fcs:1, losing ["Let@0"]
 "let v = seq { upcast use! x = y in x }\n" | both reject, recovery outside-damage 0/0/2, losing ["Let@0"]
 "let v = seq { upcast use! x = y in x }\nlet after = 2\n" | both reject, recovery outside-damage 0/0/2 beyond-fcs:1, losing ["Let@0"]
+"let v = seq { use! x = y in x : int <- 1 }\n" | FCS rejects, we accept
+"let v = seq { use! x = y in x : int <- 1 }\nlet after = 2\n" | FCS rejects, we accept
 "let v = upcast -let! x = y in x : int <- 1\n" | both reject, recovery divergent 1/2/2 at:module[0]/Expr@0,module[0]/Let@0, losing ["Let@0"]
 "let v = upcast -let! x = y in x : int <- 1\nlet after = 2\n" | both reject, recovery divergent 2/3/3 at:module[0]/Expr@0,module[0]/Let@0, losing ["Let@0"]
 "let v = upcast -let! x = y in x <- 1\n" | both reject, recovery divergent 1/2/2 at:module[0]/Expr@0,module[0]/Let@0, losing ["Let@0"]
@@ -1858,6 +1864,10 @@
 "let v = upcast use! x = y in x <- 1\nlet after = 2\n" | both reject, recovery divergent 2/3/3 at:module[0]/Expr@0,module[0]/Let@0, losing ["Let@0"]
 "let v = upcast use! x = y in x\n" | both reject, recovery divergent 1/2/2 at:module[0]/Expr@0,module[0]/Let@0, losing ["Let@0"]
 "let v = upcast use! x = y in x\nlet after = 2\n" | both reject, recovery divergent 2/3/3 at:module[0]/Expr@0,module[0]/Let@0, losing ["Let@0"]
+"let v = use! x = y in x : int <- 1\n" | FCS rejects, we accept
+"let v = use! x = y in x : int <- 1\nlet after = 2\n" | FCS rejects, we accept
+"let! x = y in x : int <- 1\n" | FCS rejects, we accept
+"let! x = y in x : int <- 1\nlet after = 2\n" | FCS rejects, we accept
 "module M\nextern int f() in x : int <- 1\nlet after = 1\n" | both reject, recovery divergent 1/1/2 beyond-fcs:1 at:module[0]/Expr@9,module[0]/Let@9, losing ["Expr@9"]
 "module M\nextern int f() in x : int <- 1\nlet after = 1\nlet after = 2\n" | both reject, recovery divergent 1/1/2 beyond-fcs:2 at:module[0]/Expr@9,module[0]/Let@9, losing ["Expr@9"]
 "module M\nextern int f() in x <- 1\nlet after = 1\n" | both reject, recovery divergent 1/1/2 at:module[0]/Expr@9,module[0]/Let@9, losing ["Expr@9"]
@@ -1870,6 +1880,10 @@
 "module M\nfun <- 1\nlet after = 1\nlet after = 2\n" | both reject, recovery divergent 2/2/4 at:module[0]/Expr@9, losing ["Expr@13"]
 "module M\nfun\nlet after = 1\n" | both reject, recovery divergent 0/0/3 at:module[0]/Expr@9, losing ["Expr@13"]
 "module M\nfun\nlet after = 1\nlet after = 2\n" | both reject, recovery divergent 1/1/4 at:module[0]/Expr@9, losing ["Expr@13"]
+"module M\nlet! x = y in x : int <- 1\nlet after = 1\n" | FCS rejects, we accept
+"module M\nlet! x = y in x : int <- 1\nlet after = 1\nlet after = 2\n" | FCS rejects, we accept
+"module M\nuse! x = y in x : int <- 1\nlet after = 1\n" | FCS rejects, we accept
+"module M\nuse! x = y in x : int <- 1\nlet after = 1\nlet after = 2\n" | FCS rejects, we accept
 "module [<A(extern int f() in x <- 1)>] M\n" | FCS accepts, we reject
 "module [<A(extern int f() in x <- 1)>] M\nlet after = 2\n" | FCS accepts, we reject
 "module [<A(extern int f() in x)>] M\n" | FCS accepts, we reject
@@ -1886,3 +1900,5 @@
 "module [<A(use! x = y in x <- 1)>] M\nlet after = 2\n" | FCS accepts, we reject
 "module [<A(use! x = y in x)>] M\n" | FCS accepts, we reject
 "module [<A(use! x = y in x)>] M\nlet after = 2\n" | FCS accepts, we reject
+"use! x = y in x : int <- 1\n" | FCS rejects, we accept
+"use! x = y in x : int <- 1\nlet after = 2\n" | FCS rejects, we accept
