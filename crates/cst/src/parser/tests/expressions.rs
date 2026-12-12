@@ -3237,6 +3237,9 @@ fn malformed_cons_field_number_is_zero() {
         ("let f c = c.( :: ).0x_1\n", 19..23),
         ("let f c = c.( :: ).1_\n", 19..21),
         ("let f c = c.( :: ).0b1_1z\n", 19..25),
+        // The sign folds into the token, and FS1156 is over the lexeme alone.
+        ("let f c = c.( :: ). +1_\n", 21..23),
+        ("let f c = c.( :: ). -1foo\n", 21..25),
     ] {
         let parse = parse(source);
         assert!(

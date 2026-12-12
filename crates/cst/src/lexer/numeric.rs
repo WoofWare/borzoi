@@ -94,12 +94,15 @@ pub(super) fn numeric_lexeme(text: &str) -> (Token<'_>, usize) {
     (token, len)
 }
 
-/// Whether `text` is, whole, the malformed literal: a numeric token's text
-/// that FCS reads as the `INT32` 0 with FS1156, whatever it would decode to
-/// were it well formed (`0x_1` is not `0x1`).
-pub(crate) fn is_malformed_numeric(text: &str) -> bool {
-    text.as_bytes().first().is_some_and(u8::is_ascii_digit)
-        && scan_numeric(text) == (NumericKind::Malformed, text.len())
+/// Whether `text`, a numeric literal's text with any sign the parser folded
+/// into it, is the malformed literal, whole: FCS reads it as the `INT32` 0
+/// with FS1156, whatever its spelling would decode to were it well formed
+/// (`0x_1` is not `0x1`, and `-1foo` is not -1). Every decoder of an
+/// `INT32_LIT`'s text asks this first.
+pub fn is_malformed_numeric(text: &str) -> bool {
+    let unsigned = text.strip_prefix(['+', '-']).unwrap_or(text);
+    unsigned.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && scan_numeric(unsigned) == (NumericKind::Malformed, unsigned.len())
 }
 
 /// The numeric lexeme at the start of `text`, which opens with an ASCII digit:

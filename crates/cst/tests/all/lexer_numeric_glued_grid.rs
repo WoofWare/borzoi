@@ -373,7 +373,11 @@ enum CellGrade {
 }
 
 /// Hold one cell to FCS: its reading ([`Lexed`]), its parse verdict, every
-/// diagnostic by span and severity, and the tree when FCS reports no error.
+/// diagnostic by span and severity (as many of each as FCS reports), and the
+/// tree where FCS accepts the cell or reads a malformed literal in it, the
+/// recovered tree included, in which that literal is FCS's `INT32` 0. A tree
+/// FCS recovers from another error (a character no token takes after a
+/// well-formed literal) is the parser's recovery to grade, not this claim's.
 ///
 /// `digit_shape` is the span of the literal and its glued shape where that
 /// shape opens with a non-ASCII `\Nd` digit. A cell where FCS's own reading
@@ -422,7 +426,6 @@ fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGra
         .collect();
     for d in [&mut fcs_diags, &mut our_diags] {
         d.sort_by(|a, b| (a.0.start, a.0.end, &a.1).cmp(&(b.0.start, b.0.end, &b.1)));
-        d.dedup();
     }
     if our_diags != fcs_diags {
         return Err(format!(
@@ -430,7 +433,7 @@ fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGra
              {fcs_diags:?}"
         ));
     }
-    if !fcs_rejects {
+    if !fcs_rejects || !theirs.malformed.is_empty() {
         let fcs = normalised_ast::normalise_fcs_dump(&json);
         let rust = normalised_ast::normalise_parse(&parse);
         if rust != fcs {
@@ -525,5 +528,44 @@ fn diff_numeric_glued_identifier_grid() {
          non-ASCII digits, but of {} cells {malformed} were malformed, {rejected} rejected, \
          {accepted} accepted and {known} digit continuations",
         cells.len(),
+    );
+}
+
+/// The malformed literal wherever our tree decodes a numeric literal's value,
+/// against FCS's `INT32` 0: a constant, a constant with a folded sign, a
+/// cons-field number with and without one, and a measure exponent, each
+/// spelled with an empty radix body, a separator, an exponent with no digits
+/// and a glued identifier.
+#[test]
+fn diff_malformed_literal_values() {
+    const SPELLINGS: &[&str] = &["0x", "0b", "0x_1", "1_", "1e", "1foo"];
+    let mut sources = Vec::new();
+    for s in SPELLINGS {
+        sources.push(format!("let x = {s}\n"));
+        sources.push(format!("let x = -{s}\n"));
+        sources.push(format!("let x = +{s}\n"));
+        sources.push(format!("let f c = c.( :: ).{s}\n"));
+        sources.push(format!("let f c = c.( :: ). -{s}\n"));
+        sources.push(format!("let f c = c.( :: ). +{s}\n"));
+        sources.push(format!("[<Measure>] type m\nlet x = 1.0<m^{s}>\n"));
+        sources.push(format!("[<Measure>] type m\nlet x = 1.0<m^-{s}>\n"));
+    }
+    let graded = crate::common::par_map(sources.len(), |i| grade_cell(&sources[i], None));
+    let mut failures = Vec::new();
+    for (source, result) in sources.iter().zip(graded) {
+        match result {
+            Ok(CellGrade::Graded {
+                malformed: true, ..
+            }) => {}
+            Ok(_) => failures.push(format!("{source:?}: FCS reads no malformed literal here")),
+            Err(e) => failures.push(e),
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} malformed-literal sources diverge from FCS:\n{}",
+        failures.len(),
+        sources.len(),
+        failures.join("\n"),
     );
 }
