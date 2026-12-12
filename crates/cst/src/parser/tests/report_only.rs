@@ -119,56 +119,89 @@ fn parse_ignoring_reported_keywords(source: &str) -> Parse {
 
 const AFTER_PREFIX: &str = "cannot appear directly after a prefix operator";
 
-#[test]
-fn reported_keywords_never_change_the_tree() {
-    let contexts = contexts();
-    let mut cells = 0;
-    let mut reported = 0;
-    let mut contexts_reported = std::collections::BTreeSet::new();
-    let mut differ = Vec::new();
-    for context in &contexts {
-        assert!(context.contains(HOLE), "{context:?} has no hole");
-        for prefix in PREFIXES {
-            for (keyword, bodies) in KEYWORDS {
-                for body in std::iter::once(&"").chain(bodies.iter()) {
-                    for tail in TAILS {
-                        let source =
-                            context.replace(HOLE, &format!("{prefix}{keyword}{body}{tail}"));
-                        cells += 1;
-                        let knowing = parse(&source);
-                        if knowing
+/// What one context's cells found ([`sweep_context`]).
+#[derive(Default)]
+struct Swept {
+    cells: usize,
+    /// The cells that report a keyword after a prefix.
+    reported: usize,
+    /// The cells whose two trees differ.
+    differ: Vec<String>,
+}
+
+/// Every cell of one context: each prefix, keyword, body and tail in its hole.
+fn sweep_context(context: &str) -> Swept {
+    assert!(context.contains(HOLE), "{context:?} has no hole");
+    let mut swept = Swept::default();
+    for prefix in PREFIXES {
+        for (keyword, bodies) in KEYWORDS {
+            for body in std::iter::once(&"").chain(bodies.iter()) {
+                for tail in TAILS {
+                    let source = context.replace(HOLE, &format!("{prefix}{keyword}{body}{tail}"));
+                    swept.cells += 1;
+                    let knowing = parse(&source);
+                    if knowing
+                        .errors
+                        .iter()
+                        .any(|e| e.message.contains(AFTER_PREFIX))
+                    {
+                        swept.reported += 1;
+                    }
+                    let ignoring = parse_ignoring_reported_keywords(&source);
+                    assert!(
+                        !ignoring
                             .errors
                             .iter()
-                            .any(|e| e.message.contains(AFTER_PREFIX))
-                        {
-                            reported += 1;
-                            contexts_reported.insert(context.as_str());
-                        }
-                        let ignoring = parse_ignoring_reported_keywords(&source);
-                        assert!(
-                            !ignoring
-                                .errors
-                                .iter()
-                                .any(|e| e.message.contains(AFTER_PREFIX)),
-                            "ignoring the reported keywords, {source:?} still reports one",
-                        );
-                        if debug_tree(&knowing.root) != debug_tree(&ignoring.root) {
-                            differ.push(source);
-                        }
+                            .any(|e| e.message.contains(AFTER_PREFIX)),
+                        "ignoring the reported keywords, {source:?} still reports one",
+                    );
+                    if !knowing.root.structurally_eq(&ignoring.root) {
+                        swept.differ.push(source);
                     }
                 }
             }
         }
     }
+    swept
+}
+
+#[test]
+fn reported_keywords_never_change_the_tree() {
+    let contexts = contexts();
+    // The switch is per thread, so each worker parses with its own.
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let chunk = contexts.len().div_ceil(threads);
+    let swept: Vec<(&String, Swept)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = contexts
+            .chunks(chunk)
+            .map(|chunk| {
+                scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|context| (context, sweep_context(context)))
+                        .collect::<Vec<_>>()
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().expect("a sweep worker panicked"))
+            .collect()
+    });
+    assert_eq!(swept.len(), contexts.len());
+    let cells: usize = swept.iter().map(|(_, s)| s.cells).sum();
+    let reported: usize = swept.iter().map(|(_, s)| s.reported).sum();
     // Every context put some keyword directly after a prefix.
-    let unreported: Vec<&String> = contexts
+    let unreported: Vec<&String> = swept
         .iter()
-        .filter(|c| !contexts_reported.contains(c.as_str()))
+        .filter(|(_, s)| s.reported == 0)
+        .map(|(c, _)| *c)
         .collect();
     assert!(
         unreported.is_empty(),
         "no cell of these contexts reported a keyword after a prefix: {unreported:?}",
     );
+    let differ: Vec<&String> = swept.iter().flat_map(|(_, s)| &s.differ).collect();
     assert!(
         differ.is_empty(),
         "{} of {cells} cells ({reported} of which report a keyword after a prefix) build \
