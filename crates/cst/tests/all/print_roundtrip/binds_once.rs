@@ -1428,24 +1428,32 @@ fn collect(p: &P, out: &mut BTreeSet<String>, rules: Rules) {
 /// see how many names the declaration around it has drawn.
 ///
 /// Which number matters only through the `_argN` the parameters draw, and
-/// those collide only with an `_argK` the parameters spell. The parameters
-/// draw at most one name a node, `D` in all, so a count of draws `d` puts a
-/// draw on `K` only when `K - D <= d < K`. No draws is tried, and every
-/// such `d` for every `K` that follows `_arg` anywhere in the parameters'
-/// `Debug` text, which holds each of their identifiers; a `K` read where no
-/// name is spelled only adds counts to try, and one past `usize` is never
-/// drawn.
+/// those meet only an `_argK` the parameters spell. From the largest such
+/// `K` on, every count draws past all of them and reads the parameters
+/// alike, which the assertion checks against a count past every draw; so
+/// every count up to that `K` is tried, at a cost linear in it. Each `K` is
+/// read after `_arg` anywhere in the parameters' `Debug` text, which holds
+/// each of their identifiers; a `K` read where no name is spelled only adds
+/// counts to try, and one past `usize` is never drawn.
 fn reference_params_may_bind_twice(params: &[&P]) -> bool {
     let draws: usize = params.iter().map(|p| size(p)).sum();
     let text = format!("{params:?}");
-    let spelled = text.split("_arg").skip(1).filter_map(|after| {
-        let digits = after.bytes().take_while(u8::is_ascii_digit).count();
-        after[..digits].parse::<usize>().ok()
-    });
-    let counts = spelled.flat_map(|k| k.saturating_sub(draws)..k);
-    std::iter::once(0)
-        .chain(counts)
-        .any(|drawn| reference_params_bind_twice(params, drawn, FCS_RULES))
+    let last = text
+        .split("_arg")
+        .skip(1)
+        .filter_map(|after| {
+            let digits = after.bytes().take_while(u8::is_ascii_digit).count();
+            after[..digits].parse::<usize>().ok()
+        })
+        .max()
+        .unwrap_or(0);
+    let past = reference_params_bind_twice(params, last, FCS_RULES);
+    assert_eq!(
+        past,
+        reference_params_bind_twice(params, last.saturating_add(draws + 1), FCS_RULES),
+        "two counts past every spelled `_argK` read {params:?} apart"
+    );
+    past || (0..last).any(|drawn| reference_params_bind_twice(params, drawn, FCS_RULES))
 }
 
 /// Whether the tree refuses `params` as parameters.
@@ -1507,6 +1515,30 @@ fn every_spelled_draw_is_reached() {
             assert!(params_refused(&params), "admitted: {params:?}");
         }
     }
+}
+
+/// A draw that misses every spelled `_argK` leaves one more name taken than
+/// a draw onto one, so `()` takes a larger `unitVar`: after one draw, the
+/// parameters `(One _arg1) () unitVar2` give `()` the name `unitVar2`, which
+/// the last parameter binds again, where after none `()` takes `unitVar1`.
+#[test]
+fn a_draw_past_every_spelled_name_is_tried() {
+    let one = ctor("One", vec![name("_arg1")]);
+    let unit_var = name("unitVar2");
+    let params = [&one, &Pat::Const(Const::Unit), &unit_var];
+    assert!(
+        !reference_params_bind_twice(&params, 0, FCS_RULES),
+        "refused after no draws: {params:?}"
+    );
+    assert!(
+        reference_params_bind_twice(&params, 1, FCS_RULES),
+        "admitted after one draw: {params:?}"
+    );
+    assert!(
+        reference_params_may_bind_twice(&params),
+        "the reference never draws past `_arg1`: {params:?}"
+    );
+    assert!(params_refused(&params), "admitted: {params:?}");
 }
 
 #[test]
