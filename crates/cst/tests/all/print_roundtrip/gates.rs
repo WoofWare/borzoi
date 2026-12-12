@@ -175,12 +175,10 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
             gate_is_exact::<V5_0>(
                 LanguageFeature::AndBang,
                 &let_x(computation(Comp {
-                    init: vec![CompItem::LetBang(LetBang::new(
-                        Available,
-                        var("x"),
-                        name("a"),
-                        vec![and],
-                    ))],
+                    init: vec![CompItem::LetBang(
+                        LetBang::new(Available, var("x"), name("a"), vec![and])
+                            .expect("names bound once"),
+                    )],
                     last: ret(),
                 })),
             )

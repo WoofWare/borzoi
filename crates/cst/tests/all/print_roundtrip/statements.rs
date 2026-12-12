@@ -295,7 +295,7 @@ fn bodies<V: Version, K: Context>() -> Vec<Comp<V, K>> {
             }]);
         }
         for ands in ands {
-            let bang = LetBang::new(gate, var("x"), name("v"), ands);
+            let bang = LetBang::new(gate, var("x"), name("v"), ands).expect("names bound once");
             out.push(then(CompItem::LetBang(bang), r()));
         }
         for name in use_names() {

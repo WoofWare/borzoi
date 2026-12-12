@@ -290,9 +290,12 @@ fn as_alias<V: Version>(pat: BoxedStrategy<Pat<V>>) -> BoxedStrategy<AsAlias<V>>
     }
 }
 
-/// A pattern at a site of one pattern.
+/// A pattern the tree admits at a site of one pattern: one binding no name
+/// twice.
 fn linear_pat<V: Version>() -> BoxedStrategy<LinearPat<V>> {
-    pat().prop_map(LinearPat::new).boxed()
+    pat()
+        .prop_filter_map("a name bound twice", |p| LinearPat::new(p).ok())
+        .boxed()
 }
 
 /// One to `max` parameters.
@@ -302,7 +305,7 @@ fn params<V: Version>(max: usize) -> BoxedStrategy<Params<V>> {
         .boxed()
 }
 
-fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
+pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     let leaf = prop_oneof![
         1 => Just(Pat::Wildcard),
         4 => long_ident().prop_map(Pat::Name),
@@ -670,8 +673,10 @@ fn comp<V: Version, K: Context>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<C
                     1,
                     bang.map(|gate| {
                         (pat(), e.clone(), ands)
-                            .prop_map(move |(pat, value, ands)| {
-                                CompItem::LetBang(LetBang::new(gate, pat, value, ands))
+                            .prop_filter_map("a name bound twice", move |(pat, value, ands)| {
+                                LetBang::new(gate, pat, value, ands)
+                                    .ok()
+                                    .map(CompItem::LetBang)
                             })
                             .boxed()
                     }),

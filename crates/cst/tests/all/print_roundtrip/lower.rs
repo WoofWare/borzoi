@@ -51,8 +51,11 @@ fn decline<T>(what: &'static str) -> L<T> {
     Err(Decline(what))
 }
 
+/// What the tree refuses of a pattern site that binds a name twice (FS0038).
+pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
+
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
-    Ok(LinearPat::new(pat(p)?))
+    LinearPat::new(pat(p)?).map_err(|_| BOUND_TWICE)
 }
 
 fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
@@ -84,6 +87,25 @@ pub fn lower_file_strict<V: Version>(root: &NormalisedRoot) -> L<ImplFile<V>> {
         Some(&d) => Err(d),
         None => Ok(file),
     }
+}
+
+/// The pattern of `let (p) = …`, `root`'s one declaration, lowered alone,
+/// with no check of the names it binds: how the tree reads `p` wherever it
+/// sits.
+pub fn lone_binding_pattern<V: Version>(root: &NormalisedRoot) -> L<Pat<V>> {
+    let NormalisedRoot::Impl(f) = root else {
+        return decline("signature file");
+    };
+    let [NormalisedModule { decls, .. }] = f.modules.as_slice() else {
+        return decline("file shape");
+    };
+    let [NormalisedDecl::Let { bindings, .. }] = decls.as_slice() else {
+        return decline("not one let");
+    };
+    let [b] = bindings.as_slice() else {
+        return decline("not one binding");
+    };
+    pat(&b.pat)
 }
 
 fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> {
@@ -1126,12 +1148,10 @@ fn comp_binding<V: Version, Ctx: Context>(
                     })
                 })
                 .collect::<L<Vec<_>>>()?;
-            CompItem::LetBang(LetBang::new(
-                bang::<Ctx>()?,
-                pat(&first.pat)?,
-                expr(&first.expr)?,
-                ands,
-            ))
+            CompItem::LetBang(
+                LetBang::new(bang::<Ctx>()?, pat(&first.pat)?, expr(&first.expr)?, ands)
+                    .map_err(|_| BOUND_TWICE)?,
+            )
         }
         _ => return decline("comp: binding keyword"),
     })
