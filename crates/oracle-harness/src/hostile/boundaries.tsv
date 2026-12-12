@@ -46,6 +46,7 @@ crates/cst/src/directives/expr.rs	pending	3
 crates/cst/src/directives/line.rs	pending	3
 crates/cst/src/directives/line_store.rs	pending	3
 crates/cst/src/language_version.rs	pending	3
+crates/cst/src/lexer/numeric.rs	not-applicable	holds the numeric scanner to its own set-based reference over strings of the characters the numeric rules of lex.fsl are spelled in, after a literal of each shape; both read one string and nothing else, so no hostile name, path, file state, environment or wire value reaches them, and what FCS reads of those strings is lexer_numeric_glued_grid's to grade
 crates/cst/src/lexfilter/position_tests.rs	pending	3
 crates/cst/src/lexfilter/undentation_tests.rs	pending	3
 crates/cst/src/parser/tests/expressions.rs	pending	3
@@ -61,6 +62,7 @@ crates/cst/tests/all/langversion_gate.rs	pending	3
 crates/cst/tests/all/layout_perturbation_sweep.rs	pending	3
 crates/cst/tests/all/lexer_diff.rs	pending	3
 crates/cst/tests/all/lexer_ident_class_grid.rs	not-applicable	its domain is closed and swept whole: every non-ASCII BMP scalar value, and one character of each general category, beside a one-letter identifier in a fixed set of one-line contexts; the classes it grades are of single characters, so no hostile name, path, file state, environment or wire value reaches them, and hostile source text (directives, line ends, bytes around the lines), which moves no identifier boundary, is the lexer, lex-filter and parser harnesses' to grade
+crates/cst/tests/all/lexer_numeric_glued_grid.rs	not-applicable	its domain is closed and generated whole: every string of up to three characters over the alphabet the numeric rules of lex.fsl are spelled in after a digit, and up to two after a literal of each longer shape, every non-ASCII BMP scalar value after a digit, and a literal of each numeric rule beside a character of each general category in one one-line context; a numeric lexeme ends on its own line, so no hostile name, path, file state, environment or wire value reaches it, and hostile source text around the line, which moves no numeric boundary, is the lexer, lex-filter and parser harnesses' to grade
 crates/cst/tests/all/line_index.rs	pending	3
 crates/cst/tests/all/line_table_reference.rs	pending	3
 crates/cst/tests/all/nullness_gate.rs	pending	3
@@ -82,11 +84,13 @@ crates/cst/tests/all/parser_diff_recovery.rs	pending	3
 crates/cst/tests/all/parser_diff_seq_separators.rs	pending	3
 crates/cst/tests/all/parser_diff_srtp_support_matrix.rs	pending	3
 crates/cst/tests/all/parser_diff_successive_args.rs	pending	3
+crates/cst/tests/all/parser_diff_unclosed_begin_grid.rs	not-applicable	a closed table of the bodies, trailers and preceding lines around an unclosed `begin`, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_unfinished.rs	pending	3
 crates/cst/tests/all/parser_ifdef.rs	pending	3
 crates/cst/tests/all/parser_panic_sweep.rs	pending	3
 crates/cst/tests/all/parser_tree_height.rs	pending	3
 crates/cst/tests/all/preprocessor_queried_symbols.rs	not-applicable	relates two preprocessings of one generated text under two symbol sets that agree on the names the first queried; the claim is over the generator's closed language of directive sources, so no value is drawn from a hostile alphabet, and hostile source text, which the lexer and parser read, is their harnesses' to grade
+crates/cst/tests/all/print_roundtrip/binds_once.rs	not-applicable	its inputs are every tree pattern of a closed grammar up to a size over a closed pool of names, and the round trip's generated patterns, graded against a reference with no text; its FCS cells are those patterns printed at a closed list of sites, each F# text the tree lowers and FCS checks, so a mutated cell would grade the parser that reads it, whose source mutations are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/duplicates.rs	not-applicable	its inputs are typed borzoi-print trees, a closed table of declaration kinds paired in each container and lists drawn over a closed pool of names, and the text graded is what the printer writes for them, so a mutated file would grade no printing; the source mutations of the parser that reads such text are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/generate.rs	pending	3
 crates/cst/tests/all/print_roundtrip/mod.rs	pending	3
@@ -117,7 +121,7 @@ crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
-crates/lsp/src/sdk_host/tests.rs	not-applicable	an in-memory codec: its generators are keys, byte-arbitrary values at the buffer's edges, and arbitrary or damaged byte strings, graded against the recorder that produces them; no name, file, environment or process boundary is crossed
+crates/lsp/src/sdk_host/tests.rs	not-applicable	an in-memory codec and path parser: its generators are keys, byte-arbitrary values at the buffer's edges, arbitrary or damaged byte strings, graded against the recorder that produces them, and byte strings at the edges of a path's checks, graded against a model of them; no name, file, environment or process boundary is crossed
 crates/lsp/src/semantic.rs	pending	3
 crates/lsp/src/server.rs	draws	uri_classifier_names=name
 crates/lsp/src/uri.rs	pending	3
@@ -275,6 +279,7 @@ crates/oracle-harness/src/mutants.rs	not-applicable	the generator draws cargo-mu
 crates/oracle-harness/src/odd_entry.rs	pending	2
 crates/oracle-harness/src/project_graph.rs	pending	2
 crates/oracle-harness/src/repetition_shapes.rs	pending	3
+crates/oracle-harness/src/temp_root.rs	not-applicable	its grid is the check's whole domain, enumerated: every searched name, as each kind of entry a lookup sees, at each height in or above the root, reached directly and through a link either way; the subject is an in-repo harness check of the temporary directory our tests run under, in our developer and CI environments only (AGENTS.md, in-repo tooling)
 crates/oracle-harness/src/xml_pump.rs	pending	3
 crates/sema/src/assembly_env.rs	pending	3
 crates/sema/src/assembly_env/type_index.rs	pending	3
@@ -385,4 +390,5 @@ crates/sema/tests/all/uses_census.rs	pending	3
 crates/sema/tests/all/value_access_open_grid.rs	pending	3
 crates/sema/tests/all/walk_cost_scaling.rs	pending	3
 crates/sema/tests/all/walk_stack_bound.rs	pending	3
+crates/spawn/src/frame/tests.rs	not-applicable	an in-memory codec: its generators are payload sequences (lengths at the header's byte boundaries and the cap among them), cut points, lengths over the cap, damaged valid streams and the chunking and interruption of reads, graded against the encoder that produces them; no name, file, environment or process boundary is crossed
 crates/verdict/tests/laws.rs	not-applicable	the exhaustive laws of an in-memory type, over every value, cause and function of a finite domain and every way a collection reads; no input crosses a boundary, so no hostile kind applies

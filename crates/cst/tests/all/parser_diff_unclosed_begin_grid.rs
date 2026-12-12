@@ -1,0 +1,425 @@
+//! Differential test (`parser::parse` vs FCS): a `begin` with no `end`,
+//! generated as a grid of what the `begin` holds × what follows it × what
+//! precedes it.
+//!
+//! FCS's grammar recovers an unclosed `begin` with `BEGIN typedSequentialExpr
+//! recover` (`pars.fsy`), reporting "Unmatched 'begin'" at the keyword and
+//! keeping the body as `FromParseError(body)`, whose range is the body's
+//! alone (`exprFromParseError`). Both parsers reject every cell, so each is
+//! graded by the recovery relation (`common::recovery`): no cell may diverge,
+//! and a cell [`Claim::Exact`] holds must have a whole recovered tree equal to
+//! FCS's (`exact`). Each cell's verdict is pinned in
+//! `tests/manifests/unclosed_begin_grid.txt`, so a change that damages or
+//! drops more of a cell still moves a line.
+
+use std::io::Write as _;
+
+use borzoi_cst::parser::parse;
+use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
+use borzoi_oracle_harness::panic_silence::{catch_unwind_silent, take_silenced_panic};
+use tempfile::NamedTempFile;
+
+use crate::common::corpus_manifest::manifest_path;
+use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
+use crate::common::recovery::{Relation, Unit, Verdict, fcs_units, grade, our_units};
+use crate::common::{fcs_ast_batch, fcs_parse_had_errors};
+
+/// The hole a template's part fills.
+const HOLE: &str = "@";
+
+/// What the `begin` holds: a name, an application, a sequence (after `;` and
+/// after a new line on the body's column), and keyword expressions (`yield`
+/// with and without an operand, `lazy`).
+const BODIES: &[&str] = &[
+    "x",
+    "f x",
+    "a; b",
+    "a\n      b",
+    "yield",
+    "yield 1",
+    "lazy x",
+];
+
+/// What follows the body: the end of the file (bare, after a new line, after
+/// trailing trivia), and a following declaration (directly, and after a
+/// comment line).
+const TRAILERS: &[&str] = &[
+    "",
+    "\n",
+    "  \n// c\n",
+    " (* c *)",
+    "\nlet after = 1\n",
+    "\n// c\nlet after = 1\n",
+];
+
+/// What a cell is held to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    /// The whole recovered tree equals FCS's.
+    Exact,
+    /// The recovery relation holds (`exact` or `outside-damage`).
+    Relation,
+}
+
+/// What precedes the `begin`: nothing in the anonymous module and in a named
+/// one, both held [`Claim::Exact`]; and a stray `member` line, after which
+/// FCS keeps nothing more of the file, so our `begin` declaration starts
+/// beyond FCS's reach. It is exempt there only on the module's offside line,
+/// which its `begin` is on and its body is not: held to the relation.
+const CONTAINERS: &[(&str, Claim)] = &[
+    ("@", Claim::Exact),
+    ("module M\n@", Claim::Exact),
+    ("member\n@", Claim::Relation),
+];
+
+/// Every cell: `begin <body><trailer>` in each container, with what it is
+/// held to.
+fn cells() -> Vec<(String, Claim)> {
+    let mut out = Vec::new();
+    for &(container, claim) in CONTAINERS {
+        for body in BODIES {
+            for trailer in TRAILERS {
+                let source = container.replace(HOLE, &format!("begin {body}{trailer}"));
+                let claim = if not_claimed(body, trailer) {
+                    Claim::Relation
+                } else {
+                    claim
+                };
+                out.push((source, claim));
+            }
+        }
+    }
+    out
+}
+
+/// The cells whose recovered tree is not claimed to equal FCS's: an
+/// operand-less `yield` with a `let` on the next line, at the `begin`'s own
+/// column. Our parser reads the `let` as the `yield`'s operand, and FCS gives
+/// the `yield` none (`ArbitraryAfterError`). An unclosed `(` does the same
+/// (`(yield⏎let after = 1`), so the defect is in the operand-less `yield`, not
+/// the `begin` (#1408). The relation must still hold there.
+fn not_claimed(body: &str, trailer: &str) -> bool {
+    body == "yield" && trailer.contains("let ")
+}
+
+/// Grade one cell: both parsers must reject it, and the recovery relation is
+/// graded. A verdict divergence panics, and so does a cell whose trees are
+/// equal but whose units are keyed differently
+/// ([`claimed_keys_agree_where_trees_do`]).
+fn grade_cell(source: &str) -> Verdict {
+    let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+    tmp.write_all(source.as_bytes()).expect("write source");
+    let json = fcs_ast_batch(tmp.path());
+    let ours = parse(source);
+    assert!(fcs_parse_had_errors(&json), "FCS accepts {source:?}");
+    assert!(!ours.errors.is_empty(), "we accept {source:?}");
+    claimed_keys_agree_where_trees_do(&ours, &json, source);
+    grade(&ours, &Default::default(), &json, source)
+}
+
+/// Where our recovered tree of `source` equals FCS's and holds a declaration
+/// whose unclosed `begin`'s body start is claimed ([`Unit::unclosed_begin`]),
+/// every unit is keyed as FCS keys it (its kind, its enclosing modules and
+/// where it starts). The verdict alone cannot show this: a unit both sides
+/// damage is not compared, so two keys for one declaration can hide behind
+/// the damage. Returns whether the keys were checked.
+fn claimed_keys_agree_where_trees_do(
+    ours: &borzoi_cst::parser::Parse,
+    json: &str,
+    source: &str,
+) -> bool {
+    let units = our_units(ours);
+    if !units.iter().any(|u| u.unclosed_begin.is_some()) {
+        return false;
+    }
+    let tree = catch_unwind_silent(|| normalise_parse(ours)).ok();
+    if tree.is_none() || tree != catch_unwind_silent(|| normalise_fcs_dump(json)).ok() {
+        return false;
+    }
+    let keys =
+        |units: &[Unit]| -> Vec<String> { units.iter().map(|u| u.key.to_string()).collect() };
+    let (ours, fcs) = (keys(&units), keys(&fcs_units(json, source)));
+    assert!(
+        ours == fcs,
+        "the trees of {source:?} are equal but their units are keyed differently: \
+         ours {ours:?}, FCS's {fcs:?}",
+    );
+    true
+}
+
+/// The bodies an unclosed `begin` is graded with in
+/// [`unclosed_begin_keys_agree_where_trees_do`], whose start is claimed or
+/// declined (`range_audit`'s `unclosed_begin_body_start`): one spelling for
+/// each kind of
+/// token an expression can start with (`raw_starts_expr` in the parser's
+/// `classify.rs`: names, `global`, a typar, the keyword strings, quotations,
+/// braces, `struct`, brackets, `(*)`, parentheses, `begin`, each kind of
+/// interpolated string, each kind of literal, `null`, `base`, the prefix and
+/// minus-level operators, `?`), each keyword that starts an expression, with
+/// and without what it needs next, and the compound shapes the body of a
+/// `begin` can take (an application, a qualification, an infix, a tuple, a
+/// sequence, a type test or annotation, an assignment, a range, an unfinished
+/// application or infix), each also on the line after the `begin`.
+const CLASS_BODIES: &[&str] = &[
+    "x",
+    "``x y``",
+    "global.x",
+    "'T",
+    "__LINE__",
+    "<@ 1 @>",
+    "<@@ 1 @@>",
+    "{ 1 }",
+    "{| A = 1 |}",
+    "struct (1, 2)",
+    "[1]",
+    "[|1|]",
+    "(*)",
+    "(1)",
+    "begin 1 end",
+    "$\"a\"",
+    "$\"a{1}\"",
+    "$\"\"\"a\"\"\"",
+    "$@\"a\"",
+    "1",
+    "1L",
+    "0x1",
+    "1.0",
+    "1.0f",
+    "'c'",
+    "\"s\"",
+    "@\"s\"",
+    "\"\"\"s\"\"\"",
+    "1M",
+    "1I",
+    "true",
+    "null",
+    "base.X",
+    "!x",
+    "~~~x",
+    "?x",
+    "-x",
+    "+x",
+    "%x",
+    "%%x",
+    "&x",
+    "&&x",
+    "fun x -> x",
+    "fun",
+    "fun x",
+    "fun x ->",
+    "function _ -> 1",
+    "function",
+    "if a then b",
+    "if a",
+    "if",
+    "if a then",
+    "match a with _ -> 1",
+    "match a",
+    "match",
+    "match a with",
+    "let x = 1 in x",
+    "let x = 1",
+    "let",
+    "let x =",
+    "lazy x",
+    "lazy",
+    "assert x",
+    "upcast x",
+    "downcast x",
+    "try a with _ -> 1",
+    "try a finally b",
+    "try",
+    "try a",
+    "while a do b",
+    "while",
+    "while a do",
+    "for i in 1..2 do ()",
+    "for",
+    "for x in xs -> x",
+    "do x",
+    "do",
+    "new T()",
+    "new",
+    "yield",
+    "yield 1",
+    "yield!",
+    "yield! x",
+    "return",
+    "return 1",
+    "return!",
+    "return! x",
+    "use x = 1 in x",
+    "fixed x",
+    "x.y",
+    "x.[0]",
+    "f x",
+    "a; b",
+    "a + b",
+    "a, b",
+    "x : int",
+    "x :> obj",
+    "x :?> int",
+    "x :? int",
+    "-1",
+    "a <- b",
+    "a := b",
+    "_.Foo",
+    "id<int>",
+    "x |> f",
+    "..1",
+    "1..2",
+    "?x..y",
+    "x.",
+    "f (",
+    "a +",
+    "?x.y",
+    "?x 1",
+    "(?x)",
+    "x ?y",
+    "begin x",
+    "begin ?x",
+    "-?x",
+    "[",
+    "[|",
+    "{",
+    "(",
+    "a;",
+    "a,",
+    "x :",
+    "<@",
+    "struct",
+    "f x y (",
+];
+
+/// The bodies whose start must be claimed and whose recovered tree must
+/// equal FCS's, so that the key check in
+/// [`unclosed_begin_keys_agree_where_trees_do`] is made for them: every body
+/// of the grid, and each operand-less keyword of the operand-less-keyword
+/// grid's `begin` context with and without its operand.
+const KEYS_MUST_BE_CHECKED: &[&str] = &[
+    "x",
+    "f x",
+    "a; b",
+    "yield",
+    "yield 1",
+    "lazy x",
+    "yield!",
+    "yield! x",
+    "return",
+    "return 1",
+    "return!",
+    "return! x",
+];
+
+/// What a claimed body opens with before one of [`CLASS_BODIES`], so that
+/// the class body sits inside a claimed body (a sequence, a keyword's
+/// operand, an argument) and its own recovery, if any, is nested in it.
+const CLAIMED_PREFIXES: &[&str] = &["x; ", "yield ", "lazy ", "f "];
+
+/// Each source [`unclosed_begin_keys_agree_where_trees_do`] grades, with
+/// whether its keys must be checked: an unclosed `begin` holding each of
+/// [`CLASS_BODIES`], on its line or the next, and each after each of
+/// [`CLAIMED_PREFIXES`] on its line, at the end of the file or before a
+/// declaration, at the top level and under `module M`.
+fn key_cells() -> Vec<(String, bool)> {
+    let mut out = Vec::new();
+    for container in ["@", "module M\n@"] {
+        for trailer in ["", "\n", "\nlet after = 1\n"] {
+            for body in CLASS_BODIES {
+                let must = KEYS_MUST_BE_CHECKED.contains(body) && trailer.is_empty();
+                for gap in [" ", "\n  "] {
+                    let source = container.replace(HOLE, &format!("begin{gap}{body}{trailer}"));
+                    out.push((source, must && gap == " "));
+                }
+                for prefix in CLAIMED_PREFIXES {
+                    let source = container.replace(HOLE, &format!("begin {prefix}{body}{trailer}"));
+                    out.push((source, false));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Each of [`key_cells`]: wherever the body's start is claimed and the
+/// recovered trees are equal, the units are keyed alike. A declined body, and
+/// one whose tree differs from FCS's (FCS's own recovery of an unfinished
+/// `fun` or `match` builds a tree of its own, #1417), makes no claim.
+#[test]
+fn unclosed_begin_keys_agree_where_trees_do() {
+    let mut failures = Vec::new();
+    let mut unchecked = Vec::new();
+    for (source, must) in key_cells() {
+        let checked = catch_unwind_silent(|| {
+            let mut tmp = NamedTempFile::with_suffix(".fs").expect("create tempfile");
+            tmp.write_all(source.as_bytes()).expect("write source");
+            let json = fcs_ast_batch(tmp.path());
+            claimed_keys_agree_where_trees_do(&parse(&source), &json, &source)
+        });
+        match checked {
+            Ok(true) => {}
+            Ok(false) if must => unchecked.push(format!("{source:?}")),
+            Ok(false) => {}
+            Err(_) => {
+                let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+                failures.push(message.lines().next().unwrap_or_default().to_owned());
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    assert!(
+        unchecked.is_empty(),
+        "these trees should equal FCS's, so that their keys are checked:\n{}",
+        unchecked.join("\n"),
+    );
+}
+
+/// Every cell through [`grade_cell`]: no cell may diverge, each
+/// [`Claim::Exact`] cell must be `exact`, and each verdict is pinned.
+#[test]
+fn diff_unclosed_begin_grid() {
+    let cells = cells();
+    let mut failures = Vec::new();
+    let mut pinned = Vec::new();
+    for (source, claim) in &cells {
+        let source = source.as_str();
+        match catch_unwind_silent(|| grade_cell(source)) {
+            Ok(verdict) => {
+                let agrees = match verdict.relation {
+                    Relation::Exact => true,
+                    Relation::OutsideDamage => *claim == Claim::Relation,
+                    Relation::Divergent => false,
+                };
+                if !agrees {
+                    failures.push(format!(
+                        "{source:?}: {} {}",
+                        verdict.token(),
+                        verdict.first_divergence.as_deref().unwrap_or(""),
+                    ));
+                }
+                pinned.push((format!("{source:?}"), verdict.token()));
+            }
+            Err(_) => {
+                let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
+                let first_line = message.lines().next().unwrap_or_default().to_owned();
+                failures.push(first_line);
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {} unclosed `begin` cells disagree with FCS:\n{}",
+        failures.len(),
+        cells.len(),
+        failures.join("\n"),
+    );
+    let manifest = Manifest::from_keyed(pinned).expect("one line per cell");
+    check(
+        &manifest_path("unclosed_begin_grid"),
+        &manifest,
+        &format!(
+            "{UPDATE_ENV}=1 nix develop -c cargo test -p borzoi-cst --test all \
+             parser_diff_unclosed_begin_grid::"
+        ),
+    );
+}

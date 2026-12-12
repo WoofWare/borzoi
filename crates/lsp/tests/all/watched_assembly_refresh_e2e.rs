@@ -28,6 +28,9 @@ fn sibling_rebuild_refreshes_the_assembly_env_after_watched_dll_change() {
     build(&app);
 
     let mut state = State::default();
+    state
+        .workspace
+        .ask_hostfxr_in(crate::common::hostfxr::helper().to_path_buf());
     let dotnet_root = state.workspace.dotnet_root_for_project(&app);
     assert!(
         dotnet_root.is_some(),

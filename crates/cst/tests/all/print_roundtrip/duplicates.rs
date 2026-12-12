@@ -40,7 +40,7 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 
 use super::check::check_standalone_errors;
-use super::round_trips;
+use super::{linear_pat, parameters, round_trips};
 use crate::common::par_map;
 
 fn ident(s: &str) -> Ident {
@@ -80,7 +80,7 @@ fn function<V: Version>(name: ValueName, params: usize) -> Binding<V> {
     binding(BindingHead::Function {
         access: None,
         name,
-        params: Vec1::from_vec(vec![Pat::Wildcard; params]).expect("a parameter"),
+        params: parameters(Vec1::from_vec(vec![Pat::Wildcard; params]).expect("a parameter")),
     })
 }
 
@@ -167,11 +167,11 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
             "let (x, _)",
             group(LetBindings::NonRec(Box::new(Binding {
                 body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-                ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+                ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
                     Pat::Name(LongIdent::single(ident("x"))),
                     Pat::Wildcard,
                     Vec::new(),
-                ))))
+                )))))
             }))),
         ),
         (
@@ -184,19 +184,19 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
         (
             "let (_ as x)",
             group(LetBindings::NonRec(Box::new(binding(
-                BindingHead::Pattern(Pat::As {
+                BindingHead::Pattern(linear_pat(Pat::As {
                     pat: Box::new(Pat::Wildcard),
                     alias: AsAlias::Var(VarName::new(ident("x")).expect("a variable")),
-                }),
+                })),
             )))),
         ),
         (
             "let (x as y)",
             group(LetBindings::NonRec(Box::new(binding(
-                BindingHead::Pattern(Pat::As {
+                BindingHead::Pattern(linear_pat(Pat::As {
                     pat: Box::new(Pat::Name(LongIdent::single(ident("x")))),
                     alias: AsAlias::Var(VarName::new(ident(&format!("y{i}"))).expect("a variable")),
-                }),
+                })),
             )))),
         ),
         ("let X", let_name(big(), false)),
@@ -327,7 +327,7 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
             "let x = fun",
             group(LetBindings::NonRec(Box::new(Binding {
                 body: Expr::Lambda {
-                    params: Vec1::new(Pat::Wildcard, Vec::new()),
+                    params: parameters(Vec1::new(Pat::Wildcard, Vec::new())),
                     body: Box::new(one()),
                 },
                 ..binding(BindingHead::Name {
@@ -780,7 +780,7 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
                 // constant.
                 let body = if lambda && !is_mutable {
                     Expr::Lambda {
-                        params: Vec1::new(Pat::Wildcard, Vec::new()),
+                        params: parameters(Vec1::new(Pat::Wildcard, Vec::new())),
                         body: Box::new(one()),
                     }
                 } else {
@@ -810,11 +810,11 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
         prop::sample::select(PATTERN_NAMES).prop_map(|n| {
             group(LetBindings::NonRec(Box::new(Binding {
                 body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-                ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+                ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
                     Pat::Name(LongIdent::single(ident(n))),
                     Pat::Wildcard,
                     Vec::new(),
-                ))))
+                )))))
             })))
         }),
         (value_name(), value_name()).prop_filter_map("F# refuses the group", |(a, b)| {
@@ -1109,11 +1109,11 @@ fn a_companion_module_claims_its_suffixed_name() {
 fn a_declaration_claims_no_name_twice() {
     let both = group::<DefaultVersion>(LetBindings::NonRec(Box::new(Binding {
         body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-        ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+        ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
             Pat::Name(LongIdent::single(ident("x"))),
             Pat::Name(LongIdent::single(ident("get_x"))),
             Vec::new(),
-        ))))
+        )))))
     })));
     assert!(ModuleDecls::new(vec![both]).is_err());
     let source = "let (x, get_x) = (1, 1)\n";
@@ -1134,9 +1134,9 @@ fn a_pattern_name_may_match_a_case() {
     let union_y: ModuleDecl<V> = types(vec![("Y", vec![], union(&["X"]))]);
     let pattern: ModuleDecl<V> = group(LetBindings::NonRec(Box::new(Binding {
         body: Expr::Name(LongIdent(Vec1::new(ident("Y"), vec![ident("X")]))),
-        ..binding(BindingHead::Pattern(Pat::Name(LongIdent::single(ident(
-            "X",
-        )))))
+        ..binding(BindingHead::Pattern(linear_pat(Pat::Name(
+            LongIdent::single(ident("X")),
+        ))))
     })));
     let value: ModuleDecl<V> = let_name(ValueName::Ident(ident("X")), false);
     for list in [
@@ -1340,11 +1340,11 @@ fn a_value_name_the_tree_cannot_spell_is_declined() {
         let alone = let_name::<V>(ValueName::Ident(ident(name)), false);
         let in_pattern = group(LetBindings::NonRec(Box::new(Binding {
             body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-            ..binding(BindingHead::Pattern(Pat::Tuple(Vec2::new(
+            ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
                 Pat::Name(LongIdent::single(ident(name))),
                 Pat::Wildcard,
                 Vec::new(),
-            ))))
+            )))))
         })));
         for decl in [alone, in_pattern] {
             assert_eq!(

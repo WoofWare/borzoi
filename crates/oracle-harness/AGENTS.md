@@ -55,6 +55,21 @@ caller decides what a build inherits (the differentials pass their process's
 `fsc_args_oracle_calibration` holds the reading to real compiling builds
 (the arguments `-getItem` reports, and the file fsc writes).
 
+## The temporary directory
+
+`temp_root` checks that the temporary directory has none of the names in
+`temp_root::SEARCHED_NAMES` in or above it. The .NET host, MSBuild and NuGet
+each read such a file above a project, and so do the real `dotnet` processes
+a test starts, which no bound in our code reaches: decoys in `TMPDIR` changed
+273 tests' answers (#1193). The library unit tests of this crate and of each
+package that depends on it have a sentinel test,
+`temp_root_holds_no_searched_file`, and an unfiltered `cargo test -p` runs
+those first, so a run in such a directory fails the sentinel, naming the
+file. `temp_root`'s module documentation lists what is not claimed: a run
+that selects targets or filters tests, a package that comes to depend on the
+harness and has no sentinel yet (#1456), names beyond the list (#1441) and
+roots outside the temporary directory (#1442).
+
 ## Hostile values
 
 `hostile` holds the strange values every generator should search, once, by the

@@ -99,7 +99,7 @@ counterpart in our CST:
 | `SynExpr.ArbitraryAfterError` | a missing `Expr` child (a zero-width `ERROR`) | `Error` |
 | `SynExpr.DiscardAfterMissingQualificationAfterDot` (`foo.`) | a `LONG_IDENT_EXPR` whose `LONG_IDENT` ends in the dot (`foo.`, `A.B.`), or a `DOT_MISSING_EXPR` wrapping any other receiver (`(f x).`, `foo.Bar(1).`) | `DiscardAfterMissingQualificationAfterDot(receiver)` |
 | `SynType.FromParseError` | a required type child left out (`x :`, a field `of int *`) | `FromParseError`, at the slots where FCS's grammar fills the hole |
-| `SynExpr.FromParseError` | an unclosed `(` or `begin` (no closer token) | `Paren(FromParseError e)`, or a bare `FromParseError e` for `begin` |
+| `SynExpr.FromParseError` | an unclosed `(` or `begin` (no closer token) | `Paren(FromParseError e)`, or a bare `FromParseError e` for `begin`, whose range is `e`'s alone, so a declaration that starts with it starts at `e` |
 | `SynExpr.FromParseError`, the other productions (a binding right-hand side followed by junk, a `_.` dot-lambda) | none | never built from our side |
 | `SynPat.FromParseError` | none | never built from our side |
 

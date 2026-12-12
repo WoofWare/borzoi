@@ -16,3 +16,13 @@ pub mod lexfilter;
 pub mod parser;
 pub mod syntax;
 pub mod tokens;
+
+/// Fails, naming the file, if the temporary directory this run's test trees
+/// are made in has a `temp_root::SEARCHED_NAMES` entry in or above it. An
+/// unfiltered `cargo test -p` runs this library's unit tests first; the
+/// harness's `temp_root` states what is and is not claimed (#1193).
+#[cfg(test)]
+#[test]
+fn temp_root_holds_no_searched_file() {
+    borzoi_oracle_harness::temp_root::assert_clean();
+}

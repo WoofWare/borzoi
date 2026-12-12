@@ -76,8 +76,8 @@ use super::normalised_ast::{
 };
 use super::range_audit::{
     fcs_byte_range, fcs_impl_decl_range, fcs_sig_decl_range, first_significant_token_from,
-    impl_decl_ast_range, impl_decl_kind, is_light_hash_directive, node_source_range,
-    sig_decl_ast_range, sig_decl_kind,
+    impl_decl_ast_range, impl_decl_kind, impl_decl_unclosed_begin, is_light_hash_directive,
+    node_source_range, sig_decl_ast_range, sig_decl_kind,
 };
 
 /// One step of a unit's enclosing-module chain.
@@ -125,7 +125,22 @@ pub enum UnitShape {
 pub struct Unit {
     pub key: UnitKey,
     pub range: Range<usize>,
+    /// Where the unclosed `begin` starts, for one of our declarations that
+    /// opens with one and whose key starts at the body, as FCS ranges `BEGIN
+    /// typedSequentialExpr recover` (see `range_audit`'s
+    /// `unclosed_begin_body_start`). The `begin` is still the unit's first
+    /// token, for [`Layout::is_aligned`]. `None` for every other unit, FCS's
+    /// included.
+    pub unclosed_begin: Option<usize>,
     pub shape: Result<UnitShape, String>,
+}
+
+impl Unit {
+    /// Where the unit's own first significant token is searched from: its
+    /// key's start, or its unclosed `begin` ([`Self::unclosed_begin`]).
+    pub fn first_token_from(&self) -> usize {
+        self.unclosed_begin.unwrap_or(self.key.start)
+    }
 }
 
 fn project<T>(f: impl FnOnce() -> T) -> Result<T, String> {
@@ -161,6 +176,7 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
                         kind: "Module".to_string(),
                     },
                     range: header_range(&module, first),
+                    unclosed_begin: None,
                     shape: project(|| impl_module_header(&module)).map(UnitShape::ImplModule),
                 });
                 our_impl_decls(&decls, vec![Scope::Module(i)], &mut out);
@@ -181,6 +197,7 @@ pub fn our_units(parse: &Parse) -> Vec<Unit> {
                         kind: "Module".to_string(),
                     },
                     range: header_range(&module, first),
+                    unclosed_begin: None,
                     shape: project(|| sig_module_header(&module)).map(UnitShape::SigModule),
                 });
                 our_sig_decls(&decls, vec![Scope::Module(i)], &mut out);
@@ -219,6 +236,7 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
+                unclosed_begin: impl_decl_unclosed_begin(decl),
                 shape,
             });
             let mut inner = scope.clone();
@@ -231,6 +249,7 @@ fn our_impl_decls(decls: &[ModuleDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) 
                     start: range.start,
                     kind,
                 },
+                unclosed_begin: impl_decl_unclosed_begin(decl),
                 range,
                 shape,
             });
@@ -256,6 +275,7 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
+                unclosed_begin: None,
                 shape,
             });
             let mut inner = scope.clone();
@@ -268,6 +288,7 @@ fn our_sig_decls(decls: &[SigDecl], scope: Vec<Scope>, out: &mut Vec<Unit>) {
                     start: range.start,
                     kind,
                 },
+                unclosed_begin: None,
                 range,
                 shape,
             });
@@ -313,6 +334,7 @@ pub fn fcs_units(json: &str, source: &str) -> Vec<Unit> {
                 Some(first) => whole.start.min(first)..first,
                 None => whole,
             },
+            unclosed_begin: None,
             shape: if sig {
                 project(|| fcs_sig_module_header(module)).map(UnitShape::SigModule)
             } else {
@@ -364,6 +386,7 @@ fn fcs_decls(
                     kind,
                 },
                 range: range.start..body.unwrap_or(range.end).max(range.start),
+                unclosed_begin: None,
                 shape,
             });
             let mut inner = scope.clone();
@@ -376,6 +399,7 @@ fn fcs_decls(
                     start: range.start,
                     kind,
                 },
+                unclosed_begin: None,
                 range,
                 shape,
             });
@@ -710,11 +734,20 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
             }
         }
     }
+    let first_tokens: BTreeMap<&UnitKey, usize> = ours
+        .iter()
+        .map(|u| (&u.key, u.first_token_from()))
+        .collect();
+    let aligned = |key: &UnitKey| {
+        first_tokens
+            .get(key)
+            .is_some_and(|&from| layout.is_aligned(&key.scope, from))
+    };
     for key in o.keys() {
         if f.contains_key(key) {
             continue;
         }
-        if is_beyond(key, &reach) && layout.is_aligned(key) {
+        if is_beyond(key, &reach) && aligned(key) {
             beyond_fcs += 1;
         } else {
             offend(key, &|| format!("{key}: only ours has it clean"));
@@ -742,7 +775,7 @@ pub fn compare_units(fcs: &[Unit], ours: &[Unit], damage: &Damage, layout: &Layo
         }
     }
     for key in &os {
-        if !all_fcs.contains(key) && !(is_beyond(key, &reach) && layout.is_aligned(key)) {
+        if !all_fcs.contains(key) && !(is_beyond(key, &reach) && aligned(key)) {
             offend(key, &|| format!("{key}: only ours starts a unit here"));
         }
     }
@@ -823,14 +856,15 @@ impl<'a> Layout<'a> {
     /// module-level expression), and is a divergence whether or not FCS kept
     /// anything there.
     ///
-    /// A unit's column is its first significant token's. Its key starts at
-    /// its XML doc comment when it has one, and a comment is trivia to the
-    /// offside rule, on whatever column it sits.
-    fn is_aligned(&self, key: &UnitKey) -> bool {
-        let Some(&body) = self.columns.get(&key.scope) else {
+    /// A unit's column is its first significant token's, the first at or
+    /// after `first_token_from` ([`Unit::first_token_from`]) in a unit of
+    /// `scope`. Its key starts at its XML doc comment when it has one, and a
+    /// comment is trivia to the offside rule, on whatever column it sits.
+    fn is_aligned(&self, scope: &[Scope], first_token_from: usize) -> bool {
+        let Some(&body) = self.columns.get(scope) else {
             return false;
         };
-        first_significant_token_from(&self.root, key.start)
+        first_significant_token_from(&self.root, first_token_from)
             .is_some_and(|t| column(self.source, usize::from(t.text_range().start())) == body)
     }
 }
@@ -1271,7 +1305,7 @@ fn body_columns_and_alignment_follow_the_generated_layout() {
             let Some(&want) = case.aligned.get(&unit.key.start) else {
                 continue;
             };
-            let got = layout.is_aligned(&unit.key);
+            let got = layout.is_aligned(&unit.key.scope, unit.first_token_from());
             if got != want {
                 failures.push(format!(
                     "{source:?}: {} is {}aligned, laid out {}",

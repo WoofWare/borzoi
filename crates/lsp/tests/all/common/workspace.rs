@@ -26,8 +26,10 @@ use super::host_fs;
 /// The property MSBuild computes and the user-extension gates read.
 const USER_EXTENSIONS: &str = "MSBuildUserExtensionsPath";
 
-/// A [`Workspace`] over `env`. Panics if `env` reaches a real SDK without the
-/// property environment the server computes ([`missing_msbuild_environment`]).
+/// A [`Workspace`] over `env`, naming the `borzoi` binary as its hostfxr
+/// helper, as the server names itself ([`super::hostfxr::checked`]).
+/// Panics if `env` reaches a real SDK without the property environment the
+/// server computes ([`missing_msbuild_environment`]).
 pub fn workspace(env: SdkDiscoveryEnv) -> Workspace {
     workspace_with_build_properties(env, HashMap::new())
 }
@@ -41,7 +43,7 @@ pub fn workspace_with_build_properties(
     if let Some(why) = missing_msbuild_environment(&env) {
         panic!("{why}");
     }
-    Workspace::with_env_and_extra_build_properties(env, extra)
+    Workspace::with_env_and_extra_build_properties(super::hostfxr::checked(env), extra)
 }
 
 /// Why `env` would evaluate a real SDK's import chain opaquely, or `None`.

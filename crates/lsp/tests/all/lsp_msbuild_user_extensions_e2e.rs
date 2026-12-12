@@ -101,7 +101,7 @@ fn plain_net10_reaches_certainty_through_the_server_environment() {
     let fsproj = root.join("App.fsproj");
     std::fs::write(&fsproj, PLAIN_NET10).unwrap();
 
-    let mut env = SdkDiscoveryEnv::from_process_env();
+    let mut env = crate::common::hostfxr::checked(SdkDiscoveryEnv::from_process_env());
     // The seed the fix installs must be present in the production environment
     // (any case — a real differently-cased override counts); if this key is
     // absent the certainty assertion below would be vacuous.

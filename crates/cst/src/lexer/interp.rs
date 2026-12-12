@@ -43,7 +43,9 @@ use std::ops::Range;
 
 use logos::{Logos, SpannedIter};
 
-use super::{InterpKind, LexError, Span, Token, callbacks::single_quote_escape_len};
+use super::{
+    InterpKind, LexError, Span, Token, callbacks::single_quote_escape_len, numeric::numeric_lexeme,
+};
 
 /// Delimiter shape of the enclosing interpolated string. The byte-walker
 /// in [`InterpDriver::scan_cont`] dispatches on this to pick the right
@@ -322,6 +324,18 @@ impl<'a> Iterator for InterpDriver<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let (tok, rel_span) = self.inner.next()?;
         let abs: Range<usize> = (rel_span.start + self.base)..(rel_span.end + self.base);
+
+        // A numeric literal: Logos's `Int` marks where it starts, and the
+        // lexeme is FCS's longest match from there.
+        if let Ok(Token::Int(_)) = &tok {
+            let text = &self.source[abs.start..];
+            let (token, len) = numeric_lexeme(text);
+            let end = abs.start + len;
+            if end != abs.end {
+                self.restart_inner(end);
+            }
+            return Some((Ok(token), abs.start..end));
+        }
 
         // `=` glued to an interpolated-string opener (`C(Name=$"v")`): FCS's
         // lexer takes the `=` alone and lexes the string from the opener, at

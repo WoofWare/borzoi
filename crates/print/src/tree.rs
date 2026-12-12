@@ -762,7 +762,7 @@ impl<V: Version> Binding<V> {
             }
             BindingHead::Pattern(p) => {
                 let mut names: Vec<Ident> = Vec::new();
-                p.names(&mut names);
+                p.pat().names(&mut names);
                 let mut seen = HashSet::new();
                 for n in names.into_iter().filter(|n| seen.insert(n.clone())) {
                     let getter = match spelling(&n)? {
@@ -846,7 +846,7 @@ fn rec_group_admits<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
             ModuleDecl::Let(group) => group.bindings().as_slice().iter().all(|b| match &b.head {
                 BindingHead::Name { is_mutable, .. } => !is_mutable,
                 BindingHead::Function { .. } => true,
-                BindingHead::Pattern(p) => matches!(p, Pat::Wildcard),
+                BindingHead::Pattern(p) => matches!(p.pat(), Pat::Wildcard),
             }),
             ModuleDecl::NestedModule(m) => match &m.body {
                 ModuleBody::NonRec(inner) => rec_group_admits(inner.decls()),
@@ -889,7 +889,9 @@ impl<V: Version> LetBindings<V> {
             && self.as_slice().iter().all(|b| match &b.head {
                 BindingHead::Name { is_mutable, .. } => !b.is_inline && !(*is_mutable && is_rec),
                 BindingHead::Function { .. } => true,
-                BindingHead::Pattern(p) => !b.is_inline && !(is_rec && !matches!(p, Pat::Wildcard)),
+                BindingHead::Pattern(p) => {
+                    !b.is_inline && !(is_rec && !matches!(p.pat(), Pat::Wildcard))
+                }
             })
     }
 }
@@ -978,13 +980,13 @@ pub enum BindingHead<V: Version> {
     Function {
         access: Option<Access>,
         name: ValueName,
-        params: Vec1<Pat<V>>,
+        params: Params<V>,
     },
     /// `let (p) = …`: a pattern, printed parenthesised so that `Some x`
     /// destructures rather than defining a function called `Some`. `_` is
     /// printed bare, as F# refuses a parenthesised head in a recursive group
     /// (FS3521) but not `let rec _ = …`.
-    Pattern(Pat<V>),
+    Pattern(LinearPat<V>),
 }
 
 /// A type definition, one of a `type … and …` group. F#'s checker refuses a
@@ -1416,7 +1418,7 @@ pub enum Expr<V: Version> {
     },
     /// `fun p1 p2 -> e`
     Lambda {
-        params: Vec1<Pat<V>>,
+        params: Params<V>,
         body: Box<Expr<V>>,
     },
     /// `function | p -> e …`
@@ -1489,7 +1491,7 @@ pub enum Expr<V: Version> {
     },
     /// `for p in e do e done`
     ForEach {
-        pat: Pat<V>,
+        pat: LinearPat<V>,
         source: Box<ForSource<V>>,
         body: Box<Expr<V>>,
     },
@@ -1730,13 +1732,53 @@ pub enum UseName<G: Gate> {
     Discard(G),
 }
 
-/// `let! p = e`, and any `and! q = f`.
+/// `let! p = e`, and any `and! q = f`. Their patterns share one set of
+/// names, so F#'s checker refuses one name bound twice among them (FS0038).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
-    pub gate: K::Bang,
-    pub pat: Pat<V>,
-    pub value: Expr<V>,
-    pub ands: Vec<AndBang<V>>,
+    gate: K::Bang,
+    pat: Pat<V>,
+    value: Expr<V>,
+    ands: Vec<AndBang<V>>,
+}
+
+impl<V: Version, K: Context> LetBang<V, K> {
+    /// `let! pat = value` and `ands`, or them back if their patterns bind a
+    /// name twice among them.
+    #[allow(clippy::type_complexity)]
+    pub fn new(
+        gate: K::Bang,
+        pat: Pat<V>,
+        value: Expr<V>,
+        ands: Vec<AndBang<V>>,
+    ) -> Result<Self, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>> {
+        if bound_apart(std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat))).is_ok() {
+            Ok(LetBang {
+                gate,
+                pat,
+                value,
+                ands,
+            })
+        } else {
+            Err(Box::new((pat, value, ands)))
+        }
+    }
+
+    pub fn gate(&self) -> K::Bang {
+        self.gate
+    }
+
+    pub fn pat(&self) -> &Pat<V> {
+        &self.pat
+    }
+
+    pub fn value(&self) -> &Expr<V> {
+        &self.value
+    }
+
+    pub fn ands(&self) -> &[AndBang<V>] {
+        &self.ands
+    }
 }
 
 /// `use! x = e` or `use! _ = e`. F# takes no `and!` after it.
@@ -1889,7 +1931,7 @@ pub enum Stmt<V: Version, K: Context> {
     },
     /// `for p in e do c done`
     ForEach {
-        pat: Pat<V>,
+        pat: LinearPat<V>,
         source: ForSource<V>,
         body: Box<Comp<V, K>>,
     },
@@ -1925,7 +1967,7 @@ pub struct Range<V: Version> {
 /// `| pat [when guard] -> body` in a computation expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompClause<V: Version, K: Context> {
-    pub pat: Pat<V>,
+    pub pat: LinearPat<V>,
     pub guard: Option<Expr<V>>,
     pub body: Comp<V, K>,
 }
@@ -1940,7 +1982,7 @@ pub enum ForDirection {
 /// `| pat [when guard] -> result`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchClause<V: Version> {
-    pub pat: Pat<V>,
+    pub pat: LinearPat<V>,
     pub guard: Option<Expr<V>>,
     pub result: Expr<V>,
 }
@@ -2120,6 +2162,129 @@ impl<V: Version> AliasPat<V> {
 
     pub fn pat(&self) -> &Pat<V> {
         &self.pat
+    }
+}
+
+/// The names `pat` binds whatever is in scope, or the first it binds twice,
+/// which F#'s checker refuses (FS0038).
+///
+/// A single name binds a variable unless name resolution finds a union case,
+/// an exception, an active pattern's case or a literal of that name, and FCS's
+/// parser asks name resolution only of a name starting with an upper-case
+/// letter. So a name that does not start with a capital every Unicode version
+/// agrees on ([`crate::names::leads_stably_uppercase`]) is counted, and an
+/// upper-case one is not: whether it binds is name resolution's business, as
+/// whether a name is bound at all is. Of a constructor's arguments only the
+/// last may bind: before it are an active pattern's arguments, expressions.
+///
+/// FCS keeps one set of names for a whole pattern, and an or-pattern's two
+/// sides each start from the set before it. So the parts of a pattern bind
+/// disjoint sets ([`bound_apart`]), and an or-pattern binds the union of its
+/// sides' sets, each side's checked against the parts around the or-pattern
+/// as the union is. Two sides binding different names is FS0018 (#1446); the
+/// union counts each side's names, so neither escapes the check.
+fn bound<V: Version>(pat: &Pat<V>) -> Result<HashSet<Ident>, Ident> {
+    match pat {
+        Pat::Name(path) => Ok(match path.segments() {
+            [only] if !crate::names::leads_stably_uppercase(only.as_str()) => {
+                HashSet::from([only.clone()])
+            }
+            _ => HashSet::new(),
+        }),
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(HashSet::new()),
+        // A union case or an exception takes one argument, and an active
+        // pattern's arguments before its last are expressions, which bind
+        // nothing.
+        Pat::Ctor { args, .. } => match args.as_slice() {
+            [.., last] => bound(last),
+            [] => Ok(HashSet::new()),
+        },
+        Pat::Tuple(ps) | Pat::Ands(ps) => bound_apart(ps.as_slice()),
+        Pat::List(ps) | Pat::Array(ps) => bound_apart(ps),
+        Pat::Cons { head, tail } => bound_apart([&**head, &**tail]),
+        Pat::Typed { pat, .. } => bound(pat),
+        Pat::As { pat, alias } => {
+            let alias = match alias {
+                AsAlias::Var(v) => HashSet::from([v.ident().clone()]),
+                AsAlias::Pat(a) => bound(a.pat())?,
+            };
+            disjoint_union(bound(pat)?, alias)
+        }
+        Pat::Or(l, r) => {
+            let (l, r) = (bound(l)?, bound(r)?);
+            let (mut big, small) = if l.len() >= r.len() { (l, r) } else { (r, l) };
+            big.extend(small);
+            Ok(big)
+        }
+        Pat::Record(fields) => bound_apart(fields.as_slice().iter().map(|(_, p)| p)),
+    }
+}
+
+/// The names `pats` bind, sharing one set, or the first any binds twice.
+fn bound_apart<'a, V: Version + 'a>(
+    pats: impl IntoIterator<Item = &'a Pat<V>>,
+) -> Result<HashSet<Ident>, Ident> {
+    pats.into_iter()
+        .try_fold(HashSet::new(), |names, p| disjoint_union(names, bound(p)?))
+}
+
+/// `a` and `b` together, or a name both hold. The smaller goes into the
+/// larger, so a name moves into a larger set each time it moves, and a
+/// pattern of `n` names is checked in `O(n log n)`.
+fn disjoint_union(a: HashSet<Ident>, b: HashSet<Ident>) -> Result<HashSet<Ident>, Ident> {
+    let (mut big, small) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    for name in small {
+        if big.contains(&name) {
+            return Err(name);
+        }
+        big.insert(name);
+    }
+    Ok(big)
+}
+
+/// A pattern that binds no name twice, which F#'s checker refuses (FS0038):
+/// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
+/// variable whatever is in scope counts: one that does not start with a
+/// capital ([`crate::names::leads_stably_uppercase`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinearPat<V: Version>(Pat<V>);
+
+impl<V: Version> LinearPat<V> {
+    /// `pat`, or `pat` back if it binds a name twice.
+    pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
+        if bound(&pat).is_ok() {
+            Ok(LinearPat(pat))
+        } else {
+            Err(Box::new(pat))
+        }
+    }
+
+    pub fn pat(&self) -> &Pat<V> {
+        &self.0
+    }
+
+    pub fn into_pat(self) -> Pat<V> {
+        self.0
+    }
+}
+
+/// A function's or a lambda's parameters: a nonempty list. Nothing here holds
+/// their names to FCS's rule for a name bound twice, which reads parameters
+/// apart from patterns (#1433).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Params<V: Version>(Vec1<Pat<V>>);
+
+impl<V: Version> Params<V> {
+    pub fn new(pats: Vec1<Pat<V>>) -> Self {
+        Params(pats)
+    }
+
+    pub fn pats(&self) -> &Vec1<Pat<V>> {
+        &self.0
+    }
+
+    pub fn into_pats(self) -> Vec1<Pat<V>> {
+        self.0
     }
 }
 

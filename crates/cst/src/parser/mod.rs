@@ -739,11 +739,11 @@ fn parse_tree(
         })
         .collect();
 
-    // FS1161 tabs, FS0046 reserved-identifier warnings and `:`/`$` inside an
-    // operator lexeme: lexer-level diagnostics, scanned off the raw table
-    // before the parser consumes it. The tab and operator errors are merged
-    // into `errors` below (and sorted into source order alongside the
-    // directive and production errors); the reserved-identifier warnings
+    // FS1161 tabs, FS0046 reserved-identifier warnings, `:`/`$` inside an
+    // operator lexeme and FS1156 malformed numeric literals: lexer-level
+    // diagnostics, scanned off the raw table before the parser consumes it.
+    // The errors are merged into `errors` below (and sorted into source order
+    // alongside the directive and production errors); the reserved-identifier warnings
     // leave `ParseHadErrors` false, so they never affect the parse-error
     // parity the differential harness checks.
     let [
@@ -751,6 +751,7 @@ fn parse_tree(
         reserved_warnings,
         operator_char_errors,
         colon_directive_errors,
+        malformed_numeric_errors,
     ] = lexical_diagnostics(source, &raw_tokens);
 
     // Language-version legality gate. The version never threads into the
@@ -859,6 +860,7 @@ fn parse_tree(
     errors.extend(tab_errors);
     errors.extend(operator_char_errors);
     errors.extend(colon_directive_errors);
+    errors.extend(malformed_numeric_errors);
     errors.extend(langversion_errors);
     errors.extend(gates);
     errors.extend(filter_gates);
@@ -1128,16 +1130,35 @@ fn extended_interpolation_diagnostics(
 /// the raw table: the FS1161 tab errors (`tab_diagnostics`), the FS0046
 /// reserved-identifier warnings (`reserved_ident_diagnostics`), the
 /// operator-character errors (`operator_char_diagnostics`) and the FS3909
-/// misplaced-`#:` errors (`colon_directive_diagnostics`), in that order. All
-/// are [`DiagnosticClass::Recovery`] diagnostics.
-pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 4] {
+/// misplaced-`#:` errors (`colon_directive_diagnostics`) and the FS1156
+/// malformed numeric literals (`malformed_numeric_diagnostics`), in that
+/// order. All are [`DiagnosticClass::Recovery`] diagnostics.
+pub fn lexical_diagnostics(source: &str, raw_tokens: &RawTokens<'_>) -> [Vec<ParseDiagnostic>; 5] {
     [
         tab_diagnostics(source, raw_tokens),
         reserved_ident_diagnostics(raw_tokens),
         operator_char_diagnostics(raw_tokens),
         colon_directive_diagnostics(source, raw_tokens),
+        malformed_numeric_diagnostics(raw_tokens),
     ]
     .map(|found| found.into_iter().map(ParseError::recovery).collect())
+}
+
+/// FS1156 over each [`Token::MalformedNumeric`]: FCS's lexer reports it for
+/// every `(int | xint | float) ident_char+` lexeme it reads (`lex.fsl`), at
+/// the lexeme, wherever the parser then puts the token.
+fn malformed_numeric_diagnostics(raw_tokens: &RawTokens<'_>) -> Vec<ParseError> {
+    (0..raw_tokens.len())
+        .filter(|&i| raw_tokens.kind(i) == RawKind::Lexed(TokenKind::MalformedNumeric))
+        .map(|i| ParseError {
+            message: "This is not a valid numeric literal. Valid numeric literals include 1, \
+                      0x1, 0o1, 0b1, 1l (int/int32), 1u (uint/uint32), 1L (int64), 1UL \
+                      (uint64), 1s (int16), 1us (uint16), 1y (int8/sbyte), 1uy (uint8/byte), \
+                      1.0 (float/double), 1.0f (float32/single), 1.0m (decimal), 1I (bigint)."
+                .to_string(),
+            span: raw_tokens.span(i),
+        })
+        .collect()
 }
 
 /// FS3909: a `#:` line (a [`Token::Whitespace`], as FCS lexes it) that does not

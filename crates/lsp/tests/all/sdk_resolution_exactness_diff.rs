@@ -171,6 +171,7 @@ impl Harness {
         let stub = dotnet_root.join("sdk").join(&host_sdk_version);
         std::fs::create_dir_all(&stub).unwrap();
         std::fs::write(stub.join("dotnet.dll"), "").unwrap();
+        common::hostfxr::host(&dotnet_root);
         Harness {
             gpf: gpf.clone(),
             dotnet_root,

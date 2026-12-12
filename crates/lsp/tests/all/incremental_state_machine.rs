@@ -2925,6 +2925,9 @@ fn world_dir() -> tempfile::TempDir {
 fn write_initial_disk(root: &Path, disk: &[(FileId, Content)]) {
     // The assets file's `packageFolders` entry must exist; nothing is in it.
     fs::create_dir_all(root.join("pkgs")).unwrap();
+    // The install's hostfxr, which SDK discovery's host cross-check (#1455)
+    // will ask about the SDK an SDK project picks there.
+    crate::common::hostfxr::host(&root.join("dotnet"));
     for (file, content) in disk {
         let path = root.join(file.rel());
         fs::create_dir_all(path.parent().unwrap()).unwrap();

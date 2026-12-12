@@ -212,6 +212,7 @@ dependencies = [
  "borzoi-spawn",
  "borzoi-stats",
  "borzoi-verdict",
+ "libc",
  "lsp-server",
  "lsp-types",
  "proptest",
@@ -309,6 +310,7 @@ dependencies = [
  "serde_json",
  "sha1",
  "syn 2.0.119",
+ "tempfile",
  "tracing",
 ]
 
@@ -316,6 +318,7 @@ dependencies = [
 name = "borzoi-spawn"
 version = "0.1.0"
 dependencies = [
+ "proptest",
  "tempfile",
 ]
 

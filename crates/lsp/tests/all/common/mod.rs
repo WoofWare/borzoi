@@ -93,6 +93,7 @@ impl tracing::Subscriber for Abstain {
 
 pub mod diagnostics_reference;
 pub mod host_fs;
+pub mod hostfxr;
 pub mod inheritdoc_diff;
 pub mod inheritdoc_oracle;
 pub mod workspace;
@@ -1040,7 +1041,7 @@ pub fn sdk_oracle_discovery_env(
             .map(|(_, value)| PathBuf::from(value))
             .filter(|value| !value.as_os_str().is_empty())
     };
-    borzoi::sdk_discovery::SdkDiscoveryEnv {
+    hostfxr::checked(borzoi::sdk_discovery::SdkDiscoveryEnv {
         dotnet_root: Some(dotnet_root),
         nuget_packages_dir: Some(nuget_packages.to_owned()),
         home_dir: value("HOME"),
@@ -1050,7 +1051,7 @@ pub fn sdk_oracle_discovery_env(
             .filter_map(|(key, value)| Some((key.clone(), value.to_str()?.to_owned())))
             .collect(),
         ..borzoi::sdk_discovery::SdkDiscoveryEnv::default()
-    }
+    })
 }
 
 impl SdkOracle {

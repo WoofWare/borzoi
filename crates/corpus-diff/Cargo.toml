@@ -30,6 +30,9 @@ borzoi-spawn.workspace = true
 # checks a run against. A regular dependency for the same reason as
 # `borzoi-spawn`: the gate lives in the runner binary, not only in its tests.
 borzoi-oracle-harness.workspace = true
+# The hostfxr helper (`src/main.rs` includes the server's
+# `hostfxr_helper.rs`) loads hostfxr through it.
+libc.workspace = true
 lsp-server.workspace = true
 lsp-types.workspace = true
 serde.workspace = true

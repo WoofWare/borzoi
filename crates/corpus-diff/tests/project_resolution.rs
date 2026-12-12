@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use borzoi::position::position_to_offset;
+use borzoi::sdk_discovery::HostfxrHelper;
 use borzoi::semantic::ProjectParses;
-use borzoi::workspace::Workspace;
 use borzoi_assembly::{
     Access, AssemblyIdentity, Entity, EntityKind, Field, Member, Nullability, Primitive, TypeRef,
     UnionCases, Version,
@@ -19,10 +19,9 @@ use borzoi_corpus_diff::{
     ProjectAssetsStatus, ProjectCandidates, ProjectCorpusRunOptions, ProjectRecord, ProjectSkip,
     ProjectUse, ProjectVerdict, ServedDecline, SetAside, SkippedUses, UseDecl, UsesProjectOracle,
     check_project_corpus_run, compare_project_uses, corpus_runner_config_from_env, explain_token,
-    fcs_error_skip_reason, load_lsp_project, load_lsp_project_with_limits,
-    load_lsp_project_with_options, parse_project_uses, project_candidates_from_env,
-    project_corpus_run_options_from_env, render_project_corpus_run_report,
-    run_project_corpus_diff_with_options, write_json_report_line,
+    fcs_error_skip_reason, load_lsp_project_with_options, parse_project_uses,
+    project_candidates_from_env, project_corpus_run_options_from_env,
+    render_project_corpus_run_report, run_project_corpus_diff_with_options, write_json_report_line,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
@@ -319,6 +318,34 @@ fn synthetic_assembly_env() -> AssemblyEnv {
     }])
 }
 
+/// This crate's binary, which cargo builds from the same sources before
+/// these tests: the hostfxr helper every workspace here names, as the
+/// runner names itself.
+fn hostfxr_helper() -> HostfxrHelper {
+    HostfxrHelper::At(PathBuf::from(env!("CARGO_BIN_EXE_borzoi-corpus-diff")))
+}
+
+/// [`LoadOptions::default`], asking hostfxr in [`hostfxr_helper`].
+fn load_options() -> LoadOptions {
+    LoadOptions {
+        hostfxr_helper: hostfxr_helper(),
+        ..LoadOptions::default()
+    }
+}
+
+/// [`ProjectCorpusRunOptions::default`], asking hostfxr in [`hostfxr_helper`].
+fn run_options() -> ProjectCorpusRunOptions {
+    ProjectCorpusRunOptions {
+        hostfxr_helper: hostfxr_helper(),
+        ..ProjectCorpusRunOptions::default()
+    }
+}
+
+/// `project`, loaded under [`load_options`].
+fn load_lsp_project(project: &Path) -> Result<LoadedProject, LoadSkip> {
+    load_lsp_project_with_options(project, &load_options())
+}
+
 #[test]
 fn lsp_loader_loads_plain_compile_order_project() {
     let (_tmp, project) = tiny_project();
@@ -600,7 +627,7 @@ fn the_oracle_reference_set_is_the_set_the_env_is_built_from() {
         loaded.project_assets
     );
 
-    let mut workspace = Workspace::new();
+    let mut workspace = borzoi_corpus_diff::workspace_with(Default::default(), hostfxr_helper());
     let mut semantic = borzoi_corpus_diff::corpus_semantic_state();
     let dotnet_root = workspace.dotnet_root_for_project(&app);
     let tfm = workspace.served_tfm_for_project(&app);
@@ -697,10 +724,13 @@ fn the_oracle_set_excludes_a_reference_we_could_not_read() {
 #[test]
 fn lsp_loader_refuses_projects_over_max_files_before_semantic_load() {
     let (_tmp, project) = tiny_project();
-    match load_lsp_project_with_limits(
+    match load_lsp_project_with_options(
         &project,
-        LoadLimits {
-            max_files: NonZeroUsize::new(1),
+        &LoadOptions {
+            limits: LoadLimits {
+                max_files: NonZeroUsize::new(1),
+            },
+            ..load_options()
         },
     ) {
         Err(LoadSkip::TooManyFiles { files, max_files }) => {
@@ -718,8 +748,8 @@ fn lsp_loader_applies_explicit_msbuild_properties() {
     let loaded = load_lsp_project_with_options(
         &project,
         &LoadOptions {
-            limits: LoadLimits::default(),
             build_properties: HashMap::from([("DISABLE_ARCADE".to_string(), "true".to_string())]),
+            ..load_options()
         },
     )
     .expect("project should load");
@@ -2689,7 +2719,10 @@ fn fcs_reports_a_member_access_over_a_span_our_key_ends() {
 fn project_corpus_resolution_diff() {
     let config = corpus_runner_config_from_env().expect("project corpus runner ratchets are valid");
     let projects = project_candidates_from_env().expect("project corpus runner settings are valid");
-    let options = project_corpus_run_options_from_env().expect("project corpus options are valid");
+    let options = ProjectCorpusRunOptions {
+        hostfxr_helper: hostfxr_helper(),
+        ..project_corpus_run_options_from_env().expect("project corpus options are valid")
+    };
     let run = run_project_corpus_diff_with_options(projects, options);
     eprint!("{}", render_project_corpus_run_report(&run));
     write_json_report_if_requested(&run.summary);
@@ -4022,7 +4055,7 @@ fn run_handler_fixtures(visited: Vec<PathBuf>) -> CorpusRun {
         ProjectCorpusRunOptions {
             // The fixtures are small enough to ask every record everything.
             handler_sample_stride: Some(NonZeroUsize::MIN),
-            ..ProjectCorpusRunOptions::default()
+            ..run_options()
         },
     )
 }
@@ -4155,7 +4188,7 @@ fn hover_types_are_graded_per_kind() {
         },
         ProjectCorpusRunOptions {
             handler_sample_stride: Some(NonZeroUsize::MIN),
-            ..ProjectCorpusRunOptions::default()
+            ..run_options()
         },
     );
     assert_eq!(run.divergence_details, Vec::<String>::new());

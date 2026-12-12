@@ -24,6 +24,8 @@
 mod callbacks;
 pub mod interp;
 mod kind;
+mod numeric;
+pub use numeric::is_malformed_numeric;
 #[cfg(test)]
 mod tests;
 
@@ -416,76 +418,53 @@ pub enum Token<'a> {
     QuotedIdent(&'a str),
 
     // ---- numeric literals ---------------------------------------------------
-    // Order: more specific (longer, suffixed) before less specific. Logos picks
-    // the longest match, so explicit priorities mostly aren't required.
-    //
-    // Known divergence from `lex.fsl`: the strict `digit ((digit|sep)* digit)?`
-    // shape would reject trailing-separator forms like `1_`, `0xFF_`, `1e_`.
-    // We accept them as a single numeric token instead. Attempts to encode the
-    // strict shape (`D+(?:_+D+)*` or `D([D_]*D)?`) silently miscompile in
-    // Logos 0.14 when the Ident regex is present — the DFA merger lets `_`
-    // tail-extend a digit-run, so `1_` lexes as `Int("1_")` regardless. The
-    // theoretical fix is a callback that bumps back trailing `_`s, but Logos
-    // doesn't support negative-bump; trailing-`_` literals don't appear in
-    // real F# source (the corpus walks ~6000 files with zero such cases), so
-    // we accept the looseness and let the parser layer reject if it cares.
-    /// `0xCAFEBABE`, `0b1010`, `0o755`. Optional digit separators.
-    #[regex(r"0[xX][0-9A-Fa-f][0-9A-Fa-f_]*")]
-    #[regex(r"0[oO][0-7][0-7_]*")]
-    #[regex(r"0[bB][01][01_]*")]
+    // Logos finds where a numeric literal starts, as an `Int` over a run of
+    // ASCII digits; the driver ([`interp::InterpDriver`]) then reads the whole
+    // lexeme from there with `numeric::scan_numeric`, FCS's longest match
+    // over `lex.fsl`'s numeric rules, and emits the variant below it lexes to.
+    // So no other numeric variant has a regex.
+    /// `0xCAFEBABE`, `0b1010`, `0o755` (`xint`).
     XInt(&'a str),
 
-    /// Suffix variants of the above (`0x..L`, `0x..un`, …). Split by base so
-    /// the digit sets match `xinteger` in `lex.fsl` — a loose `[0-9A-Fa-f_]+`
-    /// would happily accept malformed inputs like `0b102uy` or `0o9L`.
-    #[regex(
-        r"(0[xX][0-9A-Fa-f][0-9A-Fa-f_]*|0[oO][0-7][0-7_]*|0[bB][01][01_]*)(y|uy|s|us|l|u|ul|n|un|L|UL|uL)"
-    )]
+    /// A suffixed radix integer (`0x..L`, `0x..un`, …).
     XIntSuffixed(&'a str),
 
-    /// Bit-pattern float forms. `xieee32 = xinteger 'l' 'f'` in `lex.fsl`, so
-    /// the integer body can be any of the three bases — `0b...lf` and `0o...LF`
-    /// are valid as well as `0x...`.
-    #[regex(r"(0[xX][0-9A-Fa-f][0-9A-Fa-f_]*|0[oO][0-7][0-7_]*|0[bB][01][01_]*)lf")]
+    /// `xieee32`, `0x...lf`, in any of the three radixes.
     XIEEE32(&'a str),
-    #[regex(r"(0[xX][0-9A-Fa-f][0-9A-Fa-f_]*|0[oO][0-7][0-7_]*|0[bB][01][01_]*)LF")]
+    /// `xieee64`, `0x...LF`.
     XIEEE64(&'a str),
 
-    /// Decimal integers with optional underscores and a required suffix.
-    #[regex(r"[0-9][0-9_]*(y|uy|s|us|l|u|ul|n|un|L|UL|uL)")]
+    /// A suffixed decimal integer (`1y`, `1uy`, … `1UL`).
     IntSuffixed(&'a str),
 
     /// `123I`, `42N` — arbitrary-precision / numeric-literal suffixes.
-    #[regex(r"[0-9][0-9_]*[INZQRG]")]
     BigNum(&'a str),
 
     /// `1.0m`, `1m`, `1e10m` — `System.Decimal`.
-    #[regex(r"([0-9][0-9_]*\.[0-9_]*([eE][+\-]?[0-9_]+)?|[0-9][0-9_]*[eE][+\-]?[0-9_]+|[0-9][0-9_]*)[mM]")]
     Decimal(&'a str),
 
-    /// `1.0f`, `1.0e5f` — IEEE32 (dotted/exponent form).
-    #[regex(r"([0-9][0-9_]*\.[0-9_]*([eE][+\-]?[0-9_]+)?|[0-9][0-9_]*[eE][+\-]?[0-9_]+)[fF]")]
-    /// Dotless f32 literal (`LanguageFeature.DotlessFloat32Literal`).
-    #[regex(r"[0-9][0-9_]*[fF]")]
+    /// `1.0f`, `1.0e5f`, `1f` — IEEE32.
     Float32(&'a str),
 
-    /// `1.0`, `1e10`, `1.5e-3` — IEEE64.
-    #[regex(r"[0-9][0-9_]*\.[0-9_]*([eE][+\-]?[0-9_]+)?")]
-    #[regex(r"[0-9][0-9_]*[eE][+\-]?[0-9_]+")]
+    /// `1.0`, `1.`, `1e10`, `1.5e-3` — IEEE64.
     Float64(&'a str),
 
-    /// `int '..'` — decimal int immediately followed by the range operator.
-    /// Mirrors lex.fsl's `INT32_DOT_DOT` special case (line 403): without this,
-    /// `1..10` lexes as `Float64("1.")`, `Dot`, `Int("10")` because the float
-    /// regex would consume `1.` before `DotDot` gets a chance. Logos longest-
-    /// match picks this 3+-char variant over the 2-char `1.` float.
-    #[regex(r"[0-9][0-9_]*\.\.")]
+    /// `int '..'` — decimal int immediately followed by the range operator,
+    /// `lex.fsl`'s `INT32_DOT_DOT`: `1..10` is `IntDotDot("1..")`, `Int("10")`.
     IntDotDot(&'a str),
 
-    /// Bare decimal integer. Must lose to all the suffixed variants above on
-    /// longer matches; if input is just `123`, only this regex fires.
-    #[regex(r"[0-9][0-9_]*")]
+    /// Bare decimal integer (`int`). Logos's match is where every numeric
+    /// literal starts (see above); the driver replaces it with the lexeme.
+    #[regex(r"[0-9]+")]
     Int(&'a str),
+
+    /// FCS's malformed numeric literal: a numeric literal glued to identifier
+    /// characters, `(int | xint | float) ident_char+`, where that is longer
+    /// than every well-formed reading (`1foo`, `1.0ffoo`, `0x1Lfoo`, `1_`,
+    /// `1.ToString`). FCS lexes it as an `INT32` of value `0` and reports
+    /// FS1156 over it, so the parser reads it wherever it reads an `Int32`
+    /// literal, and the FS1156 is a lexical diagnostic of the parse.
+    MalformedNumeric(&'a str),
 
     // ---- char & string literals --------------------------------------------
     /// `'a'`, `'\n'`, `'\\'`, `'''` (apostrophe), `'\000'` (trigraph),

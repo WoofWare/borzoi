@@ -133,6 +133,7 @@ fn sdk_supplied_define_constants_suppress_dead_branch_diagnostics() {
         .join("Sdk");
     fs::create_dir_all(&sdk_root).unwrap();
     borzoi_msbuild::test_support::install_host_sdk_of(&sdk_root);
+    crate::common::hostfxr::host(&dotnet);
     fs::write(
         sdk_root.join("Sdk.props"),
         "<Project><PropertyGroup><DefineConstants>FOO</DefineConstants></PropertyGroup></Project>",
@@ -205,6 +206,7 @@ fn build_paths_fixture(tmp: &TempDir, paths_json: &str) -> (PathBuf, SdkDiscover
 
     let host = tmp.path().join("dotnet");
     fs::create_dir_all(&host).unwrap();
+    crate::common::hostfxr::host(&host);
 
     write(
         &tmp.path().join("global.json"),

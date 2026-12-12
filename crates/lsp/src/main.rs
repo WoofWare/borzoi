@@ -15,13 +15,7 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     // Re-run as the hostfxr helper (`hostfxr_helper`), the binary does that
     // alone and exits.
     #[cfg(unix)]
-    {
-        let mut args = std::env::args_os().skip(1);
-        if args.next().as_deref() == Some(std::ffi::OsStr::new(borzoi::sdk_host::HELPER_SUBCOMMAND))
-        {
-            std::process::exit(hostfxr_helper::main(args.collect()));
-        }
-    }
+    hostfxr_helper::run_if_asked();
     // Held until the end of `main`; on drop it flushes buffered spans. A no-op
     // unless built with `--features otel`.
     let _telemetry = borzoi::telemetry::init();
@@ -39,6 +33,11 @@ fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
 
 /// Initialise over stdio and run the request loop until the client exits.
 fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
+    // This binary is the hostfxr helper
+    // (`borzoi::sdk_discovery::HostfxrHelper`); a server that cannot name it
+    // does not start.
+    let helper = std::env::current_exe()
+        .map_err(|error| format!("no path to this binary, the hostfxr helper: {error}"))?;
     log_info!("starting on stdio");
 
     let (connection, io_threads) = Connection::stdio();
@@ -56,6 +55,9 @@ fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
     let init_params: InitializeParams = serde_json::from_value(init_params)?;
 
     let mut state = State::new();
+    // This binary, re-run, is the helper SDK discovery's host cross-check
+    // (#1455) will ask the install's hostfxr in.
+    state.workspace.ask_hostfxr_in(helper);
     // Opt the running server into the on-disk assembly-projection cache (a warm
     // restart then skips the parse+project of every referenced DLL). Disabled in
     // `State::new`, so tests and library embeddings stay off-disk; governed by

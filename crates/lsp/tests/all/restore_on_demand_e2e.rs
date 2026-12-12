@@ -21,11 +21,22 @@ use borzoi::server::State;
 /// (`fsharp.core/10.1.204/`). Pinned explicitly so the resolve is deterministic.
 const FSHARP_CORE_VERSION: &str = "10.1.204";
 
-/// A server's state with on-demand restore on (a trust opt-in, off by
-/// default), under the host's own environment, as [`State::default`] reads it.
+/// A server's state under the host's own environment, as [`State::default`]
+/// reads it, asking hostfxr in the `borzoi` binary as the server does; on-demand
+/// restore is off, as by default.
+fn server_state() -> State {
+    let mut state = State::default();
+    state
+        .workspace
+        .ask_hostfxr_in(crate::common::hostfxr::helper().to_path_buf());
+    state
+}
+
+/// [`server_state`], with on-demand restore on (a trust opt-in, off by
+/// default).
 fn restoring_state() -> State {
     crate::common::assert_host_has_a_user_nuget_config();
-    let mut state = State::default();
+    let mut state = server_state();
     state.semantic.set_on_demand_restore_enabled(true);
     state
 }
@@ -179,7 +190,7 @@ fn on_demand_restore_is_off_by_default() {
     let root = write_unrestored_project("default-off");
     let fsproj = root.join("App.fsproj");
 
-    let mut state = State::default(); // on-demand restore NOT enabled
+    let mut state = server_state(); // on-demand restore NOT enabled
     let docs = borzoi::vfs::Vfs::new();
     state
         .semantic

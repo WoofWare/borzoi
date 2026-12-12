@@ -1353,16 +1353,15 @@ IMPL_FILE@0..6
     assert_lossless(source, &parse);
 }
 
-/// The lexer over-accepts `1_` (trailing underscore) as `Token::Int`,
-/// but FCS rejects it at parse time. We surface a parse error to match.
+/// `1_` (trailing underscore) is FCS's malformed literal: `int` `1` glued to
+/// the identifier character `_`, one lexeme with FS1156 over both.
 #[test]
 fn trailing_underscore_int_is_error() {
     let parse = parse("1_\n");
     assert!(
-        parse
-            .errors
-            .iter()
-            .any(|e| e.message.starts_with("malformed integer literal")),
+        parse.errors.iter().any(
+            |e| e.message.starts_with("This is not a valid numeric literal") && e.span == (0..2)
+        ),
         "errors: {:?}",
         parse.errors,
     );

@@ -310,7 +310,7 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/EmptyArray.fs@606 token	exact 5/5
 tests/FSharp.Compiler.ComponentTests/EmittedIL/FixedBindings/PinTypeWithGetPinnableReferenceReturningByref.fs@236 member	exact 6/6/7
 tests/FSharp.Compiler.ComponentTests/EmittedIL/FixedBindings/PinTypeWithGetPinnableReferenceReturningByref.fs@317 token	exact 7/7/7
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepIntPtr.fs@376 token	outside-damage 16/16/18
-tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUInt32.fs@869 token	outside-damage 15/15/16
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUInt32.fs@869 token	exact 15/15/16
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable02.fsx@119 token	exact 2/2/2
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare08.fsx@284 token	outside-damage 2/2/3
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals20.fsx@7 token	divergent 0/0/1 at:module[0]/Types@16,module[0]/Let@145

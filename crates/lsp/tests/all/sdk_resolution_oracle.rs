@@ -55,6 +55,7 @@ fn synthetic_nuget_pinned_sdk_resolves_to_the_same_props_as_msbuild() {
     let stub = dotnet.join("sdk").join("10.0.100");
     std::fs::create_dir_all(&stub).unwrap();
     std::fs::write(stub.join("dotnet.dll"), "").unwrap();
+    common::hostfxr::host(&dotnet);
     let env = common::sdk_oracle_discovery_env(&gpf, dotnet);
     let disc = SdkDiscovery::for_project(
         &project_path,
@@ -251,7 +252,7 @@ fn versioned_sdk_resolves_from_the_folder_nuget_settings_choose() {
 
         // The build environment of this process, with the home moved to the
         // case's and the NuGet variables the case sets and no others.
-        let mut env = SdkDiscoveryEnv::from_process_env();
+        let mut env = common::hostfxr::checked(SdkDiscoveryEnv::from_process_env());
         for name in ["NUGET_PACKAGES", "DOTNET_CLI_HOME", "HOME"] {
             env.build_environment.remove(name);
         }

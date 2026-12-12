@@ -29,6 +29,11 @@
 //! a child process, so an overflow names its case rather than aborting the
 //! test binary.
 //!
+//! [`temp_root`] checks that the temporary directory test trees are made in
+//! has no file in or above it that the .NET host, MSBuild or NuGet would
+//! read; the library unit tests of this crate and of each package that
+//! depends on it run it as a sentinel test.
+//!
 //! Test-only: a `dev-dependency` of the harnesses — and a regular dependency of
 //! `borzoi-corpus-diff`, which is itself an unpublished test shell whose gate
 //! runs in its binary — never of shipping code.
@@ -55,6 +60,7 @@ pub mod restore_globals;
 #[cfg(unix)]
 pub mod sdk_layout;
 pub mod stack_probe;
+pub mod temp_root;
 pub mod version_spelling;
 pub mod workload_oracle;
 pub mod xml_pump;
@@ -439,4 +445,14 @@ impl Drop for BatchChild {
             io.kill();
         }
     }
+}
+
+/// Fails, naming the file, if the temporary directory this run's test trees
+/// are made in has a `temp_root::SEARCHED_NAMES` entry in or above it. An
+/// unfiltered `cargo test -p` runs this library's unit tests first; the
+/// harness's `temp_root` states what is and is not claimed (#1193).
+#[cfg(test)]
+#[test]
+fn temp_root_holds_no_searched_file() {
+    crate::temp_root::assert_clean();
 }

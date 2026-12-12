@@ -33,7 +33,7 @@ fn module_let(group: LetBindings) -> ModuleDecl {
     ModuleDecl::Let(ModuleBindings::new(group).expect("a module's group"))
 }
 
-use super::round_trips;
+use super::{linear_pat, parameters, round_trips};
 use crate::common::{corpus_root, par_map};
 
 /// Every word FCS's lexer treats as other than a plain identifier, read from
@@ -158,7 +158,7 @@ fn name_positions(id: &Ident) -> ImplFile {
             head: BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(id.clone()),
-                params: Vec1::new(
+                params: parameters(Vec1::new(
                     Pat::Name(single(id)),
                     vec![
                         Pat::Ctor {
@@ -167,7 +167,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                         },
                         Pat::Record(Vec1::new((path.clone(), Pat::Wildcard), Vec::new())),
                     ],
-                ),
+                )),
             },
             body: Expr::Sequential(
                 Box::new(Expr::MethodApp {
@@ -371,12 +371,12 @@ fn every_operator_round_trips(max_len: usize) {
                 head: BindingHead::Function {
                     access: None,
                     name: ValueName::Operator(op.clone()),
-                    params: Vec1::new(Pat::Wildcard, vec![Pat::Wildcard]),
+                    params: parameters(Vec1::new(Pat::Wildcard, vec![Pat::Wildcard])),
                 },
                 body: a(),
             }))),
             let_decl(
-                BindingHead::Pattern(Pat::Wildcard),
+                BindingHead::Pattern(linear_pat(Pat::Wildcard)),
                 Expr::OpValue(op.clone()),
             ),
         ];

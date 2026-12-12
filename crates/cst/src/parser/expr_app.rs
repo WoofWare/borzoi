@@ -19,11 +19,9 @@ impl<'src> Parser<'src> {
     pub(super) fn parse_app_expr(&mut self) {
         let cp = self.builder.checkpoint();
         self.parse_atomic_expr();
-        self.check_adjacent_malformed_numeric();
         while self.at_app_continuation() {
             self.builder.start_node_at(cp, SyntaxKind::APP_EXPR);
             self.parse_arg_expr();
-            self.check_adjacent_malformed_numeric();
             self.builder.finish_node();
         }
     }
@@ -197,92 +195,16 @@ impl<'src> Parser<'src> {
         ends
     }
 
-    /// Mirror of FCS's malformed-numeric-literal rule
-    /// (`lex.fsl:515` — `(int | xint | float) ident_char+` → error)
-    /// at the parser layer: emit a ParseError if the LHS just parsed
-    /// was a bare numeric literal AND the next non-trivia raw token
-    /// starts with an `ident_char` (letter / digit / `_` / `'`) that
-    /// sits immediately at the numeric's end. Called once per
-    /// `parse_app_expr` after the head atom, *before* the application
-    /// loop kicks in, so the error fires regardless of whether the
-    /// next token is itself a valid expression-starter (which would
-    /// short-circuit `at_app_continuation`). Without this, `1true`
-    /// would parse as two consecutive valid module decls (`1` and
-    /// `true`) with no diagnostic — silently accepting input FCS
-    /// rejects.
-    ///
-    /// Restricting to `ident_char` matters: punctuation like `,` `)`
-    /// `(` `;` `=` is *also* adjacent in tuples and parens, but those
-    /// are well-formed F# — FCS's malformed-numeric rule explicitly
-    /// requires an ident-character follower. `1(2)` and `1"x"` are
-    /// valid applications under FCS and must not trigger this error.
-    pub(super) fn check_adjacent_malformed_numeric(&mut self) {
-        let raw = &self.raw_tokens;
-        let next = (self.raw_pos..raw.len())
-            .find(|&i| !raw.kind(i).is_trivia())
-            .map(|i| raw.span(i));
-        let Some(next_span) = next else { return };
-        if !self.prev_raw_is_adjacent_numeric_atom(next_span.start) {
-            return;
-        }
-        if !self.next_starts_with_ident_char(next_span.start) {
-            return;
-        }
-        let raw = &self.raw_tokens;
-        let prev_span = (0..self.raw_pos)
-            .rev()
-            .find(|&i| matches!(raw.kind(i), RawKind::Lexed(_)) && !raw.kind(i).is_trivia())
-            .map(|i| raw.span(i))
-            .expect("prev_raw_is_adjacent_numeric_atom returned true so there is a prev");
-        self.errors.push(ParseError {
-            message: format!(
-                "malformed numeric literal: digits at {}..{} are adjacent to identifier characters at {}..{} with no separating whitespace",
-                prev_span.start, prev_span.end, next_span.start, next_span.end,
-            ),
-            span: prev_span.start..next_span.end,
-        });
-    }
-
-    /// `true` if the character at `byte` is an F# `ident_char`
-    /// (`lex.fsl:326` — `letter | connecting_char | combining_char |
-    /// formatting_char | digit | '\''`). Approximated via Rust's
-    /// Unicode-aware `is_alphanumeric()` (which covers `\p{L}∪\p{N}`,
-    /// the union of letters and numbers — including Greek letters like
-    /// `π` that FCS sees as `letter`) plus `_` and `'`. The connecting/
-    /// combining/formatting categories aren't covered exactly, but
-    /// those characters don't appear at the start of normal F# tokens.
-    /// Reads at a char boundary (`byte` is a raw-token start), so
-    /// `chars().next()` is safe.
-    pub(super) fn next_starts_with_ident_char(&self, byte: usize) -> bool {
-        let first = self.source.get(byte..).and_then(|s| s.chars().next());
-        matches!(
-            first,
-            Some(c) if c.is_alphanumeric() || c == '_' || c == '\'',
-        )
-    }
-
     /// `true` if the next token continues the *current* application.
     /// Uses the *arg-level* starter check ([`Parser::peek_starts_app_arg`]),
     /// not the wider [`Parser::peek_is_expr_start`]: `f - x` is infix
     /// application (`App(-, f, x)`), not `f (-x)`, so bare minus-level
-    /// prefixes mustn't trip an extra app step. Then two raw-stream
-    /// gates:
-    ///
-    /// 1. If a swallowed `RParen` sits ahead of the next non-trivia
-    ///    raw, the apparent expression-starter actually belongs to an
-    ///    enclosing construct and committing to it would consume the
-    ///    surrounding context's arg. Same pattern as
-    ///    [`Parser::at_tuple_continuation`] for the outer-comma case.
-    /// 2. If the LHS's last raw token was a numeric literal AND the
-    ///    next non-trivia raw token starts with an `ident_char` and
-    ///    is adjacent (no whitespace gap), refuse: FCS's lex.fsl
-    ///    (`(int | xint | float) ident_char+`, line 515) treats this
-    ///    as a single malformed numeric literal with an error. Our
-    ///    lexer splits at the digit/ident boundary so we'd silently
-    ///    accept `App(1, true)` for `1true` without this guard.
-    ///    Restricting to ident_char followers preserves valid
-    ///    applications like `1(2)` and `1"x"` (paren/string atoms),
-    ///    which FCS *does* accept as App.
+    /// prefixes mustn't trip an extra app step. Then a raw-stream gate:
+    /// if a swallowed `RParen` sits ahead of the next non-trivia raw, the
+    /// apparent expression-starter actually belongs to an enclosing
+    /// construct and committing to it would consume the surrounding
+    /// context's arg. Same pattern as [`Parser::at_tuple_continuation`] for
+    /// the outer-comma case.
     pub(super) fn at_app_continuation(&self) -> bool {
         // High-precedence (adjacent) applications `f(x)` are consumed at the
         // tighter atomic level by [`Parser::parse_postfix_tail`] — both the
@@ -328,62 +250,8 @@ impl<'src> Parser<'src> {
             {
                 return false;
             }
-            Some((_, next_span))
-                if self.prev_raw_is_adjacent_numeric_atom(next_span.start)
-                    && self.next_starts_with_ident_char(next_span.start) =>
-            {
-                return false;
-            }
             _ => {}
         }
         true
-    }
-
-    /// `true` if the previous non-trivia raw token is a bare numeric
-    /// literal whose end equals `next_start` (i.e. the next non-trivia
-    /// raw token is immediately adjacent — no whitespace, no comment).
-    /// Used by [`Parser::at_app_continuation`] to mirror FCS's
-    /// malformed-numeric rule at the parser layer. Inspecting raw
-    /// tokens (not the tree) keeps the check cheap and means
-    /// `(1)` — whose last raw is `)` — is correctly treated as a
-    /// non-numeric atom even though it wraps a numeric literal.
-    ///
-    /// The [`Token::IntDotDot`] token (`<digits>..`, e.g. the `1..` of a range)
-    /// is deliberately **excluded**: it ends in `..`, so its digits are never
-    /// directly adjacent to the following token — the malformed rule
-    /// (`(int | xint | float) ident_char+`, *no separator*) cannot apply. A
-    /// genuine glued literal (`1true`, `123abc`) lexes as a bare `Int`/`Float`
-    /// plus an ident, never as `IntDotDot`. Including it false-flagged the step
-    /// literal of an integer stepped range (`1..2..10`), where two `IntDotDot`s
-    /// sit adjacent in the raw stream (the second only partially consumed when
-    /// this runs).
-    pub(super) fn prev_raw_is_adjacent_numeric_atom(&self, next_start: usize) -> bool {
-        let prev = self
-            .raw_tokens
-            .items(..self.raw_pos)
-            .rev()
-            .find_map(|(res, span)| match res {
-                Ok(tt) => raw_significant(tt).map(|t| (t, span)),
-                Err(_) => None,
-            });
-        let Some((tok, span)) = prev else {
-            return false;
-        };
-        if span.end != next_start {
-            return false;
-        }
-        matches!(
-            tok,
-            Token::Int(_)
-                | Token::IntSuffixed(_)
-                | Token::XInt(_)
-                | Token::XIntSuffixed(_)
-                | Token::XIEEE32(_)
-                | Token::XIEEE64(_)
-                | Token::BigNum(_)
-                | Token::Decimal(_)
-                | Token::Float32(_)
-                | Token::Float64(_)
-        )
     }
 }

@@ -490,12 +490,84 @@ pub(super) fn impl_decl_ast_range(decl: &ModuleDecl) -> Range<usize> {
         ModuleDecl::HashDirective(hash) => hash_directive_source_range(hash.syntax()),
         ModuleDecl::Exception(exception) => exception_decl_source_range(exception),
         ModuleDecl::Let(let_decl) => let_decl_source_range(let_decl),
+        ModuleDecl::Expr(expr) => {
+            let mut range = node_source_range(expr.syntax());
+            range.start = unclosed_begin_body_start(expr.syntax()).unwrap_or(range.start);
+            range
+        }
         _ => node_source_range(decl.syntax()),
     };
     if let Some(end) = impl_decl_range_end_override(decl) {
         range.end = range.end.min(end);
     }
     node_ast_range_from_source_range(decl.syntax(), range, impl_decl_owns_xml_doc(decl), false)
+}
+
+/// Where the unclosed `begin` that `decl` opens with starts, when it opens
+/// with one: its AST range then starts at the body
+/// ([`unclosed_begin_body_start`]), and the `begin` is its first token.
+pub(super) fn impl_decl_unclosed_begin(decl: &ModuleDecl) -> Option<usize> {
+    match decl {
+        ModuleDecl::Expr(expr) if unclosed_begin_body_start(expr.syntax()).is_some() => {
+            Some(node_source_range(expr.syntax()).start)
+        }
+        _ => None,
+    }
+}
+
+/// Where FCS starts a declaration whose first token is a `begin` left
+/// unclosed, for the bodies whose start is claimed. FCS recovers the `begin`
+/// with `BEGIN typedSequentialExpr recover` (`pars.fsy`), whose tree is
+/// `exprFromParseError body`, ranged over the body alone, and the
+/// declaration's range is its expression's. A body that itself starts with an
+/// unclosed `begin` starts where that one's body does.
+///
+/// FCS ranges a body from its first token only where that token is the first
+/// of the body's leftmost node, and its error recovery inside the body can
+/// range it from elsewhere (an unfinished `function` from the start of the
+/// error token, an optional name `?x` from its name but a range `?x..y` from
+/// the `?`). So the start is claimed only for a body that opens with a name,
+/// `yield` or `return` (with or without `!`) or `lazy`: the bodies of the
+/// unclosed-`begin` grid (a name, an application, a sequence and the keyword
+/// expressions) and of the operand-less-keyword grid's `begin` context. Any
+/// other body is declined (#1419), and its declaration starts at the `begin`.
+/// So is a body our parser recovered anywhere inside (an `ERROR` node or an
+/// empty node in it, as an unfinished `function` or infix leaves; an empty
+/// token is the lex filter's, as between a sequence's lines): FCS's recovery
+/// there can range the whole body from elsewhere. `None` there and when the
+/// declaration does not start with an unclosed `begin`.
+fn unclosed_begin_body_start(decl: &SyntaxNode) -> Option<usize> {
+    let first_token = |node: &SyntaxNode| {
+        node.descendants_with_tokens()
+            .filter_map(|el| el.into_token())
+            .find(|t| !t.kind().is_trivia() && !t.text_range().is_empty())
+    };
+    let mut first = first_token(decl)?;
+    let mut body = None;
+    while first.kind() == SyntaxKind::BEGIN_TOK {
+        let paren = first.parent()?;
+        let closed = paren
+            .children_with_tokens()
+            .filter_map(|el| el.into_token())
+            .any(|t| t.kind() == SyntaxKind::END_TOK && !t.text_range().is_empty());
+        if paren.kind() != SyntaxKind::PAREN_EXPR || closed {
+            break;
+        }
+        let inner = paren.children().next()?;
+        first = first_token(&inner)?;
+        body = Some(inner);
+    }
+    let complete = body?
+        .descendants()
+        .all(|node| node.kind() != SyntaxKind::ERROR && !node.text_range().is_empty());
+    let claimed = matches!(
+        first.kind(),
+        SyntaxKind::IDENT_TOK
+            | SyntaxKind::YIELD_TOK
+            | SyntaxKind::YIELD_BANG_TOK
+            | SyntaxKind::LAZY_TOK
+    );
+    (complete && claimed).then(|| usize::from(first.text_range().start()))
 }
 
 pub(super) fn sig_decl_ast_range(decl: &SigDecl) -> Range<usize> {

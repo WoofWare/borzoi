@@ -963,7 +963,7 @@ pub fn rust_kind_name(tok: &Token<'_>) -> String {
         KeywordString(_) => "KeywordString",
 
         // ---- numeric literals ----------------------------------------------
-        Int(_) => "Int32",
+        Int(_) | MalformedNumeric(_) => "Int32",
         XInt(_) => "Int32",
         XIntSuffixed(s) | IntSuffixed(s) => return int_suffix_kind(s).into(),
         BigNum(_) => "BigNumber",
