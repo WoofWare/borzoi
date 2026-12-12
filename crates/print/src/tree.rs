@@ -762,7 +762,7 @@ impl<V: Version> Binding<V> {
             }
             BindingHead::Pattern(p) => {
                 let mut names: Vec<Ident> = Vec::new();
-                p.names(&mut names);
+                p.pat().names(&mut names);
                 let mut seen = HashSet::new();
                 for n in names.into_iter().filter(|n| seen.insert(n.clone())) {
                     let getter = match spelling(&n)? {
@@ -846,7 +846,7 @@ fn rec_group_admits<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
             ModuleDecl::Let(group) => group.bindings().as_slice().iter().all(|b| match &b.head {
                 BindingHead::Name { is_mutable, .. } => !is_mutable,
                 BindingHead::Function { .. } => true,
-                BindingHead::Pattern(p) => matches!(p, Pat::Wildcard),
+                BindingHead::Pattern(p) => matches!(p.pat(), Pat::Wildcard),
             }),
             ModuleDecl::NestedModule(m) => match &m.body {
                 ModuleBody::NonRec(inner) => rec_group_admits(inner.decls()),
@@ -889,7 +889,9 @@ impl<V: Version> LetBindings<V> {
             && self.as_slice().iter().all(|b| match &b.head {
                 BindingHead::Name { is_mutable, .. } => !b.is_inline && !(*is_mutable && is_rec),
                 BindingHead::Function { .. } => true,
-                BindingHead::Pattern(p) => !b.is_inline && !(is_rec && !matches!(p, Pat::Wildcard)),
+                BindingHead::Pattern(p) => {
+                    !b.is_inline && !(is_rec && !matches!(p.pat(), Pat::Wildcard))
+                }
             })
     }
 }
@@ -978,13 +980,13 @@ pub enum BindingHead<V: Version> {
     Function {
         access: Option<Access>,
         name: ValueName,
-        params: Vec1<Pat<V>>,
+        params: Params<V>,
     },
     /// `let (p) = …`: a pattern, printed parenthesised so that `Some x`
     /// destructures rather than defining a function called `Some`. `_` is
     /// printed bare, as F# refuses a parenthesised head in a recursive group
     /// (FS3521) but not `let rec _ = …`.
-    Pattern(Pat<V>),
+    Pattern(LinearPat<V>),
 }
 
 /// A type definition, one of a `type … and …` group. F#'s checker refuses a
@@ -1416,7 +1418,7 @@ pub enum Expr<V: Version> {
     },
     /// `fun p1 p2 -> e`
     Lambda {
-        params: Vec1<Pat<V>>,
+        params: Params<V>,
         body: Box<Expr<V>>,
     },
     /// `function | p -> e …`
@@ -1489,7 +1491,7 @@ pub enum Expr<V: Version> {
     },
     /// `for p in e do e done`
     ForEach {
-        pat: Pat<V>,
+        pat: LinearPat<V>,
         source: Box<ForSource<V>>,
         body: Box<Expr<V>>,
     },
@@ -1730,13 +1732,42 @@ pub enum UseName<G: Gate> {
     Discard(G),
 }
 
-/// `let! p = e`, and any `and! q = f`.
+/// `let! p = e`, and any `and! q = f`. Their patterns share one set of
+/// names.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
-    pub gate: K::Bang,
-    pub pat: Pat<V>,
-    pub value: Expr<V>,
-    pub ands: Vec<AndBang<V>>,
+    gate: K::Bang,
+    pat: Pat<V>,
+    value: Expr<V>,
+    ands: Vec<AndBang<V>>,
+}
+
+impl<V: Version, K: Context> LetBang<V, K> {
+    /// `let! pat = value` and `ands`.
+    pub fn new(gate: K::Bang, pat: Pat<V>, value: Expr<V>, ands: Vec<AndBang<V>>) -> Self {
+        LetBang {
+            gate,
+            pat,
+            value,
+            ands,
+        }
+    }
+
+    pub fn gate(&self) -> K::Bang {
+        self.gate
+    }
+
+    pub fn pat(&self) -> &Pat<V> {
+        &self.pat
+    }
+
+    pub fn value(&self) -> &Expr<V> {
+        &self.value
+    }
+
+    pub fn ands(&self) -> &[AndBang<V>] {
+        &self.ands
+    }
 }
 
 /// `use! x = e` or `use! _ = e`. F# takes no `and!` after it.
@@ -1889,7 +1920,7 @@ pub enum Stmt<V: Version, K: Context> {
     },
     /// `for p in e do c done`
     ForEach {
-        pat: Pat<V>,
+        pat: LinearPat<V>,
         source: ForSource<V>,
         body: Box<Comp<V, K>>,
     },
@@ -1925,7 +1956,7 @@ pub struct Range<V: Version> {
 /// `| pat [when guard] -> body` in a computation expression.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompClause<V: Version, K: Context> {
-    pub pat: Pat<V>,
+    pub pat: LinearPat<V>,
     pub guard: Option<Expr<V>>,
     pub body: Comp<V, K>,
 }
@@ -1940,7 +1971,7 @@ pub enum ForDirection {
 /// `| pat [when guard] -> result`
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MatchClause<V: Version> {
-    pub pat: Pat<V>,
+    pub pat: LinearPat<V>,
     pub guard: Option<Expr<V>>,
     pub result: Expr<V>,
 }
@@ -2120,6 +2151,43 @@ impl<V: Version> AliasPat<V> {
 
     pub fn pat(&self) -> &Pat<V> {
         &self.pat
+    }
+}
+
+/// A pattern whose names are a set of their own: a clause's, a `for`'s or a
+/// pattern `let`'s.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinearPat<V: Version>(Pat<V>);
+
+impl<V: Version> LinearPat<V> {
+    pub fn new(pat: Pat<V>) -> Self {
+        LinearPat(pat)
+    }
+
+    pub fn pat(&self) -> &Pat<V> {
+        &self.0
+    }
+
+    pub fn into_pat(self) -> Pat<V> {
+        self.0
+    }
+}
+
+/// A function's or a lambda's parameters, which share one set of names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Params<V: Version>(Vec1<Pat<V>>);
+
+impl<V: Version> Params<V> {
+    pub fn new(pats: Vec1<Pat<V>>) -> Self {
+        Params(pats)
+    }
+
+    pub fn pats(&self) -> &Vec1<Pat<V>> {
+        &self.0
+    }
+
+    pub fn into_pats(self) -> Vec1<Pat<V>> {
+        self.0
     }
 }
 

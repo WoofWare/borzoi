@@ -31,7 +31,7 @@ use borzoi_print::version::{
 };
 
 use super::check::{check_failures, check_report};
-use super::round_trips;
+use super::{linear_pat, parameters, round_trips};
 use crate::common::par_map;
 
 fn ident(s: &str) -> Ident {
@@ -72,7 +72,7 @@ fn result<V: Version, K: Context>(leaf: &str) -> Stmt<V, K> {
 
 fn clauses<V: Version, K: Context>(body: &Comp<V, K>) -> Vec1<CompClause<V, K>> {
     let clause = |p: &str| CompClause {
-        pat: var(p),
+        pat: linear_pat(var(p)),
         guard: None,
         body: body.clone(),
     };
@@ -110,12 +110,12 @@ fn statements<V: Version, K: Context>(body: &Comp<V, K>) -> Vec<Stmt<V, K>> {
             body: b(),
         },
         Stmt::ForEach {
-            pat: var("x"),
+            pat: linear_pat(var("x")),
             source: ForSource::Expr(name("xs")),
             body: b(),
         },
         Stmt::ForEach {
-            pat: var("x"),
+            pat: linear_pat(var("x")),
             source: ForSource::Range(Range {
                 from: name("a"),
                 step: Some(name("s")),
@@ -222,7 +222,7 @@ fn local_groups<V: Version>(binding: Binding<V>) -> Vec<LocalBindings<V>> {
     let function = |f: &str| BindingHead::Function {
         access: None,
         name: ValueName::Ident(ident(f)),
-        params: Vec1::new(var("p"), Vec::new()),
+        params: parameters(Vec1::new(var("p"), Vec::new())),
     };
     let groups = vec![
         LetBindings::NonRec(Box::new(binding)),
@@ -240,7 +240,11 @@ fn local_groups<V: Version>(binding: Binding<V>) -> Vec<LocalBindings<V>> {
             vec![with_head(function("h"), false)],
         )),
         LetBindings::NonRec(Box::new(with_head(
-            BindingHead::Pattern(Pat::Tuple(Vec2::new(var("x"), var("y"), Vec::new()))),
+            BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
+                var("x"),
+                var("y"),
+                Vec::new(),
+            )))),
             false,
         ))),
     ];
@@ -291,12 +295,7 @@ fn bodies<V: Version, K: Context>() -> Vec<Comp<V, K>> {
             }]);
         }
         for ands in ands {
-            let bang = LetBang {
-                gate,
-                pat: var("x"),
-                value: name("v"),
-                ands,
-            };
+            let bang = LetBang::new(gate, var("x"), name("v"), ands);
             out.push(then(CompItem::LetBang(bang), r()));
         }
         for name in use_names() {
@@ -330,7 +329,7 @@ fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
             head: BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(ident("x")),
-                params: Vec1::new(Pat::Const(Const::Unit), Vec::new()),
+                params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
             },
             body: e,
         })))
@@ -499,7 +498,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
     let clause = || {
         Vec1::new(
             MatchClause {
-                pat: var("p"),
+                pat: linear_pat(var("p")),
                 guard: None,
                 result: name("a"),
             },
@@ -546,7 +545,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             value: n(),
         },
         Expr::Lambda {
-            params: Vec1::new(var("p"), Vec::new()),
+            params: parameters(Vec1::new(var("p"), Vec::new())),
             body: n(),
         },
         Expr::Function(clause()),
@@ -614,7 +613,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             body: n(),
         },
         Expr::ForEach {
-            pat: var("x"),
+            pat: linear_pat(var("x")),
             source: Box::new(ForSource::Expr(name("a"))),
             body: n(),
         },

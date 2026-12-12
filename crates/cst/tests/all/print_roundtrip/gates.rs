@@ -24,7 +24,7 @@ use borzoi_print::version::{
 };
 
 use super::check::{check_failures, check_report};
-use super::{fcs_record_at, round_trips_at};
+use super::{fcs_record_at, linear_pat, parameters, round_trips_at};
 use crate::common::fcs_all_diagnostics;
 use crate::common::fcs_record::on_deep_stack;
 
@@ -49,7 +49,7 @@ fn let_x<V: Version>(e: Expr<V>) -> ImplFile<V> {
             head: BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(ident("x")),
-                params: Vec1::new(Pat::Const(Const::Unit), Vec::new()),
+                params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
             },
             body: e,
         })))
@@ -175,12 +175,12 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
             gate_is_exact::<V5_0>(
                 LanguageFeature::AndBang,
                 &let_x(computation(Comp {
-                    init: vec![CompItem::LetBang(LetBang {
-                        gate: Available,
-                        pat: var("x"),
-                        value: name("a"),
-                        ands: vec![and],
-                    })],
+                    init: vec![CompItem::LetBang(LetBang::new(
+                        Available,
+                        var("x"),
+                        name("a"),
+                        vec![and],
+                    ))],
                     last: ret(),
                 })),
             )
@@ -223,7 +223,7 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                     body: Box::new(Comp::stmt(Stmt::Yield(name("e")))),
                     clauses: Vec1::new(
                         CompClause {
-                            pat: var("p"),
+                            pat: linear_pat(var("p")),
                             guard: None,
                             body: Comp::stmt(Stmt::Yield(name("e"))),
                         },
@@ -243,10 +243,10 @@ fn cases() -> Vec<(LanguageFeature, GateCase)> {
                         scrutinee: Box::new(name("a")),
                         clauses: Vec1::new(
                             MatchClause {
-                                pat: Pat::As {
+                                pat: linear_pat(Pat::As {
                                     pat: Box::new(Pat::Wildcard),
                                     alias: AsAlias::Pat(alias),
-                                },
+                                }),
                                 guard: None,
                                 result: Expr::Const(Const::Unit),
                             },

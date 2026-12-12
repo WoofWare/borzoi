@@ -36,10 +36,10 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection,
-    ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody, ListComp,
-    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NestedModule,
-    Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase,
-    UnionField, UseBang, UseBinding, UseName,
+    ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat, ListBody,
+    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
+    NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn,
+    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -359,6 +359,28 @@ type Bound = Vec<(Ident, Ty)>;
 fn distinct(bound: &Bound) -> bool {
     let names: BTreeSet<&str> = bound.iter().map(|(n, _)| n.as_str()).collect();
     names.len() == bound.len()
+}
+
+/// `(p, bound)` at a site of one pattern.
+fn linear<V: Version>((p, bound): (Pat<V>, Bound)) -> (LinearPat<V>, Bound) {
+    (LinearPat::new(p), bound)
+}
+
+/// The tree's parameters `pats`.
+fn admitted_params<V: Version>(pats: Vec<Pat<V>>) -> Params<V> {
+    Params::new(Vec1::from_vec(pats).expect("non-empty"))
+}
+
+/// `pat` annotated with `t` unless it is already: a first clause's pattern
+/// fixes the scrutinee's type before the clauses' bodies are read.
+fn annotated<V: Version>(pat: LinearPat<V>, t: &Ty) -> LinearPat<V> {
+    if matches!(pat.pat(), Pat::Typed { .. }) {
+        return pat;
+    }
+    LinearPat::new(Pat::Typed {
+        pat: Box::new(pat.into_pat()),
+        ty: type_of(t),
+    })
 }
 
 fn vars(bound: &Bound) -> Vec<Var> {
@@ -768,7 +790,7 @@ fn simplest<V: Version>(ty: &Ty, sc: &Sc) -> BoxedStrategy<Expr<V>> {
                 .prop_flat_map(move |(p, bound)| {
                     let s = Rc::new(inner.with(vars(&bound)));
                     simplest::<V>(&b, &s).prop_map(move |body| Expr::Lambda {
-                        params: Vec1::new(p.clone(), Vec::new()),
+                        params: admitted_params(vec![p.clone()]),
                         body: bx(body),
                     })
                 })
@@ -1097,15 +1119,19 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                 for_source::<V>(&sc, d)
                     .prop_flat_map(move |(source, elem)| {
                         let sc = sc.clone();
-                        param::<V>(&elem, 1).prop_flat_map(move |(p, bound)| {
-                            let inner = Rc::new(sc.with(vars(&bound)));
-                            let source = source.clone();
-                            expr::<V>(&Ty::Unit, &inner, d).prop_map(move |body| Expr::ForEach {
-                                pat: p.clone(),
-                                source: Box::new(source.clone()),
-                                body: bx(body),
+                        param::<V>(&elem, 1)
+                            .prop_map(linear)
+                            .prop_flat_map(move |(p, bound)| {
+                                let inner = Rc::new(sc.with(vars(&bound)));
+                                let source = source.clone();
+                                expr::<V>(&Ty::Unit, &inner, d).prop_map(move |body| {
+                                    Expr::ForEach {
+                                        pat: p.clone(),
+                                        source: Box::new(source.clone()),
+                                        body: bx(body),
+                                    }
+                                })
                             })
-                        })
                     })
                     .boxed()
             }));
@@ -1370,7 +1396,7 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                             let s = Rc::new(sc.with(vars(&qb)));
                             let p = p.clone();
                             expr::<V>(&b2, &s, d).prop_map(move |body| Expr::Lambda {
-                                params: Vec1::new(p.clone(), vec![q.clone()]),
+                                params: admitted_params(vec![p.clone(), q.clone()]),
                                 body: bx(body),
                             })
                         })
@@ -1380,7 +1406,7 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                     let p = p.clone();
                     expr::<V>(&b, &sc, d)
                         .prop_map(move |body| Expr::Lambda {
-                            params: Vec1::new(p.clone(), Vec::new()),
+                            params: admitted_params(vec![p.clone()]),
                             body: bx(body),
                         })
                         .boxed()
@@ -1398,31 +1424,33 @@ fn clauses<V: Version>(
     d: u32,
 ) -> BoxedStrategy<Vec1<MatchClause<V>>> {
     let (r, s) = (result.clone(), sc.clone());
-    let clause = pat::<V>(scrutinee, 2, true).prop_flat_map(move |(p, bound)| {
-        let inner = Rc::new(s.with(vars(&bound)));
-        (
-            prop::option::weighted(0.25, expr::<V>(&Ty::Bool, &inner, d)),
-            expr::<V>(&r, &inner, d),
-        )
-            .prop_map(move |(guard, result)| MatchClause {
-                pat: p.clone(),
-                guard,
-                result,
-            })
-    });
+    let clause = pat::<V>(scrutinee, 2, true)
+        .prop_map(linear)
+        .prop_flat_map(move |(p, bound)| {
+            let inner = Rc::new(s.with(vars(&bound)));
+            (
+                prop::option::weighted(0.25, expr::<V>(&Ty::Bool, &inner, d)),
+                expr::<V>(&r, &inner, d),
+            )
+                .prop_map(move |(guard, result)| MatchClause {
+                    pat: p.clone(),
+                    guard,
+                    result,
+                })
+        });
     // The first clause annotated, as a parameter is: its pattern fixes the
     // scrutinee's type before the clauses' bodies are read.
     let t = scrutinee.clone();
     prop::collection::vec(clause, 1..=2)
-        .prop_map(move |cs| {
-            let mut cs = Vec1::from_vec(cs).expect("non-empty").into_vec();
-            if !matches!(cs[0].pat, Pat::Typed { .. }) {
-                let p = std::mem::replace(&mut cs[0].pat, Pat::Wildcard);
-                cs[0].pat = Pat::Typed {
-                    pat: Box::new(p),
-                    ty: type_of(&t),
-                };
-            }
+        .prop_map(move |mut cs| {
+            let first = cs.remove(0);
+            cs.insert(
+                0,
+                MatchClause {
+                    pat: annotated(first.pat, &t),
+                    ..first
+                },
+            );
             Vec1::from_vec(cs).expect("non-empty")
         })
         .boxed()
@@ -1695,15 +1723,8 @@ fn item<V: Version, K: Context>(
                                     value,
                                 })
                                 .collect();
-                            Some((
-                                CompItem::LetBang(LetBang {
-                                    gate,
-                                    pat,
-                                    value,
-                                    ands,
-                                }),
-                                s.with(vars(&bound)),
-                            ))
+                            let bang = LetBang::new(gate, pat, value, ands);
+                            Some((CompItem::LetBang(bang), s.with(vars(&bound))))
                         })
                     })
                     .boxed()
@@ -1971,14 +1992,16 @@ fn stmt<V: Version, K: Context>(
                     for_source::<V>(&s, d)
                         .prop_flat_map(move |(source, t)| {
                             let (s, sub) = (s.clone(), sub.clone());
-                            param::<V>(&t, 1).prop_flat_map(move |(pat, bound)| {
-                                let source = source.clone();
-                                sub(&s.with(vars(&bound))).prop_map(move |body| Stmt::ForEach {
-                                    pat: pat.clone(),
-                                    source: source.clone(),
-                                    body: Box::new(body),
+                            param::<V>(&t, 1)
+                                .prop_map(linear)
+                                .prop_flat_map(move |(pat, bound)| {
+                                    let source = source.clone();
+                                    sub(&s.with(vars(&bound))).prop_map(move |body| Stmt::ForEach {
+                                        pat: pat.clone(),
+                                        source: source.clone(),
+                                        body: Box::new(body),
+                                    })
                                 })
-                            })
                         })
                         .boxed()
                 }),
@@ -2024,29 +2047,32 @@ fn comp_clauses<V: Version, K: Context>(
 ) -> BoxedStrategy<Vec1<CompClause<V, K>>> {
     let s = sc.clone();
     let t = scrutinee.clone();
-    let clause = pat::<V>(scrutinee, 2, true).prop_flat_map(move |(p, bound)| {
-        let inner = s.with(vars(&bound));
-        let guard_scope = Rc::new(inner.clone());
-        (
-            prop::option::weighted(0.25, expr::<V>(&Ty::Bool, &guard_scope, 0)),
-            sub(&inner),
-        )
-            .prop_map(move |(guard, body)| CompClause {
-                pat: p.clone(),
-                guard,
-                body,
-            })
-    });
+    let clause = pat::<V>(scrutinee, 2, true)
+        .prop_map(linear)
+        .prop_flat_map(move |(p, bound)| {
+            let inner = s.with(vars(&bound));
+            let guard_scope = Rc::new(inner.clone());
+            (
+                prop::option::weighted(0.25, expr::<V>(&Ty::Bool, &guard_scope, 0)),
+                sub(&inner),
+            )
+                .prop_map(move |(guard, body)| CompClause {
+                    pat: p.clone(),
+                    guard,
+                    body,
+                })
+        });
     prop::collection::vec(clause, 1..=2)
         .prop_map(move |mut cs| {
             // The first clause annotated, as in `clauses`.
-            if !matches!(cs[0].pat, Pat::Typed { .. }) {
-                let p = std::mem::replace(&mut cs[0].pat, Pat::Wildcard);
-                cs[0].pat = Pat::Typed {
-                    pat: Box::new(p),
-                    ty: type_of(&t),
-                };
-            }
+            let first = cs.remove(0);
+            cs.insert(
+                0,
+                CompClause {
+                    pat: annotated(first.pat, &t),
+                    ..first
+                },
+            );
             Vec1::from_vec(cs).expect("non-empty")
         })
         .boxed()
@@ -2180,7 +2206,7 @@ fn binding<V: Version>(
                                     BindingHead::Function {
                                         access,
                                         name: ValueName::Ident(name.clone()),
-                                        params: Vec1::from_vec(pats.clone()).expect("non-empty"),
+                                        params: admitted_params(pats.clone()),
                                     },
                                     body,
                                     vec![var.clone()],
@@ -2194,7 +2220,10 @@ fn binding<V: Version>(
             let s = s.clone();
             move |t| {
                 value::<V>(&t, &s, d, module_level)
-                    .prop_map(|body| (BindingHead::Pattern(Pat::Wildcard), body, Vec::new()))
+                    .prop_map(|body| {
+                        let wildcard = LinearPat::new(Pat::Wildcard);
+                        (BindingHead::Pattern(wildcard), body, Vec::new())
+                    })
             }
         }),
         // `let (p) = e`
@@ -2204,7 +2233,11 @@ fn binding<V: Version>(
                 let s = s.clone();
                 // Annotated like a parameter: older checkers read the
                 // pattern before the value (FS0008).
-                (param::<V>(&t, 2), Just(t)).prop_flat_map(move |((p, bound), t)| {
+                (
+                    param::<V>(&t, 2).prop_map(linear),
+                    Just(t),
+                )
+                    .prop_flat_map(move |((p, bound), t)| {
                     let vs = vars(&bound);
                     value::<V>(&t, &s, d, module_level)
                         .prop_map(move |body| (BindingHead::Pattern(p.clone()), body, vs.clone()))
@@ -2540,7 +2573,7 @@ fn fresh_group<V: Version>(decls: &[ModuleDecl<V>], sc: &Scope) -> bool {
                                     values.push(i.as_str().to_owned());
                                 }
                             }
-                            BindingHead::Pattern(p) => pat_names(p, values),
+                            BindingHead::Pattern(p) => pat_names(p.pat(), values),
                         }
                     }
                 }
@@ -2815,10 +2848,10 @@ fn every_admitted_alias_checks() {
             scrutinee: bx(name("x")),
             clauses: Vec1::new(
                 MatchClause {
-                    pat: Pat::As {
+                    pat: LinearPat::new(Pat::As {
                         pat: Box::new(Pat::Wildcard),
                         alias,
-                    },
+                    }),
                     guard: None,
                     result: Expr::Const(Const::Unit),
                 },
@@ -2831,13 +2864,10 @@ fn every_admitted_alias_checks() {
             head: BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(ident("f")),
-                params: Vec1::new(
-                    Pat::Typed {
-                        pat: Box::new(Pat::Name(path("x"))),
-                        ty: named("int"),
-                    },
-                    Vec::new(),
-                ),
+                params: admitted_params(vec![Pat::Typed {
+                    pat: Box::new(Pat::Name(path("x"))),
+                    ty: named("int"),
+                }]),
             },
             body,
         };
