@@ -341,6 +341,7 @@ mod server {
     /// or a reason. It forks only while this process runs a single thread, as
     /// a fork of a process running more could hold a lock another thread held,
     /// and waits for the fork under [`CALL_BOUND`], killing it past the bound.
+    /// A relative path is a reason, as `ask_hostfxr` refuses one.
     fn serve_one(resolve: ResolveSdk2, request: &[u8], channels: [RawFd; 3]) -> Vec<u8> {
         use borzoi::sdk_host::encode_reason;
         let reason = |why: &str| encode_reason(why.as_bytes());
@@ -348,6 +349,9 @@ mod server {
             Ok(paths) => paths,
             Err(why) => return reason(&why),
         };
+        if !exe_dir.starts_with(b"/") || !working_dir.starts_with(b"/") {
+            return reason("a path is relative");
+        }
         let (Ok(exe_dir), Ok(working_dir)) = (CString::new(exe_dir), CString::new(working_dir))
         else {
             return reason("an argument holds a NUL");
@@ -584,7 +588,7 @@ mod server {
         }
     }
 
-    /// Reap `pid`, waiting for it.
+    /// Reap `pid`, waiting for it (#1462).
     ///
     /// # Safety
     ///

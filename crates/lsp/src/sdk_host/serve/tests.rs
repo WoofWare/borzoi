@@ -174,3 +174,14 @@ fn an_answer_over_the_buffer_is_not_framed() {
     assert!(encode_answer(&vec![0; VALUE_BUFFER]).is_some());
     assert_eq!(encode_answer(&vec![0; VALUE_BUFFER + 1]), None);
 }
+
+/// A request longer than a frame holds is no request, though its fields
+/// are well formed: [`encode_request`] would refuse its paths.
+#[test]
+fn a_request_over_a_frame_is_refused() {
+    let mut long = Vec::new();
+    field(&mut long, &vec![b'p'; frame::MOST]);
+    field(&mut long, b"");
+    assert!(parse_request(&long).is_err());
+    assert!(encode_request(&vec![b'p'; frame::MOST], b"").is_err());
+}

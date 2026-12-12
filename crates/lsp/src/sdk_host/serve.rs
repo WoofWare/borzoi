@@ -90,6 +90,12 @@ pub fn encode_request(exe_dir: &[u8], working_dir: &[u8]) -> Result<Vec<u8>, Str
 /// `bytes` read as a request [`encode_request`] produced: `exe_dir` and
 /// `working_dir`; or why not.
 pub fn parse_request(mut bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
+    if bytes.len() > frame::MOST {
+        return Err(format!(
+            "the request is {} bytes, more than a frame holds",
+            bytes.len()
+        ));
+    }
     let exe_dir = take_field(&mut bytes)?;
     let working_dir = take_field(&mut bytes)?;
     if !bytes.is_empty() {

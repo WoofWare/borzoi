@@ -253,7 +253,7 @@ fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
 
 /// A stand-in, built in `dir`, whose call depends on `exe_dir`: `/sleep`
 /// writes a file named for its process id into `working_dir` and sleeps for
-/// good, `/deaf` blocks `SIGALRM` and sleeps for good, `/abort` aborts, and
+/// good, `/deaf` does the same with `SIGALRM` blocked, `/abort` aborts, and
 /// anything else reports whether the call ran
 /// from `/` with no environment and its standard input at its end, after
 /// printing to standard output and error; its answer names `/ok`, or `/bad`
@@ -283,6 +283,9 @@ pub extern "C" fn hostfxr_resolve_sdk2(
             }
         }
         b"/deaf" => {
+            let working_dir = unsafe { CStr::from_ptr(working_dir) }.to_str().unwrap();
+            let pid = std::path::Path::new(working_dir).join(std::process::id().to_string());
+            let _ = std::fs::write(pid, "");
             extern "C" {
                 fn sigemptyset(set: *mut u8) -> i32;
                 fn sigaddset(set: *mut u8, signal: i32) -> i32;
@@ -453,7 +456,7 @@ fn answer(response: &Result<borzoi::sdk_host::Served, String>) -> Result<Hostfxr
     match response {
         Ok(borzoi::sdk_host::Served::Answer(answer)) => Ok(answer.clone()),
         Ok(borzoi::sdk_host::Served::Reason(why)) => Err(String::from_utf8_lossy(why).into_owned()),
-        Err(why) => Err(format!("unreadable: {why}")),
+        Err(why) => panic!("the server wrote a response that cannot be read: {why}"),
     }
 }
 
@@ -564,8 +567,10 @@ fn the_call_runs_isolated() {
 fn a_call_that_hangs_or_aborts_is_declined() {
     let (_dir, scratch) = scratch();
     let behaving = behaving(&scratch);
+    let pids = scratch.join("pids");
+    std::fs::create_dir(&pids).unwrap();
     let requests = [
-        request(Path::new("/deaf"), &scratch),
+        request(Path::new("/deaf"), &pids),
         request(Path::new("/abort"), &scratch),
         request(Path::new("/report"), &scratch),
     ];
@@ -582,6 +587,46 @@ fn a_call_that_hangs_or_aborts_is_declined() {
         "{answers:?}"
     );
     assert_eq!(answers[2], Ok(named("/ok")));
+    let forks: Vec<u32> = host_fs::read_dir(&pids)
+        .unwrap()
+        .map(|entry| {
+            entry
+                .unwrap()
+                .file_name()
+                .to_str()
+                .unwrap()
+                .parse()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(forks.len(), 1, "the call started");
+    // SAFETY: `kill` with signal 0 sends nothing; it says whether the
+    // process exists.
+    let running = unsafe { libc::kill(forks[0] as libc::pid_t, 0) } == 0;
+    assert!(!running, "the server answered without ending the call");
+}
+
+/// A request naming a relative path is answered with a reason, as a fresh
+/// helper refuses one, not with hostfxr's answer for it.
+#[test]
+fn a_relative_path_is_declined() {
+    let (_dir, scratch) = scratch();
+    let (root, working, expected) = simple_question(&scratch);
+    let requests = [
+        encode_request(b"relative", b"/").unwrap(),
+        encode_request(b"/", b"relative").unwrap(),
+        request(&root, &working),
+    ];
+    let served = serve(helper(), &real_hostfxr(), &requests, RUN).unwrap();
+    let answers: Vec<_> = served.responses.iter().map(answer).collect();
+    assert_eq!(answers.len(), 3, "{answers:?}");
+    for declined in &answers[..2] {
+        assert!(
+            matches!(declined, Err(why) if why.contains("relative")),
+            "{answers:?}"
+        );
+    }
+    assert_eq!(answers[2], Ok(expected));
 }
 
 /// A request that is not one, or names a path holding a NUL, is answered
