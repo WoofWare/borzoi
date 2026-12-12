@@ -135,19 +135,28 @@ impl SweepLine {
         )
     }
 
-    /// FCS reads the whole line (but its newline) as one `Int32` token and
-    /// reports no FS1156 for it, and we read it as one malformed lexeme: FCS
-    /// took a non-ASCII `\Nd` digit of the line as a `digit` of the literal
-    /// (#1346), where we read it as an identifier character.
-    fn is_known_digit_continuation(&self) -> bool {
-        let whole = self.line.start..self.line.end - 1;
+    /// The line's span without its newline.
+    fn whole(&self) -> Range<usize> {
+        self.line.start..self.line.end - 1
+    }
+
+    /// FCS, by its reading alone, took a non-ASCII `\Nd` digit of the line as
+    /// a `digit` of the literal (#1346): the line is not ASCII, and FCS reads
+    /// it whole as one `Int32` token, with no FS1156 and no lex failure.
+    fn fcs_continues_with_a_digit(&self) -> bool {
         !self.text.is_ascii()
             && matches!(self.fcs.tokens.as_slice(),
-                [t] if t.kind == "Int32" && (t.start..t.end) == whole)
+                [t] if t.kind == "Int32" && (t.start..t.end) == self.whole())
             && self.fcs.malformed.is_empty()
             && self.fcs.failures.is_empty()
-            && self.ours.tokens == self.fcs.tokens
-            && self.ours.malformed == [whole]
+    }
+
+    /// Our reading of a line FCS continues with a digit, while #1346 stands:
+    /// the same one token, read as one malformed lexeme, as we read the digit
+    /// as an identifier character.
+    fn ours_is_the_pinned_digit_reading(&self) -> bool {
+        self.ours.tokens == self.fcs.tokens
+            && self.ours.malformed == [self.whole()]
             && self.ours.failures.is_empty()
     }
 }
@@ -202,9 +211,10 @@ fn sweep_lines(texts: &[String]) -> Vec<SweepLine> {
 }
 
 /// Sweep `texts` in sources of a bounded size, graded in parallel across the
-/// oracle pool, and return the lines that diverge from FCS, each line FCS's
-/// digit continuation (#1346) excepted where `pin_digits` and our side is
-/// what it is pinned to, with the count of such lines.
+/// oracle pool. Returns the lines that fail and the count of pinned lines.
+/// Where `pin_digits`, a line FCS continues with a digit (#1346) is pinned:
+/// it fails unless ours is the pinned reading, even where ours agrees with
+/// FCS. Every other line fails where it diverges from FCS.
 fn sweep(texts: &[String], pin_digits: bool) -> (Vec<SweepLine>, Vec<String>, usize) {
     let chunks: Vec<&[String]> = texts.chunks(2048).collect();
     let lines: Vec<SweepLine> = crate::common::par_map(chunks.len(), |i| sweep_lines(chunks[i]))
@@ -215,12 +225,17 @@ fn sweep(texts: &[String], pin_digits: bool) -> (Vec<SweepLine>, Vec<String>, us
     let mut divergent = Vec::new();
     let mut known = 0;
     for l in &lines {
-        if l.ours == l.fcs {
-            continue;
-        }
-        if pin_digits && l.is_known_digit_continuation() {
-            known += 1;
-        } else {
+        if pin_digits && l.fcs_continues_with_a_digit() {
+            if l.ours_is_the_pinned_digit_reading() {
+                known += 1;
+            } else {
+                divergent.push(format!(
+                    "{}\n  (FCS continues the literal with a non-ASCII digit, #1346: pinned to \
+                     our one malformed lexeme over the line)",
+                    l.show()
+                ));
+            }
+        } else if l.ours != l.fcs {
             divergent.push(l.show());
         }
     }
@@ -349,17 +364,31 @@ fn glued_shapes() -> Vec<(String, String)> {
 }
 
 /// What grading one grid cell established.
-struct CellGrade {
-    malformed: bool,
-    fcs_rejects: bool,
+enum CellGrade {
+    /// The cell is held to FCS.
+    Graded { malformed: bool, fcs_rejects: bool },
+    /// FCS continues the literal with the shape's non-ASCII digit (#1346), and
+    /// the cell is held to the reading it is pinned to.
+    Pinned,
 }
 
 /// Hold one cell to FCS: its reading ([`Lexed`]), its parse verdict, every
 /// diagnostic by span and severity, and the tree when FCS reports no error.
-fn grade_cell(source: &str) -> Result<CellGrade, String> {
+///
+/// `digit_shape` is the span of the literal and its glued shape where that
+/// shape opens with a non-ASCII `\Nd` digit. A cell where FCS's own reading
+/// takes that span as one well-formed token is pinned instead
+/// ([`pinned_digit_reading`]), whatever ours is.
+fn grade_cell(source: &str, digit_shape: Option<Range<usize>>) -> Result<CellGrade, String> {
     let tmp = temp_source(source);
     let (theirs, json) = fcs(tmp.path(), source);
     let mine = ours(source);
+    if let Some(at) = digit_shape
+        && theirs.malformed.is_empty()
+        && theirs.tokens.iter().any(|t| (t.start..t.end) == at)
+    {
+        return pinned_digit_reading(source, &mine, &theirs, at).map(|()| CellGrade::Pinned);
+    }
     if mine != theirs {
         return Err(format!(
             "{source:?}: readings differ\n  rust: {}\n  fcs:  {}",
@@ -410,31 +439,28 @@ fn grade_cell(source: &str) -> Result<CellGrade, String> {
             ));
         }
     }
-    Ok(CellGrade {
+    Ok(CellGrade::Graded {
         malformed: !theirs.malformed.is_empty(),
         fcs_rejects,
     })
 }
 
-/// Hold a cell whose glued shape starts with a non-ASCII `\Nd` digit, and on
-/// which [`grade_cell`] failed, to what our side owes while #1346 stands: the
-/// tokens are FCS's but for the kind of the one over the literal and its
-/// shape, which FCS reads as a well-formed literal (no FS1156) taking the
-/// digit, and we as one malformed lexeme over the same span.
-fn grade_digit_cell(source: &str, at: Range<usize>) -> Result<(), String> {
-    let tmp = temp_source(source);
-    let (theirs, _) = fcs(tmp.path(), source);
-    let mine = ours(source);
+/// Hold a cell in which FCS reads the literal and its glued shape, `at`, as
+/// one well-formed token taking the shape's non-ASCII `\Nd` digit, to what our
+/// side owes while #1346 stands: FCS's tokens but for the kind of the one over
+/// `at`, which we read as one malformed lexeme, as we read the digit as an
+/// identifier character.
+fn pinned_digit_reading(
+    source: &str,
+    mine: &Lexed,
+    theirs: &Lexed,
+    at: Range<usize>,
+) -> Result<(), String> {
     let same_but_kind = mine.tokens.len() == theirs.tokens.len()
         && mine.tokens.iter().zip(&theirs.tokens).all(|(a, b)| {
             a.start == b.start && a.end == b.end && (a.kind == b.kind || (a.start..a.end) == at)
         });
-    if same_but_kind
-        && mine.failures == theirs.failures
-        && theirs.malformed.is_empty()
-        && mine.malformed == [at.clone()]
-        && theirs.tokens.iter().any(|t| (t.start..t.end) == at)
-    {
+    if same_but_kind && mine.failures == theirs.failures && mine.malformed == [at.clone()] {
         Ok(())
     } else {
         let show = |ts: &[NormalisedToken]| ts.iter().map(fmt_token).collect::<Vec<_>>().join(" ");
@@ -463,23 +489,26 @@ fn diff_numeric_glued_identifier_grid() {
                 .map(move |(name, shape)| (lit, name, format!("{PREFIX}{lit}{shape}\n")))
         })
         .collect();
-    let graded = crate::common::par_map(cells.len(), |i| grade_cell(&cells[i].2));
+    let graded = crate::common::par_map(cells.len(), |i| {
+        let (_, name, source) = &cells[i];
+        let digit_shape = name
+            .starts_with("Nd")
+            .then(|| PREFIX.len()..source.len() - 1);
+        grade_cell(source, digit_shape)
+    });
     let (mut malformed, mut rejected, mut accepted, mut known) = (0, 0, 0, 0);
     let mut failures = Vec::new();
-    for ((lit, name, source), result) in cells.iter().zip(graded) {
+    for ((lit, name, _), result) in cells.iter().zip(graded) {
         match result {
-            Ok(g) => {
-                malformed += usize::from(g.malformed);
-                rejected += usize::from(g.fcs_rejects);
-                accepted += usize::from(!g.fcs_rejects);
+            Ok(CellGrade::Graded {
+                malformed: m,
+                fcs_rejects,
+            }) => {
+                malformed += usize::from(m);
+                rejected += usize::from(fcs_rejects);
+                accepted += usize::from(!fcs_rejects);
             }
-            Err(e) if name.starts_with("Nd") => {
-                let at = PREFIX.len()..source.len() - 1;
-                match grade_digit_cell(source, at) {
-                    Ok(()) => known += 1,
-                    Err(pinned) => failures.push(format!("{lit} + {name}: {e}\n  {pinned}")),
-                }
-            }
+            Ok(CellGrade::Pinned) => known += 1,
             Err(e) => failures.push(format!("{lit} + {name}: {e}")),
         }
     }
