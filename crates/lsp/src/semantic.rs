@@ -9586,6 +9586,124 @@ mod tests {
         );
     }
 
+    /// Go-to-definition reads an assembly handle through the env of the fold
+    /// that recorded it, and fetches no env of its own: a request builds no
+    /// env beyond the ones its folds ran against. Handles are local to an env,
+    /// so an env fetched again need not read them as the fold did.
+    ///
+    /// The cap here is zero, so every fold's env is dropped as the fold
+    /// returns, and a second fetch builds one more. Both serving paths are
+    /// held: a resolver-served entity (`System.String` in a type annotation)
+    /// and an inference-served member (`s.Length`). The reference assembly
+    /// has no PDB, so each answers `None`; the counts are what is held.
+    #[test]
+    fn goto_definition_builds_no_env_beyond_its_folds() {
+        use crate::handlers::definition::{DefinitionOutcome, handle};
+        use borzoi_sema::Resolution;
+        use lsp_types::{GotoDefinitionParams, Position, TextDocumentPositionParams};
+
+        // The real reference `System.Runtime.dll`, alone in a stand-in pack.
+        let Some(installed) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) else {
+            panic!("DOTNET_ROOT unset: run under `nix develop`");
+        };
+        let packs = installed.join("packs/Microsoft.NETCore.App.Ref");
+        let runtime = crate::observed::host_fs::read_dir(&packs)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("ref/net10.0/System.Runtime.dll"))
+            .find(|dll| dll.host_exists())
+            .expect("a net10.0 System.Runtime.dll in an installed ref pack");
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let dotnet = root.join("dotnet");
+        let pack = dotnet.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0");
+        fs::create_dir_all(&pack).unwrap();
+        fs::copy(&runtime, pack.join("System.Runtime.dll")).unwrap();
+        let pkgs = root.join("pkgs");
+        fs::create_dir_all(&pkgs).unwrap();
+        write(
+            &root.join("obj/project.assets.json"),
+            &serde_json::json!({
+                "version": 3,
+                "targets": { "net10.0": {} },
+                "libraries": {},
+                "packageFolders": { pkgs.to_str().unwrap(): {} },
+                "project": {
+                    "frameworks": {
+                        "net10.0": { "frameworkReferences": { "Microsoft.NETCore.App": {} } }
+                    }
+                }
+            })
+            .to_string(),
+        );
+        write(
+            &root.join("P.fsproj"),
+            r#"<Project><ItemGroup><Compile Include="Lib.fs" /></ItemGroup></Project>"#,
+        );
+        let src = "module M\nlet s : System.String = \"hi\"\nlet n = s.Length\n";
+        let lib = root.join("Lib.fs");
+        write(&lib, src);
+        let uri = Uri::from_file_path(&lib).unwrap();
+
+        let mut state = crate::server::State::default();
+        state.workspace = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(dotnet),
+            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+        });
+        state.docs.insert(uri.clone(), src.to_string());
+        state.semantic.name_table_cap = NameTableCap(0);
+
+        // Not vacuous: the resolver records an entity handle at `String`, and
+        // inference a member handle at `Length`.
+        let crate::server::State {
+            semantic,
+            workspace,
+            docs,
+            ..
+        } = &mut state;
+        let (resolved, _, inferred) = semantic
+            .inferred_prefix_for(&root.join("P.fsproj"), 0, workspace, docs)
+            .expect("the project folds");
+        let at = |needle: &str| src.find(needle).unwrap() + 2;
+        assert!(matches!(
+            crate::handlers::smallest_resolution_at(resolved.file(0), at("String")),
+            Some(Resolution::Entity(_))
+        ));
+        assert!(matches!(
+            crate::handlers::smallest_resolution_at(resolved.file(0), at("Length")),
+            Some(Resolution::Deferred(_))
+        ));
+        assert!(matches!(
+            inferred.file(0).and_then(|file| {
+                crate::handlers::smallest_member_resolution_with_range(file, at("Length"))
+            }),
+            Some((_, Resolution::Member { .. }))
+        ));
+
+        for (needle, line, character) in [("String", 1, 18), ("Length", 2, 12)] {
+            let params = GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: lsp_types::TextDocumentIdentifier { uri: uri.clone() },
+                    position: Position { line, character },
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            };
+            state.begin_generation();
+            let outcome = handle(&mut state, params);
+            let generation = state.end_generation();
+            assert!(
+                matches!(outcome, DefinitionOutcome::Ready(None)),
+                "{needle}: a reference assembly has no PDB"
+            );
+            assert!(generation.folds > 0, "{needle}: the request folds");
+            assert_eq!(
+                generation.envs.built, generation.folds,
+                "{needle}: the request built an env no fold ran against"
+            );
+        }
+    }
+
     /// A dropped env (here, every env: [`SemanticState::drop_every_env`])
     /// drops the incremental base, so the next fold is cold — the env it would reuse against is
     /// gone. Guards the `Arc::ptr_eq` env precondition at the cache-lifecycle

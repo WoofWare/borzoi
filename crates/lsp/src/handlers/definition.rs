@@ -58,7 +58,6 @@ use crate::handlers::{
 use crate::position::position_to_offset;
 use crate::semantic::{ProjectParses, SemanticState};
 use crate::server::State;
-use crate::workspace::Workspace;
 
 /// A go-to-definition either resolved to a response now, or deferred because it
 /// needs a SourceLink fetch the dispatch shell must perform off the request
@@ -245,7 +244,7 @@ fn project_definition(
     let Some(file_idx) = parses.index_of(&path) else {
         return Ok(None);
     };
-    let Some((resolved, _env)) =
+    let Some((resolved, resolver_env)) =
         semantic.resolved_prefix_and_env_watched(&project, file_idx, workspace, docs, watch)?
     else {
         return Ok(None);
@@ -257,8 +256,13 @@ fn project_definition(
     // so go-to-definition on the member name behaves like a resolver-resolved
     // `Resolution::Member`. Inference runs only when the resolver's answer leaves
     // it something to decide.
-    let res = match smallest_resolution_at(file, byte) {
-        Some(res) if !matches!(res, Resolution::Deferred(_)) => res,
+    //
+    // Each answer is kept with the env of the fold that recorded it: its
+    // handles index into that env and no other. The inference fold's env need
+    // not be the resolver's (an env a transient failure left uncached is built
+    // afresh for each fold), so neither stands in for the other.
+    let (res, env) = match smallest_resolution_at(file, byte) {
+        Some(res) if !matches!(res, Resolution::Deferred(_)) => (res, resolver_env),
         _ => {
             // A `.fsi` Compile slot has no implementation tree to infer over
             // (Stage 1 keeps signature slots inert), so the member-resolution
@@ -280,29 +284,29 @@ fn project_definition(
             let Some((_, res)) = served_resolution_with_range(file, inferred_file, byte) else {
                 return Ok(None);
             };
-            res
+            // The resolver's answer here is a deferral or nothing, neither of
+            // which holds a handle, so a handle in `res` is inference's.
+            let env = match inferred {
+                Some((_, inferred_env, _)) => inferred_env,
+                None => resolver_env,
+            };
+            (res, env)
         }
     };
     // A referenced-assembly member or entity resolves to source via its DLL's
     // portable PDB (the `resolved`/`parses` borrows above are an `Arc` + owned
-    // clone, so `semantic`/`workspace` are free to borrow again here).
+    // clone, so `semantic` is free to borrow again here).
     if let Resolution::Member { parent, idx } = res {
-        return Ok(assembly_member_location(
-            semantic, workspace, &project, parent, idx,
-        ));
+        return Ok(assembly_member_location(semantic, &env, parent, idx));
     }
     if let Resolution::Entity(handle) = res {
-        return Ok(assembly_entity_location(
-            semantic, workspace, &project, handle,
-        ));
+        return Ok(assembly_entity_location(semantic, &env, handle));
     }
     // A union case has no source position of its own in the projection — the
     // pickle's ranges are the union's — so it navigates to its union, the
     // declaration the case is written in.
     if let Resolution::UnionCase { union, .. } = res {
-        return Ok(assembly_entity_location(
-            semantic, workspace, &project, union,
-        ));
+        return Ok(assembly_entity_location(semantic, &env, union));
     }
     Ok(location_for_resolution(&parses, file_idx, &resolved, res, uri, docs).map(Located::Ready))
 }
@@ -314,22 +318,15 @@ fn project_definition(
 /// `sourcelink-fetch` feature, fetched) source, or the source URL itself when
 /// fetching is off. `None` for a non-method member, missing provenance, or any
 /// read/PDB failure (D5: say nothing rather than guess).
+///
+/// `env` is the env of the fold that recorded `parent` and `idx`, the only one
+/// they index into; `semantic` serves only the PDB-image cache.
 fn assembly_member_location(
     semantic: &mut SemanticState,
-    workspace: &mut Workspace,
-    project: &Path,
+    env: &AssemblyEnv,
     parent: EntityHandle,
     idx: MemberIndex,
 ) -> Option<Located> {
-    let dotnet_root = workspace.dotnet_root_for_project(project);
-    let target_framework = workspace.served_tfm_for_project(project);
-    let env = semantic.assembly_env_for_project(
-        project,
-        dotnet_root.as_deref(),
-        &target_framework,
-        workspace,
-    );
-
     // Only methods carry a `MethodDef` token + PDB sequence point to navigate
     // to. An F# module *value*'s getter has no sequence point, so its pickled
     // `definition_range` rides along as the fallback source position.
@@ -451,21 +448,14 @@ pub fn entity_definition_document(
 /// projection-dropped accessor still be navigated. `None` for an entity with no
 /// source-mapped method, missing provenance, or any read/PDB failure (D5: say
 /// nothing rather than guess).
+///
+/// `env` is the env of the fold that recorded `handle`, the only one it
+/// indexes into; `semantic` serves only the PDB-image cache.
 fn assembly_entity_location(
     semantic: &mut SemanticState,
-    workspace: &mut Workspace,
-    project: &Path,
+    env: &AssemblyEnv,
     handle: EntityHandle,
 ) -> Option<Located> {
-    let dotnet_root = workspace.dotnet_root_for_project(project);
-    let target_framework = workspace.served_tfm_for_project(project);
-    let env = semantic.assembly_env_for_project(
-        project,
-        dotnet_root.as_deref(),
-        &target_framework,
-        workspace,
-    );
-
     // The token sweep first; then the pickled `definition_range` when no method
     // carries a sequence point — or the entity has none (a value-only module, a
     // measure, an enum, an interface, an exception-abbreviation marker). Clone
