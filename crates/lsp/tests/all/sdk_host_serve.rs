@@ -58,14 +58,14 @@ impl Rng {
         (self.next() % n as u64) as usize
     }
 
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
 }
 
 /// The SDK versions an install may hold: releases of three majors and
 /// several bands, and prereleases above and below them.
-const VERSIONS: &[&str] = &[
+pub(crate) const VERSIONS: &[&str] = &[
     "8.0.100",
     "8.0.404",
     "9.0.100",
@@ -78,7 +78,7 @@ const VERSIONS: &[&str] = &[
 ];
 
 /// `rollForward` values, and none.
-const ROLL_FORWARD: &[Option<&str>] = &[
+pub(crate) const ROLL_FORWARD: &[Option<&str>] = &[
     None,
     Some("disable"),
     Some("patch"),
@@ -240,7 +240,7 @@ pub(crate) fn hostpolicy() -> PathBuf {
 }
 
 /// Build `source` with `rustc` as a library named `name` in `dir`.
-fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
+pub(crate) fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
     let source_path = dir.join(format!("{name}.rs"));
     std::fs::write(&source_path, source).unwrap();
     let library = dir.join(format!("lib{name}.{}", std::env::consts::DLL_EXTENSION));
@@ -262,7 +262,7 @@ fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 /// How long a server run in these tests may take.
-const RUN: Duration = Duration::from_secs(120);
+pub(crate) const RUN: Duration = Duration::from_secs(120);
 
 /// How long the tests wait for an ended call's process to be gone.
 const GONE: Duration = Duration::from_secs(60);
@@ -447,7 +447,11 @@ fn server(library: &Path) -> Command {
 /// what it wrote and how it exited, or how it failed to finish within
 /// `deadline`. For the runs [`serve`] does not read: a server killed at its
 /// deadline, or one handed bytes that are not frames of requests.
-fn run_raw(library: &Path, stdin: Vec<u8>, deadline: Duration) -> Result<Output, ChildFailure> {
+pub(crate) fn run_raw(
+    library: &Path,
+    stdin: Vec<u8>,
+    deadline: Duration,
+) -> Result<Output, ChildFailure> {
     BoundedCommand::new(server(library))
         .stdin_bytes(stdin)
         .timeout(deadline)
@@ -455,7 +459,7 @@ fn run_raw(library: &Path, stdin: Vec<u8>, deadline: Duration) -> Result<Output,
 }
 
 /// The frames of `stdout`, each read as a response.
-fn replies(stdout: &[u8]) -> Vec<Reply> {
+pub(crate) fn replies(stdout: &[u8]) -> Vec<Reply> {
     let mut stdout = stdout;
     let mut replies = Vec::new();
     loop {
@@ -523,7 +527,7 @@ fn answer(reply: &Reply) -> Result<HostfxrAnswer, String> {
 }
 
 /// The request for `exe_dir` and `working_dir`.
-fn request(exe_dir: &Path, working_dir: &Path) -> Vec<u8> {
+pub(crate) fn request(exe_dir: &Path, working_dir: &Path) -> Vec<u8> {
     encode_request(&hostfxr_path(exe_dir), &hostfxr_path(working_dir))
 }
 

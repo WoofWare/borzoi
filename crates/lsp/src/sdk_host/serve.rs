@@ -1,9 +1,11 @@
 //! The wire of the resident hostfxr server, [`SERVE_SUBCOMMAND`]
 //! (`hostfxr_helper.rs`), which loads a library once and answers each
-//! request as a fresh [`super::ask_hostfxr`] helper would, in a fork. That
-//! is not claimed where a file hostfxr reads resolves into the reading
-//! process's own namespace (`/dev/fd/N`, `/proc/self/*`, …): there no answer
-//! is the right one (#1499).
+//! request as a fresh [`super::ask_hostfxr`] helper would: in its own
+//! process for a library [`super::answered_in_server`] names, a verified
+//! version (`verified.rs`), and in a fork for every other. That is not
+//! claimed where a file hostfxr reads resolves into the reading process's
+//! own namespace (`/dev/fd/N`, `/proc/self/*`, …): there no answer is the
+//! right one (#1499).
 //!
 //! Requests and responses travel in [`borzoi_spawn::frame`]s, one response
 //! to each request, in order. A request ([`encode_request`]) is two fields,
@@ -32,7 +34,9 @@ pub const SERVE_SUBCOMMAND: &str = "__hostfxr-serve";
 pub const REASON_LIMIT: usize = 1024;
 
 /// The interval of the real-time timer each call's fork arms before it
-/// calls: the fork ends when the timer fires.
+/// calls: the fork ends when the timer fires. A call the server makes in
+/// its own process is bounded by the asker's deadline instead, which is
+/// this interval (`super::SERVER_ASK`).
 pub const CALL_BOUND: Duration = Duration::from_secs(5);
 
 /// A response that carries an answer.

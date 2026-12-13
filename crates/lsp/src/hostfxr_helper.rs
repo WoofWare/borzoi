@@ -7,11 +7,14 @@
 //! fork it, or have its standard streams redirected. Its `unsafe` is the
 //! setting up of its private channels, the loading of the library and the
 //! call into it, the callback's read of the string hostfxr hands it, and the
-//! server's forks, its waits for them and its count of its own threads.
+//! server's forks, its waits for them and its count of its own threads and
+//! descriptors.
 //!
 //! As `borzoi::sdk_host::SERVE_SUBCOMMAND` it is the resident server
-//! ([`serve`]): it loads a library once and answers each framed request in
-//! a fork of itself, as the helper would.
+//! ([`serve`]): it loads a library once and answers each framed request as
+//! the helper would: in its own process for a library
+//! `borzoi::sdk_host::answered_in_server` names, and in a fork of itself
+//! for every other.
 
 use std::ffi::{CStr, OsStr, OsString};
 use std::fs::File;
@@ -239,7 +242,7 @@ mod server {
     use std::io::{Read, Write};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 
-    use borzoi::sdk_host::{CALL_BOUND, HostfxrPath, REASON_LIMIT};
+    use borzoi::sdk_host::{CALL_BOUND, HostfxrPath, REASON_LIMIT, Recorder, answered_in_server};
     use borzoi::spawn::frame;
 
     use super::{RECORDER, ResolveSdk2, keep, load};
@@ -250,14 +253,18 @@ mod server {
     /// path read as the helper reads it ([`HostfxrPath::parse`]).
     ///
     /// Then, for each request framed on its private request channel, it
-    /// frames one response on its private response channel ([`serve_one`]),
-    /// and exits 0 when the request channel ends between frames. Otherwise
-    /// it exits non-zero, saying why on its private reason channel.
+    /// frames one response on its private response channel, and exits 0
+    /// when the request channel ends between frames. Otherwise it exits
+    /// non-zero, saying why on its private reason channel. For a library
+    /// [`answered_in_server`] names, it answers in its own process
+    /// ([`answer_here`]), and exits once a call has left it changed; for
+    /// every other, in a fork ([`serve_one`]).
     ///
-    /// Its precondition, which it does not check: it starts with `SIGCHLD`
-    /// and `SIGALRM` at their default dispositions and unblocked, as a child
-    /// `std`'s `Command` spawns from a process that ignores neither, so its
-    /// forks are its own to wait for and each fork's timer ends the fork.
+    /// The fork's precondition, which it does not check: it starts with
+    /// `SIGCHLD` and `SIGALRM` at their default dispositions and unblocked,
+    /// as a child `std`'s `Command` spawns from a process that ignores
+    /// neither, so its forks are its own to wait for and each fork's timer
+    /// ends the fork.
     pub(super) fn serve(args: Vec<OsString>) -> i32 {
         let (mut requests, mut responses, mut reasons) = match serve_channels() {
             Ok(channels) => channels,
@@ -282,8 +289,16 @@ mod server {
             }
             _ => Err("expected a library".to_owned()),
         };
-        let resolve = match library.and_then(|library| load(library.as_c_str())) {
-            Ok(resolve) => resolve,
+        let (resolve, here) = match library.and_then(|library| {
+            let resolve = load(library.as_c_str())?;
+            // The process as the load left it, which each call made here
+            // must leave it.
+            let here = answered_in_server(&library)
+                .then(Footprint::now)
+                .transpose()?;
+            Ok((resolve, here))
+        }) {
+            Ok(loaded) => loaded,
             Err(why) => return fail(&why),
         };
         loop {
@@ -292,9 +307,15 @@ mod server {
                 Ok(None) => return 0,
                 Err(e) => return fail(&format!("the requests cannot be read: {e}")),
             };
-            let response = match serve_one(resolve, &request, channels) {
-                Ok(response) => response,
-                Err(why) => return fail(&why),
+            let (response, changed) = match &here {
+                Some(loaded) => match answer_here(resolve, &request, loaded) {
+                    Ok(response) => (response, None),
+                    Err((response, why)) => (response, Some(why)),
+                },
+                None => match serve_one(resolve, &request, channels) {
+                    Ok(response) => (response, None),
+                    Err(why) => return fail(&why),
+                },
             };
             let written = frame::encode(&response)
                 .map_err(|e| e.to_string())
@@ -302,6 +323,75 @@ mod server {
             if let Err(why) = written {
                 return fail(&format!("the response cannot be written: {why}"));
             }
+            if let Some(why) = changed {
+                return fail(&why);
+            }
+        }
+    }
+
+    /// The parts of the server's process a call could leave changed that a
+    /// fresh helper's would not carry: its open descriptors and its
+    /// threads. A descriptor left open would, call by call, exhaust the
+    /// process's limit, past which hostfxr's directory listings fail and it
+    /// would answer that no SDK is installed.
+    #[derive(Debug, PartialEq, Eq)]
+    struct Footprint {
+        descriptors: Vec<RawFd>,
+        threads: usize,
+    }
+
+    impl Footprint {
+        /// The process's footprint now; or why it cannot be read.
+        fn now() -> Result<Footprint, String> {
+            Ok(Footprint {
+                descriptors: descriptors()?,
+                threads: threads()?,
+            })
+        }
+    }
+
+    /// The response to `request`, answered in this process: the recorder
+    /// reset, `resolve(exe_dir, working_dir, 0, keep)` called, and the answer
+    /// [`RECORDER`] encodes, or the reason it gives, as [`serve_one`]'s fork
+    /// writes it. A request [`borzoi::sdk_host::parse_request`] refuses is
+    /// a reason. An `Err` holds a reason to respond with and why the server
+    /// cannot go on: the recorder cannot be had, or the call left the
+    /// process's [`Footprint`] other than `loaded`, the footprint the load
+    /// left, or it cannot be read.
+    fn answer_here(
+        resolve: ResolveSdk2,
+        request: &[u8],
+        loaded: &Footprint,
+    ) -> Result<Vec<u8>, (Vec<u8>, String)> {
+        use borzoi::sdk_host::{encode_answer, encode_reason};
+        let end = |why: String| Err((encode_reason(why.as_bytes()), why));
+        let (exe_dir, working_dir) = match borzoi::sdk_host::parse_request(request) {
+            Ok(paths) => paths,
+            Err(why) => return Ok(encode_reason(why.as_bytes())),
+        };
+        match RECORDER.lock() {
+            Ok(mut recorder) => *recorder = Recorder::new(),
+            Err(_) => return end("the values recorded cannot be reset".to_owned()),
+        }
+        let (exe_dir, working_dir) = (exe_dir.as_c_str(), working_dir.as_c_str());
+        // SAFETY: as in `call`: `resolve` is the exported
+        // `hostfxr_resolve_sdk2` of a library never closed, called with
+        // NUL-terminated strings that outlive the call and a callback of the
+        // type it takes; no lock on `RECORDER` is held across it.
+        let returned = unsafe { resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep) };
+        let out = match RECORDER.lock() {
+            Ok(recorder) => match recorder.finish(returned) {
+                Ok(out) => encode_answer(&out),
+                Err(refusal) => encode_reason(refusal.to_string().as_bytes()),
+            },
+            Err(_) => return end("the values recorded cannot be read".to_owned()),
+        };
+        match Footprint::now() {
+            Ok(after) if after == *loaded => Ok(out),
+            Ok(after) => end(format!(
+                "the call left the server changed: {loaded:?} after the load, {after:?} after the call"
+            )),
+            Err(why) => end(why),
         }
     }
 
@@ -492,6 +582,73 @@ mod server {
                 return Err(format!("the call's process cannot be waited for: {e}"));
             }
         }
+    }
+
+    /// This process's open descriptors, in order; or why they cannot be
+    /// read.
+    #[cfg(target_os = "macos")]
+    fn descriptors() -> Result<Vec<RawFd>, String> {
+        let entry = std::mem::size_of::<libc::proc_fdinfo>();
+        let mut capacity = 64;
+        // A list that fills the buffer may have been cut short: read it
+        // again into one twice the size, up to a million descriptors.
+        while capacity <= 1 << 20 {
+            let mut buffer: Vec<libc::proc_fdinfo> = Vec::with_capacity(capacity);
+            let bytes = libc::c_int::try_from(capacity * entry)
+                .map_err(|_| "the descriptor buffer is too large".to_owned())?;
+            // SAFETY: `proc_pidinfo` writes at most `bytes` bytes, whole
+            // `proc_fdinfo` records, into `buffer`'s spare capacity, which
+            // holds exactly that many; only the records it reports writing
+            // are read.
+            let written = unsafe {
+                libc::proc_pidinfo(
+                    libc::getpid(),
+                    libc::PROC_PIDLISTFDS,
+                    0,
+                    buffer.as_mut_ptr().cast(),
+                    bytes,
+                )
+            };
+            let Ok(written) = usize::try_from(written) else {
+                return Err("the server's descriptors cannot be listed".to_owned());
+            };
+            let records = written / entry;
+            if written == 0 || written % entry != 0 || records > capacity {
+                return Err("the server's descriptors cannot be listed".to_owned());
+            }
+            if records < capacity {
+                // SAFETY: `proc_pidinfo` wrote `records` whole records.
+                unsafe { buffer.set_len(records) };
+                let mut descriptors: Vec<RawFd> = buffer.iter().map(|info| info.proc_fd).collect();
+                descriptors.sort_unstable();
+                return Ok(descriptors);
+            }
+            capacity *= 2;
+        }
+        Err("the server holds too many descriptors to list".to_owned())
+    }
+
+    /// This process's open descriptors, in order; or why they cannot be
+    /// read. The listing's own descriptor is among them, in the same place
+    /// each time the rest are unchanged.
+    #[cfg(target_os = "linux")]
+    fn descriptors() -> Result<Vec<RawFd>, String> {
+        let entries = borzoi::observed::Unobserved::SdkHost
+            .read_dir("/proc/self/fd")
+            .map_err(|e| format!("the server's descriptors cannot be listed: {e}"))?;
+        let mut descriptors = Vec::new();
+        for entry in entries {
+            let entry =
+                entry.map_err(|e| format!("the server's descriptors cannot be listed: {e}"))?;
+            let fd = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse().ok())
+                .ok_or_else(|| "the server's descriptors cannot be listed".to_owned())?;
+            descriptors.push(fd);
+        }
+        descriptors.sort_unstable();
+        Ok(descriptors)
     }
 
     /// How many threads this process runs; or why that cannot be read.
