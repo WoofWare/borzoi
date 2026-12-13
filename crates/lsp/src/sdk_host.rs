@@ -3,8 +3,9 @@
 //! helper binary also serves the question resident ([`SERVE_SUBCOMMAND`]),
 //! over the wire `serve` describes, and [`ResidentHostfxr`] asks such a
 //! server, falling back to `ask_hostfxr` wherever it does not answer
-//! (`resident`'s module docs). Nothing calls either yet: SDK discovery's
-//! cross-check (#1455) will, of the library [`choose_hostfxr`] names.
+//! (`resident`'s module docs). SDK discovery's cross-check (#1455) asks
+//! through a [`HostfxrAsker`], which holds the helper and its accelerator,
+//! of the library [`choose_hostfxr`] names.
 //!
 //! ## Asking
 //!
@@ -78,11 +79,15 @@ use std::process::Command;
 #[cfg(unix)]
 use std::time::Duration;
 
+mod asker;
 #[cfg(unix)]
 mod resident;
 mod serve;
 mod verified;
 
+#[cfg(unix)]
+pub use asker::ASK_STALL_BOUND;
+pub use asker::HostfxrAsker;
 #[cfg(unix)]
 pub use resident::{ResidentHostfxr, SERVER_ASK};
 
@@ -162,31 +167,29 @@ fn ask_on_unix(
 }
 
 /// Which listed `host/fxr` entry's library SDK discovery's cross-check
-/// (#1455) is to ask; nothing calls it yet. Among `listing`'s names, each
-/// with whether its directory holds
-/// [`HOSTFXR_LIBRARY`], the highest canonical version (`canonical_version`:
-/// `major.minor.patch[-prerelease]`, no leading zeros, no build metadata,
-/// every number within `i32`'s range) whose library exists; or why there is
-/// none.
+/// asks: among `listing`'s names, the highest canonical version
+/// (`canonical_version`: `major.minor.patch[-prerelease]`, no leading zeros,
+/// no build metadata, every number within `i32`'s range); or why there is
+/// none. Whether that entry holds a library is not read here: the asker
+/// reads it (a regular file, or no ask).
 ///
-/// It is the definition of the library asked, not a claim that the muxer
-/// loads it: the muxer's rule (`get_latest_fxr`, `fxr_resolver.cpp`) takes
-/// the highest name that parses, with unsigned numbers and build metadata,
-/// whether or not its library exists, and fails where it does not (#1436).
-/// On canonical names the two orders agree: `fx_ver_t::compare` is semantic
-/// versioning's precedence there, and distinct canonical names are distinct
-/// versions, so the highest is unique and the answer does not depend on the
-/// listing's order.
+/// On canonical names this is the muxer's rule (`get_latest_fxr`,
+/// `fxr_resolver.cpp`): it takes the highest name that parses, whether or
+/// not its library exists, and fails where it does not, as the cross-check
+/// declines. `fx_ver_t::compare` is semantic versioning's precedence on
+/// canonical names, and distinct canonical names are distinct versions, so
+/// the highest is unique and the answer does not depend on the listing's
+/// order. The muxer also parses names that are not canonical (unsigned
+/// numbers, build metadata), which this passes over (#1436).
 pub fn choose_hostfxr<'a>(
-    listing: impl IntoIterator<Item = (&'a OsStr, bool)>,
+    listing: impl IntoIterator<Item = &'a OsStr>,
 ) -> Result<&'a OsStr, String> {
     listing
         .into_iter()
-        .filter(|(_, has_library)| *has_library)
-        .filter_map(|(name, _)| Some((canonical_version(name.to_str()?)?, name)))
+        .filter_map(|name| Some((canonical_version(name.to_str()?)?, name)))
         .max_by(|(a, _), (b, _)| a.cmp(b))
         .map(|(_, name)| name)
-        .ok_or_else(|| "no canonical version listed holds a hostfxr library".to_owned())
+        .ok_or_else(|| "no canonical version is listed".to_owned())
 }
 
 /// A canonical version's precedence: its numeric core, then whether it is
@@ -264,7 +267,7 @@ pub const MOST_PATH: usize = 4096;
 /// A path a hostfxr is asked to load, or asked about: absolute (its first
 /// byte is `/`), at most [`MOST_PATH`] bytes, and holding no NUL byte. Its
 /// one constructor is [`HostfxrPath::parse`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct HostfxrPath(CString);
 
 /// Why bytes are not a [`HostfxrPath`]: the first of the three checks, in

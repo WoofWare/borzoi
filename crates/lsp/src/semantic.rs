@@ -6724,10 +6724,11 @@ mod tests {
     /// A project that records no SDK root takes the env's dotnet root from a
     /// probe of a bare `Microsoft.NET.Sdk` (`Workspace::dotnet_root_for_project`),
     /// which the cached fold's fast path never runs again. So the env records
-    /// what the probe read, and an SDK installed in an earlier `global.json`
-    /// `sdk.paths` root, which moves the probe's answer, drops the env and
-    /// the fold with it: the next lookup resolves against the new root
-    /// (found by Codex, where a structural watch event had dropped the fold).
+    /// what the probe read, and a change that moves the probe's answer drops
+    /// the env and the fold with it: the next lookup resolves against the new
+    /// root (found by Codex, where a structural watch event had dropped the
+    /// fold). Here the answer moves as an SDK is installed in the host root
+    /// `global.json`'s `sdk.paths` lists first.
     #[test]
     fn an_env_records_what_choosing_its_dotnet_root_read() {
         let tmp = TempDir::new().unwrap();
@@ -6741,17 +6742,23 @@ mod tests {
             std::fs::write(sdk.join("Sdk.props"), "<Project/>").unwrap();
             std::fs::write(sdk.join("Sdk.targets"), "<Project/>").unwrap();
         };
-        std::fs::create_dir_all(&first).unwrap();
+        std::fs::create_dir_all(first.join("sdk")).unwrap();
+        crate::sdk_host::hosted::host(&first);
         install(&second);
         write(
             &root.join("global.json"),
-            r#"{ "sdk": { "paths": ["first", "second"] } }"#,
+            r#"{ "sdk": { "paths": ["$host$", "second"] } }"#,
         );
         let proj = root.join("app/P.fsproj");
         write(&proj, &fsproj(&["A.fs"]));
         write(&root.join("app/A.fs"), "module A\nlet x = 1\n");
 
-        let mut ws = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv::default());
+        let mut ws = Workspace::with_env(crate::sdk_host::hosted::checked(
+            crate::sdk_discovery::SdkDiscoveryEnv {
+                dotnet_root: Some(first.clone()),
+                ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+            },
+        ));
         let mut sema = SemanticState::new();
         let docs = Vfs::new();
         let old = crate::vfs::Nanos(i128::MAX / 2);

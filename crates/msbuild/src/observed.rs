@@ -94,6 +94,9 @@ struct Memo {
     /// Every leading-bytes read ([`read_prefix`]), by path and then by how
     /// many bytes it asked for.
     prefixes: HashMap<(OsString, u64), Result<Vec<u8>, Failure>>,
+    /// Every hostfxr answer ([`hostfxr`]), by the library, `exe_dir` and
+    /// `working_dir` it was asked of.
+    hostfxr: HashMap<(OsString, OsString, OsString), Option<HostfxrResolved>>,
 }
 
 /// A whole-file read parsed as XML ([`read_document`]): the document, or why
@@ -296,6 +299,8 @@ impl Observer {
             }
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
+            // No file-system call: its asker counts its asks.
+            Observation::Hostfxr { .. } => {}
         }
         self.counts.set(counts);
         self.push(path, observation);
@@ -424,7 +429,9 @@ impl Read {
     /// may have changed since within the same timestamp tick. The stamp of
     /// a file a whole-file read could not read ([`FileStamp::unreadable`])
     /// is asked again as that read ([`read_stamped_now`]): asked as a
-    /// `stat`, it would succeed, and never hold.
+    /// `stat`, it would succeed, and never hold. A hostfxr answer
+    /// ([`Observation::Hostfxr`]) is no file-system query, so it never holds
+    /// here: only the caller that asked hostfxr can ask it again.
     pub fn still_holds(&self) -> bool {
         match &self.observation {
             Observation::Stamp(Ok(stamp)) if stamp.unreadable => {
@@ -433,7 +440,7 @@ impl Read {
             Observation::Stamp(Ok(stamp)) if stamp.racy => stamp
                 .digest
                 .is_some_and(|digest| racy_content_now(&self.path, digest).0),
-            _ => answer_now(&self.path, &self.observation) == self.observation,
+            _ => answer_now(&self.path, &self.observation).as_ref() == Some(&self.observation),
         }
     }
 }
@@ -491,6 +498,28 @@ pub enum Observation {
         limit: u64,
         answer: Result<BytesDigest, Failure>,
     },
+    /// What the hostfxr library at the read's path answered when asked which
+    /// SDK `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` resolves, or that
+    /// it gave no answer ([`hostfxr`]). No file-system call answers it, so
+    /// [`answer_now`] cannot ask it again and [`Read::still_holds`] never
+    /// confirms it: the caller that recorded it confirms it by asking that
+    /// hostfxr again. The directories are kept as their raw spellings, as
+    /// hostfxr is handed them: its answer depends on the spelling (`R` and
+    /// `R/.` are two questions).
+    Hostfxr {
+        exe_dir: OsString,
+        working_dir: OsString,
+        answer: Option<HostfxrResolved>,
+    },
+}
+
+/// What `hostfxr_resolve_sdk2` handed back that an SDK resolver reads: its
+/// return code, and the values of `resolved_sdk_dir` (key 0) in the order
+/// its callback was handed them.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct HostfxrResolved {
+    pub returned: i32,
+    pub resolved_sdk_dirs: Vec<Vec<u8>>,
 }
 
 impl Observation {
@@ -505,8 +534,10 @@ impl Observation {
 /// now, at `path`, with its answer: what the query function would record,
 /// without recording it. A caller that validates a read set through its own
 /// counters asks here, so that its answers are the query functions' own.
-pub fn answer_now(path: &Path, query: &Observation) -> Observation {
-    match query {
+/// `None` for a hostfxr answer ([`Observation::Hostfxr`]), which no
+/// file-system call answers.
+pub fn answer_now(path: &Path, query: &Observation) -> Option<Observation> {
+    Some(match query {
         Observation::Text(_) => Observation::Text(text_digest(&read_text(path))),
         Observation::Kind(_) => Observation::Kind(kind_of(path)),
         Observation::LinkKind(_) => Observation::LinkKind(link_kind_of(path)),
@@ -517,7 +548,8 @@ pub fn answer_now(path: &Path, query: &Observation) -> Observation {
             limit: *limit,
             answer: bytes_answer(&prefix_of(path, *limit)),
         },
-    }
+        Observation::Hostfxr { .. } => return None,
+    })
 }
 
 /// The identity of a text: its length and a 128-bit hash of its bytes.
@@ -1244,6 +1276,45 @@ pub fn read_prefix(observer: &Observer, path: &Path, limit: u64) -> Result<Vec<u
     result
 }
 
+/// What the hostfxr library at `library` answers when asked which SDK
+/// `hostfxr_resolve_sdk2(exe_dir, working_dir, 0)` resolves, as `ask` asks it
+/// (`None` where it gave no answer), recorded as an
+/// [`Observation::Hostfxr`] read of `library`. The observer asks it once:
+/// asked again, it takes the answer it recorded, as for every query. The
+/// crate cannot ask hostfxr itself, so the caller asks; and the caller that
+/// validates the read set asks again, since [`Read::still_holds`] cannot.
+pub fn hostfxr(
+    observer: &Observer,
+    library: &Path,
+    exe_dir: &Path,
+    working_dir: &Path,
+    ask: impl FnOnce() -> Option<HostfxrResolved>,
+) -> Option<HostfxrResolved> {
+    let key = (
+        library.as_os_str().to_owned(),
+        exe_dir.as_os_str().to_owned(),
+        working_dir.as_os_str().to_owned(),
+    );
+    if let Some(memo) = &observer.memo
+        && let Some(answer) = memo.borrow().hostfxr.get(&key)
+    {
+        return answer.clone();
+    }
+    let answer = ask();
+    observer.record(
+        library,
+        Observation::Hostfxr {
+            exe_dir: exe_dir.as_os_str().to_owned(),
+            working_dir: working_dir.as_os_str().to_owned(),
+            answer: answer.clone(),
+        },
+    );
+    if let Some(memo) = &observer.memo {
+        memo.borrow_mut().hostfxr.insert(key, answer.clone());
+    }
+    answer
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub mod soundness;
 
@@ -1825,6 +1896,55 @@ mod tests {
         assert_eq!(names, ["a", "b", "m", "q", "z"]);
     }
 
+    /// A hostfxr answer is asked once per observer, and recorded as a read
+    /// of the library holding the question and the answer, a non-answer
+    /// included. It is no file-system query, so it never holds here
+    /// ([`Read::still_holds`]) and [`answer_now`] does not ask it; an
+    /// observer that asks every time asks it every time.
+    #[test]
+    fn a_hostfxr_answer_is_asked_once_and_recorded() {
+        let resolved = HostfxrResolved {
+            returned: 0,
+            resolved_sdk_dirs: vec![b"/r/sdk/10.0.100".to_vec()],
+        };
+        let (library, exe, working) = (
+            Path::new("/r/host/fxr/10.0.0/libhostfxr"),
+            Path::new("/r"),
+            Path::new("/w"),
+        );
+        for answer in [Some(resolved), None] {
+            let observer = Observer::new();
+            let asks = Cell::new(0);
+            let ask = || {
+                asks.set(asks.get() + 1);
+                answer.clone()
+            };
+            assert_eq!(hostfxr(&observer, library, exe, working, ask), answer);
+            assert_eq!(hostfxr(&observer, library, exe, working, ask), answer);
+            assert_eq!(asks.get(), 1, "asked once per observer");
+            let (reads, counts) = observer.finish();
+            assert_eq!(counts, ReadCounts::default(), "no file-system call");
+            let expected = Observation::Hostfxr {
+                exe_dir: exe.as_os_str().to_owned(),
+                working_dir: working.as_os_str().to_owned(),
+                answer: answer.clone(),
+            };
+            let [read] = reads.reads() else {
+                panic!("{reads:?}");
+            };
+            assert_eq!(
+                (read.path.as_path(), &read.observation),
+                (library, &expected)
+            );
+            assert!(!read.still_holds());
+            assert_eq!(answer_now(&read.path, &read.observation), None);
+            let every_time = Observer::asking_every_time();
+            hostfxr(&every_time, library, exe, working, ask);
+            hostfxr(&every_time, library, exe, working, ask);
+            assert_eq!(asks.get(), 3, "an observer that asks every time");
+        }
+    }
+
     /// A whole-file read answers what `std::fs::read_to_string` answers,
     /// for every byte content: text with a byte-order mark kept, and a file
     /// that is not UTF-8 failing as invalid data. And [`answer_now`] gives
@@ -1861,7 +1981,10 @@ mod tests {
         let _ = canonicalize(&observer, &dir.join("f"));
         let (read_set, _) = observer.finish();
         for read in read_set.reads() {
-            assert_eq!(answer_now(&read.path, &read.observation), read.observation);
+            assert_eq!(
+                answer_now(&read.path, &read.observation),
+                Some(read.observation.clone())
+            );
         }
     }
 
