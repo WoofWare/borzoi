@@ -63,6 +63,16 @@
 //!   `stat`ed, directories listed, paths canonicalised), the size of their
 //!   read sets, evaluations included, and the readers they could not record,
 //!   from each [`ENV_RESOLUTION_EVENT`].
+//! - **h.ask**: how many times the message's work asked an install's hostfxr
+//!   which SDK it resolves (SDK discovery's host cross-check: once per
+//!   question in each generation that confirms an evaluation that asked it,
+//!   and once per evaluation that commits through it), from the totals of
+//!   the asker this binary owns (`hostfxr_asker`). **h.srv**: how many of
+//!   those the resident server
+//!   answered in its own process (a hostfxr version on
+//!   `verified_hostfxr.txt`); it answers each other ask in a fork of
+//!   itself, a child process whose instructions the **instructions** column
+//!   does not count, nor the server's own work in either case.
 //! - **o.list** and **o.stat**: what finding the projects that own files
 //!   observed (`borzoi::workspace::Workspace::owning_project`): directories
 //!   listed and paths `stat`ed, from each [`GENERATION_EVENT`].
@@ -224,11 +234,20 @@ fn hostfxr_helper() -> PathBuf {
     std::env::current_exe().expect("this binary's own path")
 }
 
+/// The hostfxr asker every workspace here asks through, in this binary
+/// ([`hostfxr_helper`]): its totals are the **h.ask** and **h.srv** columns.
+fn hostfxr_asker() -> borzoi::sdk_host::HostfxrAsker {
+    static ASKER: std::sync::OnceLock<borzoi::sdk_host::HostfxrAsker> = std::sync::OnceLock::new();
+    ASKER
+        .get_or_init(|| borzoi::sdk_host::HostfxrAsker::new(hostfxr_helper()))
+        .clone()
+}
+
 /// A workspace naming this binary as its hostfxr helper, as the server's
 /// names `borzoi`.
 fn checked_workspace() -> Workspace {
     let mut workspace = Workspace::new();
-    workspace.ask_hostfxr_in(hostfxr_helper());
+    workspace.ask_hostfxr_in(hostfxr_asker());
     workspace
 }
 
@@ -946,6 +965,9 @@ struct Cost {
     env_builds: u64,
     /// Cached envs resolved again ([`ENVS_RESOLVED_AGAIN`]).
     envs_resolved_again: u64,
+    /// The hostfxr asks made, and those answered in the resident server's
+    /// own process ([`hostfxr_asker`]'s totals).
+    hostfxr: [u64; 2],
     /// The fold's files resolved ([`FOLD_FILES`]), their bytes
     /// ([`FOLD_BYTES`]), the instructions inside each of [`FOLD_SPANS`], and
     /// what the phases leave of the files' total ([`with_rest`]).
@@ -972,6 +994,7 @@ impl Cost {
             validation: std::array::from_fn(|i| self.validation[i] + other.validation[i]),
             env_builds: self.env_builds + other.env_builds,
             envs_resolved_again: self.envs_resolved_again + other.envs_resolved_again,
+            hostfxr: std::array::from_fn(|i| self.hostfxr[i] + other.hostfxr[i]),
             fold: std::array::from_fn(|i| self.fold[i] + other.fold[i]),
         }
     }
@@ -990,6 +1013,7 @@ struct Reading {
     validation: [u64; 13],
     env_builds: u64,
     envs_resolved_again: u64,
+    hostfxr: [u64; 2],
     fold: [u64; 2 + FOLD_SPANS.len()],
 }
 
@@ -1010,6 +1034,10 @@ impl Reading {
             validation: std::array::from_fn(|i| VALIDATION[i].load(Relaxed)),
             env_builds: ENV_BUILDS.load(Relaxed),
             envs_resolved_again: ENVS_RESOLVED_AGAIN.load(Relaxed),
+            hostfxr: {
+                let asker = hostfxr_asker();
+                [asker.asks(), asker.answered_in_server() as u64]
+            },
             fold: std::array::from_fn(|i| match i {
                 0 => FOLD_FILES.load(Relaxed),
                 1 => FOLD_BYTES.load(Relaxed),
@@ -1039,6 +1067,7 @@ impl Reading {
             validation: std::array::from_fn(|i| later.validation[i] - self.validation[i]),
             env_builds: later.env_builds - self.env_builds,
             envs_resolved_again: later.envs_resolved_again - self.envs_resolved_again,
+            hostfxr: std::array::from_fn(|i| later.hostfxr[i] - self.hostfxr[i]),
             fold: with_rest(std::array::from_fn(|i| later.fold[i] - self.fold[i])),
         }
     }
@@ -1103,7 +1132,7 @@ impl Client {
             .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
                 let mut state = State::new();
-                state.workspace.ask_hostfxr_in(hostfxr_helper());
+                state.workspace.ask_hostfxr_in(hostfxr_asker());
                 state.set_client_capabilities(mode.caps());
                 state.set_workspace_roots(vec![root]);
                 run_inbox(&server_side, inbox, state, None).expect("the server loop ends cleanly");
@@ -1707,9 +1736,10 @@ fn columns(cost: &Cost) -> String {
         av_canon,
         folded,
     ] = cost.validation;
+    let [hostfxr_asks, hostfxr_in_server] = cost.hostfxr;
     let [a_opens, a_stats, a_listings, a_canon, a_reads, a_unrecorded] = cost.env;
     let mut out = format!(
-        "{instructions:>14} {:>10} {:>13} {:>6} {:>6} {e_opens:>7} {e_stats:>7} {e_listings:>7} {e_canon:>7} {e_reads:>7} {v_opens:>7} {v_stats:>7} {v_listings:>7} {v_canon:>7} {o_listings:>7} {o_stats:>7} {parsed:>7} {reused:>7} {a_opens:>7} {a_stats:>7} {a_listings:>7} {a_canon:>7} {a_reads:>7} {a_unrecorded:>7} {:>7} {:>7} {av_opens:>7} {av_stats:>7} {av_listings:>7} {av_canon:>7} {folded:>7}",
+        "{instructions:>14} {:>10} {:>13} {:>6} {:>6} {e_opens:>7} {e_stats:>7} {e_listings:>7} {e_canon:>7} {e_reads:>7} {v_opens:>7} {v_stats:>7} {v_listings:>7} {v_canon:>7} {o_listings:>7} {o_stats:>7} {parsed:>7} {reused:>7} {a_opens:>7} {a_stats:>7} {a_listings:>7} {a_canon:>7} {a_reads:>7} {a_unrecorded:>7} {:>7} {:>7} {av_opens:>7} {av_stats:>7} {av_listings:>7} {av_canon:>7} {folded:>7} {hostfxr_asks:>7} {hostfxr_in_server:>7}",
         cost.allocations,
         cost.allocated_bytes,
         cost.opens,
@@ -1726,7 +1756,7 @@ fn columns(cost: &Cost) -> String {
 
 fn header() -> String {
     let mut out = format!(
-        "{:<34} {:>14} {:>10} {:>13} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
+        "{:<34} {:>14} {:>10} {:>13} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
         "message",
         "instructions",
         "allocs",
@@ -1758,7 +1788,9 @@ fn header() -> String {
         "av.stat",
         "av.list",
         "av.canon",
-        "f.new"
+        "f.new",
+        "h.ask",
+        "h.srv"
     );
     if FOLD_COUNTS {
         out.push_str(&format!(
@@ -1796,6 +1828,7 @@ fn min_max(costs: &[Cost]) -> (Cost, Cost) {
             validation: std::array::from_fn(|i| f(a.validation[i], b.validation[i])),
             env_builds: f(a.env_builds, b.env_builds),
             envs_resolved_again: f(a.envs_resolved_again, b.envs_resolved_again),
+            hostfxr: std::array::from_fn(|i| f(a.hostfxr[i], b.hostfxr[i])),
             fold: std::array::from_fn(|i| f(a.fold[i], b.fold[i])),
         })
     };

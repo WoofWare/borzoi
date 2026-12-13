@@ -1,7 +1,7 @@
 //! For the crate's inline tests: the devshell's hostfxr, and the `borzoi`
 //! binary that asks it which SDK it resolves, so a synthetic install's SDK
-//! pick can be confirmed by the code a user's `dotnet` runs: SDK discovery's
-//! host cross-check (#1455) will ask it. The integration tests' twin is
+//! pick is confirmed by the code a user's `dotnet` runs: SDK discovery's
+//! host cross-check (#1455) asks it. The integration tests' twin is
 //! `tests/all/common/hostfxr.rs`.
 
 use std::path::{Path, PathBuf};
@@ -138,7 +138,7 @@ pub(crate) fn install_sdk_of(sdk_root: &Path) {
 /// `env`, asking hostfxr in [`helper`].
 pub(crate) fn checked(env: SdkDiscoveryEnv) -> SdkDiscoveryEnv {
     SdkDiscoveryEnv {
-        hostfxr_helper: HostfxrHelper::At(helper()),
+        hostfxr_helper: HostfxrHelper::at(helper()),
         ..env
     }
 }
