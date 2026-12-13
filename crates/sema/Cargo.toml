@@ -7,6 +7,10 @@ license.workspace = true
 [dependencies]
 borzoi-cst = { workspace = true, features = ["unstable-union"] }
 borzoi-assembly.workspace = true
+# `Lookup`, the three-way answer of a lookup that may not have seen
+# everything, and `Lookup::or_shadowed`, through which the attribute name's
+# two candidates are tried. No dependencies of its own.
+borzoi-verdict.workspace = true
 # Structured spans for the resolution fold, so the per-file cost of
 # `resolve_project` shows up in the LSP's OpenTelemetry traces. Optional and
 # gated behind the `otel` feature so the default, reusable core has no `tracing`

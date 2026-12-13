@@ -11,8 +11,8 @@ fully-qualified paths into referenced assemblies via the
 `borzoi-assembly` entity model. `infer_file` infers a resolved file's
 types and `infer_project` folds it over the Compile order; each records
 only the types and member resolutions it is certain of and defers the
-rest. Depends on `borzoi-cst` and
-`borzoi-assembly`. Differentially tested against FCS; consumed by the
+rest. Depends on `borzoi-cst`, `borzoi-assembly` and
+`borzoi-verdict`. Differentially tested against FCS; consumed by the
 LSP at runtime (`crates/lsp/src/semantic.rs`).
 What a file contributes to later files is its `FileSurface`, and
 `surface_file` computes it with a walk that skips every expression. Under

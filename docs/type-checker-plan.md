@@ -81,8 +81,9 @@ incrementally; sound diagnostics cannot, so they come last.
 
 ### D1. Placement: a new self-contained `crates/sema/` crate
 
-`borzoi-sema`, depending only on `borzoi-cst` and
-`borzoi-assembly` (and their dep `rowan`). It does **no IO**: the
+`borzoi-sema`, depending of this workspace's crates only on `borzoi-cst`,
+`borzoi-assembly` (and their dep `rowan`) and the dependency-free
+`borzoi-verdict`. It does **no IO**: the
 caller supplies the parsed files, the resolved reference set, and the
 Compile order. This mirrors the "reusable outside this repo" framing of
 `cst`, `msbuild`, and `assembly` per `AGENTS.md`, and keeps the LSP

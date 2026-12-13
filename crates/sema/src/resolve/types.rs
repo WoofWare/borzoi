@@ -10,6 +10,7 @@ use borzoi_cst::syntax::{
 use super::state::Frame;
 
 use borzoi_cst::syntax::TextRange;
+use borzoi_verdict::Lookup;
 
 use crate::assembly_env::{EntityHandle, ManifestSurfacePosition};
 use crate::hash::HashSet;
@@ -115,30 +116,6 @@ pub(super) enum FoundUnion<'a> {
     EarlierFile(&'a [String]),
     /// This file's.
     InFile,
-}
-
-/// One attribute candidate's verdict (EX-3 §2(d); see
-/// [`Resolver::resolve_attribute_type`]): [`TypePathResolution`] refined by
-/// the attribute-specific guards (the project-type name guard, the
-/// partial-reading decline) into the three outcomes the suffix-first candidate
-/// walk distinguishes — a commitment, a no-claim, and a clean miss that lets
-/// the next candidate be tried.
-enum AttrCandidate {
-    /// The candidate names exactly this type ([`Resolution::Local`] for an
-    /// in-file definition, [`Resolution::Entity`] for an assembly type).
-    Resolved(Resolution),
-    /// The candidate cannot be pinned — no claim, and no further candidate is
-    /// consulted (a shadow that could redirect this candidate would win in
-    /// FCS over anything a later candidate resolves to).
-    ///
-    /// Carries the guard that declined, for the census: an attribute name is a
-    /// *type* use resolved through the same walk and the same shadow guards as
-    /// a written annotation, so a census that dropped it would under-report
-    /// exactly the guards it exists to weigh.
-    Deferred(DeclineSite),
-    /// The candidate misses everywhere we model, with no shadow possible: FCS
-    /// would fail it too, so the next candidate may be tried.
-    NoMatch,
 }
 
 /// Which receiver a member body sees: none for a `static` member or a
@@ -2470,10 +2447,11 @@ impl<'a> Resolver<'a> {
     /// - both candidates missing everywhere records **nothing** (FCS errors
     ///   and sinks no resolution — absence agrees with absence).
     ///
-    /// The suffixed candidate is tried first, as FCS does; its clean no-match
-    /// falls through to the written candidate, but its *deferral* does not — a
-    /// shadow that could redirect the suffixed candidate would win in FCS over
-    /// anything the written one resolves to.
+    /// The suffixed candidate is tried first, as FCS does, shadowing the
+    /// written one ([`Lookup::or_shadowed`]): its clean no-match falls through
+    /// to the written candidate, but its *deferral* does not — a shadow that
+    /// could redirect the suffixed candidate would win in FCS over anything
+    /// the written one resolves to.
     fn resolve_attribute_type(&mut self, type_name: &borzoi_cst::syntax::LongIdent) {
         let toks: Vec<SyntaxToken> = type_name.idents().collect();
         let (Some(first), Some(last)) = (toks.first(), toks.last()) else {
@@ -2515,18 +2493,16 @@ impl<'a> Resolver<'a> {
         *suffixed.last_mut().expect("split checked") = format!("{}Attribute", id_text(last));
 
         let mut declined_at = None;
-        let mut defer = |site: DeclineSite| {
-            declined_at = Some(site);
-            Some(Resolution::Deferred(DeferredReason::ShadowableType))
-        };
-        let verdict = match self.attribute_candidate(&suffixed) {
-            AttrCandidate::Resolved(res) => Some(res),
-            AttrCandidate::Deferred(site) => defer(site),
-            AttrCandidate::NoMatch => match self.attribute_candidate(&names) {
-                AttrCandidate::Resolved(res) => Some(res),
-                AttrCandidate::Deferred(site) => defer(site),
-                AttrCandidate::NoMatch => None,
-            },
+        let verdict = match self
+            .attribute_candidate(&suffixed)
+            .or_shadowed(|| self.attribute_candidate(&names))
+        {
+            Lookup::Found(res) => Some(res),
+            Lookup::ProvedAbsent => None,
+            Lookup::Unknown(site) => {
+                declined_at = Some(site);
+                Some(Resolution::Deferred(DeferredReason::ShadowableType))
+            }
         };
         // An attribute type behind an entity that may carry an error-level
         // attribute may be out of FCS's reach.
@@ -2560,10 +2536,27 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// One attribute candidate's verdict (see [`Self::resolve_attribute_type`];
-    /// the caller defers every multi-segment path, so `names` is a single
-    /// segment here — the per-split scans below still walk `prefix ++ names`).
-    fn attribute_candidate(&self, names: &[String]) -> AttrCandidate {
+    /// One attribute candidate's lookup (EX-3 §2(d); see
+    /// [`Self::resolve_attribute_type`]; the caller defers every multi-segment
+    /// path, so `names` is a single segment here — the per-split scans below
+    /// still walk `prefix ++ names`): [`TypePathResolution`] refined by the
+    /// attribute-specific guards (the project-type name guard, the
+    /// partial-reading decline).
+    ///
+    /// - [`Lookup::Found`]: the candidate names exactly this type
+    ///   ([`Resolution::Local`] for an in-file definition,
+    ///   [`Resolution::Entity`] for an assembly type).
+    /// - [`Lookup::ProvedAbsent`]: the candidate misses everywhere we model,
+    ///   with no shadow possible. FCS would fail it too, so the next candidate
+    ///   may be tried.
+    /// - [`Lookup::Unknown`]: the candidate cannot be pinned. No claim, and no
+    ///   further candidate is consulted: a shadow that could redirect this
+    ///   candidate would win in FCS over anything a later candidate resolves
+    ///   to. It carries the guard that declined, for the census: an attribute
+    ///   name is a *type* use resolved through the same walk and the same
+    ///   shadow guards as a written annotation, so a census that dropped it
+    ///   would under-report exactly the guards it exists to weigh.
+    fn attribute_candidate(&self, names: &[String]) -> Lookup<Resolution, DeclineSite> {
         // A **project `[<AutoOpen>]` module** in scope-history — any block of
         // this file (FCS persists a same-named later block's auto-open where
         // the block-scoped shadow set is cleared), or a preceding
@@ -2624,11 +2617,11 @@ impl<'a> Resolver<'a> {
                 }) || self.scope.recursive_module_active
                     || self.scope.latest_open_pos > u32::from(self.out.defs[id].range.start());
                 if unreliable {
-                    AttrCandidate::Deferred(DeclineSite::pre_walk(
+                    Lookup::Unknown(DeclineSite::pre_walk(
                         DeclineCause::AttributeInFileUnreliable,
                     ))
                 } else {
-                    AttrCandidate::Resolved(Resolution::Local(id))
+                    Lookup::Found(Resolution::Local(id))
                 }
             }
             // Ahead of the refinements below: the walk already named the guard
@@ -2638,12 +2631,12 @@ impl<'a> Resolver<'a> {
             // dropped-TypeDef attribute decline would be reported as merely
             // unrulable. The verdict is a deferral either way — only the census
             // changes.
-            TypePathResolution::Deferred(site) => AttrCandidate::Deferred(site),
+            TypePathResolution::Deferred(site) => Lookup::Unknown(site),
             // An attribute naming an earlier file's type is not modelled: the
             // suffixed candidate and the extension gate read only in-file and
             // assembly types.
             TypePathResolution::EarlierFileType { .. } => {
-                AttrCandidate::Deferred(DeclineSite::pre_walk(DeclineCause::ProjectTypeShadow))
+                Lookup::Unknown(DeclineSite::pre_walk(DeclineCause::ProjectTypeShadow))
             }
             _ if names
                 .last()
@@ -2656,10 +2649,10 @@ impl<'a> Resolver<'a> {
                 // here. No claim. (Checked on the last segment for *every*
                 // candidate shape — a qualified project alias shadows the same
                 // way a bare one does.)
-                AttrCandidate::Deferred(DeclineSite::pre_walk(DeclineCause::ProjectTypeShadow))
+                Lookup::Unknown(DeclineSite::pre_walk(DeclineCause::ProjectTypeShadow))
             }
             _ if self.attribute_candidate_unrulable(names) => {
-                AttrCandidate::Deferred(DeclineSite::pre_walk(DeclineCause::AttributeUnrulable))
+                Lookup::Unknown(DeclineSite::pre_walk(DeclineCause::AttributeUnrulable))
             }
             // A module-shaped leaf is not an attribute type: FCS does not bind
             // a module in attribute position (probed — `[<M>]` with a module
@@ -2676,13 +2669,13 @@ impl<'a> Resolver<'a> {
                 tier,
                 ..
             } if self.assemblies.is_module(h) || self.assemblies.is_abbreviation(h) => {
-                AttrCandidate::Deferred(DeclineSite {
+                Lookup::Unknown(DeclineSite {
                     cause: DeclineCause::AttributeOpaqueLeaf,
                     tier,
                 })
             }
             TypePathResolution::Assembly { leaf: Some(h), .. } => {
-                AttrCandidate::Resolved(Resolution::Entity(h))
+                Lookup::Found(Resolution::Entity(h))
             }
             // A partial reading: the candidate names a rooting type but not
             // the whole path. FCS would fail this candidate and try the next,
@@ -2690,11 +2683,11 @@ impl<'a> Resolver<'a> {
             // could resolve for FCS. No claim.
             TypePathResolution::Assembly {
                 leaf: None, tier, ..
-            } => AttrCandidate::Deferred(DeclineSite {
+            } => Lookup::Unknown(DeclineSite {
                 cause: DeclineCause::AttributeOpaqueLeaf,
                 tier,
             }),
-            TypePathResolution::NoMatch => AttrCandidate::NoMatch,
+            TypePathResolution::NoMatch => Lookup::ProvedAbsent,
         }
     }
 

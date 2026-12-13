@@ -565,10 +565,11 @@ cutoff, cancellation and parallel snapshots. Weighed against a hand-written
   append-only name table through interior mutability (the interning plan's
   D2). Salsa requires immutable `Eq` values, so the env would have to be split
   or wrapped.
-- **Reach.** `borzoi-sema` is meant to be reusable and depends only on `cst`
-  and `assembly`. Salsa's database type would have to run through its public
-  API, or be wrapped at the LSP boundary, which leaves the hand-written memo
-  table anyway.
+- **Reach.** `borzoi-sema` is meant to be reusable and, of this workspace's
+  crates, depends only on `cst`, `assembly` and the dependency-free
+  `verdict`. Salsa's database type would have to run through its public API,
+  or be wrapped at the LSP boundary, which leaves the hand-written memo table
+  anyway.
 - **Supply chain.** The devshell vendors an offline registry. Salsa brings
   roughly a dozen transitive crates (dashmap, parking_lot, crossbeam,
   boxcar, indexmap, …) and a fast-moving API.
