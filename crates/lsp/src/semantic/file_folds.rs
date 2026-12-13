@@ -5,7 +5,14 @@
 //! against. The three stages here carry the file's Compile-order index
 //! themselves, so a handler never passes one: a [`LocatedFile`] is made only
 //! by locating a path in its owning project's parses, and each fold is made
-//! only from a [`LocatedFile`], sized to it, and answers for that file.
+//! only from a [`LocatedFile`] and sized to its index.
+//!
+//! Not claimed: that the fold ran over the parses the index was found in.
+//! The fold entry points confirm the project's cached parses again
+//! (`SemanticState::validate_cached_fold`) and rebuild them if they moved, so
+//! a Compile list that changed between locating and folding leaves the index
+//! naming another item, or none (#1513). The handlers locate and fold within
+//! one request; nothing here detects such a change.
 //!
 //! Each fold keeps the env it ran against beside it. The handles a fold
 //! records (`EntityHandle`, `MemberIndex`) index into that env and no other,
@@ -231,32 +238,53 @@ mod tests {
 
     use borzoi_cst::syntax::{AstNode as _, ImplFile};
     use borzoi_sema::{ProjectFile, SourceFile, SyntaxRecovery};
-    use proptest::prelude::*;
 
     use super::LocatedFile;
     use crate::semantic::{ParsedItem, ProjectParses};
 
-    /// A spelling of `/proj/<segments>`, each segment optionally preceded by
-    /// a cancelling `noise/..` pair and optionally upper-cased: the spellings
-    /// [`ProjectParses::index_of`] identifies with one another.
-    fn spelling(segments: &[(String, bool, bool)]) -> PathBuf {
-        let mut path = PathBuf::from("/proj");
-        for (segment, noisy, upper) in segments {
-            if *noisy {
-                path.push("noise");
-                path.push("..");
-            }
-            path.push(if *upper {
-                segment.to_ascii_uppercase()
-            } else {
-                segment.clone()
-            });
-        }
-        path
-    }
+    /// Spellings of three files: `a.fs` four ways (case, a cancelling
+    /// `noise/..`, a redundant `.`), `b.fs` two ways, and `c.fs`, which only
+    /// [`QUERIES`] uses. [`ProjectParses::index_of`] decides which spellings
+    /// name one file on this platform.
+    const SPELLINGS: [&str; 6] = [
+        "/proj/a.fs",
+        "/proj/A.fs",
+        "/proj/noise/../a.fs",
+        "/proj/./a.fs",
+        "/proj/b.fs",
+        "/proj/B.fs",
+    ];
 
-    fn few_segments() -> impl Strategy<Value = Vec<(String, bool, bool)>> {
-        prop::collection::vec(("[ab]", any::<bool>(), any::<bool>()), 1..3)
+    /// What a request may ask for: any item spelling, and a file no item
+    /// names.
+    const QUERIES: [&str; 7] = [
+        "/proj/a.fs",
+        "/proj/A.fs",
+        "/proj/noise/../a.fs",
+        "/proj/./a.fs",
+        "/proj/b.fs",
+        "/proj/B.fs",
+        "/proj/c.fs",
+    ];
+
+    /// Every Compile list of one to four items drawn from [`SPELLINGS`].
+    fn every_compile_list() -> Vec<Vec<PathBuf>> {
+        let mut lists: Vec<Vec<PathBuf>> = vec![Vec::new()];
+        let mut all = Vec::new();
+        for _ in 0..4 {
+            lists = lists
+                .iter()
+                .flat_map(|list| {
+                    SPELLINGS.iter().map(move |spelling| {
+                        let mut longer = list.clone();
+                        longer.push(PathBuf::from(spelling));
+                        longer
+                    })
+                })
+                .collect();
+            all.extend(lists.iter().cloned());
+        }
+        all
     }
 
     /// The parses of `paths`, item `i`'s text a comment naming `i`, so every
@@ -297,42 +325,45 @@ mod tests {
         }
     }
 
-    proptest! {
-        /// Locating any spelling of a path reads exactly the entry
-        /// [`ProjectParses::index_of`] names: its index, parse and text, and
-        /// the whole parses unchanged. A spelling no item names
-        /// locates nothing. The names are few, so items often repeat a file
-        /// and queries often miss.
-        #[test]
-        fn a_located_file_reads_the_entry_index_of_names(
-            items in prop::collection::vec(few_segments(), 1..6),
-            query in few_segments(),
-        ) {
-            let paths: Vec<PathBuf> = items.iter().map(|s| spelling(s)).collect();
+    /// Locating any spelling of a path reads exactly the entry
+    /// [`ProjectParses::index_of`] names: its index, parse and text, and the
+    /// whole parses unchanged; a spelling no item names locates nothing.
+    /// Exhaustive over every Compile list of up to four items from
+    /// [`SPELLINGS`] and every query in [`QUERIES`], so items repeat a file
+    /// (the first must win) and queries miss.
+    #[test]
+    fn a_located_file_reads_the_entry_index_of_names() {
+        let project = PathBuf::from("/proj/App.fsproj");
+        let mut found = 0;
+        let mut missed = 0;
+        for paths in every_compile_list() {
             let parses = parses_of(&paths);
-            let project = PathBuf::from("/proj/App.fsproj");
-            let query = spelling(&query);
-            let located = LocatedFile::locate(project.clone(), &parses, &query);
-            match parses.index_of(&query) {
-                None => prop_assert!(located.is_none(), "{:?} in {:?}", query, paths),
-                Some(idx) => {
-                    let located = located.expect("index_of names an item");
-                    prop_assert_eq!(located.index(), idx);
-                    prop_assert_eq!(located.project.as_path(), project.as_path());
-                    prop_assert!(same_parse(located.file(), &parses.files()[idx]));
-                    prop_assert!(Arc::ptr_eq(located.text(), &parses.texts()[idx]));
-                    prop_assert_eq!(located.parses().paths(), parses.paths());
-                    prop_assert!(
-                        located
-                            .parses()
-                            .texts()
-                            .iter()
-                            .zip(parses.texts())
-                            .all(|(a, b)| Arc::ptr_eq(a, b))
-                    );
-                }
+            for query in QUERIES.map(Path::new) {
+                let located = LocatedFile::locate(project.clone(), &parses, query);
+                let Some(idx) = parses.index_of(query) else {
+                    assert!(located.is_none(), "{query:?} in {paths:?}");
+                    missed += 1;
+                    continue;
+                };
+                found += 1;
+                let located = located.expect("index_of names an item");
+                assert_eq!(located.index(), idx, "{query:?} in {paths:?}");
+                assert_eq!(located.project, project);
+                assert!(same_parse(located.file(), &parses.files()[idx]));
+                assert!(Arc::ptr_eq(located.text(), &parses.texts()[idx]));
+                assert_eq!(located.parses().paths(), parses.paths());
+                assert!(
+                    located
+                        .parses()
+                        .texts()
+                        .iter()
+                        .zip(parses.texts())
+                        .all(|(a, b)| Arc::ptr_eq(a, b))
+                );
             }
         }
+        // Both arms are reached, whatever the platform's case rule.
+        assert!(found > 0 && missed > 0, "found {found}, missed {missed}");
     }
 
     /// Every item of a project locates to itself, by its own path, and a
