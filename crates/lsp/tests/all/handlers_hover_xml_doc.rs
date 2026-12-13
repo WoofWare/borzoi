@@ -178,7 +178,7 @@ fn project_with(src: &str, runtime_xml: Xml, packages: Vec<Package>) -> Project 
     let src_path = root.join("Lib.fs");
     fs::write(&src_path, src).unwrap();
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(SdkDiscoveryEnv {
         dotnet_root: Some(dotnet_root),
         ..SdkDiscoveryEnv::default()

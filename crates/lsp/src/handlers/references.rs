@@ -762,6 +762,12 @@ mod tests {
         let a_uri = Uri::from_file_path(a).unwrap();
         let b_uri = Uri::from_file_path(b).unwrap();
         let mut state = State::default();
+        // The project names no SDK, so the env's root is the host's, from a
+        // probe of its SDKs: the workspace names the hostfxr helper, as the
+        // server names itself.
+        state
+            .workspace
+            .ask_hostfxr_in(crate::sdk_host::hosted::helper());
         state.docs.insert(a_uri.clone(), a_text.to_string());
         state.docs.insert(b_uri, b_text.to_string());
         let reference_params = || {

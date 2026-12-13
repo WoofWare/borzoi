@@ -162,7 +162,7 @@ fn fixture() -> Fixture {
 /// ahead of the files' timestamps, so no stamp a generation takes of a
 /// project file is racy.
 fn state(fixture: &Fixture) -> State {
-    let mut state = State::new();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(SdkDiscoveryEnv {
         dotnet_root: Some(fixture.root.join("dotnet")),
         nuget_packages_dir: Some(fixture.root.join("global-packages")),

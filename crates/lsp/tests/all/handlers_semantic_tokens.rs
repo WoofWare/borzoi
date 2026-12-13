@@ -95,7 +95,7 @@ fn two_file_project() -> Project {
 
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri, a_src.to_string());
     Project {
         _tmp: tmp,

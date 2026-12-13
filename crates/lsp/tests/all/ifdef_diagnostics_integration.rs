@@ -28,7 +28,6 @@ use std::path::{Path, PathBuf};
 
 use borzoi::diagnostics::diagnostics_for;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::workspace::Workspace;
 use tempfile::TempDir;
 
 const SOURCE_WITH_BAD_ELSE: &str = "\
@@ -71,7 +70,7 @@ fn active_branch_selection_suppresses_dead_branch_diagnostics() {
     write(&proj, &fsproj("FOO"));
     write(&file, SOURCE_WITH_BAD_ELSE);
 
-    let mut ws = Workspace::new().with_ownership_ceiling(tmp.path());
+    let mut ws = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
     assert!(
         symbols.contains("FOO"),
@@ -94,7 +93,7 @@ fn dropping_define_exposes_dead_branch_diagnostic() {
     write(&proj, &fsproj(""));
     write(&file, SOURCE_WITH_BAD_ELSE);
 
-    let mut ws = Workspace::new().with_ownership_ceiling(tmp.path());
+    let mut ws = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
     assert!(
         !symbols.contains("FOO"),
@@ -293,7 +292,7 @@ fn file_outside_any_project_uses_default_symbol_set() {
     let file = tmp.path().join("Lib.fs");
     write(&file, SOURCE_WITH_BAD_ELSE);
 
-    let mut ws = Workspace::new().with_ownership_ceiling(tmp.path());
+    let mut ws = crate::common::host_workspace().with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
     assert!(
         !symbols.contains("FOO"),

@@ -21,7 +21,7 @@ use std::path::Path;
 use std::thread;
 use std::time::Duration;
 
-use borzoi::server::{Dispatcher, Progress, State, run};
+use borzoi::server::{Dispatcher, Progress, run};
 use borzoi::uri::UriExt as _;
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
@@ -178,7 +178,7 @@ fn run_script(
     let root = root.to_path_buf();
     let ceiling = ceiling.to_path_buf();
     let handle = thread::spawn(move || {
-        let mut state = State::default().with_ownership_ceiling(&ceiling);
+        let mut state = crate::common::state().with_ownership_ceiling(&ceiling);
         state.set_client_capabilities(caps);
         state.set_workspace_roots(vec![root]);
         for (uri, text) in docs {
@@ -226,7 +226,7 @@ fn run_script(
 /// Returns every message the server sent, in order.
 fn mid_sweep(root: &Path, caps: ClientCapabilities, then: Vec<Message>) -> Vec<Message> {
     let (server, client) = Connection::memory();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.set_client_capabilities(caps);
     state.set_workspace_roots(vec![root.to_path_buf()]);
     // Nothing arrives through the inbox: every message is handed over below.
@@ -561,7 +561,7 @@ fn a_sweep_report_s_fsproj_diagnostics_are_watched() {
     std::fs::write(&project, "<Project />").unwrap();
     let uri = Uri::from_file_path(&project).unwrap();
     let (server, client) = Connection::memory();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.set_client_capabilities(pull_refresh_caps());
     state.set_workspace_roots(vec![root.path().to_path_buf()]);
     state.docs.insert(uri.clone(), buffer.to_string());

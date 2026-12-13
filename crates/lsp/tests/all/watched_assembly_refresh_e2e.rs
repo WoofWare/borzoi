@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use borzoi::server::State;
 use borzoi_spawn::BoundedCommand;
 use lsp_types::{FileChangeType, FileEvent, Uri};
 
@@ -27,7 +26,7 @@ fn sibling_rebuild_refreshes_the_assembly_env_after_watched_dll_change() {
     let (app, lib_source, lib_dll) = make_fixture();
     build(&app);
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state
         .workspace
         .ask_hostfxr_in(crate::common::hostfxr::helper().to_path_buf());

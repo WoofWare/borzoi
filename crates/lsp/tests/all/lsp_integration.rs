@@ -16,7 +16,7 @@ use borzoi::uri::UriExt as _;
 use std::thread;
 use std::time::Duration;
 
-use borzoi::server::{State, run, server_capabilities};
+use borzoi::server::{run, server_capabilities};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument, Exit,
@@ -113,7 +113,7 @@ impl Server {
     fn start_with_caps(initial_docs: Vec<(Uri, String)>, caps: ClientCapabilities) -> Self {
         let (server, client) = Connection::memory();
         let thread = thread::spawn(move || {
-            let mut state = State::default();
+            let mut state = crate::common::state();
             state.set_client_capabilities(caps);
             for (uri, text) in initial_docs {
                 state.docs.insert(uri, text);
@@ -476,7 +476,7 @@ fn no_file_watcher_registration_without_capability() {
 fn late_registration_response_does_not_break_shutdown() {
     let (server_conn, client) = Connection::memory();
     let handle = thread::spawn(move || {
-        let mut state = State::default();
+        let mut state = crate::common::state();
         state.set_client_capabilities(watched_files_caps());
         run(server_conn, state)
     });
@@ -540,7 +540,7 @@ fn late_registration_response_does_not_break_shutdown() {
 fn requests_after_shutdown_are_rejected() {
     let (server_conn, client) = Connection::memory();
     let handle = thread::spawn(move || {
-        let mut state = State::default();
+        let mut state = crate::common::state();
         state.set_client_capabilities(hierarchical_caps());
         run(server_conn, state)
     });

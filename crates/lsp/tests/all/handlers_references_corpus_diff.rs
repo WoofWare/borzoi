@@ -48,7 +48,7 @@ use std::path::{Path, PathBuf};
 
 use borzoi::handlers::references;
 use borzoi::position::{offset_to_position, position_to_offset};
-use borzoi::server::{SERVER_STACK_BYTES, State};
+use borzoi::server::SERVER_STACK_BYTES;
 use borzoi_oracle_harness::manifest::{Manifest, UPDATE_ENV, check};
 use borzoi_oracle_harness::panic_silence::silence_panics_here;
 use borzoi_oracle_harness::stack_probe::on_stack;
@@ -414,7 +414,7 @@ fn compare_file(file: &FileCensus, ordinal: usize, tally: &mut Tally) {
         "inmemory:///borzoi-references-corpus/{ordinal}.fs"
     ))
     .unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(uri.clone(), source.clone());
     let mut file_answered = false;
 

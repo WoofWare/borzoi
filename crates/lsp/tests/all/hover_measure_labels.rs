@@ -148,7 +148,7 @@ fn project(src: &str) -> (State, Uri, TempDir) {
     let src_path = root.join("Probe.fs");
     fs::write(&src_path, src).unwrap();
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(SdkDiscoveryEnv {
         dotnet_root: Some(dotnet_root),
         ..SdkDiscoveryEnv::default()

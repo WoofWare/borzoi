@@ -430,5 +430,8 @@ fn encode(answer: &HostfxrAnswer) -> Result<Vec<u8>, Refusal> {
     recorder.finish(answer.returned)
 }
 
+#[cfg(all(test, unix))]
+pub(crate) mod hosted;
+
 #[cfg(test)]
 mod tests;

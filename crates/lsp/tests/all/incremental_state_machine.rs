@@ -92,7 +92,7 @@ use std::time::Duration;
 
 use borzoi::inbox::{CHECKPOINT_EVENT, IDLE_EVENT, InboxSender, STOPPED_EVENT, SWEEP_REPORT_EVENT};
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::server::{State, run_inbox};
+use borzoi::server::run_inbox;
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
 use lsp_types::{
     ClientCapabilities, DiagnosticClientCapabilities, DiagnosticWorkspaceClientCapabilities,
@@ -1709,7 +1709,7 @@ impl Client {
             });
         }
         let thread = thread::spawn(move || {
-            let mut state = State::new();
+            let mut state = crate::common::state();
             // Hermetic SDK discovery: the generated projects are SDK-less, and the
             // host's `dotnet` must not leak into either session. `$DOTNET_ROOT`
             // is the stub framework pack inside the world, so a restored

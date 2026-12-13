@@ -33,7 +33,7 @@ fn install_sdk(dotnet_root: &Path, version: &str, sdk_name: &str) {
         .join(sdk_name)
         .join("Sdk");
     fs::create_dir_all(&sdk_root).unwrap();
-    borzoi_msbuild::test_support::install_host_sdk_of(&sdk_root);
+    crate::sdk_host::hosted::install_sdk_of(&sdk_root);
     fs::write(sdk_root.join("Sdk.props"), "<Project/>").unwrap();
     fs::write(sdk_root.join("Sdk.targets"), "<Project/>").unwrap();
 }
@@ -47,7 +47,7 @@ fn env_with(f: impl FnOnce(&mut SdkDiscoveryEnv)) -> SdkDiscoveryEnv {
         ..SdkDiscoveryEnv::default()
     };
     f(&mut env);
-    env
+    crate::sdk_host::hosted::checked(env)
 }
 
 #[test]
@@ -1630,7 +1630,7 @@ fn non_empty_dotnet_cli_home_wins_over_home() {
 fn install_workload_layout(dotnet_root: &Path) -> PathBuf {
     let version_dir = dotnet_root.join("sdk").join("10.0.300");
     fs::create_dir_all(&version_dir).unwrap();
-    borzoi_msbuild::test_support::install_host_sdk_dir(&version_dir);
+    crate::sdk_host::hosted::install_sdk_dir(&version_dir);
     fs::write(version_dir.join("KnownWorkloadManifests.txt"), "w.workload").unwrap();
     let manifest_dir = dotnet_root.join("sdk-manifests/10.0.300/w.workload/1.0.0");
     fs::create_dir_all(&manifest_dir).unwrap();
@@ -2225,6 +2225,7 @@ fn discovery_declines_an_sdk_whose_dotnet_dll_is_another_s() {
     install_sdk(&store, "10.0.300", "Microsoft.NET.Sdk");
     let combined = tmp.path().join("combined");
     fs::create_dir_all(combined.join("sdk")).unwrap();
+    crate::sdk_host::hosted::host(&combined);
     for version in ["10.0.100", "10.0.300"] {
         symlink(
             store.join("sdk").join(version),

@@ -75,7 +75,7 @@ fn cursor_inside(text: &str, needle: &str) -> (u32, u32) {
 /// Construct an in-memory state with an open buffer (no project on disk).
 /// Returns the URI of the opened buffer.
 fn orphan_state(text: &str) -> (State, Uri) {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
     state.docs.insert(uri.clone(), text.to_string());
     (state, uri)
@@ -111,7 +111,7 @@ fn project_definition_folds_only_the_prefix_up_to_the_cursor_file() {
 
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
     // Cursor on the `foo` use in B (file 1) → its definition in A (file 0).
@@ -325,7 +325,7 @@ fn cursor_off_any_identifier_returns_none() {
 fn missing_buffer_returns_none() {
     // The handler defends against a stray request for a URI we have no
     // buffer for — `Ok(None)`, not an error envelope.
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
     assert!(run(&mut state, &uri, 0, 0).is_none());
 }
@@ -354,7 +354,7 @@ fn cross_file_qualified_reference_jumps_to_other_file() {
     let b_uri = Uri::from_file_path(&b).unwrap();
     let a_uri = Uri::from_file_path(&a).unwrap();
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
     // A.fs is on disk but not in the editor; the fold reads it from disk.
 
@@ -403,7 +403,7 @@ fn assembly_path_returns_none_pinned_for_metadata_uri_followup() {
     write(&f, src);
 
     let uri = Uri::from_file_path(&f).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(uri.clone(), src.to_string());
 
     let (l, c) = cursor_inside(src, "WriteLine");
@@ -430,7 +430,7 @@ fn orphan_file_under_partial_project_falls_back_to_single_file() {
     write(&f, src);
 
     let uri = Uri::from_file_path(&f).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(uri.clone(), src.to_string());
 
     // Use on line 1.
@@ -466,7 +466,7 @@ fn a_cursor_on_a_qualifier_is_not_sent_to_the_leaf() {
     write(&b, b_src);
 
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
     // Every cursor position on `Shared`, from its first character to its last.
@@ -514,7 +514,7 @@ fn local_definition_preserves_request_uri_casing() {
     // Open the file under a different casing than the project lists it.
     let opened = tmp.path().join("lib.fs");
     let request_uri = Uri::from_file_path(&opened).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(request_uri.clone(), src.to_string());
 
     let loc = run(&mut state, &request_uri, 1, 8).expect("definition for `x` use");
@@ -555,7 +555,7 @@ fn cross_file_definition_prefers_open_buffer_uri() {
     let a_opened = tmp.path().join("a.fs");
     let a_uri = Uri::from_file_path(&a_opened).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state
         .docs
         .insert(a_uri.clone(), "module Shared\nlet foo = 1\n".to_string());
@@ -597,7 +597,7 @@ fn a_source_sync_reaches_every_project_containing_the_file() {
     write(&shared, "let v = 1\n");
 
     // Populate the semantic cache for both projects independently.
-    let mut state = State::default();
+    let mut state = crate::common::state();
     {
         let State {
             semantic,
@@ -799,7 +799,7 @@ fn goto_def_on_sig_exposed_value_lands_in_the_fsi() {
     write(&b, b_src);
 
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
     let (l, c) = cursor_inside(b_src, "publicFoo");

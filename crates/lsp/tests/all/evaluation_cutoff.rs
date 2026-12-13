@@ -325,7 +325,7 @@ fn write_world(fixture: &Fixture, world: &World) {
 /// A server state over the fixture, whose clock runs ahead of the files'
 /// timestamps so that no stamp of a project file is racy.
 fn state(fixture: &Fixture) -> State {
-    let mut state = State::new();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(SdkDiscoveryEnv {
         dotnet_root: Some(fixture.root.join("dotnet")),
         nuget_packages_dir: Some(fixture.root.join("global-packages")),
@@ -717,7 +717,7 @@ fn a_change_of_language_version_provenance_alone_reaches_the_fold() {
         )
     };
     write(&root.join("P/A.fs"), b"match x with\n");
-    let mut state = State::new();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(SdkDiscoveryEnv {
         dotnet_root: Some(root.join("no-dotnet")),
         ..SdkDiscoveryEnv::default()

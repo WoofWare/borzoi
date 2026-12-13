@@ -34,7 +34,7 @@ use std::time::Duration;
 use borzoi::observed::Generation;
 use borzoi::parses::ParseCounts;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::server::{SERVER_STACK_BYTES, State, run_with_fetcher};
+use borzoi::server::{SERVER_STACK_BYTES, run_with_fetcher};
 use borzoi::uri::UriExt as _;
 use borzoi::vfs::{Clock, RACY_WINDOW};
 use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
@@ -66,7 +66,7 @@ impl Client {
         let server = thread::Builder::new()
             .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
-                let mut state = State::new();
+                let mut state = crate::common::state();
                 state.docs.log_generations(log_sender);
                 state.clock = clock;
                 // Hermetic: no `dotnet` is found, so no env is built from the

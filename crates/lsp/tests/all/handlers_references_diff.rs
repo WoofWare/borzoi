@@ -336,7 +336,7 @@ let classify c =
     let fcs = parse_fcs_uses_project(&json, &sources);
     let targets = source_targets(&fcs);
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
     for (path, source) in &sources {
         state
             .docs

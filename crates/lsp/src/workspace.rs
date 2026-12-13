@@ -8285,7 +8285,7 @@ mod tests {
                 .join(sdk_name)
                 .join("Sdk");
             fs::create_dir_all(&sdk_root).unwrap();
-            borzoi_msbuild::test_support::install_host_sdk_of(&sdk_root);
+            crate::sdk_host::hosted::install_sdk_of(&sdk_root);
             fs::write(sdk_root.join("Sdk.props"), sdk_props_body).unwrap();
             fs::write(sdk_root.join("Sdk.targets"), "<Project/>").unwrap();
         }
@@ -8295,10 +8295,10 @@ mod tests {
         /// from picking up a real `dotnet` if one is installed on the
         /// host running the tests.
         fn hermetic_env(dotnet_root: PathBuf) -> SdkDiscoveryEnv {
-            SdkDiscoveryEnv {
+            crate::sdk_host::hosted::checked(SdkDiscoveryEnv {
                 dotnet_root: Some(dotnet_root),
                 ..SdkDiscoveryEnv::default()
-            }
+            })
         }
 
         #[test]
@@ -8677,7 +8677,7 @@ mod tests {
 
             let tmp = TempDir::new().unwrap();
             let (dotnet, proj) = layout(tmp.path(), "Microsoft.NET.Sdk");
-            borzoi_msbuild::test_support::install_host_sdk_dir(&dotnet.join("sdk/9.0.100+build"));
+            crate::sdk_host::hosted::install_sdk_dir(&dotnet.join("sdk/9.0.100+build"));
             declines(hermetic_env(dotnet), &proj, "outside the version spellings");
 
             let tmp = TempDir::new().unwrap();
@@ -8715,7 +8715,7 @@ mod tests {
         fn install_sdk(dotnet: &Path, version: &str, define: &str) {
             let sdk = dotnet.join(format!("sdk/{version}/Sdks/Microsoft.NET.Sdk/Sdk"));
             fs::create_dir_all(&sdk).unwrap();
-            borzoi_msbuild::test_support::install_host_sdk_of(&sdk);
+            crate::sdk_host::hosted::install_sdk_of(&sdk);
             fs::write(
                 sdk.join("Sdk.props"),
                 format!(
@@ -8765,7 +8765,7 @@ mod tests {
 </Project>"#,
             );
             write_file(&root.join("repo/App/A.fs"), "module A\n");
-            let env = if on_path {
+            let env = crate::sdk_host::hosted::checked(if on_path {
                 SdkDiscoveryEnv {
                     search_path: Some(dotnet.clone().into_os_string()),
                     ..SdkDiscoveryEnv::default()
@@ -8775,7 +8775,7 @@ mod tests {
                     dotnet_root: Some(dotnet),
                     ..SdkDiscoveryEnv::default()
                 }
-            };
+            });
             (project, env)
         }
 
@@ -9695,7 +9695,7 @@ mod tests {
                 &nuget_config(&root.join("pkg-a")),
             );
             fs::create_dir_all(root.join("machine/NuGet/Config")).unwrap();
-            let env = SdkDiscoveryEnv {
+            let env = crate::sdk_host::hosted::checked(SdkDiscoveryEnv {
                 dotnet_root: Some(dotnet),
                 home_dir: Some(root.join("home")),
                 build_environment: HashMap::from([(
@@ -9703,7 +9703,7 @@ mod tests {
                     root.join("machine").to_str().unwrap().to_string(),
                 )]),
                 ..SdkDiscoveryEnv::default()
-            };
+            });
             (root.join("repo/App/A.fs"), env)
         }
 
