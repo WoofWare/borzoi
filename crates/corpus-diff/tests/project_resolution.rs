@@ -332,7 +332,7 @@ fn synthetic_assembly_env() -> AssemblyEnv {
 /// these tests: the hostfxr helper every workspace here names, as the
 /// runner names itself.
 fn hostfxr_helper() -> HostfxrHelper {
-    HostfxrHelper::At(PathBuf::from(env!("CARGO_BIN_EXE_borzoi-corpus-diff")))
+    HostfxrHelper::at(PathBuf::from(env!("CARGO_BIN_EXE_borzoi-corpus-diff")))
 }
 
 /// [`LoadOptions::default`], asking hostfxr in [`hostfxr_helper`].

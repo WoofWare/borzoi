@@ -41,7 +41,7 @@ use crate::vfs::{Disk, Nanos, Stamp};
 /// fields are the generation's number (`generation`), its source reads'
 /// [`ReadCounts`] (`opens`, `stats`), its [`EvaluationCounts`]
 /// (`evaluated`, and the validation's `v_opens`, `v_stats`, `v_listings` and
-/// `v_canonicalizations`), its [`Generation::ownership`] (`o_listings`,
+/// `v_canonicalizations`, `hostfxr_asks` and `hostfxr_in_server`), its [`Generation::ownership`] (`o_listings`,
 /// `o_stats`), its parses (`parsed`, `parses_reused`), its
 /// [`EnvCounts`] (`envs_built`, and the validation's `av_opens`,
 /// `av_stats`, `av_listings` and `av_canonicalizations`), and its
@@ -126,6 +126,12 @@ pub struct EvaluationCounts {
     /// stamp, or what a path names), directories listed and paths
     /// canonicalised.
     pub validation: borzoi_msbuild::observed::ReadCounts,
+    /// The times an install's hostfxr was asked which SDK it resolves (SDK
+    /// discovery's host cross-check), to commit a pick and to confirm one.
+    pub hostfxr_asks: u64,
+    /// Of [`Self::hostfxr_asks`], those the resident server answered in its
+    /// own process, with no fork ([`crate::sdk_host::answered_in_server`]).
+    pub hostfxr_in_server: u64,
 }
 
 /// One ended generation: its number and what it observed.
@@ -288,6 +294,7 @@ impl crate::read_checks::Probe for HostDisk {
         query: &borzoi_msbuild::observed::Observation,
     ) -> borzoi_msbuild::observed::Observation {
         borzoi_msbuild::observed::answer_now(path, query)
+            .expect("a checker asks a hostfxr answer through its asker, never the disk")
     }
 
     fn read_stamped(
@@ -376,8 +383,12 @@ pub enum Unobserved {
     /// calls (the `metadata` of the library and of the file `dladdr` names),
     /// nor the resident server's count of its own threads
     /// (`/proc/self/task` on Linux), nor the accelerator's reading of the
-    /// library's stamp before each ask. No stage routes it; the caller that serves its answer (#1455) must
-    /// validate those reads itself.
+    /// library's stamp before each ask. No stage routes it, and none need:
+    /// the answer itself is the read. SDK discovery's cross-check records it
+    /// (`borzoi_msbuild::observed::hostfxr`), and each generation that
+    /// confirms the evaluation asks hostfxr again
+    /// (`crate::read_checks::ReadChecks`), so what hostfxr read to answer
+    /// is seen through the answer.
     SdkHost,
 }
 

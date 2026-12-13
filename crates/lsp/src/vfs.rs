@@ -683,6 +683,8 @@ impl<D: Disk> Vfs<D> {
             av_listings = envs.validation.listings,
             av_canonicalizations = envs.validation.canonicalizations,
             folded = folds,
+            hostfxr_asks = evaluations.hostfxr_asks,
+            hostfxr_in_server = evaluations.hostfxr_in_server,
         );
         generation
     }
