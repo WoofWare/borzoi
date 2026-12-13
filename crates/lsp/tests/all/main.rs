@@ -61,6 +61,7 @@ mod restore_on_demand_e2e;
 mod restore_to_scratch_diff;
 mod sdk_host_call;
 mod sdk_host_choose;
+mod sdk_host_crosscheck;
 mod sdk_host_resident;
 mod sdk_host_serve;
 mod sdk_host_verified;

@@ -50,6 +50,21 @@ fn env_with(f: impl FnOnce(&mut SdkDiscoveryEnv)) -> SdkDiscoveryEnv {
     crate::sdk_host::hosted::checked(env)
 }
 
+/// `disc`'s `Microsoft.NET.Sdk` declines at the host cross-check, for a
+/// reason holding `why`. A test of discovery's model that resolves by it
+/// ([`SdkDiscovery::resolve_by_model`]) pins here what the cross-check
+/// declines of it: a `global.json` whose `sdk.paths` does not list
+/// `$host$`, which names no host root to ask (#1509), and a host policy
+/// hostfxr does not share.
+fn declines_at_the_cross_check(disc: &SdkDiscovery, why: &str) {
+    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+    assert!(
+        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("hostfxr was not seen to resolve") && reason.contains(why)),
+        "{why}: {resolved:?}"
+    );
+}
+
 #[test]
 fn dotnet_root_explicit_env_wins_without_path_probe() {
     // The explicit DOTNET_ROOT path doesn't even need to exist —
@@ -665,7 +680,7 @@ fn no_global_json_with_vs_host_still_filters_prereleases() {
     assert!(!disc.spec().allow_prerelease());
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve"),
     );
     assert!(
@@ -673,6 +688,7 @@ fn no_global_json_with_vs_host_still_filters_prereleases() {
         "VS host with allow_prerelease=false must pick the stable SDK, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "it resolves");
 }
 
 #[test]
@@ -1033,7 +1049,7 @@ fn paths_resolved_against_global_json_dir() {
 
     assert_eq!(disc.roots(), std::slice::from_ref(&alt_root));
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via alt"),
     );
     assert!(
@@ -1043,6 +1059,7 @@ fn paths_resolved_against_global_json_dir() {
         "expected SDK from alt, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1189,10 +1206,11 @@ fn nonexistent_relative_root_falls_through() {
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1225,10 +1243,11 @@ fn host_token_skipped_when_host_resolution_fails() {
         "$host$ must be dropped, leaving only the explicit alt entry"
     );
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve via alt"),
     );
     assert!(paths.props.starts_with(alt.join("sdk").join("8.0.401")));
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1262,7 +1281,7 @@ fn global_json_version_pin_applies_across_roots() {
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve"),
     );
     assert!(
@@ -1271,6 +1290,7 @@ fn global_json_version_pin_applies_across_roots() {
          land in altB's 8.0.401, got {}",
         paths.props.display()
     );
+    declines_at_the_cross_check(&disc, "no install root whose hostfxr to ask");
 }
 
 #[test]
@@ -1716,7 +1736,10 @@ fn install_state_world(
     (older, newer, muxer, disc)
 }
 
-/// A workload locator resolved through `disc`, and the reads behind it.
+/// A workload locator resolved through `disc` by discovery's model
+/// ([`SdkDiscovery::resolve_by_model`]), and the file-system reads behind
+/// it: these tests are of what the locator reads, which the host
+/// cross-check's answer, a read only its asker confirms, does not change.
 fn resolve_locator(
     disc: &SdkDiscovery,
 ) -> (
@@ -1724,7 +1747,7 @@ fn resolve_locator(
     borzoi_msbuild::observed::ReadSet,
 ) {
     let observer = Observer::new();
-    let resolved = disc.resolve(workloads::WORKLOAD_MANIFEST_TARGETS_LOCATOR, &observer);
+    let resolved = disc.resolve_by_model(workloads::WORKLOAD_MANIFEST_TARGETS_LOCATOR, &observer);
     (resolved, observer.finish().0)
 }
 

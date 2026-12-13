@@ -38,6 +38,17 @@ pub fn read_link(path: impl AsRef<Path>) -> std::io::Result<PathBuf> {
     std::fs::read_link(path)
 }
 
+/// Open the FIFO at `path` to write without waiting: this succeeds only
+/// while some process has it open to read.
+#[cfg(unix)]
+pub fn open_fifo_writer_now(path: impl AsRef<Path>) -> std::io::Result<std::fs::File> {
+    use std::os::unix::fs::OpenOptionsExt as _;
+    std::fs::OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+}
+
 /// Set the file's modification time, as an extraction that keeps an
 /// archive's times does.
 pub fn set_modified(path: impl AsRef<Path>, time: std::time::SystemTime) -> std::io::Result<()> {

@@ -4,9 +4,12 @@
 //! hostfxr, so the code a user's `dotnet` runs is the code asked about it.
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
 
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscoveryEnv};
 use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrPath};
+use borzoi_spawn::BoundedCommand;
 
 use super::host_fs;
 
@@ -99,7 +102,7 @@ pub fn host(root: &Path) {
 /// its own.
 pub fn checked(mut env: SdkDiscoveryEnv) -> SdkDiscoveryEnv {
     if env.hostfxr_helper == HostfxrHelper::Unset {
-        env.hostfxr_helper = HostfxrHelper::At(helper().to_path_buf());
+        env.hostfxr_helper = HostfxrHelper::at(helper().to_path_buf());
     }
     env
 }
@@ -110,4 +113,53 @@ pub fn linked_outside_layout(dir: &Path) -> PathBuf {
     let link = dir.join(HOSTFXR_LIBRARY);
     std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
     link
+}
+
+/// A stand-in helper, built with `rustc` into `dir`: run as the helper, it
+/// writes as its answer the bytes of the file `answer` beside the library it
+/// is handed (`<library's directory>/answer`), whatever it is asked, and
+/// fails where that file cannot be read; run as anything else (the resident
+/// server's subcommand among them), it fails. A test writes there an answer
+/// no genuine hostfxr gives, or changes the answer with nothing else on disk
+/// changing, to see what discovery commits to.
+pub fn stand_in(dir: &Path) -> PathBuf {
+    let source = dir.join("stand_in.rs");
+    std::fs::write(
+        &source,
+        format!(
+            r#"
+use std::io::Write;
+fn main() {{
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() != Some(std::ffi::OsStr::new({subcommand:?})) {{
+        std::process::exit(2);
+    }}
+    let library = args.next().unwrap();
+    let answer = std::path::Path::new(&library).parent().unwrap().join("answer");
+    match std::fs::read(answer) {{
+        Ok(bytes) => std::io::stdout().write_all(&bytes).unwrap(),
+        Err(_) => std::process::exit(3),
+    }}
+}}
+"#,
+            subcommand = borzoi::sdk_host::HELPER_SUBCOMMAND
+        ),
+    )
+    .unwrap();
+    let stand_in = dir.join("helper");
+    let mut rustc = Command::new("rustc");
+    rustc
+        .args(["--edition", "2021", "-o"])
+        .arg(&stand_in)
+        .arg(&source);
+    let built = BoundedCommand::new(rustc)
+        .timeout(Duration::from_secs(300))
+        .run()
+        .expect("rustc finishes before its deadline");
+    assert!(
+        built.status.success(),
+        "the stand-in does not build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    stand_in
 }

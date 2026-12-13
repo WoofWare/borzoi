@@ -32,6 +32,34 @@
 //! `global.json` whose `sdk.paths` lists only relative entries needs no
 //! host root at all.
 //!
+//! ## The host cross-check
+//!
+//! Discovery commits the SDK it picks in a root only where the library L
+//! resolves exactly that directory (#1455). For the host root R and the
+//! project directory's real path W, L is `R/host/fxr/<v>/` and the hostfxr
+//! library name, `<v>` the highest canonical version name among
+//! `R/host/fxr`'s entries ([`crate::sdk_host::choose_hostfxr`]). Asked
+//! `hostfxr_resolve_sdk2(R, W, 0)` in the environment's helper
+//! ([`HostfxrHelper`]), L must return success naming
+//! `realpath(<root>/sdk)/<picked entry>`, once. Anything else declines
+//! (`UnsupportedLayout`, logged with the reason): another directory, a
+//! failure, no answer (L no regular file among them), no host root named,
+//! or no canonical version in `R/host/fxr`.
+//!
+//! The answer is a read like any other: an evaluation that commits, or
+//! declines, through it records the question and the answer
+//! ([`borzoi_msbuild::observed::hostfxr`]), and every generation that
+//! validates the evaluation asks hostfxr again, once per question
+//! (`crate::read_checks::ReadChecks`), so a changed answer invalidates it as
+//! a changed file does. Nothing is kept across generations, and what hostfxr
+//! reads to answer is not modelled.
+//!
+//! The cross-check loads native code: the hostfxr of the root discovery
+//! found. That root can be a `PATH` entry the user's shell would not run (a
+//! `dotnet` that is not executable, or one past a shim discovery skips); the
+//! environment is trusted as the `dotnet` the user runs (#1304), and the
+//! cross-check can only confirm or decline the pick discovery makes there.
+//!
 //! ## The NuGet package folder
 //!
 //! A versioned SDK reference (`Sdk="Name/Version"`, or a name with a
@@ -77,6 +105,8 @@ use borzoi_msbuild::{
 use borzoi_nuget::settings::{
     GlobalPackagesFolderDecline, SettingsFs, global_packages_folder_with,
 };
+
+use crate::sdk_host::{HOSTFXR_LIBRARY, HostfxrAsker, HostfxrPath, choose_hostfxr};
 
 /// NuGet's settings loading, asking through an [`Observer`]: each query is
 /// recorded with its answer, as an evaluation's own are.
@@ -330,11 +360,13 @@ pub struct SdkDiscoveryEnv {
     pub hostfxr_helper: HostfxrHelper,
 }
 
-/// The binary to run `crate::sdk_host::ask_hostfxr` in: a binary of this
-/// build whose `main` dispatches the helper's subcommand to
-/// `hostfxr_helper.rs` (`borzoi` itself, `borzoi-corpus-diff`, the crate's
-/// examples). There is no default helper: an environment that names none
-/// is [`HostfxrHelper::Unset`].
+/// The binary SDK discovery's host cross-check asks hostfxr in (see the
+/// module docs): a binary of this build whose `main` dispatches the helper's
+/// subcommand to `hostfxr_helper.rs` (`borzoi` itself, `borzoi-corpus-diff`,
+/// the crate's examples), held with the resident accelerator that asks in it
+/// ([`HostfxrAsker`]). There is no default helper: an environment that names
+/// none is [`HostfxrHelper::Unset`], and a discovery under it panics where it
+/// would commit a pick, naming the fix, rather than decline.
 ///
 /// Every helper named runs this build's helper code, by one of three routes:
 /// - a binary that names itself (`std::env::current_exe`): the `borzoi`
@@ -348,17 +380,22 @@ pub struct SdkDiscoveryEnv {
 /// tests that name it. `borzoi-corpus-diff` and the examples compile
 /// `hostfxr_helper.rs` itself, through `#[path]`. So which helper is named,
 /// and when, changes no answer.
-///
-/// Nothing reads it yet. SDK discovery's host cross-check (#1455) will ask
-/// the install's hostfxr in it, and will panic on `Unset`, naming the fix,
-/// rather than decline.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum HostfxrHelper {
     /// No helper named.
     #[default]
     Unset,
-    /// The helper binary at this path.
-    At(PathBuf),
+    /// The helper binary [`HostfxrAsker::helper`] names, with its
+    /// accelerator, which every clone of the environment shares. Like its
+    /// asker, it stays on the thread that made it.
+    At(HostfxrAsker),
+}
+
+impl HostfxrHelper {
+    /// The helper binary at `helper`, its accelerator not yet started.
+    pub fn at(helper: PathBuf) -> Self {
+        HostfxrHelper::At(HostfxrAsker::new(helper))
+    }
 }
 
 impl Default for SdkDiscoveryEnv {
@@ -529,6 +566,11 @@ pub struct SdkDiscovery {
     /// is unset or empty — MSBuild treats an empty value as unset
     /// (probed: it computes its own directory and resolution succeeds).
     unmodelled_sdks_path_override: Option<String>,
+    /// The project's directory, as discovery was handed it, whose real path
+    /// the host cross-check asks hostfxr about.
+    project_dir: PathBuf,
+    /// See [`SdkDiscoveryEnv::hostfxr_helper`].
+    hostfxr_helper: HostfxrHelper,
 }
 
 impl SdkDiscovery {
@@ -671,6 +713,8 @@ impl SdkDiscovery {
                 .map(|home| home.join(".dotnet")),
             workload_overrides_present: env.workload_overrides_present,
             unmodelled_sdks_path_override: build_env_sdks_path_override(&env.build_environment),
+            project_dir: project_path.parent().unwrap_or(&walk_start).to_path_buf(),
+            hostfxr_helper: env.hostfxr_helper.clone(),
         })
     }
 
@@ -693,12 +737,38 @@ impl SdkDiscovery {
     /// admits none of, in which case it is `VersionNotSatisfied` with the
     /// dedup-sorted union of their versions.
     ///
+    /// The root's pick is committed only where the host's hostfxr resolves
+    /// it (`Self::confirm`, the module's host cross-check); otherwise the name
+    /// declines. Under [`HostfxrHelper::Unset`] a pick panics there.
+    ///
     /// Every file-system query goes through `observer`, the evaluation's
-    /// (see [`borzoi_msbuild::SdkResolver`]).
+    /// (see [`borzoi_msbuild::SdkResolver`]), and so does hostfxr's answer.
     pub fn resolve(
         &self,
         sdk_name: &str,
         observer: &Observer,
+    ) -> Result<SdkResolution, SdkResolveError> {
+        self.resolve_picking(sdk_name, observer, Pick::Confirmed)
+    }
+
+    /// [`Self::resolve`] by discovery's own model alone, its pick not
+    /// confirmed with hostfxr: for the crate's tests of that model, which
+    /// is what the cross-check holds to hostfxr. Never compiled outside
+    /// them.
+    #[cfg(test)]
+    pub(crate) fn resolve_by_model(
+        &self,
+        sdk_name: &str,
+        observer: &Observer,
+    ) -> Result<SdkResolution, SdkResolveError> {
+        self.resolve_picking(sdk_name, observer, Pick::ModelOnly)
+    }
+
+    fn resolve_picking(
+        &self,
+        sdk_name: &str,
+        observer: &Observer,
+        pick_by: Pick,
     ) -> Result<SdkResolution, SdkResolveError> {
         // A build-environment `MSBuildSDKsPath` reroutes MSBuild's SDK
         // resolution through the default resolver's `$(MSBuildSDKsPath)/<name>/
@@ -771,7 +841,15 @@ impl SdkDiscovery {
                 observer,
             )
         };
-        let pick = |root: &Path| running_sdk_dir(root, Some(&self.spec), observer);
+        let pick = |root: &Path| {
+            let picked = running_sdk_dir(root, Some(&self.spec), observer)?;
+            match pick_by {
+                Pick::Confirmed => self.confirm(root, &picked, observer)?,
+                #[cfg(test)]
+                Pick::ModelOnly => {}
+            }
+            Ok(picked)
+        };
         let resolved = resolve_across_roots(&self.roots, sdk_name, &pick, &locate);
         match (resolved, nuget_version) {
             // NuGet's resolver does not stop at a global packages folder that
@@ -821,6 +899,128 @@ impl SdkDiscovery {
         workloads::ProcessArchitecture::of_executable(&header)
     }
 
+    /// Whether the host root's hostfxr resolves `picked`, the SDK directory
+    /// discovery picked in `root`, for the project's directory: `Ok` where
+    /// its answer is a success naming exactly `realpath(root/sdk)/<picked's
+    /// name>`, once; otherwise `UnsupportedLayout`, logged with the reason.
+    /// The answer is asked through `observer`, which records it with the
+    /// question, as are the reads that choose the question.
+    ///
+    /// # Panics
+    ///
+    /// Under [`HostfxrHelper::Unset`]: an environment must name a helper for
+    /// discovery to commit a pick (see [`SdkDiscoveryEnv::hostfxr_helper`]).
+    fn confirm(
+        &self,
+        root: &Path,
+        picked: &Path,
+        observer: &Observer,
+    ) -> Result<(), SdkResolveError> {
+        let HostfxrHelper::At(asker) = &self.hostfxr_helper else {
+            panic!(
+                "SDK discovery picked {} and commits a pick only where the install's hostfxr \
+                 resolves it, but this environment names no hostfxr helper to ask in: set \
+                 `SdkDiscoveryEnv::hostfxr_helper` (or call `Workspace::ask_hostfxr_in`) to \
+                 a binary of this build that runs `hostfxr_helper::run_if_asked` first in its \
+                 `main` (#1455)",
+                picked.display()
+            );
+        };
+        let decline = |why: String| {
+            crate::log_warn!(
+                "SDK discovery declines its pick: the install's hostfxr was not seen to resolve it",
+                picked = picked.display(),
+                project_dir = self.project_dir.display(),
+                reason = why
+            );
+            Err(SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "the .NET host's hostfxr was not seen to resolve the SDK {}: {why}",
+                    picked.display()
+                ),
+            })
+        };
+        let answer = match self.ask_hostfxr(asker, observer) {
+            Ok(Some(answer)) => answer,
+            Ok(None) => return decline("hostfxr gave no answer".to_owned()),
+            Err(why) => return decline(why),
+        };
+        let expected = match (
+            borzoi_msbuild::observed::canonicalize(observer, &root.join("sdk")),
+            picked.file_name(),
+        ) {
+            (Ok(sdk), Some(name)) => sdk.join(name),
+            _ => return decline(format!("{}/sdk does not resolve", root.display())),
+        };
+        // hostfxr 10 spells the directory through `realpath(root/sdk)`; an
+        // older one that spells a linked `sdk` unresolved names the same
+        // entry, and declines here (#1447).
+        if answer.returned == 0
+            && answer.resolved_sdk_dirs == [expected.as_os_str().as_encoded_bytes()]
+        {
+            return Ok(());
+        }
+        decline(format!(
+            "it resolves {:?} with return code {:#x}, not {}",
+            answer
+                .resolved_sdk_dirs
+                .iter()
+                .map(|value| String::from_utf8_lossy(value))
+                .collect::<Vec<_>>(),
+            answer.returned,
+            expected.display()
+        ))
+    }
+
+    /// What the host root's hostfxr answers for it and the project
+    /// directory's real path, asked through `observer` in `asker`
+    /// ([`borzoi_msbuild::observed::hostfxr`]; `None` where it gave no
+    /// answer); or why it is not asked: no host root, no hostfxr chosen
+    /// among `host/fxr`'s entries, a project directory that does not resolve,
+    /// or a path that is no [`HostfxrPath`].
+    fn ask_hostfxr(
+        &self,
+        asker: &HostfxrAsker,
+        observer: &Observer,
+    ) -> Result<Option<borzoi_msbuild::observed::HostfxrResolved>, String> {
+        use borzoi_msbuild::observed;
+        // A `global.json` whose `sdk.paths` does not list `$host$` leaves the
+        // host root unnamed, and its pick declines here (#1509).
+        let root = self
+            .host_root
+            .as_deref()
+            .ok_or("discovery named no install root whose hostfxr to ask")?;
+        let fxr = root.join("host").join("fxr");
+        let entries = observed::read_dir(observer, &fxr)
+            .map_err(|failure| format!("{} cannot be listed: {failure}", fxr.display()))?
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|failure| format!("{} cannot be listed whole: {failure}", fxr.display()))?;
+        let chosen = choose_hostfxr(entries.iter().map(|entry| entry.name.as_os_str()))
+            .map_err(|why| format!("{}: {why}", fxr.display()))?;
+        let library = fxr.join(chosen).join(HOSTFXR_LIBRARY);
+        let working_dir =
+            observed::canonicalize(observer, &self.project_dir).map_err(|failure| {
+                format!("{} does not resolve: {failure}", self.project_dir.display())
+            })?;
+        let as_hostfxr_path = |path: &Path| {
+            HostfxrPath::parse(path.as_os_str().as_encoded_bytes())
+                .map_err(|why| format!("{}: {why}", path.display()))
+        };
+        let (library_path, exe_dir, working) = (
+            as_hostfxr_path(&library)?,
+            as_hostfxr_path(root)?,
+            as_hostfxr_path(&working_dir)?,
+        );
+        Ok(observed::hostfxr(
+            observer,
+            &library,
+            root,
+            &working_dir,
+            || asker.ask(&library_path, &exe_dir, &working),
+        ))
+    }
+
     /// The ordered list of SDK install roots [`Self::resolve`] consults.
     /// Empty when an explicit `paths: []` (or all-`$host$` with host
     /// resolution failed) leaves no usable root; queries on an
@@ -858,6 +1058,16 @@ impl SdkDiscovery {
     pub fn global_json_path(&self) -> Option<&Path> {
         self.global_json_path.as_deref()
     }
+}
+
+/// How [`SdkDiscovery::resolve_picking`] takes a root's pick.
+#[derive(Clone, Copy)]
+enum Pick {
+    /// Only where hostfxr resolves it (`SdkDiscovery::confirm`).
+    Confirmed,
+    /// As discovery's model picks it, for the crate's tests of the model.
+    #[cfg(test)]
+    ModelOnly,
 }
 
 /// On Windows the launcher binary is `dotnet.exe`; everywhere else
