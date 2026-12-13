@@ -429,34 +429,20 @@ fn project_tokens(
     let Ok(path) = uri.to_file_path() else {
         return Ok(None);
     };
-    let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(None);
-    };
-    watch.check()?;
     let State {
         semantic,
         workspace,
         docs,
         ..
     } = state;
-    // This file's Compile-order index. Computed *before* resolving so we can fold
-    // only the prefix up to it: F# is order-sensitive, so file `idx`'s tokens can
-    // never depend on a later Compile-order file. On the large projects profiled
-    // this drops the (wasted) suffix fold from every keystroke.
-    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
-    else {
+    let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
         return Ok(None);
     };
-    let parses = parses.clone();
-    let Some(idx) = parses.index_of(&path) else {
-        return Ok(None);
-    };
-    // The env must be the *exact* one the fold resolved against — a re-fetched
-    // env can shift the `Entity` / `Member` handles the resolution recorded (see
-    // `resolved_prefix_and_env_for`), so take both from one paired call rather
-    // than re-fetching the env separately.
-    let Some((resolved, env)) =
-        semantic.resolved_prefix_and_env_watched(&project, idx, workspace, docs, watch)?
+    // Only the prefix up to this file is folded: F# is order-sensitive, so its
+    // tokens can never depend on a later Compile-order file. On the large
+    // projects profiled this drops the (wasted) suffix fold from every
+    // keystroke.
+    let Some(resolution) = semantic.file_resolution_watched(&located, workspace, docs, watch)?
     else {
         return Ok(None);
     };
@@ -464,11 +450,11 @@ fn project_tokens(
     // separately-fetched buffer, so ranges and offsets can't disagree. The
     // project-level classifier resolves cross-file references (a name defined in
     // an earlier Compile-order file) and referenced-assembly types/members,
-    // which the single-file one declines. `resolved` covers `idx` (a prefix fold
-    // up to it), and any cross-file `Item` it references is declared at an earlier
-    // index, so `token_classifier`'s `item_def` lookup stays in-bounds.
-    let classify = resolved.token_classifier(idx, &env);
-    Ok(Some(sema_tokens(&parses.texts()[idx], classify)))
+    // which the single-file one declines, against the env the fold resolved
+    // against. Any cross-file `Item` the file references is declared at an
+    // earlier index, so the classifier's `item_def` lookup stays in the prefix.
+    let classify = resolution.token_classifier();
+    Ok(Some(sema_tokens(located.text(), classify)))
 }
 
 /// Single-file fallback for an orphan / unevaluated-project buffer: resolve the

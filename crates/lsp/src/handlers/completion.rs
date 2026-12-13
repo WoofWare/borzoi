@@ -103,31 +103,18 @@ fn member_candidates(
     let Ok(path) = uri.to_file_path() else {
         return Ok(None);
     };
-    let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(None);
-    };
-    watch.check()?;
     let State {
         semantic,
         workspace,
         docs,
         ..
     } = state;
-    // Size the fold to this file's Compile index *first*, so we fold only the
-    // prefix up to it: F# is order-sensitive, so the receiver's type and every
-    // in-scope member candidate are declared at an index `<= file_idx` — the
-    // suffix fold can't add a candidate this file can see.
-    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
-    else {
-        return Ok(None);
-    };
-    let parses = parses.clone();
-    let Some(file_idx) = parses.index_of(&path) else {
+    let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
         return Ok(None);
     };
     // Completion needs the file's implementation tree; a `.fsi` Compile slot
     // is inert in Stage 1, so decline (no member completion on signatures).
-    let Some(impl_file) = parses.files()[file_idx].file.as_impl() else {
+    let Some(impl_file) = located.file().file.as_impl() else {
         return Ok(None);
     };
 
@@ -137,24 +124,28 @@ fn member_candidates(
         return Ok(None);
     };
 
-    // Inference gives the receiver's ground type. It folds the prefix in
-    // Compile order (a receiver may be an earlier file's value), against the
-    // env the fold resolved against.
-    let Some((resolved, env, inferred_project)) =
-        semantic.inferred_prefix_watched(&project, file_idx, workspace, docs, watch)?
-    else {
+    // Inference gives the receiver's ground type. It folds the prefix up to
+    // this file in Compile order (a receiver may be an earlier file's value),
+    // and no further: F# is order-sensitive, so the receiver's type and every
+    // in-scope member candidate are declared in that prefix.
+    let Some(inference) = semantic.file_inference_watched(&located, workspace, docs, watch)? else {
         return Ok(None);
     };
-    let file = resolved.file(file_idx);
-    let Some(inferred) = inferred_project.file(file_idx) else {
+    let Some(inferred) = inference.inferred_file() else {
         return Ok(None);
     };
 
     // A ground `TyKind::Named` receiver resolves to an entity; anything else (open,
     // an array / tuple / function head, a generic named type) offers nothing.
-    Ok(receiver_type(&access, file, inferred, &inferred_project)
-        .and_then(|recv_ty| members_of(&env, &recv_ty))
-        .map(|names| names.into_iter().map(str::to_string).collect()))
+    // Its members are read from the env the inference ran against.
+    Ok(receiver_type(
+        &access,
+        inference.resolution().file(),
+        inferred,
+        inference.inferred_project(),
+    )
+    .and_then(|recv_ty| members_of(inference.env(), &recv_ty))
+    .map(|names| names.into_iter().map(str::to_string).collect()))
 }
 
 /// The member access being completed at `byte` — the dot after its receiver,
