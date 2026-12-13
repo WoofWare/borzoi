@@ -210,21 +210,95 @@ pub fn smallest_resolution_with_range(
 /// ([`smallest_member_resolution_with_range`]) stands in, and failing that the
 /// resolver's deferral (or nothing) is the verdict.
 ///
-/// The one definition of that precedence. Go-to-definition, the
-/// "no definition available" explanation, and the whole-project differential
-/// against FCS all read it, so what the user is shown and what the oracle grades
-/// cannot drift apart. `inferred` is `None` where there is no inference to
-/// consult (a signature buffer, or the single-file fallback).
+/// The composition of that precedence's two steps, [`resolver_verdict`] and
+/// [`Undecided::with_inference`], which are its one definition.
+/// Go-to-definition (which takes the steps apart, to run inference only where
+/// the resolver left something to decide), the "no definition available"
+/// explanation, and the whole-project differential against FCS all read them,
+/// so what the user is shown and what the oracle grades cannot drift apart.
+/// `inferred` is `None` where there is no inference to consult (a signature
+/// buffer, or the single-file fallback).
 pub fn served_resolution_with_range(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
     byte: usize,
 ) -> Option<(TextRange, Resolution)> {
+    match resolver_verdict(file, byte) {
+        ResolverVerdict::Served(range, res) => Some((range, res)),
+        ResolverVerdict::Undecided(undecided) => undecided
+            .with_inference(inferred.map(|inferred| (inferred, ())))
+            .map(|(range, res, _)| (range, res)),
+    }
+}
+
+/// Step 1 of the serving precedence ([`served_resolution_with_range`]): what
+/// the resolver alone decides at a byte ([`resolver_verdict`]).
+#[derive(Debug)]
+pub enum ResolverVerdict {
+    /// The resolver's own answer, not a deferral: served as it is, with the
+    /// range it was recorded at.
+    Served(TextRange, Resolution),
+    /// The resolver deferred or recorded nothing; inference may stand in
+    /// ([`Undecided::with_inference`]).
+    Undecided(Undecided),
+}
+
+/// The resolver's deferral at a byte, or its silence there: what
+/// [`ResolverVerdict::Undecided`] holds. Its fields are private, so the only
+/// way to an answer from it is step 2, [`Undecided::with_inference`].
+#[derive(Debug)]
+pub struct Undecided {
+    /// The resolver's smallest containing record at `byte`, which is a
+    /// [`Resolution::Deferred`] or absent.
+    deferral: Option<(TextRange, Resolution)>,
+    /// The cursor the verdict was asked at, which step 2 asks inference at.
+    byte: usize,
+}
+
+/// Which fold recorded a served resolution. A resolution's handles index into
+/// the env of the fold that recorded it and no other, so this says which env
+/// they are read through.
+///
+/// `E` is whatever the caller paired with the inference it consulted
+/// ([`Undecided::with_inference`]), handed back only when inference's answer
+/// is the one served: go-to-definition pairs the inference fold's env, which
+/// so travels with the answer whose handles index into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServedBy<E> {
+    /// The resolver recorded it: its own answer, or its deferral.
+    Resolver,
+    /// Inference's member resolution, with what the caller paired with it.
+    Inference(E),
+}
+
+/// Step 1 of the serving precedence: the resolver's answer at `byte`
+/// ([`smallest_resolution_with_range`]) when it is not a deferral, else
+/// [`ResolverVerdict::Undecided`], which only step 2 can finish.
+pub fn resolver_verdict(file: &ResolvedFile, byte: usize) -> ResolverVerdict {
     match smallest_resolution_with_range(file, byte) {
-        Some(served @ (_, res)) if !matches!(res, Resolution::Deferred(_)) => Some(served),
-        deferred_or_none => inferred
-            .and_then(|i| smallest_member_resolution_with_range(i, byte))
-            .or(deferred_or_none),
+        Some((range, res)) if !matches!(res, Resolution::Deferred(_)) => {
+            ResolverVerdict::Served(range, res)
+        }
+        deferral => ResolverVerdict::Undecided(Undecided { deferral, byte }),
+    }
+}
+
+impl Undecided {
+    /// Step 2 of the serving precedence: inference's member resolution at the
+    /// cursor ([`smallest_member_resolution_with_range`]) if `inference` is
+    /// given and has one, else the resolver's deferral (or nothing). The answer
+    /// says which fold recorded it, and an inference answer carries back the
+    /// value the caller paired with the [`InferredFile`].
+    pub fn with_inference<E>(
+        self,
+        inference: Option<(&InferredFile, E)>,
+    ) -> Option<(TextRange, Resolution, ServedBy<E>)> {
+        let Undecided { deferral, byte } = self;
+        let inferred = inference.and_then(|(inferred, paired)| {
+            smallest_member_resolution_with_range(inferred, byte)
+                .map(|(range, res)| (range, res, ServedBy::Inference(paired)))
+        });
+        inferred.or(deferral.map(|(range, res)| (range, res, ServedBy::Resolver)))
     }
 }
 

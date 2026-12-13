@@ -53,7 +53,8 @@ use crate::goto_source::{
     sidecar_pdb_name,
 };
 use crate::handlers::{
-    preferred_uri, range_to_lsp, served_resolution_with_range, smallest_resolution_at,
+    ResolverVerdict, ServedBy, preferred_uri, range_to_lsp, resolver_verdict,
+    smallest_resolution_at,
 };
 use crate::position::position_to_offset;
 use crate::semantic::{ProjectParses, SemanticState};
@@ -250,20 +251,22 @@ fn project_definition(
         return Ok(None);
     };
     let file = resolved.file(file_idx);
-    // The served answer ([`served_resolution_with_range`]): the resolver's first;
-    // where it leaves a member-name as `Deferred(QualifiedAccess)` (a `recv.Name`
-    // inference resolves), inference's member-resolution side-table (Stage 3.3b),
-    // so go-to-definition on the member name behaves like a resolver-resolved
-    // `Resolution::Member`. Inference runs only when the resolver's answer leaves
-    // it something to decide.
+    // The served answer, in the two steps of [`served_resolution_with_range`]:
+    // the resolver's first; where it leaves a member-name as
+    // `Deferred(QualifiedAccess)` (a `recv.Name` inference resolves),
+    // inference's member-resolution side-table (Stage 3.3b), so go-to-definition
+    // on the member name behaves like a resolver-resolved `Resolution::Member`.
+    // Inference runs only when the resolver's answer leaves it something to
+    // decide.
     //
-    // Each answer is kept with the env of the fold that recorded it: its
-    // handles index into that env and no other. The inference fold's env need
-    // not be the resolver's (an env a transient failure left uncached is built
-    // afresh for each fold), so neither stands in for the other.
-    let (res, env) = match smallest_resolution_at(file, byte) {
-        Some(res) if !matches!(res, Resolution::Deferred(_)) => (res, resolver_env),
-        _ => {
+    // Each answer is kept with the env of the fold that recorded it
+    // ([`ServedBy`]): its handles index into that env and no other. The
+    // inference fold's env need not be the resolver's (an env a transient
+    // failure left uncached is built afresh for each fold), so neither stands
+    // in for the other.
+    let (res, env) = match resolver_verdict(file, byte) {
+        ResolverVerdict::Served(_, res) => (res, resolver_env),
+        ResolverVerdict::Undecided(undecided) => {
             // A `.fsi` Compile slot has no implementation tree to infer over
             // (Stage 1 keeps signature slots inert), so the member-resolution
             // enrichment is impl-only; a signature buffer falls straight
@@ -276,19 +279,18 @@ fn project_definition(
                 }
                 None => None,
             };
-            let inferred_file = inferred
-                .as_ref()
-                .and_then(|(_, _, inferred)| inferred.file(file_idx));
+            // The file's inference, paired with the env it ran against.
+            let inference = inferred.as_ref().and_then(|(_, inferred_env, inferred)| {
+                Some((inferred.file(file_idx)?, inferred_env))
+            });
             // A deferred or absent verdict is D5 silence: here and in the arms
             // below.
-            let Some((_, res)) = served_resolution_with_range(file, inferred_file, byte) else {
+            let Some((_, res, served_by)) = undecided.with_inference(inference) else {
                 return Ok(None);
             };
-            // The resolver's answer here is a deferral or nothing, neither of
-            // which holds a handle, so a handle in `res` is inference's.
-            let env = match inferred {
-                Some((_, inferred_env, _)) => inferred_env,
-                None => resolver_env,
+            let env = match served_by {
+                ServedBy::Resolver => resolver_env,
+                ServedBy::Inference(inferred_env) => Arc::clone(inferred_env),
             };
             (res, env)
         }
