@@ -4,7 +4,7 @@
 //! over the wire `serve` describes, and [`ResidentHostfxr`] asks such a
 //! server, falling back to `ask_hostfxr` wherever it does not answer
 //! (`resident`'s module docs). Nothing calls either yet: SDK discovery's
-//! cross-check (#1455) will.
+//! cross-check (#1455) will, of the library [`choose_hostfxr`] names.
 //!
 //! ## Asking
 //!
@@ -68,7 +68,6 @@
 //! nothing follows it. Values cannot break the framing, whatever bytes they
 //! hold.
 
-#[cfg(unix)]
 use std::ffi::OsStr;
 use std::ffi::{CStr, CString};
 #[cfg(unix)]
@@ -158,6 +157,101 @@ fn ask_on_unix(
         ));
     }
     parse_answer(&output.stdout).map_err(|why| format!("the hostfxr helper's answer {why}"))
+}
+
+/// Which listed `host/fxr` entry's library SDK discovery's cross-check
+/// (#1455) is to ask; nothing calls it yet. Among `listing`'s names, each
+/// with whether its directory holds
+/// [`HOSTFXR_LIBRARY`], the highest canonical version (`canonical_version`:
+/// `major.minor.patch[-prerelease]`, no leading zeros, no build metadata,
+/// every number within `i32`'s range) whose library exists; or why there is
+/// none.
+///
+/// It is the definition of the library asked, not a claim that the muxer
+/// loads it: the muxer's rule (`get_latest_fxr`, `fxr_resolver.cpp`) takes
+/// the highest name that parses, with unsigned numbers and build metadata,
+/// whether or not its library exists, and fails where it does not (#1436).
+/// On canonical names the two orders agree: `fx_ver_t::compare` is semantic
+/// versioning's precedence there, and distinct canonical names are distinct
+/// versions, so the highest is unique and the answer does not depend on the
+/// listing's order.
+pub fn choose_hostfxr<'a>(
+    listing: impl IntoIterator<Item = (&'a OsStr, bool)>,
+) -> Result<&'a OsStr, String> {
+    listing
+        .into_iter()
+        .filter(|(_, has_library)| *has_library)
+        .filter_map(|(name, _)| Some((canonical_version(name.to_str()?)?, name)))
+        .max_by(|(a, _), (b, _)| a.cmp(b))
+        .map(|(_, name)| name)
+        .ok_or_else(|| "no canonical version listed holds a hostfxr library".to_owned())
+}
+
+/// A canonical version's precedence: its numeric core, then whether it is
+/// a release (a release outranks every prerelease of its core), then its
+/// prerelease identifiers.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct Version {
+    core: [u64; 3],
+    release: bool,
+    pre: Vec<Identifier>,
+}
+
+/// A prerelease identifier, compared as semantic versioning compares them:
+/// numeric ones by value, below every alphanumeric one.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Identifier {
+    Numeric(u64),
+    Alphanumeric(String),
+}
+
+/// `text` as a canonical version, `major.minor.patch[-prerelease]` with no
+/// leading zeros, no build metadata and every number within `i32`'s range,
+/// whose spelling is the only one of its version; or `None`.
+fn canonical_version(text: &str) -> Option<Version> {
+    let numeric = |part: &str| {
+        // Digits alone (`parse` takes a sign too); an empty part is no
+        // number, as `parse` says.
+        let canonical =
+            part.bytes().all(|b| b.is_ascii_digit()) && (part == "0" || !part.starts_with('0'));
+        // The muxer parses a number into an `unsigned` (`fx_ver.cpp`'s
+        // `try_stou`) and keeps it in an `int`; one past `i32`'s range is
+        // not canonical here, as `borzoi_msbuild` declines it.
+        canonical
+            .then(|| part.parse::<i32>().ok())
+            .flatten()
+            .and_then(|n| u64::try_from(n).ok())
+    };
+    let (core, pre) = match text.split_once('-') {
+        Some((core, pre)) => (core, Some(pre)),
+        None => (text, None),
+    };
+    let parts: Vec<&str> = core.split('.').collect();
+    let [major, minor, patch] = parts.as_slice() else {
+        return None;
+    };
+    let core = [numeric(major)?, numeric(minor)?, numeric(patch)?];
+    let pre = match pre {
+        None => Vec::new(),
+        Some(pre) => pre
+            .split('.')
+            .map(|id| {
+                if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+                    None
+                } else if id.bytes().all(|b| b.is_ascii_digit()) {
+                    // An empty identifier is all digits, and no number.
+                    numeric(id).map(Identifier::Numeric)
+                } else {
+                    Some(Identifier::Alphanumeric(id.to_owned()))
+                }
+            })
+            .collect::<Option<Vec<_>>>()?,
+    };
+    Some(Version {
+        core,
+        release: pre.is_empty(),
+        pre,
+    })
 }
 
 /// The most bytes a [`HostfxrPath`] holds. Neither Linux nor macOS opens a
