@@ -2,13 +2,16 @@
 
 Paths that start `docs/`, `tools/`, `crates/` or `nix/` are from the repository root; the others are from this crate's directory.
 
-Semantic analysis (name resolution
-today, type inference later) over the `borzoi-cst` AST. `resolve_file`
+Semantic analysis (name resolution and type
+inference) over the `borzoi-cst` AST. `resolve_file`
 builds a position-ordered scope tree and resolves each name use to its
 defining binder; `resolve_project` folds that over the Compile order,
 threading each file's exports forward; `AssemblyEnv` resolves
 fully-qualified paths into referenced assemblies via the
-`borzoi-assembly` entity model. Depends on `borzoi-cst` and
+`borzoi-assembly` entity model. `infer_file` infers a resolved file's
+types and `infer_project` folds it over the Compile order; each records
+only the types and member resolutions it is certain of and defers the
+rest. Depends on `borzoi-cst` and
 `borzoi-assembly`. Differentially tested against FCS; consumed by the
 LSP at runtime (`crates/lsp/src/semantic.rs`).
 What a file contributes to later files is its `FileSurface`, and

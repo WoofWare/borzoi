@@ -1,5 +1,5 @@
-//! `borzoi-sema` — semantic analysis (name resolution, and later type
-//! inference) over the [`borzoi_cst`] AST.
+//! `borzoi-sema` — semantic analysis (name resolution and type inference)
+//! over the [`borzoi_cst`] AST.
 //!
 //! The crate is built incrementally; see `docs/type-checker-plan.md` for the
 //! overall design and `docs/completed/sema-phase1-impl-plan.md` for the
@@ -23,16 +23,18 @@
 //! (`System.Console.WriteLine`) to the referenced [`Resolution::Entity`] /
 //! [`Resolution::Member`].
 //!
-//! Type inference is beginning to land on top of resolution (Phase 3 of the
-//! plan). [`infer_file`] is the best-effort entry point; today it covers
-//! Stage 3.1 — *literal typing* — assigning a [`Ty`] to each literal sitting in
-//! a soundness-safe position (the immediate RHS of an unannotated `let`, where
-//! no expected type can retarget it) and leaving everything else Deferred (the
-//! same say-nothing-when-unsure contract resolution uses). It too is
-//! differentially tested against FCS, via the expression-type oracle. Under the
-//! hood the `unify` module's [`ena`]-backed union-find substrate unifies each
-//! equality as the walk generates it, the foundation the rest of the HM spine
-//! builds on.
+//! Type inference runs on top of resolution (Phase 3 of the plan).
+//! [`infer_file`] infers one resolved file; [`infer_project()`] folds it over
+//! the Compile order, so a use of an earlier file's top-level value gets the
+//! type that file published, returning an [`InferredProject`]. Each
+//! [`InferredFile`] holds only the [`Ty`]s it is certain of: expressions',
+//! binders', and receivers' at a member access, plus the member each
+//! resolved member access names. The LSP serves these as hover types,
+//! go-to-definition on members and dot-completion. Everything else is left
+//! absent, the same say-nothing-when-unsure contract resolution uses. It too
+//! is differentially tested against FCS. Under the hood the `unify` module's
+//! [`ena`]-backed union-find substrate unifies each equality as the walk
+//! generates it.
 
 mod assembly_env;
 mod binders;
