@@ -98,7 +98,7 @@ pub mod inheritdoc_diff;
 pub mod inheritdoc_oracle;
 pub mod workspace;
 
-pub use workspace::{workspace, workspace_with_build_properties};
+pub use workspace::{host_workspace, state, workspace, workspace_with_build_properties};
 
 /// Budget for the `dotnet build` of `tools/fcs-dump`.
 ///
@@ -353,7 +353,6 @@ pub fn runtime_project_state_in(
     files: &[(&str, &str)],
 ) -> (borzoi::server::State, Vec<lsp_types::Uri>) {
     use borzoi::sdk_discovery::SdkDiscoveryEnv;
-    use borzoi::server::State;
 
     fn write(path: &Path, content: &str) {
         if let Some(parent) = path.parent() {
@@ -392,7 +391,7 @@ pub fn runtime_project_state_in(
         dotnet_root: Some(dotnet_root),
         ..SdkDiscoveryEnv::default()
     };
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(env);
     let uris = files
         .iter()

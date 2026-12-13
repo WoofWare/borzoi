@@ -1770,7 +1770,26 @@ mod tests {
             "Use.fs",
             "module Use\n\nlet a = Lib.answer + 1\nlet b = Lib.doubled () + 1\n",
         );
-        let options = crate::LoadOptions::default();
+        // The workspaces name this crate's binary as their hostfxr helper,
+        // as the corpus runner does: the one beside this test binary's
+        // directory. That it is this build's is the precondition every
+        // helper carries (`cargo test -p borzoi-corpus-diff` builds it;
+        // `--lib` alone runs whatever binary is there).
+        let helper = std::env::current_exe()
+            .expect("this test binary's path")
+            .parent()
+            .and_then(Path::parent)
+            .expect("the test binary lies in target/<profile>/deps")
+            .join("borzoi-corpus-diff");
+        assert!(
+            helper.exists(),
+            "{} is not built: build it with `cargo build -p borzoi-corpus-diff`",
+            helper.display()
+        );
+        let options = crate::LoadOptions {
+            hostfxr_helper: borzoi::sdk_discovery::HostfxrHelper::At(helper),
+            ..crate::LoadOptions::default()
+        };
         let loaded = crate::load_lsp_project_with_options(&dir.path().join("P.fsproj"), &options)
             .expect("loads");
         let sources: Vec<(PathBuf, Arc<str>)> = loaded

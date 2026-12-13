@@ -54,14 +54,18 @@ pub fn real_hostfxr() -> PathBuf {
     dir.join(HOSTFXR_LIBRARY)
 }
 
-/// Give the install at `root` the devshell's hostfxr: a link to it at
-/// `root/host/fxr/<its version>/`.
+/// Give the install at `root` the devshell's hostfxr, where it has none
+/// yet: a link to it at `root/host/fxr/<its version>/`.
 pub fn host(root: &Path) {
     let real = real_hostfxr();
     let version = real.parent().unwrap().file_name().unwrap();
     let dir = root.join("host").join("fxr").join(version);
+    let library = dir.join(HOSTFXR_LIBRARY);
+    if host_fs::read_link(&library).is_ok() {
+        return;
+    }
     std::fs::create_dir_all(&dir).unwrap();
-    std::os::unix::fs::symlink(&real, dir.join(HOSTFXR_LIBRARY)).unwrap();
+    std::os::unix::fs::symlink(&real, library).unwrap();
 }
 
 /// `env`, naming [`helper`] as its hostfxr helper, where it names none of

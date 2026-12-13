@@ -278,7 +278,7 @@ fn a_qualifier_cursor_is_never_served_the_leaf() {
         write(&use_path, &cell.using);
         let lib_uri = Uri::from_file_path(&lib_path).unwrap();
         let use_uri = Uri::from_file_path(&use_path).unwrap();
-        let mut state = State::default();
+        let mut state = crate::common::state();
         state.docs.insert(lib_uri.clone(), cell.lib.clone());
         state.docs.insert(use_uri.clone(), cell.using.clone());
 

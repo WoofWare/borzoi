@@ -70,7 +70,7 @@ fn two_file_project() -> (TempDir, State, Uri, Uri) {
 
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src.to_string());
     state.docs.insert(b_uri.clone(), b_src.to_string());
     (tmp, state, a_uri, b_uri)
@@ -131,7 +131,7 @@ fn distinguishes_function_and_value_kinds() {
     write(&a, src);
 
     let a_uri = Uri::from_file_path(&a).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), src.to_string());
 
     let symbols = run(&mut state, "");
@@ -155,7 +155,7 @@ fn parameters_are_not_workspace_symbols() {
     let src = "let func x = x\n";
     write(&a, src);
     let a_uri = Uri::from_file_path(&a).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri, src.to_string());
 
     let all = run(&mut state, "");
@@ -173,7 +173,7 @@ fn orphan_buffer_falls_back_to_single_file_extraction() {
     write(&loose, src);
     let uri = Uri::from_file_path(&loose).unwrap();
 
-    let mut state = State::default().with_ownership_ceiling(tmp.path());
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
     state.docs.insert(uri.clone(), src.to_string());
 
     let symbols = run(&mut state, "orphan");
@@ -212,7 +212,7 @@ fn same_project_via_different_path_spellings_is_not_duplicated() {
     // resolves to the same directory on a case-insensitive filesystem.
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(tmp.path().join("PROJ").join("B.fs")).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri, "let aSym = 1\n".to_string());
     state.docs.insert(b_uri, "let bSym = 2\n".to_string());
 
@@ -260,7 +260,7 @@ fn shared_file_compiled_by_two_open_projects_is_listed_once() {
     // Open one file from each project so both projects enter the search set.
     let a_uri = Uri::from_file_path(&a_own).unwrap();
     let b_uri = Uri::from_file_path(&b_own).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri, "let aOwnSym = 1\n".to_string());
     state.docs.insert(b_uri, "let bOwnSym = 1\n".to_string());
 
@@ -314,7 +314,7 @@ fn shared_file_exposes_each_projects_active_if_branch() {
 
     let a_uri = Uri::from_file_path(&a_own).unwrap();
     let b_uri = Uri::from_file_path(&b_own).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri, "let aOwnSym = 1\n".to_string());
     state.docs.insert(b_uri, "let bOwnSym = 1\n".to_string());
 
@@ -336,7 +336,7 @@ fn query_matches_non_ascii_identifiers_case_insensitively() {
     write(&loose, src);
     let uri = Uri::from_file_path(&loose).unwrap();
 
-    let mut state = State::default().with_ownership_ceiling(tmp.path());
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
     state.docs.insert(uri, src.to_string());
 
     let symbols = run(&mut state, "CAFÉ");
@@ -372,7 +372,7 @@ fn open_linked_file_is_not_reparsed_under_wrong_defines() {
     // Open App.fs (folds the App project) and the shared Lib.fs itself.
     let app_uri = Uri::from_file_path(&app_own).unwrap();
     let lib_uri = Uri::from_file_path(&shared).unwrap();
-    let mut state = State::default().with_ownership_ceiling(tmp.path());
+    let mut state = crate::common::state().with_ownership_ceiling(tmp.path());
     state.docs.insert(app_uri, "let appSym = 1\n".to_string());
     state.docs.insert(lib_uri, lib_src.to_string());
 
@@ -388,7 +388,7 @@ fn open_linked_file_is_not_reparsed_under_wrong_defines() {
 fn no_open_documents_returns_an_empty_list() {
     // Nothing open → nothing to search. Always `Some(empty)`, never `None`, so
     // a stale client symbol list clears rather than sticking.
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let symbols = run(&mut state, "anything");
     assert!(symbols.is_empty(), "{symbols:#?}");
 }
@@ -407,7 +407,7 @@ fn buffer_overlay_beats_disk_text() {
     write(&a, "let diskSym = 1\n");
     let a_uri = Uri::from_file_path(&a).unwrap();
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state
         .docs
         .insert(a_uri.clone(), "let bufferSym = 1\n".to_string());
@@ -425,7 +425,7 @@ mod panic_safe {
     proptest! {
         #[test]
         fn handler_never_panics(src in "(?s).{0,80}", query in ".{0,8}") {
-            let mut state = State::default();
+            let mut state = crate::common::state();
             let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
             state.docs.insert(uri, src);
             let _ = workspace_symbol::handle(&mut state, params(&query));
@@ -440,7 +440,7 @@ mod panic_safe {
 #[test]
 fn projects_are_searched_in_open_buffer_order() {
     let tmp = TempDir::new().unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     for i in 0..6 {
         let dir = tmp.path().join(format!("P{i}"));
         write(

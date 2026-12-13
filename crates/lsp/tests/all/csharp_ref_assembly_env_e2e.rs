@@ -120,7 +120,7 @@ fn a_cs_edit_and_its_event_rebuild_only_the_env_with_a_csharp_edge() {
             .run_ok(format_args!("`dotnet restore` of {}", project.display()));
     }
 
-    let mut state = State::new();
+    let mut state = crate::common::state();
     if let Some(root) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) {
         state.workspace = crate::common::workspace(SdkDiscoveryEnv {
             dotnet_root: Some(root),

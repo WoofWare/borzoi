@@ -25,7 +25,7 @@ const FSHARP_CORE_VERSION: &str = "10.1.204";
 /// reads it, asking hostfxr in the `borzoi` binary as the server does; on-demand
 /// restore is off, as by default.
 fn server_state() -> State {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state
         .workspace
         .ask_hostfxr_in(crate::common::hostfxr::helper().to_path_buf());

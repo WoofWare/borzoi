@@ -60,7 +60,7 @@ fn body(hover: &Hover) -> &str {
 }
 
 fn orphan_state(text: &str) -> (State, Uri) {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
     state.docs.insert(uri.clone(), text.to_string());
     (state, uri)
@@ -286,7 +286,7 @@ fn a_signature_file_in_its_project_is_not_explained_as_an_orphan() {
     let sig_path = tmp.path().join("A.fsi");
     write(&sig_path, sig);
     write(&tmp.path().join("A.fs"), "module A\nlet f (x : int) = x\n");
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::from_file_path(&sig_path).unwrap();
     state.docs.insert(uri.clone(), sig.to_string());
 
@@ -307,7 +307,7 @@ fn a_signature_file_in_its_project_is_not_explained_as_an_orphan() {
 /// name is untracked, and an orphan carries the without-project-context note.
 #[test]
 fn an_orphan_signature_file_explains_a_val_name() {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Sample.fsi").unwrap();
     let sig = "module A\nval f : int -> 'a list\n";
     state.docs.insert(uri.clone(), sig.to_string());
@@ -326,7 +326,7 @@ fn an_orphan_signature_file_explains_a_val_name() {
 /// definition where navigation finds one.
 #[test]
 fn a_signature_file_name_the_resolver_places_is_not_explained_away() {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Sample.fsi").unwrap();
     let sig = "module A\ntype T = int\ntype U = T\n";
     state.docs.insert(uri.clone(), sig.to_string());
@@ -346,7 +346,7 @@ fn cursor_off_identifier_returns_none() {
 
 #[test]
 fn missing_buffer_returns_none() {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
     assert!(run(&mut state, &uri, 0, 0).is_none());
 }
@@ -419,7 +419,7 @@ fn cross_file_qualified_reference_hovers_target_binder() {
     write(&b, b_src);
 
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
     // Cursor on `foo` (the use) — cross-file `Item` resolution. We get the
@@ -454,7 +454,7 @@ fn a_use_of_an_earlier_files_generic_function_is_typed() {
     write(&b, b_src);
 
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
     let line1 = b_src.lines().nth(1).unwrap();
@@ -498,7 +498,7 @@ fn project_hover_folds_only_the_prefix_up_to_the_cursor_file() {
     write(&c, "module Third\nlet baz = Other.bar\n");
 
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
     // Cursor on `foo` in B (file 1) — cross-file `Item` resolving into A (file 0).
@@ -532,7 +532,7 @@ fn project_file_literal_hover_shows_inferred_type() {
     write(&a, a_src);
 
     let a_uri = Uri::from_file_path(&a).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src.to_string());
 
     // Cursor on the literal `42` (line 1). `answer` resolves; `42` does not, so
@@ -1042,7 +1042,7 @@ fn member_access_hover_shows_int_via_project_assembly_env() {
         dotnet_root: Some(dotnet_root),
         ..SdkDiscoveryEnv::default()
     };
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.workspace = crate::common::workspace(env);
     let uri = Uri::from_file_path(&src_path).unwrap();
     state.docs.insert(uri.clone(), src.to_string());

@@ -135,7 +135,7 @@ impl World {
 
     /// A server with `buffers` open, in order.
     fn state(&self, buffers: &[(&Uri, &str)]) -> State {
-        let mut state = State::new();
+        let mut state = crate::common::state();
         state.workspace = workspace(SdkDiscoveryEnv {
             dotnet_root: Some(self.dotnet_root.clone()),
             ..SdkDiscoveryEnv::default()
@@ -165,7 +165,7 @@ fn document_methods() -> Vec<&'static str> {
 /// position its method needs.
 fn whole_document(method: &str) -> bool {
     let world = World::new();
-    let mut state = State::new();
+    let mut state = crate::common::state();
     match respond(&mut state, method, &world.a(), None) {
         Ok(Err(error)) => error.code != lsp_server::ErrorCode::InvalidParams as i32,
         Ok(Ok(_)) => true,

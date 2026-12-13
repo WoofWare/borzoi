@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
+use borzoi::server::State;
 use borzoi::workspace::Workspace;
 
 use super::host_fs;
@@ -44,6 +45,26 @@ pub fn workspace_with_build_properties(
         panic!("{why}");
     }
     Workspace::with_env_and_extra_build_properties(super::hostfxr::checked(env), extra)
+}
+
+/// The server's state as `State::default()` builds it, over the host's
+/// environment ([`SdkDiscoveryEnv::from_process_env`]), naming the `borzoi`
+/// binary as its hostfxr helper, as the server names itself
+/// ([`borzoi::sdk_discovery::HostfxrHelper`]).
+pub fn state() -> State {
+    let mut state = State::default();
+    state
+        .workspace
+        .ask_hostfxr_in(super::hostfxr::helper().to_path_buf());
+    state
+}
+
+/// The workspace `Workspace::new()` builds, over the host's environment,
+/// naming the `borzoi` binary as its hostfxr helper, as [`state`] does.
+pub fn host_workspace() -> Workspace {
+    let mut workspace = Workspace::new();
+    workspace.ask_hostfxr_in(super::hostfxr::helper().to_path_buf());
+    workspace
 }
 
 /// Why `env` would evaluate a real SDK's import chain opaquely, or `None`.

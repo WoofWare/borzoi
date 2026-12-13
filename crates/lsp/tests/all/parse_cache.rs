@@ -100,7 +100,7 @@ fn edit_reparses_only_the_changed_file() {
     let proj = two_file_project(&tmp, "let a = 1\n", "let b = 1\n");
     let b_uri = Uri::from_file_path(tmp.path().join("B.fs")).unwrap();
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
 
     // First build: both files parsed from disk and cached per file.
     let (a0, b0) = {
@@ -162,7 +162,7 @@ fn cache_matches_a_cold_build_after_edits() {
     // Warm state: build, then apply a few edits, re-building through the cache
     // after each — including an edit and a revert (which must land back on the
     // original tree) and an edit to the *other* file.
-    let mut warm = State::default();
+    let mut warm = crate::common::state();
     {
         let State {
             semantic,
@@ -194,7 +194,7 @@ fn cache_matches_a_cold_build_after_edits() {
     }
 
     // Cold state: the same final buffer overlays, built once with an empty cache.
-    let mut cold = State::default();
+    let mut cold = crate::common::state();
     cold.docs.insert(a_uri, "let a = 99\n".to_string());
     cold.docs.insert(b_uri, "let b = 1\n".to_string());
 
@@ -267,7 +267,7 @@ fn shared_straddling_file_respects_per_project_langversion_trust() {
     // meaningless (e.g. the two projects no longer parse at the same version, so
     // the shared cache never hits).
     {
-        let mut s = State::default();
+        let mut s = crate::common::state();
         let State {
             semantic,
             workspace,
@@ -282,7 +282,7 @@ fn shared_straddling_file_respects_per_project_langversion_trust() {
         );
     }
     {
-        let mut s = State::default();
+        let mut s = crate::common::state();
         let State {
             semantic,
             workspace,
@@ -300,7 +300,7 @@ fn shared_straddling_file_respects_per_project_langversion_trust() {
     // The regression: one shared per-file cache. Warm it via the trusted project
     // (folds, caching A's accepted parse), then the untrusted project MUST still
     // refuse — its version-boundary gate cannot be satisfied by the cache hit.
-    let mut s = State::default();
+    let mut s = crate::common::state();
     let State {
         semantic,
         workspace,
@@ -355,7 +355,7 @@ fn linked_file_under_divergent_projects_does_not_thrash() {
         </Project>"#,
     );
 
-    let mut state = State::default();
+    let mut state = crate::common::state();
 
     // Build A, capturing Shared.fs's tree.
     let shared0 = {

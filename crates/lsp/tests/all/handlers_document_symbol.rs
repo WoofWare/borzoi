@@ -41,7 +41,7 @@ fn hierarchical_caps() -> ClientCapabilities {
 }
 
 fn state_with_hierarchical() -> State {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.set_client_capabilities(hierarchical_caps());
     state
 }
@@ -140,7 +140,7 @@ fn parameters_are_not_top_level_symbols() {
 fn missing_buffer_returns_none() {
     // No `didOpen` for this URI → no buffer → the handler returns `None`
     // (which the JSON-RPC layer serialises as null, never an error).
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
     let resp = document_symbol::handle(&mut state, params(&uri));
     assert!(resp.is_none(), "{resp:?}");
@@ -177,7 +177,7 @@ fn empty_buffer_returns_an_empty_list() {
 /// its responses rejected.
 #[test]
 fn falls_back_to_flat_when_capability_absent() {
-    let mut state = State::default(); // No `set_client_capabilities` call.
+    let mut state = crate::common::state(); // No `set_client_capabilities` call.
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
     state.docs.insert(uri.clone(), "let x = 1\n".to_string());
 

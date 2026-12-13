@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use borzoi::server::{State, run};
+use borzoi::server::run;
 use lsp_server::{Connection, Message, Notification, Request, RequestId};
 use lsp_types::notification::{
     DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument, DidOpenTextDocument, Exit,
@@ -62,7 +62,7 @@ impl Server {
         let (server, client) = Connection::memory();
         let root = root.to_path_buf();
         let thread = thread::spawn(move || {
-            let mut state = State::default().with_ownership_ceiling(&root);
+            let mut state = crate::common::state().with_ownership_ceiling(&root);
             state.set_client_capabilities(pull_caps());
             run(server, state).expect("server::run terminated cleanly");
         });

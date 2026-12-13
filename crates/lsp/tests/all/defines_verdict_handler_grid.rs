@@ -291,7 +291,7 @@ fn a_handler_answers_only_where_the_verdict_decides_the_parse() {
                 }
                 let file = dir.join("Lib.fs");
                 fs::write(&file, text).unwrap();
-                let mut state = State::default().with_ownership_ceiling(&dir);
+                let mut state = crate::common::state().with_ownership_ceiling(&dir);
                 if state_kind.project().is_some()
                     && !state_kind.reached_by(state.workspace.project_evaluation(&project))
                 {
@@ -339,7 +339,7 @@ fn workspace_symbols_skip_only_the_undecided_file() {
         ),
         ("B_Decided.fs", "let decidedValue = 1\n"),
     ];
-    let mut state = State::default().with_ownership_ceiling(&dir);
+    let mut state = crate::common::state().with_ownership_ceiling(&dir);
     assert!(DefinesState::Evaluation.reached_by(state.workspace.project_evaluation(&project)));
     for (name, text) in files {
         let path = dir.join(name);
@@ -383,7 +383,7 @@ fn a_decided_parse_takes_the_branch_its_verdict_selects() {
         }
         let file = dir.join("Lib.fs");
         fs::write(&file, text).unwrap();
-        let mut state = State::default().with_ownership_ceiling(&dir);
+        let mut state = crate::common::state().with_ownership_ceiling(&dir);
         if state_kind.project().is_some() {
             assert!(state_kind.reached_by(state.workspace.project_evaluation(&project)));
         }

@@ -50,7 +50,7 @@ fn run(
 }
 
 fn orphan_state(text: &str) -> (State, Uri) {
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
     state.docs.insert(uri.clone(), text.to_string());
     (state, uri)
@@ -340,7 +340,7 @@ fn qualified_equality_operand_is_not_an_argument_label() {
 
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src.to_string());
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
@@ -377,7 +377,7 @@ fn unresolved_cursor_returns_empty_list_not_none() {
 fn missing_buffer_returns_none() {
     // No buffer for the URI → `None`; the JSON-RPC layer serialises this as
     // null, never an error envelope.
-    let mut state = State::default();
+    let mut state = crate::common::state();
     let uri = Uri::parse("inmemory:///Missing.fs").unwrap();
     let resp = references::handle(&mut state, params(&uri, 0, 0, true));
     assert!(resp.is_none());
@@ -405,7 +405,7 @@ fn cross_file_item_collects_uses_in_every_file() {
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
     let a_src = "module Shared\nlet foo = 1\n";
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src.to_string());
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
@@ -441,7 +441,7 @@ fn cross_file_item_omits_declaration() {
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
     let a_src = "module Shared\nlet foo = 1\n";
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src.to_string());
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
@@ -479,7 +479,7 @@ fn cross_file_active_pattern_case_includes_the_recognizer_declaration() {
 
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src.to_string());
     state.docs.insert(b_uri.clone(), b_src.to_string());
 
@@ -528,7 +528,7 @@ fn local_resolution_short_circuits_to_cursor_file() {
     write(&tmp.path().join("C.fs"), c_src);
 
     let c_uri = Uri::from_file_path(tmp.path().join("C.fs")).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(c_uri.clone(), c_src.to_string());
 
     // Cursor on C's `common` use. The resolution is the *Item* C exports,
@@ -558,7 +558,7 @@ fn orphan_file_falls_back_to_single_file_references() {
     write(&f, src);
 
     let uri = Uri::from_file_path(&f).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(uri.clone(), src.to_string());
 
     let locs = run(&mut state, &uri, 0, 4, true);
@@ -692,7 +692,7 @@ fn references_are_listed_in_source_order() {
     write(&b, &b_src);
     let a_uri = Uri::from_file_path(&a).unwrap();
     let b_uri = Uri::from_file_path(&b).unwrap();
-    let mut state = State::default();
+    let mut state = crate::common::state();
     state.docs.insert(a_uri.clone(), a_src);
     state.docs.insert(b_uri.clone(), b_src);
     let locs = run(&mut state, &a_uri, 1, 4, true);
@@ -732,7 +732,7 @@ fn an_unopened_files_byte_order_mark_moves_no_line_zero_reference() {
         write(&b, &format!("{prefix}{src}"));
         let a_uri = Uri::from_file_path(&a).unwrap();
         let b_uri = Uri::from_file_path(&b).unwrap();
-        let mut state = State::default();
+        let mut state = crate::common::state();
         // Only A is open; B is read from disk.
         state.docs.insert(a_uri.clone(), a_src.to_string());
         run(&mut state, &a_uri, 1, 5, false)
