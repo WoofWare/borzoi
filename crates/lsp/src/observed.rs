@@ -288,6 +288,7 @@ impl crate::read_checks::Probe for HostDisk {
         query: &borzoi_msbuild::observed::Observation,
     ) -> borzoi_msbuild::observed::Observation {
         borzoi_msbuild::observed::answer_now(path, query)
+            .expect("a checker asks a hostfxr answer through its asker, never the disk")
     }
 
     fn read_stamped(
@@ -376,8 +377,12 @@ pub enum Unobserved {
     /// calls (the `metadata` of the library and of the file `dladdr` names),
     /// nor the resident server's count of its own threads
     /// (`/proc/self/task` on Linux), nor the accelerator's reading of the
-    /// library's stamp before each ask. No stage routes it; the caller that serves its answer (#1455) must
-    /// validate those reads itself.
+    /// library's stamp before each ask. No stage routes it, and none need:
+    /// the answer itself is the read. SDK discovery's cross-check records it
+    /// (`borzoi_msbuild::observed::hostfxr`), and each generation that
+    /// confirms the evaluation asks hostfxr again
+    /// (`crate::read_checks::ReadChecks`), so what hostfxr read to answer
+    /// is seen through the answer.
     SdkHost,
 }
 

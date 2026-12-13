@@ -30,6 +30,13 @@ use borzoi_spawn::BoundedCommand;
 
 const SDK: &str = "Contoso.Sdk";
 
+/// Whether discovery commits to a resolution (a root, or `NotFound`) or
+/// declines.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Commits,
+}
+
 /// What a root holds.
 #[derive(Clone, Copy, Debug)]
 enum Root {
@@ -136,17 +143,22 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
     let base = host_fs::canonicalize(scratch.path()).unwrap();
     let nuget = base.join("nuget");
     std::fs::create_dir_all(&nuget).unwrap();
+    // Each case's roots, and whether discovery commits there. Every case
+    // commits: `$host$` is listed after the two roots, so discovery names the
+    // host root whose hostfxr confirms the pick (#1455), and a pick in either
+    // listed root is one hostfxr resolves. Without `$host$` every case would
+    // decline (#1509), and the comparison below would pass vacuously.
     let cases = [
         // #912: the first root runs an SDK without the name.
-        (Root::WithoutName, Root::WithName),
-        (Root::WithName, Root::WithoutName),
-        (Root::WithName, Root::WithName),
-        (Root::Empty, Root::WithName),
-        (Root::BelowThePin, Root::WithName),
-        (Root::BelowThePin, Root::WithoutName),
+        (Root::WithoutName, Root::WithName, Verdict::Commits),
+        (Root::WithName, Root::WithoutName, Verdict::Commits),
+        (Root::WithName, Root::WithName, Verdict::Commits),
+        (Root::Empty, Root::WithName, Verdict::Commits),
+        (Root::BelowThePin, Root::WithName, Verdict::Commits),
+        (Root::BelowThePin, Root::WithoutName, Verdict::Commits),
     ];
     let mut failures = Vec::new();
-    for (index, (first, second)) in cases.iter().enumerate() {
+    for (index, (first, second, verdict)) in cases.iter().enumerate() {
         let case = base.join(format!("case{index}"));
         write_root(&real, &case.join("first"), *first, "first");
         write_root(&real, &case.join("second"), *second, "second");
@@ -155,7 +167,7 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         std::fs::write(
             project_dir.join("global.json"),
             format!(
-                "{{\"sdk\": {{\"paths\": [\"../first\", \"../second\"], \"version\": \
+                "{{\"sdk\": {{\"paths\": [\"../first\", \"../second\", \"$host$\"], \"version\": \
                  \"{version}\", \"rollForward\": \"latestFeature\"}}}}"
             ),
         )
@@ -189,6 +201,11 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
                 None
             }
         };
+        if ours.is_some() != (*verdict == Verdict::Commits) {
+            failures.push(format!(
+                "{first:?}, {second:?}: expected discovery to be {verdict:?}, got {ours:?}"
+            ));
+        }
         let theirs = built(&dotnet, &project);
         println!("{first:?}, {second:?}: ours {ours:?}, MSBuild {theirs:?}");
         if let Some(ours) = ours

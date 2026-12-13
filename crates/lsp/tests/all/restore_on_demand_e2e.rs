@@ -28,7 +28,9 @@ fn server_state() -> State {
     let mut state = crate::common::state();
     state
         .workspace
-        .ask_hostfxr_in(crate::common::hostfxr::helper().to_path_buf());
+        .ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(
+            crate::common::hostfxr::helper().to_path_buf(),
+        ));
     state
 }
 
