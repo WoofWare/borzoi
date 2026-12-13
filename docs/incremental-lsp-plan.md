@@ -4032,7 +4032,10 @@ the re-run pays one unit at most again.
   `resolved_prefix_and_env_watched`, `inferred_prefix_watched`) that check
   before returning a cached prefix, before the parses, before each Compile
   item, before the env, before the fold and before the inference, each unit
-  cached before the next checkpoint. The handlers that fold (`hover`, `definition`,
+  cached before the next checkpoint. A handler about one file reaches them
+  through `SemanticState::locate_file_watched`, `file_resolution_watched` and
+  `file_inference_watched` (`crates/lsp/src/semantic/file_folds.rs`). The
+  handlers that fold (`hover`, `definition`,
   `references`, `completion`, `semanticTokens`, `workspace/symbol`) take a
   watch (`handle_watched`), find the owning project through
   `Workspace::owning_project_watched` (a checkpoint before each evaluation

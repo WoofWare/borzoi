@@ -57,7 +57,7 @@ use crate::handlers::{
     smallest_resolution_at,
 };
 use crate::position::position_to_offset;
-use crate::semantic::{ProjectParses, SemanticState};
+use crate::semantic::{FileResolution, LocatedFile, SemanticState};
 use crate::server::State;
 
 /// A go-to-definition either resolved to a response now, or deferred because it
@@ -220,37 +220,23 @@ fn project_definition(
     let Ok(path) = uri.to_file_path() else {
         return Ok(None);
     };
-    let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(None);
-    };
-    watch.check()?;
     let State {
         semantic,
         workspace,
         docs,
         ..
     } = state;
-    // Clone the parses (cheap: `ImplFile`s are syntax handles, `texts` is
-    // `Arc<str>`) so the `&mut semantic` borrow can drop and we can keep
-    // using the data while the `Arc<ResolvedProject>` is in hand. Sizing the
-    // fold to this file's Compile index *first* folds only the prefix up to it:
-    // F# is order-sensitive, so the use under the cursor resolves to a def at an
-    // index `<= file_idx` (`item_def` cross-file targets an earlier file), never
-    // in the suffix.
-    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
+    let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
+        return Ok(None);
+    };
+    // Only the prefix up to this file is folded: F# is order-sensitive, so the
+    // use under the cursor resolves to a def in this file or an earlier one
+    // (`item_def` cross-file targets an earlier file), never in the suffix.
+    let Some(resolution) = semantic.file_resolution_watched(&located, workspace, docs, watch)?
     else {
         return Ok(None);
     };
-    let parses = parses.clone();
-    let Some(file_idx) = parses.index_of(&path) else {
-        return Ok(None);
-    };
-    let Some((resolved, resolver_env)) =
-        semantic.resolved_prefix_and_env_watched(&project, file_idx, workspace, docs, watch)?
-    else {
-        return Ok(None);
-    };
-    let file = resolved.file(file_idx);
+    let file = resolution.file();
     // The served answer, in the two steps of [`served_resolution_with_range`]:
     // the resolver's first; where it leaves a member-name as
     // `Deferred(QualifiedAccess)` (a `recv.Name` inference resolves),
@@ -265,7 +251,7 @@ fn project_definition(
     // failure left uncached is built afresh for each fold), so neither stands
     // in for the other.
     let (res, env) = match resolver_verdict(file, byte) {
-        ResolverVerdict::Served(_, res) => (res, resolver_env),
+        ResolverVerdict::Served(_, res) => (res, Arc::clone(resolution.env())),
         ResolverVerdict::Undecided(undecided) => {
             // A `.fsi` Compile slot has no implementation tree to infer over
             // (Stage 1 keeps signature slots inert), so the member-resolution
@@ -273,31 +259,29 @@ fn project_definition(
             // through to the resolver's verdict.
             // Inference folds the prefix in Compile order (a receiver may be
             // an earlier file's value) and is cached per project.
-            let inferred = match parses.files()[file_idx].file.as_impl() {
-                Some(_) => {
-                    semantic.inferred_prefix_watched(&project, file_idx, workspace, docs, watch)?
-                }
+            let inferred = match located.file().file.as_impl() {
+                Some(_) => semantic.file_inference_watched(&located, workspace, docs, watch)?,
                 None => None,
             };
             // The file's inference, paired with the env it ran against.
-            let inference = inferred.as_ref().and_then(|(_, inferred_env, inferred)| {
-                Some((inferred.file(file_idx)?, inferred_env))
-            });
+            let inference = inferred
+                .as_ref()
+                .and_then(|inferred| Some((inferred.inferred_file()?, inferred.env())));
             // A deferred or absent verdict is D5 silence: here and in the arms
             // below.
             let Some((_, res, served_by)) = undecided.with_inference(inference) else {
                 return Ok(None);
             };
             let env = match served_by {
-                ServedBy::Resolver => resolver_env,
+                ServedBy::Resolver => Arc::clone(resolution.env()),
                 ServedBy::Inference(inferred_env) => Arc::clone(inferred_env),
             };
             (res, env)
         }
     };
     // A referenced-assembly member or entity resolves to source via its DLL's
-    // portable PDB (the `resolved`/`parses` borrows above are an `Arc` + owned
-    // clone, so `semantic` is free to borrow again here).
+    // portable PDB (`located` and `resolution` are owned values, so `semantic`
+    // is free to borrow again here).
     if let Resolution::Member { parent, idx } = res {
         return Ok(assembly_member_location(semantic, &env, parent, idx));
     }
@@ -310,7 +294,7 @@ fn project_definition(
     if let Resolution::UnionCase { union, .. } = res {
         return Ok(assembly_entity_location(semantic, &env, union));
     }
-    Ok(location_for_resolution(&parses, file_idx, &resolved, res, uri, docs).map(Located::Ready))
+    Ok(location_for_resolution(&located, &resolution, res, uri, docs).map(Located::Ready))
 }
 
 /// Locate the source of a referenced-assembly **method**: obtain its owning
@@ -646,19 +630,19 @@ fn location_for_target(target: SourceTarget) -> Option<Location> {
     })
 }
 
-/// Translate a project-level [`Resolution`] to an LSP [`Location`].
-/// `file_idx` is the cursor's file in `parses` — used so a same-file
-/// [`Resolution::Local`] preserves the *request* URI rather than
-/// reconstructing one from the project's compile-item path (which can differ
-/// in casing or contain `..` segments).
+/// Translate a project-level [`Resolution`], recorded in `resolution` for the
+/// cursor's file `located`, to an LSP [`Location`]. A same-file
+/// [`Resolution::Local`] keeps the *request* URI rather than reconstructing
+/// one from the project's compile-item path (which can differ in casing or
+/// contain `..` segments).
 fn location_for_resolution(
-    parses: &ProjectParses,
-    file_idx: usize,
-    resolved: &borzoi_sema::ResolvedProject,
+    located: &LocatedFile,
+    resolution: &FileResolution,
     res: Resolution,
     request_uri: &Uri,
     docs: &Vfs,
 ) -> Option<Location> {
+    let parses = located.parses();
     match res {
         Resolution::Local(id) => {
             // Same file as the cursor: use the request URI verbatim. LSP
@@ -666,14 +650,14 @@ fn location_for_resolution(
             // the compile item's path (which may differ in casing or contain
             // `..` after a `Link`) would jump to a duplicate / stale URI
             // even though the file is identical.
-            let def = resolved.file(file_idx).def(id);
+            let def = resolution.file().def(id);
             Some(Location {
                 uri: request_uri.clone(),
-                range: range_to_lsp(&parses.texts()[file_idx], def.range),
+                range: range_to_lsp(located.text(), def.range),
             })
         }
         Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
-            let (other_idx, def) = resolved.item_def(res)?;
+            let (other_idx, def) = resolution.project().item_def(res)?;
             // Cross-file: prefer the URI of an already-open buffer pointing
             // at the same path, so a follow-up textDocument/* request keys
             // off the URI the client originally sent. Fall back to

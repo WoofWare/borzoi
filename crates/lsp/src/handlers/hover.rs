@@ -47,9 +47,9 @@ use borzoi_cst::parser::FileKind;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_sema::{
-    AssemblyEnv, DefKind, EntityHandle, InferredFile, InferredProject, MemberIndex, ProjectItems,
-    Resolution, ResolvedFile, ResolvedProject, SemanticClass, SyntaxRecovery, Ty, UnionCaseIndex,
-    infer_file, resolve_file,
+    AssemblyEnv, DefKind, EntityHandle, InferredFile, MemberIndex, ProjectItems, Resolution,
+    ResolvedFile, ResolvedProject, SemanticClass, SyntaxRecovery, Ty, UnionCaseIndex, infer_file,
+    resolve_file,
 };
 use lsp_types::{Hover, HoverContents, HoverParams, MarkupContent, MarkupKind};
 
@@ -64,7 +64,7 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{ProjectParses, SemanticState};
+use crate::semantic::{FileInference, LocatedFile, SemanticState};
 use crate::server::{State, path_extension};
 use crate::xml_doc::inherit::Outcome;
 use crate::xml_doc::key::DocTarget;
@@ -121,15 +121,11 @@ pub fn handle_watched(
     ))
 }
 
-/// What a project hover reads: the cursor file's project parses, its
-/// Compile-order index, and the prefix up to it resolved and inferred, with
-/// the env both ran against.
+/// What a project hover reads: the cursor's file located in its project, and
+/// the prefix up to it resolved and inferred, with the env both ran against.
 struct FilePrefix {
-    parses: ProjectParses,
-    idx: usize,
-    resolved: Arc<ResolvedProject>,
-    env: Arc<AssemblyEnv>,
-    inferred: Arc<InferredProject>,
+    located: LocatedFile,
+    inference: FileInference,
 }
 
 /// The [`FilePrefix`] of the file at `uri`, or `None` when the file can't be
@@ -143,46 +139,27 @@ fn file_prefix(
     let Ok(path) = uri.to_file_path() else {
         return Ok(None);
     };
-    let Some(project) = state.workspace.owning_project_watched(&path, watch)? else {
-        return Ok(None);
-    };
-    watch.check()?;
     let State {
         semantic,
         workspace,
         docs,
         ..
     } = state;
-    // This file's Compile-order index, computed *before* resolving so we fold
-    // only the prefix up to it: F# is order-sensitive, so the hovered name (and
-    // any cross-file `Item` / earlier binder it resolves to) lives at an index
-    // `<= idx` — the suffix fold can't change this file's answer.
-    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
-    else {
+    let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
         return Ok(None);
     };
-    let parses = parses.clone();
-    let Some(idx) = parses.index_of(&path) else {
+    // Only the prefix up to this file is folded: F# is order-sensitive, so the
+    // hovered name (and any cross-file `Item` / earlier binder it resolves to)
+    // lives in this file or an earlier one — the suffix fold can't change this
+    // file's answer. The project's `AssemblyEnv` is an input to inference
+    // (Stage 3.3a: a member access `recv.Name` resolves the member against
+    // it) and to rendering an `Entity` / `Member` resolution, which reads it
+    // through the inference fold that recorded the handles
+    // ([`FileInference::env`]).
+    let Some(inference) = semantic.file_inference_watched(&located, workspace, docs, watch)? else {
         return Ok(None);
     };
-    // The project's `AssemblyEnv` is an input to inference (Stage 3.3a: a member
-    // access `recv.Name` resolves the member against it) and to rendering an
-    // `Entity` / `Member` resolution. It must be the *exact* env the fold
-    // resolved against — a re-fetched env can shift the handles the resolution
-    // recorded (see `resolved_prefix_and_env_for`) — so take both from one
-    // paired call.
-    let Some((resolved, env, inferred)) =
-        semantic.inferred_prefix_watched(&project, idx, workspace, docs, watch)?
-    else {
-        return Ok(None);
-    };
-    Ok(Some(FilePrefix {
-        parses,
-        idx,
-        resolved,
-        env,
-        inferred,
-    }))
+    Ok(Some(FilePrefix { located, inference }))
 }
 
 /// Whether a position was classified against a real evaluated project. Lets
@@ -226,31 +203,22 @@ fn definition_unavailable_hover(
 /// [`ProjectClassify::NotInProject`] whenever the file can't be located in an
 /// evaluated project, so the caller falls back to single-file mode.
 fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> ProjectClassify {
-    // Only this file's own resolution is inspected (`resolved.file(idx)`), from
-    // the prefix up to it — the same slice as `project_hover`, folded against
-    // the same env.
-    let Some(FilePrefix {
-        parses,
-        idx,
-        resolved,
-        inferred: inferred_project,
-        ..
-    }) = prefix
-    else {
+    // Only this file's own resolution is inspected, from the prefix up to it —
+    // the same slice as `project_hover`, folded against the same env.
+    let Some(FilePrefix { located, inference }) = prefix else {
         return ProjectClassify::NotInProject;
     };
-    let idx = *idx;
-    let file = resolved.file(idx);
+    let file = inference.resolution().file();
     // A `.fsi` Compile slot is inert in Stage 1 (no resolutions, no impl
     // tree); the caller classifies a signature buffer single-file.
-    let Some(impl_file) = parses.files()[idx].file.as_impl() else {
+    let Some(impl_file) = located.file().file.as_impl() else {
         return ProjectClassify::Signature;
     };
     // The explanation must be about the verdict the LSP would *act* on, and
     // go-to-definition acts on inference's member resolution where the resolver
     // deferred. The project's inference fold is cached, so this reads the
     // pass `project_hover` already ran.
-    let inferred = inferred_project.file(idx);
+    let inferred = inference.inferred_file();
     let root = impl_file.syntax();
     ProjectClassify::InProject(unavailable_hover(
         file,
@@ -323,34 +291,29 @@ fn unavailable_hover(
 /// Project-level hover: the cursor's file is in a fully-evaluated project,
 /// so we can resolve cross-file `Item`s and assembly entities too.
 fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize) -> Option<Hover> {
-    let FilePrefix {
-        parses,
-        idx: target_file_idx,
-        resolved,
-        env,
-        inferred: inferred_project,
-    } = prefix;
-    let target_file_idx = *target_file_idx;
+    let FilePrefix { located, inference } = prefix;
     let semantic = &mut state.semantic;
-    let file = resolved.file(target_file_idx);
+    let resolved = inference.resolution().project();
+    let env = inference.env();
+    let file = inference.resolution().file();
     // A `.fsi` Compile slot is inert in Stage 1 (no resolutions, no impl tree
     // to infer over) — decline so the caller's single-file fallback answers
     // for a signature buffer.
-    let impl_file = parses.files()[target_file_idx].file.as_impl()?;
+    let impl_file = located.file().file.as_impl()?;
 
     // Inference is folded over the prefix in Compile order (a use of an earlier
     // file's value takes the type that file published) and cached: it enriches
     // a resolved-name hover with the binder's type *and* serves the literal /
     // member-access fallback below.
-    let inferred = inferred_project.file(target_file_idx)?;
+    let inferred = inference.inferred_file()?;
 
     // A name resolution under the cursor takes precedence (it's the more specific
     // answer; we enrich it with the binder's inferred type when we have one).
     if let Some((range, res)) = smallest_resolution_with_range(file, byte) {
-        // Entity/member resolutions render against the same `AssemblyEnv`; a plain
-        // local/value renders its inferred type. The `resolved`/`parses` handles
-        // above are an `Arc` + owned clone, so `semantic`/`workspace` are free to
-        // re-borrow here — the same discipline `project_definition` uses.
+        // Entity/member resolutions render against the inference fold's
+        // `AssemblyEnv`; a plain local/value renders its inferred type. The
+        // prefix is owned, so `semantic` is free to re-borrow here — the same
+        // discipline `project_definition` uses.
         let body = if matches!(
             res,
             Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. }
@@ -364,16 +327,16 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
                 .and_then(|def| inferred.def_type(def))
                 .or_else(|| match res {
                     Resolution::Item(id) if !file.owns_item(id) => {
-                        inferred_project.item_type(id).ok()
+                        inference.inferred_project().item_type(id).ok()
                     }
                     _ => None,
                 });
             hover_body(semantic, resolved, file, res, env, ty).map(|mut body| {
                 body.documentation = source_documentation(
-                    parses.files(),
+                    located.parses().files(),
                     resolved,
                     env,
-                    target_file_idx,
+                    located.index(),
                     range,
                     res,
                 );

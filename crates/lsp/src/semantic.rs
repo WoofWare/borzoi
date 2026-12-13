@@ -49,6 +49,9 @@ use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
 use borzoi_verdict::Verdict;
 
+mod file_folds;
+pub use file_folds::{FileInference, FileResolution, LocatedFile};
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 struct ReferencedAssemblyProjection {
     entities: Vec<Entity>,
