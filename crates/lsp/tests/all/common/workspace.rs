@@ -55,7 +55,9 @@ pub fn state() -> State {
     let mut state = State::default();
     state
         .workspace
-        .ask_hostfxr_in(super::hostfxr::helper().to_path_buf());
+        .ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(
+            super::hostfxr::helper().to_path_buf(),
+        ));
     state
 }
 
@@ -63,7 +65,9 @@ pub fn state() -> State {
 /// naming the `borzoi` binary as its hostfxr helper, as [`state`] does.
 pub fn host_workspace() -> Workspace {
     let mut workspace = Workspace::new();
-    workspace.ask_hostfxr_in(super::hostfxr::helper().to_path_buf());
+    workspace.ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(
+        super::hostfxr::helper().to_path_buf(),
+    ));
     workspace
 }
 

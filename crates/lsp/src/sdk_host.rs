@@ -3,8 +3,9 @@
 //! helper binary also serves the question resident ([`SERVE_SUBCOMMAND`]),
 //! over the wire `serve` describes, and [`ResidentHostfxr`] asks such a
 //! server, falling back to `ask_hostfxr` wherever it does not answer
-//! (`resident`'s module docs). Nothing calls either yet: SDK discovery's
-//! cross-check (#1455) will, of the library [`choose_hostfxr`] names.
+//! (`resident`'s module docs). SDK discovery's cross-check (#1455) asks
+//! through a [`HostfxrAsker`], which holds the helper and its accelerator,
+//! of the library [`choose_hostfxr`] names.
 //!
 //! ## Asking
 //!
@@ -78,11 +79,15 @@ use std::process::Command;
 #[cfg(unix)]
 use std::time::Duration;
 
+mod asker;
 #[cfg(unix)]
 mod resident;
 mod serve;
 mod verified;
 
+#[cfg(unix)]
+pub use asker::ASK_STALL_BOUND;
+pub use asker::HostfxrAsker;
 #[cfg(unix)]
 pub use resident::{ResidentHostfxr, SERVER_ASK};
 
@@ -162,8 +167,7 @@ fn ask_on_unix(
 }
 
 /// Which listed `host/fxr` entry's library SDK discovery's cross-check
-/// (#1455) is to ask; nothing calls it yet. Among `listing`'s names, each
-/// with whether its directory holds
+/// asks: among `listing`'s names, each with whether its directory holds
 /// [`HOSTFXR_LIBRARY`], the highest canonical version (`canonical_version`:
 /// `major.minor.patch[-prerelease]`, no leading zeros, no build metadata,
 /// every number within `i32`'s range) whose library exists; or why there is

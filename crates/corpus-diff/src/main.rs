@@ -35,7 +35,7 @@ fn run() -> Result<(), String> {
     let settings = ProjectCandidateSettings::from_env().map_err(|err| err.to_string())?;
     let projects = project_candidates_from_settings(settings.clone());
     let mut options = project_corpus_run_options_from_env().map_err(|err| err.to_string())?;
-    options.hostfxr_helper = HostfxrHelper::At(
+    options.hostfxr_helper = HostfxrHelper::at(
         std::env::current_exe()
             .map_err(|err| format!("cannot name this binary, the hostfxr helper: {err}"))?,
     );

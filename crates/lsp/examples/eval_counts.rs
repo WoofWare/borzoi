@@ -594,7 +594,7 @@ fn main() {
         .map(|r| r.parse().expect("EVAL_COUNTS_REPS is a number"))
         .unwrap_or(5);
     let env = SdkDiscoveryEnv {
-        hostfxr_helper: HostfxrHelper::At(std::env::current_exe().expect("this binary's own path")),
+        hostfxr_helper: HostfxrHelper::at(std::env::current_exe().expect("this binary's own path")),
         ..SdkDiscoveryEnv::from_process_env()
     };
     let mut workspace = Workspace::with_env(env.clone());
