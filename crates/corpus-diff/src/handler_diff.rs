@@ -1772,8 +1772,9 @@ mod tests {
         );
         // The workspaces name this crate's binary as their hostfxr helper,
         // as the corpus runner does: the one beside this test binary's
-        // directory (`cargo test -p borzoi-corpus-diff` builds it; `--lib`
-        // alone does not).
+        // directory. That it is this build's is the precondition every
+        // helper carries (`cargo test -p borzoi-corpus-diff` builds it;
+        // `--lib` alone runs whatever binary is there).
         let helper = std::env::current_exe()
             .expect("this test binary's path")
             .parent()

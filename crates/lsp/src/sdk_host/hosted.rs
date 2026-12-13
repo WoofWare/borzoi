@@ -23,12 +23,14 @@ fn hostfxr_path(path: &Path) -> HostfxrPath {
 /// which `cargo test -p borzoi` builds for the integration tests, and
 /// `cargo test -p borzoi --lib` does not.
 ///
-/// It is held to this build's helper before any test uses it: over a
-/// synthetic install it must hand back, through this build's
-/// `ask_hostfxr`, exactly the answer hostfxr gives. A binary that is
-/// missing, or answers otherwise (built from other sources of the helper or
-/// its framing), panics, naming the command that builds it, so no test
-/// declines its way through a helper that cannot answer.
+/// That it is this build's helper is the caller's precondition, as it is
+/// `ask_hostfxr`'s: `cargo test` (the workspace's, as CI and the gate run
+/// it, or `-p borzoi`) builds it fresh from these sources, and only `--lib`
+/// alone runs whatever binary is there. What is checked, before
+/// any test uses it, is that it answers: over a synthetic install it must
+/// hand back, through this build's `ask_hostfxr`, exactly the answer
+/// hostfxr gives. A binary that is missing, or answers otherwise, panics,
+/// naming the command that builds it.
 pub(crate) fn helper() -> PathBuf {
     static CHECKED: OnceLock<PathBuf> = OnceLock::new();
     CHECKED
