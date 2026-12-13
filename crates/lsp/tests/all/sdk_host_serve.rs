@@ -43,7 +43,7 @@ use crate::common::host_fs;
 use crate::common::hostfxr::{helper, holding, hostfxr_path, install_root, real_hostfxr};
 
 /// SplitMix64: the generator's randomness, fixed by its seed.
-struct Rng(u64);
+pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
     fn next(&mut self) -> u64 {
@@ -54,7 +54,7 @@ impl Rng {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(crate) fn below(&mut self, n: usize) -> usize {
         (self.next() % n as u64) as usize
     }
 
@@ -92,9 +92,9 @@ const ROLL_FORWARD: &[Option<&str>] = &[
 ];
 
 /// A generated question: an install and a working directory.
-struct Case {
-    root: PathBuf,
-    working: PathBuf,
+pub(crate) struct Case {
+    pub(crate) root: PathBuf,
+    pub(crate) working: PathBuf,
 }
 
 /// Generate case `index` under `dir`: an install holding a random set of
@@ -102,7 +102,7 @@ struct Case {
 /// directory up to two levels below a workspace, with a `global.json` in it,
 /// in an ancestor or nowhere, pinning a version installed or not, with any
 /// roll forward and prerelease policy, or malformed.
-fn case(dir: &Path, index: usize, rng: &mut Rng) -> Case {
+pub(crate) fn case(dir: &Path, index: usize, rng: &mut Rng) -> Case {
     let root = dir.join(format!("install{index}"));
     let sdk = root.join("sdk");
     std::fs::create_dir_all(&sdk).unwrap();
@@ -170,7 +170,7 @@ const SDK_RESOLVE_FAILURE: i32 = 0x8000_809b_u32 as i32;
 
 /// Three questions whose answers are known: the highest SDK with no
 /// `global.json`, a satisfied pin, and an unsatisfied one.
-fn fixed(dir: &Path) -> Vec<(Case, HostfxrAnswer)> {
+pub(crate) fn fixed(dir: &Path) -> Vec<(Case, HostfxrAnswer)> {
     let root = dir.join("fixed-install");
     for version in ["9.0.100", "10.0.100", "10.0.200-preview.1.25000.1"] {
         let sdk = root.join("sdk").join(version);
@@ -217,10 +217,10 @@ fn fixed(dir: &Path) -> Vec<(Case, HostfxrAnswer)> {
 }
 
 /// The number of generated cases.
-const CASES: usize = 24;
+pub(crate) const CASES: usize = 24;
 
 /// An install with one SDK, and an empty working directory.
-fn simple_question(dir: &Path) -> (PathBuf, PathBuf, HostfxrAnswer) {
+pub(crate) fn simple_question(dir: &Path) -> (PathBuf, PathBuf, HostfxrAnswer) {
     let sdk = dir.join("install").join("sdk").join("10.0.100");
     std::fs::create_dir_all(&sdk).unwrap();
     std::fs::write(sdk.join("dotnet.dll"), "").unwrap();
@@ -233,7 +233,7 @@ fn simple_question(dir: &Path) -> (PathBuf, PathBuf, HostfxrAnswer) {
 }
 
 /// The devshell's `libhostpolicy`, which has no `hostfxr_resolve_sdk2`.
-fn hostpolicy() -> PathBuf {
+pub(crate) fn hostpolicy() -> PathBuf {
     let shared = install_root().join("shared").join("Microsoft.NETCore.App");
     let name = format!("libhostpolicy.{}", std::env::consts::DLL_EXTENSION);
     holding(&shared, &name).pop().expect("a runtime").join(name)
@@ -278,10 +278,12 @@ const _: () = assert!(GONE.as_secs() < LIFETIME.as_secs() && LIFETIME.as_secs() 
 /// writes a file named for its process id into `working_dir`, sleeps for
 /// [`LIFETIME`] and answers `/slept`; `/abort` aborts; and anything else
 /// reports whether the call ran from `/` with no environment, its standard
-/// input at its end, and one descriptor open below 1024 past the standard
-/// streams (its answer's), after printing to standard output and error. Its answer names
+/// input at its end, and (but for `/environment`, which a server spawned
+/// with whatever descriptors its spawner leaks asks) one descriptor open
+/// below 1024 past the standard streams (its answer's), after printing to
+/// standard output and error. Its answer names
 /// `/ok`, or `/bad` and what was wrong.
-fn behaving(dir: &Path) -> PathBuf {
+pub(crate) fn behaving(dir: &Path) -> PathBuf {
     stand_in(
         dir,
         "behaving",
@@ -328,7 +330,7 @@ pub extern "C" fn hostfxr_resolve_sdk2(
     }
     // F_GETFD is 1 on macOS and Linux.
     let open: Vec<i32> = (3..1024).filter(|&fd| unsafe { fcntl(fd, 1) } != -1).collect();
-    if open.len() != 1 {
+    if exe_dir != b"/environment" && open.len() != 1 {
         wrong.push(format!("descriptors {open:?}"));
     }
     let verdict = if wrong.is_empty() {
@@ -350,7 +352,7 @@ pub extern "C" fn hostfxr_resolve_sdk2(
 /// whose call answers `/threaded`. It also registers a `pthread_atfork`
 /// handler that ends the process loading it with status [`FORKED`] the
 /// moment that process forks, before the fork is made.
-fn threaded(dir: &Path) -> PathBuf {
+pub(crate) fn threaded(dir: &Path) -> PathBuf {
     stand_in(
         dir,
         "threaded",
@@ -396,7 +398,7 @@ pub extern "C" fn hostfxr_resolve_sdk2(
 const FORKED: i32 = 97;
 
 /// The stand-in's answer naming `dir`.
-fn named(dir: &str) -> HostfxrAnswer {
+pub(crate) fn named(dir: &str) -> HostfxrAnswer {
     HostfxrAnswer {
         values: vec![
             (ResultKey::ResolvedSdkDir, dir.as_bytes().to_vec()),
@@ -407,7 +409,7 @@ fn named(dir: &str) -> HostfxrAnswer {
 }
 
 /// A scratch directory, by its real path, removed when the test ends.
-fn scratch() -> (tempfile::TempDir, PathBuf) {
+pub(crate) fn scratch() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::TempDir::new().unwrap();
     let path = host_fs::canonicalize(dir.path()).unwrap();
     (dir, path)
