@@ -4583,8 +4583,7 @@ mod tests {
         let (server, client) = Connection::memory();
         let mut state = State::default();
         // The project names no SDK, so the env's root is the host's, from a
-        // probe of its SDKs: the workspace names the hostfxr helper, as the
-        // server names itself.
+        // probe whose pick hostfxr confirms, as the server names its helper.
         state
             .workspace
             .ask_hostfxr_in(crate::sdk_host::hosted::helper());

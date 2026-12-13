@@ -192,6 +192,9 @@ pub struct Workspace {
     env_counts: Cell<ReadCounts>,
     /// MSBuild evaluations run in the open generation.
     evaluated: Cell<u64>,
+    /// The hostfxr asker's counts when the open generation began
+    /// ([`Workspace::hostfxr_counts`]).
+    hostfxr_counts_before: (u64, u64),
     /// What the diagnostics the client was last sent for each `.fsproj`
     /// buffer read, by the buffer's URI (two URIs naming one file are two
     /// buffers): confirmed in every generation for each buffer still open
@@ -676,12 +679,20 @@ struct Partition<'r> {
 impl Partition<'_> {
     /// The confirmed reads with the version directories', and the exempt
     /// reads, each as `checker`'s check of it.
+    ///
+    /// The confirmed checks are in the order a holder confirms them, which
+    /// stops at the first that does not hold: every file-system read first,
+    /// then every hostfxr answer. hostfxr reads the files the answer rests
+    /// on (a `global.json` among them) by opening them, so it is asked only
+    /// once those reads still hold, and never of a file a read would see
+    /// has changed (a FIFO put in a `global.json`'s place, which an open
+    /// waits on).
     fn checks(&self, checker: &ReadChecks) -> (Vec<Check>, Vec<Check>) {
-        let confirmed = self
-            .confirmed
-            .iter()
-            .copied()
-            .chain(&self.versions)
+        let is_hostfxr = |read: &&Read| matches!(read.observation, Observation::Hostfxr { .. });
+        let reads = || self.confirmed.iter().copied().chain(&self.versions);
+        let confirmed = reads()
+            .filter(|read| !is_hostfxr(read))
+            .chain(reads().filter(is_hostfxr))
             .map(|read| checker.check(read))
             .collect();
         let exempt = self.exempt.iter().map(|read| checker.check(read)).collect();
@@ -808,6 +819,14 @@ fn nuget_committed_before(checker: &ReadChecks, version: &Path, started: Option<
     })
 }
 
+/// The asker `env` names its hostfxr helper with, if it names one.
+fn hostfxr_asker(env: &SdkDiscoveryEnv) -> Option<crate::sdk_host::HostfxrAsker> {
+    match &env.hostfxr_helper {
+        crate::sdk_discovery::HostfxrHelper::At(asker) => Some(asker.clone()),
+        crate::sdk_discovery::HostfxrHelper::Unset => None,
+    }
+}
+
 /// `total` less `part`, field by field.
 fn minus(total: ReadCounts, part: ReadCounts) -> ReadCounts {
     ReadCounts {
@@ -818,7 +837,9 @@ fn minus(total: ReadCounts, part: ReadCounts) -> ReadCounts {
     }
 }
 
-/// Whether a query got an answer, rather than failing.
+/// Whether a file-system query got an answer, rather than failing. A
+/// hostfxr answer is no file-system query: it shows nothing of the
+/// directory its library lies in.
 fn answered(observation: &Observation) -> bool {
     match observation {
         Observation::Text(answer) => answer.is_ok(),
@@ -827,6 +848,7 @@ fn answered(observation: &Observation) -> bool {
         Observation::Listing(answer) => answer.is_ok(),
         Observation::Canonical(answer) => answer.is_ok(),
         Observation::Stamp(answer) => answer.is_ok(),
+        Observation::Hostfxr { .. } => false,
     }
 }
 
@@ -1231,12 +1253,15 @@ impl Workspace {
         env: SdkDiscoveryEnv,
         extra_build_properties: HashMap<String, String>,
     ) -> Self {
+        let mut checker = ReadChecks::default();
+        checker.ask_hostfxr_in(hostfxr_asker(&env));
         Self {
             projects: HashMap::new(),
             projects_generation: ProjectsGeneration(0),
-            checker: ReadChecks::default(),
+            checker,
             env_counts: Cell::new(ReadCounts::default()),
             evaluated: Cell::new(0),
+            hostfxr_counts_before: (0, 0),
             buffers: HashMap::new(),
             documents: RefCell::default(),
             retired: HashMap::new(),
@@ -1288,8 +1313,19 @@ impl Workspace {
     /// route that names one runs this build's helper code (listed on
     /// [`crate::sdk_discovery::HostfxrHelper`]), so which one is named, and
     /// when, changes no answer.
+    ///
+    /// # Panics
+    ///
+    /// Inside an open generation, whose hostfxr counts would then mix two
+    /// askers'. Only the server's start-up (`main.rs`) and test and example
+    /// code name a helper, each before any generation.
     pub fn ask_hostfxr_in(&mut self, helper: PathBuf) {
-        self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::At(helper);
+        assert!(
+            self.checker.generation().is_none(),
+            "the hostfxr helper is named between generations"
+        );
+        self.env.hostfxr_helper = crate::sdk_discovery::HostfxrHelper::at(helper);
+        self.checker.ask_hostfxr_in(hostfxr_asker(&self.env));
     }
 
     /// The MSBuild build-global bag every project evaluation in this workspace
@@ -1489,16 +1525,33 @@ impl Workspace {
         self.dir_listings.checks.begin_generation(now);
         self.evaluated.set(0);
         self.env_counts.set(ReadCounts::default());
+        self.hostfxr_counts_before = self.hostfxr_counts();
+    }
+
+    /// How many times this workspace's hostfxr asker has asked, ever, and
+    /// how many of those its resident server answered in its own process.
+    fn hostfxr_counts(&self) -> (u64, u64) {
+        hostfxr_asker(&self.env).map_or((0, 0), |asker| {
+            #[cfg(unix)]
+            let in_server = asker.answered_in_server() as u64;
+            #[cfg(not(unix))]
+            let in_server = 0;
+            (asker.asks(), in_server)
+        })
     }
 
     /// End the generation, returning what reading evaluations, finding the
     /// projects that own files and confirming assembly envs cost it.
     pub fn end_generation(&mut self) -> WorkspaceCounts {
         let envs = self.env_counts.take();
+        let (asks, in_server) = self.hostfxr_counts();
+        let (asks_before, in_server_before) = self.hostfxr_counts_before;
         WorkspaceCounts {
             evaluations: EvaluationCounts {
                 evaluated: self.evaluated.get(),
                 validation: minus(self.checker.end_generation(), envs),
+                hostfxr_asks: asks - asks_before,
+                hostfxr_in_server: in_server - in_server_before,
             },
             ownership: self.dir_listings.checks.end_generation(),
             envs,
@@ -8559,19 +8612,18 @@ mod tests {
             // only under B. Disjoint names so each resolves to exactly one root.
             install_stub_sdk(&root_a, "9.0.100", "Microsoft.NET.Sdk", "<Project/>");
             install_stub_sdk(&root_b, "9.0.200", "Custom.Sdk", "<Project/>");
-            // sdk.paths lists A before B, but the pin admits only B's SDK, so
-            // hostfxr passes A over and runs B's (#912).
+            // sdk.paths lists A (the host) before B, but the pin admits only
+            // B's SDK, so hostfxr passes A over and runs B's (#912).
             write_file(
                 &ws_dir.join("global.json"),
-                r#"{ "sdk": { "paths": [ "dotnet_a", "dotnet_b" ], "version": "9.0.200", "rollForward": "latestPatch" } }"#,
+                r#"{ "sdk": { "paths": [ "$host$", "dotnet_b" ], "version": "9.0.200", "rollForward": "latestPatch" } }"#,
             );
             let proj = ws_dir.join("proj").join("App.fsproj");
             write_file(&proj, r#"<Project Sdk="Custom.Sdk"></Project>"#);
             write_file(&proj.parent().unwrap().join("Lib.fs"), "");
 
-            // Empty env: roots come purely from sdk.paths (the host root is
-            // optional when sdk.paths is present), so no host dotnet leaks in.
-            let mut ws = Workspace::with_env(SdkDiscoveryEnv::default());
+            // The host is A, whose hostfxr confirms the pick in B.
+            let mut ws = Workspace::with_env(hermetic_env(root_a.clone()));
             let root = ws.dotnet_root_for_project(&proj);
             assert_eq!(
                 root.as_deref(),
@@ -8805,6 +8857,32 @@ mod tests {
             parsed
         }
 
+        /// [`soundness::sweep`] of `evaluate` under `root`, a hostfxr answer
+        /// in its read set standing where hostfxr, asked again in `env`'s
+        /// helper, answers the same, as a generation confirms it.
+        fn sweep(
+            root: &Path,
+            env: &SdkDiscoveryEnv,
+            evaluate: &dyn Fn() -> ParsedProject,
+            extra: &[Perturbation],
+        ) -> soundness::Tally {
+            let mut checker: ReadChecks = ReadChecks::default();
+            checker.ask_hostfxr_in(hostfxr_asker(env));
+            soundness::sweep_confirming(
+                root,
+                &|| {
+                    let parsed = evaluate();
+                    let reads = parsed.read_set.clone();
+                    (parsed, reads)
+                },
+                extra,
+                &|read| match read.observation {
+                    Observation::Hostfxr { .. } => checker.holds(&checker.check(read)),
+                    _ => read.still_holds(),
+                },
+            )
+        }
+
         /// The read-set soundness property of `docs/incremental-lsp-plan.md`
         /// (D7), through the LSP: for every perturbation of the world that
         /// leaves every read the workspace recorded standing (the `.fsproj`
@@ -8847,7 +8925,7 @@ mod tests {
                     .into_iter()
                     .chain(soundness::fifo_perturbations(&root, &fifo.path))
                     .collect();
-                let tally = soundness::sweep(&root, &|| evaluation(&project, &env), &extra);
+                let tally = sweep(&root, &env, &|| evaluation(&project, &env), &extra);
                 assert!(tally.moved(Why::Fifo) > 0, "{tally:#?}");
                 assert_eq!(
                     tally.moved(Why::Extra),
@@ -8949,7 +9027,7 @@ mod tests {
                 .into_iter()
                 .chain(soundness::fifo_perturbations(&root, &fifo.path))
                 .collect();
-            let tally = soundness::sweep(&root, &|| evaluation(&project, &env), &extra);
+            let tally = sweep(&root, &env, &|| evaluation(&project, &env), &extra);
             assert_eq!(
                 tally.moved(Why::Extra),
                 1,
@@ -9004,8 +9082,9 @@ mod tests {
                     parsed
                 };
                 let fifo = crate::observed::host_fs::Fifo::new();
-                let tally = soundness::sweep(
+                let tally = sweep(
                     &root.join("repo"),
+                    &env,
                     &checked,
                     &soundness::fifo_perturbations(&root.join("repo"), &fifo.path),
                 );
@@ -9154,6 +9233,40 @@ mod tests {
                     "/d/sdk/1.0.0/Sdks"
                 ]
                 .map(PathBuf::from)
+            );
+        }
+
+        /// A hostfxr answer is confirmed in every generation wherever its
+        /// library lies, inside a version shown to exist too: it is no
+        /// file-system query, so the contents' immutability does not speak
+        /// for it, and it shows no version to exist.
+        #[test]
+        fn a_hostfxr_answer_is_confirmed_inside_a_version() {
+            let hostfxr = |path: &str| Read {
+                path: PathBuf::from(path),
+                observation: Observation::Hostfxr {
+                    exe_dir: PathBuf::from("/d"),
+                    working_dir: PathBuf::from("/w"),
+                    answer: None,
+                },
+            };
+            let shown = Read {
+                path: PathBuf::from("/d/sdk/1.0.0/Sdk.props"),
+                observation: Observation::Text(Ok(msbuild_observed::TextDigest::of(""))),
+            };
+            let immutable = ImmutableRoots {
+                dotnet: vec![PathBuf::from("/d")],
+                nuget: vec![],
+            };
+            let reads = [hostfxr("/d/sdk/1.0.0/libhostfxr"), shown];
+            let partition = partition_reads(&reads, &immutable, |_| true);
+            assert_eq!(partition.confirmed, [&reads[0]]);
+            assert_eq!(partition.exempt, [&reads[1]]);
+            let alone = [hostfxr("/d/sdk/2.0.0/libhostfxr")];
+            let partition = partition_reads(&alone, &immutable, |_| true);
+            assert_eq!(
+                (partition.confirmed, partition.versions),
+                (vec![&alone[0]], vec![])
             );
         }
 
@@ -9893,7 +10006,7 @@ mod tests {
                 .into_iter()
                 .chain(soundness::fifo_perturbations(&root, &fifo.path))
                 .collect();
-            let tally = soundness::sweep(&root, &|| evaluation(&project, &env), &extra);
+            let tally = sweep(&root, &env, &|| evaluation(&project, &env), &extra);
             assert_eq!(
                 tally.moved(Why::Extra),
                 1,

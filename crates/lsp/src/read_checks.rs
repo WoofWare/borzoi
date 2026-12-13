@@ -90,6 +90,13 @@
 //! failed at an entry) can recover with nothing on disk changing, and is
 //! asked in every generation.
 //!
+//! **A hostfxr answer** (`Observation::Hostfxr`, SDK discovery's host
+//! cross-check) is no file-system query and has no witness: it is asked
+//! again, of the same library about the same directories, in every
+//! generation that confirms it, once per question in the generation however
+//! many reads hold it, through the asker the checker is given
+//! ([`ReadChecks::ask_hostfxr_in`]). A checker with none confirms none.
+//!
 //! Whole-file reads are confirmed by the file's own stamp
 //! ([`DiskCache::text_answer`]). A read that failed for any reason but
 //! absence is asked again in every generation, as is one whose resolution
@@ -135,17 +142,21 @@ use std::rc::{Rc, Weak};
 
 #[cfg(test)]
 use borzoi_msbuild::observed::EntryKind;
-use borzoi_msbuild::observed::{Failure, FileStamp, Listed, Observation, Read, ReadCounts};
+use borzoi_msbuild::observed::{
+    Failure, FileStamp, HostfxrResolved, Listed, Observation, Read, ReadCounts,
+};
 
 use crate::observed::HostDisk;
 use crate::paths::lexically_normalize;
+use crate::sdk_host::{HostfxrAsker, HostfxrPath};
 use crate::vfs::{Disk, DiskCache, Nanos, Stamp};
 
 /// Whether a query's answer is a fact about what the disk holds: an answer
 /// with nothing in it that failed, or the absence of the path. Any other
 /// failure (a permission, an I/O error, a listing that failed at an entry)
 /// can clear with nothing on disk changing, so neither a witness nor the
-/// immutability of an installed version may speak for it.
+/// immutability of an installed version may speak for it. Nor may they for a
+/// hostfxr answer, which is no file-system query at all.
 pub fn a_fact(observation: &Observation) -> bool {
     fn answered_or_absent<T>(answer: &Result<T, Failure>) -> bool {
         answer.as_ref().err().is_none_or(Failure::is_absent)
@@ -164,6 +175,7 @@ pub fn a_fact(observation: &Observation) -> bool {
                 && !observation.is_racy_stamp()
                 && !answer.as_ref().is_ok_and(|stamp| stamp.unreadable)
         }
+        Observation::Hostfxr { .. } => false,
     }
 }
 
@@ -432,7 +444,19 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     /// held ones.
     shared_entries: Cell<usize>,
     shared_held: Cell<usize>,
+    /// What hostfxr answers are asked in ([`Self::ask_hostfxr_in`]).
+    hostfxr: Option<HostfxrAsker>,
+    /// The hostfxr answers one generation asked, by library, `exe_dir` and
+    /// `working_dir`, and that generation's number: each question is asked
+    /// once per generation, and the answers serve no other.
+    hostfxr_answers: RefCell<Option<(u64, HostfxrAnswers)>>,
 }
+
+/// A hostfxr question: the library, `exe_dir` and `working_dir`.
+type HostfxrQuestion = (PathBuf, PathBuf, PathBuf);
+
+/// Hostfxr's answers, by question.
+type HostfxrAnswers = HashMap<HostfxrQuestion, Option<HostfxrResolved>>;
 
 impl<D: Probe + Default> Default for ReadChecks<D> {
     fn default() -> Self {
@@ -453,7 +477,14 @@ impl<D: Probe> ReadChecks<D> {
             shared: RefCell::new(HashMap::new()),
             shared_entries: Cell::new(0),
             shared_held: Cell::new(0),
+            hostfxr: None,
+            hostfxr_answers: RefCell::new(None),
         }
+    }
+
+    /// Confirm hostfxr answers by asking in `asker`, or confirm none.
+    pub fn ask_hostfxr_in(&mut self, asker: Option<HostfxrAsker>) {
+        self.hostfxr = asker;
     }
 
     /// The check of `read`: the one this checker already handed out for an
@@ -665,6 +696,16 @@ impl<D: Probe> ReadChecks<D> {
     /// generation, the query is asked.
     pub fn holds(&self, check: &Check) -> bool {
         let read = &check.shared.read;
+        if let Observation::Hostfxr {
+            exe_dir,
+            working_dir,
+            answer,
+        } = &read.observation
+        {
+            return self
+                .hostfxr_answer(&read.path, exe_dir, working_dir)
+                .is_some_and(|now| now == *answer);
+        }
         // A racy stamp speaks for the file only when it was taken; what it
         // saw is confirmed by the file's contents, when it says what they were.
         // The stamp of a file a whole-file read could not read is asked
@@ -710,6 +751,44 @@ impl<D: Probe> ReadChecks<D> {
         let holds = self.ask(read) == read.observation;
         *check.shared.witness.borrow_mut() = witness.filter(|_| holds);
         holds
+    }
+
+    /// What the hostfxr library at `library` answers now for `exe_dir` and
+    /// `working_dir`: asked in the checker's asker once per generation (and
+    /// every time outside one). `None` where it cannot be asked: the checker
+    /// has no asker, or a path is no [`HostfxrPath`].
+    fn hostfxr_answer(
+        &self,
+        library: &Path,
+        exe_dir: &Path,
+        working_dir: &Path,
+    ) -> Option<Option<HostfxrResolved>> {
+        let asker = self.hostfxr.as_ref()?;
+        let question = (
+            library.to_path_buf(),
+            exe_dir.to_path_buf(),
+            working_dir.to_path_buf(),
+        );
+        let generation = self.files.generation();
+        if let Some(generation) = generation
+            && let Some((asked_in, answers)) = &*self.hostfxr_answers.borrow()
+            && *asked_in == generation
+            && let Some(answer) = answers.get(&question)
+        {
+            return Some(answer.clone());
+        }
+        let parse = |path: &Path| HostfxrPath::parse(path.as_os_str().as_encoded_bytes()).ok();
+        let answer = asker.ask(&parse(library)?, &parse(exe_dir)?, &parse(working_dir)?);
+        if let Some(generation) = generation {
+            let mut kept = self.hostfxr_answers.borrow_mut();
+            match &mut *kept {
+                Some((asked_in, answers)) if *asked_in == generation => {
+                    answers.insert(question, answer.clone());
+                }
+                _ => *kept = Some((generation, HashMap::from([(question, answer.clone())]))),
+            }
+        }
+        Some(answer)
     }
 
     /// Whether the file a racy stamp `recorded` was taken of still holds the
@@ -896,8 +975,12 @@ impl<D: Probe> ReadChecks<D> {
             }
             Observation::LinkKind(_) => self.resolution(path, false, false, generation),
             // A file's stamp, like its text, moves with no directory's
-            // stamp moving.
-            Observation::Text(_) | Observation::Stamp(_) | Observation::Prefix { .. } => None,
+            // stamp moving; and a hostfxr answer is no file-system query
+            // (and no fact, so it never reaches here).
+            Observation::Text(_)
+            | Observation::Stamp(_)
+            | Observation::Prefix { .. }
+            | Observation::Hostfxr { .. } => None,
         }
     }
 
@@ -1093,6 +1176,9 @@ impl<D: Probe> ReadChecks<D> {
             }
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
+            Observation::Hostfxr { .. } => {
+                unreachable!("Self::holds asks a hostfxr answer through Self::hostfxr_answer")
+            }
         }
         self.counts.set(counts);
         self.asked.set(self.asked.get() + 1);

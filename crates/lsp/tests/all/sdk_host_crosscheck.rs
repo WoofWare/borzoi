@@ -1,0 +1,1134 @@
+//! SDK discovery's host cross-check (#1455) over the devshell's real hostfxr
+//! and synthetic installs:
+//! - certain implies exact at the commit site: over generated installs and
+//!   project directories, a pick discovery commits is the directory hostfxr,
+//!   asked afresh, resolves; and over a stand-in helper's answers, every
+//!   answer but a success naming exactly the pick declines;
+//! - incremental equals fresh: over generated sequences of perturbations of
+//!   those installs, and of a stand-in's answer alone, a long-lived
+//!   workspace serves after each step the pick a fresh one does;
+//! - each generation asks each question once, however many evaluations
+//!   hold it.
+//!
+//! Unix only: the helper is.
+#![cfg(unix)]
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
+use borzoi::sdk_host::{HostfxrAnswer, HostfxrAsker, Recorder, ResultKey, ask_hostfxr};
+use borzoi::vfs::Nanos;
+use borzoi::workspace::Workspace;
+use borzoi_msbuild::observed::{Observation, Observer};
+use borzoi_msbuild::{SdkResolution, SdkResolveError};
+use proptest::prelude::*;
+use proptest::strategy::ValueTree;
+use proptest::test_runner::TestRunner;
+
+use crate::common::host_fs;
+use crate::common::hostfxr::{helper, host, hostfxr_path, real_hostfxr, stand_in};
+
+/// `path` gone, whatever it is (a link is removed, not followed).
+fn remove(path: &Path) {
+    match host_fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_dir() => std::fs::remove_dir_all(path).unwrap(),
+        Ok(_) => std::fs::remove_file(path).unwrap(),
+        Err(_) => {}
+    }
+}
+
+/// An SDK directory named `version` under `sdk`: its `dotnet.dll`, which
+/// hostfxr requires, and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
+/// the props naming the directory's real path in `SdkDir`.
+fn sdk_dir(sdk: &Path, version: &str) {
+    let dir = sdk.join(version);
+    let props = dir.join("Sdks/Microsoft.NET.Sdk/Sdk");
+    std::fs::create_dir_all(&props).unwrap();
+    std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+    std::fs::write(props.join("Sdk.props"), "<Project />").unwrap();
+    std::fs::write(props.join("Sdk.targets"), "<Project />").unwrap();
+}
+
+/// A scratch directory, by its real path, removed when the test ends.
+fn scratch() -> (tempfile::TempDir, PathBuf) {
+    let dir = tempfile::TempDir::new().unwrap();
+    let real = host_fs::canonicalize(dir.path()).unwrap();
+    (dir, real)
+}
+
+/// What hostfxr answers, asked afresh in the helper, of the devshell's
+/// library about `root` and `working`.
+fn fresh_answer(root: &Path, working: &Path) -> Result<HostfxrAnswer, String> {
+    ask_hostfxr(
+        helper(),
+        &hostfxr_path(&real_hostfxr()),
+        &hostfxr_path(root),
+        &hostfxr_path(working),
+    )
+}
+
+/// The `resolved_sdk_dir` values of `answer`.
+fn resolved_dirs(answer: &HostfxrAnswer) -> Vec<PathBuf> {
+    answer
+        .values
+        .iter()
+        .filter(|(key, _)| *key == ResultKey::ResolvedSdkDir)
+        .map(|(_, value)| PathBuf::from(String::from_utf8(value.clone()).unwrap()))
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Generated installs: one install and project directory, every input
+// `hostfxr_resolve_sdk2` reads drawn from a slot.
+// ---------------------------------------------------------------------------
+
+/// What a `global.json` slot holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GlobalJson {
+    Absent,
+    /// A pin of 10.0.100, no roll forward.
+    Pin100,
+    /// A pin of 10.0.101, no roll forward: the same length as [`Self::Pin100`].
+    Pin101,
+    /// 10.0.100, rolling to the latest feature band.
+    Feature100,
+    Empty,
+    Invalid,
+    Directory,
+    Dangling,
+    /// Lists `sdk.paths`: the host, then `alt` beside the file.
+    Paths,
+}
+
+const GLOBAL_JSONS: [GlobalJson; 9] = [
+    GlobalJson::Absent,
+    GlobalJson::Pin100,
+    GlobalJson::Pin101,
+    GlobalJson::Feature100,
+    GlobalJson::Empty,
+    GlobalJson::Invalid,
+    GlobalJson::Directory,
+    GlobalJson::Dangling,
+    GlobalJson::Paths,
+];
+
+/// What an `sdk` entry slot holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entry {
+    Absent,
+    WithDll,
+    WithoutDll,
+    /// A directory named `dotnet.dll`.
+    DllDirectory,
+    /// A link to a directory outside `sdk` holding a `dotnet.dll`.
+    LinkOut,
+    /// A file of the entry's name.
+    File,
+}
+
+const ENTRIES: [Entry; 6] = [
+    Entry::Absent,
+    Entry::WithDll,
+    Entry::WithoutDll,
+    Entry::DllDirectory,
+    Entry::LinkOut,
+    Entry::File,
+];
+
+/// The entry names: versions around the pins, a prerelease, and a name that
+/// is no version.
+const NAMES: [&str; 6] = [
+    "9.0.100",
+    "10.0.100",
+    "10.0.101",
+    "10.0.200",
+    "10.0.300-preview.1",
+    "tools",
+];
+
+/// What `host/fxr` holds beside the devshell's hostfxr.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fxr {
+    One,
+    /// A higher version holding the library too (a link to the same one).
+    HigherWithLibrary,
+    /// A higher version without the library.
+    HigherWithout,
+    /// No library at all: the devshell's is gone.
+    None,
+}
+
+const FXRS: [Fxr; 4] = [
+    Fxr::One,
+    Fxr::HigherWithLibrary,
+    Fxr::HigherWithout,
+    Fxr::None,
+];
+
+/// The `global.json` levels, from the project's real directory up:
+/// `w/a/b`, `w/a`, `w`, and the scratch directory itself.
+const LEVELS: usize = 4;
+
+/// One synthetic install and project directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Layout {
+    global_json: [GlobalJson; LEVELS],
+    entries: [Entry; NAMES.len()],
+    /// `install/sdk` is a link to `alt-sdk` (holding 10.0.400) rather than
+    /// the directory of [`Self::entries`].
+    sdk_linked: bool,
+    fxr: Fxr,
+    /// The project directory `p` links to `w2` (pinning 9.0.100) rather
+    /// than `w/a/b`.
+    project_elsewhere: bool,
+}
+
+/// The slot a perturbation changes, with its new value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    Nothing,
+    GlobalJson(usize, GlobalJson),
+    Entry(usize, Entry),
+    SdkLinked(bool),
+    Fxr(Fxr),
+    ProjectElsewhere(bool),
+}
+
+impl Change {
+    /// The census name of the slot it changes.
+    fn slot(self) -> &'static str {
+        match self {
+            Change::Nothing => "nothing",
+            Change::GlobalJson(..) => "global.json",
+            Change::Entry(..) => "sdk entry",
+            Change::SdkLinked(_) => "sdk link",
+            Change::Fxr(_) => "host/fxr",
+            Change::ProjectElsewhere(_) => "project link",
+        }
+    }
+
+    /// The change that puts `layout`'s value back in the slot `self`
+    /// changes.
+    fn undo(self, layout: &Layout) -> Change {
+        match self {
+            Change::Nothing => Change::Nothing,
+            Change::GlobalJson(level, _) => Change::GlobalJson(level, layout.global_json[level]),
+            Change::Entry(index, _) => Change::Entry(index, layout.entries[index]),
+            Change::SdkLinked(_) => Change::SdkLinked(layout.sdk_linked),
+            Change::Fxr(_) => Change::Fxr(layout.fxr),
+            Change::ProjectElsewhere(_) => Change::ProjectElsewhere(layout.project_elsewhere),
+        }
+    }
+}
+
+fn layout() -> impl Strategy<Value = Layout> {
+    // Mostly absent above the project, so a level's file is often the one
+    // the walk finds; mostly the project's own directory, so its walk is.
+    let global_json = prop_oneof![
+        3 => Just(GlobalJson::Absent),
+        2 => proptest::sample::select(&GLOBAL_JSONS[..]),
+    ];
+    let fxr = prop_oneof![
+        4 => Just(Fxr::One),
+        1 => proptest::sample::select(&FXRS[..]),
+    ];
+    (
+        proptest::array::uniform4(global_json),
+        proptest::array::uniform6(proptest::sample::select(&ENTRIES[..])),
+        proptest::bool::weighted(0.25),
+        fxr,
+        proptest::bool::weighted(0.25),
+    )
+        .prop_map(
+            |(global_json, entries, sdk_linked, fxr, project_elsewhere)| Layout {
+                global_json,
+                entries,
+                sdk_linked,
+                fxr,
+                project_elsewhere,
+            },
+        )
+}
+
+/// A change to one slot of `layout` (any value, its current one included),
+/// of the slot kind `kind` picks. Half the changes to a `global.json` are
+/// to the one the walk finds first (where there is one), and half the
+/// changes to an entry are to the highest version that hostfxr counts, so
+/// the changes that can move the answer are drawn often; the rest are to
+/// any slot.
+fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<> {
+    let found = layout
+        .global_json
+        .iter()
+        .position(|value| !matches!(value, GlobalJson::Absent | GlobalJson::Dangling))
+        .unwrap_or(0);
+    // `NAMES` ascends by version up to its last, which is no version.
+    let highest = (0..NAMES.len() - 1).rev().find(|index| {
+        matches!(
+            layout.entries[*index],
+            Entry::WithDll | Entry::DllDirectory | Entry::LinkOut
+        )
+    });
+    let entry = match highest {
+        Some(highest) => prop_oneof![Just(highest), 0..NAMES.len()].boxed(),
+        None => (0..NAMES.len()).boxed(),
+    };
+    match kind % 6 {
+        0 => Just(Change::Nothing).boxed(),
+        1 => (
+            prop_oneof![Just(found), 0..LEVELS],
+            proptest::sample::select(&GLOBAL_JSONS[..]),
+        )
+            .prop_map(|(level, value)| Change::GlobalJson(level, value))
+            .boxed(),
+        2 => (entry, proptest::sample::select(&ENTRIES[..]))
+            .prop_map(|(index, value)| Change::Entry(index, value))
+            .boxed(),
+        3 => any::<bool>().prop_map(Change::SdkLinked).boxed(),
+        4 => proptest::sample::select(&FXRS[..])
+            .prop_map(Change::Fxr)
+            .boxed(),
+        _ => any::<bool>().prop_map(Change::ProjectElsewhere).boxed(),
+    }
+}
+
+/// One layout's scratch tree.
+struct Tree {
+    _dir: tempfile::TempDir,
+    scratch: PathBuf,
+}
+
+impl Tree {
+    fn root(&self) -> PathBuf {
+        self.scratch.join("install")
+    }
+
+    /// The project directory as discovery is handed it: `p`, a link.
+    fn project_dir(&self) -> PathBuf {
+        self.scratch.join("p")
+    }
+
+    /// The project, in [`Self::project_dir`].
+    fn project(&self) -> PathBuf {
+        self.project_dir().join("App.fsproj")
+    }
+
+    /// The `global.json` of `level`.
+    fn global_json(&self, level: usize) -> PathBuf {
+        let dirs = ["w/a/b", "w/a", "w", ""];
+        self.scratch.join(dirs[level]).join("global.json")
+    }
+
+    /// Where the entries live: `install/sdk`, or where it is parked while
+    /// `install/sdk` links elsewhere.
+    fn entries_dir(&self, layout: &Layout) -> PathBuf {
+        if layout.sdk_linked {
+            self.scratch.join("sdk-parked")
+        } else {
+            self.root().join("sdk")
+        }
+    }
+
+    fn build(layout: &Layout) -> Tree {
+        let (dir, scratch) = scratch();
+        let tree = Tree { _dir: dir, scratch };
+        let s = &tree.scratch;
+        host(&tree.root());
+        for project_dir in ["w/a/b", "w2"] {
+            std::fs::create_dir_all(s.join(project_dir)).unwrap();
+            std::fs::write(
+                s.join(project_dir).join("App.fsproj"),
+                r#"<Project Sdk="Microsoft.NET.Sdk" />"#,
+            )
+            .unwrap();
+        }
+        std::fs::write(
+            s.join("w2/global.json"),
+            r#"{"sdk":{"version":"9.0.100","rollForward":"disable"}}"#,
+        )
+        .unwrap();
+        sdk_dir(&s.join("alt-sdk"), "10.0.400");
+        sdk_dir(&s.join("outside"), "10.0.500");
+        for level in 0..LEVELS {
+            sdk_dir(
+                &tree.global_json(level).with_file_name("alt").join("sdk"),
+                "10.0.600",
+            );
+        }
+        std::fs::create_dir_all(tree.root().join("sdk")).unwrap();
+        for (level, value) in layout.global_json.iter().enumerate() {
+            tree.place_global_json(level, *value);
+        }
+        for (index, value) in layout.entries.iter().enumerate() {
+            tree.place_entry(&tree.root().join("sdk"), index, *value);
+        }
+        if layout.sdk_linked {
+            tree.link_sdk(true);
+        }
+        tree.place_fxr(layout.fxr);
+        tree.place_project(layout.project_elsewhere);
+        tree
+    }
+
+    fn place_global_json(&self, level: usize, value: GlobalJson) {
+        let path = self.global_json(level);
+        remove(&path);
+        let text = match value {
+            GlobalJson::Absent => return,
+            GlobalJson::Pin100 => r#"{"sdk":{"version":"10.0.100","rollForward":"disable"}}"#,
+            GlobalJson::Pin101 => r#"{"sdk":{"version":"10.0.101","rollForward":"disable"}}"#,
+            GlobalJson::Feature100 => {
+                r#"{"sdk":{"version":"10.0.100","rollForward":"latestFeature"}}"#
+            }
+            GlobalJson::Empty => "{}",
+            GlobalJson::Invalid => "{",
+            GlobalJson::Paths => r#"{"sdk":{"paths":["$host$","alt"]}}"#,
+            GlobalJson::Directory => {
+                std::fs::create_dir_all(&path).unwrap();
+                return;
+            }
+            GlobalJson::Dangling => {
+                std::os::unix::fs::symlink(self.scratch.join("nowhere"), &path).unwrap();
+                return;
+            }
+        };
+        std::fs::write(&path, text).unwrap();
+    }
+
+    fn place_entry(&self, sdk: &Path, index: usize, value: Entry) {
+        let path = sdk.join(NAMES[index]);
+        remove(&path);
+        match value {
+            Entry::Absent => {}
+            Entry::WithDll => sdk_dir(sdk, NAMES[index]),
+            Entry::WithoutDll => {
+                sdk_dir(sdk, NAMES[index]);
+                std::fs::remove_file(path.join("dotnet.dll")).unwrap();
+            }
+            Entry::DllDirectory => {
+                sdk_dir(sdk, NAMES[index]);
+                std::fs::remove_file(path.join("dotnet.dll")).unwrap();
+                std::fs::create_dir_all(path.join("dotnet.dll")).unwrap();
+            }
+            Entry::LinkOut => {
+                std::os::unix::fs::symlink(self.scratch.join("outside").join("10.0.500"), &path)
+                    .unwrap()
+            }
+            Entry::File => std::fs::write(&path, "").unwrap(),
+        }
+    }
+
+    /// Point `install/sdk` at `alt-sdk`, parking the entries' directory, or
+    /// put it back.
+    fn link_sdk(&self, linked: bool) {
+        let sdk = self.root().join("sdk");
+        let parked = self.scratch.join("sdk-parked");
+        if linked {
+            std::fs::rename(&sdk, &parked).unwrap();
+            std::os::unix::fs::symlink(self.scratch.join("alt-sdk"), &sdk).unwrap();
+        } else {
+            std::fs::remove_file(&sdk).unwrap();
+            std::fs::rename(&parked, &sdk).unwrap();
+        }
+    }
+
+    fn place_fxr(&self, value: Fxr) {
+        let library = real_hostfxr();
+        let own = self
+            .root()
+            .join("host/fxr")
+            .join(library.parent().unwrap().file_name().unwrap());
+        let higher = self.root().join("host/fxr/99.0.0");
+        remove(&higher);
+        match value {
+            Fxr::None => remove(&own),
+            _ => host(&self.root()),
+        }
+        match value {
+            Fxr::One | Fxr::None => {}
+            Fxr::HigherWithLibrary => {
+                std::fs::create_dir_all(&higher).unwrap();
+                std::os::unix::fs::symlink(&library, higher.join(library.file_name().unwrap()))
+                    .unwrap();
+            }
+            Fxr::HigherWithout => std::fs::create_dir_all(&higher).unwrap(),
+        }
+    }
+
+    fn place_project(&self, elsewhere: bool) {
+        let link = self.project_dir();
+        remove(&link);
+        let target = if elsewhere { "w2" } else { "w/a/b" };
+        std::os::unix::fs::symlink(self.scratch.join(target), &link).unwrap();
+    }
+
+    /// Apply `change` to the tree laid out as `layout`, and return the
+    /// layout it leaves.
+    fn apply(&self, layout: &Layout, change: Change) -> Layout {
+        let mut after = layout.clone();
+        match change {
+            Change::Nothing => {}
+            Change::GlobalJson(level, value) => {
+                self.place_global_json(level, value);
+                after.global_json[level] = value;
+            }
+            Change::Entry(index, value) => {
+                self.place_entry(&self.entries_dir(layout), index, value);
+                after.entries[index] = value;
+            }
+            Change::SdkLinked(linked) => {
+                if linked != layout.sdk_linked {
+                    self.link_sdk(linked);
+                }
+                after.sdk_linked = linked;
+            }
+            Change::Fxr(value) => {
+                self.place_fxr(value);
+                after.fxr = value;
+            }
+            Change::ProjectElsewhere(elsewhere) => {
+                self.place_project(elsewhere);
+                after.project_elsewhere = elsewhere;
+            }
+        }
+        after
+    }
+}
+
+/// An environment whose host root is `root`, asking hostfxr in `asker`.
+fn env(root: &Path, asker: &HostfxrAsker) -> SdkDiscoveryEnv {
+    SdkDiscoveryEnv {
+        dotnet_root: Some(root.to_path_buf()),
+        hostfxr_helper: HostfxrHelper::At(asker.clone()),
+        ..SdkDiscoveryEnv::default()
+    }
+}
+
+/// Resolve `Microsoft.NET.Sdk` for `project` under `env`, by a discovery
+/// and an observer of its own: the SDK version directory it commits to
+/// (three levels above the SDK root it names), or the error (a discovery
+/// that fails, as a decline).
+fn resolve(project: &Path, env: &SdkDiscoveryEnv) -> Result<PathBuf, SdkResolveError> {
+    let observer = Observer::new();
+    let discovery = SdkDiscovery::for_project(project, env, &observer).map_err(|failure| {
+        SdkResolveError::UnsupportedLayout {
+            reason: format!("discovery fails: {failure}"),
+        }
+    })?;
+    match discovery.resolve("Microsoft.NET.Sdk", &observer)? {
+        SdkResolution::Single(paths) => Ok(paths.root.ancestors().nth(3).unwrap().to_path_buf()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// What a resolution did: committed, declined at the cross-check (and
+/// why, by the kind of reason), or something else.
+fn verdict(resolved: &Result<PathBuf, SdkResolveError>) -> &'static str {
+    const WHY: [(&str, &str); 6] = [
+        ("hostfxr gave no answer", "declined: no answer"),
+        ("it resolves", "declined: another answer"),
+        ("no canonical version", "declined: no hostfxr"),
+        ("cannot be listed", "declined: host/fxr unlisted"),
+        ("does not resolve", "declined: a path does not resolve"),
+        ("no install root", "declined: no host root"),
+    ];
+    match resolved {
+        Ok(_) => "committed",
+        Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("hostfxr was not seen to resolve") =>
+        {
+            WHY.iter()
+                .find(|(text, _)| reason.contains(text))
+                .map_or("declined: other", |(_, verdict)| verdict)
+        }
+        Err(SdkResolveError::UnsupportedLayout { .. }) => "declined by the model",
+        Err(SdkResolveError::NotFound) => "not found",
+        Err(SdkResolveError::VersionNotSatisfied { .. }) => "not satisfied",
+    }
+}
+
+/// `cases` layouts drawn with [`layout`].
+fn drawn_layouts(cases: usize) -> Vec<Layout> {
+    let mut runner = TestRunner::deterministic();
+    (0..cases)
+        .map(|_| layout().new_tree(&mut runner).unwrap().current())
+        .collect()
+}
+
+/// The layout where every slot is at rest: no `global.json` but none, and
+/// an install holding only `10.0.100`.
+fn base() -> Layout {
+    Layout {
+        global_json: [GlobalJson::Absent; LEVELS],
+        entries: [
+            Entry::Absent,
+            Entry::WithDll,
+            Entry::Absent,
+            Entry::Absent,
+            Entry::Absent,
+            Entry::Absent,
+        ],
+        sdk_linked: false,
+        fxr: Fxr::One,
+        project_elsewhere: false,
+    }
+}
+
+/// Layouts each of whose picks discovery must commit to: one per way the
+/// generated layouts name the SDK hostfxr resolves (the highest entry, a
+/// pin, a roll forward, a linked entry, a linked `sdk`, a linked project
+/// directory, `sdk.paths` with an SDK in the host and with none (so the
+/// pick is the listed `alt` root's), a higher `host/fxr` version). Each `global.json`
+/// lies where the walk up from the project's spelling (`p`) and the walk
+/// up from its real directory find the same one: in the project's own
+/// directory, or above both. Where the two walks find different files,
+/// discovery declines before it picks.
+fn must_commit() -> Vec<Layout> {
+    let with = |edit: &dyn Fn(&mut Layout)| {
+        let mut layout = base();
+        edit(&mut layout);
+        layout
+    };
+    vec![
+        base(),
+        with(&|l| l.entries[3] = Entry::WithDll),
+        with(&|l| {
+            l.entries[2] = Entry::WithDll;
+            l.global_json[3] = GlobalJson::Pin100;
+        }),
+        with(&|l| {
+            l.entries[3] = Entry::WithDll;
+            l.global_json[0] = GlobalJson::Feature100;
+        }),
+        with(&|l| l.entries[4] = Entry::LinkOut),
+        with(&|l| l.sdk_linked = true),
+        with(&|l| {
+            l.entries[0] = Entry::WithDll;
+            l.project_elsewhere = true;
+        }),
+        with(&|l| l.global_json[0] = GlobalJson::Paths),
+        with(&|l| {
+            l.entries[1] = Entry::Absent;
+            l.global_json[0] = GlobalJson::Paths;
+        }),
+        with(&|l| l.fxr = Fxr::HigherWithLibrary),
+    ]
+}
+
+/// Certain implies exact at the commit site: over drawn layouts and the
+/// [`must_commit`] ones, every SDK discovery commits to is the directory
+/// hostfxr, asked afresh about the project directory's real path, resolves:
+/// a success naming that directory alone, spelt through `realpath(R/sdk)`.
+/// Every [`must_commit`] layout commits, so the property is not held
+/// vacuously by declines; the verdicts are printed as a census.
+#[test]
+fn a_committed_pick_is_the_directory_hostfxr_resolves() {
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let must = must_commit();
+    let mut census = BTreeMap::<&str, usize>::new();
+    for (index, layout) in must.iter().chain(&drawn_layouts(80)).enumerate() {
+        let tree = Tree::build(layout);
+        let resolved = resolve(&tree.project(), &env(&tree.root(), &asker));
+        *census.entry(verdict(&resolved)).or_default() += 1;
+        if index < must.len() {
+            assert!(resolved.is_ok(), "{layout:?} must commit: {resolved:?}");
+        }
+        let Ok(committed) = resolved else { continue };
+        let working = host_fs::canonicalize(tree.project_dir()).unwrap();
+        let answer = fresh_answer(&tree.root(), &working).unwrap();
+        // The committed directory, spelt as hostfxr spells a pick: through
+        // the real path of the `sdk` directory of whichever root it lies in.
+        let expected = host_fs::canonicalize(committed.parent().unwrap())
+            .unwrap()
+            .join(committed.file_name().unwrap());
+        assert_eq!(
+            (answer.returned, resolved_dirs(&answer)),
+            (0, vec![expected]),
+            "{layout:?}: discovery committed to {}",
+            committed.display()
+        );
+    }
+    eprintln!("verdicts: {census:?}");
+}
+
+/// The answer file of the stand-in helper for the install at `root`: beside
+/// the library discovery chooses.
+fn answer_file(root: &Path) -> PathBuf {
+    root.join("host/fxr")
+        .join(real_hostfxr().parent().unwrap().file_name().unwrap())
+        .join("answer")
+}
+
+/// An answer no genuine hostfxr need give: `values` as `resolved_sdk_dir`,
+/// a `global_json_state`, and `returned`.
+fn forged_bytes(values: &[&[u8]], returned: i32) -> Vec<u8> {
+    let mut recorder = Recorder::new();
+    for value in values {
+        recorder.record(0, Some(value));
+    }
+    recorder.record(3, Some(b"not_found"));
+    recorder.finish(returned).unwrap()
+}
+
+/// What the stand-in answers in [`stand_in_answers`]: the picked directory
+/// alone with success (the one answer that commits), and answers that each
+/// decline.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Forged {
+    Picked,
+    PickedFailing,
+    PickedTwice,
+    Other,
+    NoDirectory,
+    /// The stand-in fails: no answer.
+    Nothing,
+    /// Bytes that are no answer.
+    Garbage,
+}
+
+const FORGED: [Forged; 7] = [
+    Forged::Picked,
+    Forged::PickedFailing,
+    Forged::PickedTwice,
+    Forged::Other,
+    Forged::NoDirectory,
+    Forged::Nothing,
+    Forged::Garbage,
+];
+
+/// An install at `scratch/install` holding 10.0.100 and 10.0.200, hosted,
+/// whose stand-in answer file says `forged`; and the project in `scratch/app`.
+struct StandIn {
+    root: PathBuf,
+    project: PathBuf,
+}
+
+impl StandIn {
+    fn build(scratch: &Path) -> StandIn {
+        let root = scratch.join("install");
+        host(&root);
+        sdk_dir(&root.join("sdk"), "10.0.100");
+        sdk_dir(&root.join("sdk"), "10.0.200");
+        let app = scratch.join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let project = app.join("App.fsproj");
+        std::fs::write(&project, r#"<Project Sdk="Microsoft.NET.Sdk" />"#).unwrap();
+        StandIn { root, project }
+    }
+
+    /// Make the stand-in answer `forged` about the pick, 10.0.200.
+    fn answer(&self, forged: Forged) {
+        let picked = self.root.join("sdk/10.0.200");
+        let picked = picked.as_os_str().as_encoded_bytes();
+        let other = self.root.join("sdk/10.0.100");
+        let other = other.as_os_str().as_encoded_bytes();
+        let path = answer_file(&self.root);
+        remove(&path);
+        let bytes = match forged {
+            Forged::Picked => forged_bytes(&[picked], 0),
+            Forged::PickedFailing => forged_bytes(&[picked], 1),
+            Forged::PickedTwice => forged_bytes(&[picked, picked], 0),
+            Forged::Other => forged_bytes(&[other], 0),
+            Forged::NoDirectory => forged_bytes(&[], 0),
+            Forged::Nothing => return,
+            Forged::Garbage => b"no answer".to_vec(),
+        };
+        std::fs::write(path, bytes).unwrap();
+    }
+}
+
+/// A pick is committed only for an answer that is a success naming exactly
+/// its directory, once: over a stand-in helper handing back answers no
+/// genuine hostfxr gives (the directory with a failing return code, the
+/// directory twice, another directory, none), or no answer at all, each
+/// declines, where the directory alone with success commits.
+#[test]
+fn only_a_success_naming_exactly_the_pick_commits() {
+    let (_dir, scratch) = scratch();
+    let stand_in = stand_in(&scratch);
+    let install = StandIn::build(&scratch);
+    let env = env(&install.root, &HostfxrAsker::new(stand_in));
+    for forged in FORGED {
+        install.answer(forged);
+        let resolved = resolve(&install.project, &env);
+        assert_eq!(
+            resolved.is_ok(),
+            forged == Forged::Picked,
+            "{forged:?}: {resolved:?}"
+        );
+        if forged != Forged::Picked {
+            assert!(verdict(&resolved).starts_with("declined: "), "{resolved:?}");
+        }
+    }
+}
+
+/// Where discovery picks another SDK than hostfxr resolves, it declines: a
+/// host that filters prereleases (the Visual Studio host's policy) picks the
+/// highest release, while hostfxr asked with flags 0 resolves the
+/// prerelease above it.
+#[test]
+fn a_pick_hostfxr_does_not_resolve_declines() {
+    let (_dir, scratch) = scratch();
+    let root = scratch.join("install");
+    host(&root);
+    sdk_dir(&root.join("sdk"), "10.0.100");
+    sdk_dir(&root.join("sdk"), "10.0.200-preview.1");
+    let app = scratch.join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let project = app.join("App.fsproj");
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let filtering = SdkDiscoveryEnv {
+        host_default_allow_prerelease: false,
+        ..env(&root, &asker)
+    };
+    let resolved = resolve(&project, &filtering);
+    assert!(
+        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("10.0.200-preview.1")),
+        "{resolved:?}"
+    );
+    assert_eq!(
+        resolve(&project, &env(&root, &asker)),
+        Ok(root.join("sdk/10.0.200-preview.1"))
+    );
+}
+
+/// An environment that names no helper panics where discovery would commit
+/// a pick, naming the fix, rather than declining it.
+#[test]
+fn an_unset_helper_panics_at_a_pick() {
+    let (_dir, scratch) = scratch();
+    let install = StandIn::build(&scratch);
+    let unset = SdkDiscoveryEnv {
+        dotnet_root: Some(install.root.clone()),
+        ..SdkDiscoveryEnv::default()
+    };
+    assert_eq!(unset.hostfxr_helper, HostfxrHelper::Unset);
+    let _silent = borzoi_oracle_harness::panic_silence::silence_panics_here();
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        resolve(&install.project, &unset)
+    }))
+    .expect_err("a pick under an unset helper panics");
+    let message = panicked
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(
+        message.contains("names no hostfxr helper") && message.contains("hostfxr_helper"),
+        "{message}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Incremental equals fresh.
+// ---------------------------------------------------------------------------
+
+/// The SDK version directory the evaluation of `project` resolved its SDK
+/// from, as `workspace` serves it.
+fn served_pick(workspace: &mut Workspace, project: &Path) -> Option<PathBuf> {
+    workspace
+        .project(project)
+        .and_then(|parsed| parsed.resolved_sdk_root.clone())
+        .map(|root| root.ancestors().nth(3).unwrap().to_path_buf())
+}
+
+/// What `workspace` serves for `project` in a generation of its own, at the
+/// host's time.
+fn in_a_generation(workspace: &mut Workspace, project: &Path) -> Option<PathBuf> {
+    workspace.begin_generation(Nanos::of(SystemTime::now()));
+    let served = served_pick(workspace, project);
+    workspace.end_generation();
+    served
+}
+
+/// What a fresh workspace, sharing nothing with any other, serves for
+/// `project` under `env`.
+fn fresh_pick(env: &SdkDiscoveryEnv, project: &Path) -> Option<PathBuf> {
+    let mut fresh = crate::common::workspace(SdkDiscoveryEnv {
+        hostfxr_helper: match &env.hostfxr_helper {
+            HostfxrHelper::At(asker) => HostfxrHelper::at(asker.helper().to_path_buf()),
+            HostfxrHelper::Unset => HostfxrHelper::Unset,
+        },
+        ..env.clone()
+    });
+    served_pick(&mut fresh, project)
+}
+
+/// A step of a perturbation sequence: a change drawn for the layout, or the
+/// undoing of an earlier step's change, which puts a slot back as it was.
+fn sequence(runner: &mut TestRunner, start: &Layout, steps: usize) -> Vec<Change> {
+    let mut layout = start.clone();
+    let mut done: Vec<(Change, Layout)> = Vec::new();
+    let mut changes = Vec::new();
+    for step in 0..steps {
+        let mut draw = |below: usize| (0..below).new_tree(runner).unwrap().current();
+        let undo = !done.is_empty() && draw(3) == 0;
+        let next = if undo {
+            let (earlier, before) = &done[draw(done.len())];
+            earlier.undo(before)
+        } else {
+            change(step + 1, &layout)
+                .new_tree(runner)
+                .unwrap()
+                .current()
+        };
+        done.push((next, layout.clone()));
+        layout = apply_to(&layout, next);
+        changes.push(next);
+    }
+    changes
+}
+
+/// The layout `change` leaves `layout` as, without a tree.
+fn apply_to(layout: &Layout, change: Change) -> Layout {
+    let mut after = layout.clone();
+    match change {
+        Change::Nothing => {}
+        Change::GlobalJson(level, value) => after.global_json[level] = value,
+        Change::Entry(index, value) => after.entries[index] = value,
+        Change::SdkLinked(linked) => after.sdk_linked = linked,
+        Change::Fxr(value) => after.fxr = value,
+        Change::ProjectElsewhere(elsewhere) => after.project_elsewhere = elsewhere,
+    }
+    after
+}
+
+/// Incremental equals fresh over generated installs: for drawn layouts
+/// (the [`must_commit`] ones first), each perturbed in a sequence of steps
+/// that changes slots and puts earlier ones back (an ABA), a long-lived
+/// workspace serves after each step, in a generation, the pick a fresh
+/// workspace serves over the same disk. The census counts the steps whose
+/// pick moved, so the sequences are not held vacuously by a pick that never
+/// does.
+#[test]
+fn incremental_equals_fresh_over_generated_perturbations() {
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let mut runner = TestRunner::deterministic();
+    let mut moved = BTreeMap::<&str, (usize, usize)>::new();
+    for start in must_commit().iter().chain(&drawn_layouts(16)) {
+        let tree = Tree::build(start);
+        let env = env(&tree.root(), &asker);
+        let mut long_lived = crate::common::workspace(env.clone());
+        let mut layout = start.clone();
+        let mut served = in_a_generation(&mut long_lived, &tree.project());
+        assert_eq!(served, fresh_pick(&env, &tree.project()), "{start:?}");
+        for change in sequence(&mut runner, start, 6) {
+            layout = tree.apply(&layout, change);
+            let now = in_a_generation(&mut long_lived, &tree.project());
+            let fresh = fresh_pick(&env, &tree.project());
+            assert_eq!(
+                now, fresh,
+                "{start:?}, now {layout:?} after {change:?}: the long-lived workspace \
+                 serves {now:?}, a fresh one {fresh:?}"
+            );
+            let census = moved.entry(change.slot()).or_default();
+            census.0 += 1;
+            census.1 += usize::from(now != served);
+            served = now;
+        }
+    }
+    eprintln!("steps per slot, and those whose pick moved: {moved:?}");
+    for slot in [
+        "global.json",
+        "sdk entry",
+        "sdk link",
+        "host/fxr",
+        "project link",
+    ] {
+        assert!(
+            moved.get(slot).is_some_and(|(_, moved)| *moved > 0),
+            "no change to the {slot} moved the pick: {moved:?}"
+        );
+    }
+}
+
+/// Incremental equals fresh where only hostfxr's answer moves: the stand-in
+/// helper answers from a file discovery never reads, and every sequence of
+/// its answers, each step followed by a generation of a long-lived
+/// workspace, serves the pick a fresh workspace does, the answer put back
+/// as it was (an ABA) among them. The pick is served exactly where the
+/// stand-in names it.
+#[test]
+fn incremental_equals_fresh_where_only_hostfxr_s_answer_moves() {
+    let (_dir, scratch) = scratch();
+    let stand_in = stand_in(&scratch);
+    let install = StandIn::build(&scratch);
+    let env = env(&install.root, &HostfxrAsker::new(stand_in));
+    let mut long_lived = crate::common::workspace(env.clone());
+    let picked = Some(install.root.join("sdk/10.0.200"));
+    // Every answer after every other, and each back again.
+    let mut steps = vec![Forged::Picked];
+    for from in FORGED {
+        for to in FORGED {
+            steps.extend([from, to, from]);
+        }
+    }
+    for forged in steps {
+        install.answer(forged);
+        let now = in_a_generation(&mut long_lived, &install.project);
+        assert_eq!(
+            now,
+            fresh_pick(&env, &install.project),
+            "the stand-in answers {forged:?}"
+        );
+        assert_eq!(
+            now == picked,
+            forged == Forged::Picked,
+            "{forged:?}: {now:?}"
+        );
+    }
+}
+
+/// An evaluation that commits records the question it asked hostfxr with
+/// the answer, a read of the library: the question is the host root, the
+/// project directory's real path, and the library `choose_hostfxr` names.
+#[test]
+fn a_committed_pick_records_hostfxr_s_answer() {
+    let tree = Tree::build(&base());
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let observer = Observer::new();
+    let discovery =
+        SdkDiscovery::for_project(&tree.project(), &env(&tree.root(), &asker), &observer).unwrap();
+    assert!(discovery.resolve("Microsoft.NET.Sdk", &observer).is_ok());
+    let (reads, _) = observer.finish();
+    let library = tree
+        .root()
+        .join("host/fxr")
+        .join(real_hostfxr().parent().unwrap().file_name().unwrap())
+        .join(real_hostfxr().file_name().unwrap());
+    let asked: Vec<_> = reads
+        .reads()
+        .iter()
+        .filter_map(|read| match &read.observation {
+            Observation::Hostfxr {
+                exe_dir,
+                working_dir,
+                answer,
+            } => Some((
+                read.path.clone(),
+                exe_dir.clone(),
+                working_dir.clone(),
+                answer,
+            )),
+            _ => None,
+        })
+        .collect();
+    let [(path, exe_dir, working_dir, answer)] = asked.as_slice() else {
+        panic!("{asked:?}");
+    };
+    assert_eq!(
+        (path, exe_dir, working_dir),
+        (
+            &library,
+            &tree.root(),
+            &host_fs::canonicalize(tree.project_dir()).unwrap()
+        )
+    );
+    assert_eq!(answer.as_ref().map(|a| a.returned), Some(0), "{answer:?}");
+}
+
+/// Each generation asks each question once: two projects in one directory
+/// ask hostfxr the same question, and a generation that confirms both
+/// evaluations asks it once; one that evaluates both asks it once per
+/// evaluation, however many SDK references each resolves. Every ask goes
+/// through one resident server, spawned once, with no fallback, and is
+/// answered in the server's own process, with no fork: the devshell's
+/// hostfxr is a verified version (`verified_hostfxr.txt`) in its
+/// `host/fxr/<version>` layout.
+#[test]
+fn a_generation_asks_each_question_once() {
+    let tree = Tree::build(&base());
+    let second = tree.project_dir().join("Second.fsproj");
+    std::fs::write(&second, r#"<Project Sdk="Microsoft.NET.Sdk" />"#).unwrap();
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let mut workspace = crate::common::workspace(env(&tree.root(), &asker));
+    let generation = |workspace: &mut Workspace| {
+        let before = asker.asks();
+        workspace.begin_generation(Nanos::of(SystemTime::now()));
+        for project in [tree.project(), second.clone()] {
+            assert!(served_pick(workspace, &project).is_some(), "{project:?}");
+        }
+        let counts = workspace.end_generation();
+        assert_eq!(counts.evaluations.hostfxr_asks, asker.asks() - before);
+        assert_eq!(
+            counts.evaluations.hostfxr_in_server, counts.evaluations.hostfxr_asks,
+            "every ask is answered in the server"
+        );
+        (
+            counts.evaluations.evaluated,
+            counts.evaluations.hostfxr_asks,
+        )
+    };
+    assert_eq!(generation(&mut workspace), (2, 2), "two evaluations");
+    for _ in 0..3 {
+        assert_eq!(generation(&mut workspace), (0, 1), "two confirmations");
+    }
+    assert_eq!((asker.spawns(), asker.fallbacks()), (1, 0));
+    assert_eq!(asker.answered_in_server() as u64, asker.asks());
+}
+
+/// A `global.json` replaced by a FIFO between generations is seen as a
+/// changed file before hostfxr is asked again: no one opens the FIFO to
+/// read it, which would wait for a writer (a watchdog plays that writer,
+/// and counts every open it had to unblock), and the pick declines once
+/// discovery sees a `global.json` that is no regular file.
+#[test]
+fn a_fifo_global_json_is_seen_before_hostfxr_is_asked() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let mut layout = base();
+    layout.global_json[0] = GlobalJson::Empty;
+    let tree = Tree::build(&layout);
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let mut workspace = crate::common::workspace(env(&tree.root(), &asker));
+    assert!(in_a_generation(&mut workspace, &tree.project()).is_some());
+    let global_json = tree.global_json(0);
+    let fifo = host_fs::Fifo::new();
+    std::fs::remove_file(&global_json).unwrap();
+    std::fs::rename(&fifo.path, &global_json).unwrap();
+    let done = Arc::new(AtomicBool::new(false));
+    let unblocked = Arc::new(AtomicUsize::new(0));
+    let watchdog = {
+        let (done, unblocked, path) = (done.clone(), unblocked.clone(), global_json.clone());
+        std::thread::spawn(move || {
+            while !done.load(Ordering::SeqCst) {
+                // Succeeds only while a reader has the FIFO open.
+                if host_fs::open_fifo_writer_now(&path).is_ok() {
+                    unblocked.fetch_add(1, Ordering::SeqCst);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        })
+    };
+    let before = asker.asks();
+    let served = in_a_generation(&mut workspace, &tree.project());
+    done.store(true, Ordering::SeqCst);
+    watchdog.join().unwrap();
+    assert_eq!(
+        unblocked.load(Ordering::SeqCst),
+        0,
+        "a reader opened the FIFO"
+    );
+    assert_eq!(
+        served, None,
+        "a global.json that is no regular file declines"
+    );
+    assert_eq!(asker.asks(), before, "hostfxr is not asked again");
+}
+
+/// Naming a hostfxr helper inside an open generation is refused: the
+/// generation's counts would mix two askers'.
+#[test]
+fn a_helper_is_named_between_generations() {
+    let tree = Tree::build(&base());
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    let mut workspace = crate::common::workspace(env(&tree.root(), &asker));
+    workspace.begin_generation(Nanos::of(SystemTime::now()));
+    let _silent = borzoi_oracle_harness::panic_silence::silence_panics_here();
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        workspace.ask_hostfxr_in(helper().to_path_buf())
+    }));
+    assert!(refused.is_err());
+}
