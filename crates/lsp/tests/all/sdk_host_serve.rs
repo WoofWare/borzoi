@@ -572,20 +572,29 @@ fn running(pid: libc::pid_t) -> bool {
 /// call), fails. The fixed questions' answers are their known ones.
 #[test]
 fn a_server_answers_as_a_fresh_helper_does() {
-    let (_dir, scratch) = scratch();
-    let real = real_hostfxr();
+    use crate::common::hostfxr::{Served, real_hostfxr_answered};
+    for path in [Served::InServer, Served::Fork] {
+        let (_dir, scratch) = scratch();
+        let real = real_hostfxr_answered(path, &scratch);
+        answers_as_a_fresh_helper_does(&scratch, &real);
+    }
+}
+
+/// [`a_server_answers_as_a_fresh_helper_does`] over `real`, the devshell's
+/// hostfxr or a link to it, with cases under `scratch`.
+fn answers_as_a_fresh_helper_does(scratch: &Path, real: &Path) {
     let mut rng = Rng(0x5eed_1455);
-    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(&scratch);
+    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(scratch);
     let ask = |case: &Case| {
         ask_hostfxr(
             helper(),
-            &hostfxr_path(&real),
+            &hostfxr_path(real),
             &hostfxr_path(&case.root),
             &hostfxr_path(&case.working),
         )
     };
     for index in 0..CASES {
-        let case = case(&scratch, index, &mut rng);
+        let case = case(scratch, index, &mut rng);
         let fresh = ask(&case).unwrap_or_else(|why| {
             panic!(
                 "a fresh helper gives no answer for {} in {}: {why}",
@@ -610,7 +619,7 @@ fn a_server_answers_as_a_fresh_helper_does() {
         .iter()
         .map(|&index| request(&cases[index].0.root, &cases[index].0.working))
         .collect();
-    let replies = served(serve(&real, &requests));
+    let replies = served(serve(real, &requests));
     for (asked, (&index, reply)) in order.iter().zip(&replies).enumerate() {
         let (case, expected) = &cases[index];
         assert_eq!(
