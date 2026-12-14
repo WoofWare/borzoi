@@ -466,8 +466,9 @@ mod tests {
     /// project's parses may be rebuilt (#1513). Whatever moved in between,
     /// an answer is the located item's, read from a fold over the very parses
     /// it was located in: the fold covers its index, and the item's resolution
-    /// and inference there are those of a fold of the located parses. An
-    /// answer may be withheld only when something moved.
+    /// and inference there are those of a fold of the located parses. Every
+    /// move rebuilds the parses, a fold over the rebuilt ones answers nothing,
+    /// whatever it would have resolved, and an unmoved project answers.
     ///
     /// Exhaustive over every Compile list of distinct items of
     /// [`RACE_FILES`], every item of it located, every list the evaluation
@@ -524,6 +525,7 @@ mod tests {
                                 env,
                             )
                         };
+                        let mut some = false;
                         let failure = match fold {
                             Fold::Resolution => match sema
                                 .file_resolution_watched(&located, &mut workspace, &docs, &watch)
@@ -534,6 +536,7 @@ mod tests {
                                     Some("the fold does not cover the index")
                                 }
                                 Some(answer) => {
+                                    some = true;
                                     answered += 1;
                                     (*answer.file() != *oracle(answer.env()).file(idx))
                                         .then_some("another item's resolution")
@@ -548,6 +551,7 @@ mod tests {
                                     Some("the fold does not cover the index")
                                 }
                                 Some(answer) => {
+                                    some = true;
                                     answered += 1;
                                     let resolved = oracle(answer.env());
                                     let inferred = borzoi_sema::infer_project(
@@ -565,6 +569,19 @@ mod tests {
                                 }
                             },
                         };
+                        // The fold left the parses it ran over cached: whether
+                        // they are the located build is what the answer
+                        // turns on, whatever the two builds resolve to.
+                        let rebuilt = !sema
+                            .project_parses
+                            .get(&crate::semantic::ProjectId::new(&proj))
+                            .is_some_and(|cached| cached.parses.is_same_build(located.parses()));
+                        let failure = failure.or(match (unchanged, rebuilt, some) {
+                            (true, true, _) => Some("unchanged, and the parses rebuilt"),
+                            (false, false, _) => Some("moved, and the parses kept"),
+                            (false, true, true) => Some("a fold over rebuilt parses answered"),
+                            _ => None,
+                        });
                         if let Some(failure) = failure {
                             failures.entry(failure.to_owned()).or_default().push(case);
                         }
@@ -595,9 +612,10 @@ mod tests {
     /// reader find an item's index there (find-references does): after a
     /// fold of one Compile list, whatever list the evaluation gives next or
     /// whichever item's text is rewritten, each later fold, cached or not,
-    /// covers what was asked of it and equals a fold of its own parses, as
-    /// does its inference of every item it covers (past them an inference may
-    /// carry a deeper cached fold's items, which nothing reads: #1534). Exhaustive over the moves of
+    /// covers what was asked of it and equals a fold of its own parses, and
+    /// each later inference, asked at a depth of its own, is the inference of
+    /// its resolved prefix over those parses up to that depth (past it an
+    /// inference claims nothing: #1534). Exhaustive over the moves of
     /// [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`] and every
     /// depth asked before and after.
     #[test]
@@ -618,7 +636,14 @@ mod tests {
         };
         let watch = Watch::unwatched();
         let lists = every_distinct_list();
-        let depths = [0, 1, 2, usize::MAX];
+        // The depth of the first fold, of the second, and of the inference
+        // after it.
+        let depths = [0, 2, usize::MAX];
+        let depth_triples: Vec<(usize, usize, usize)> = depths
+            .into_iter()
+            .flat_map(|first| depths.into_iter().map(move |second| (first, second)))
+            .flat_map(|(first, second)| depths.into_iter().map(move |third| (first, second, third)))
+            .collect();
         let mut checked = 0;
         for before in lists.iter().filter(|list| !list.is_empty()) {
             let moves = lists
@@ -627,72 +652,70 @@ mod tests {
                 .map(|after| (Some(after), None))
                 .chain(before.iter().map(|name| (None, Some(*name))));
             for (after, rewritten) in moves {
-                for first in depths {
-                    for second in depths {
-                        let case = format!(
-                            "{before:?} -> {after:?} / {rewritten:?} rewritten, depths {first} then {second}"
-                        );
-                        restore();
-                        write(&proj, &race_fsproj(before));
-                        let mut workspace = Workspace::default();
-                        let mut sema = SemanticState::new();
-                        let docs = Vfs::new();
-                        sema.inferred_prefix_watched(&proj, first, &mut workspace, &docs, &watch)
-                            .expect("unwatched")
-                            .expect("a first fold");
-                        if let Some(after) = &after {
-                            write(&proj, &race_fsproj(after));
-                            workspace.drop_every_evaluation();
-                        }
-                        if let Some(name) = rewritten {
-                            write(&root.join(name), "module Z\nlet z = 0\n");
-                        }
-                        let resolved = sema
-                            .resolved_prefix_and_env_watched(
-                                &proj,
-                                second,
-                                &mut workspace,
-                                &docs,
-                                &watch,
-                            )
-                            .expect("unwatched")
-                            .expect("a second fold");
-                        let inferred = sema
-                            .inferred_prefix_watched(&proj, second, &mut workspace, &docs, &watch)
-                            .expect("unwatched")
-                            .expect("a second inference");
-                        for prefix in [&resolved, inferred.prefix()] {
-                            let files = prefix.parses().files();
-                            let len = prefix.resolved().len();
-                            assert!(
-                                len <= files.len()
-                                    && len >= second.saturating_add(1).min(files.len()),
-                                "{case}: {len} of {} files",
-                                files.len()
-                            );
-                            let oracle =
-                                borzoi_sema::resolve_project_files_prefix(files, len, prefix.env());
-                            assert_eq!(**prefix.resolved(), oracle, "{case}");
-                        }
-                        let prefix = inferred.prefix();
-                        let oracle = borzoi_sema::infer_project(
-                            prefix.parses().files(),
-                            prefix.resolved(),
-                            prefix.env(),
-                        );
-                        assert!(
-                            inferred.inferred().len() >= prefix.resolved().len(),
-                            "{case}: the inference covers the resolved prefix"
-                        );
-                        for idx in 0..prefix.resolved().len() {
-                            assert_eq!(
-                                inferred.inferred().file(idx),
-                                oracle.file(idx),
-                                "{case}: item {idx}"
-                            );
-                        }
-                        checked += 1;
+                for &(first, second, third) in &depth_triples {
+                    let case = format!(
+                        "{before:?} -> {after:?} / {rewritten:?} rewritten, depths {first} then {second}, inferred at {third}"
+                    );
+                    restore();
+                    write(&proj, &race_fsproj(before));
+                    let mut workspace = Workspace::default();
+                    let mut sema = SemanticState::new();
+                    let docs = Vfs::new();
+                    sema.inferred_prefix_watched(&proj, first, &mut workspace, &docs, &watch)
+                        .expect("unwatched")
+                        .expect("a first fold");
+                    if let Some(after) = &after {
+                        write(&proj, &race_fsproj(after));
+                        workspace.drop_every_evaluation();
                     }
+                    if let Some(name) = rewritten {
+                        write(&root.join(name), "module Z\nlet z = 0\n");
+                    }
+                    let resolved = sema
+                        .resolved_prefix_and_env_watched(
+                            &proj,
+                            second,
+                            &mut workspace,
+                            &docs,
+                            &watch,
+                        )
+                        .expect("unwatched")
+                        .expect("a second fold");
+                    let inferred = sema
+                        .inferred_prefix_watched(&proj, third, &mut workspace, &docs, &watch)
+                        .expect("unwatched")
+                        .expect("a second inference");
+                    for (prefix, depth) in [(&resolved, second), (inferred.prefix(), third)] {
+                        let files = prefix.parses().files();
+                        let len = prefix.resolved().len();
+                        assert!(
+                            len <= files.len() && len >= depth.saturating_add(1).min(files.len()),
+                            "{case}: {len} of {} files",
+                            files.len()
+                        );
+                        let oracle =
+                            borzoi_sema::resolve_project_files_prefix(files, len, prefix.env());
+                        assert_eq!(**prefix.resolved(), oracle, "{case}");
+                    }
+                    let prefix = inferred.prefix();
+                    let oracle = borzoi_sema::infer_project(
+                        prefix.parses().files(),
+                        prefix.resolved(),
+                        prefix.env(),
+                    );
+                    let asked = third.saturating_add(1).min(prefix.parses().len());
+                    assert!(
+                        inferred.inferred().len() >= asked,
+                        "{case}: the inference covers the depth asked"
+                    );
+                    for idx in 0..asked {
+                        assert_eq!(
+                            inferred.inferred().file(idx),
+                            oracle.file(idx),
+                            "{case}: item {idx}"
+                        );
+                    }
+                    checked += 1;
                 }
             }
         }

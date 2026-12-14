@@ -2054,8 +2054,9 @@ impl SemanticState {
     /// ([`borzoi_sema::infer_project_reusing`]).
     ///
     /// `None` when the project cannot be resolved. The inferred project covers
-    /// at least the files the resolved one returned beside it does, and may
-    /// hold a deeper cached fold's files past them ([`InferredPrefix::inferred`]).
+    /// the files up to `up_to_index` (clamped to the project), inferred from
+    /// the resolutions returned beside it; past them it claims nothing
+    /// ([`InferredPrefix::inferred`]).
     pub fn inferred_prefix_for(
         &mut self,
         project: &Path,
@@ -2977,11 +2978,12 @@ impl InferredPrefix {
         &self.prefix
     }
 
-    /// The inferred prefix. Each item [`ResolvedPrefix::resolved`] covers is
-    /// inferred from that resolution, over [`ResolvedPrefix::parses`]. Past
-    /// them it may hold the items of a deeper fold served from the cache,
-    /// which can be of another build of the parses; nothing reads those
-    /// (#1534).
+    /// The inferred prefix. Each item up to the index
+    /// [`SemanticState::inferred_prefix_watched`] was asked for is inferred
+    /// from its resolution in [`ResolvedPrefix::resolved`], over
+    /// [`ResolvedPrefix::parses`]. Past that index it claims nothing: a
+    /// cached fold may cover fewer items than the resolved prefix, or more,
+    /// of another build of the parses, and nothing reads those (#1534).
     pub fn inferred(&self) -> &Arc<InferredProject> {
         &self.inferred
     }
