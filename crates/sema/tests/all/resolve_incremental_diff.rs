@@ -437,14 +437,18 @@ enum SignatureEdit {
     Unpair,
 }
 
-/// What an edit changed of a signature, if anything, and the spellings by
-/// which a later file reads what it changed: `M{uid}.`, or for a hidden or
-/// exposed declaration, what that declaration contributes ([`reads_of`]).
+/// What an edit to a signature alone (its file unchanged) changed of it, if
+/// anything, and the spellings by which a later file reads what it changed:
+/// `M{uid}.`, or for a hidden or exposed declaration, what that declaration
+/// contributes ([`reads_of`]).
 fn signature_edit(
     (before, file_before): (&Signature, &File),
     (after, file_after): (&Signature, &File),
-    text_changed: bool,
 ) -> Option<(SignatureEdit, Vec<String>)> {
+    if file_before != file_after {
+        return None;
+    }
+    let file = file_after;
     let module = vec![format!("M{}.", after.uid)];
     match (before.paired, after.paired) {
         (false, true) => return Some((SignatureEdit::Pair, module)),
@@ -452,42 +456,54 @@ fn signature_edit(
         (false, false) => return None,
         (true, true) => {}
     }
-    let shown_before = before.shown(file_before);
-    let shown_after = after.shown(file_after);
-    let reads = |key: &String| -> Vec<String> {
-        file_before
-            .decls
-            .iter()
-            .chain(&file_after.decls)
-            .filter(|d| d.key() == *key)
-            .flat_map(|d| reads_of(d, after.uid))
-            .collect()
-    };
+    let shown_before = before.shown(file);
+    let shown_after = after.shown(file);
+    let decl = |key: &String| file.decls.iter().find(|d| d.key() == *key);
     if let Some(key) = shown_before.iter().find(|k| !shown_after.contains(k)) {
-        return Some((SignatureEdit::Hide, reads(key)));
+        return Some((
+            SignatureEdit::Hide,
+            decl(key).map_or_else(Vec::new, |d| reads_of(d, file.uid)),
+        ));
     }
     if let Some(key) = shown_after.iter().find(|k| !shown_before.contains(k)) {
-        return Some((SignatureEdit::Expose, reads(key)));
+        return Some((
+            SignatureEdit::Expose,
+            decl(key).map_or_else(Vec::new, |d| reads_of(d, file.uid)),
+        ));
     }
-    if shown_before != shown_after {
+    // Whether it shows something it stashes an export for: a value or a
+    // union's cases.
+    let stashes = shown_after
+        .iter()
+        .filter_map(decl)
+        .any(|d| matches!(d, Decl::Val { .. } | Decl::Func { .. } | Decl::Union { .. }));
+    if before.rotate != after.rotate && shown_before != shown_after && stashes {
         return Some((SignatureEdit::Reorder, module));
     }
-    (text_changed && !shown_after.is_empty()).then_some((SignatureEdit::Move, module))
+    (before.pad != after.pad && shown_before == shown_after && stashes)
+        .then_some((SignatureEdit::Move, module))
 }
 
 /// The spellings by which a later file reads what `decl`, declared in file
-/// `uid`, contributes.
+/// `uid`, contributes. A static extension member has none: the generator
+/// writes no call a static member's name could join.
 fn reads_of(decl: &Decl, uid: u32) -> Vec<String> {
     match decl {
         Decl::Val { name, .. } | Decl::Func { name, .. } => vec![format!("M{uid}.{name}")],
         Decl::Union { id, .. } => vec![format!("M{uid}.A{id}")],
         Decl::Record { id, .. } => vec![format!("R{id})")],
-        Decl::Extension { name, .. } => vec![format!("\"s\".{}()", ext_name(*name))],
+        Decl::Extension {
+            name,
+            is_static: false,
+            ..
+        } => vec![format!("\"s\".{}()", ext_name(*name))],
+        Decl::Extension { .. } => Vec::new(),
     }
 }
 
-/// The generator edits a signature in each [`SignatureEdit`] way, each with
-/// and without a later file reading what the edit changed, over the seeds
+/// The generator edits a signature alone, its file unchanged, in each
+/// [`SignatureEdit`] way, each with and without a later file reading what
+/// the edit changed, over the seeds
 /// [`generator_exercises_suffix_reuse`] folds. `Reorder` and `Move` change a
 /// signature's stashed exports and nothing else the fold compares of it, so
 /// they are how `incremental_equals_batch` sees the comparison of the
@@ -500,8 +516,7 @@ fn generator_edits_every_signature_family() {
     for seed in 0..3000u64 {
         let scenario = generate(seeded_tape(seed));
         for (k, pair) in scenario.models.windows(2).enumerate() {
-            let (before_sources, after_sources) =
-                (&scenario.snapshots[k], &scenario.snapshots[k + 1]);
+            let after_sources = &scenario.snapshots[k + 1];
             for i in 0..pair[0].len() {
                 let (Item::Sig(before), Item::Sig(after)) = (&pair[0][i], &pair[1][i]) else {
                     continue;
@@ -511,11 +526,9 @@ fn generator_edits_every_signature_family() {
                 else {
                     panic!("a signature precedes its file");
                 };
-                let Some((edit, reads)) = signature_edit(
-                    (before, file_before),
-                    (after, file_after),
-                    before_sources[i] != after_sources[i],
-                ) else {
+                let Some((edit, reads)) =
+                    signature_edit((before, file_before), (after, file_after))
+                else {
                     continue;
                 };
                 // The file the signature screens is `i + 1`; its readers
@@ -585,14 +598,17 @@ fn extensions<'a>(decls: impl IntoIterator<Item = &'a Decl>) -> Vec<Extension> {
 }
 
 /// What changed between two lists of extension members, each change with
-/// the names it touched.
+/// the names it touched that a value receiver's call can read: those of a
+/// member that is an instance member before or after the change (a call
+/// `"s".Name()` joins only the instance names' groups).
 fn extension_ops(before: &[Extension], after: &[Extension]) -> Vec<(ExtensionOp, Vec<u32>)> {
+    let instance = |names: Vec<u32>, is_static: bool| if is_static { Vec::new() } else { names };
     let mut ops = Vec::new();
     for &(id, name, is_static) in before {
         match after.iter().find(|(i, ..)| *i == id) {
-            None => ops.push((ExtensionOp::Remove, vec![name])),
+            None => ops.push((ExtensionOp::Remove, instance(vec![name], is_static))),
             Some(&(_, new, _)) if new != name => {
-                ops.push((ExtensionOp::Rename, vec![name, new]));
+                ops.push((ExtensionOp::Rename, instance(vec![name, new], is_static)));
             }
             Some(&(_, _, now_static)) if now_static != is_static => {
                 ops.push((ExtensionOp::Restatic, vec![name]));
@@ -600,9 +616,9 @@ fn extension_ops(before: &[Extension], after: &[Extension]) -> Vec<(ExtensionOp,
             Some(_) => {}
         }
     }
-    for &(id, name, _) in after {
+    for &(id, name, is_static) in after {
         if !before.iter().any(|(i, ..)| *i == id) {
-            ops.push((ExtensionOp::Add, vec![name]));
+            ops.push((ExtensionOp::Add, instance(vec![name], is_static)));
         }
     }
     ops
@@ -617,8 +633,12 @@ fn shown_extensions(sig: &Signature, item: &Item) -> Vec<Extension> {
 
 /// The generator adds, removes and renames an extension member and makes
 /// one static or not, in an implementation and in what a paired signature
-/// shows, each with and without a later file calling a method of a name the
-/// edit touched, over the seeds [`generator_exercises_suffix_reuse`] folds.
+/// shows, each with and without a later file calling an instance method of
+/// a name the edit touched, over the seeds
+/// [`generator_exercises_suffix_reuse`] folds. A member a signature comes to
+/// show or stops showing counts only where its file is unchanged, an edit
+/// of the signature alone; a renamed or restaticked one is the file's edit,
+/// which the signature shows.
 /// Swapping which of two members is static changes a file's
 /// extension-member names and nothing else the fold compares of it (every
 /// other edit changes its tokens, which its static extension lookups
@@ -639,14 +659,20 @@ fn generator_edits_every_extension_family() {
                         extension_ops(&extensions(&before.decls), &extensions(&after.decls)),
                         i + 1,
                     ),
-                    (Item::Sig(before), Item::Sig(after)) if before.paired && after.paired => (
-                        ExtensionPlace::Signature,
-                        extension_ops(
+                    (Item::Sig(before), Item::Sig(after)) if before.paired && after.paired => {
+                        let file_unchanged = pair[0][i + 1] == pair[1][i + 1];
+                        let ops = extension_ops(
                             &shown_extensions(before, &pair[0][i + 1]),
                             &shown_extensions(after, &pair[1][i + 1]),
-                        ),
-                        i + 2,
-                    ),
+                        )
+                        .into_iter()
+                        .filter(|(op, _)| match op {
+                            ExtensionOp::Add | ExtensionOp::Remove => file_unchanged,
+                            ExtensionOp::Rename | ExtensionOp::Restatic => !file_unchanged,
+                        })
+                        .collect();
+                        (ExtensionPlace::Signature, ops, i + 2)
+                    }
                     _ => continue,
                 };
                 for (op, touched) in ops {

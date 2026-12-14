@@ -759,15 +759,37 @@ pub fn generate(nums: Vec<u32>) -> Scenario {
         let signed = mix == Mix::Signatures && t.flip();
         let file = initial_file(&mut t, mix, &mut names, uid as u32, &items);
         if signed {
+            // It starts hiding a declaration in four, so that showing one is
+            // an edit from the start.
+            let hidden = file
+                .decls
+                .iter()
+                .filter(|d| d.signature_text().is_some() && t.choice(4) == 0)
+                .map(Decl::key)
+                .collect();
             items.push(Item::Sig(Signature {
                 uid: uid as u32,
-                hidden: Vec::new(),
+                hidden,
                 rotate: 0,
                 pad: 0,
                 paired: true,
             }));
         }
         items.push(Item::Impl(file));
+    }
+    // Under [`Mix::Signatures`] the last file calls a method of each name an
+    // extension member may have, so that an edit to an earlier file's
+    // instance members has a reader.
+    if mix == Mix::Signatures {
+        let last = items.len() - 1;
+        for name in 0..EXT_NAMES.len() as u32 {
+            let value = names.value();
+            file_at(&mut items, last).decls.push(Decl::Val {
+                name: value,
+                attr: false,
+                body: Body::ExtCall(name),
+            });
+        }
     }
 
     let initial = items.clone();
@@ -918,6 +940,34 @@ fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
         6 => Body::ExtCall(t.choice(EXT_NAMES.len()) as u32),
         _ => Body::Lit(t.choice(4) as u32),
     }
+}
+
+/// Whether a body of one of `later` reads what `decl`, declared by file
+/// `uid`, contributes: a reference to the value, a use of the union's case,
+/// an annotation naming the record, or a call of the instance extension
+/// member's name.
+fn read_later(later: &[Item], uid: u32, decl: &Decl) -> bool {
+    files_of(later).flat_map(|f| &f.decls).any(|d| {
+        let body = match d {
+            Decl::Val { body, .. } | Decl::Func { body, .. } => Some(body),
+            _ => None,
+        };
+        match decl {
+            Decl::Val { name, .. } | Decl::Func { name, .. } => {
+                matches!(body, Some(Body::Ref { file, name: n }) if *file == uid && n == name)
+            }
+            Decl::Union { id, .. } => {
+                matches!(body, Some(Body::Case { file, id: c }) if *file == uid && c == id)
+            }
+            Decl::Record { id, .. } => matches!(d, Decl::Func { param: Some(p), .. } if p == id),
+            Decl::Extension {
+                name,
+                is_static: false,
+                ..
+            } => matches!(body, Some(Body::ExtCall(n)) if n == name),
+            Decl::Extension { .. } => false,
+        }
+    })
 }
 
 /// The implementation file at `items[fi]`.
@@ -1116,27 +1166,39 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         // unpair it.
         16..=19 if !signatures.is_empty() => {
             let si = signatures[t.choice(signatures.len())];
-            let showable: Vec<String> = match &items[si + 1] {
-                Item::Impl(file) => file
-                    .decls
-                    .iter()
-                    .filter(|d| d.signature_text().is_some())
-                    .map(Decl::key)
-                    .collect(),
-                Item::Sig(_) => panic!("a signature precedes its file"),
-            };
+            let file = items[si + 1].file().expect("a signature precedes its file");
+            // Each declaration it can show, and whether a later file reads it.
+            let showable: Vec<(String, bool)> = file
+                .decls
+                .iter()
+                .filter(|d| d.signature_text().is_some())
+                .map(|d| (d.key(), read_later(&items[si + 2..], file.uid, d)))
+                .collect();
             let Item::Sig(sig) = &mut items[si] else {
                 unreachable!("item {si} is a signature")
             };
             match arm {
+                // Show a declaration it hides, or hide one it shows, as the
+                // tape says where it has both; half the time, of those a
+                // later file reads, if any.
                 16 => {
-                    if !showable.is_empty() {
-                        let key = &showable[t.choice(showable.len())];
-                        match sig.hidden.iter().position(|h| h == key) {
-                            Some(at) => {
-                                sig.hidden.remove(at);
-                            }
-                            None => sig.hidden.push(key.clone()),
+                    let (hidden, shown): (Vec<usize>, Vec<usize>) =
+                        (0..showable.len()).partition(|&k| sig.hidden.contains(&showable[k].0));
+                    let expose = !hidden.is_empty() && (shown.is_empty() || t.flip());
+                    let pool = if expose { hidden } else { shown };
+                    let read_pool: Vec<usize> =
+                        pool.iter().copied().filter(|&k| showable[k].1).collect();
+                    let pool = if !read_pool.is_empty() && t.flip() {
+                        read_pool
+                    } else {
+                        pool
+                    };
+                    if !pool.is_empty() {
+                        let key = showable[pool[t.choice(pool.len())]].0.clone();
+                        if expose {
+                            sig.hidden.retain(|h| *h != key);
+                        } else {
+                            sig.hidden.push(key);
                         }
                     }
                 }
