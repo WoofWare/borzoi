@@ -28,6 +28,7 @@
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::FcsRange as _;
+use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -471,7 +472,8 @@ fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Reso
 }
 
 /// Every range of `file` (folded from `text`) served as a target
-/// ([`served_records`]), in source order, once each: a record `(range, res)`
+/// ([`served_records`]) and inside no other such range, in source order,
+/// once each: a record `(range, res)`
 /// of `file.resolutions()`, of the attribute-type resolutions (which live in
 /// their own map, EX-3 §2(d), but are ordinary occurrences for reference
 /// listing: `[<MyAttr>]` is a use of the attribute type), or of `inferred`'s
@@ -504,16 +506,27 @@ fn matching_in_file(
         return Vec::new();
     }
     // Keyed by range, so a range served as two resolutions of one target
-    // is listed once.
-    let matches: BTreeSet<(TextSize, TextSize)> = served_records(file, inferred, text)
+    // is listed once; ordered by start, and of two starting together the
+    // longer first.
+    let matches: BTreeSet<(TextSize, Reverse<TextSize>)> = served_records(file, inferred, text)
         .into_iter()
         .filter(|(_, res)| is_target(*res))
-        .map(|(range, _)| (range.start(), range.end()))
+        .map(|(range, _)| (range.start(), Reverse(range.end())))
         .collect();
-    matches
-        .into_iter()
-        .map(|(start, end)| TextRange::new(start, end))
-        .collect()
+    // A range inside another served as the target is the same use, served
+    // under its last name too (a static member's path, whose last name
+    // inference serves at the byte an adjacent operator's deferral claims
+    // from the resolver): the outer range lists it. In this order a range is
+    // inside an earlier one exactly when an earlier one ends at or past it.
+    let mut furthest_end: Option<TextSize> = None;
+    let mut outermost = Vec::new();
+    for (start, Reverse(end)) in matches {
+        if furthest_end.is_none_or(|furthest| end > furthest) {
+            outermost.push(TextRange::new(start, end));
+            furthest_end = Some(end);
+        }
+    }
+    outermost
 }
 
 /// Single-file fallback: parse the buffer in isolation. Resolves locals /

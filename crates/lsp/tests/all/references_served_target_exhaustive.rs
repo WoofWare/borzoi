@@ -10,9 +10,14 @@
 //! - **A decline is empty.** Where the served answer is a deferral or
 //!   `Unresolved`, references answers `[]` in both declaration modes.
 //! - **The target is the served answer.** Where the served answer is a target
-//!   (`(range, resolution)`, any other resolution), the locations include
-//!   the cursor's own `range` — none of the fixtures holds a named-argument
+//!   (`(range, resolution)`, any other resolution), a location holds the
+//!   cursor's own `range` — none of the fixtures holds a named-argument
 //!   label, the one place the handler declines a target.
+//! - **An occurrence is listed once.** No two locations of an answer
+//!   overlap: where one use is served as the target under a range and under
+//!   a range inside it (a static member's whole path, and its last name at
+//!   a byte an adjacent operator's deferral hands to inference), the answer
+//!   lists the outer one.
 //! - **Every location is served as the target.** Each location `(file, R)`
 //!   has a byte in `R` at which the served answer is `(R, res)` with `res`
 //!   the cursor's target, compared by the project-wide identity a type takes
@@ -99,6 +104,17 @@ const FIXTURES: &[Fixture] = &[
             ),
         ],
         targets: &[("entity", 1), ("item", 12), ("local", 2), ("member", 3)],
+    },
+    // A static member's path glued to an operator: the resolver serves the
+    // whole path, and at its last byte, where the operator's deferral is the
+    // smallest record, inference serves the member's own name.
+    Fixture {
+        name: "a member path glued to an operator",
+        files: &[(
+            "Lib.fs",
+            "module M\nlet a = System.GC.KeepAlive(*)\nlet b = System.GC.KeepAlive 1\n",
+        )],
+        targets: &[("entity", 1), ("item", 2), ("member", 1)],
     },
     // A name of a two-byte character between operators, whose use no cursor
     // is served (the operators claim both its ends, and its one inner byte
@@ -367,11 +383,26 @@ fn references_serve_the_served_target_at_every_cursor() {
                     }
                     continue;
                 }
-                let own = (file, (usize::from(range.start()), usize::from(range.end())));
-                if !with.contains(&own) {
+                let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+                if !with
+                    .iter()
+                    .any(|&(other, (s, e))| other == file && s <= start && end <= e)
+                {
                     failures.push(format!(
-                        "{at}: served {res:?} at {own:?}, which the answer {with:?} lacks"
+                        "{at}: served {res:?} at {:?}, which no location of the answer {with:?} holds",
+                        (file, (start, end))
                     ));
+                }
+                for pair in with.windows(2) {
+                    let [(a_file, (_, a_end)), (b_file, (b_start, _))] = pair else {
+                        unreachable!("windows of two");
+                    };
+                    if a_file == b_file && b_start < a_end {
+                        failures.push(format!(
+                            "{at}: the locations {:?} and {:?} overlap, one occurrence listed twice",
+                            pair[0], pair[1]
+                        ));
+                    }
                 }
                 let target = key(&resolved, file, res);
                 for &(other, (start, end)) in &with {
