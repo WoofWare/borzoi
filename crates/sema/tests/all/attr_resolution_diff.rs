@@ -1295,3 +1295,140 @@ fn cross_file_auto_open_defers_only_its_names() {
         at("Literal")
     );
 }
+
+/// How one attribute candidate's lookup comes out, and the in-file
+/// declarations that make it come out that way. The suffixed candidate is
+/// `FooAttribute`, the written one `Foo`; each fragment declares only its own
+/// candidate's name, so the two are set independently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CandidateState {
+    /// An in-file attribute class of the name: the candidate commits it.
+    Found,
+    /// Nothing anywhere of the name: the candidate proves there is none.
+    Absent,
+    /// Something of the name the candidate cannot pin: it declines.
+    Unknown,
+}
+
+/// What the resolver records at the written attribute name's range.
+#[derive(Clone, Copy, Debug)]
+enum Recorded {
+    /// [`Resolution::Local`] of the in-file type declared with this name, and
+    /// no decline site.
+    Local(&'static str),
+    /// No attribute resolution and no decline site.
+    Nothing,
+    /// [`Resolution::Deferred`] and this decline site.
+    Declined(borzoi_sema::DeclineSite),
+}
+
+/// The suffix-first candidate walk (`[<Foo>]` tries `FooAttribute`, then
+/// `Foo`) over every pair of candidate outcomes, each reached through real
+/// resolution of F# source. A found suffixed candidate wins whatever the
+/// written one does; an unknown suffixed candidate declines with its own site
+/// and the written one is never consulted; only a suffixed candidate proved
+/// absent lets the written one answer.
+#[test]
+fn attribute_candidates_compose_suffixed_then_written() {
+    use CandidateState::{Absent, Found, Unknown};
+    use borzoi_sema::{DeclineCause, DeclineSite, DeclineTier};
+
+    // An exception occupies the type namespace, and the in-file type table
+    // does not index it: the walk's project-type shadow guard declines at the
+    // root tier.
+    let suffixed_unknown = DeclineSite {
+        cause: DeclineCause::ProjectTypePathShadow,
+        tier: DeclineTier::Root,
+    };
+    // A generic in-file type at arity 0: FCS's attribute lookup is arity-0 and
+    // would look past it, which the walk declines to model.
+    let written_unknown = DeclineSite {
+        cause: DeclineCause::InFileArityMismatch,
+        tier: DeclineTier::PreWalk,
+    };
+
+    let suffixed_fragment = |s: CandidateState| match s {
+        Found => "type FooAttribute() =\n    inherit System.Attribute()\n\n",
+        Absent => "",
+        Unknown => "exception FooAttribute of string\n\n",
+    };
+    let written_fragment = |s: CandidateState| match s {
+        Found => "type Foo() =\n    inherit System.Attribute()\n\n",
+        Absent => "",
+        Unknown => "type Foo<'T>() =\n    inherit System.Attribute()\n\n",
+    };
+
+    let table: [(CandidateState, CandidateState, Recorded); 9] = [
+        (Found, Found, Recorded::Local("FooAttribute")),
+        (Found, Absent, Recorded::Local("FooAttribute")),
+        (Found, Unknown, Recorded::Local("FooAttribute")),
+        (Absent, Found, Recorded::Local("Foo")),
+        (Absent, Absent, Recorded::Nothing),
+        (Absent, Unknown, Recorded::Declined(written_unknown)),
+        (Unknown, Found, Recorded::Declined(suffixed_unknown)),
+        (Unknown, Absent, Recorded::Declined(suffixed_unknown)),
+        (Unknown, Unknown, Recorded::Declined(suffixed_unknown)),
+    ];
+    let states = [Found, Absent, Unknown];
+    for s in states {
+        for w in states {
+            assert_eq!(
+                table
+                    .iter()
+                    .filter(|(ts, tw, _)| (*ts, *tw) == (s, w))
+                    .count(),
+                1,
+                "the table names the cell (suffixed {s:?}, written {w:?}) exactly once"
+            );
+        }
+    }
+
+    let env = fsharp_core_env();
+    let mut reached = 0;
+    for (suffixed, written, expected) in table {
+        let src = format!(
+            "module Test\n\n{}{}[<Foo>]\nlet x = 1\n",
+            suffixed_fragment(suffixed),
+            written_fragment(written)
+        );
+        let rf = resolve(&src, &env);
+        let start = src.find("[<Foo>]").expect("attribute in src") + 2;
+        let range = TextRange::new(
+            u32::try_from(start).unwrap().into(),
+            u32::try_from(start + "Foo".len()).unwrap().into(),
+        );
+        let cell = format!("(suffixed {suffixed:?}, written {written:?}) in {src:?}");
+        let resolution = rf.attribute_resolution_at(range);
+        let site = rf.decline_site(range);
+        match expected {
+            Recorded::Local(name) => {
+                let Some(Resolution::Local(id)) = resolution else {
+                    panic!("{cell}: expected the in-file `{name}`, got {resolution:?}");
+                };
+                let def = rf.def(id).range;
+                assert_eq!(
+                    &src[usize::from(def.start())..usize::from(def.end())],
+                    name,
+                    "{cell}: committed the wrong in-file type"
+                );
+                assert_eq!(site, None, "{cell}: a commit records no decline site");
+            }
+            Recorded::Nothing => {
+                assert_eq!(resolution, None, "{cell}: expected no resolution");
+                assert_eq!(site, None, "{cell}: expected no decline site");
+            }
+            Recorded::Declined(expected_site) => {
+                assert!(
+                    matches!(resolution, Some(Resolution::Deferred(_))),
+                    "{cell}: expected a deferral, got {resolution:?}"
+                );
+                assert_eq!(site, Some(expected_site), "{cell}: wrong decline site");
+            }
+        }
+        // The committed answer agrees with FCS's wherever we commit one.
+        let commits = usize::from(matches!(expected, Recorded::Local(_)));
+        assert_attrs_match_fcs_with(&src, &env, commits, true);
+        reached += 1;
+    }
+    assert_eq!(reached, 9, "every cell of the table was resolved");
+}

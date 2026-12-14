@@ -302,6 +302,7 @@ dependencies = [
  "borzoi-sema",
  "borzoi-spawn",
  "borzoi-stats",
+ "borzoi-verdict",
  "ena",
  "foldhash",
  "proc-macro2",
