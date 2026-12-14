@@ -214,11 +214,12 @@ fn project_references(
         docs,
         ..
     } = state;
-    let Some((resolved, _env)) =
+    let Some(prefix) =
         semantic.resolved_prefix_and_env_watched(&project, usize::MAX, workspace, docs, watch)?
     else {
         return Ok(None);
     };
+    let resolved = Arc::clone(prefix.resolved());
     let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
     else {
         return Ok(None);
@@ -244,7 +245,10 @@ fn project_references(
     // use's index into one env; and from the parses read after it, so the
     // cursor's index and every location's text are the ones it folded.
     let (resolved, inferred) = match inferred {
-        Some((resolved, _env, inferred)) => (resolved, Some(inferred)),
+        Some(inferred) => (
+            Arc::clone(inferred.prefix().resolved()),
+            Some(Arc::clone(inferred.inferred())),
+        ),
         None => (resolved, None),
     };
     let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?

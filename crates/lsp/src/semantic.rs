@@ -186,8 +186,15 @@ impl ReferencedAssemblyProjection {
 /// ([`Self::new`]), so `files()[i]`, `paths()[i]` and `texts()[i]` are always
 /// the same Compile item. [`Self::index_of`] is the one answer to which entry
 /// a path names.
+///
+/// One build's entries are shared behind one [`Arc`], so a clone is a handle
+/// onto the same parses, not a copy of them.
 #[derive(Debug, Clone)]
-pub struct ProjectParses {
+pub struct ProjectParses(Arc<ParsedEntries>);
+
+/// The entries of a [`ProjectParses`], in Compile order.
+#[derive(Debug)]
+struct ParsedEntries {
     files: Vec<ProjectFile>,
     paths: Vec<PathBuf>,
     texts: Vec<Arc<str>>,
@@ -232,34 +239,34 @@ impl ProjectParses {
             paths.push(path);
             texts.push(text);
         }
-        ProjectParses {
+        ProjectParses(Arc::new(ParsedEntries {
             files,
             paths,
             texts,
-        }
+        }))
     }
 
     pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
+        self.0.files.is_empty()
     }
 
     pub fn len(&self) -> usize {
-        self.files.len()
+        self.0.files.len()
     }
 
     /// Each entry's parse, in Compile order.
     pub fn files(&self) -> &[ProjectFile] {
-        &self.files
+        &self.0.files
     }
 
     /// Each entry's absolute path, in Compile order.
     pub fn paths(&self) -> &[PathBuf] {
-        &self.paths
+        &self.0.paths
     }
 
     /// Each entry's text, in Compile order.
     pub fn texts(&self) -> &[Arc<str>] {
-        &self.texts
+        &self.0.texts
     }
 
     /// The first entry whose path names `path`: both sides normalised
@@ -269,7 +276,7 @@ impl ProjectParses {
     /// request finds a project's `Lib.fs` entry on macOS and Windows.
     pub fn index_of(&self, path: &Path) -> Option<usize> {
         let target = lexically_normalize(path);
-        self.paths
+        self.paths()
             .iter()
             .position(|p| paths_equal(&lexically_normalize(p), &target))
     }
@@ -486,8 +493,10 @@ pub struct SemanticState {
     /// against**. `Resolution::Entity` / `Resolution::Member` handles index into
     /// that env, and a re-fetched env can differ (a recovered C# sidecar DLL can
     /// sort earlier, shifting handles), so a consumer classifying those handles
-    /// must use *this* env — see [`Self::resolved_project_and_env_for`].
-    resolved_projects: HashMap<ProjectId, (Arc<ResolvedProject>, Arc<AssemblyEnv>)>,
+    /// must use *this* env — see [`Self::resolved_project_and_env_for`]. And
+    /// stored with the parses it was folded over, so a reader of an item's
+    /// resolution finds the item in those parses ([`ResolvedPrefix`]).
+    resolved_projects: HashMap<ProjectId, ResolvedPrefix>,
     /// Per-project inference fold over the deepest resolved prefix inferred so
     /// far ([`Self::inferred_prefix_for`]). Never served stale — every hit
     /// re-checks the resolved files and env by pointer — and kept across edits
@@ -862,7 +871,7 @@ impl SemanticState {
         self.assembly_envs
             .retain(|_, entry| !Arc::ptr_eq(&entry.cached.env, env));
         self.resolved_projects
-            .retain(|_, (_, folded)| !Arc::ptr_eq(folded, env));
+            .retain(|_, prefix| !Arc::ptr_eq(&prefix.env, env));
         self.inferred_projects
             .retain(|_, cached| !Arc::ptr_eq(&cached.env, env));
         self.prev_resolved
@@ -1729,6 +1738,7 @@ impl SemanticState {
             docs,
             &Watch::unwatched(),
         ))
+        .map(|prefix| (prefix.resolved, prefix.env))
     }
 
     /// [`Self::resolved_prefix_and_env_for`], stopping at a checkpoint once
@@ -1763,7 +1773,7 @@ impl SemanticState {
         let cached_files = self
             .resolved_projects
             .get(&key)
-            .map_or(0, |(resolved, _env)| resolved.len());
+            .map_or(0, |prefix| prefix.resolved.len());
         lookup_span.record("cached_files", cached_files as i64);
 
         // Fast path — **before any `Workspace`/SDK probing**. `dotnet_root_for_project`
@@ -1783,15 +1793,15 @@ impl SemanticState {
                 .saturating_add(1)
                 .min(cached.parses.files().len());
             lookup_span.record("requested_files", want_len as i64);
-            if let Some((resolved, env)) = self.resolved_projects.get(&key)
-                && resolved.len() >= want_len
+            if let Some(prefix) = self.resolved_projects.get(&key)
+                && prefix.resolved.len() >= want_len
             {
-                let (resolved, env) = (Arc::clone(resolved), Arc::clone(env));
-                match self.env_still_served(&env, project, workspace, watch)? {
+                let prefix = prefix.clone();
+                match self.env_still_served(&prefix.env, project, workspace, watch)? {
                     FoldEnv::Served => {
                         lookup_span.record("cache_hit", true);
                         watch.check()?;
-                        return Ok(Some((resolved, env)));
+                        return Ok(Some(prefix));
                     }
                     FoldEnv::Replaced(env, retryable) => replaced = Some((env, retryable)),
                     FoldEnv::Gone => {}
@@ -1959,8 +1969,14 @@ impl SemanticState {
             // fresh Arc every call, so it could never satisfy the `ptr_eq` reuse
             // gate anyway — storing it would only pin a degraded fold's memory.
         } else {
-            self.resolved_projects
-                .insert(key.clone(), (Arc::clone(&resolved), Arc::clone(&env)));
+            self.resolved_projects.insert(
+                key.clone(),
+                ResolvedPrefix {
+                    resolved: Arc::clone(&resolved),
+                    env: Arc::clone(&env),
+                    parses: parses.clone(),
+                },
+            );
             // The incremental base is the **deepest** same-env fold, not
             // necessarily this one: a shallow prefix fold (a semantic-token
             // request for an early file) must not discard a deeper pre-edit base,
@@ -1992,7 +2008,11 @@ impl SemanticState {
             }
             self.drop_env_past_name_cap(&key, &env);
         }
-        Ok(Some((resolved, env)))
+        Ok(Some(ResolvedPrefix {
+            resolved,
+            env,
+            parses,
+        }))
     }
 
     /// Drop `env`, and every fold of `key`'s against it, once its tables
@@ -2042,6 +2062,7 @@ impl SemanticState {
             docs,
             &Watch::unwatched(),
         ))
+        .map(|InferredPrefix { prefix, inferred }| (prefix.resolved, prefix.env, inferred))
     }
 
     /// [`Self::inferred_prefix_for`], stopping at the checkpoints of
@@ -2055,30 +2076,32 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<InferredPrefix>, Superseded> {
-        let Some((resolved, env)) =
+        let Some(prefix) =
             self.resolved_prefix_and_env_watched(project, up_to_index, workspace, docs, watch)?
         else {
             return Ok(None);
         };
         let key = ProjectId::new(project);
+        let ResolvedPrefix {
+            resolved,
+            env,
+            parses,
+        } = &prefix;
         let want = up_to_index.saturating_add(1).min(resolved.len());
         let cached = self
             .inferred_projects
             .get(&key)
-            .filter(|cached| Arc::ptr_eq(&cached.env, &env))
+            .filter(|cached| Arc::ptr_eq(&cached.env, env))
             .map(|cached| Arc::clone(&cached.inferred));
         if let Some(cached) = &cached
-            && cached.shared_prefix(&resolved) >= want
+            && cached.shared_prefix(resolved) >= want
         {
-            return Ok(Some((resolved, env, Arc::clone(cached))));
+            let inferred = Arc::clone(cached);
+            return Ok(Some(InferredPrefix { prefix, inferred }));
         }
-        let Some(files) = self
-            .project_parses
-            .get(&key)
-            .map(|cached| cached.parses.files().to_vec())
-        else {
-            return Ok(None);
-        };
+        // The files the resolved prefix was folded over: inference reads
+        // each file's tree beside its resolution.
+        let files = parses.files();
         // Before the inference: the resolved prefix may have come from the
         // cache, with no checkpoint since the lookup began.
         watch.check()?;
@@ -2088,12 +2111,9 @@ impl SemanticState {
                 // Folded against this very env, so each file whose inputs and
                 // preceding contributions are unchanged carries over.
                 Some(prev) => {
-                    borzoi_sema::infer_project_reusing_with_reuse(&files, &resolved, &env, prev)
+                    borzoi_sema::infer_project_reusing_with_reuse(files, resolved, env, prev)
                 }
-                None => (
-                    borzoi_sema::infer_project(&files, &resolved, &env),
-                    Vec::new(),
-                ),
+                None => (borzoi_sema::infer_project(files, resolved, env), Vec::new()),
             };
             self.last_inference_reused_files = reused.iter().filter(|r| **r).count();
             Arc::new(inferred)
@@ -2101,14 +2121,14 @@ impl SemanticState {
         self.inferred_projects.insert(
             key.clone(),
             CachedInference {
-                env: Arc::clone(&env),
+                env: Arc::clone(env),
                 inferred: Arc::clone(&inferred),
             },
         );
         // Inference publishes its types into the env's type table, which the
         // cap bounds with the name table.
-        self.drop_env_past_name_cap(&key, &env);
-        Ok(Some((resolved, env, inferred)))
+        self.drop_env_past_name_cap(&key, env);
+        Ok(Some(InferredPrefix { prefix, inferred }))
     }
 
     /// The [`ResolvedProject`] for `project` — the env-less view of
@@ -2152,7 +2172,7 @@ impl SemanticState {
     pub fn cached_resolved_len(&self, project: &Path) -> Option<usize> {
         self.resolved_projects
             .get(&ProjectId::new(project))
-            .map(|(resolved, _env)| resolved.len())
+            .map(|prefix| prefix.resolved.len())
     }
 
     /// The number of Compile-order files in the cached inference fold for
@@ -2904,13 +2924,57 @@ fn build_parses(
     Ok(Ok(ProjectParses::new(items)))
 }
 
-/// A Compile prefix resolved, with the env it was resolved against
-/// ([`SemanticState::resolved_prefix_and_env_watched`]).
-pub type ResolvedPrefix = (Arc<ResolvedProject>, Arc<AssemblyEnv>);
+/// A Compile prefix resolved, with the env it was resolved against and the
+/// parses it was folded over ([`SemanticState::resolved_prefix_and_env_watched`]):
+/// `resolved().file(i)` is the resolution of `parses().files()[i]`. The
+/// fields are private to [`crate::semantic`], which makes one only from a
+/// fold and the parses that fold ran over.
+#[derive(Debug, Clone)]
+pub struct ResolvedPrefix {
+    resolved: Arc<ResolvedProject>,
+    env: Arc<AssemblyEnv>,
+    parses: ProjectParses,
+}
 
-/// A Compile prefix resolved and inferred, with the env both ran against
-/// ([`SemanticState::inferred_prefix_watched`]).
-pub type InferredPrefix = (Arc<ResolvedProject>, Arc<AssemblyEnv>, Arc<InferredProject>);
+impl ResolvedPrefix {
+    /// The resolved prefix.
+    pub fn resolved(&self) -> &Arc<ResolvedProject> {
+        &self.resolved
+    }
+
+    /// The env the fold resolved against: the only one its handles index
+    /// into.
+    pub fn env(&self) -> &Arc<AssemblyEnv> {
+        &self.env
+    }
+
+    /// The parses the fold ran over: the whole Compile list, of which
+    /// [`Self::resolved`] covers a prefix.
+    pub fn parses(&self) -> &ProjectParses {
+        &self.parses
+    }
+}
+
+/// A Compile prefix resolved and inferred, with the env both ran against and
+/// the parses both read ([`SemanticState::inferred_prefix_watched`]).
+#[derive(Debug, Clone)]
+pub struct InferredPrefix {
+    prefix: ResolvedPrefix,
+    inferred: Arc<InferredProject>,
+}
+
+impl InferredPrefix {
+    /// The resolved prefix this inference ran over.
+    pub fn prefix(&self) -> &ResolvedPrefix {
+        &self.prefix
+    }
+
+    /// The inferred prefix: it covers the files [`ResolvedPrefix::resolved`]
+    /// does.
+    pub fn inferred(&self) -> &Arc<InferredProject> {
+        &self.inferred
+    }
+}
 
 /// An [`AssemblyEnv`] and the reference-DLL list it was built from: one
 /// resolution's two outputs, cached as one value so nothing can pair a
