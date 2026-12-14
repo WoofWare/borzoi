@@ -32,7 +32,7 @@ use borzoi_sema::{
     SemanticClass,
 };
 
-use super::{ProjectParses, SemanticState};
+use super::{InferredPrefix, ProjectParses, SemanticState};
 use crate::inbox::{Superseded, Watch};
 use crate::vfs::Vfs;
 use crate::workspace::Workspace;
@@ -189,7 +189,7 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileResolution>, Superseded> {
-        let Some((resolved, env)) = self.resolved_prefix_and_env_watched(
+        let Some(prefix) = self.resolved_prefix_and_env_watched(
             &located.project,
             located.idx,
             workspace,
@@ -200,8 +200,8 @@ impl SemanticState {
             return Ok(None);
         };
         Ok(Some(FileResolution {
-            resolved,
-            env,
+            resolved: prefix.resolved,
+            env: prefix.env,
             idx: located.idx,
         }))
     }
@@ -215,15 +215,15 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileInference>, Superseded> {
-        let Some((resolved, env, inferred)) =
+        let Some(InferredPrefix { prefix, inferred }) =
             self.inferred_prefix_watched(&located.project, located.idx, workspace, docs, watch)?
         else {
             return Ok(None);
         };
         Ok(Some(FileInference {
             resolution: FileResolution {
-                resolved,
-                env,
+                resolved: prefix.resolved,
+                env: prefix.env,
                 idx: located.idx,
             },
             inferred,
