@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrAnswer, ResidentHostfxr, ask_hostfxr};
+use borzoi::sdk_host::{HOSTFXR_LIBRARY, HostfxrAnswer, ResidentHostfxr, Served, ask_hostfxr};
 
 use crate::common::host_fs;
 use crate::common::hostfxr::{helper, hostfxr_path, real_hostfxr};
@@ -31,27 +31,20 @@ use crate::sdk_host_serve::{
 ///
 /// It runs twice: for the devshell's hostfxr in place, which the server
 /// answers in its own process, and for a link to it outside the verified
-/// layout, which it answers in forks; the server's reaped children say
-/// which way it answered.
+/// layout, which it answers in forks; every answer says which.
 #[test]
 fn the_accelerator_answers_as_a_fresh_helper_does() {
-    use crate::common::hostfxr::{Served, has_reaped_children, real_hostfxr_answered};
-    for path in [Served::InServer, Served::Fork] {
-        let (_dir, scratch) = scratch();
-        let real = real_hostfxr_answered(path, &scratch);
-        let resident = accelerator_answers_as_a_fresh_helper_does(&scratch, &real);
-        let server = resident.server_id().expect("the server is running");
-        assert_eq!(
-            has_reaped_children(server),
-            path == Served::Fork,
-            "{path:?}"
-        );
-    }
+    use crate::common::hostfxr::linked_outside_layout;
+    let (_in_server, here) = scratch();
+    accelerator_answers_as_a_fresh_helper_does(&here, &real_hostfxr(), Served::InServer);
+    let (_in_fork, there) = scratch();
+    let link = linked_outside_layout(&there);
+    accelerator_answers_as_a_fresh_helper_does(&there, &link, Served::InFork);
 }
 
 /// [`the_accelerator_answers_as_a_fresh_helper_does`] over `real`, with
-/// cases under `scratch`; the accelerator, its server still running.
-fn accelerator_answers_as_a_fresh_helper_does(scratch: &Path, real: &Path) -> ResidentHostfxr {
+/// cases under `scratch`, each answer given by `served`'s process.
+fn accelerator_answers_as_a_fresh_helper_does(scratch: &Path, real: &Path, served: Served) {
     let mut rng = Rng(0x5eed_1456);
     let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(scratch);
     for index in 0..CASES {
@@ -73,6 +66,7 @@ fn accelerator_answers_as_a_fresh_helper_does(scratch: &Path, real: &Path) -> Re
     assert_eq!(resident.server_id(), None, "no server before the first ask");
     for (asked, &index) in order.iter().enumerate() {
         let (case, expected) = &cases[index];
+        let before = resident.answered_in_server();
         assert_eq!(
             resident
                 .ask(
@@ -84,9 +78,13 @@ fn accelerator_answers_as_a_fresh_helper_does(scratch: &Path, real: &Path) -> Re
             Ok(expected),
             "ask {asked} (case {index})"
         );
+        assert_eq!(
+            resident.answered_in_server() - before,
+            usize::from(served == Served::InServer),
+            "ask {asked} (case {index}): answered {served:?}?"
+        );
     }
     assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
-    resident
 }
 
 /// A writable copy of the library `of` at `path`, put there by a rename, so
@@ -272,7 +270,7 @@ fn a_server_whose_response_cannot_be_read_is_dropped() {
     recorder.record(0, Some(b"/stale"));
     recorder.record(3, Some(b"valid"));
     let stale = scratch.join("stale");
-    let answer = encode_answer(&recorder.finish(0).unwrap());
+    let answer = encode_answer(Served::InFork, &recorder.finish(0).unwrap());
     std::fs::write(&stale, frame::encode(&answer).unwrap()).unwrap();
     // A request for `/` and `/` is a frame of two one-byte fields
     // (4 + 2 * (4 + 1) bytes).

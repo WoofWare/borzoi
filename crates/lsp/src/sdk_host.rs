@@ -87,7 +87,7 @@ mod verified;
 pub use resident::{ResidentHostfxr, SERVER_ASK};
 
 pub use serve::{
-    CALL_BOUND, REASON_LIMIT, Reply, SERVE_SUBCOMMAND, encode_answer, encode_reason,
+    CALL_BOUND, REASON_LIMIT, Reply, SERVE_SUBCOMMAND, Served, encode_answer, encode_reason,
     encode_request, parse_request, parse_response,
 };
 pub use verified::{answered_in_server, verified_hostfxr_versions};

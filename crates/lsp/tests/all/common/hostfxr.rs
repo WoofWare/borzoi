@@ -77,64 +77,10 @@ pub fn checked(mut env: SdkDiscoveryEnv) -> SdkDiscoveryEnv {
     env
 }
 
-/// Which way a resident server answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Served {
-    /// In its own process (`borzoi::sdk_host::answered_in_server`).
-    InServer,
-    /// In a fork of itself.
-    Fork,
-}
-
-/// The devshell's hostfxr where the server answers for it the `path` way: in
-/// place for [`Served::InServer`], and for [`Served::Fork`] a link to it
-/// under `dir`, outside any `host/fxr/<version>` layout. The predicate
-/// agrees, so a list or layout change that moved either is caught here.
-pub fn real_hostfxr_answered(path: Served, dir: &Path) -> PathBuf {
-    let library = match path {
-        Served::InServer => real_hostfxr(),
-        Served::Fork => {
-            let link = dir.join(borzoi::sdk_host::HOSTFXR_LIBRARY);
-            std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
-            link
-        }
-    };
-    assert_eq!(
-        borzoi::sdk_host::answered_in_server(&hostfxr_path(&library)),
-        path == Served::InServer,
-        "{}",
-        library.display()
-    );
-    library
-}
-
-/// Whether the running process `pid`, a child of this one, has reaped a
-/// child of its own: the kernel's account of its waited-for children
-/// (their elapsed time on macOS, their minor faults on Linux, which a fork
-/// that writes anything incurs).
-pub fn has_reaped_children(pid: u32) -> bool {
-    #[cfg(target_os = "macos")]
-    {
-        unsafe extern "C" {
-            fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
-        }
-        /// `RUSAGE_INFO_V4`, whose struct is a 16-byte UUID followed by `u64`s.
-        const RUSAGE_INFO_V4: i32 = 4;
-        /// `ri_child_elapsed_abstime`'s index among those `u64`s.
-        const RI_CHILD_ELAPSED: usize = 15;
-        let mut rusage = [0u64; 64];
-        // SAFETY: `rusage` is larger than `rusage_info_v4` (37 words).
-        let rc = unsafe { proc_pid_rusage(pid as i32, RUSAGE_INFO_V4, rusage.as_mut_ptr()) };
-        assert_eq!(rc, 0, "the rusage of {pid}");
-        rusage[2 + RI_CHILD_ELAPSED] > 0
-    }
-    #[cfg(target_os = "linux")]
-    {
-        let stat = super::host_fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-        // The fields after the command's closing parenthesis, from `state`;
-        // `cminflt` is the ninth of them (`proc_pid_stat(5)`, field 11).
-        let rest = &stat[stat.rfind(')').expect("a command field") + 1..];
-        let cminflt: u64 = rest.split_whitespace().nth(8).unwrap().parse().unwrap();
-        cminflt > 0
-    }
+/// A link to the devshell's hostfxr at `dir`'s `libhostfxr`, outside any
+/// `host/fxr/<version>` layout, so a server answers for it in forks.
+pub fn linked_outside_layout(dir: &Path) -> PathBuf {
+    let link = dir.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
+    link
 }

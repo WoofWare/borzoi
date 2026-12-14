@@ -241,9 +241,10 @@ mod server {
     use std::fs::File;
     use std::io::{Read, Write};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
-    use std::time::Duration;
 
-    use borzoi::sdk_host::{CALL_BOUND, HostfxrPath, REASON_LIMIT, Recorder, answered_in_server};
+    use borzoi::sdk_host::{
+        CALL_BOUND, HostfxrPath, REASON_LIMIT, Recorder, Served, answered_in_server,
+    };
     use borzoi::spawn::frame;
 
     use super::{RECORDER, ResolveSdk2, keep, load};
@@ -330,11 +331,15 @@ mod server {
         }
     }
 
-    /// The parts of the server's process a call could leave changed that a
-    /// fresh helper's would not carry: its open descriptors and its
-    /// threads. A descriptor left open would, call by call, exhaust the
-    /// process's limit, past which hostfxr's directory listings fail and it
-    /// would answer that no SDK is installed.
+    /// Two parts of the server's process a call could leave changed, which a
+    /// fresh helper's would not carry: its open descriptors and its threads.
+    /// A descriptor left open would, call by call, exhaust the process's
+    /// limit, past which hostfxr's directory listings fail and it would
+    /// answer that no SDK is installed. It does not see the rest of the
+    /// process a call could change: statics, the heap, the working
+    /// directory, the environment and signal dispositions. That a verified
+    /// hostfxr leaves those as they were is what grading it claims
+    /// (`borzoi::sdk_host::verified_hostfxr_versions`).
     #[derive(Debug, PartialEq, Eq)]
     struct Footprint {
         descriptors: Vec<RawFd>,
@@ -379,7 +384,7 @@ mod server {
         // The call's own bound, as a fork's: the timer's `SIGALRM`, at its
         // default disposition, ends the server, whether or not its asker is
         // still there to end it.
-        if !arm_timer(CALL_BOUND) {
+        if !arm_call_timer() {
             return end("the call's timer cannot be armed".to_owned());
         }
         // SAFETY: as in `call`: `resolve` is the exported
@@ -387,12 +392,12 @@ mod server {
         // NUL-terminated strings that outlive the call and a callback of the
         // type it takes; no lock on `RECORDER` is held across it.
         let returned = unsafe { resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep) };
-        if !arm_timer(Duration::ZERO) {
+        if !disarm_timer() {
             return end("the call's timer cannot be disarmed".to_owned());
         }
         let out = match RECORDER.lock() {
             Ok(recorder) => match recorder.finish(returned) {
-                Ok(out) => encode_answer(&out),
+                Ok(out) => encode_answer(Served::InServer, &out),
                 Err(refusal) => encode_reason(refusal.to_string().as_bytes()),
             },
             Err(_) => return end("the values recorded cannot be read".to_owned()),
@@ -516,7 +521,7 @@ mod server {
 
     /// In the fork: close the server's channels and the pipe's read end, so
     /// that only the pipe's write end is open past the standard streams; arm
-    /// its timer ([`arm_timer`]); call `resolve(exe_dir, working_dir, 0,
+    /// its timer ([`arm_call_timer`]); call `resolve(exe_dir, working_dir, 0,
     /// keep)`; write the framed answer [`RECORDER`] encodes (or why there is
     /// none) on the pipe; and exit.
     fn in_fork(
@@ -536,7 +541,7 @@ mod server {
                 // that owns them.
                 unsafe { libc::close(channel) };
             }
-            if !arm_timer(CALL_BOUND) {
+            if !arm_call_timer() {
                 return false;
             }
             // SAFETY: as in `call`: `resolve` is the exported
@@ -546,7 +551,7 @@ mod server {
             let returned = unsafe { resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep) };
             let out = match RECORDER.lock() {
                 Ok(recorder) => match recorder.finish(returned) {
-                    Ok(out) => encode_answer(&out),
+                    Ok(out) => encode_answer(Served::InFork, &out),
                     Err(refusal) => encode_reason(refusal.to_string().as_bytes()),
                 },
                 Err(_) => encode_reason(b"the values recorded cannot be read"),
@@ -559,19 +564,29 @@ mod server {
         unsafe { libc::_exit(status) }
     }
 
-    /// Arm a real-time timer whose `SIGALRM` comes once `after` has passed,
-    /// and, at its default disposition (the server's precondition), ends
-    /// this process; or, for a zero `after`, disarm it. Whether that was
-    /// done.
-    fn arm_timer(after: Duration) -> bool {
+    /// Arm a real-time timer whose `SIGALRM` comes once [`CALL_BOUND`] has
+    /// passed, and, at its default disposition (the server's precondition),
+    /// ends this process. Whether it was armed.
+    fn arm_call_timer() -> bool {
+        set_timer(CALL_BOUND.as_secs(), CALL_BOUND.subsec_micros())
+    }
+
+    /// Disarm the real-time timer. Whether it was disarmed.
+    fn disarm_timer() -> bool {
+        set_timer(0, 0)
+    }
+
+    /// Set the real-time timer to fire once, `seconds` and `micros` from
+    /// now; both zero disarm it. Whether it was set.
+    fn set_timer(seconds: u64, micros: u32) -> bool {
         let timer = libc::itimerval {
             it_interval: libc::timeval {
                 tv_sec: 0,
                 tv_usec: 0,
             },
             it_value: libc::timeval {
-                tv_sec: after.as_secs() as libc::time_t,
-                tv_usec: after.subsec_micros() as libc::suseconds_t,
+                tv_sec: seconds as libc::time_t,
+                tv_usec: micros as libc::suseconds_t,
             },
         };
         // SAFETY: `setitimer` sets this process's own real-time timer from a

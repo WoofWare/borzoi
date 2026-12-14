@@ -28,8 +28,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use borzoi::sdk_host::{
-    CALL_BOUND, HOSTFXR_LIBRARY, HostfxrAnswer, ResidentHostfxr, SERVER_ASK, answered_in_server,
-    ask_hostfxr, verified_hostfxr_versions,
+    CALL_BOUND, HOSTFXR_LIBRARY, HostfxrAnswer, ResidentHostfxr, SERVER_ASK, Served, ask_hostfxr,
+    verified_hostfxr_versions,
 };
 use borzoi_oracle_harness::manifest::{Manifest, check};
 
@@ -47,33 +47,26 @@ const SEEDS: [u64; 2] = [0x5eed_1455, 0x5eed_1513];
 const STEPS: usize = 60;
 
 /// The verified list is exactly the version of the devshell's hostfxr,
-/// once P1 and P2 hold over it: a version reaches the list only by being
-/// graded, and leaves it once it is not. The grading answers in the server
-/// whatever the list says: the devshell's library is asked through a link
-/// to it in a listed version's layout. So regenerating the list, the
-/// command its failure prints, grades the candidate first. Unless the list
-/// is being regenerated, the compiled-in list is the file, and the
-/// devshell's library at its own path is answered in the server.
+/// which P1 and P2 grade in the server's own process: every answer they
+/// take says it was given there ([`Served::InServer`]). A version reaches
+/// the list only by being graded, and leaves it once it is not.
+///
+/// The devshell's library is asked through a link in its own version's
+/// layout, so the list is checked first: a version it does not hold fails
+/// there, printing the command that regenerates it. A regenerated list is
+/// compiled in only on the next build, so until then its new version is
+/// answered in forks and the grading fails; it passes once rebuilt, which
+/// is the grading the list's new line rests on.
 #[test]
 fn the_verified_list_is_the_graded_hostfxr() {
     let real = real_hostfxr();
-    let (_dir, dir) = scratch();
-    let fxr = dir.join("graded").join("host").join("fxr").join(listed());
-    std::fs::create_dir_all(&fxr).unwrap();
-    let linked = fxr.join(HOSTFXR_LIBRARY);
-    std::os::unix::fs::symlink(&real, &linked).unwrap();
-    assert!(answered_in_server(&hostfxr_path(&linked)));
-    for seed in SEEDS {
-        p1(&linked, seed, STEPS).unwrap();
-        p2(&linked, seed, STEPS).unwrap();
-    }
     let graded = real
         .parent()
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
         .expect("the devshell's hostfxr stands in host/fxr/<version>")
         .to_owned();
-    let manifest = Manifest::from_entries([graded]).expect("a version is a manifest entry");
+    let manifest = Manifest::from_entries([graded.clone()]).expect("a version is a manifest entry");
     check(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sdk_host/verified_hostfxr.txt"),
         &manifest,
@@ -86,7 +79,15 @@ fn the_verified_list_is_the_graded_hostfxr() {
             manifest.entries(),
             "the compiled-in list is the file"
         );
-        assert!(answered_in_server(&hostfxr_path(&real)));
+    }
+    let (_dir, dir) = scratch();
+    let fxr = dir.join("graded").join("host").join("fxr").join(&graded);
+    std::fs::create_dir_all(&fxr).unwrap();
+    let linked = fxr.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    for seed in SEEDS {
+        p1(&linked, seed, STEPS, Served::InServer).unwrap();
+        p2(&linked, seed, STEPS, Served::InServer).unwrap();
     }
 }
 
@@ -366,11 +367,17 @@ fn disagreement(
     }
 }
 
+/// Whether `resident`'s last answer was given by `served`'s process, where
+/// it had answered `before` asks in its server's own process before it.
+fn answered_by(resident: &ResidentHostfxr, before: usize, served: Served) -> bool {
+    resident.answered_in_server() - before == usize::from(served == Served::InServer)
+}
+
 /// P1 over `library`, for `steps` generated changes from `seed`: after each,
 /// one server is asked the current question twice and two earlier ones,
-/// each answer equal to a fresh helper's, from one spawn with no fallback.
-/// The first disagreement, if any.
-fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
+/// each answer equal to a fresh helper's and given by `served`'s process,
+/// from one spawn with no fallback. The first disagreement, if any.
+fn p1(library: &Path, seed: u64, steps: usize, served: Served) -> Result<(), Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
@@ -389,7 +396,13 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
         }
         asked.push(current);
         for question in questions {
+            let before = resident.answered_in_server();
             let (ours, fresh) = both(&mut resident, library, &question);
+            if !answered_by(&resident, before, served) {
+                return Err(Failure::Other(format!(
+                    "step {step}, {question:?}: not answered {served:?}"
+                )));
+            }
             if ours != fresh {
                 let what = format!(
                     "step {step}, {question:?}: the server answered {ours:?}, a fresh helper {fresh:?}"
@@ -410,9 +423,10 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
 /// P2 over `library`, for `steps` generated changes from `seed`: after each,
 /// a server with every earlier ask behind it is asked one to three
 /// questions more, then a generated question, which a new server also
-/// answers; the two answers are equal, and each server is one spawn with
-/// no fallback. The first disagreement, if any.
-fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
+/// answers; the two answers are equal, every answer is given by `served`'s
+/// process, and each server is one spawn with no fallback. The first
+/// disagreement, if any.
+fn p2(library: &Path, seed: u64, steps: usize, served: Served) -> Result<(), Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
@@ -421,11 +435,17 @@ fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
         world.perturb(&mut rng);
         for _ in 0..=rng.below(3) {
             let (exe_dir, working) = world.question(&mut rng);
+            let before = storied.answered_in_server();
             let _ = storied.ask(
                 &hostfxr_path(library),
                 &hostfxr_path(&exe_dir),
                 &hostfxr_path(&working),
             );
+            if !answered_by(&storied, before, served) {
+                return Err(Failure::Other(format!(
+                    "step {step}, {exe_dir:?} {working:?}: not answered {served:?}"
+                )));
+            }
         }
         let (exe_dir, working) = world.question(&mut rng);
         let mut new = ResidentHostfxr::new(helper().to_path_buf());
@@ -436,7 +456,13 @@ fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
                 &hostfxr_path(&working),
             )
         };
+        let before = storied.answered_in_server();
         let (ours, theirs) = (ask(&mut storied), ask(&mut new));
+        if !answered_by(&storied, before, served) || !answered_by(&new, 0, served) {
+            return Err(Failure::Other(format!(
+                "step {step}, {exe_dir:?} {working:?}: not answered {served:?}"
+            )));
+        }
         if ours != theirs {
             let what = format!(
                 "step {step}, {exe_dir:?} {working:?}: the storied server answered {ours:?}, \
@@ -622,8 +648,8 @@ const STAND_IN_STEPS: usize = 30;
 fn p1_and_p2_hold_for_a_faithful_stand_in() {
     let (_dir, dir) = scratch();
     let library = installed(&dir, listed(), &viewing(&dir, "faithful"));
-    p1(&library, 1, STAND_IN_STEPS).unwrap();
-    p2(&library, 2, STAND_IN_STEPS).unwrap();
+    p1(&library, 1, STAND_IN_STEPS, Served::InServer).unwrap();
+    p2(&library, 2, STAND_IN_STEPS, Served::InServer).unwrap();
 }
 
 /// A stand-in that keeps each question's first answer fails P1 and P2.
@@ -632,8 +658,8 @@ fn p1_and_p2_catch_a_memoising_stand_in() {
     let (_dir, dir) = scratch();
     let library = installed(&dir, listed(), &viewing(&dir, "memo"));
     let (p1, p2) = (
-        p1(&library, 1, STAND_IN_STEPS),
-        p2(&library, 2, STAND_IN_STEPS),
+        p1(&library, 1, STAND_IN_STEPS, Served::InServer),
+        p2(&library, 2, STAND_IN_STEPS, Served::InServer),
     );
     assert!(matches!(p1, Err(Failure::Mismatch(_))), "{p1:?}");
     assert!(matches!(p2, Err(Failure::Mismatch(_))), "{p2:?}");
@@ -646,8 +672,8 @@ fn p1_and_p2_catch_a_drifting_stand_in() {
     let (_dir, dir) = scratch();
     let library = installed(&dir, listed(), &viewing(&dir, "drift"));
     let (p1, p2) = (
-        p1(&library, 1, STAND_IN_STEPS),
-        p2(&library, 2, STAND_IN_STEPS),
+        p1(&library, 1, STAND_IN_STEPS, Served::InServer),
+        p2(&library, 2, STAND_IN_STEPS, Served::InServer),
     );
     assert!(matches!(p1, Err(Failure::Mismatch(_))), "{p1:?}");
     assert!(matches!(p2, Err(Failure::Mismatch(_))), "{p2:?}");
@@ -692,6 +718,11 @@ fn only_a_listed_layout_is_answered_in_the_server() {
         };
         assert_eq!(first, Ok(named(&expected)), "{library:?}");
         assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+        assert_eq!(
+            resident.answered_in_server(),
+            usize::from(in_server),
+            "{library:?}"
+        );
     }
 }
 
@@ -838,6 +869,7 @@ fn an_idle_server_outlives_its_calls_timer() {
     std::thread::sleep(CALL_BOUND + std::time::Duration::from_secs(1));
     assert_eq!(ask(), Ok(answer));
     assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+    assert_eq!(resident.answered_in_server(), 2);
 }
 
 /// A server that does not respond at all is abandoned at the ask's
@@ -899,4 +931,5 @@ fn the_call_in_the_server_runs_as_the_helper_does() {
         assert_eq!(asked, Ok(named("/ok")));
     }
     assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+    assert_eq!(resident.answered_in_server(), 2);
 }
