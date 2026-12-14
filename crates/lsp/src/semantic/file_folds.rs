@@ -638,7 +638,8 @@ mod tests {
         let lists = every_distinct_list();
         // The depth of the first fold, of the second, and of the inference
         // after it.
-        let depths = [0, 2, usize::MAX];
+        // Every index of a three-item project, and the whole project.
+        let depths = [0, 1, 2, usize::MAX];
         let depth_triples: Vec<(usize, usize, usize)> = depths
             .into_iter()
             .flat_map(|first| depths.into_iter().map(move |second| (first, second)))
