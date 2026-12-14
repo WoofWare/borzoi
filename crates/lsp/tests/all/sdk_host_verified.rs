@@ -63,9 +63,17 @@ fn the_verified_list_is_the_graded_hostfxr() {
     let linked = fxr.join(HOSTFXR_LIBRARY);
     std::os::unix::fs::symlink(&real, &linked).unwrap();
     assert!(answered_in_server(&hostfxr_path(&linked)));
+    let mut census: Census = [0; CHANGES.len()];
     for seed in SEEDS {
-        p1(&linked, seed, STEPS).unwrap();
-        p2(&linked, seed, STEPS).unwrap();
+        for run in [p1(&linked, seed, STEPS), p2(&linked, seed, STEPS)] {
+            for (total, made) in census.iter_mut().zip(run.unwrap()) {
+                *total += made;
+            }
+        }
+    }
+    // Every kind of change was made, and compared after, in the grading.
+    for (kind, made) in CHANGES.iter().zip(census) {
+        assert!(made > 0, "no change of kind {kind:?} was made: {census:?}");
     }
     let graded = real
         .parent()
@@ -93,6 +101,24 @@ fn the_verified_list_is_the_graded_hostfxr() {
 // ============================================================================
 // The generated world
 // ============================================================================
+
+/// The kinds of change [`World::perturb`] makes, by index.
+const CHANGES: [&str; 11] = [
+    "an SDK added",
+    "a directory with no dotnet.dll added",
+    "a listed version removed",
+    "a listed version's dotnet.dll toggled",
+    "a global.json written",
+    "a global.json removed",
+    "sdk swapped for a link to the other install's, or back",
+    "sdk made unreadable, or readable",
+    "a directory named global.json",
+    "a version made a link to another",
+    "a global.json digit rewritten in place",
+];
+
+/// How many changes of each kind a run made, each followed by comparisons.
+type Census = [usize; CHANGES.len()];
 
 /// Two installs, a root that does not exist and the devshell's install, and
 /// a workspace three levels deep, under a scratch directory; and the
@@ -155,9 +181,11 @@ impl World {
         )
     }
 
-    /// Make one generated change. A change that cannot be made (removing
-    /// what is not there) is no change.
-    fn perturb(&self, rng: &mut Rng) {
+    /// Make one generated change, and return its kind (an index into
+    /// [`CHANGES`]) where it was made: one that cannot be (a version to
+    /// remove where none is listed, inside an unreadable `sdk`) is none, and
+    /// is not counted.
+    fn perturb(&self, rng: &mut Rng) -> Option<usize> {
         use std::os::unix::fs::PermissionsExt;
         let install = rng.pick(&self.installs).clone();
         let other = if install == self.installs[0] {
@@ -170,34 +198,53 @@ impl World {
         let level = rng.pick(&self.levels).clone();
         let global_json = level.join("global.json");
         let is_dir = |path: &Path| host_fs::symlink_metadata(path).is_ok_and(|m| m.is_dir());
-        let _ = match rng.below(12) {
+        // The entries `sdk` lists now, and those that are directories (not
+        // links), so a change aimed at an existing version finds one.
+        let listed: Vec<PathBuf> = host_fs::read_dir(&sdk)
+            .map(|entries| entries.filter_map(|e| e.ok()).map(|e| e.path()).collect())
+            .unwrap_or_default();
+        let dirs: Vec<PathBuf> = listed.iter().filter(|p| is_dir(p)).cloned().collect();
+        let kind = rng.below(CHANGES.len());
+        let made = match kind {
             0 => std::fs::create_dir_all(sdk.join(version))
                 .and_then(|()| std::fs::write(sdk.join(version).join("dotnet.dll"), "")),
             1 => std::fs::create_dir_all(sdk.join(version)),
-            2 => std::fs::remove_dir_all(sdk.join(version))
-                .or_else(|_| std::fs::remove_file(sdk.join(version))),
-            3 => {
-                let dll = sdk.join(version).join("dotnet.dll");
-                if host_fs::symlink_metadata(&dll).is_ok() {
-                    std::fs::remove_file(dll)
-                } else {
-                    std::fs::write(dll, "")
+            2 => match listed.as_slice() {
+                [] => return None,
+                listed => {
+                    let gone = rng.pick(listed);
+                    if is_dir(gone) {
+                        std::fs::remove_dir_all(gone)
+                    } else {
+                        std::fs::remove_file(gone)
+                    }
                 }
-            }
-            4 | 5 => {
+            },
+            3 => match dirs.as_slice() {
+                [] => return None,
+                dirs => {
+                    let dll = rng.pick(dirs).join("dotnet.dll");
+                    if host_fs::symlink_metadata(&dll).is_ok() {
+                        std::fs::remove_file(dll)
+                    } else {
+                        std::fs::write(dll, "")
+                    }
+                }
+            },
+            4 => {
                 if is_dir(&global_json) {
                     let _ = std::fs::remove_dir(&global_json);
                 }
                 std::fs::write(&global_json, self.global_json(rng))
             }
-            6 => {
+            5 => {
                 if is_dir(&global_json) {
                     std::fs::remove_dir(&global_json)
                 } else {
                     std::fs::remove_file(&global_json)
                 }
             }
-            7 => {
+            6 => {
                 // The install's `sdk` swapped for a link to the other's, or back.
                 let kept = install.join("sdk.kept");
                 if host_fs::symlink_metadata(&kept).is_ok() {
@@ -207,36 +254,42 @@ impl World {
                         .and_then(|()| std::os::unix::fs::symlink(other.join("sdk"), &sdk))
                 }
             }
-            8 => {
+            7 => {
                 let mode = host_fs::symlink_metadata(&sdk).map(|m| m.permissions().mode() & 0o777);
                 let next = if mode.ok() == Some(0o755) { 0 } else { 0o755 };
                 std::fs::set_permissions(&sdk, std::fs::Permissions::from_mode(next))
             }
-            9 => {
+            8 => {
                 let _ = std::fs::remove_file(&global_json);
-                std::fs::create_dir_all(&global_json)
+                std::fs::create_dir(&global_json)
             }
-            10 => {
+            9 => {
                 // A version that is a link to another version's directory.
-                let target = sdk.join(rng.pick(VERSIONS));
+                let others: Vec<&str> =
+                    VERSIONS.iter().copied().filter(|v| *v != version).collect();
+                let target = sdk.join(rng.pick(&others));
                 let _ = std::fs::remove_dir_all(sdk.join(version));
                 let _ = std::fs::remove_file(sdk.join(version));
                 std::os::unix::fs::symlink(target, sdk.join(version))
             }
             _ => {
-                // A digit of a `global.json` rewritten in place, its length kept.
-                match host_fs::read(&global_json) {
-                    Ok(mut bytes) if !bytes.is_empty() => {
-                        let at = rng.below(bytes.len());
-                        if bytes[at].is_ascii_digit() {
-                            bytes[at] = b'0' + rng.below(10) as u8;
-                        }
-                        std::fs::write(&global_json, bytes)
-                    }
-                    _ => Ok(()),
+                // A digit of a `global.json` rewritten in place to another,
+                // its length kept.
+                let Ok(mut bytes) = host_fs::read(&global_json) else {
+                    return None;
+                };
+                let digits: Vec<usize> = (0..bytes.len())
+                    .filter(|&i| bytes[i].is_ascii_digit())
+                    .collect();
+                if digits.is_empty() {
+                    return None;
                 }
+                let at = *rng.pick(&digits);
+                bytes[at] = b'0' + (bytes[at] - b'0' + 1 + rng.below(9) as u8) % 10;
+                std::fs::write(&global_json, bytes)
             }
         };
+        made.ok().map(|()| kind)
     }
 
     /// A generated `global.json`: malformed, empty, a null `sdk`, search
@@ -346,14 +399,17 @@ fn disagreement(
 /// one server is asked the current question twice and two earlier ones,
 /// each answer equal to a fresh helper's, from one spawn with no fallback.
 /// The first disagreement, if any.
-fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
+fn p1(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
     let mut resident = ResidentHostfxr::new(helper().to_path_buf());
     let mut asked = Vec::new();
+    let mut census: Census = [0; CHANGES.len()];
     for step in 0..steps {
-        world.perturb(&mut rng);
+        if let Some(kind) = world.perturb(&mut rng) {
+            census[kind] += 1;
+        }
         asked.push(world.question(&mut rng));
         let mut questions = vec![asked[asked.len() - 1].clone(); 2];
         for _ in 0..2 {
@@ -375,7 +431,7 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
             )));
         }
     }
-    Ok(())
+    Ok(census)
 }
 
 /// P2 over `library`, for `steps` generated changes from `seed`: after each,
@@ -383,13 +439,16 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
 /// questions more, then a generated question, which a new server also
 /// answers; the two answers are equal, and each server is one spawn with
 /// no fallback. The first disagreement, if any.
-fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
+fn p2(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
     let mut storied = ResidentHostfxr::new(helper().to_path_buf());
+    let mut census: Census = [0; CHANGES.len()];
     for step in 0..steps {
-        world.perturb(&mut rng);
+        if let Some(kind) = world.perturb(&mut rng) {
+            census[kind] += 1;
+        }
         for _ in 0..=rng.below(3) {
             let (exe_dir, working) = world.question(&mut rng);
             let _ = storied.ask(
@@ -424,7 +483,7 @@ fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
             }
         }
     }
-    Ok(())
+    Ok(census)
 }
 
 // ============================================================================
