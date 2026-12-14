@@ -20,7 +20,10 @@
 //! A generator (`common::edit_script`, shared with the inference differential)
 //! produces a fixed set of cross-referencing files and a sequence of edits
 //! (body tweaks, added/removed declarations, attribute and `[<AutoOpen>]`
-//! toggles, new union types). Each edit yields a new snapshot; the harness folds
+//! toggles, new union types, header-form changes). Each file sits at its own
+//! path, with the qualified name of file that path and its header give it, so
+//! a headerless file has the implicit module the cold fold shadows. Each edit
+//! yields a new snapshot; the harness folds
 //! the sequence incrementally — reusing a file's parse tree verbatim (a syntax
 //! handle clone, preserving *identity*, exactly as the LSP's stage-1 parse cache
 //! does) whenever its source text is unchanged — and asserts the incremental
@@ -36,12 +39,15 @@ use std::sync::Arc;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
-    AssemblyEnv, Resolution, resolve_project, resolve_project_incremental,
-    resolve_project_incremental_with_reuse,
+    AssemblyEnv, ProjectFile, Resolution, SourceFile, SyntaxRecovery, qualified_names,
+    resolve_project, resolve_project_files, resolve_project_files_incremental,
+    resolve_project_incremental, resolve_project_incremental_with_reuse,
 };
 use proptest::prelude::*;
 
-use crate::common::edit_script::{Scenario, generate, impl_file, seeded_tape};
+use crate::common::edit_script::{
+    HEADERS, Header, Scenario, generate, impl_file, seeded_tape, source_paths,
+};
 
 // ============================================================================
 // The differential
@@ -79,6 +85,41 @@ impl Tally {
     }
 }
 
+/// The Compile list of a generated project's `sources`, each at its
+/// [`source_path`] with the qualified name of file that path and its header
+/// give it. A source equal to the one `prev` held at its index keeps `prev`'s
+/// tree instance, as the LSP's parse cache does.
+fn compile_list(sources: &[String], prev: Option<(&[String], &[ProjectFile])>) -> Vec<ProjectFile> {
+    let parsed: Vec<(SourceFile, SyntaxRecovery)> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, src)| match prev {
+            Some((prev_sources, prev_files)) if prev_sources.get(i) == Some(src) => {
+                (prev_files[i].file.clone(), prev_files[i].recovery.clone())
+            }
+            _ => {
+                let p = parse(src);
+                assert!(
+                    p.errors.is_empty(),
+                    "generator emitted un-parseable source:\n{src}\nerrors: {:?}",
+                    p.errors
+                );
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
+                    recovery,
+                )
+            }
+        })
+        .collect();
+    let trees: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
+    parsed
+        .into_iter()
+        .zip(qualified_names(&trees, &source_paths(sources.len())))
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+        .collect()
+}
+
 /// Fold `scenario`'s snapshots incrementally and assert each step equals a cold
 /// fold. Files whose source text is unchanged between snapshots are reused as
 /// the *same* parse-tree instance (a clone), so the incremental fold's identity
@@ -92,28 +133,18 @@ fn check(scenario: &Scenario) -> Result<Tally, TestCaseError> {
     let snaps = &scenario.snapshots;
 
     let mut prev_sources = snaps[0].clone();
-    let mut prev_files: Vec<ImplFile> = prev_sources.iter().map(|s| impl_file(s)).collect();
-    let mut prev = resolve_project(&prev_files, &env);
+    let mut prev_files = compile_list(&prev_sources, None);
+    let mut prev = resolve_project_files(&prev_files, &env);
     let mut tally = Tally::default();
 
     for (k, sources) in snaps.iter().enumerate().skip(1) {
         // Reuse the previous tree instance where text is unchanged (parse-cache
         // hit), fresh-parse where it changed.
-        let new_files: Vec<ImplFile> = sources
-            .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                if *s == prev_sources[i] {
-                    prev_files[i].clone()
-                } else {
-                    impl_file(s)
-                }
-            })
-            .collect();
+        let new_files = compile_list(sources, Some((&prev_sources, &prev_files)));
 
         let (incr, reused) =
-            resolve_project_incremental_with_reuse(&prev_files, &prev, &new_files, &env);
-        let cold = resolve_project(&new_files, &env);
+            resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
+        let cold = resolve_project_files(&new_files, &env);
 
         if incr != cold {
             let diff = (0..incr.len().max(cold.len()))
@@ -175,29 +206,22 @@ fn check(scenario: &Scenario) -> Result<Tally, TestCaseError> {
 /// here on any file with a declaration after the edit point.)
 fn check_body_edit_reuses_all_others(base: &[String]) -> Result<(), TestCaseError> {
     let env = AssemblyEnv::default();
-    let base_files: Vec<ImplFile> = base.iter().map(|s| impl_file(s)).collect();
-    let prev = resolve_project(&base_files, &env);
+    let base_files = compile_list(base, None);
+    let prev = resolve_project_files(&base_files, &env);
 
     for i in 0..base.len() {
-        let edited = format!("// edit {i}\n{}", base[i]);
+        let mut edited = base.to_vec();
+        edited[i] = format!("// edit {i}\n{}", base[i]);
         // Reuse the same tree instance for every unchanged file (parse-cache hit);
         // fresh-parse only the commented one.
-        let new_files: Vec<ImplFile> = (0..base.len())
-            .map(|j| {
-                if j == i {
-                    impl_file(&edited)
-                } else {
-                    base_files[j].clone()
-                }
-            })
-            .collect();
+        let new_files = compile_list(&edited, Some((base, &base_files)));
 
         let (incr, reused) =
-            resolve_project_incremental_with_reuse(&base_files, &prev, &new_files, &env);
+            resolve_project_files_incremental(&base_files, &prev, &new_files, &env);
 
         // Sanity: whatever it reuses, the result still matches a cold fold.
         prop_assert!(
-            incr == resolve_project(&new_files, &env),
+            incr == resolve_project_files(&new_files, &env),
             "incremental != batch when a comment is prepended to file {i}"
         );
 
@@ -242,16 +266,17 @@ proptest! {
     ) {
         let env = AssemblyEnv::default();
         let sources = &generate(nums).snapshots[0];
-        let files: Vec<ImplFile> = sources.iter().map(|s| impl_file(s)).collect();
-        let full = resolve_project(&files, &env);
+        let files = compile_list(sources, None);
+        let full = resolve_project_files(&files, &env);
         for m in 0..=files.len() {
-            let prefix = resolve_project(&files[..m], &env);
+            let prefix = resolve_project_files(&files[..m], &env);
             prop_assert_eq!(prefix.len(), m);
             for k in 0..m {
                 prop_assert_eq!(
                     prefix.file(k),
                     full.file(k),
-                    "resolve_project(&files[..{}]).file({}) != resolve_project(&files).file({})",
+                    "resolve_project_files(&files[..{}]).file({}) != \
+                     resolve_project_files(&files).file({})",
                     m,
                     k,
                     k,
@@ -301,6 +326,129 @@ fn generator_exercises_suffix_reuse() {
     assert!(
         total.suffix_reused_earlier_types > 0,
         "no file naming an earlier file's type was reused after a recomputed one: {total:?}"
+    );
+}
+
+/// One header edit the generator made, as [`generator_changes_every_header_form`]
+/// counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct HeaderEdit {
+    from: Header,
+    to: Header,
+    /// The edited file declares nothing, so its surface is its header's alone.
+    declares_nothing: bool,
+    /// A later file of the edited snapshot spells `M{uid}.`, reading what the
+    /// edited file's header form makes of its module name.
+    read_later: bool,
+}
+
+/// The generator changes a file between every ordered pair of header forms,
+/// for a file that declares something and for one that declares nothing, each
+/// with and without a later file reading it, over the seeds
+/// [`generator_exercises_suffix_reuse`] folds. A declaration-free file
+/// contributes the same surface headerless and under `namespace global`, so
+/// such an edit with a later reader is one where only what the fold reads of
+/// the Compile slot tells the two snapshots apart; if the generator stopped
+/// producing one, `incremental_equals_batch` would stop seeing that slot input.
+#[test]
+fn generator_changes_every_header_form() {
+    let mut seen: std::collections::HashMap<HeaderEdit, usize> = std::collections::HashMap::new();
+    for seed in 0..3000u64 {
+        let scenario = generate(seeded_tape(seed));
+        for (k, pair) in scenario.models.windows(2).enumerate() {
+            let after_sources = &scenario.snapshots[k + 1];
+            for (i, (before, after)) in pair[0].iter().zip(&pair[1]).enumerate() {
+                if before.header != after.header {
+                    assert_eq!(
+                        before.declares_nothing(),
+                        after.declares_nothing(),
+                        "a header edit changes only the header"
+                    );
+                    let spelled = format!("M{}.", after.uid);
+                    let edit = HeaderEdit {
+                        from: before.header,
+                        to: after.header,
+                        declares_nothing: before.declares_nothing(),
+                        read_later: after_sources[i + 1..]
+                            .iter()
+                            .any(|src| src.contains(&spelled)),
+                    };
+                    *seen.entry(edit).or_default() += 1;
+                }
+            }
+        }
+    }
+    let missing: Vec<HeaderEdit> = HEADERS
+        .into_iter()
+        .flat_map(|from| HEADERS.into_iter().map(move |to| (from, to)))
+        .filter(|(from, to)| from != to)
+        .flat_map(|(from, to)| {
+            [false, true].into_iter().flat_map(move |declares_nothing| {
+                [false, true].map(|read_later| HeaderEdit {
+                    from,
+                    to,
+                    declares_nothing,
+                    read_later,
+                })
+            })
+        })
+        .filter(|point| !seen.contains_key(point))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "header edits the seeded scenarios never make: {missing:#?}\nmade: {seen:#?}"
+    );
+}
+
+/// A declaration-free file toggled between headerless and `namespace global`
+/// contributes the same surface either way, while only the headerless form
+/// shadows its implicit module `List`, which decides how a later `List.map`
+/// resolves; the later file must not be reused across the toggle (#1516).
+#[test]
+fn headerless_toggle_reuses_a_stale_suffix() {
+    fn project(sources: &[(&str, &str)]) -> Vec<ProjectFile> {
+        let parsed: Vec<(SourceFile, SyntaxRecovery)> = sources
+            .iter()
+            .map(|(_, src)| {
+                let p = parse(src);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl")),
+                    recovery,
+                )
+            })
+            .collect();
+        let paths: Vec<std::path::PathBuf> = sources
+            .iter()
+            .map(|(n, _)| std::path::PathBuf::from(format!("/p/{n}")))
+            .collect();
+        let srcs: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
+        parsed
+            .into_iter()
+            .zip(qualified_names(&srcs, &paths))
+            .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+            .collect()
+    }
+    let env = crate::common::full_bcl_env();
+    let b_src = "module B\nlet y = List.map\n";
+    let mut failures = Vec::new();
+    for (before, after) in [("namespace global\n", ""), ("", "namespace global\n")] {
+        let prev_files = project(&[("List.fs", before), ("B.fs", b_src)]);
+        let prev = resolve_project_files(&prev_files, env);
+        let new_files = vec![
+            project(&[("List.fs", after), ("B.fs", b_src)])[0].clone(),
+            prev_files[1].clone(),
+        ];
+        let (incr, _reused) =
+            resolve_project_files_incremental(&prev_files, &prev, &new_files, env);
+        let cold = resolve_project_files(&new_files, env);
+        if incr != cold {
+            failures.push(format!("{before:?} -> {after:?}"));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "incremental != batch for: {failures:?}"
     );
 }
 
