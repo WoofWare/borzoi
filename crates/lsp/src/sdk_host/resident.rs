@@ -32,8 +32,8 @@
 //!
 //! It rests on one precondition, which it does not check: this process
 //! ignores neither `SIGCHLD` nor `SIGALRM`, so the server it spawns starts
-//! with both at their defaults, the precondition of the server's forks
-//! (#1502 tracks the server establishing it). A violation costs liveness and a leaked
+//! with both at their defaults, the server's own precondition (#1502 tracks
+//! the server establishing it). A violation costs liveness and a leaked
 //! process, never a wrong answer: a server that cannot wait for its fork
 //! ends, and a fork whose timer does not end it outlives the server that
 //! [`SERVER_ASK`] kills, while the ask falls back to the fresh helper.
@@ -49,15 +49,13 @@ use super::{
     parse_response,
 };
 
-/// The deadline for the server's response to each ask: the interval of the
-/// timer each of its forks arms. It is what bounds a call the server makes
-/// in its own process (`super::answered_in_server`): one that has not
-/// returned by then has its server killed, and the ask falls back to the
-/// fresh helper. A call in a fork that has not returned by then either has
-/// its fork ended by the timer, and the server gives a reason, or has its
-/// server killed; either way the ask falls back.
-pub const SERVER_ASK: Duration = CALL_BOUND;
+/// The deadline for the server's response to each ask: longer than the
+/// interval of the timer the server arms around each call, in a fork or in
+/// its own process, so a call that does not return is ended by that timer
+/// first, and the fork's is reaped by its server.
+pub const SERVER_ASK: Duration = Duration::from_secs(10);
 
+const _: () = assert!(SERVER_ASK.as_millis() > CALL_BOUND.as_millis());
 const _: () = assert!(SERVER_ASK.as_millis() <= borzoi_spawn::MOST_DEADLINE.as_millis());
 
 /// The identity and stamp of a library file, read through its links.

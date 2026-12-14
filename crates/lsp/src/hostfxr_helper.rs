@@ -241,6 +241,7 @@ mod server {
     use std::fs::File;
     use std::io::{Read, Write};
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    use std::time::Duration;
 
     use borzoi::sdk_host::{CALL_BOUND, HostfxrPath, REASON_LIMIT, Recorder, answered_in_server};
     use borzoi::spawn::frame;
@@ -260,11 +261,11 @@ mod server {
     /// ([`answer_here`]), and exits once a call has left it changed; for
     /// every other, in a fork ([`serve_one`]).
     ///
-    /// The fork's precondition, which it does not check: it starts with
-    /// `SIGCHLD` and `SIGALRM` at their default dispositions and unblocked,
-    /// as a child `std`'s `Command` spawns from a process that ignores
-    /// neither, so its forks are its own to wait for and each fork's timer
-    /// ends the fork.
+    /// Its precondition, which it does not check: it starts with `SIGCHLD`
+    /// and `SIGALRM` at their default dispositions and unblocked, as a child
+    /// `std`'s `Command` spawns from a process that ignores neither, so its
+    /// forks are its own to wait for, each fork's timer ends the fork, and
+    /// the timer it arms around a call in its own process ends it.
     pub(super) fn serve(args: Vec<OsString>) -> i32 {
         let (mut requests, mut responses, mut reasons) = match serve_channels() {
             Ok(channels) => channels,
@@ -351,7 +352,8 @@ mod server {
     }
 
     /// The response to `request`, answered in this process: the recorder
-    /// reset, `resolve(exe_dir, working_dir, 0, keep)` called, and the answer
+    /// reset, `resolve(exe_dir, working_dir, 0, keep)` called under a timer
+    /// that ends the process once [`CALL_BOUND`] has passed, and the answer
     /// [`RECORDER`] encodes, or the reason it gives, as [`serve_one`]'s fork
     /// writes it. A request [`borzoi::sdk_host::parse_request`] refuses is
     /// a reason. An `Err` holds a reason to respond with and why the server
@@ -374,11 +376,20 @@ mod server {
             Err(_) => return end("the values recorded cannot be reset".to_owned()),
         }
         let (exe_dir, working_dir) = (exe_dir.as_c_str(), working_dir.as_c_str());
+        // The call's own bound, as a fork's: the timer's `SIGALRM`, at its
+        // default disposition, ends the server, whether or not its asker is
+        // still there to end it.
+        if !arm_timer(CALL_BOUND) {
+            return end("the call's timer cannot be armed".to_owned());
+        }
         // SAFETY: as in `call`: `resolve` is the exported
         // `hostfxr_resolve_sdk2` of a library never closed, called with
         // NUL-terminated strings that outlive the call and a callback of the
         // type it takes; no lock on `RECORDER` is held across it.
         let returned = unsafe { resolve(exe_dir.as_ptr(), working_dir.as_ptr(), 0, keep) };
+        if !arm_timer(Duration::ZERO) {
+            return end("the call's timer cannot be disarmed".to_owned());
+        }
         let out = match RECORDER.lock() {
             Ok(recorder) => match recorder.finish(returned) {
                 Ok(out) => encode_answer(&out),
@@ -525,7 +536,7 @@ mod server {
                 // that owns them.
                 unsafe { libc::close(channel) };
             }
-            if !arm_timer() {
+            if !arm_timer(CALL_BOUND) {
                 return false;
             }
             // SAFETY: as in `call`: `resolve` is the exported
@@ -548,18 +559,19 @@ mod server {
         unsafe { libc::_exit(status) }
     }
 
-    /// Arm a real-time timer whose `SIGALRM` comes once [`CALL_BOUND`] has
-    /// passed, and, at its default disposition (the server's precondition),
-    /// ends this process. Whether it was armed.
-    fn arm_timer() -> bool {
+    /// Arm a real-time timer whose `SIGALRM` comes once `after` has passed,
+    /// and, at its default disposition (the server's precondition), ends
+    /// this process; or, for a zero `after`, disarm it. Whether that was
+    /// done.
+    fn arm_timer(after: Duration) -> bool {
         let timer = libc::itimerval {
             it_interval: libc::timeval {
                 tv_sec: 0,
                 tv_usec: 0,
             },
             it_value: libc::timeval {
-                tv_sec: CALL_BOUND.as_secs() as libc::time_t,
-                tv_usec: CALL_BOUND.subsec_micros() as libc::suseconds_t,
+                tv_sec: after.as_secs() as libc::time_t,
+                tv_usec: after.subsec_micros() as libc::suseconds_t,
             },
         };
         // SAFETY: `setitimer` sets this process's own real-time timer from a

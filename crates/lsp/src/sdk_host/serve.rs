@@ -33,10 +33,9 @@ pub const SERVE_SUBCOMMAND: &str = "__hostfxr-serve";
 /// what the library holds, at any length.
 pub const REASON_LIMIT: usize = 1024;
 
-/// The interval of the real-time timer each call's fork arms before it
-/// calls: the fork ends when the timer fires. A call the server makes in
-/// its own process is bounded by the asker's deadline instead, which is
-/// this interval (`super::SERVER_ASK`).
+/// The interval of the real-time timer armed around each call: in a fork,
+/// which ends when it fires, or in the server's own process, which then
+/// ends.
 pub const CALL_BOUND: Duration = Duration::from_secs(5);
 
 /// A response that carries an answer.

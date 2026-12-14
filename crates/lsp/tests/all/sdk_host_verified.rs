@@ -39,13 +39,34 @@ use crate::sdk_host_serve::{
     ROLL_FORWARD, RUN, Rng, VERSIONS, behaving, named, replies, request, run_raw, scratch, stand_in,
 };
 
+/// The seeds P1 and P2 run from over the devshell's hostfxr.
+const SEEDS: [u64; 2] = [0x5eed_1455, 0x5eed_1513];
+
+/// How many generated changes P1 and P2 make over the devshell's hostfxr,
+/// per seed.
+const STEPS: usize = 60;
+
 /// The verified list is exactly the version of the devshell's hostfxr,
-/// which P1 and P2 grade: a version reaches the list only by being graded,
-/// and leaves it once it is not. The devshell's library is in its layout,
-/// so it is answered in the server.
+/// once P1 and P2 hold over it: a version reaches the list only by being
+/// graded, and leaves it once it is not. The grading answers in the server
+/// whatever the list says: the devshell's library is asked through a link
+/// to it in a listed version's layout. So regenerating the list, the
+/// command its failure prints, grades the candidate first. Unless the list
+/// is being regenerated, the compiled-in list is the file, and the
+/// devshell's library at its own path is answered in the server.
 #[test]
 fn the_verified_list_is_the_graded_hostfxr() {
     let real = real_hostfxr();
+    let (_dir, dir) = scratch();
+    let fxr = dir.join("graded").join("host").join("fxr").join(listed());
+    std::fs::create_dir_all(&fxr).unwrap();
+    let linked = fxr.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(&real, &linked).unwrap();
+    assert!(answered_in_server(&hostfxr_path(&linked)));
+    for seed in SEEDS {
+        p1(&linked, seed, STEPS).unwrap();
+        p2(&linked, seed, STEPS).unwrap();
+    }
     let graded = real
         .parent()
         .and_then(Path::file_name)
@@ -59,12 +80,14 @@ fn the_verified_list_is_the_graded_hostfxr() {
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all \
          sdk_host_verified::the_verified_list_is_the_graded_hostfxr",
     );
-    assert_eq!(
-        verified_hostfxr_versions().collect::<Vec<_>>(),
-        manifest.entries(),
-        "the compiled-in list is the file"
-    );
-    assert!(answered_in_server(&hostfxr_path(&real)));
+    if std::env::var_os("BORZOI_UPDATE_MANIFESTS").is_none() {
+        assert_eq!(
+            verified_hostfxr_versions().collect::<Vec<_>>(),
+            manifest.entries(),
+            "the compiled-in list is the file"
+        );
+        assert!(answered_in_server(&hostfxr_path(&real)));
+    }
 }
 
 // ============================================================================
@@ -293,11 +316,37 @@ fn both(
     (ours, fresh)
 }
 
+/// How P1 or P2 failed. Each holds what disagreed, which a failing test
+/// prints through `Debug`.
+#[derive(Debug)]
+#[expect(dead_code, reason = "the descriptions are read through Debug")]
+enum Failure {
+    /// Two answers to one question differ, each an answer.
+    Mismatch(String),
+    /// Anything else: an `Err` on either side where the other differs, or
+    /// a server that fell back or was spawned again.
+    Other(String),
+}
+
+/// `ours` and `theirs` disagreeing, described by `what`: a mismatch where
+/// both are answers.
+fn disagreement(
+    ours: &Result<HostfxrAnswer, String>,
+    theirs: &Result<HostfxrAnswer, String>,
+    what: String,
+) -> Failure {
+    if ours.is_ok() && theirs.is_ok() {
+        Failure::Mismatch(what)
+    } else {
+        Failure::Other(what)
+    }
+}
+
 /// P1 over `library`, for `steps` generated changes from `seed`: after each,
 /// one server is asked the current question twice and two earlier ones,
 /// each answer equal to a fresh helper's, from one spawn with no fallback.
 /// The first disagreement, if any.
-fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), String> {
+fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
@@ -313,14 +362,17 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), String> {
         for question in questions {
             let (ours, fresh) = both(&mut resident, library, &question);
             if ours != fresh {
-                return Err(format!(
+                let what = format!(
                     "step {step}, {question:?}: the server answered {ours:?}, a fresh helper {fresh:?}"
-                ));
+                );
+                return Err(disagreement(&ours, &fresh, what));
             }
         }
         let counts = (resident.spawns(), resident.fallbacks());
         if counts != (1, 0) {
-            return Err(format!("step {step}: (spawns, fallbacks) = {counts:?}"));
+            return Err(Failure::Other(format!(
+                "step {step}: (spawns, fallbacks) = {counts:?}"
+            )));
         }
     }
     Ok(())
@@ -331,7 +383,7 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), String> {
 /// questions more, then a generated question, which a new server also
 /// answers; the two answers are equal, and each server is one spawn with
 /// no fallback. The first disagreement, if any.
-fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), String> {
+fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
@@ -357,42 +409,22 @@ fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), String> {
         };
         let (ours, theirs) = (ask(&mut storied), ask(&mut new));
         if ours != theirs {
-            return Err(format!(
+            let what = format!(
                 "step {step}, {exe_dir:?} {working:?}: the storied server answered {ours:?}, \
                  a new one {theirs:?}"
-            ));
+            );
+            return Err(disagreement(&ours, &theirs, what));
         }
         for (which, resident) in [("storied", &storied), ("new", &new)] {
             let counts = (resident.spawns(), resident.fallbacks());
             if counts != (1, 0) {
-                return Err(format!(
+                return Err(Failure::Other(format!(
                     "step {step}: the {which} server's (spawns, fallbacks) = {counts:?}"
-                ));
+                )));
             }
         }
     }
     Ok(())
-}
-
-/// How many generated changes P1 and P2 make over the devshell's hostfxr,
-/// per seed.
-const STEPS: usize = 60;
-
-/// The seeds P1 and P2 run from over the devshell's hostfxr.
-const SEEDS: [u64; 2] = [0x5eed_1455, 0x5eed_1513];
-
-#[test]
-fn p1_holds_for_the_devshell_hostfxr() {
-    for seed in SEEDS {
-        p1(&real_hostfxr(), seed, STEPS).unwrap();
-    }
-}
-
-#[test]
-fn p2_holds_for_the_devshell_hostfxr() {
-    for seed in SEEDS {
-        p2(&real_hostfxr(), seed, STEPS).unwrap();
-    }
 }
 
 // ============================================================================
@@ -570,8 +602,12 @@ fn p1_and_p2_hold_for_a_faithful_stand_in() {
 fn p1_and_p2_catch_a_memoising_stand_in() {
     let (_dir, dir) = scratch();
     let library = installed(&dir, listed(), &viewing(&dir, "memo"));
-    assert!(p1(&library, 1, STAND_IN_STEPS).is_err());
-    assert!(p2(&library, 2, STAND_IN_STEPS).is_err());
+    let (p1, p2) = (
+        p1(&library, 1, STAND_IN_STEPS),
+        p2(&library, 2, STAND_IN_STEPS),
+    );
+    assert!(matches!(p1, Err(Failure::Mismatch(_))), "{p1:?}");
+    assert!(matches!(p2, Err(Failure::Mismatch(_))), "{p2:?}");
 }
 
 /// A stand-in whose answers change after [`DRIFT_AFTER`] calls in one
@@ -580,8 +616,12 @@ fn p1_and_p2_catch_a_memoising_stand_in() {
 fn p1_and_p2_catch_a_drifting_stand_in() {
     let (_dir, dir) = scratch();
     let library = installed(&dir, listed(), &viewing(&dir, "drift"));
-    assert!(p1(&library, 1, STAND_IN_STEPS).is_err());
-    assert!(p2(&library, 2, STAND_IN_STEPS).is_err());
+    let (p1, p2) = (
+        p1(&library, 1, STAND_IN_STEPS),
+        p2(&library, 2, STAND_IN_STEPS),
+    );
+    assert!(matches!(p1, Err(Failure::Mismatch(_))), "{p1:?}");
+    assert!(matches!(p2, Err(Failure::Mismatch(_))), "{p2:?}");
 }
 
 /// `resident`'s answer from `library` for `/` and `/`.
@@ -685,12 +725,11 @@ fn running(pid: i32) -> bool {
     unsafe { libc::kill(pid, 0) == 0 }
 }
 
-/// A call in the server that does not return is bounded by the ask's
-/// deadline, which is the fork's timer's interval: the server is killed and
-/// reaped, the fresh helper answers, and the next ask gets a new server.
+/// A call in the server that does not return is ended by the server's own
+/// timer, before the ask's deadline: the server is gone, the fresh helper
+/// answers, and the next ask gets a new server.
 #[test]
-fn a_call_in_the_server_that_does_not_return_is_bounded_by_the_deadline() {
-    assert_eq!(SERVER_ASK, CALL_BOUND);
+fn a_call_in_the_server_that_does_not_return_is_ended_by_its_timer() {
     let (_dir, dir) = scratch();
     let library = installed(&dir, listed(), &calling(&dir, "hang"));
     let mut resident = ResidentHostfxr::new(helper().to_path_buf());
@@ -699,16 +738,104 @@ fn a_call_in_the_server_that_does_not_return_is_bounded_by_the_deadline() {
     let start = Instant::now();
     assert_eq!(ask_root(&mut resident, &library), Ok(named("/hang")));
     let took = start.elapsed();
-    assert!(took >= SERVER_ASK, "{took:?}");
-    assert!(
-        took < SERVER_ASK + std::time::Duration::from_secs(25),
-        "{took:?}"
-    );
+    assert!(took >= CALL_BOUND && took < SERVER_ASK, "{took:?}");
     assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
     assert_eq!(resident.server_id(), None);
     assert!(!running(server), "the server is gone");
     assert_eq!(ask_root(&mut resident, &library), Ok(named("/hang")));
     assert_eq!((resident.spawns(), resident.fallbacks()), (2, 1));
+}
+
+/// The run of `library`'s server, handed `requests` and then the end of its
+/// requests, as no asker is left to end it.
+fn unasked(library: &Path, requests: &[Vec<u8>]) -> (std::process::Output, std::time::Duration) {
+    use borzoi::spawn::frame;
+    let stdin = requests
+        .iter()
+        .flat_map(|request| frame::encode(request).unwrap())
+        .collect();
+    let start = Instant::now();
+    let output = run_raw(library, stdin, RUN).expect("the server finishes");
+    (output, start.elapsed())
+}
+
+/// With no asker left, a call in the server that does not return is still
+/// ended by the server's own timer: for a stand-in whose second call sleeps,
+/// and for the devshell's hostfxr blocked opening a FIFO `global.json`. The
+/// server ends by `SIGALRM` within the bound, having answered what it
+/// answered before.
+#[test]
+fn a_call_in_the_server_with_no_asker_left_is_ended_by_its_timer() {
+    use std::os::unix::process::ExitStatusExt;
+    let (_dir, dir) = scratch();
+    let hang = installed(&dir, listed(), &calling(&dir, "hang"));
+    let root = request(Path::new("/"), Path::new("/"));
+    let fifo = crate::common::host_fs::Fifo::new();
+    let working = fifo.path.parent().unwrap().join("working");
+    std::fs::create_dir(&working).unwrap();
+    std::fs::rename(&fifo.path, working.join("global.json")).unwrap();
+    let blocked = request(&install_root(), &working);
+    for (library, requests, answered) in [
+        (hang, vec![root.clone(), root], 1),
+        (real_hostfxr(), vec![blocked], 0),
+    ] {
+        let (output, took) = unasked(&library, &requests);
+        assert_eq!(output.status.signal(), Some(libc::SIGALRM), "{library:?}");
+        assert_eq!(replies(&output.stdout).len(), answered, "{library:?}");
+        assert!(
+            took >= CALL_BOUND && took < CALL_BOUND + std::time::Duration::from_secs(20),
+            "{library:?}: {took:?}"
+        );
+    }
+}
+
+/// The timer armed around a call in the server is disarmed once the call
+/// returns: a server left idle past [`CALL_BOUND`] still answers the next
+/// ask, from the same spawn.
+#[test]
+fn an_idle_server_outlives_its_calls_timer() {
+    let (_dir, scratch) = scratch();
+    let (root, working, answer) = crate::sdk_host_serve::simple_question(&scratch);
+    let real = real_hostfxr();
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    let mut ask = || {
+        resident.ask(
+            &hostfxr_path(&real),
+            &hostfxr_path(&root),
+            &hostfxr_path(&working),
+        )
+    };
+    assert_eq!(ask(), Ok(answer.clone()));
+    std::thread::sleep(CALL_BOUND + std::time::Duration::from_secs(1));
+    assert_eq!(ask(), Ok(answer));
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+}
+
+/// A server that does not respond at all is abandoned at the ask's
+/// deadline, whatever its library: here a helper script that, as a server,
+/// reads nothing and sleeps. The ask falls back to the fresh helper (the
+/// script, which as a helper fails at once).
+#[test]
+fn a_server_that_does_not_respond_is_abandoned_at_the_deadline() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, scratch) = scratch();
+    let script = scratch.join("helper.sh");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\n[ \"$1\" = __hostfxr-serve ] || exit 1\nexec /bin/sleep 120\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut resident = ResidentHostfxr::new(script);
+    let start = Instant::now();
+    let asked = ask_root(&mut resident, &real_hostfxr());
+    let took = start.elapsed();
+    assert!(asked.is_err(), "{asked:?}");
+    assert!(
+        took >= SERVER_ASK && took < SERVER_ASK + std::time::Duration::from_secs(20),
+        "{took:?}"
+    );
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
 }
 
 /// A call in the server that aborts ends the server: the fresh helper
