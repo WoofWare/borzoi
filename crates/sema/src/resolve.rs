@@ -1622,9 +1622,9 @@ pub(crate) struct Folded<T> {
 /// `files` list, building a `T` at each item. With `prev`, an earlier fold of
 /// `prev.0` that returned `prev.1`, an item is reused rather than rebuilt
 /// while the state entering it still equals the earlier fold's and its tree
-/// and pairing are the same. `labels`, when present, tags each rebuilt item's
-/// span (`file`) for trace attribution; it is read only under the `otel`
-/// feature and never influences the result.
+/// and [`SlotInputs`] are the same. `labels`, when present, tags each rebuilt
+/// item's span (`file`) for trace attribution; it is read only under the
+/// `otel` feature and never influences the result.
 pub(crate) fn fold<T: FoldOutput>(
     prev: Option<(&[ProjectFile], &[Arc<T>])>,
     files: &[ProjectFile],
@@ -1651,25 +1651,17 @@ pub(crate) fn fold<T: FoldOutput>(
         let earlier = prev
             .zip(partners_prev.as_deref())
             .filter(|((prev_files, prev_built), _)| i < prev_built.len() && i < prev_files.len());
-        // Pairing is an input to the file's boundary *contribution* (a paired
-        // implementation's value/case exports are dropped, a paired
-        // signature publishes its screen — `ProjectItems::extend_with`), so
-        // both reuse and sync require the pairing-partner index to match.
-        // While the prefix is in sync an equal index implies an equal
-        // screen: the signature's own contribution (its screen,
-        // `FileSurface::same_contribution`) was compared at the signature's
-        // earlier slot.
-        let same_pairing = earlier.is_some_and(|((prev_files, _), partners_prev)| {
-            partners_prev[i] == partners[i]
-                // The implicit-module shadow of an unpaired headerless file
-                // derives from its QNOF, so a rename must invalidate exactly
-                // like a pairing change (reuse already requires it via
-                // `same_tree`; this covers the rebuilt-but-in-sync path).
-                && prev_files[i].qnof == pf.qnof
-        });
-        let reuse = in_sync
-            && same_pairing
-            && earlier.is_some_and(|((prev_files, _), _)| same_tree(&prev_files[i], pf));
+        let slot = FoldSlot::of(files, &partners, &built, i);
+        // What the transition reads of the Compile item, besides the
+        // surfaces, is the same as in the earlier fold: both reuse and sync
+        // require it. (For a reused item `same_tree` already fixes every part
+        // of it but the pairing partner, which the rest of the list decides.)
+        let same_slot = in_sync
+            && earlier.is_some_and(|((prev_files, _), partners_prev)| {
+                SlotInputs::of(&prev_files[i], partners_prev[i]) == slot.inputs
+            });
+        let reuse =
+            same_slot && earlier.is_some_and(|((prev_files, _), _)| same_tree(&prev_files[i], pf));
         reused.push(reuse);
         let output: Arc<T> = if let (true, Some(((_, prev_built), _))) = (reuse, earlier) {
             // Same entering state + same tree ⇒ building would return an
@@ -1704,14 +1696,13 @@ pub(crate) fn fold<T: FoldOutput>(
             let mut output = T::build(pf, &state, assemblies);
             // Completed before the in-sync comparison: the earlier fold's
             // slot holds the completed surface too.
-            FoldSlot::of(files, &partners, &built, i)
-                .complete(output.surface_mut(), assemblies.names());
+            slot.complete(output.surface_mut(), assemblies.names());
             if let (true, Some(((_, prev_built), _))) = (in_sync, earlier) {
                 // Entering state matched the earlier fold's, so the item base
                 // matched and the exports are comparable. Does the rebuild
                 // leave what `FoldState::advance` threads unchanged? If so,
-                // and the pairing is the same, the tail stays reusable.
-                in_sync = same_pairing
+                // and the slot is the same, the tail stays reusable.
+                in_sync = same_slot
                     && output
                         .surface()
                         .same_contribution(prev_built[i].surface(), assemblies.names());
@@ -1720,7 +1711,6 @@ pub(crate) fn fold<T: FoldOutput>(
             }
             Arc::new(output)
         };
-        let slot = FoldSlot::of(files, &partners, &built, i);
         state.advance(output.surface(), &slot, assemblies.names());
         built.push(output);
     }
@@ -1791,11 +1781,17 @@ impl FoldState {
         slot: &FoldSlot<'_>,
         names: &NameTable,
     ) {
+        let SlotInputs {
+            partner,
+            kind,
+            headerless,
+            qnof,
+        } = slot.inputs;
         let paired_screen = slot
             .paired_signature
             .and_then(|(_, sig)| sig.sig_screen.as_deref());
         self.preceding
-            .extend_with(surface, names, paired_screen, slot.partner);
+            .extend_with(surface, names, paired_screen, partner);
         // A paired signature's declarations reach later files only once its
         // implementation is checked (FCS adds the signature to the
         // environment later files read at the implementation's slot), so its
@@ -1805,7 +1801,7 @@ impl FoldState {
         if let Some((_, sig)) = slot.paired_signature {
             self.ext.absorb(&sig.extension_names());
         }
-        if !(matches!(&slot.file.file, SourceFile::Sig(_)) && slot.partner.is_some()) {
+        if !(kind == ItemKind::Signature && partner.is_some()) {
             self.ext.absorb(&surface.extension_names());
         }
         // An unpaired headerless implementation: its values live under the
@@ -1813,11 +1809,8 @@ impl FoldState {
         // — shadow the path so a colliding assembly member defers rather
         // than committing where FCS binds the project value. (A paired
         // headerless impl is screened per-name by its signature instead.)
-        if slot.partner.is_none()
-            && matches!(&slot.file.file, SourceFile::Impl(_))
-            && slot.file.file.is_headerless()
-        {
-            let path = implicit_module_path(&slot.file.qnof);
+        if partner.is_none() && kind == ItemKind::Implementation && headerless {
+            let path = implicit_module_path(qnof);
             if !path.is_empty() {
                 self.preceding.note_implicit_module_shadow(names, path);
             }
@@ -1825,12 +1818,61 @@ impl FoldState {
     }
 }
 
-/// What the fold knows of a Compile item besides its own surface: the item,
-/// its pairing partner's index, and, for an implementation whose signature
-/// sits earlier, that signature's index and surface.
-pub(crate) struct FoldSlot<'a> {
-    file: &'a ProjectFile,
+/// Whether a Compile item is an implementation (`.fs`) or a signature
+/// (`.fsi`) file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ItemKind {
+    Implementation,
+    Signature,
+}
+
+/// What the fold's transition ([`FoldState::advance`], [`FoldSlot::complete`])
+/// reads of a Compile item itself, as opposed to a [`FileSurface`]. The
+/// transition sees the item only through this value, and the incremental
+/// fold refolds the files after a rebuilt item unless this value equals the
+/// earlier fold's at the same index, so a slot input the transition reads is
+/// one the fold compares: a new one is a field here, compared by the derived
+/// equality.
+///
+/// The transition reads one more thing of the slot, the paired signature's
+/// surface ([`FoldSlot`]), which is an earlier item's: the incremental fold
+/// compares it at the signature's own index
+/// ([`FileSurface::same_contribution`]), and while the files before an item
+/// are in sync an equal `partner` names a signature whose contribution was
+/// found equal there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct SlotInputs<'a> {
+    /// The item's pairing partner's Compile index ([`signature_partners`]).
     partner: Option<usize>,
+    kind: ItemKind,
+    /// Whether the file is headerless ([`SourceFile::is_headerless`]): an
+    /// unpaired headerless implementation shadows its implicit module.
+    headerless: bool,
+    /// The file's qualified name of file, which names a headerless file's
+    /// implicit module ([`implicit_module_path`]).
+    qnof: &'a QualifiedNameOfFile,
+}
+
+impl<'a> SlotInputs<'a> {
+    /// The slot inputs of `file`, whose pairing partner is `partner`.
+    fn of(file: &'a ProjectFile, partner: Option<usize>) -> Self {
+        SlotInputs {
+            partner,
+            kind: match &file.file {
+                SourceFile::Impl(_) => ItemKind::Implementation,
+                SourceFile::Sig(_) => ItemKind::Signature,
+            },
+            headerless: file.file.is_headerless(),
+            qnof: &file.qnof,
+        }
+    }
+}
+
+/// What the fold knows of a Compile item besides its own surface: the
+/// item's [`SlotInputs`] and, for an implementation whose signature sits
+/// earlier, that signature's index and surface.
+pub(crate) struct FoldSlot<'a> {
+    inputs: SlotInputs<'a>,
     paired_signature: Option<(usize, &'a FileSurface)>,
 }
 
@@ -1843,14 +1885,15 @@ impl<'a> FoldSlot<'a> {
         earlier: &'a [Arc<T>],
         index: usize,
     ) -> Self {
+        let inputs = SlotInputs::of(&files[index], partners[index]);
         // A signature's own partner is the *later* implementation, so for a
         // signature this is always `None`.
-        let paired_signature = partners[index]
+        let paired_signature = inputs
+            .partner
             .filter(|&p| p < index)
             .map(|sig| (sig, earlier[sig].surface()));
         FoldSlot {
-            file: &files[index],
-            partner: partners[index],
+            inputs,
             paired_signature,
         }
     }
@@ -1860,7 +1903,7 @@ impl<'a> FoldSlot<'a> {
     /// its own contribution (provenance = the implementation's slot, def =
     /// the `.fsi`'s; [`FileSurface::append_signature_exports`]).
     fn complete(&self, surface: &mut FileSurface, names: &NameTable) {
-        if matches!(&self.file.file, SourceFile::Impl(_))
+        if self.inputs.kind == ItemKind::Implementation
             && let Some((sig_idx, sig)) = self.paired_signature
         {
             surface.append_signature_exports(sig, sig_idx, names);
@@ -2050,8 +2093,9 @@ pub(crate) fn same_tree(prev: &ProjectFile, new: &ProjectFile) -> bool {
 /// contribution diverges, every later file sees a different `preceding`), a file
 /// whose tree is byte-identical (`same_tree`) is reused verbatim, and a
 /// recomputed file that leaves the threaded state unchanged
-/// (`FileSurface::same_contribution`, its extension-member names included)
-/// keeps the tail reusable too.
+/// (`FileSurface::same_contribution`, its extension-member names included,
+/// and what the fold reads of its Compile slot, `SlotInputs`) keeps the tail
+/// reusable too.
 pub fn resolve_project_incremental(
     prev_files: &[ImplFile],
     prev: &ResolvedProject,

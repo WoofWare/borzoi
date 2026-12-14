@@ -13,6 +13,17 @@
 //! the exports as they were while changing what a later file reads through
 //! them — a body whose type changes (`1` to `"s"` to `fun q -> q`), a union
 //! case gaining a payload, a record made generic.
+//!
+//! A file's header form ([`Header`]) is edited too: named module, named
+//! namespace, `namespace global`, or none. A declaration-free file
+//! contributes the same surface headerless and under `namespace global`, so
+//! between those two forms only what the fold reads of the Compile slot
+//! (the implicit module a headerless file opens) tells the edit apart. File
+//! `uid` sits at [`source_path`]`(uid)`, so its headerless form's implicit
+//! module is `M{uid}`, the name every other form declares and every
+//! cross-file reference spells.
+
+use std::path::PathBuf;
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -113,16 +124,47 @@ pub enum Decl {
     Union { id: u32, payload: bool },
 }
 
+/// How a file's top level is introduced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Header {
+    /// `module M{uid}`.
+    Module,
+    /// `namespace Lib` holding `module M{uid} =`: a later namespace file sees
+    /// its records bare, through the enclosing namespace.
+    Namespace,
+    /// `namespace global` holding `module M{uid} =`.
+    GlobalNamespace,
+    /// No header: the declarations live in the implicit module the file's
+    /// path names, `M{uid}` at [`source_path`].
+    Headerless,
+}
+
+/// Every [`Header`], the domain a header edit draws from.
+pub const HEADERS: [Header; 4] = [
+    Header::Module,
+    Header::Namespace,
+    Header::GlobalNamespace,
+    Header::Headerless,
+];
+
+/// Where file `uid` sits in a generated project, which names a headerless
+/// file's implicit module `M{uid}`.
+pub fn source_path(uid: usize) -> PathBuf {
+    PathBuf::from(format!("/p/M{uid}.fs"))
+}
+
+/// The paths of a generated project of `n` files, in Compile order.
+pub fn source_paths(n: usize) -> Vec<PathBuf> {
+    (0..n).map(source_path).collect()
+}
+
 #[derive(Clone, PartialEq)]
 pub struct File {
     pub uid: u32,
     /// Whether the file declares a nested `[<AutoOpen>] module Aut{uid}` —
     /// contributes both an exportable auto-open path and the extension signal.
     pub auto_open: bool,
-    /// Whether the file is `namespace Lib` holding `module M{uid}`, rather than
-    /// a top-level `module M{uid}`: a later namespace file sees its records
-    /// bare, through the enclosing namespace.
-    pub namespace: bool,
+    pub header: Header,
     pub decls: Vec<Decl>,
 }
 
@@ -139,18 +181,33 @@ impl File {
             .collect()
     }
 
+    /// Whether the file declares nothing: its text is its header alone.
+    pub fn declares_nothing(&self) -> bool {
+        self.decls.is_empty() && !self.auto_open
+    }
+
     fn render(&self) -> String {
-        let (mut out, pad) = if self.namespace {
-            (
+        // A namespace form wraps the declarations in `module M{uid} =`, which
+        // is left out when there are none, so that a declaration-free file is
+        // its header alone.
+        let in_namespace = |namespace: &str| {
+            if self.declares_nothing() {
+                format!("namespace {namespace}\n")
+            } else {
                 format!(
-                    "namespace Lib\nmodule M{} =\n    let anchor = 0\n",
+                    "namespace {namespace}\nmodule M{} =\n    let anchor = 0\n",
                     self.uid
-                ),
-                "    ",
-            )
-        } else {
-            (format!("module M{}\n", self.uid), "")
+                )
+            }
         };
+        let (mut out, pad) = match self.header {
+            Header::Module => (format!("module M{}\n", self.uid), ""),
+            Header::Namespace => (in_namespace("Lib"), "    "),
+            Header::GlobalNamespace => (in_namespace("global"), "    "),
+            Header::Headerless => (String::new(), ""),
+        };
+        let records_at_namespace_level =
+            matches!(self.header, Header::Namespace | Header::GlobalNamespace);
         let mut records = String::new();
         for decl in &self.decls {
             match decl {
@@ -185,7 +242,7 @@ impl File {
                     } else {
                         format!("type {access}R{id} = {{ F{id} : int }}\n")
                     };
-                    if self.namespace {
+                    if records_at_namespace_level {
                         records.push_str(&record);
                     } else {
                         out.push_str(&record);
@@ -310,57 +367,103 @@ impl Names {
 pub struct Scenario {
     /// The initial project, as a model a property can edit further.
     pub initial: Vec<File>,
+    /// The project's model at each snapshot, `models[k]` rendering to
+    /// `snapshots[k]`.
+    pub models: Vec<Vec<File>>,
     pub snapshots: Vec<Vec<String>>,
+}
+
+/// What a scenario's edits are about, read off its tape's first number. The
+/// events the liveness censuses count (an export whose type changes under a
+/// later reader; a declaration-free file changing its header under a later
+/// reader) each take several edits to line up, so a scenario draws mostly
+/// one mix's edits rather than diluting each with the other's.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mix {
+    /// Every file is `module M{uid}` or `namespace Lib`, and edits change
+    /// declarations and bodies.
+    Declarations,
+    /// A file starts in any [`Header`] form; three edits in four change a
+    /// file's header, delete all its declarations, or add a value reading an
+    /// earlier file's module name, the rest are [`Mix::Declarations`]'s; and
+    /// a body may name a value no file declares, `M{file}.absent`. Projects
+    /// are smaller and scripts longer, so that those edits land on the same
+    /// file more often.
+    Headers,
 }
 
 pub fn generate(nums: Vec<u32>) -> Scenario {
     let mut t = Tape { nums, pos: 0 };
     let mut names = Names { value: 0, union: 0 };
-    let n_files = t.between(2, 4);
+    let mix = if t.flip() {
+        Mix::Declarations
+    } else {
+        Mix::Headers
+    };
+    let n_files = match mix {
+        Mix::Declarations => t.between(2, 4),
+        Mix::Headers => t.between(2, 3),
+    };
 
     let mut files: Vec<File> = Vec::with_capacity(n_files);
     for uid in 0..n_files {
-        let file = initial_file(&mut t, &mut names, uid as u32, &files);
+        let file = initial_file(&mut t, mix, &mut names, uid as u32, &files);
         files.push(file);
     }
 
     let initial = files.clone();
+    let mut models = vec![files.clone()];
     let mut snapshots = vec![render_all(&files)];
-    let n_edits = t.between(1, 6);
+    let n_edits = match mix {
+        Mix::Declarations => t.between(1, 6),
+        Mix::Headers => t.between(2, 8),
+    };
     for _ in 0..n_edits {
-        apply_edit(&mut t, &mut names, &mut files);
+        apply_edit(&mut t, mix, &mut names, &mut files);
+        models.push(files.clone());
         snapshots.push(render_all(&files));
     }
-    Scenario { initial, snapshots }
+    Scenario {
+        initial,
+        models,
+        snapshots,
+    }
 }
 
-fn initial_file(t: &mut Tape, names: &mut Names, uid: u32, earlier: &[File]) -> File {
+fn initial_file(t: &mut Tape, mix: Mix, names: &mut Names, uid: u32, earlier: &[File]) -> File {
     let auto_open = t.flip();
-    let namespace = t.flip();
-    let n_decls = t.between(0, 3);
+    let header = match mix {
+        Mix::Declarations if t.flip() => Header::Namespace,
+        Mix::Declarations => Header::Module,
+        Mix::Headers => HEADERS[t.choice(HEADERS.len())],
+    };
+    let n_decls = match mix {
+        Mix::Declarations => t.between(0, 3),
+        Mix::Headers => t.between(0, 2),
+    };
     let mut decls = Vec::with_capacity(n_decls);
     for _ in 0..n_decls {
-        decls.push(gen_decl(t, names, earlier));
+        decls.push(gen_decl(t, mix, names, earlier));
     }
     File {
         uid,
         auto_open,
-        namespace,
+        header,
         decls,
     }
 }
 
-fn gen_decl(t: &mut Tape, names: &mut Names, earlier: &[File]) -> Decl {
+fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[File]) -> Decl {
     match t.choice(4) {
         0 => Decl::Val {
             name: names.value(),
             attr: t.flip(),
-            body: gen_body(t, earlier),
+            body: gen_body(t, mix, earlier),
         },
         1 => Decl::Func {
             name: names.func(),
             param: gen_param(t, earlier),
-            body: gen_body(t, earlier),
+            body: gen_body(t, mix, earlier),
         },
         2 => Decl::Record {
             id: names.union(),
@@ -385,8 +488,11 @@ fn gen_param(t: &mut Tape, earlier: &[File]) -> Option<u32> {
 /// earlier file exports a value or declares a union — a cross-file reference
 /// to one (so a later edit to that file's exports, or to the type it publishes
 /// for one, changes what this file reads, the situation suffix-reuse must get
-/// right).
-fn gen_body(t: &mut Tape, earlier: &[File]) -> Body {
+/// right). Under [`Mix::Headers`] a reference may also name a value no
+/// earlier file declares, `M{file}.absent`, which reads `M{file}` however
+/// that file declares it: as a project module, as the implicit module of a
+/// headerless file, or not at all.
+fn gen_body(t: &mut Tape, mix: Mix, earlier: &[File]) -> Body {
     let targets: Vec<(u32, String)> = earlier
         .iter()
         .flat_map(|f| f.value_names().into_iter().map(move |n| (f.uid, n)))
@@ -406,13 +512,22 @@ fn gen_body(t: &mut Tape, earlier: &[File]) -> Body {
         }
         3 => Body::Other(t.choice(OTHER_SHAPES.len()) as u32),
         4 => Body::Field,
+        5 if mix == Mix::Headers && !earlier.is_empty() => Body::Ref {
+            file: earlier[t.choice(earlier.len())].uid,
+            name: "absent".to_string(),
+        },
         _ => Body::Lit(t.choice(4) as u32),
     }
 }
 
-fn apply_edit(t: &mut Tape, names: &mut Names, files: &mut [File]) {
+fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
     let fi = t.choice(files.len());
-    match t.choice(12) {
+    // Arms 0 to 11 are every mix's; 12 to 15, [`Mix::Headers`]'s own.
+    let arm = match mix {
+        Mix::Headers if t.choice(4) != 0 => 12 + t.choice(4),
+        Mix::Declarations | Mix::Headers => t.choice(12),
+    };
+    match arm {
         // Replace a body: exports unchanged, resolutions change — the
         // resolver's suffix must stay reusable — and the type the binder
         // publishes may change, which a later file's inference reads.
@@ -428,7 +543,7 @@ fn apply_edit(t: &mut Tape, names: &mut Names, files: &mut [File]) {
                             0 => Body::Lit(n),
                             1 => Body::LetIn(n),
                             2 => Body::Other(n),
-                            _ => gen_body(t, earlier),
+                            _ => gen_body(t, mix, earlier),
                         };
                     }
                     Decl::Union { .. } | Decl::Record { .. } => {}
@@ -550,6 +665,35 @@ fn apply_edit(t: &mut Tape, names: &mut Names, files: &mut [File]) {
                 if let Decl::Union { payload, .. } = &mut f.decls[di] {
                     *payload = !*payload;
                 }
+            }
+        }
+        // Change the file's header form, keeping its declarations.
+        12 | 13 => {
+            let f = &mut files[fi];
+            let others: Vec<Header> = HEADERS.into_iter().filter(|h| *h != f.header).collect();
+            f.header = others[t.choice(others.len())];
+        }
+        // Delete every declaration, leaving the header: a later file's
+        // reference into the file now reads only what its header form makes
+        // of `M{uid}`.
+        14 => {
+            let f = &mut files[fi];
+            f.decls.clear();
+            f.auto_open = false;
+        }
+        // Read an earlier file's module name: a value whose body names a
+        // value no file declares under it.
+        15 => {
+            if fi > 0 {
+                let file = files[t.choice(fi)].uid;
+                files[fi].decls.push(Decl::Val {
+                    name: names.value(),
+                    attr: false,
+                    body: Body::Ref {
+                        file,
+                        name: "absent".to_string(),
+                    },
+                });
             }
         }
         // Add a union type: new type + case exports.

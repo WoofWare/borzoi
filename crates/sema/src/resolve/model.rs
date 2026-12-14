@@ -4149,8 +4149,8 @@ impl FileSurface {
     /// slot, make the same [`FoldContribution`].
     ///
     /// The incremental fold ([`resolve_project_incremental`](super::resolve_project_incremental))
-    /// asks this of a *recomputed* file; while it holds and the slot's pairing
-    /// is unchanged, a later file whose tree is unchanged is reused.
+    /// asks this of a *recomputed* file; while it holds and the slot's inputs
+    /// are unchanged, a later file whose tree is unchanged is reused.
     /// **Precondition:** both were resolved with the same entering item base,
     /// which the caller guarantees by comparing only while the prefix is in
     /// sync, so the [`ItemId`]s inside the exports are numbered from the same
@@ -4326,12 +4326,11 @@ impl FileSurface {
 ///   and the trust the accumulator gives its attribute spellings, while
 ///   [`Self::export_indices`] is the unscreened [`FileExportIndices::from_decls`].
 /// - What `advance` reads of the Compile slot rather than of the surface is
-///   outside it: the pairing partner and the paired signature's surface,
-///   whether the file is a signature or an implementation, whether it is
-///   headerless, and its qualified name of file. The fold compares the
-///   partner index and the qualified name of file separately (its
-///   `same_pairing`) and the paired signature's surface at the signature's own
-///   slot; the kind and headerlessness it does not compare.
+///   outside it. The fold compares those inputs as a value of their own
+///   (`SlotInputs` in `resolve.rs`: the pairing partner, whether the file is
+///   a signature or an implementation, whether it is headerless, and its
+///   qualified name of file), and the paired signature's surface at the
+///   signature's own slot.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct FoldContribution<'a> {
     /// How many items the file exports: `ProjectItems::extend_with`
