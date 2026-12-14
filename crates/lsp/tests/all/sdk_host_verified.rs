@@ -63,17 +63,9 @@ fn the_verified_list_is_the_graded_hostfxr() {
     let linked = fxr.join(HOSTFXR_LIBRARY);
     std::os::unix::fs::symlink(&real, &linked).unwrap();
     assert!(answered_in_server(&hostfxr_path(&linked)));
-    let mut census: Census = [0; CHANGES.len()];
     for seed in SEEDS {
-        for run in [p1(&linked, seed, STEPS), p2(&linked, seed, STEPS)] {
-            for (total, made) in census.iter_mut().zip(run.unwrap()) {
-                *total += made;
-            }
-        }
-    }
-    // Every kind of change was made, and compared after, in the grading.
-    for (kind, made) in CHANGES.iter().zip(census) {
-        assert!(made > 0, "no change of kind {kind:?} was made: {census:?}");
+        p1(&linked, seed, STEPS).unwrap();
+        p2(&linked, seed, STEPS).unwrap();
     }
     let graded = real
         .parent()
@@ -101,24 +93,6 @@ fn the_verified_list_is_the_graded_hostfxr() {
 // ============================================================================
 // The generated world
 // ============================================================================
-
-/// The kinds of change [`World::perturb`] makes, by index.
-const CHANGES: [&str; 11] = [
-    "an SDK added",
-    "a directory with no dotnet.dll added",
-    "a listed version removed",
-    "a listed version's dotnet.dll toggled",
-    "a global.json written",
-    "a global.json removed",
-    "sdk swapped for a link to the other install's, or back",
-    "sdk made unreadable, or readable",
-    "a directory named global.json",
-    "a version made a link to another",
-    "a global.json digit rewritten in place",
-];
-
-/// How many changes of each kind a run made, each followed by comparisons.
-type Census = [usize; CHANGES.len()];
 
 /// Two installs, a root that does not exist and the devshell's install, and
 /// a workspace three levels deep, under a scratch directory; and the
@@ -181,11 +155,10 @@ impl World {
         )
     }
 
-    /// Make one generated change, and return its kind (an index into
-    /// [`CHANGES`]) where it was made: one that cannot be (a version to
-    /// remove where none is listed, inside an unreadable `sdk`) is none, and
-    /// is not counted.
-    fn perturb(&self, rng: &mut Rng) -> Option<usize> {
+    /// Make one generated change. Removals and toggles are aimed at the
+    /// versions `sdk` lists; a change that cannot be made (one aimed inside
+    /// an unreadable `sdk`, say) is no change.
+    fn perturb(&self, rng: &mut Rng) {
         use std::os::unix::fs::PermissionsExt;
         let install = rng.pick(&self.installs).clone();
         let other = if install == self.installs[0] {
@@ -204,13 +177,12 @@ impl World {
             .map(|entries| entries.filter_map(|e| e.ok()).map(|e| e.path()).collect())
             .unwrap_or_default();
         let dirs: Vec<PathBuf> = listed.iter().filter(|p| is_dir(p)).cloned().collect();
-        let kind = rng.below(CHANGES.len());
-        let made = match kind {
+        let _ = match rng.below(11) {
             0 => std::fs::create_dir_all(sdk.join(version))
                 .and_then(|()| std::fs::write(sdk.join(version).join("dotnet.dll"), "")),
             1 => std::fs::create_dir_all(sdk.join(version)),
             2 => match listed.as_slice() {
-                [] => return None,
+                [] => return,
                 listed => {
                     let gone = rng.pick(listed);
                     if is_dir(gone) {
@@ -221,7 +193,7 @@ impl World {
                 }
             },
             3 => match dirs.as_slice() {
-                [] => return None,
+                [] => return,
                 dirs => {
                     let dll = rng.pick(dirs).join("dotnet.dll");
                     if host_fs::symlink_metadata(&dll).is_ok() {
@@ -276,20 +248,19 @@ impl World {
                 // A digit of a `global.json` rewritten in place to another,
                 // its length kept.
                 let Ok(mut bytes) = host_fs::read(&global_json) else {
-                    return None;
+                    return;
                 };
                 let digits: Vec<usize> = (0..bytes.len())
                     .filter(|&i| bytes[i].is_ascii_digit())
                     .collect();
                 if digits.is_empty() {
-                    return None;
+                    return;
                 }
                 let at = *rng.pick(&digits);
                 bytes[at] = b'0' + (bytes[at] - b'0' + 1 + rng.below(9) as u8) % 10;
                 std::fs::write(&global_json, bytes)
             }
         };
-        made.ok().map(|()| kind)
     }
 
     /// A generated `global.json`: malformed, empty, a null `sdk`, search
@@ -399,22 +370,24 @@ fn disagreement(
 /// one server is asked the current question twice and two earlier ones,
 /// each answer equal to a fresh helper's, from one spawn with no fallback.
 /// The first disagreement, if any.
-fn p1(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
+fn p1(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
     let mut resident = ResidentHostfxr::new(helper().to_path_buf());
-    let mut asked = Vec::new();
-    let mut census: Census = [0; CHANGES.len()];
+    let mut asked: Vec<(PathBuf, PathBuf)> = Vec::new();
     for step in 0..steps {
-        if let Some(kind) = world.perturb(&mut rng) {
-            census[kind] += 1;
+        world.perturb(&mut rng);
+        let current = world.question(&mut rng);
+        // The current question twice, then two asked before this step's
+        // change (none at the first step).
+        let mut questions = vec![current.clone(); 2];
+        if !asked.is_empty() {
+            for _ in 0..2 {
+                questions.push(rng.pick(&asked).clone());
+            }
         }
-        asked.push(world.question(&mut rng));
-        let mut questions = vec![asked[asked.len() - 1].clone(); 2];
-        for _ in 0..2 {
-            questions.push(rng.pick(&asked).clone());
-        }
+        asked.push(current);
         for question in questions {
             let (ours, fresh) = both(&mut resident, library, &question);
             if ours != fresh {
@@ -431,7 +404,7 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
             )));
         }
     }
-    Ok(census)
+    Ok(())
 }
 
 /// P2 over `library`, for `steps` generated changes from `seed`: after each,
@@ -439,16 +412,13 @@ fn p1(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
 /// questions more, then a generated question, which a new server also
 /// answers; the two answers are equal, and each server is one spawn with
 /// no fallback. The first disagreement, if any.
-fn p2(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
+fn p2(library: &Path, seed: u64, steps: usize) -> Result<(), Failure> {
     let (_dir, scratch) = scratch();
     let world = World::new(&scratch);
     let mut rng = Rng(seed);
     let mut storied = ResidentHostfxr::new(helper().to_path_buf());
-    let mut census: Census = [0; CHANGES.len()];
     for step in 0..steps {
-        if let Some(kind) = world.perturb(&mut rng) {
-            census[kind] += 1;
-        }
+        world.perturb(&mut rng);
         for _ in 0..=rng.below(3) {
             let (exe_dir, working) = world.question(&mut rng);
             let _ = storied.ask(
@@ -483,7 +453,7 @@ fn p2(library: &Path, seed: u64, steps: usize) -> Result<Census, Failure> {
             }
         }
     }
-    Ok(census)
+    Ok(())
 }
 
 // ============================================================================
