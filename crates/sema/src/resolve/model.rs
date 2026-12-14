@@ -324,6 +324,34 @@ pub(super) struct LaterFileType<'a> {
     access_root: Option<usize>,
 }
 
+/// A file's placed types ([`FileSurface::placed_types`]) seen only as their
+/// [`LaterFileType`]s, in walk order: [`Self::iter`] is the one way to read
+/// them, and equality is equality of what it yields, so a type's def is
+/// neither read nor compared through this.
+#[derive(Clone, Copy)]
+pub(super) struct LaterFileTypes<'a>(&'a [DeclaredType]);
+
+impl<'a> LaterFileTypes<'a> {
+    /// Each placed type's [`LaterFileType`], in walk order.
+    fn iter(self) -> impl Iterator<Item = LaterFileType<'a>> {
+        self.0.iter().map(DeclaredType::for_later_files)
+    }
+}
+
+impl PartialEq for LaterFileTypes<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.iter().eq(other.iter())
+    }
+}
+
+impl Eq for LaterFileTypes<'_> {}
+
+impl std::fmt::Debug for LaterFileTypes<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
 /// A [`DeclaredType`] of an earlier Compile-order file, with that file's
 /// index: the identity a later file's [`Resolution::EarlierFileType`] carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1633,15 +1661,20 @@ impl ProjectItems {
     /// module are *not* recorded; they merge with assemblies. Also advances the
     /// item count. Called by [`resolve_project`](super::resolve_project) after each file.
     ///
-    /// **Lockstep invariant:** every part of `file` read here is a field of its
-    /// [`FoldContribution`], which the incremental fold compares to decide
-    /// whether a recomputed file leaves the accumulator unchanged (so the fold
-    /// may reuse the suffix); for a paired implementation, the export indices
-    /// there are the unscreened derivation, not the screened one read here.
-    /// This reads `file` itself, not that value, so a part read here and not
-    /// compared there would let the incremental fold reuse a stale suffix; the
-    /// `incremental ≡ batch` differential (`resolve_incremental_diff.rs`) is the
-    /// machine check on the coupling.
+    /// **Lockstep invariant:** the incremental fold decides whether a
+    /// recomputed file leaves the accumulator unchanged (so the fold may reuse
+    /// the suffix) by comparing the file's [`FoldContribution`], and a part of
+    /// `file` read here and not compared there would let it reuse a stale
+    /// suffix. This reads `file` in two ways only:
+    ///
+    /// - its [`DirectContribution`], the part of that value folded as it is,
+    ///   which [`Self::fold_direct`] destructures with no [`FileSurface`] in
+    ///   scope, so what it folds is what is compared by construction;
+    /// - the export indices derived from it. The value holds the unscreened
+    ///   derivation, which is what this folds for a file no signature screens;
+    ///   for a paired implementation this folds the screened one instead, and
+    ///   the `incremental ≡ batch` differential (`resolve_incremental_diff.rs`)
+    ///   is the only machine check that comparing the former suffices.
     ///
     /// Every index is derived from the file's source-ordered
     /// [`ExportDecl`] list
@@ -1674,19 +1707,10 @@ impl ProjectItems {
         // fold reads (the base was just pushed, so `len - 1` is this file).
         let file_idx = self.item_file_bases.len() - 1;
 
-        // A paired signature file's own contribution is its screen alone
-        // (Stage 1: it exports nothing; its decl list is empty, so the
-        // derivation below folds nothing else from it).
-        if let Some(impl_idx) = partner
-            && let Some(screen) = &file.sig_screen
-        {
-            self.sig_screens.push((Arc::clone(screen), impl_idx));
-        }
+        self.fold_direct(file.direct_contribution(), file_idx, paired_screen, partner);
 
-        // Written attribute names are trustworthy only while nothing so far
-        // (this file included) can rename or impersonate the two whose
-        // presence the signature derivation reads.
-        self.core_attribute_alias_declared |= file.declares_core_attribute_alias;
+        // `fold_direct` has recorded whether this file declares a core
+        // attribute alias, so the trust below is this file's included.
         let trust_attribute_spellings =
             paired_screen.is_some_and(|screen| self.trusts_attribute_spellings_of(screen));
         if let Some(screen) = paired_screen {
@@ -1743,92 +1767,6 @@ impl ProjectItems {
                 },
             );
         }
-        // The attribute resolution's cross-file project-type guard
-        // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
-        // attribute name a preceding file's type could satisfy must defer,
-        // because bare cross-file project types are not otherwise indexed for
-        // the tiered walk. Fed from the file's *syntactic* whole-file
-        // pre-scan, not its qualified exports — a headerless (anonymous
-        // module) file exports no type paths, yet F# still exposes its types
-        // to later files through the implicit filename module (codex on this
-        // stage).
-        self.project_type_simple_names
-            .extend(file.own_type_simple_names.iter().cloned());
-        // A signature screens its implementation: what a later file sees is
-        // the signature's declaration, which may differ, so the
-        // implementation's placements are withheld.
-        for (index, t) in file.placed_types.iter().enumerate() {
-            let name = t.path.last().expect("a placed type has a name");
-            let entry = paired_screen.is_none().then(|| EarlierType {
-                file: file_idx,
-                index: u32::try_from(index).expect("more than u32::MAX types in a file"),
-                path: t.path.clone(),
-                arity: t.arity,
-                access_root: t.access_root,
-            });
-            self.earlier_types
-                .entry(name.clone())
-                .or_default()
-                .push(entry);
-            self.earlier_type_arities
-                .entry(name.clone())
-                .or_default()
-                .push(EarlierArity {
-                    path: Some(t.path.clone()),
-                    arity: Some(t.arity),
-                    screened: paired_screen.is_some(),
-                });
-        }
-        for (name, &unplaced) in &file.unplaced_types {
-            self.earlier_types
-                .entry(name.clone())
-                .or_default()
-                .extend(std::iter::repeat_n(None, unplaced));
-            let known = file
-                .unplaced_type_places
-                .get(name)
-                .map_or(&[][..], Vec::as_slice);
-            let arities = self.earlier_type_arities.entry(name.clone()).or_default();
-            arities.extend(known.iter().map(|(path, a)| EarlierArity {
-                path: Some(path.clone()),
-                arity: Some(*a),
-                screened: paired_screen.is_some(),
-            }));
-            arities.extend(std::iter::repeat_n(
-                EarlierArity {
-                    path: None,
-                    arity: None,
-                    screened: paired_screen.is_some(),
-                },
-                unplaced.saturating_sub(known.len()),
-            ));
-        }
-        // The dotted half of the same shadow, fed from the same file in the
-        // same call: the veto's soundness is that a name the project declares
-        // nowhere cannot be hiding inside an auto-open module, and that holds
-        // only while every file contributes both indices together.
-        self.project_module_simple_names
-            .extend(file.own_module_simple_names.iter().cloned());
-        // What the file contributes through routes the walk does not model.
-        self.root_contribution.merge(&file.contributions.root);
-        self.custom_operations
-            .merge(&file.contributions.custom_operations);
-        self.custom_operation_alias_declared |= file.contributions.declares_custom_operation_alias;
-        self.extension_statics
-            .extend(file.contributions.extension_statics.iter().cloned());
-        self.slot_attribute_alias_declared |= file.contributions.declares_slot_attribute_alias;
-        for (path, c) in &file.contributions.module_opens {
-            self.module_open_contributions
-                .entry(path.clone())
-                .or_default()
-                .merge(c);
-        }
-        for (path, c) in &file.contributions.namespace_opens {
-            self.namespace_open_contributions
-                .entry(path.clone())
-                .or_default()
-                .merge(c);
-        }
         for ns in idx.namespace_paths {
             self.namespace_paths.insert(ns.spell(names));
         }
@@ -1881,8 +1819,134 @@ impl ProjectItems {
         for (id, shape) in idx.active_pattern_shapes {
             self.active_pattern_shapes.insert(id, shape);
         }
-        self.count +=
-            u32::try_from(file.exports.items.len()).expect("more than u32::MAX items in one file");
+    }
+
+    /// Fold the part of a file's [`FoldContribution`] that
+    /// [`Self::extend_with`] folds as it is ([`DirectContribution`]), for the
+    /// file at Compile-order index `file_idx`; `paired_screen` and `partner`
+    /// are `extend_with`'s.
+    ///
+    /// It reads the contribution only by destructuring it, so a field that
+    /// is compared and not folded here is an unused binding.
+    fn fold_direct(
+        &mut self,
+        direct: DirectContribution<'_>,
+        file_idx: usize,
+        paired_screen: Option<&SigScreen>,
+        partner: Option<usize>,
+    ) {
+        let DirectContribution {
+            item_count,
+            own_type_simple_names,
+            placed_types,
+            unplaced_types,
+            unplaced_type_places,
+            own_module_simple_names,
+            contributions,
+            declares_core_attribute_alias,
+            sig_screen,
+        } = direct;
+
+        // A paired signature file's own contribution is its screen alone
+        // (Stage 1: it exports nothing; its decl list is empty, so the
+        // derivation in `extend_with` folds nothing else from it).
+        if let Some(impl_idx) = partner
+            && let Some(screen) = sig_screen
+        {
+            self.sig_screens.push((Arc::clone(screen), impl_idx));
+        }
+
+        // Written attribute names are trustworthy only while nothing so far
+        // (this file included) can rename or impersonate the two whose
+        // presence the signature derivation reads.
+        self.core_attribute_alias_declared |= declares_core_attribute_alias;
+
+        // The attribute resolution's cross-file project-type guard
+        // ([`Resolver::project_type_named`](super::state::Resolver)): a bare
+        // attribute name a preceding file's type could satisfy must defer,
+        // because bare cross-file project types are not otherwise indexed for
+        // the tiered walk. Fed from the file's *syntactic* whole-file
+        // pre-scan, not its qualified exports — a headerless (anonymous
+        // module) file exports no type paths, yet F# still exposes its types
+        // to later files through the implicit filename module (codex on this
+        // stage).
+        self.project_type_simple_names
+            .extend(own_type_simple_names.iter().cloned());
+        // A signature screens its implementation: what a later file sees is
+        // the signature's declaration, which may differ, so the
+        // implementation's placements are withheld.
+        for (index, t) in placed_types.iter().enumerate() {
+            let name = t.path.last().expect("a placed type has a name");
+            let entry = paired_screen.is_none().then(|| EarlierType {
+                file: file_idx,
+                index: u32::try_from(index).expect("more than u32::MAX types in a file"),
+                path: t.path.to_vec(),
+                arity: t.arity,
+                access_root: t.access_root,
+            });
+            self.earlier_types
+                .entry(name.clone())
+                .or_default()
+                .push(entry);
+            self.earlier_type_arities
+                .entry(name.clone())
+                .or_default()
+                .push(EarlierArity {
+                    path: Some(t.path.to_vec()),
+                    arity: Some(t.arity),
+                    screened: paired_screen.is_some(),
+                });
+        }
+        for (name, &unplaced) in unplaced_types {
+            self.earlier_types
+                .entry(name.clone())
+                .or_default()
+                .extend(std::iter::repeat_n(None, unplaced));
+            let known = unplaced_type_places
+                .get(name)
+                .map_or(&[][..], Vec::as_slice);
+            let arities = self.earlier_type_arities.entry(name.clone()).or_default();
+            arities.extend(known.iter().map(|(path, a)| EarlierArity {
+                path: Some(path.clone()),
+                arity: Some(*a),
+                screened: paired_screen.is_some(),
+            }));
+            arities.extend(std::iter::repeat_n(
+                EarlierArity {
+                    path: None,
+                    arity: None,
+                    screened: paired_screen.is_some(),
+                },
+                unplaced.saturating_sub(known.len()),
+            ));
+        }
+        // The dotted half of the same shadow, fed from the same file in the
+        // same call: the veto's soundness is that a name the project declares
+        // nowhere cannot be hiding inside an auto-open module, and that holds
+        // only while every file contributes both indices together.
+        self.project_module_simple_names
+            .extend(own_module_simple_names.iter().cloned());
+        // What the file contributes through routes the walk does not model.
+        self.root_contribution.merge(&contributions.root);
+        self.custom_operations
+            .merge(&contributions.custom_operations);
+        self.custom_operation_alias_declared |= contributions.declares_custom_operation_alias;
+        self.extension_statics
+            .extend(contributions.extension_statics.iter().cloned());
+        self.slot_attribute_alias_declared |= contributions.declares_slot_attribute_alias;
+        for (path, c) in &contributions.module_opens {
+            self.module_open_contributions
+                .entry(path.clone())
+                .or_default()
+                .merge(c);
+        }
+        for (path, c) in &contributions.namespace_opens {
+            self.namespace_open_contributions
+                .entry(path.clone())
+                .or_default()
+                .merge(c);
+        }
+        self.count += u32::try_from(item_count).expect("more than u32::MAX items in one file");
     }
 
     /// The container outside which the earlier-file case `id` is unusable,
@@ -4159,18 +4223,29 @@ impl FileSurface {
     /// The item count is checked before either value is built, so that a
     /// file whose count changed does not pay for deriving both export
     /// indices ([`FileExportIndices::derive`] can be quadratic in the file's
-    /// declarations). The count is also a field of the value, so this is
-    /// still exactly the value's equality.
+    /// declarations). The count is also a field of the value (of its
+    /// [`DirectContribution`]), so this is still exactly the value's equality.
     pub(super) fn same_contribution(&self, other: &FileSurface, names: &NameTable) -> bool {
         self.exports.items.len() == other.exports.items.len()
             && self.fold_contribution(names) == other.fold_contribution(names)
     }
 
     /// What the incremental fold compares of this file ([`FoldContribution`]).
+    pub(super) fn fold_contribution(&self, names: &NameTable) -> FoldContribution<'_> {
+        FoldContribution {
+            direct: self.direct_contribution(),
+            export_indices: FileExportIndices::from_decls(self, names),
+            sig_exports: &self.sig_exports,
+            extension_names: self.extension_names(),
+        }
+    }
+
+    /// The part of this file's [`FoldContribution`] that
+    /// [`ProjectItems::extend_with`] folds as it is ([`DirectContribution`]).
     ///
     /// Every field of the surface is named here, so a new one is a compile
     /// error until it is either compared or set aside with its reason.
-    pub(super) fn fold_contribution(&self, names: &NameTable) -> FoldContribution<'_> {
+    pub(super) fn direct_contribution(&self) -> DirectContribution<'_> {
         let FileSurface {
             // The fold's transition does not read it: a later file names an
             // earlier declaration by its `ItemId` or by its position among
@@ -4183,35 +4258,33 @@ impl FileSurface {
             own_module_simple_names,
             contributions,
             declares_core_attribute_alias,
-            // Compared, with `damage`, as `self.extension_names()`.
+            // Compared by the `FoldContribution`, with `damage`, as
+            // `self.extension_names()`.
             extension_names: _,
-            // Compared as the item count and through the derived indices.
+            // Compared here as the item count, and by the `FoldContribution`
+            // through the derived indices.
             exports,
             // Equal on both sides, by `same_contribution`'s precondition.
             item_base: _,
-            // Compared through the derived indices.
+            // Compared by the `FoldContribution` through the derived indices.
             export_decls: _,
             sig_screen,
-            sig_exports,
-            // Compared, with `extension_names`, as `self.extension_names()`.
+            // Compared by the `FoldContribution`.
+            sig_exports: _,
+            // Compared by the `FoldContribution`, with `extension_names`, as
+            // `self.extension_names()`.
             damage: _,
         } = self;
-        FoldContribution {
+        DirectContribution {
             item_count: exports.items.len(),
-            export_indices: FileExportIndices::from_decls(self, names),
             own_type_simple_names,
-            placed_types: placed_types
-                .iter()
-                .map(DeclaredType::for_later_files)
-                .collect(),
+            placed_types: LaterFileTypes(placed_types),
             unplaced_types,
             unplaced_type_places,
             own_module_simple_names,
             contributions,
             declares_core_attribute_alias: *declares_core_attribute_alias,
             sig_screen,
-            sig_exports,
-            extension_names: self.extension_names(),
         }
     }
 
@@ -4307,8 +4380,11 @@ impl FileSurface {
 /// [`FileSurface::fold_contribution`]: one field for each part of the
 /// [`FileSurface`] that the fold's transition reads, holding the part itself
 /// or the projection of it that the transition reads. The relation is the
-/// derived equality, field by field.
+/// derived equality, field by field (the placed types compare as their
+/// [`LaterFileType`]s, [`LaterFileTypes`]).
 ///
+/// [`ProjectItems::extend_with`] folds [`Self::direct`] itself, so for those
+/// parts what is compared and what is folded are one value. For the rest,
 /// `resolve_incremental_diff.rs` holds this to the fold in both directions:
 /// `incremental_equals_batch` fails when a part the fold reads is missing
 /// here (a stale suffix is reused), and `body_edit_preserves_full_suffix_reuse`
@@ -4317,9 +4393,16 @@ impl FileSurface {
 ///
 /// What is not yet true of it:
 ///
-/// - The fold does not consume it. [`FoldState::advance`](super::FoldState::advance)
-///   and [`ProjectItems::extend_with`] read the [`FileSurface`] itself, so
-///   nothing but those differentials ties what is compared here to what they
+/// - The fold does not consume all of it. `extend_with` derives its export
+///   indices from the [`FileSurface`] rather than reading
+///   [`Self::export_indices`].
+///   [`FoldState::advance`](super::FoldState::advance) reads the surfaces'
+///   [`FileSurface::extension_names()`] (the file's and its paired
+///   signature's) and the paired signature's [`FileSurface::sig_screen`],
+///   which it passes to the implementation's `extend_with`; `FoldSlot::complete`
+///   (`resolve.rs`) reads the paired signature's `sig_screen` and
+///   [`FileSurface::sig_exports`]. None of them reads this value, so for
+///   those parts only the differentials tie what is compared here to what is
 ///   read.
 /// - For the implementation a signature screens, `extend_with` folds
 ///   [`FileExportIndices::from_decls_screened`], under the signature's screen
@@ -4334,10 +4417,8 @@ impl FileSurface {
 ///   slot; the kind and headerlessness it does not compare.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct FoldContribution<'a> {
-    /// How many items the file exports: `ProjectItems::extend_with`
-    /// (`resolve/model.rs`) advances the accumulator's item count by it, so it
-    /// is the base of every later file's [`ItemId`]s.
-    item_count: usize,
+    /// The part [`ProjectItems::extend_with`] folds as it is.
+    direct: DirectContribution<'a>,
     /// [`FileExportIndices::from_decls`] of the file's decls and the items
     /// they point at: what `ProjectItems::extend_with` (`resolve/model.rs`)
     /// folds into the accumulator's cross-file indices for a file no signature
@@ -4345,36 +4426,6 @@ pub(super) struct FoldContribution<'a> {
     /// positions ([`decl_ordinals`]), so an edit that moves declarations
     /// without reordering them leaves it equal.
     export_indices: FileExportIndices,
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) adds these to
-    /// [`ProjectItems::project_type_simple_names`].
-    own_type_simple_names: &'a HashSet<String>,
-    /// Each placed type's [`LaterFileType`], in walk order:
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) copies them, with
-    /// their positions, into [`ProjectItems::earlier_types`] and
-    /// [`ProjectItems::earlier_type_arities`].
-    placed_types: Vec<LaterFileType<'a>>,
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) adds an unplaced entry
-    /// per declaration to [`ProjectItems::earlier_types`] and
-    /// [`ProjectItems::earlier_type_arities`].
-    unplaced_types: &'a HashMap<String, usize>,
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) gives these places to
-    /// the unplaced entries of [`ProjectItems::earlier_type_arities`].
-    unplaced_type_places: &'a TypePlaces,
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) adds these to
-    /// [`ProjectItems::project_module_simple_names`].
-    own_module_simple_names: &'a HashSet<String>,
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) merges these into the
-    /// accumulator's root, custom-operation, extension-static and
-    /// open contributions and its two alias flags.
-    contributions: &'a FileContributions,
-    /// `ProjectItems::extend_with` (`resolve/model.rs`) ors it into
-    /// [`ProjectItems::core_attribute_alias_declared`].
-    declares_core_attribute_alias: bool,
-    /// A signature's screen: `ProjectItems::extend_with` (`resolve/model.rs`)
-    /// pushes it into [`ProjectItems::sig_screens`] at the signature's slot
-    /// when an implementation pairs with it, and `FoldState::advance`
-    /// (`resolve.rs`) passes it to that implementation's `extend_with`.
-    sig_screen: &'a Option<Arc<SigScreen>>,
     /// A signature's stashed exports: `FoldSlot::complete` (`resolve.rs`)
     /// appends them to the paired implementation's surface
     /// ([`FileSurface::append_signature_exports`]), every field of each one
@@ -4387,6 +4438,51 @@ pub(super) struct FoldContribution<'a> {
     /// at the file's own slot or, for a paired signature, at its
     /// implementation's.
     extension_names: ExtensionNames,
+}
+
+/// The part of a file's [`FoldContribution`] that
+/// [`ProjectItems::extend_with`] folds as it is, built by
+/// [`FileSurface::direct_contribution`]: the surface fields it copies or
+/// merges into the accumulator, borrowed, and the projection of its placed
+/// types that it copies. `extend_with` reads these parts of a file only
+/// through this value ([`ProjectItems::fold_direct`] destructures it), so a
+/// part it folds cannot be missing from the comparison.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DirectContribution<'a> {
+    /// How many items the file exports: `fold_direct` advances the
+    /// accumulator's item count by it, so it is the base of every later
+    /// file's [`ItemId`]s.
+    item_count: usize,
+    /// `fold_direct` adds these to
+    /// [`ProjectItems::project_type_simple_names`].
+    own_type_simple_names: &'a HashSet<String>,
+    /// Each placed type's [`LaterFileType`], in walk order: `fold_direct`
+    /// copies them, with their positions, into
+    /// [`ProjectItems::earlier_types`] and
+    /// [`ProjectItems::earlier_type_arities`].
+    placed_types: LaterFileTypes<'a>,
+    /// `fold_direct` adds an unplaced entry per declaration to
+    /// [`ProjectItems::earlier_types`] and
+    /// [`ProjectItems::earlier_type_arities`].
+    unplaced_types: &'a HashMap<String, usize>,
+    /// `fold_direct` gives these places to the unplaced entries of
+    /// [`ProjectItems::earlier_type_arities`].
+    unplaced_type_places: &'a TypePlaces,
+    /// `fold_direct` adds these to
+    /// [`ProjectItems::project_module_simple_names`].
+    own_module_simple_names: &'a HashSet<String>,
+    /// `fold_direct` merges these into the accumulator's root,
+    /// custom-operation, extension-static and open contributions and its two
+    /// alias flags.
+    contributions: &'a FileContributions,
+    /// `fold_direct` ors it into
+    /// [`ProjectItems::core_attribute_alias_declared`].
+    declares_core_attribute_alias: bool,
+    /// A signature's screen: `fold_direct` pushes it into
+    /// [`ProjectItems::sig_screens`] at the signature's slot when an
+    /// implementation pairs with it. `FoldState::advance` (`resolve.rs`)
+    /// passes the surface's own copy to that implementation's `extend_with`.
+    sig_screen: &'a Option<Arc<SigScreen>>,
 }
 
 /// The result of resolving a single file: the definition arena, a map from each
