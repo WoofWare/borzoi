@@ -391,8 +391,8 @@ proptest! {
         for snapshot in scenario.snapshots.iter().take(3) {
             let sources: Vec<(String, String)> = snapshot
                 .iter()
-                .enumerate()
-                .map(|(k, src)| (format!("F{k}.fs"), src.clone()))
+                .zip(&scenario.paths)
+                .map(|(src, path)| (path.display().to_string(), src.clone()))
                 .collect();
             check_target_fold(&project_files(&sources), &AssemblyEnv::default())?;
         }

@@ -20,7 +20,8 @@
 //! A generator (`common::edit_script`, shared with the inference differential)
 //! produces a fixed set of cross-referencing files and a sequence of edits
 //! (body tweaks, added/removed declarations, attribute and `[<AutoOpen>]`
-//! toggles, new union types, header-form changes). Each file sits at its own
+//! toggles, new union types, header-form changes, signature and
+//! extension-member edits). Each file sits at its own
 //! path, with the qualified name of file that path and its header give it, so
 //! a headerless file has the implicit module the cold fold shadows. Each edit
 //! yields a new snapshot; the harness folds
@@ -34,6 +35,7 @@
 //! the generator holds the file set fixed to avoid) are pinned by the explicit
 //! unit tests at the foot of the file.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use borzoi_cst::parser::parse;
@@ -46,7 +48,8 @@ use borzoi_sema::{
 use proptest::prelude::*;
 
 use crate::common::edit_script::{
-    HEADERS, Header, Scenario, generate, impl_file, seeded_tape, source_paths,
+    Decl, File, HEADERS, Header, Item, Scenario, Signature, ext_name, generate, impl_file,
+    parse_item, seeded_tape,
 };
 
 // ============================================================================
@@ -85,11 +88,16 @@ impl Tally {
     }
 }
 
-/// The Compile list of a generated project's `sources`, each at its
-/// [`source_path`] with the qualified name of file that path and its header
-/// give it. A source equal to the one `prev` held at its index keeps `prev`'s
-/// tree instance, as the LSP's parse cache does.
-fn compile_list(sources: &[String], prev: Option<(&[String], &[ProjectFile])>) -> Vec<ProjectFile> {
+/// The Compile list of a generated project's `sources`, each at its path in
+/// `paths` (a signature where that is a `.fsi`) with the qualified name of
+/// file that path and its header give it. A source equal to the one `prev`
+/// held at its index keeps `prev`'s tree instance, as the LSP's parse cache
+/// does.
+fn compile_list(
+    paths: &[PathBuf],
+    sources: &[String],
+    prev: Option<(&[String], &[ProjectFile])>,
+) -> Vec<ProjectFile> {
     let parsed: Vec<(SourceFile, SyntaxRecovery)> = sources
         .iter()
         .enumerate()
@@ -97,25 +105,13 @@ fn compile_list(sources: &[String], prev: Option<(&[String], &[ProjectFile])>) -
             Some((prev_sources, prev_files)) if prev_sources.get(i) == Some(src) => {
                 (prev_files[i].file.clone(), prev_files[i].recovery.clone())
             }
-            _ => {
-                let p = parse(src);
-                assert!(
-                    p.errors.is_empty(),
-                    "generator emitted un-parseable source:\n{src}\nerrors: {:?}",
-                    p.errors
-                );
-                let recovery = SyntaxRecovery::of(&p);
-                (
-                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
-                    recovery,
-                )
-            }
+            _ => parse_item(&paths[i], src),
         })
         .collect();
     let trees: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
     parsed
         .into_iter()
-        .zip(qualified_names(&trees, &source_paths(sources.len())))
+        .zip(qualified_names(&trees, paths))
         .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
         .collect()
 }
@@ -133,14 +129,15 @@ fn check(scenario: &Scenario) -> Result<Tally, TestCaseError> {
     let snaps = &scenario.snapshots;
 
     let mut prev_sources = snaps[0].clone();
-    let mut prev_files = compile_list(&prev_sources, None);
+    let paths = &scenario.paths;
+    let mut prev_files = compile_list(paths, &prev_sources, None);
     let mut prev = resolve_project_files(&prev_files, &env);
     let mut tally = Tally::default();
 
     for (k, sources) in snaps.iter().enumerate().skip(1) {
         // Reuse the previous tree instance where text is unchanged (parse-cache
         // hit), fresh-parse where it changed.
-        let new_files = compile_list(sources, Some((&prev_sources, &prev_files)));
+        let new_files = compile_list(paths, sources, Some((&prev_sources, &prev_files)));
 
         let (incr, reused) =
             resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
@@ -204,17 +201,31 @@ fn check(scenario: &Scenario) -> Result<Tally, TestCaseError> {
 /// since a *missed* reuse still yields the correct result. (A `pos`-comparing
 /// regression once passed the batch differential and its unit tests yet failed
 /// here on any file with a declaration after the edit point.)
-fn check_body_edit_reuses_all_others(base: &[String]) -> Result<(), TestCaseError> {
+///
+/// A signature is not commented: the exports it stashes carry their
+/// positions, which its implementation's surface stores, so moving them
+/// refolds the implementation and every file after it. Nor is the
+/// implementation a signature precedes: moving its text refolds every later
+/// file (#1525).
+fn check_body_edit_reuses_all_others(
+    paths: &[PathBuf],
+    base: &[String],
+) -> Result<(), TestCaseError> {
     let env = AssemblyEnv::default();
-    let base_files = compile_list(base, None);
+    let base_files = compile_list(paths, base, None);
     let prev = resolve_project_files(&base_files, &env);
 
     for i in 0..base.len() {
+        let signed =
+            |j: usize| matches!(base_files.get(j).map(|f| &f.file), Some(SourceFile::Sig(_)));
+        if signed(i) || (i > 0 && signed(i - 1)) {
+            continue;
+        }
         let mut edited = base.to_vec();
         edited[i] = format!("// edit {i}\n{}", base[i]);
         // Reuse the same tree instance for every unchanged file (parse-cache hit);
         // fresh-parse only the commented one.
-        let new_files = compile_list(&edited, Some((base, &base_files)));
+        let new_files = compile_list(paths, &edited, Some((base, &base_files)));
 
         let (incr, reused) =
             resolve_project_files_incremental(&base_files, &prev, &new_files, &env);
@@ -265,8 +276,8 @@ proptest! {
         nums in prop::collection::vec(any::<u32>(), 0..64),
     ) {
         let env = AssemblyEnv::default();
-        let sources = &generate(nums).snapshots[0];
-        let files = compile_list(sources, None);
+        let scenario = generate(nums);
+        let files = compile_list(&scenario.paths, &scenario.snapshots[0], None);
         let full = resolve_project_files(&files, &env);
         for m in 0..=files.len() {
             let prefix = resolve_project_files(&files[..m], &env);
@@ -293,7 +304,8 @@ proptest! {
     /// a generated scenario supplies the cross-referencing multi-file shapes.
     #[test]
     fn body_edit_preserves_full_suffix_reuse(nums in prop::collection::vec(any::<u32>(), 0..96)) {
-        check_body_edit_reuses_all_others(&generate(nums).snapshots[0])?;
+        let scenario = generate(nums);
+        check_body_edit_reuses_all_others(&scenario.paths, &scenario.snapshots[0])?;
     }
 }
 
@@ -358,6 +370,9 @@ fn generator_changes_every_header_form() {
         for (k, pair) in scenario.models.windows(2).enumerate() {
             let after_sources = &scenario.snapshots[k + 1];
             for (i, (before, after)) in pair[0].iter().zip(&pair[1]).enumerate() {
+                let (Some(before), Some(after)) = (before.file(), after.file()) else {
+                    continue;
+                };
                 if before.header != after.header {
                     assert_eq!(
                         before.declares_nothing(),
@@ -397,6 +412,271 @@ fn generator_changes_every_header_form() {
     assert!(
         missing.is_empty(),
         "header edits the seeded scenarios never make: {missing:#?}\nmade: {seen:#?}"
+    );
+}
+
+/// One edit to a signature the generator made, as
+/// [`generator_edits_every_signature_family`] counts it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum SignatureEdit {
+    /// A paired signature stops showing a declaration its file declares:
+    /// its screen and its stashed exports change.
+    Hide,
+    /// A paired signature starts showing one.
+    Expose,
+    /// A paired signature shows the same declarations in another order: its
+    /// stashed exports change and its screen does not.
+    Reorder,
+    /// A paired signature shows the same declarations in the same order,
+    /// each at another position: its stashed exports change and its screen
+    /// does not.
+    Move,
+    /// An unpaired signature comes to pair with its file.
+    Pair,
+    /// A paired signature stops pairing with its file.
+    Unpair,
+}
+
+/// What an edit changed of a signature, if anything, and the spellings by
+/// which a later file reads what it changed: `M{uid}.`, or for a hidden or
+/// exposed declaration, what that declaration contributes ([`reads_of`]).
+fn signature_edit(
+    (before, file_before): (&Signature, &File),
+    (after, file_after): (&Signature, &File),
+    text_changed: bool,
+) -> Option<(SignatureEdit, Vec<String>)> {
+    let module = vec![format!("M{}.", after.uid)];
+    match (before.paired, after.paired) {
+        (false, true) => return Some((SignatureEdit::Pair, module)),
+        (true, false) => return Some((SignatureEdit::Unpair, module)),
+        (false, false) => return None,
+        (true, true) => {}
+    }
+    let shown_before = before.shown(file_before);
+    let shown_after = after.shown(file_after);
+    let reads = |key: &String| -> Vec<String> {
+        file_before
+            .decls
+            .iter()
+            .chain(&file_after.decls)
+            .filter(|d| d.key() == *key)
+            .flat_map(|d| reads_of(d, after.uid))
+            .collect()
+    };
+    if let Some(key) = shown_before.iter().find(|k| !shown_after.contains(k)) {
+        return Some((SignatureEdit::Hide, reads(key)));
+    }
+    if let Some(key) = shown_after.iter().find(|k| !shown_before.contains(k)) {
+        return Some((SignatureEdit::Expose, reads(key)));
+    }
+    if shown_before != shown_after {
+        return Some((SignatureEdit::Reorder, module));
+    }
+    (text_changed && !shown_after.is_empty()).then_some((SignatureEdit::Move, module))
+}
+
+/// The spellings by which a later file reads what `decl`, declared in file
+/// `uid`, contributes.
+fn reads_of(decl: &Decl, uid: u32) -> Vec<String> {
+    match decl {
+        Decl::Val { name, .. } | Decl::Func { name, .. } => vec![format!("M{uid}.{name}")],
+        Decl::Union { id, .. } => vec![format!("M{uid}.A{id}")],
+        Decl::Record { id, .. } => vec![format!("R{id})")],
+        Decl::Extension { name, .. } => vec![format!("\"s\".{}()", ext_name(*name))],
+    }
+}
+
+/// The generator edits a signature in each [`SignatureEdit`] way, each with
+/// and without a later file reading what the edit changed, over the seeds
+/// [`generator_exercises_suffix_reuse`] folds. `Reorder` and `Move` change a
+/// signature's stashed exports and nothing else the fold compares of it, so
+/// they are how `incremental_equals_batch` sees the comparison of the
+/// stashed exports; `Hide` and `Expose` move its screen too, and `Pair` and
+/// `Unpair` the slot inputs.
+#[test]
+fn generator_edits_every_signature_family() {
+    let mut seen: std::collections::HashMap<(SignatureEdit, bool), usize> =
+        std::collections::HashMap::new();
+    for seed in 0..3000u64 {
+        let scenario = generate(seeded_tape(seed));
+        for (k, pair) in scenario.models.windows(2).enumerate() {
+            let (before_sources, after_sources) =
+                (&scenario.snapshots[k], &scenario.snapshots[k + 1]);
+            for i in 0..pair[0].len() {
+                let (Item::Sig(before), Item::Sig(after)) = (&pair[0][i], &pair[1][i]) else {
+                    continue;
+                };
+                let (Some(file_before), Some(file_after)) =
+                    (pair[0][i + 1].file(), pair[1][i + 1].file())
+                else {
+                    panic!("a signature precedes its file");
+                };
+                let Some((edit, reads)) = signature_edit(
+                    (before, file_before),
+                    (after, file_after),
+                    before_sources[i] != after_sources[i],
+                ) else {
+                    continue;
+                };
+                // The file the signature screens is `i + 1`; its readers
+                // come after it.
+                let read_later = after_sources[i + 2..]
+                    .iter()
+                    .any(|src| reads.iter().any(|r| src.contains(r)));
+                *seen.entry((edit, read_later)).or_default() += 1;
+            }
+        }
+    }
+    let missing: Vec<(SignatureEdit, bool)> = [
+        SignatureEdit::Hide,
+        SignatureEdit::Expose,
+        SignatureEdit::Reorder,
+        SignatureEdit::Move,
+        SignatureEdit::Pair,
+        SignatureEdit::Unpair,
+    ]
+    .into_iter()
+    .flat_map(|edit| [false, true].map(|read_later| (edit, read_later)))
+    .filter(|point| !seen.contains_key(point))
+    .collect();
+    assert!(
+        missing.is_empty(),
+        "signature edits the seeded scenarios never make: {missing:#?}\nmade: {seen:#?}"
+    );
+}
+
+/// Where an extension-member edit [`generator_edits_every_extension_family`]
+/// counts was made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ExtensionPlace {
+    /// In an implementation: its own extension-member names.
+    Implementation,
+    /// In what a paired signature shows: the names it adds at its
+    /// implementation's slot.
+    Signature,
+}
+
+/// What an extension-member edit did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum ExtensionOp {
+    Add,
+    Remove,
+    Rename,
+    /// A member became static or stopped being static.
+    Restatic,
+}
+
+/// One extension member: its identity, its name and whether it is static.
+type Extension = (u32, u32, bool);
+
+/// The extension members of `decls`.
+fn extensions<'a>(decls: impl IntoIterator<Item = &'a Decl>) -> Vec<Extension> {
+    decls
+        .into_iter()
+        .filter_map(|d| match d {
+            Decl::Extension {
+                id,
+                name,
+                is_static,
+            } => Some((*id, *name, *is_static)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What changed between two lists of extension members, each change with
+/// the names it touched.
+fn extension_ops(before: &[Extension], after: &[Extension]) -> Vec<(ExtensionOp, Vec<u32>)> {
+    let mut ops = Vec::new();
+    for &(id, name, is_static) in before {
+        match after.iter().find(|(i, ..)| *i == id) {
+            None => ops.push((ExtensionOp::Remove, vec![name])),
+            Some(&(_, new, _)) if new != name => {
+                ops.push((ExtensionOp::Rename, vec![name, new]));
+            }
+            Some(&(_, _, now_static)) if now_static != is_static => {
+                ops.push((ExtensionOp::Restatic, vec![name]));
+            }
+            Some(_) => {}
+        }
+    }
+    for &(id, name, _) in after {
+        if !before.iter().any(|(i, ..)| *i == id) {
+            ops.push((ExtensionOp::Add, vec![name]));
+        }
+    }
+    ops
+}
+
+/// The extension members a paired `sig` shows of the file `item`.
+fn shown_extensions(sig: &Signature, item: &Item) -> Vec<Extension> {
+    let file = item.file().expect("a signature precedes its file");
+    let keys = sig.shown(file);
+    extensions(file.decls.iter().filter(|d| keys.contains(&d.key())))
+}
+
+/// The generator adds, removes and renames an extension member and makes
+/// one static or not, in an implementation and in what a paired signature
+/// shows, each with and without a later file calling a method of a name the
+/// edit touched, over the seeds [`generator_exercises_suffix_reuse`] folds.
+/// Swapping which of two members is static changes a file's
+/// extension-member names and nothing else the fold compares of it (every
+/// other edit changes its tokens, which its static extension lookups
+/// contribute), so it is how `incremental_equals_batch` sees that
+/// comparison.
+#[test]
+fn generator_edits_every_extension_family() {
+    type Point = (ExtensionPlace, ExtensionOp, bool);
+    let mut seen: std::collections::HashMap<Point, usize> = std::collections::HashMap::new();
+    for seed in 0..3000u64 {
+        let scenario = generate(seeded_tape(seed));
+        for (k, pair) in scenario.models.windows(2).enumerate() {
+            let after_sources = &scenario.snapshots[k + 1];
+            for i in 0..pair[0].len() {
+                let (place, ops, readers) = match (&pair[0][i], &pair[1][i]) {
+                    (Item::Impl(before), Item::Impl(after)) => (
+                        ExtensionPlace::Implementation,
+                        extension_ops(&extensions(&before.decls), &extensions(&after.decls)),
+                        i + 1,
+                    ),
+                    (Item::Sig(before), Item::Sig(after)) if before.paired && after.paired => (
+                        ExtensionPlace::Signature,
+                        extension_ops(
+                            &shown_extensions(before, &pair[0][i + 1]),
+                            &shown_extensions(after, &pair[1][i + 1]),
+                        ),
+                        i + 2,
+                    ),
+                    _ => continue,
+                };
+                for (op, touched) in ops {
+                    let read_later = after_sources[readers..].iter().any(|src| {
+                        touched
+                            .iter()
+                            .any(|n| src.contains(&format!("\"s\".{}()", ext_name(*n))))
+                    });
+                    *seen.entry((place, op, read_later)).or_default() += 1;
+                }
+            }
+        }
+    }
+    let missing: Vec<Point> = [ExtensionPlace::Implementation, ExtensionPlace::Signature]
+        .into_iter()
+        .flat_map(|place| {
+            [
+                ExtensionOp::Add,
+                ExtensionOp::Remove,
+                ExtensionOp::Rename,
+                ExtensionOp::Restatic,
+            ]
+            .into_iter()
+            .flat_map(move |op| [false, true].map(|read_later| (place, op, read_later)))
+        })
+        .filter(|point| !seen.contains_key(point))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "extension-member edits the seeded scenarios never make: {missing:#?}\nmade: {seen:#?}"
     );
 }
 

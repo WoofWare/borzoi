@@ -270,8 +270,8 @@ proptest! {
         for snapshot in &scenario.snapshots {
             let sources: Vec<(String, String)> = snapshot
                 .iter()
-                .enumerate()
-                .map(|(i, src)| (format!("F{i}.fs"), src.clone()))
+                .zip(&scenario.paths)
+                .map(|(src, path)| (path.display().to_string(), src.clone()))
                 .collect();
             let project = fold(&sources, env);
             if let Some(divergence) = whole_prefix_facts_divergence(

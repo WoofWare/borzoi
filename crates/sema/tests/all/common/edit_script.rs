@@ -22,11 +22,29 @@
 //! `uid` sits at [`source_path`]`(uid)`, so its headerless form's implicit
 //! module is `M{uid}`, the name every other form declares and every
 //! cross-file reference spells.
+//!
+//! An implementation may have a signature ([`Item::Sig`]) at `M{uid}.fsi`,
+//! the Compile item right before it, rendered from the implementation's
+//! declarations so that the two agree. Its edits change what the signature
+//! shows (a declaration hidden or exposed, which moves its screen and its
+//! stashed exports), only where its exports sit (their order, or blank
+//! lines before them, which moves the stashed exports and nothing else the
+//! fold compares of the signature), and whether it pairs with the
+//! implementation at all (its header naming another module). A file may
+//! extend `System.String` ([`Decl::Extension`]), and edits add, remove and
+//! rename those members, or swap which of two is static, in the
+//! implementation and so in the signature, or hide and expose them in the
+//! signature alone, while a later file calls a `string` method of the same
+//! name ([`Body::ExtCall`]). A file's extension-member tokens all count
+//! towards what it contributes to later files' static extension lookups,
+//! so of these edits only the swap changes its extension-member names and
+//! nothing else the fold compares of it.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_cst::parser::{parse, parse_sig};
+use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
+use borzoi_sema::{SourceFile, SyntaxRecovery};
 
 // ============================================================================
 // Parse helper
@@ -43,6 +61,30 @@ pub fn impl_file(src: &str) -> ImplFile {
         p.errors
     );
     ImplFile::cast(p.root).expect("impl file")
+}
+
+/// Parse a generated Compile item at `path`, as a signature when it is a
+/// `.fsi`, asserting it is parse-clean, as [`impl_file`] does.
+pub fn parse_item(path: &Path, src: &str) -> (SourceFile, SyntaxRecovery) {
+    let signature = path.extension().is_some_and(|e| e == "fsi");
+    let p = if signature {
+        parse_sig(src)
+    } else {
+        parse(src)
+    };
+    assert!(
+        p.errors.is_empty(),
+        "generator emitted un-parseable source at {}:\n{src}\nerrors: {:?}",
+        path.display(),
+        p.errors
+    );
+    let recovery = SyntaxRecovery::of(&p);
+    let file = if signature {
+        SourceFile::Sig(SigFile::cast(p.root).expect("signature file"))
+    } else {
+        SourceFile::Impl(ImplFile::cast(p.root).expect("impl file"))
+    };
+    (file, recovery)
 }
 
 // ============================================================================
@@ -74,7 +116,17 @@ pub enum Body {
     /// read of an earlier file's record, typed by what that file publishes
     /// for the record. Anywhere else it is a bare `px` (a function) or `0`.
     Field,
+    /// `"s".{name}()`, a call of the `string` method [`EXT_NAMES`] names by
+    /// index: an earlier file's extension member of that name may join its
+    /// method group, which decides whether inference commits to the
+    /// intrinsic method's type.
+    ExtCall(u32),
 }
+
+/// The names an extension member ([`Decl::Extension`]) and a call of one
+/// ([`Body::ExtCall`]) draw from: methods `string` declares with no
+/// argument, so the call is well-typed with no extension in scope.
+pub const EXT_NAMES: &[&str] = &["Trim", "ToUpper", "ToLower"];
 
 /// The bodies [`Body::Other`] renders: each a value of its own type, a
 /// generic one among them.
@@ -87,6 +139,39 @@ pub const OTHER_SHAPES: &[&str] = &[
     "fun q -> q",
     "None",
 ];
+
+/// The type a signature writes for each of [`OTHER_SHAPES`].
+const OTHER_TYPES: &[&str] = &[
+    "string",
+    "bool",
+    "float",
+    "int * string",
+    "int -> int",
+    "'a -> 'a",
+    "'a option",
+];
+
+/// The type of a value whose body is `body`, as a signature writes it, or
+/// `None` where it depends on another file (which the signature then leaves
+/// out).
+fn value_type(body: &Body) -> Option<&'static str> {
+    match body {
+        Body::Lit(_) | Body::LetIn(_) | Body::Field => Some("int"),
+        Body::Other(n) => Some(OTHER_TYPES[*n as usize % OTHER_TYPES.len()]),
+        Body::ExtCall(_) => Some("string"),
+        Body::Ref { .. } | Body::Case { .. } => None,
+    }
+}
+
+/// The type of `let {name} px = {body}`, as a signature writes it, or `None`
+/// where it depends on another file.
+fn function_type(param: Option<u32>, body: &Body) -> Option<String> {
+    match (param, body) {
+        (Some(_), _) => None,
+        (None, Body::Field) => Some("'p -> 'p".to_string()),
+        (None, body) => value_type(body).map(|ty| format!("'p -> {ty}")),
+    }
+}
 
 #[derive(Clone, PartialEq)]
 pub enum Decl {
@@ -122,6 +207,61 @@ pub enum Decl {
     /// `payload`, `A{id}` carries an `int`: the case exports are the same,
     /// what a later use of `A{id}` is typed as is not.
     Union { id: u32, payload: bool },
+    /// `type System.String with member s.{name}() = 1` (or a `static
+    /// member`), an optional extension named by its [`EXT_NAMES`] index:
+    /// it adds `name` to the file's extension-member names and exports
+    /// nothing. `id` is its identity across a rename, and what a signature
+    /// hides it by (`X{id}`). The generator keeps a file's names distinct.
+    Extension { id: u32, name: u32, is_static: bool },
+}
+
+impl Decl {
+    /// The name a [`Signature`] hides the declaration by.
+    pub fn key(&self) -> String {
+        match self {
+            Decl::Val { name, .. } | Decl::Func { name, .. } => name.clone(),
+            Decl::Record { id, .. } => format!("R{id}"),
+            Decl::Union { id, .. } => format!("U{id}"),
+            Decl::Extension { id, .. } => format!("X{id}"),
+        }
+    }
+
+    /// What a signature writes for the declaration, unindented, or `None`
+    /// when it cannot (a type that depends on another file, a `private`
+    /// record), so that every signature agrees with its implementation.
+    fn signature_text(&self) -> Option<String> {
+        match self {
+            Decl::Val { name, body, .. } => {
+                value_type(body).map(|ty| format!("val {name} : {ty}\n"))
+            }
+            Decl::Func { name, param, body } => {
+                function_type(*param, body).map(|ty| format!("val {name} : {ty}\n"))
+            }
+            Decl::Record { private: true, .. } => None,
+            Decl::Record {
+                id, generic: true, ..
+            } => Some(format!("type R{id}<'a> = {{ F{id} : 'a }}\n")),
+            Decl::Record { id, .. } => Some(format!("type R{id} = {{ F{id} : int }}\n")),
+            Decl::Union { id, payload } => {
+                let of = if *payload { " of int" } else { "" };
+                Some(format!("type U{id} = A{id}{of} | B{id}\n"))
+            }
+            Decl::Extension {
+                name, is_static, ..
+            } => {
+                let modifier = if *is_static { "static " } else { "" };
+                Some(format!(
+                    "type System.String with\n    {modifier}member {} : unit -> int\n",
+                    ext_name(*name)
+                ))
+            }
+        }
+    }
+}
+
+/// The [`EXT_NAMES`] entry `index` names.
+pub fn ext_name(index: u32) -> &'static str {
+    EXT_NAMES[index as usize % EXT_NAMES.len()]
 }
 
 /// How a file's top level is introduced.
@@ -153,9 +293,173 @@ pub fn source_path(uid: usize) -> PathBuf {
     PathBuf::from(format!("/p/M{uid}.fs"))
 }
 
-/// The paths of a generated project of `n` files, in Compile order.
+/// The paths of a project of `n` implementation files, in Compile order.
 pub fn source_paths(n: usize) -> Vec<PathBuf> {
     (0..n).map(source_path).collect()
+}
+
+/// The paths of a generated project's Compile items: file `uid` at
+/// [`source_path`]`(uid)`, its signature beside it as `M{uid}.fsi`.
+pub fn item_paths(items: &[Item]) -> Vec<PathBuf> {
+    items
+        .iter()
+        .map(|item| match item {
+            Item::Impl(file) => source_path(file.uid as usize),
+            Item::Sig(sig) => PathBuf::from(format!("/p/M{}.fsi", sig.uid)),
+        })
+        .collect()
+}
+
+/// One Compile item of a generated project.
+#[derive(Clone, PartialEq)]
+pub enum Item {
+    Impl(File),
+    /// The signature of the implementation that is the next item.
+    Sig(Signature),
+}
+
+impl Item {
+    /// The implementation, `None` for a signature.
+    pub fn file(&self) -> Option<&File> {
+        match self {
+            Item::Impl(file) => Some(file),
+            Item::Sig(_) => None,
+        }
+    }
+}
+
+/// The implementation files of `items`, in Compile order.
+fn files_of(items: &[Item]) -> impl Iterator<Item = &File> {
+    items.iter().filter_map(Item::file)
+}
+
+/// A signature, `M{uid}.fsi`, of the implementation file `uid` that follows
+/// it: what it shows of that file is rendered from the file's declarations
+/// ([`Signature::shown`]), so the two agree whatever edits the file.
+#[derive(Clone, PartialEq)]
+pub struct Signature {
+    pub uid: u32,
+    /// The [`Decl::key`]s of the declarations it leaves out.
+    pub hidden: Vec<String>,
+    /// How far its module-level declarations are rotated from the
+    /// implementation's order: a different order of the same exports.
+    pub rotate: usize,
+    /// Blank lines before its first declaration: the same exports, each at
+    /// another position.
+    pub pad: usize,
+    /// Whether its header names the implementation's module, `M{uid}`; if
+    /// not it is `module S{uid}`, and pairs with nothing.
+    pub paired: bool,
+}
+
+impl Signature {
+    /// The keys of the declarations of `file` it shows, in the order it
+    /// writes them; the namespace-level records of a namespace form come
+    /// last.
+    pub fn shown(&self, file: &File) -> Vec<String> {
+        let (module_level, namespace_level) = self.sections(file);
+        module_level
+            .into_iter()
+            .chain(namespace_level)
+            .map(|(key, _)| key)
+            .collect()
+    }
+
+    /// The header form it is written in.
+    fn header(&self, file: &File) -> Header {
+        if self.paired {
+            file.header
+        } else {
+            Header::Module
+        }
+    }
+
+    /// What it writes of `file`'s declarations, each with its key: those in
+    /// the module, rotated, and those at namespace level.
+    #[allow(clippy::type_complexity)]
+    fn sections(&self, file: &File) -> (Vec<(String, String)>, Vec<(String, String)>) {
+        let records_at_namespace_level = matches!(
+            self.header(file),
+            Header::Namespace | Header::GlobalNamespace
+        );
+        let mut module_level = Vec::new();
+        let mut namespace_level = Vec::new();
+        for decl in &file.decls {
+            let key = decl.key();
+            if self.hidden.contains(&key) {
+                continue;
+            }
+            let Some(text) = decl.signature_text() else {
+                continue;
+            };
+            if records_at_namespace_level && matches!(decl, Decl::Record { .. }) {
+                namespace_level.push((key, text));
+            } else {
+                module_level.push((key, text));
+            }
+        }
+        if !module_level.is_empty() {
+            let k = self.rotate % module_level.len();
+            module_level.rotate_left(k);
+        }
+        (module_level, namespace_level)
+    }
+
+    fn render(&self, file: &File) -> String {
+        assert_eq!(self.uid, file.uid, "a signature precedes its own file");
+        let module = if self.paired {
+            format!("M{}", self.uid)
+        } else {
+            format!("S{}", self.uid)
+        };
+        let (module_level, namespace_level) = self.sections(file);
+        let indent = |text: &str, pad: &str| -> String {
+            text.lines().map(|line| format!("{pad}{line}\n")).collect()
+        };
+        let blank = "\n".repeat(self.pad);
+        let auto_open = |pad: &str| {
+            if file.auto_open {
+                indent(
+                    &format!(
+                        "[<AutoOpen>]\nmodule Aut{} =\n    val auto : int\n",
+                        self.uid
+                    ),
+                    pad,
+                )
+            } else {
+                String::new()
+            }
+        };
+        let in_namespace = |namespace: &str| {
+            if file.declares_nothing() {
+                return format!("namespace {namespace}\n");
+            }
+            let mut out = format!("namespace {namespace}\nmodule {module} =\n{blank}");
+            out.push_str("    val anchor : int\n");
+            for (_, text) in &module_level {
+                out.push_str(&indent(text, "    "));
+            }
+            out.push_str(&auto_open("    "));
+            for (_, text) in &namespace_level {
+                out.push_str(text);
+            }
+            out
+        };
+        let at_top = |header: String| {
+            let mut out = format!("{header}{blank}");
+            for (_, text) in &module_level {
+                out.push_str(text);
+            }
+            out.push_str(&auto_open(""));
+            out
+        };
+        match self.header(file) {
+            Header::Module => at_top(format!("module {module}\n")),
+            Header::Namespace => in_namespace("Lib"),
+            Header::GlobalNamespace => in_namespace("global"),
+            Header::Headerless => at_top(String::new()),
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -176,7 +480,7 @@ impl File {
             .iter()
             .filter_map(|d| match d {
                 Decl::Val { name, .. } | Decl::Func { name, .. } => Some(name.clone()),
-                Decl::Union { .. } | Decl::Record { .. } => None,
+                Decl::Union { .. } | Decl::Record { .. } | Decl::Extension { .. } => None,
             })
             .collect()
     }
@@ -248,6 +552,19 @@ impl File {
                         out.push_str(&record);
                     }
                 }
+                Decl::Extension {
+                    name, is_static, ..
+                } => {
+                    let member = if *is_static {
+                        "static member "
+                    } else {
+                        "member s."
+                    };
+                    out.push_str(&format!(
+                        "{pad}type System.String with\n{pad}    {member}{}() = 1\n",
+                        ext_name(*name)
+                    ));
+                }
             }
         }
         if self.auto_open {
@@ -299,11 +616,27 @@ fn render_body(body: &Body, func: Option<Option<u32>>) -> String {
             Some(None) => "px".to_string(),
             None => "0".to_string(),
         },
+        Body::ExtCall(n) => format!("\"s\".{}()", ext_name(*n)),
     }
 }
 
-pub fn render_all(files: &[File]) -> Vec<String> {
-    files.iter().map(File::render).collect()
+/// Each Compile item's source. A signature is rendered from the
+/// implementation after it.
+pub fn render_all(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .enumerate()
+        .map(|(i, item)| match item {
+            Item::Impl(file) => file.render(),
+            Item::Sig(sig) => match items.get(i + 1) {
+                Some(Item::Impl(file)) => sig.render(file),
+                _ => panic!(
+                    "signature M{}.fsi is not followed by its implementation",
+                    sig.uid
+                ),
+            },
+        })
+        .collect()
 }
 
 // ============================================================================
@@ -361,23 +694,28 @@ impl Names {
 }
 
 /// A generated scenario: an initial project and the source snapshots after each
-/// edit. Every snapshot has the same file count and order (the generator holds
-/// the file set fixed — the LSP only calls the incremental fold on text-sync,
-/// which never changes the Compile order).
+/// edit. Every snapshot has the same Compile items in the same order, each at
+/// the same path (the generator holds the item set fixed — the LSP only calls
+/// the incremental fold on text-sync, which never changes the Compile order).
 pub struct Scenario {
     /// The initial project, as a model a property can edit further.
-    pub initial: Vec<File>,
+    pub initial: Vec<Item>,
     /// The project's model at each snapshot, `models[k]` rendering to
     /// `snapshots[k]`.
-    pub models: Vec<Vec<File>>,
+    pub models: Vec<Vec<Item>>,
     pub snapshots: Vec<Vec<String>>,
+    /// Each Compile item's path ([`item_paths`]), the same at every snapshot.
+    pub paths: Vec<PathBuf>,
 }
 
-/// What a scenario's edits are about, read off its tape's first number. The
-/// events the liveness censuses count (an export whose type changes under a
-/// later reader; a declaration-free file changing its header under a later
-/// reader) each take several edits to line up, so a scenario draws mostly
-/// one mix's edits rather than diluting each with the other's.
+/// What a scenario's edits are about, read off its tape's first number: half
+/// the scenarios are [`Mix::Declarations`], a quarter each
+/// [`Mix::Headers`] and [`Mix::Signatures`]. The events the liveness
+/// censuses count (an export whose type changes under a later reader; a
+/// declaration-free file changing its header under a later reader; a
+/// signature's exports moving under a later reader) each take several edits
+/// to line up, so a scenario draws mostly one mix's edits rather than
+/// diluting each with the others'.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mix {
     /// Every file is `module M{uid}` or `namespace Lib`, and edits change
@@ -390,60 +728,84 @@ enum Mix {
     /// are smaller and scripts longer, so that those edits land on the same
     /// file more often.
     Headers,
+    /// A file starts in any [`Header`] form, and each has a signature or
+    /// not; a file may declare extension members, and a body may call a
+    /// method of their names. Three edits in four change what a signature
+    /// shows, the order or position of what it shows, or whether it pairs,
+    /// or add, rename or remove an extension member, or swap which of two is
+    /// static, or add a value calling one; the rest are [`Mix::Declarations`]'s. Projects are smaller and
+    /// scripts longer, as for [`Mix::Headers`].
+    Signatures,
 }
 
 pub fn generate(nums: Vec<u32>) -> Scenario {
     let mut t = Tape { nums, pos: 0 };
     let mut names = Names { value: 0, union: 0 };
-    let mix = if t.flip() {
+    let first = t.next();
+    let mix = if first.is_multiple_of(2) {
         Mix::Declarations
-    } else {
+    } else if (first / 2).is_multiple_of(2) {
         Mix::Headers
+    } else {
+        Mix::Signatures
     };
     let n_files = match mix {
         Mix::Declarations => t.between(2, 4),
-        Mix::Headers => t.between(2, 3),
+        Mix::Headers | Mix::Signatures => t.between(2, 3),
     };
 
-    let mut files: Vec<File> = Vec::with_capacity(n_files);
+    let mut items: Vec<Item> = Vec::with_capacity(2 * n_files);
     for uid in 0..n_files {
-        let file = initial_file(&mut t, mix, &mut names, uid as u32, &files);
-        files.push(file);
+        let signed = mix == Mix::Signatures && t.flip();
+        let file = initial_file(&mut t, mix, &mut names, uid as u32, &items);
+        if signed {
+            items.push(Item::Sig(Signature {
+                uid: uid as u32,
+                hidden: Vec::new(),
+                rotate: 0,
+                pad: 0,
+                paired: true,
+            }));
+        }
+        items.push(Item::Impl(file));
     }
 
-    let initial = files.clone();
-    let mut models = vec![files.clone()];
-    let mut snapshots = vec![render_all(&files)];
+    let initial = items.clone();
+    let paths = item_paths(&items);
+    let mut models = vec![items.clone()];
+    let mut snapshots = vec![render_all(&items)];
     let n_edits = match mix {
         Mix::Declarations => t.between(1, 6),
-        Mix::Headers => t.between(2, 8),
+        Mix::Headers | Mix::Signatures => t.between(2, 8),
     };
     for _ in 0..n_edits {
-        apply_edit(&mut t, mix, &mut names, &mut files);
-        models.push(files.clone());
-        snapshots.push(render_all(&files));
+        apply_edit(&mut t, mix, &mut names, &mut items);
+        models.push(items.clone());
+        snapshots.push(render_all(&items));
     }
     Scenario {
         initial,
         models,
         snapshots,
+        paths,
     }
 }
 
-fn initial_file(t: &mut Tape, mix: Mix, names: &mut Names, uid: u32, earlier: &[File]) -> File {
+fn initial_file(t: &mut Tape, mix: Mix, names: &mut Names, uid: u32, earlier: &[Item]) -> File {
     let auto_open = t.flip();
     let header = match mix {
         Mix::Declarations if t.flip() => Header::Namespace,
         Mix::Declarations => Header::Module,
-        Mix::Headers => HEADERS[t.choice(HEADERS.len())],
+        Mix::Headers | Mix::Signatures => HEADERS[t.choice(HEADERS.len())],
     };
     let n_decls = match mix {
-        Mix::Declarations => t.between(0, 3),
+        Mix::Declarations | Mix::Signatures => t.between(0, 3),
         Mix::Headers => t.between(0, 2),
     };
     let mut decls = Vec::with_capacity(n_decls);
     for _ in 0..n_decls {
-        decls.push(gen_decl(t, mix, names, earlier));
+        let decl = gen_decl(t, mix, names, earlier, &decls);
+        decls.push(decl);
     }
     File {
         uid,
@@ -453,8 +815,9 @@ fn initial_file(t: &mut Tape, mix: Mix, names: &mut Names, uid: u32, earlier: &[
     }
 }
 
-fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[File]) -> Decl {
-    match t.choice(4) {
+fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: &[Decl]) -> Decl {
+    let arms = if mix == Mix::Signatures { 5 } else { 4 };
+    match t.choice(arms) {
         0 => Decl::Val {
             name: names.value(),
             attr: t.flip(),
@@ -470,17 +833,52 @@ fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[File]) -> Decl
             generic: false,
             private: false,
         },
-        _ => Decl::Union {
+        3 => Decl::Union {
             id: names.union(),
             payload: t.flip(),
         },
+        _ => gen_extension(t, names, decls).unwrap_or_else(|| Decl::Union {
+            id: names.union(),
+            payload: t.flip(),
+        }),
     }
+}
+
+/// The [`EXT_NAMES`] indices no extension member of `decls` has.
+fn free_ext_names(decls: &[Decl]) -> Vec<u32> {
+    (0..EXT_NAMES.len() as u32)
+        .filter(|n| {
+            !decls
+                .iter()
+                .any(|d| matches!(d, Decl::Extension { name, .. } if name == n))
+        })
+        .collect()
+}
+
+/// A new extension member, of a name no member of `decls` has, if one is
+/// left: static or not as the tape says, or, beside an earlier member, the
+/// opposite of the last one, so that a file of several has both kinds for
+/// a swap of their staticness to exchange.
+fn gen_extension(t: &mut Tape, names: &mut Names, decls: &[Decl]) -> Option<Decl> {
+    let free = free_ext_names(decls);
+    let last_static = decls.iter().rev().find_map(|d| match d {
+        Decl::Extension { is_static, .. } => Some(*is_static),
+        _ => None,
+    });
+    (!free.is_empty()).then(|| Decl::Extension {
+        id: names.union(),
+        name: free[t.choice(free.len())],
+        is_static: match last_static {
+            Some(last) => !last,
+            None => t.flip(),
+        },
+    })
 }
 
 /// A function parameter's annotation: an earlier file's record, when there is
 /// one and the tape says so.
-fn gen_param(t: &mut Tape, earlier: &[File]) -> Option<u32> {
-    let records: Vec<u32> = earlier.iter().flat_map(File::record_ids).collect();
+fn gen_param(t: &mut Tape, earlier: &[Item]) -> Option<u32> {
+    let records: Vec<u32> = files_of(earlier).flat_map(File::record_ids).collect();
     (!records.is_empty() && t.flip()).then(|| records[t.choice(records.len())])
 }
 
@@ -491,17 +889,18 @@ fn gen_param(t: &mut Tape, earlier: &[File]) -> Option<u32> {
 /// right). Under [`Mix::Headers`] a reference may also name a value no
 /// earlier file declares, `M{file}.absent`, which reads `M{file}` however
 /// that file declares it: as a project module, as the implicit module of a
-/// headerless file, or not at all.
-fn gen_body(t: &mut Tape, mix: Mix, earlier: &[File]) -> Body {
-    let targets: Vec<(u32, String)> = earlier
-        .iter()
+/// headerless file, or not at all. Under [`Mix::Signatures`] it may call a
+/// method an extension member may be named ([`Body::ExtCall`]).
+fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
+    let targets: Vec<(u32, String)> = files_of(earlier)
         .flat_map(|f| f.value_names().into_iter().map(move |n| (f.uid, n)))
         .collect();
-    let cases: Vec<(u32, u32)> = earlier
-        .iter()
+    let cases: Vec<(u32, u32)> = files_of(earlier)
         .flat_map(|f| f.union_ids().into_iter().map(move |id| (f.uid, id)))
         .collect();
-    match t.choice(6) {
+    let earlier_uids: Vec<u32> = files_of(earlier).map(|f| f.uid).collect();
+    let arms = if mix == Mix::Signatures { 7 } else { 6 };
+    match t.choice(arms) {
         0 | 1 if !targets.is_empty() => {
             let (file, name) = targets[t.choice(targets.len())].clone();
             Body::Ref { file, name }
@@ -512,28 +911,63 @@ fn gen_body(t: &mut Tape, mix: Mix, earlier: &[File]) -> Body {
         }
         3 => Body::Other(t.choice(OTHER_SHAPES.len()) as u32),
         4 => Body::Field,
-        5 if mix == Mix::Headers && !earlier.is_empty() => Body::Ref {
-            file: earlier[t.choice(earlier.len())].uid,
+        5 if mix == Mix::Headers && !earlier_uids.is_empty() => Body::Ref {
+            file: earlier_uids[t.choice(earlier_uids.len())],
             name: "absent".to_string(),
         },
+        6 => Body::ExtCall(t.choice(EXT_NAMES.len()) as u32),
         _ => Body::Lit(t.choice(4) as u32),
     }
 }
 
-fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
-    let fi = t.choice(files.len());
-    // Arms 0 to 11 are every mix's; 12 to 15, [`Mix::Headers`]'s own.
+/// The implementation file at `items[fi]`.
+fn file_at(items: &mut [Item], fi: usize) -> &mut File {
+    match &mut items[fi] {
+        Item::Impl(file) => file,
+        Item::Sig(_) => panic!("item {fi} is a signature"),
+    }
+}
+
+/// The implementation file at `items[fi]`, and the items before it.
+fn split_at_file(items: &mut [Item], fi: usize) -> (&[Item], &mut File) {
+    let (earlier, rest) = items.split_at_mut(fi);
+    (earlier, file_at(rest, 0))
+}
+
+/// The positions of `file`'s declarations that `keep` accepts.
+fn decl_positions(file: &File, keep: impl Fn(&Decl) -> bool) -> Vec<usize> {
+    file.decls
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| keep(d))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
+    // An edit to a file lands on the picked item or, for a signature, on the
+    // file it precedes.
+    let picked = t.choice(items.len());
+    let fi = match items[picked] {
+        Item::Impl(_) => picked,
+        Item::Sig(_) => picked + 1,
+    };
+    // Arms 0 to 11 are every mix's; 12 to 15, [`Mix::Headers`]'s own; 16 to
+    // 24, [`Mix::Signatures`]'s.
     let arm = match mix {
         Mix::Headers if t.choice(4) != 0 => 12 + t.choice(4),
-        Mix::Declarations | Mix::Headers => t.choice(12),
+        Mix::Signatures if t.choice(4) != 0 => 16 + t.choice(9),
+        Mix::Declarations | Mix::Headers | Mix::Signatures => t.choice(12),
     };
+    let signatures: Vec<usize> = (0..items.len())
+        .filter(|&i| matches!(items[i], Item::Sig(_)))
+        .collect();
     match arm {
         // Replace a body: exports unchanged, resolutions change — the
         // resolver's suffix must stay reusable — and the type the binder
         // publishes may change, which a later file's inference reads.
         0 => {
-            let (earlier, rest) = files.split_at_mut(fi);
-            let f = &mut rest[0];
+            let (earlier, f) = split_at_file(items, fi);
             if !f.decls.is_empty() {
                 let di = t.choice(f.decls.len());
                 match &mut f.decls[di] {
@@ -546,14 +980,14 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
                             _ => gen_body(t, mix, earlier),
                         };
                     }
-                    Decl::Union { .. } | Decl::Record { .. } => {}
+                    Decl::Union { .. } | Decl::Record { .. } | Decl::Extension { .. } => {}
                 }
             }
         }
         // Append a new value export: changes the file's exports (count + names),
         // which must invalidate every later file's reuse.
         1 => {
-            files[fi].decls.push(Decl::Val {
+            file_at(items, fi).decls.push(Decl::Val {
                 name: names.value(),
                 attr: false,
                 body: Body::Lit(1),
@@ -561,7 +995,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         }
         // Remove a declaration: may drop an export a later file references.
         2 => {
-            let f = &mut files[fi];
+            let f = file_at(items, fi);
             if !f.decls.is_empty() {
                 let di = t.choice(f.decls.len());
                 f.decls.remove(di);
@@ -570,14 +1004,8 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         // Toggle an attribute on a value: flips the extension-source signal while
         // leaving exports byte-identical.
         3 => {
-            let f = &mut files[fi];
-            let val_positions: Vec<usize> = f
-                .decls
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| matches!(d, Decl::Val { .. }))
-                .map(|(i, _)| i)
-                .collect();
+            let f = file_at(items, fi);
+            let val_positions = decl_positions(f, |d| matches!(d, Decl::Val { .. }));
             if !val_positions.is_empty() {
                 let di = val_positions[t.choice(val_positions.len())];
                 if let Decl::Val { attr, .. } = &mut f.decls[di] {
@@ -587,9 +1015,12 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         }
         // Toggle the nested auto-open module: changes both the exportable
         // auto-open paths and the extension signal.
-        4 => files[fi].auto_open = !files[fi].auto_open,
+        4 => {
+            let f = file_at(items, fi);
+            f.auto_open = !f.auto_open;
+        }
         // Add a record type: a new type later namespace files may name.
-        6 => files[fi].decls.push(Decl::Record {
+        6 => file_at(items, fi).decls.push(Decl::Record {
             id: names.union(),
             generic: false,
             private: false,
@@ -597,15 +1028,8 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         // Annotate a function's parameter with an earlier file's record, or
         // drop the annotation.
         7 => {
-            let (earlier, rest) = files.split_at_mut(fi);
-            let f = &mut rest[0];
-            let funcs: Vec<usize> = f
-                .decls
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| matches!(d, Decl::Func { .. }))
-                .map(|(i, _)| i)
-                .collect();
+            let (earlier, f) = split_at_file(items, fi);
+            let funcs = decl_positions(f, |d| matches!(d, Decl::Func { .. }));
             if !funcs.is_empty() {
                 let di = funcs[t.choice(funcs.len())];
                 let new_param = gen_param(t, earlier);
@@ -618,14 +1042,8 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         // unchanged, what a later use of it names is not.
         8 | 9 => {
             let toggle_generic = t.flip();
-            let f = &mut files[fi];
-            let records: Vec<usize> = f
-                .decls
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| matches!(d, Decl::Record { .. }))
-                .map(|(i, _)| i)
-                .collect();
+            let f = file_at(items, fi);
+            let records = decl_positions(f, |d| matches!(d, Decl::Record { .. }));
             if !records.is_empty() {
                 let di = records[t.choice(records.len())];
                 if let Decl::Record {
@@ -643,7 +1061,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         // Swap two adjacent declarations: the same declarations, in another
         // order.
         10 => {
-            let f = &mut files[fi];
+            let f = file_at(items, fi);
             if f.decls.len() >= 2 {
                 let di = t.choice(f.decls.len() - 1);
                 f.decls.swap(di, di + 1);
@@ -652,14 +1070,8 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         // Give a union's first case a payload, or take it away: the same case
         // exports, a different type for a later use of the case.
         11 => {
-            let f = &mut files[fi];
-            let unions: Vec<usize> = f
-                .decls
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| matches!(d, Decl::Union { .. }))
-                .map(|(i, _)| i)
-                .collect();
+            let f = file_at(items, fi);
+            let unions = decl_positions(f, |d| matches!(d, Decl::Union { .. }));
             if !unions.is_empty() {
                 let di = unions[t.choice(unions.len())];
                 if let Decl::Union { payload, .. } = &mut f.decls[di] {
@@ -669,7 +1081,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         }
         // Change the file's header form, keeping its declarations.
         12 | 13 => {
-            let f = &mut files[fi];
+            let f = file_at(items, fi);
             let others: Vec<Header> = HEADERS.into_iter().filter(|h| *h != f.header).collect();
             f.header = others[t.choice(others.len())];
         }
@@ -677,16 +1089,17 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
         // reference into the file now reads only what its header form makes
         // of `M{uid}`.
         14 => {
-            let f = &mut files[fi];
+            let f = file_at(items, fi);
             f.decls.clear();
             f.auto_open = false;
         }
         // Read an earlier file's module name: a value whose body names a
         // value no file declares under it.
         15 => {
-            if fi > 0 {
-                let file = files[t.choice(fi)].uid;
-                files[fi].decls.push(Decl::Val {
+            let earlier: Vec<u32> = files_of(&items[..fi]).map(|f| f.uid).collect();
+            if !earlier.is_empty() {
+                let file = earlier[t.choice(earlier.len())];
+                file_at(items, fi).decls.push(Decl::Val {
                     name: names.value(),
                     attr: false,
                     body: Body::Ref {
@@ -696,8 +1109,134 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, files: &mut [File]) {
                 });
             }
         }
+        // Edit a signature alone: hide a declaration it shows or show one it
+        // hides (its screen and its stashed exports change), rotate what it
+        // shows (the same exports in another order), move what it shows
+        // (each export at another position), or pair it with its file or
+        // unpair it.
+        16..=19 if !signatures.is_empty() => {
+            let si = signatures[t.choice(signatures.len())];
+            let showable: Vec<String> = match &items[si + 1] {
+                Item::Impl(file) => file
+                    .decls
+                    .iter()
+                    .filter(|d| d.signature_text().is_some())
+                    .map(Decl::key)
+                    .collect(),
+                Item::Sig(_) => panic!("a signature precedes its file"),
+            };
+            let Item::Sig(sig) = &mut items[si] else {
+                unreachable!("item {si} is a signature")
+            };
+            match arm {
+                16 => {
+                    if !showable.is_empty() {
+                        let key = &showable[t.choice(showable.len())];
+                        match sig.hidden.iter().position(|h| h == key) {
+                            Some(at) => {
+                                sig.hidden.remove(at);
+                            }
+                            None => sig.hidden.push(key.clone()),
+                        }
+                    }
+                }
+                17 => sig.rotate += 1,
+                18 => sig.pad = (sig.pad + 1) % 3,
+                _ => sig.paired = !sig.paired,
+            }
+        }
+        // A signature edit in a project with no signature does nothing.
+        16..=19 => {}
+        // Add an extension member, of a name the file's others do not have.
+        20 => {
+            let f = file_at(items, fi);
+            if let Some(extension) = gen_extension(t, names, &f.decls) {
+                f.decls.push(extension);
+            }
+        }
+        // Rename an extension member to a name the file's others do not
+        // have.
+        21 => {
+            let f = file_at(items, fi);
+            let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
+            let free = free_ext_names(&f.decls);
+            if !extensions.is_empty() && !free.is_empty() {
+                let di = extensions[t.choice(extensions.len())];
+                let new_name = free[t.choice(free.len())];
+                if let Decl::Extension { name, .. } = &mut f.decls[di] {
+                    *name = new_name;
+                }
+            }
+        }
+        // Remove an extension member.
+        22 => {
+            let f = file_at(items, fi);
+            let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
+            if !extensions.is_empty() {
+                let di = extensions[t.choice(extensions.len())];
+                f.decls.remove(di);
+            }
+        }
+        // Call, in the last file, a method of a name an earlier file's
+        // extension member has, or of any name if none has one.
+        23 => {
+            let last = items.len() - 1;
+            let declared: Vec<u32> = files_of(&items[..last])
+                .flat_map(|f| &f.decls)
+                .filter_map(|d| match d {
+                    Decl::Extension { name, .. } => Some(*name),
+                    _ => None,
+                })
+                .collect();
+            let name = if declared.is_empty() {
+                t.choice(EXT_NAMES.len()) as u32
+            } else {
+                declared[t.choice(declared.len())]
+            };
+            file_at(items, last).decls.push(Decl::Val {
+                name: names.value(),
+                attr: false,
+                body: Body::ExtCall(name),
+            });
+        }
+        // Swap whether two extension members are static, where one is and
+        // the other is not: the file's tokens are the same, and only which
+        // of its extension-member names are instance and which static
+        // changes.
+        24 => {
+            let f = file_at(items, fi);
+            let statics = decl_positions(f, |d| {
+                matches!(
+                    d,
+                    Decl::Extension {
+                        is_static: true,
+                        ..
+                    }
+                )
+            });
+            let instances = decl_positions(f, |d| {
+                matches!(
+                    d,
+                    Decl::Extension {
+                        is_static: false,
+                        ..
+                    }
+                )
+            });
+            if !statics.is_empty() && !instances.is_empty() {
+                let (si, ii) = (
+                    statics[t.choice(statics.len())],
+                    instances[t.choice(instances.len())],
+                );
+                for di in [si, ii] {
+                    if let Decl::Extension { is_static, .. } = &mut f.decls[di] {
+                        *is_static = !*is_static;
+                    }
+                }
+            }
+        }
         // Add a union type: new type + case exports.
-        _ => files[fi].decls.push(Decl::Union {
+        _ => file_at(items, fi).decls.push(Decl::Union {
             id: names.union(),
             payload: false,
         }),
