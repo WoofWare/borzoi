@@ -37,19 +37,22 @@ fn raw_request(exe_dir: &[u8], working_dir: &[u8]) -> Vec<u8> {
 /// length.
 #[derive(Clone, Debug)]
 enum Response {
-    Answer(Vec<(i32, Vec<u8>)>, i32),
+    Answer(Served, Vec<(i32, Vec<u8>)>, i32),
     Reason(Vec<u8>),
 }
 
 impl Response {
     fn encode(&self) -> Vec<u8> {
         match self {
-            Response::Answer(values, returned) => {
+            Response::Answer(served, values, returned) => {
                 let mut recorder = Recorder::new();
                 for (key, value) in values {
                     recorder.record(*key, Some(value));
                 }
-                encode_answer(&recorder.finish(*returned).expect("a recordable answer"))
+                encode_answer(
+                    *served,
+                    &recorder.finish(*returned).expect("a recordable answer"),
+                )
             }
             Response::Reason(why) => encode_reason(why),
         }
@@ -58,20 +61,23 @@ impl Response {
     /// What it reads back as.
     fn expected(&self) -> Reply {
         match self {
-            Response::Answer(values, returned) => Reply::Answer(HostfxrAnswer {
-                values: values
-                    .iter()
-                    .map(|(key, value)| {
-                        let key = if *key == 0 {
-                            super::super::ResultKey::ResolvedSdkDir
-                        } else {
-                            super::super::ResultKey::GlobalJsonState
-                        };
-                        (key, value.clone())
-                    })
-                    .collect(),
-                returned: *returned,
-            }),
+            Response::Answer(served, values, returned) => Reply::Answer(
+                *served,
+                HostfxrAnswer {
+                    values: values
+                        .iter()
+                        .map(|(key, value)| {
+                            let key = if *key == 0 {
+                                super::super::ResultKey::ResolvedSdkDir
+                            } else {
+                                super::super::ResultKey::GlobalJsonState
+                            };
+                            (key, value.clone())
+                        })
+                        .collect(),
+                    returned: *returned,
+                },
+            ),
             Response::Reason(why) => Reply::Reason(why[..why.len().min(REASON_LIMIT)].to_vec()),
         }
     }
@@ -83,8 +89,12 @@ fn response() -> impl Strategy<Value = Response> {
         proptest::collection::vec(any::<u8>(), 0..40),
     );
     prop_oneof![
-        (proptest::collection::vec(value, 0..4), any::<i32>())
-            .prop_map(|(values, returned)| Response::Answer(values, returned)),
+        (
+            prop_oneof![Just(Served::InServer), Just(Served::InFork)],
+            proptest::collection::vec(value, 0..4),
+            any::<i32>()
+        )
+            .prop_map(|(served, values, returned)| Response::Answer(served, values, returned)),
         proptest::collection::vec(any::<u8>(), 0..40).prop_map(Response::Reason),
         Just(Response::Reason(vec![b'r'; REASON_LIMIT])),
         Just(Response::Reason(vec![b'r'; REASON_LIMIT + 1])),
@@ -166,8 +176,8 @@ proptest! {
         }
         match parse_response(&bytes) {
             Ok(Reply::Reason(why)) => prop_assert_eq!(encode_reason(&why), bytes),
-            Ok(Reply::Answer(answer)) => {
-                prop_assert_eq!(encode_answer(&super::super::encode(&answer).unwrap()), bytes)
+            Ok(Reply::Answer(served, answer)) => {
+                prop_assert_eq!(encode_answer(served, &super::super::encode(&answer).unwrap()), bytes)
             }
             Err(_) => {}
         }
