@@ -28,17 +28,37 @@ use crate::sdk_host_serve::{
 /// answer comes from the one server: one spawn and no fallback, so an
 /// accelerator that fell back each time, or answered a question with
 /// another's answer, fails.
+///
+/// It runs twice: for the devshell's hostfxr in place, which the server
+/// answers in its own process, and for a link to it outside the verified
+/// layout, which it answers in forks; the server's reaped children say
+/// which way it answered.
 #[test]
 fn the_accelerator_answers_as_a_fresh_helper_does() {
-    let (_dir, scratch) = scratch();
-    let real = real_hostfxr();
+    use crate::common::hostfxr::{Served, has_reaped_children, real_hostfxr_answered};
+    for path in [Served::InServer, Served::Fork] {
+        let (_dir, scratch) = scratch();
+        let real = real_hostfxr_answered(path, &scratch);
+        let resident = accelerator_answers_as_a_fresh_helper_does(&scratch, &real);
+        let server = resident.server_id().expect("the server is running");
+        assert_eq!(
+            has_reaped_children(server),
+            path == Served::Fork,
+            "{path:?}"
+        );
+    }
+}
+
+/// [`the_accelerator_answers_as_a_fresh_helper_does`] over `real`, with
+/// cases under `scratch`; the accelerator, its server still running.
+fn accelerator_answers_as_a_fresh_helper_does(scratch: &Path, real: &Path) -> ResidentHostfxr {
     let mut rng = Rng(0x5eed_1456);
-    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(&scratch);
+    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(scratch);
     for index in 0..CASES {
-        let case = case(&scratch, index, &mut rng);
+        let case = case(scratch, index, &mut rng);
         let fresh = ask_hostfxr(
             helper(),
-            &hostfxr_path(&real),
+            &hostfxr_path(real),
             &hostfxr_path(&case.root),
             &hostfxr_path(&case.working),
         )
@@ -56,7 +76,7 @@ fn the_accelerator_answers_as_a_fresh_helper_does() {
         assert_eq!(
             resident
                 .ask(
-                    &hostfxr_path(&real),
+                    &hostfxr_path(real),
                     &hostfxr_path(&case.root),
                     &hostfxr_path(&case.working)
                 )
@@ -66,6 +86,7 @@ fn the_accelerator_answers_as_a_fresh_helper_does() {
         );
     }
     assert_eq!((resident.spawns(), resident.fallbacks()), (1, 0));
+    resident
 }
 
 /// A writable copy of the library `of` at `path`, put there by a rename, so
