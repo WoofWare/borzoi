@@ -300,14 +300,28 @@ pub(super) struct DeclaredType {
 }
 
 impl DeclaredType {
-    /// Whether `other` gives a later file the same type: everything but the
-    /// def, which a later file reaches through the declaring file's position
-    /// ([`Resolution::EarlierFileType`]).
-    pub(super) fn same_for_later_files(&self, other: &DeclaredType) -> bool {
-        self.path == other.path
-            && self.arity == other.arity
-            && self.access_root == other.access_root
+    /// What the Compile-order fold gives a later file of this type
+    /// ([`LaterFileType`]): everything but the def.
+    pub(super) fn for_later_files(&self) -> LaterFileType<'_> {
+        LaterFileType {
+            path: &self.path,
+            arity: self.arity,
+            access_root: self.access_root,
+        }
     }
+}
+
+/// What [`ProjectItems::extend_with`] copies of a placed [`DeclaredType`]
+/// into [`ProjectItems::earlier_types`] and
+/// [`ProjectItems::earlier_type_arities`]: its path, arity and access root.
+/// Not its def, which a later file reaches through the declaring file's
+/// position ([`Resolution::EarlierFileType`]), and which an edit elsewhere in
+/// the file renumbers.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LaterFileType<'a> {
+    path: &'a [String],
+    arity: usize,
+    access_root: Option<usize>,
 }
 
 /// A [`DeclaredType`] of an earlier Compile-order file, with that file's
@@ -1619,12 +1633,13 @@ impl ProjectItems {
     /// module are *not* recorded; they merge with assemblies. Also advances the
     /// item count. Called by [`resolve_project`](super::resolve_project) after each file.
     ///
-    /// **Lockstep invariant:** the set of [`ResolvedFile`] fields read here *is*
-    /// a file's contribution to the Compile-order threaded state.
-    /// [`FileSurface::same_contribution`] compares exactly this set to
-    /// decide whether a recomputed file leaves the accumulator unchanged (so the
-    /// incremental fold may reuse the suffix). A field added here that is *not*
-    /// added there would let the incremental fold reuse a stale suffix; the
+    /// **Lockstep invariant:** every part of `file` read here is a field of its
+    /// [`FoldContribution`], which the incremental fold compares to decide
+    /// whether a recomputed file leaves the accumulator unchanged (so the fold
+    /// may reuse the suffix); for a paired implementation, the export indices
+    /// there are the unscreened derivation, not the screened one read here.
+    /// This reads `file` itself, not that value, so a part read here and not
+    /// compared there would let the incremental fold reuse a stale suffix; the
     /// `incremental ≡ batch` differential (`resolve_incremental_diff.rs`) is the
     /// machine check on the coupling.
     ///
@@ -2039,18 +2054,17 @@ type QualifiedCaseExport = (ItemId, Option<usize>);
 /// `auto_open_module_paths`) preserve decl order; the rest fold into a
 /// `HashSet`/`HashMap`, so their order is irrelevant.
 ///
-/// `PartialEq` is the contribution currency of
-/// [`FileSurface::same_contribution`]: comparing the *derived indices*
-/// (rather than re-listing the source fields that feed them) makes that
-/// comparison drift-proof — a new fold input is included automatically, and
-/// provenance the fold never reads (a decl's `pos`) is excluded automatically,
-/// because neither can enter the comparison except through [`Self::from_decls`].
+/// Its `PartialEq` is how [`FoldContribution`] compares a file's exports: two
+/// files with equal derivations fold the same indices, whatever else differs
+/// in their decls and items. A decl's `pos` enters only as its rank among the
+/// file's positions ([`decl_ordinals`]), so an edit that moves declarations
+/// without reordering them leaves the derivation equal.
 /// The order-insensitive fields are compared as ordered `Vec`s, which is
 /// conservative (a set-preserving reorder compares unequal) but sound, and for
 /// the incremental fold's use — one file recomputed against its own prior
 /// resolution — decl order is the file's own source order, unchanged by a
 /// body-only edit.
-#[derive(Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct FileExportIndices {
     value_exports: Vec<(DeclPath, ExportRecord)>,
     member_decls: Vec<DeclPath>,
@@ -4131,88 +4145,74 @@ impl FileSurface {
         names
     }
 
-    /// Whether `self` and `other` fold into the Compile-order [`ProjectItems`]
-    /// accumulator *identically* — i.e. [`ProjectItems::extend_with`] would grow
-    /// the accumulator the same way from either. Compares exactly the three things
-    /// `extend_with` reads from a file and nothing else: the resolution map,
-    /// binder arena, diagnostics, and file-local extension-scope flags do not
-    /// feed the cross-file fold, so two files that differ only in those still
-    /// contribute the same downstream state.
+    /// Whether `self` and `other`, two resolutions of the file at one Compile
+    /// slot, make the same [`FoldContribution`].
     ///
     /// The incremental fold ([`resolve_project_incremental`](super::resolve_project_incremental))
-    /// calls this on a *recomputed* file to decide whether its export
-    /// contribution changed; if not, later files whose parse tree is unchanged
-    /// can still be reused. **Precondition:** both were resolved with the same
-    /// entering item base — guaranteed by the caller, which compares only while
-    /// the prefix is still in sync — so the [`ItemId`]s inside the exports are
-    /// numbered from the same origin and hence directly comparable.
+    /// asks this of a *recomputed* file; while it holds and the slot's pairing
+    /// is unchanged, a later file whose tree is unchanged is reused.
+    /// **Precondition:** both were resolved with the same entering item base,
+    /// which the caller guarantees by comparing only while the prefix is in
+    /// sync, so the [`ItemId`]s inside the exports are numbered from the same
+    /// origin and directly comparable.
     ///
-    /// **Drift-proof by construction.** Rather than re-list the source fields the
-    /// fold reads (which invites the two ways that list can silently fall out of
-    /// step with the fold: comparing a field the fold *doesn't* read — e.g. a
-    /// decl's `pos` provenance — spuriously invalidates the suffix; omitting one
-    /// the fold *does* read reuses a stale suffix, which is unsound), it compares
-    /// the fold's own input:
-    ///
-    /// - the item **count** (`extend_with` advances [`ProjectItems`]'s id base by
-    ///   `exports.items.len()`, so a differing length renumbers every later file's
-    ///   [`ItemId`]s);
-    /// - the **derived indices** [`FileExportIndices::from_decls`] builds from
-    ///   `export_decls` and the `exports.items` those decls point at — the exact
-    ///   value `extend_with` folds, so equality of the two is definitionally
-    ///   "folds identically" (`pos` cannot enter, because `from_decls` never reads
-    ///   it; a body edit that only shifts positions leaves the indices identical);
-    /// - `own_type_simple_names` and `own_module_simple_names`, folded into the
-    ///   cross-file guard sets (`project_type_simple_names` /
-    ///   `project_module_simple_names`) and *not* derivable from the decls (a
-    ///   headerless file's types export nothing yet still count, and a module
-    ///   nested inside an `[<AutoOpen>]` module is not an exported decl at all).
-    ///
-    /// A field newly read by the fold is picked up here automatically as long as
-    /// it flows through one of those three — no second edit site to forget. The
-    /// `body_edit_preserves_full_suffix_reuse` property (`resolve_incremental_diff.rs`)
-    /// is the generative guard on the spurious-invalidation direction, which the
-    /// `incremental ≡ batch` differential (blind to over-comparison — it stays
-    /// green when reuse is merely *missed*) cannot see.
-    ///
-    /// It also compares the extension-member names the fold threads
-    /// ([`Self::extension_names()`], the damaged text's included).
+    /// The item count is checked before either value is built, so that a
+    /// file whose count changed does not pay for deriving both export
+    /// indices ([`FileExportIndices::derive`] can be quadratic in the file's
+    /// declarations). The count is also a field of the value, so this is
+    /// still exactly the value's equality.
     pub(super) fn same_contribution(&self, other: &FileSurface, names: &NameTable) -> bool {
         self.exports.items.len() == other.exports.items.len()
-            && FileExportIndices::from_decls(self, names)
-                == FileExportIndices::from_decls(other, names)
-            && self.own_type_simple_names == other.own_type_simple_names
-            // What a later file reads of the types: each placed one's
-            // position, path, arity and access root (never its def, which a
-            // body edit renumbers), and the unplaced counts.
-            && self.placed_types.len() == other.placed_types.len()
-            && self
-                .placed_types
+            && self.fold_contribution(names) == other.fold_contribution(names)
+    }
+
+    /// What the incremental fold compares of this file ([`FoldContribution`]).
+    ///
+    /// Every field of the surface is named here, so a new one is a compile
+    /// error until it is either compared or set aside with its reason.
+    pub(super) fn fold_contribution(&self, names: &NameTable) -> FoldContribution<'_> {
+        let FileSurface {
+            // The fold's transition does not read it: a later file names an
+            // earlier declaration by its `ItemId` or by its position among
+            // the placed types.
+            defs: _,
+            own_type_simple_names,
+            placed_types,
+            unplaced_types,
+            unplaced_type_places,
+            own_module_simple_names,
+            contributions,
+            declares_core_attribute_alias,
+            // Compared, with `damage`, as `self.extension_names()`.
+            extension_names: _,
+            // Compared as the item count and through the derived indices.
+            exports,
+            // Equal on both sides, by `same_contribution`'s precondition.
+            item_base: _,
+            // Compared through the derived indices.
+            export_decls: _,
+            sig_screen,
+            sig_exports,
+            // Compared, with `extension_names`, as `self.extension_names()`.
+            damage: _,
+        } = self;
+        FoldContribution {
+            item_count: exports.items.len(),
+            export_indices: FileExportIndices::from_decls(self, names),
+            own_type_simple_names,
+            placed_types: placed_types
                 .iter()
-                .zip(&other.placed_types)
-                .all(|(a, b)| a.same_for_later_files(b))
-            && self.unplaced_types == other.unplaced_types
-            && self.unplaced_type_places == other.unplaced_type_places
-            && self.own_module_simple_names == other.own_module_simple_names
-            && self.contributions == other.contributions
-            && self.declares_core_attribute_alias == other.declares_core_attribute_alias
-            // A signature file's whole contribution is its screen
-            // (`extend_with` pushes it into `ProjectItems::sig_screens`), so
-            // a `.fsi` edit that changes the screen must invalidate the
-            // suffix. The screen also parameterises the *paired
-            // implementation's* derivation (`from_decls_screened`) — the
-            // incremental fold covers that side by requiring the pairing
-            // partner index to match while the prefix (the signature's own
-            // contribution included) is in sync.
-            && self.sig_screen == other.sig_screen
-            // Stage 2: the signature's stashed export surface is materialised
-            // at the paired implementation's slot, so an edit changing it
-            // changes that later slot's contribution — the suffix must
-            // refold. (Contains the defs' source positions, so a
-            // range-shifting .fsi edit invalidates too — conservative.)
-            && self.sig_exports == other.sig_exports
-            // The extension-member names `FoldState::advance` threads.
-            && self.extension_names() == other.extension_names()
+                .map(DeclaredType::for_later_files)
+                .collect(),
+            unplaced_types,
+            unplaced_type_places,
+            own_module_simple_names,
+            contributions,
+            declares_core_attribute_alias: *declares_core_attribute_alias,
+            sig_screen,
+            sig_exports,
+            extension_names: self.extension_names(),
+        }
     }
 
     /// Materialise the paired signature's stashed surface as **this**
@@ -4299,6 +4299,94 @@ impl FileSurface {
             });
         }
     }
+}
+
+/// What the incremental Compile-order fold compares of one file to decide
+/// whether the files after it may be reused
+/// ([`FileSurface::same_contribution`]), built by
+/// [`FileSurface::fold_contribution`]: one field for each part of the
+/// [`FileSurface`] that the fold's transition reads, holding the part itself
+/// or the projection of it that the transition reads. The relation is the
+/// derived equality, field by field.
+///
+/// `resolve_incremental_diff.rs` holds this to the fold in both directions:
+/// `incremental_equals_batch` fails when a part the fold reads is missing
+/// here (a stale suffix is reused), and `body_edit_preserves_full_suffix_reuse`
+/// fails when a part that an edit moving only positions changes is here (the
+/// suffix is refolded for nothing).
+///
+/// What is not yet true of it:
+///
+/// - The fold does not consume it. [`FoldState::advance`](super::FoldState::advance)
+///   and [`ProjectItems::extend_with`] read the [`FileSurface`] itself, so
+///   nothing but those differentials ties what is compared here to what they
+///   read.
+/// - For the implementation a signature screens, `extend_with` folds
+///   [`FileExportIndices::from_decls_screened`], under the signature's screen
+///   and the trust the accumulator gives its attribute spellings, while
+///   [`Self::export_indices`] is the unscreened [`FileExportIndices::from_decls`].
+/// - What `advance` reads of the Compile slot rather than of the surface is
+///   outside it: the pairing partner and the paired signature's surface,
+///   whether the file is a signature or an implementation, whether it is
+///   headerless, and its qualified name of file. The fold compares the
+///   partner index and the qualified name of file separately (its
+///   `same_pairing`) and the paired signature's surface at the signature's own
+///   slot; the kind and headerlessness it does not compare.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct FoldContribution<'a> {
+    /// How many items the file exports: `ProjectItems::extend_with`
+    /// (`resolve/model.rs`) advances the accumulator's item count by it, so it
+    /// is the base of every later file's [`ItemId`]s.
+    item_count: usize,
+    /// [`FileExportIndices::from_decls`] of the file's decls and the items
+    /// they point at: what `ProjectItems::extend_with` (`resolve/model.rs`)
+    /// folds into the accumulator's cross-file indices for a file no signature
+    /// screens. It reads a decl's `pos` only as its rank among the file's
+    /// positions ([`decl_ordinals`]), so an edit that moves declarations
+    /// without reordering them leaves it equal.
+    export_indices: FileExportIndices,
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) adds these to
+    /// [`ProjectItems::project_type_simple_names`].
+    own_type_simple_names: &'a HashSet<String>,
+    /// Each placed type's [`LaterFileType`], in walk order:
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) copies them, with
+    /// their positions, into [`ProjectItems::earlier_types`] and
+    /// [`ProjectItems::earlier_type_arities`].
+    placed_types: Vec<LaterFileType<'a>>,
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) adds an unplaced entry
+    /// per declaration to [`ProjectItems::earlier_types`] and
+    /// [`ProjectItems::earlier_type_arities`].
+    unplaced_types: &'a HashMap<String, usize>,
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) gives these places to
+    /// the unplaced entries of [`ProjectItems::earlier_type_arities`].
+    unplaced_type_places: &'a TypePlaces,
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) adds these to
+    /// [`ProjectItems::project_module_simple_names`].
+    own_module_simple_names: &'a HashSet<String>,
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) merges these into the
+    /// accumulator's root, custom-operation, extension-static and
+    /// open contributions and its two alias flags.
+    contributions: &'a FileContributions,
+    /// `ProjectItems::extend_with` (`resolve/model.rs`) ors it into
+    /// [`ProjectItems::core_attribute_alias_declared`].
+    declares_core_attribute_alias: bool,
+    /// A signature's screen: `ProjectItems::extend_with` (`resolve/model.rs`)
+    /// pushes it into [`ProjectItems::sig_screens`] at the signature's slot
+    /// when an implementation pairs with it, and `FoldState::advance`
+    /// (`resolve.rs`) passes it to that implementation's `extend_with`.
+    sig_screen: &'a Option<Arc<SigScreen>>,
+    /// A signature's stashed exports: `FoldSlot::complete` (`resolve.rs`)
+    /// appends them to the paired implementation's surface
+    /// ([`FileSurface::append_signature_exports`]), every field of each one
+    /// copied into an item or a decl. That stored surface is part of the
+    /// implementation's [`ResolvedFile`], so a reused implementation equals a
+    /// rebuilt one only when these are equal, positions included.
+    sig_exports: &'a [SigExport],
+    /// [`FileSurface::extension_names()`], the damaged text's included:
+    /// `FoldState::advance` (`resolve.rs`) adds them to the threaded union,
+    /// at the file's own slot or, for a paired signature, at its
+    /// implementation's.
+    extension_names: ExtensionNames,
 }
 
 /// The result of resolving a single file: the definition arena, a map from each

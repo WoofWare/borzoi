@@ -106,8 +106,8 @@ Skipping bodies changes nothing the request answers:
   headerless implementation, so the implicit-module shadow never ran. Raw,
   `exports` differ in 190 files and
   `placed_types` in 56. With each export's `def` masked, `exports` differ in
-  none. `placed_types` agree under the existing
-  `DeclaredType::same_for_later_files`. A `DefId` is an index into the file's
+  none. `placed_types` agree under the existing projection
+  `DeclaredType::for_later_files`. A `DefId` is an index into the file's
   arena in walk order (`Resolver::intern`), and a skipped body allocates none
   of its local binders' defs, so every later declaration's index moves. The
   target's equality does not cover `item_def` either, since a resolution
