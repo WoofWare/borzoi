@@ -221,48 +221,23 @@ fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
 /// [`served_records`] is the precedence read off cursor by cursor: the set of
 /// what [`served_resolution_with_range`] answers at every byte a request's
 /// cursor can be at ([`is_cursor_offset`]). Checked over every resolved file
-/// crossed with every inference (and none), as the table above crosses them.
-/// The crossing reaches records served at no byte (a member record under a
-/// resolver answer over a longer range), records served at a byte inside a
-/// multi-byte character but at no cursor, and records served only strictly
-/// inside their range, at neither end; each is counted, so none passes
-/// vacuously.
+/// crossed with every inference (and none), as the table above crosses them:
+/// the sweep held to the precedence's own composition over real records. The
+/// shapes the sweep must get right (length ties at a cursor, empty records,
+/// bytes no cursor is at) are its generated property's, beside it in
+/// `borzoi::handlers`.
 #[test]
 fn served_records_are_what_some_cursor_is_served() {
     let env = real_env();
     let analysed: Vec<_> = SNIPPETS.iter().map(|src| analyse(src, &env)).collect();
-    let mut unserved = 0;
-    let mut off_cursor_only = 0;
-    let mut inside_only = 0;
     for (src, (resolved, _)) in SNIPPETS.iter().zip(&analysed) {
         let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, i)| Some(i)));
         for inferred in inferences {
-            let at = |byte| served_resolution_with_range(resolved, inferred, byte);
             let want: HashSet<(TextRange, Resolution)> = (0..=src.len())
                 .filter(|&byte| is_cursor_offset(src, byte))
-                .filter_map(at)
+                .filter_map(|byte| served_resolution_with_range(resolved, inferred, byte))
                 .collect();
             assert_eq!(served_records(resolved, inferred, src), want, "{src:?}");
-            let members = inferred.map(InferredFile::member_resolutions);
-            let records = resolved
-                .resolutions()
-                .iter()
-                .chain(resolved.attribute_resolutions().iter())
-                .chain(members.into_iter().flatten());
-            for (&range, &res) in records {
-                let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-                let served_at = |byte: usize| at(byte) == Some((range, res));
-                if !want.contains(&(range, res)) {
-                    unserved += 1;
-                    off_cursor_only += usize::from((start..=end).any(served_at));
-                } else if !served_at(start) && !served_at(end) {
-                    inside_only += 1;
-                }
-            }
         }
     }
-    assert!(
-        unserved > 0 && off_cursor_only > 0 && inside_only > 0,
-        "unserved {unserved}, served only off a cursor {off_cursor_only}, served only inside {inside_only}"
-    );
 }

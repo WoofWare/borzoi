@@ -58,7 +58,7 @@ use lsp_types::{
     TextDocumentPositionParams, Uri, WorkDoneProgressParams,
 };
 
-use crate::common::runtime_project_state_files;
+use crate::common::runtime_project_state_in;
 
 /// A fixture project: its Compile items in order, and how many distinct
 /// targets (by project-wide identity) of each kind its cursors must reach, so
@@ -329,7 +329,8 @@ fn references_serve_the_served_target_at_every_cursor() {
     let mut failures = Vec::new();
     let mut declines = 0;
     for fixture in FIXTURES {
-        let (mut state, uris) = runtime_project_state_files(fixture.files);
+        let root = tempfile::TempDir::new().expect("a temporary directory");
+        let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
         let project: PathBuf = uris[0]
             .to_file_path()
             .expect("a file URI")
@@ -478,7 +479,8 @@ fn references_infer_only_where_the_target_may_be_inferences() {
         ),
     ];
     for (what, file, byte, inferred) in cases {
-        let (mut state, uris) = runtime_project_state_files(fixture.files);
+        let root = tempfile::TempDir::new().expect("a temporary directory");
+        let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
         let project = uris[0]
             .to_file_path()
             .expect("a file URI")
