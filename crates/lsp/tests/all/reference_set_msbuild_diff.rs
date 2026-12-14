@@ -9,33 +9,87 @@
 //! Each source has its own unit / e2e coverage, but nothing pinned the
 //! *composed set* against ground truth. This test does: it builds synthetic
 //! mixed-language project trees in a tempdir and diffs
-//! [`SemanticState::reference_dlls_for_project`] — the exact DLL list the
-//! runtime assembly env is built from — against MSBuild's own resolved
+//! [`SemanticState::reference_dlls_for_project`] — the DLL list the runtime
+//! assembly env is built from, before its version unification (below) —
+//! against MSBuild's own resolved
 //! reference set (`dotnet msbuild -t:ResolveReferences -getItem:ReferencePath`)
 //! for the same entry project.
 //!
-//! ## Comparison currency: assembly simple names
+//! ## Comparison currency: manifest identities
 //!
 //! The two sides intentionally disagree on *paths*: a C# reference resolves on
 //! our side to the sidecar's content-addressed metadata DLL
 //! (`obj/borzoi/csharp-sidecar/<hash>.dll` — the file stem is a hash,
 //! not a name), while MSBuild points at the referenced project's build output.
 //! What must agree is *which assemblies* the entry sees, so each side is
-//! projected to the set of assembly **simple names**: ours by reading each
-//! DLL's manifest identity ([`Ecma335Assembly::parse`] → `identity().name`),
-//! MSBuild's from the item's `Filename` (MSBuild outputs are named after their
-//! assembly). Compared as a *set*, not a multiset — "is assembly X referenced"
-//! is the question; the env build tolerates a name reached via two paths.
+//! projected to the set of its DLLs' manifest identities
+//! ([`ManifestIdentity`]: simple name, version, culture and public-key token,
+//! the fields a binder compares), each read from the DLL's `Assembly` row by
+//! `borzoi-assembly`. A simple name alone cannot tell two assemblies of one
+//! name apart: a package resolved at another version, a producer's output for
+//! another target framework, one side of a same-name conflict. Compared as a
+//! *set*, not a multiset — "is assembly X referenced" is the question; the env
+//! build tolerates an identity reached via two paths.
+//!
+//! MSBuild's side is read from each `ReferencePath` item's `FullPath`, and the
+//! identity read is held to the item's own `FusionName` (the identity
+//! `ResolveAssemblyReference` read from the same file), so a reader defect
+//! cannot agree with itself across the two sides. A DLL either side cannot
+//! read an identity from fails the test: it has nothing to compare.
+//!
+//! ### Which fields are comparable, by kind of reference
+//!
+//! - **Framework-pack and package DLLs**: our side folds the very files
+//!   MSBuild references (the targeting pack's `ref/<tfm>/`, the assets file's
+//!   compile assets), so all four fields are the same file's and must agree.
+//! - **F# `<ProjectReference>` outputs**: our locator picks the producer's
+//!   built `bin/<config>/<tfm>/<name>.dll`, the file MSBuild's item names, so
+//!   all four fields must agree. A producer that builds several target
+//!   frameworks has one output per framework; when they differ in identity
+//!   (`fsharp_multi_target_ref_version_matches_msbuild` gives each its own
+//!   version) only the framework NuGet selected for the entry matches.
+//! - **C# `<ProjectReference>`s**: our DLL is the sidecar's metadata-only
+//!   emission of the Roslyn compilation `MSBuildWorkspace` loads for the
+//!   project (`tools/csharp-sidecar/BuildService.cs`, `EmitOrCache`), not the
+//!   build's output. That compilation is formed from the compiler arguments
+//!   the project's own build hands `csc`, so its manifest identity is the real
+//!   output's: the name from the evaluated `AssemblyName`, the version and
+//!   culture from the assembly attributes among its sources (the SDK's
+//!   generated `AssemblyInfo` file included), the public key from the
+//!   signing arguments. All four fields must agree; only the file differs.
+//!
+//! No fixture strong-names a project, so the public-key token is graded on
+//! the framework and package DLLs alone, and every fixture assembly is
+//! culture-neutral (#1531).
+//!
+//! ### What the comparison does not see
+//!
+//! - **Which file**, where identities coincide. A framework pack of another
+//!   patch release of the same major carries the same identities, as does a
+//!   rebuilt output whose version did not move; only paths or contents would
+//!   tell them apart (#1531).
+//! - **Version unification.** The subject is the composed list
+//!   ([`SemanticState::reference_dlls_for_project`]), before the env build
+//!   drops a lower version of a same-named, same-token assembly
+//!   (`semantic.rs`'s `unified_reference_keep_mask`, which models the
+//!   compiler's importer). `ReferencePath` is the same stage: MSBuild keeps
+//!   both sides of an unresolved same-name conflict on it (MSB3243), and so
+//!   must our list (`fsharp_same_name_conflict_keeps_both_sides_matches_msbuild`).
+//!   Which side the compiler then resolves through is outside what
+//!   `ReferencePath` says (#1530).
 //!
 //! ## What a divergence means
 //!
-//! - **MSBuild-only names**: under-resolution — a reference the binder should
-//!   see but won't (a missing project-ref fold, a dropped assets section).
-//!   D5 tolerates this *degradation* at runtime, but in this oracle every
-//!   fixture is fully restored and built, so there is nothing legitimate to
-//!   degrade about: it is a bug.
-//! - **Ours-only names**: fabrication — worse; the env claims an assembly the
-//!   real build never referenced.
+//! - **MSBuild-only identities**: under-resolution — a reference the binder
+//!   should see but won't (a missing project-ref fold, a dropped assets
+//!   section). D5 tolerates this *degradation* at runtime, but in this oracle
+//!   every fixture is fully restored and built, so there is nothing legitimate
+//!   to degrade about: it is a bug.
+//! - **Ours-only identities**: fabrication — worse; the env claims an assembly
+//!   the real build never referenced.
+//!
+//! An identity on each side sharing a simple name is the wrong assembly of
+//! the right name: both at once.
 //!
 //! ## Hermetic invocation
 //!
@@ -46,13 +100,14 @@
 //! vendored NuGet feed. Requires the .NET SDK — run under `nix develop`.
 
 use std::collections::BTreeSet;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
-use borzoi_assembly::{Ecma335Assembly, EcmaView};
+use borzoi_assembly::{Ecma335Assembly, EcmaView, Version};
 use borzoi_spawn::BoundedCommand;
 use serde::Deserialize;
 
@@ -70,8 +125,80 @@ struct MsbuildItems {
 
 #[derive(Deserialize)]
 struct MsbuildItem {
-    #[serde(rename = "Filename")]
-    filename: String,
+    #[serde(rename = "FullPath")]
+    full_path: PathBuf,
+    /// The identity `ResolveAssemblyReference` read from the file, in .NET's
+    /// display form (`Name, Version=…, Culture=…, PublicKeyToken=…`).
+    #[serde(rename = "FusionName")]
+    fusion_name: Option<String>,
+}
+
+/// An assembly's manifest identity: the fields of its `Assembly` row a binder
+/// compares. Ordered by name first, so a diff lists one name's identities
+/// together.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ManifestIdentity {
+    name: String,
+    version: Version,
+    /// Empty for a culture-neutral assembly.
+    culture: String,
+    /// `None` for an unsigned assembly.
+    public_key_token: Option<[u8; 8]>,
+}
+
+/// .NET's display form, the one MSBuild writes as an item's `FusionName`.
+impl fmt::Display for ManifestIdentity {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Version {
+            major,
+            minor,
+            build,
+            revision,
+        } = self.version;
+        let culture = if self.culture.is_empty() {
+            "neutral"
+        } else {
+            &self.culture
+        };
+        write!(
+            f,
+            "{}, Version={major}.{minor}.{build}.{revision}, Culture={culture}, PublicKeyToken=",
+            self.name
+        )?;
+        match self.public_key_token {
+            Some(token) => token.iter().try_for_each(|b| write!(f, "{b:02x}")),
+            None => f.write_str("null"),
+        }
+    }
+}
+
+/// The manifest identity of the DLL at `dll`. Panics on a file with no
+/// readable `Assembly` row: it has no identity to compare.
+fn manifest_identity(dll: &Path) -> ManifestIdentity {
+    let bytes = crate::common::host_fs::read(dll)
+        .unwrap_or_else(|e| panic!("read referenced DLL {}: {e}", dll.display()));
+    let asm = Ecma335Assembly::parse(&bytes).unwrap_or_else(|e| {
+        panic!(
+            "cannot read the manifest of referenced DLL {}: {e:?}",
+            dll.display()
+        )
+    });
+    let culture = borzoi_assembly::test_support::manifest_culture(&asm)
+        .unwrap_or_else(|| panic!("referenced DLL {} has no Assembly row", dll.display()))
+        .to_owned();
+    let identity = asm.identity();
+    ManifestIdentity {
+        name: identity.name.clone(),
+        version: identity.version,
+        culture,
+        public_key_token: identity.public_key_token,
+    }
+}
+
+/// The simple names of `identities`, for the fixtures' presence and absence
+/// checks.
+fn names(identities: &BTreeSet<ManifestIdentity>) -> BTreeSet<&str> {
+    identities.iter().map(|i| i.name.as_str()).collect()
 }
 
 /// Budget for one `dotnet` invocation here (a build, or an MSBuild evaluation
@@ -119,7 +246,7 @@ fn build_entry(fsproj: &Path) {
 }
 
 /// Build the entry (implicit restore + the `Build` target) *and* read MSBuild's
-/// resolved reference set, as assembly simple names, in a single `dotnet`
+/// resolved reference set, as manifest identities, in a single `dotnet`
 /// invocation.
 ///
 /// `-restore -t:Build` does exactly what [`build_entry`] does — materialises
@@ -130,13 +257,18 @@ fn build_entry(fsproj: &Path) {
 /// the entry used to pay was pure process overhead (a whole second `dotnet`
 /// startup per fixture). The item JSON is written to a result file
 /// (`-getResultOutputFile`) rather than stdout, so the interleaved build log
-/// can't corrupt it. Leaves the tree built for [`our_reference_names`].
+/// can't corrupt it. Leaves the tree built for [`our_reference_identities`].
 ///
 /// `ReferencePath` (populated by `ResolveReferences`) is the item fsc's command
 /// line is derived from — `ReferencePathWithRefAssemblies` merely swaps each item
-/// for its reference assembly where one exists, preserving membership and
-/// filenames, so it suffices for a name-set comparison.
-fn build_and_msbuild_reference_names(fsproj: &Path) -> BTreeSet<String> {
+/// for its reference assembly where one exists, which carries the
+/// implementation's manifest identity, so it suffices for an identity-set
+/// comparison.
+///
+/// Each item's identity is read from its file and held to the item's
+/// `FusionName`, so our reader agrees with MSBuild's on every identity this
+/// side contributes.
+fn build_and_msbuild_reference_identities(fsproj: &Path) -> BTreeSet<ManifestIdentity> {
     let dir = fsproj.parent().unwrap();
     let result_file = dir.join("borzoi-reference-path.json");
     let mut cmd = dotnet_command(dir);
@@ -172,18 +304,33 @@ fn build_and_msbuild_reference_names(fsproj: &Path) -> BTreeSet<String> {
         .items
         .reference_path
         .into_iter()
-        .map(|i| i.filename)
+        .map(|item| {
+            let identity = manifest_identity(&item.full_path);
+            let fusion_name = item.fusion_name.unwrap_or_else(|| {
+                panic!(
+                    "ReferencePath item {} carries no FusionName to hold its identity to",
+                    item.full_path.display()
+                )
+            });
+            assert_eq!(
+                identity.to_string(),
+                fusion_name,
+                "the manifest identity read from {} differs from MSBuild's reading of it",
+                item.full_path.display()
+            );
+            identity
+        })
         .collect()
 }
 
-/// Our resolved reference set for the entry, as assembly simple names: the
+/// Our resolved reference set for the entry, as manifest identities: the
 /// real runtime composition ([`SemanticState::reference_dlls_for_project`] —
 /// assets package/framework DLLs + F# project-ref outputs + C# sidecar
-/// metadata DLLs), each DLL projected to its manifest assembly name. The
+/// metadata DLLs), each DLL projected to its manifest identity. The
 /// wiring (workspace env, `dotnet_root`, entry-TFM selection) mirrors the
 /// server's own request path with C# project references opted into, so this
 /// measures what the LSP serves a host that trusts the workspace.
-fn our_reference_names(fsproj: &Path) -> BTreeSet<String> {
+fn our_reference_identities(fsproj: &Path) -> BTreeSet<ManifestIdentity> {
     // The process's MSBuild property environment, as the server builds it:
     // without its `MSBuildUserExtensionsPath` the SDK's import chain is
     // opaque, and no reference list is certain.
@@ -217,50 +364,53 @@ fn our_reference_names(fsproj: &Path) -> BTreeSet<String> {
          the framework pack",
         fsproj.display()
     );
-    dlls.iter()
-        .map(|dll| {
-            let bytes = crate::common::host_fs::read(dll)
-                .unwrap_or_else(|e| panic!("read referenced DLL {}: {e}", dll.display()));
-            match Ecma335Assembly::parse(&bytes) {
-                Ok(asm) => asm.identity().name.clone(),
-                // A DLL our reader can't parse still *is* a composed reference;
-                // name it by file stem so it stays visible to the diff rather
-                // than vanishing (its stem equals its assembly name for every
-                // non-sidecar DLL, and sidecar DLLs — the hash-named ones — are
-                // Roslyn-emitted and always parse).
-                Err(_) => dll
-                    .file_stem()
-                    .expect("reference DLL has a file stem")
-                    .to_string_lossy()
-                    .into_owned(),
-            }
-        })
-        .collect()
+    dlls.iter().map(|dll| manifest_identity(dll)).collect()
 }
 
-/// Build the fixture's entry, then assert our composed reference set and
-/// MSBuild's agree as assembly-name sets. `expected` are the fixture's own
-/// library names: asserting they landed in the (already equal) sets keeps the
-/// test non-vacuous — equality alone could also mean both sides missed a
-/// fixture project, which would silently prove nothing about the ref folds.
-fn assert_reference_sets_match(fsproj: &Path, expected: &[&str]) {
-    let theirs = build_and_msbuild_reference_names(fsproj);
-    let ours = our_reference_names(fsproj);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
+/// Both sides' reference identities for the built entry: MSBuild's, then ours.
+fn both_reference_identities(
+    fsproj: &Path,
+) -> (BTreeSet<ManifestIdentity>, BTreeSet<ManifestIdentity>) {
+    let theirs = build_and_msbuild_reference_identities(fsproj);
+    let ours = our_reference_identities(fsproj);
+    (theirs, ours)
+}
+
+/// The identities in `left` and not in `right`, in display form.
+fn only_in(left: &BTreeSet<ManifestIdentity>, right: &BTreeSet<ManifestIdentity>) -> Vec<String> {
+    left.difference(right).map(ToString::to_string).collect()
+}
+
+/// Build the fixture's entry, assert our composed reference set and MSBuild's
+/// agree as identity sets, and return ours for the fixture's own checks.
+fn matching_reference_identities(fsproj: &Path) -> BTreeSet<ManifestIdentity> {
+    let (theirs, ours) = both_reference_identities(fsproj);
+    let missing = only_in(&theirs, &ours);
+    let extra = only_in(&ours, &theirs);
     assert!(
         missing.is_empty() && extra.is_empty(),
         "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}\n\
-         (ours: {} names, msbuild: {} names)",
+         msbuild-only (we under-resolve): {missing:#?}\n\
+         ours-only (we fabricate): {extra:#?}\n\
+         (ours: {} identities, msbuild: {} identities)",
         fsproj.display(),
         ours.len(),
         theirs.len(),
     );
+    ours
+}
+
+/// Build the fixture's entry, then assert our composed reference set and
+/// MSBuild's agree as identity sets. `expected` are the fixture's own
+/// library names: asserting they landed in the (already equal) sets keeps the
+/// test non-vacuous — equality alone could also mean both sides missed a
+/// fixture project, which would silently prove nothing about the ref folds.
+fn assert_reference_sets_match(fsproj: &Path, expected: &[&str]) -> BTreeSet<ManifestIdentity> {
+    let ours = matching_reference_identities(fsproj);
+    let ours_names = names(&ours);
     for name in expected {
         assert!(
-            ours.contains(*name),
+            ours_names.contains(name),
             "expected fixture reference {name:?} in the (matching) sets for {} — \
              the comparison would be vacuous for it",
             fsproj.display()
@@ -269,8 +419,12 @@ fn assert_reference_sets_match(fsproj: &Path, expected: &[&str]) {
     // Every fixture is an SDK net10.0 project, so the framework pack and the
     // implicit FSharp.Core must both be present — a second vacuity guard.
     for name in ["FSharp.Core", "System.Runtime"] {
-        assert!(ours.contains(name), "baseline reference {name:?} missing");
+        assert!(
+            ours_names.contains(name),
+            "baseline reference {name:?} missing"
+        );
     }
+    ours
 }
 
 /// A fresh fixture root under `CARGO_TARGET_TMPDIR`. Nonce-suffixed so reruns
@@ -458,17 +612,8 @@ fn fsharp_reference_output_assembly_false_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(ours.contains("FsLib"), "the normal ref must resolve");
     assert!(
         !ours.contains("BuildTool"),
@@ -506,17 +651,8 @@ fn fsharp_reference_output_assembly_vocabulary_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(ours.contains("OnLib"), "`on` compares true to `true`");
     assert!(
         !ours.contains("ZeroLib"),
@@ -551,17 +687,8 @@ fn fsharp_exclude_assets_compile_keeps_direct_output_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(
         ours.contains("Mid"),
         "the excluded ref's own output must still be a compile reference"
@@ -597,17 +724,8 @@ fn fsharp_transitive_private_assets_matches_msbuild() {
     .expect("write Mid.fsproj");
     std::fs::write(mid_dir.join("Mid.fs"), "module Mid\n\nlet marker = 1\n").expect("write Mid.fs");
     let app = write_fsproj(&root, "App", &["../Mid/Mid.fsproj"]);
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(ours.contains("Mid"), "the direct ref must resolve");
     assert!(
         !ours.contains("Deep"),
@@ -642,17 +760,8 @@ fn fsharp_project_reference_update_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(
         !ours.contains("Mid"),
         "an Update-disabled project reference must not be fabricated"
@@ -691,17 +800,8 @@ fn fsharp_build_suppressing_reference_metadata_matches_msbuild() {
         .expect("write App.fsproj");
         std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
         let app = dir.join("App.fsproj");
-        let theirs = build_and_msbuild_reference_names(&app);
-        let ours = our_reference_names(&app);
-        let missing: Vec<&String> = theirs.difference(&ours).collect();
-        let extra: Vec<&String> = ours.difference(&theirs).collect();
-        assert!(
-            missing.is_empty() && extra.is_empty(),
-            "{metadata}: reference set diverges from MSBuild for {}\n\
-             msbuild-only (we under-resolve): {missing:?}\n\
-             ours-only (we fabricate): {extra:?}",
-            app.display(),
-        );
+        let ours = matching_reference_identities(&app);
+        let ours = names(&ours);
         assert!(
             !ours.contains("Mid"),
             "{metadata}: a build-suppressed reference must not be fabricated"
@@ -736,17 +836,8 @@ fn fsharp_empty_include_assets_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(
         ours.contains("Mid") && ours.contains("Leaf"),
         "an explicitly empty IncludeAssets is the default, not an empty allow-list"
@@ -785,17 +876,8 @@ fn fsharp_item_definition_default_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(
         !ours.contains("Mid"),
         "an item-definition-disabled project reference must not be fabricated"
@@ -833,17 +915,8 @@ fn fsharp_condition_gated_reference_update_matches_msbuild() {
     .expect("write App.fsproj");
     std::fs::write(dir.join("App.fs"), "module App\n\nlet marker = 1\n").expect("write App.fs");
     let app = dir.join("App.fsproj");
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
-    assert!(
-        missing.is_empty() && extra.is_empty(),
-        "reference set diverges from MSBuild for {}\n\
-         msbuild-only (we under-resolve): {missing:?}\n\
-         ours-only (we fabricate): {extra:?}",
-        app.display(),
-    );
+    let ours = matching_reference_identities(&app);
+    let ours = names(&ours);
     assert!(
         !ours.contains("Mid"),
         "an update hidden behind an unsupported group condition must not be fabricated"
@@ -880,6 +953,100 @@ fn fsharp_multi_target_ref_matches_msbuild() {
     assert_reference_sets_match(&app, &["MultiLib"]);
 }
 
+/// A multi-targeted F# producer whose two outputs are two versions of one
+/// simple name: `MultiLib` 8.0.0.0 for `net8.0`, 10.0.0.0 for `net10.0`.
+/// Both are built and both are in reach of the locator, which must take the
+/// variant NuGet selected for the `net10.0` entry, as MSBuild does; the other
+/// one has the right name and the wrong identity, which only an identity
+/// comparison sees. The producer is built on its own first, as a developer
+/// building the solution would, so both variants are on disk.
+#[test]
+fn fsharp_multi_target_ref_version_matches_msbuild() {
+    let root = fixture_root("fs-multitfm-version");
+    let dir = root.join("MultiLib");
+    std::fs::create_dir_all(&dir).expect("mkdir MultiLib");
+    std::fs::write(
+        dir.join("MultiLib.fsproj"),
+        "<Project Sdk=\"Microsoft.NET.Sdk\">\n\
+         \x20 <PropertyGroup>\n\
+         \x20   <TargetFrameworks>net10.0;net8.0</TargetFrameworks>\n\
+         \x20   <Version Condition=\"'$(TargetFramework)' == 'net8.0'\">8.0.0</Version>\n\
+         \x20   <Version Condition=\"'$(TargetFramework)' == 'net10.0'\">10.0.0</Version>\n\
+         \x20 </PropertyGroup>\n\
+         \x20 <ItemGroup>\n\
+         \x20   <Compile Include=\"MultiLib.fs\" />\n\
+         \x20 </ItemGroup>\n\
+         </Project>\n",
+    )
+    .expect("write MultiLib.fsproj");
+    std::fs::write(
+        dir.join("MultiLib.fs"),
+        "module MultiLib\n\nlet marker = 1\n",
+    )
+    .expect("write MultiLib.fs");
+    // The entry's build builds only the variant it references; building the
+    // producer itself puts both on disk.
+    build_entry(&dir.join("MultiLib.fsproj"));
+    let app = write_fsproj(&root, "App", &["../MultiLib/MultiLib.fsproj"]);
+    let ours = assert_reference_sets_match(&app, &["MultiLib"]);
+    let multi_lib: Vec<String> = ours
+        .iter()
+        .filter(|i| i.name == "MultiLib")
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        multi_lib,
+        ["MultiLib, Version=10.0.0.0, Culture=neutral, PublicKeyToken=null"],
+        "the net10.0 entry references the net10.0 output"
+    );
+    // Both variants must be on disk, or the choice was never offered.
+    for tfm in ["net8.0", "net10.0"] {
+        let output = dir.join(format!("bin/Debug/{tfm}/MultiLib.dll"));
+        assert!(
+            crate::common::host_fs::metadata(&output).is_ok_and(|m| m.is_file()),
+            "the {tfm} output must be built for the choice to be made: {}",
+            output.display()
+        );
+    }
+}
+
+/// Two F# producers with one `AssemblyName`, `Shared`, at versions 1.0.0.0
+/// and 2.0.0.0, both referenced by the entry. MSBuild cannot resolve the
+/// conflict (MSB3243) and keeps both on `ReferencePath`; our composed list
+/// must hold both too. Which one the compiler resolves through is the env
+/// build's unification, a later stage than either list (module docs).
+#[test]
+fn fsharp_same_name_conflict_keeps_both_sides_matches_msbuild() {
+    let root = fixture_root("fs-same-name");
+    for (project, version) in [("SharedV1", "1.0.0"), ("SharedV2", "2.0.0")] {
+        write_fsproj_ext(
+            &root,
+            project,
+            &[],
+            &format!("    <AssemblyName>Shared</AssemblyName>\n    <Version>{version}</Version>\n"),
+        );
+    }
+    let app = write_fsproj(
+        &root,
+        "App",
+        &["../SharedV1/SharedV1.fsproj", "../SharedV2/SharedV2.fsproj"],
+    );
+    let ours = assert_reference_sets_match(&app, &["Shared"]);
+    let shared: Vec<String> = ours
+        .iter()
+        .filter(|i| i.name == "Shared")
+        .map(ToString::to_string)
+        .collect();
+    assert_eq!(
+        shared,
+        [
+            "Shared, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+            "Shared, Version=2.0.0.0, Culture=neutral, PublicKeyToken=null",
+        ],
+        "both sides of the conflict are references"
+    );
+}
+
 /// **Pinned known gap**: an F# project referenced *by a C# project* breaks
 /// that whole C# subtree out of our set. Two residuals compose here, both
 /// under-resolutions (D5), neither fabrication:
@@ -906,20 +1073,22 @@ fn fsharp_behind_csharp_boundary_is_a_pinned_gap() {
     write_fsproj(&root, "FsLeaf", &[]);
     write_csproj(&root, "CsMid", &["../FsLeaf/FsLeaf.fsproj"]);
     let app = write_fsproj(&root, "App", &["../CsMid/CsMid.csproj"]);
-    let theirs = build_and_msbuild_reference_names(&app);
-    let ours = our_reference_names(&app);
-    let missing: Vec<&String> = theirs.difference(&ours).collect();
-    let extra: Vec<&String> = ours.difference(&theirs).collect();
+    let (theirs, ours) = both_reference_identities(&app);
+    let missing = only_in(&theirs, &ours);
+    let extra = only_in(&ours, &theirs);
     assert_eq!(
         missing,
-        vec![&"CsMid".to_string(), &"FsLeaf".to_string()],
+        [
+            "CsMid, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+            "FsLeaf, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null",
+        ],
         "the C#-boundary gap should under-resolve exactly the F# leaf and the \
          C# project referencing it — a different missing set means a residual \
          moved"
     );
     assert!(
         extra.is_empty(),
-        "the gap must stay an *under*-resolution; ours-only names would be \
+        "the gap must stay an *under*-resolution; ours-only identities would be \
          fabrication: {extra:?}"
     );
 }

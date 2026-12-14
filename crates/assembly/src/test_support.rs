@@ -185,6 +185,14 @@ pub fn assembly_attribute_blobs(view: &crate::Ecma335Assembly) -> Vec<&[u8]> {
         .collect()
 }
 
+/// The `Culture` of the parse `view`'s `Assembly` row, empty for a
+/// culture-neutral assembly, or `None` for a module with no `Assembly` row.
+/// It is for a test that compares a whole manifest identity, whose culture
+/// [`crate::AssemblyIdentity`] does not carry.
+pub fn manifest_culture(view: &crate::Ecma335Assembly) -> Option<&str> {
+    view.image().assembly.as_ref().map(|a| a.culture.as_str())
+}
+
 /// The bytes of the buffer that every attribute blob of the parse `view`
 /// shares: the union of the `#Blob` heap ranges of the attributes the image
 /// holds. It is for a test that must see which blobs a parse kept.
