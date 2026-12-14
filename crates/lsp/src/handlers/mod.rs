@@ -231,6 +231,33 @@ pub fn served_resolution_with_range(
     }
 }
 
+/// Whether `(range, res)`, a record of `file`'s resolver maps or of
+/// `inferred`'s member resolutions, is what some cursor in `range` (its ends
+/// included) is served ([`served_resolution_with_range`]): an occurrence of
+/// `res` under the precedence hover and go-to-definition answer by, which a
+/// reader of a symbol's uses (find-references) keeps and no other record.
+///
+/// Inference's member table holds referenced-assembly members alone, so for
+/// any other `res` a cursor is served `(range, res)` only where the resolver
+/// answers with it ([`resolver_verdict`]), whether or not `inferred` is
+/// given; a member's record needs the `inferred` the cursor would be served
+/// with.
+///
+/// The last byte inside `range` is tried first, as the one a qualifier or an
+/// adjacent operator is least likely to claim, so the usual record costs one
+/// lookup.
+pub fn served_somewhere_in(
+    file: &ResolvedFile,
+    inferred: Option<&InferredFile>,
+    range: TextRange,
+    res: Resolution,
+) -> bool {
+    let start = usize::from(range.start());
+    let end = usize::from(range.end());
+    let served_at = |byte| served_resolution_with_range(file, inferred, byte) == Some((range, res));
+    (start < end && served_at(end - 1)) || (start..=end).any(served_at)
+}
+
 /// Step 1 of the serving precedence ([`served_resolution_with_range`]): what
 /// the resolver alone decides at a byte ([`resolver_verdict`]).
 #[derive(Debug)]

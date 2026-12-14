@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 
 use borzoi::handlers::{
-    ResolverVerdict, ServedBy, resolver_verdict, served_resolution_with_range,
+    ResolverVerdict, ServedBy, resolver_verdict, served_resolution_with_range, served_somewhere_in,
     smallest_member_resolution_with_range, smallest_resolution_with_range,
 };
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
@@ -212,5 +212,58 @@ fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
             ))
         ),
         "{served:?}"
+    );
+}
+
+/// [`served_somewhere_in`] is the precedence read off byte by byte: a record
+/// `(range, res)` is served somewhere in its range exactly when some byte of
+/// the range, its ends included, is served `(range, res)`. Checked for every
+/// record of the resolver's two maps and of the paired inference's member
+/// table, over every resolved file crossed with every inference (and none),
+/// as the table above crosses them. The crossing reaches records served at
+/// no byte (a member record under a resolver answer over a longer range) and
+/// records served only away from their last byte, so each verdict and the
+/// helper's search past its first probe are reached, and counted.
+#[test]
+fn served_somewhere_in_is_some_byte_of_the_range_served_the_record() {
+    let env = real_env();
+    let analysed: Vec<_> = SNIPPETS.iter().map(|src| analyse(src, &env)).collect();
+    let mut served = 0;
+    let mut unserved = 0;
+    let mut away_from_last = 0;
+    for (resolved, _) in &analysed {
+        let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, i)| Some(i)));
+        for inferred in inferences {
+            let members = inferred.map(InferredFile::member_resolutions);
+            let records = resolved
+                .resolutions()
+                .iter()
+                .chain(resolved.attribute_resolutions().iter())
+                .chain(members.into_iter().flatten());
+            for (&range, &res) in records {
+                let (start, end) = (usize::from(range.start()), usize::from(range.end()));
+                let at = |byte| {
+                    served_resolution_with_range(resolved, inferred, byte) == Some((range, res))
+                };
+                let want = (start..=end).any(at);
+                assert_eq!(
+                    served_somewhere_in(resolved, inferred, range, res),
+                    want,
+                    "{range:?} {res:?}"
+                );
+                if !want {
+                    unserved += 1;
+                } else {
+                    served += 1;
+                    if !(start < end && at(end - 1)) {
+                        away_from_last += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        served > 0 && unserved > 0 && away_from_last > 0,
+        "served {served}, unserved {unserved}, served only away from the last byte {away_from_last}"
     );
 }

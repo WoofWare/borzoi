@@ -149,6 +149,7 @@ crates/lsp/tests/all/observed_counts.rs	pending	3
 crates/lsp/tests/all/parser_corpus_sweep.rs	pending	3
 crates/lsp/tests/all/path_equal_buffers.rs	draws	path_equal_buffers_source=source
 crates/lsp/tests/all/project_check_records.rs	draws	project_check_requests=wire
+crates/lsp/tests/all/references_served_target_exhaustive.rs	not-applicable	sweeps every cursor byte of a closed table of fixture projects, holding find-references' target and every location it returns to the serving precedence hover and go-to-definition read; the fixtures are the dimension, and positions under hostile source text are the handler differential's perturbed run (crates/corpus-diff/src/handler_diff.rs)
 crates/lsp/tests/all/restore_hostile_config_matrix.rs	pending	3
 crates/lsp/tests/all/sdk_host_choose.rs	not-applicable	draws distinct canonical version names from a closed alphabet of numbers and prerelease identifiers, each set held to the SDK the real hostfxr resolves among directories of those names; names outside the canonical spellings, hostile ones among them, are sdk_host/tests.rs's census
 crates/lsp/tests/all/sdk_host_resident.rs	not-applicable	draws the resident server generator's installs and global.json layouts (sdk_host_serve.rs) to hold the accelerator to a fresh helper; it adds no input of its own beyond the library's path and stamp, which its lifecycle tests vary by hand

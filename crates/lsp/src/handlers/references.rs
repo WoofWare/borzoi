@@ -1,9 +1,12 @@
 //! `textDocument/references` — every use of the cursor's symbol, project-wide.
 //!
-//! Resolves the cursor to a [`Resolution`] (using the same smallest-containing
-//! rule as goto-definition, [`super::smallest_resolution_at`]), then iterates every file
-//! in the [`ResolvedProject`] and collects ranges whose recorded resolution
-//! is exactly that one ([`Resolution`] is `Copy + PartialEq`). A range in the
+//! The target is the resolution hover and go-to-definition serve at the
+//! cursor ([`super::served_resolution_with_range`]: the resolver's answer,
+//! else inference's member resolution, else the deferral). The handler then
+//! iterates every file in the [`ResolvedProject`] and collects the ranges
+//! served as that same resolution ([`super::served_somewhere_in`]), whichever
+//! of the resolver and inference recorded it: so every location is one at
+//! which a cursor is served the target. A range in the
 //! label position of a call argument shaped `name = value` or `?name = value`
 //! is omitted when `name` is a bare identifier. The former could also be an
 //! ordinary Boolean equality; the latter is unambiguously a label, but its
@@ -17,26 +20,29 @@
 //! (for `Item`); `Entity`/`Member` have no source-side declaration, so
 //! `include_declaration` is a no-op there.
 //!
-//! A [`Resolution::Deferred`] / [`Resolution::Unresolved`] / no-resolution
-//! cursor yields `Some(vec![])` (the spec says return the empty list, never
+//! A cursor served [`Resolution::Deferred`] / [`Resolution::Unresolved`], or
+//! nothing, yields `Some(vec![])` (the spec says return the empty list, never
 //! an error), so a stale "Find Usages" panel clears cleanly rather than
 //! sticking with the previous answer.
 
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::FcsRange as _;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
+use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
-    AssemblyEnv, ProjectItems, Resolution, ResolvedFile, ResolvedProject, SyntaxRecovery,
-    resolve_file,
+    AssemblyEnv, InferredFile, InferredProject, ProjectItems, Resolution, ResolvedFile,
+    ResolvedProject, SyntaxRecovery, resolve_file,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
 
-use crate::handlers::{indexed_range_to_lsp, preferred_uri, smallest_resolution_with_range};
+use crate::handlers::{
+    ResolverVerdict, indexed_range_to_lsp, preferred_uri, resolver_verdict,
+    served_resolution_with_range, served_somewhere_in,
+};
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
@@ -141,12 +147,52 @@ fn resolution_kind(resolution: Resolution) -> &'static str {
     }
 }
 
+/// What a project answer reads: every Compile item resolved, with inference's
+/// fold of them where the target may be one inference names, and the parses
+/// read after the folds.
+struct ProjectFold {
+    resolved: Arc<ResolvedProject>,
+    /// `Some` where the answer read inference: every item inferred, against
+    /// the env `resolved` ran against (the two are one
+    /// [`crate::semantic::SemanticState::inferred_prefix_watched`] fold).
+    inferred: Option<Arc<InferredProject>>,
+    parses: ProjectParses,
+}
+
+impl ProjectFold {
+    /// Inference's record of item `idx`, where the answer read inference and
+    /// inference has one ([`InferredProject::file`]).
+    fn inferred_file(&self, idx: usize) -> Option<&InferredFile> {
+        self.inferred
+            .as_deref()
+            .and_then(|inferred| inferred.file(idx))
+    }
+}
+
+/// Whether inference's member table ([`InferredFile::member_resolutions`])
+/// can hold `res`. It holds referenced-assembly members (or their deferral
+/// under an incomplete projection) and nothing else, so a target of any other
+/// kind is served at its uses by the resolver alone, wherever inference is
+/// read: a references answer for it reads no inference.
+fn inference_can_name(res: Resolution) -> bool {
+    matches!(res, Resolution::Member { .. })
+}
+
 /// Project-level lookup. Returns `None` when the URI isn't in any project,
-/// the project failed to evaluate, the URI isn't a Compile item, or the
-/// cursor has no recorded resolution — letting the handler fall through to
-/// the single-file fallback. Returns `Some(vec![])` for a cursor whose
-/// resolution is [`Resolution::Deferred`] / [`Resolution::Unresolved`] (we
-/// know the project layout; we just have nothing meaningful to report).
+/// the project failed to evaluate, the URI isn't a Compile item, or nothing
+/// is served at the cursor — letting the handler fall through to the
+/// single-file fallback, as hover and go-to-definition do. Returns
+/// `Some(vec![])` for a cursor whose served resolution is
+/// [`Resolution::Deferred`] / [`Resolution::Unresolved`] (we know the project
+/// layout; we just have nothing meaningful to report).
+///
+/// The target is the cursor's served resolution
+/// ([`served_resolution_with_range`]): the resolver's answer, else
+/// inference's member resolution, else the deferral, exactly as hover and
+/// go-to-definition serve it. Inference is read for the whole project when
+/// the resolver leaves the cursor undecided or serves a referenced-assembly
+/// member there ([`inference_can_name`]), since uses of a member elsewhere in
+/// the project may be inference's alone.
 fn project_references(
     state: &mut State,
     uri: &Uri,
@@ -176,42 +222,70 @@ fn project_references(
     else {
         return Ok(None);
     };
-    let parses = parses.clone();
-    let Some(target_file_idx) = parses.index_of(&path) else {
+    let Some(idx) = parses.index_of(&path) else {
         return Ok(None);
     };
-    let Some((target_range, target_res)) =
-        smallest_resolution_with_range(resolved.file(target_file_idx), byte)
+    // Step 1 of the precedence decides whether inference is read at all: a
+    // resolver answer of a kind inference never records is served as it is,
+    // at the cursor and at every use. A signature item has no implementation
+    // tree to infer over, so its cursor is the resolver's alone, as
+    // go-to-definition reads it.
+    let reads_inference = match resolver_verdict(resolved.file(idx), byte) {
+        ResolverVerdict::Served(_, res) => inference_can_name(res),
+        ResolverVerdict::Undecided(_) => parses.files()[idx].file.as_impl().is_some(),
+    };
+    let inferred = if reads_inference {
+        semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
+    } else {
+        None
+    };
+    // The answer is read from one fold, so the target's handles and every
+    // use's index into one env; and from the parses read after it, so the
+    // cursor's index and every location's text are the ones it folded.
+    let (resolved, inferred) = match inferred {
+        Some((resolved, _env, inferred)) => (resolved, Some(inferred)),
+        None => (resolved, None),
+    };
+    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
     else {
         return Ok(None);
     };
+    let parses = parses.clone();
+    let Some(idx) = parses.index_of(&path) else {
+        return Ok(None);
+    };
+    let fold = ProjectFold {
+        resolved,
+        inferred,
+        parses,
+    };
+    let Some((target_range, target_res)) =
+        served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)
+    else {
+        return Ok(None);
+    };
+    let project_files = fold.resolved.len();
+    let declined = ReferencesAnswer {
+        mode: "project",
+        target_kind: resolution_kind(target_res),
+        project_files,
+        scan: ReferenceScan::empty(),
+    };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
-        return Ok(Some(ReferencesAnswer {
-            mode: "project",
-            target_kind: resolution_kind(target_res),
-            project_files: resolved.len(),
-            scan: ReferenceScan::empty(),
-        }));
+        return Ok(Some(declined));
     }
-    if ambiguous_argument_label_ranges(parses.files()[target_file_idx].file.syntax())
+    if ambiguous_argument_label_ranges(fold.parses.files()[idx].file.syntax())
         .contains(&target_range)
     {
-        return Ok(Some(ReferencesAnswer {
-            mode: "project",
-            target_kind: resolution_kind(target_res),
-            project_files: resolved.len(),
-            scan: ReferenceScan::empty(),
-        }));
+        return Ok(Some(declined));
     }
-    let decl_anchor = declaration_anchor(&resolved, target_res, target_file_idx);
-    let project_files = resolved.len();
+    let decl_anchor = declaration_anchor(&fold.resolved, target_res, idx);
     Ok(Some(ReferencesAnswer {
         mode: "project",
         target_kind: resolution_kind(target_res),
         project_files,
         scan: collect_locations(
-            &parses,
-            &resolved,
+            &fold,
             uri,
             target_res,
             decl_anchor,
@@ -244,19 +318,21 @@ fn declaration_anchor(
     }
 }
 
-/// Walk every file in the project, collecting ranges whose resolution
-/// matches `target_res`. For a [`Resolution::Local`] only the cursor's file
-/// can match (locals never escape their file), so the iteration is bounded
-/// to one file in that case.
+/// Walk every file in the project, collecting the ranges served as
+/// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
+/// cursor's file can match (locals never escape their file), so the
+/// iteration is bounded to one file in that case.
 fn collect_locations(
-    parses: &ProjectParses,
-    resolved: &ResolvedProject,
+    fold: &ProjectFold,
     request_uri: &Uri,
     target_res: Resolution,
     decl_anchor: Option<(usize, TextRange)>,
     include_declaration: bool,
     docs: &Vfs,
 ) -> ReferenceScan {
+    let ProjectFold {
+        resolved, parses, ..
+    } = fold;
     let target_key = decl_anchor.map_or(target_res, |(file, _)| {
         occurrence_key(resolved.file(file), file, target_res)
     });
@@ -318,11 +394,14 @@ fn collect_locations(
     let mut decl_emitted = false;
     for file_idx in file_range {
         let file = resolved.file(file_idx);
-        resolutions_scanned += file.resolutions().len() + file.attribute_resolutions().len();
+        let inferred = fold.inferred_file(file_idx);
+        resolutions_scanned += file.resolutions().len()
+            + file.attribute_resolutions().len()
+            + inferred.map_or(0, |inferred| inferred.member_resolutions().len());
         let ambiguous_labels =
             ambiguous_argument_label_ranges(parses.files()[file_idx].file.syntax());
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
-        for (range, _res) in matching_in_file(file, is_target) {
+        for range in matching_in_file(file, inferred, is_target) {
             if ambiguous_labels.contains(&range) {
                 continue;
             }
@@ -387,30 +466,42 @@ fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Reso
     }
 }
 
-/// Every `(range, res)` in `file.resolutions()` — chained with the
-/// attribute-type resolutions, which live in their own map (EX-3 §2(d)) but
-/// are ordinary occurrences for reference listing (`[<MyAttr>]` is a use of
-/// the attribute type) — where `res == target`, in source order.
+/// Every range of `file` served as a target ([`served_somewhere_in`]), in
+/// source order, once each: a record `(range, res)` of `file.resolutions()`,
+/// of the attribute-type resolutions (which live in their own map, EX-3
+/// §2(d), but are ordinary occurrences for reference listing: `[<MyAttr>]` is
+/// a use of the attribute type), or of `inferred`'s member resolutions, where
+/// `is_target(res)` holds and some cursor in `range` is served `(range,
+/// res)`. A record no cursor is served (one every byte of which a smaller
+/// record claims, or a resolver deferral inference stands in for) is not an
+/// occurrence: a cursor there would be served something else.
 ///
-/// Both maps are `HashMap`s, whose iteration order is randomised per instance,
-/// so without the sort two folds of the same text — a cache hit and a cold
-/// session, or two cold sessions — list the same references in different
-/// orders.
+/// The maps are `HashMap`s, whose iteration order is randomised per instance,
+/// so without the ordered set two folds of the same text — a cache hit and a
+/// cold session, or two cold sessions — list the same references in
+/// different orders.
 fn matching_in_file(
     file: &ResolvedFile,
+    inferred: Option<&InferredFile>,
     is_target: impl Fn(Resolution) -> bool,
-) -> Vec<(TextRange, Resolution)> {
-    let mut matches: Vec<(TextRange, Resolution)> = file
+) -> Vec<TextRange> {
+    let members = inferred.map(InferredFile::member_resolutions);
+    // Keyed by range, so a range the resolver and inference both record the
+    // target at is listed once.
+    let matches: BTreeSet<(TextSize, TextSize)> = file
         .resolutions()
         .iter()
         .chain(file.attribute_resolutions().iter())
-        .filter(|(_, r)| is_target(**r))
-        .map(|(r, res)| (*r, *res))
+        .chain(members.into_iter().flatten())
+        .filter(|(range, res)| {
+            is_target(**res) && served_somewhere_in(file, inferred, **range, **res)
+        })
+        .map(|(range, _)| (range.start(), range.end()))
         .collect();
-    // Each map is keyed by range, so within one map the key is unique; the
-    // sort is stable, so a range present in both keeps the chain's order.
-    matches.sort_by_key(|(range, _)| (range.start(), range.end()));
     matches
+        .into_iter()
+        .map(|(start, end)| TextRange::new(start, end))
+        .collect()
 }
 
 /// Single-file fallback: parse the buffer in isolation. Resolves locals /
@@ -450,7 +541,10 @@ fn single_file_references(
         &AssemblyEnv::default(),
         &recovery,
     );
-    let Some((target_range, target_res)) = smallest_resolution_with_range(&resolved, byte) else {
+    // The serving precedence with no inference to consult: the resolver's
+    // answer, else its deferral.
+    let Some((target_range, target_res)) = served_resolution_with_range(&resolved, None, byte)
+    else {
         return empty("none");
     };
     if matches!(target_res, Resolution::Deferred(_) | Resolution::Unresolved) {
@@ -481,7 +575,7 @@ fn single_file_references(
     // Attribute-type occurrences live in their own map (EX-3 §2(d)) but are
     // ordinary references of the target type — `matching_in_file` chains them
     // in, exactly as for the project path.
-    for (range, _) in matching_in_file(&resolved, |res| res == target_res) {
+    for range in matching_in_file(&resolved, None, |res| res == target_res) {
         if ambiguous_labels.contains(&range) {
             continue;
         }

@@ -69,7 +69,8 @@
 //! The second and third are what the handlers' **single-file fallback** looks
 //! like from outside. Go-to-definition and hover fall back to resolving the
 //! cursor's file on its own when the project's resolution declines the cursor
-//! or records nothing there, and find-references when it records nothing; and
+//! or records nothing there, and find-references when it serves nothing
+//! there (neither the resolver nor inference recorded anything); and
 //! that fallback can answer a cursor the project's resolver did not — so the
 //! comparator, which grades the project's answer, says "declined" where the
 //! user is shown a target. Those answers are graded here
@@ -297,11 +298,6 @@ pub fn expected_outcome(handler: Handler, expectation: Expectation) -> Outcome {
         (Handler::References, _) => O::Referenced,
     };
     match expectation {
-        // Find-references reads the resolver's maps, not inference's member
-        // table.
-        Expectation::Served(_, AnswerSurface::Member) if handler == Handler::References => {
-            O::Declined
-        }
         Expectation::Served(graded, _) | Expectation::Fresh(graded) => answered(graded),
         Expectation::Declined(_) => match handler {
             Handler::Hover => O::Explained,

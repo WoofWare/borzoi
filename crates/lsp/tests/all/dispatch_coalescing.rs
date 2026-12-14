@@ -2076,6 +2076,8 @@ struct LatencyScenario {
     /// Files given new contents after the setup, with no watch event.
     replace: Vec<(PathBuf, String)>,
     request: Message,
+    /// Units the unstopped request must begin, so the sweep covers them.
+    reaches: &'static [&'static str],
 }
 
 fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
@@ -2151,6 +2153,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
                 .map(|name| s_dir.join(format!("{name}.fsproj")))
                 .collect(),
             replace: Vec::new(),
+            reaches: &[],
             request: request(
                 "hover",
                 "textDocument/hover",
@@ -2166,6 +2169,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
             setup: opens.iter().cloned().chain([hover_c.clone()]).collect(),
             rewrite: vec![world.root.join("P").join("P.fsproj")],
             replace: Vec::new(),
+            reaches: &[],
             request: hover_c.clone(),
         },
         LatencyScenario {
@@ -2184,6 +2188,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
                         .collect::<String>()
                 ),
             )],
+            reaches: &[],
             request: hover_c.clone(),
         },
         LatencyScenario {
@@ -2191,6 +2196,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
             setup: opens.clone(),
             rewrite: Vec::new(),
             replace: Vec::new(),
+            reaches: &[],
             request: hover_c.clone(),
         },
         LatencyScenario {
@@ -2198,6 +2204,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
             setup: opens.clone(),
             rewrite: Vec::new(),
             replace: Vec::new(),
+            reaches: &[],
             request: request(
                 "references",
                 "textDocument/references",
@@ -2209,10 +2216,27 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
             ),
         },
         LatencyScenario {
+            name: "cold references at a deferred qualifier (the whole project, inferred too)",
+            setup: opens.clone(),
+            rewrite: Vec::new(),
+            replace: Vec::new(),
+            reaches: &["infer_project"],
+            request: request(
+                "references",
+                "textDocument/references",
+                json!({
+                    "textDocument": { "uri": c },
+                    "position": { "line": 2, "character": 8 },
+                    "context": { "includeDeclaration": true },
+                }),
+            ),
+        },
+        LatencyScenario {
             name: "cold semantic tokens",
             setup: opens.clone(),
             rewrite: Vec::new(),
             replace: Vec::new(),
+            reaches: &[],
             request: tokens_c("tokens"),
         },
         LatencyScenario {
@@ -2220,6 +2244,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
             setup: opens.iter().cloned().chain([tokens_c("warm")]).collect(),
             rewrite: Vec::new(),
             replace: Vec::new(),
+            reaches: &[],
             request: hover_c,
         },
         LatencyScenario {
@@ -2238,6 +2263,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
                 r.join("R.fsproj"),
             ],
             replace: Vec::new(),
+            reaches: &[],
             request: request("symbols", "workspace/symbol", json!({ "query": "" })),
         },
         LatencyScenario {
@@ -2252,6 +2278,7 @@ fn latency_scenarios(world: &World) -> Vec<LatencyScenario> {
                 .collect(),
             rewrite: Vec::new(),
             replace: Vec::new(),
+            reaches: &[],
             request: request("symbols", "workspace/symbol", json!({ "query": "" })),
         },
     ]
@@ -2338,6 +2365,13 @@ fn a_request_stops_for_a_notification_wherever_it_arrives() {
                 scenario.name
             );
             assert_eq!(unstopped.stopped, 0);
+            for unit in scenario.reaches {
+                assert!(
+                    unstopped.points.contains(unit),
+                    "{}: the request begins {unit}: {unstopped:?}",
+                    scenario.name
+                );
+            }
             assert!(
                 unstopped
                     .points
