@@ -150,7 +150,7 @@ fn resolution_kind(resolution: Resolution) -> &'static str {
 
 /// What a project answer reads: every Compile item resolved, with inference's
 /// fold of them where the target may be one inference names, and the parses
-/// read after the folds.
+/// the fold ran over.
 struct ProjectFold {
     resolved: Arc<ResolvedProject>,
     /// `Some` where the answer read inference: every item inferred, against
@@ -219,12 +219,9 @@ fn project_references(
     else {
         return Ok(None);
     };
-    let resolved = Arc::clone(prefix.resolved());
-    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
-    else {
-        return Ok(None);
-    };
-    let Some(idx) = parses.index_of(&path) else {
+    // The cursor's item is found in the parses the fold ran over, so the
+    // index names the item the fold resolved there.
+    let Some(idx) = prefix.parses().index_of(&path) else {
         return Ok(None);
     };
     // Step 1 of the precedence decides whether inference is read at all: a
@@ -232,9 +229,9 @@ fn project_references(
     // at the cursor and at every use. A signature item has no implementation
     // tree to infer over, so its cursor is the resolver's alone, as
     // go-to-definition reads it.
-    let reads_inference = match resolver_verdict(resolved.file(idx), byte) {
+    let reads_inference = match resolver_verdict(prefix.resolved().file(idx), byte) {
         ResolverVerdict::Served(_, res) => inference_can_name(res),
-        ResolverVerdict::Undecided(_) => parses.files()[idx].file.as_impl().is_some(),
+        ResolverVerdict::Undecided(_) => prefix.parses().files()[idx].file.as_impl().is_some(),
     };
     let inferred = if reads_inference {
         semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
@@ -242,27 +239,21 @@ fn project_references(
         None
     };
     // The answer is read from one fold, so the target's handles and every
-    // use's index into one env; and from the parses read after it, so the
-    // cursor's index and every location's text are the ones it folded.
-    let (resolved, inferred) = match inferred {
-        Some(inferred) => (
-            Arc::clone(inferred.prefix().resolved()),
-            Some(Arc::clone(inferred.inferred())),
-        ),
-        None => (resolved, None),
-    };
-    let Some(parses) = semantic.parses_for_project_watched(&project, workspace, docs, watch)?
-    else {
-        return Ok(None);
-    };
-    let parses = parses.clone();
-    let Some(idx) = parses.index_of(&path) else {
-        return Ok(None);
+    // use's index into one env; and with the parses that fold ran over, so
+    // the cursor's index and every location's text are the ones it folded.
+    // The inference fold may have run over parses rebuilt since the first, so
+    // the cursor's item is found again in its own.
+    let (prefix, inferred) = match &inferred {
+        Some(inferred) => (inferred.prefix(), Some(Arc::clone(inferred.inferred()))),
+        None => (&prefix, None),
     };
     let fold = ProjectFold {
-        resolved,
+        resolved: Arc::clone(prefix.resolved()),
         inferred,
-        parses,
+        parses: prefix.parses().clone(),
+    };
+    let Some(idx) = fold.parses.index_of(&path) else {
+        return Ok(None);
     };
     let Some((target_range, target_res)) =
         served_resolution_with_range(fold.resolved.file(idx), fold.inferred_file(idx), byte)

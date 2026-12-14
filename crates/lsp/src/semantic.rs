@@ -269,6 +269,13 @@ impl ProjectParses {
         &self.0.texts
     }
 
+    /// Whether `self` and `other` are handles onto one build of the parses
+    /// ([`Self::new`]), not merely equal ones: parses rebuilt from the same
+    /// inputs are another build.
+    pub fn is_same_build(&self, other: &ProjectParses) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
     /// The first entry whose path names `path`: both sides normalised
     /// lexically and compared under the platform's filesystem case
     /// sensitivity ([`paths_equal`], the rule
