@@ -53,6 +53,15 @@ fn snap(text: &str, offset: usize) -> usize {
     offset
 }
 
+/// Whether a request's cursor can be at byte `offset` of `text`: whether some
+/// LSP `Position` names it ([`position_to_offset`]). Those are the offsets
+/// at most `text.len()`, on a char boundary and not between the `\r` and `\n`
+/// of a pair: the ones [`offset_to_position`]'s snapping leaves where they
+/// are.
+pub fn is_cursor_offset(text: &str, offset: usize) -> bool {
+    offset <= text.len() && snap(text, offset) == offset
+}
+
 /// [`offset_to_position`] for many offsets into one text.
 ///
 /// Finding an offset's line means counting the line breaks before it, which
@@ -487,6 +496,20 @@ mod tests {
                 proptest::prop_assert_eq!(
                     index.position(offset),
                     scanned_position(&text, offset),
+                    "offset {} of {:?}", offset, text
+                );
+            }
+        }
+
+        /// A cursor offset is exactly one a `Position` round-trips to: every
+        /// byte some `Position` names is one, and no other byte (inside a
+        /// multi-byte character or a `\r\n` pair, or past the end) is.
+        #[test]
+        fn cursor_offsets_are_the_offsets_a_position_names(text in position_text()) {
+            for offset in 0..=text.len() + 2 {
+                proptest::prop_assert_eq!(
+                    is_cursor_offset(&text, offset),
+                    position_to_offset(&text, offset_to_position(&text, offset)) == offset,
                     "offset {} of {:?}", offset, text
                 );
             }

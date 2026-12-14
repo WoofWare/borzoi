@@ -25,12 +25,13 @@
 //! which no snippet here reaches with its own two folds. Each cell's count is
 //! asserted non-zero, so no cell passes vacuously.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use borzoi::handlers::{
-    ResolverVerdict, ServedBy, resolver_verdict, served_resolution_with_range, served_somewhere_in,
+    ResolverVerdict, ServedBy, resolver_verdict, served_records, served_resolution_with_range,
     smallest_member_resolution_with_range, smallest_resolution_with_range,
 };
+use borzoi::position::is_cursor_offset;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
 use borzoi_sema::{
     AssemblyEnv, InferredFile, PrecedingTypes, ProjectItems, Resolution, ResolvedFile,
@@ -90,6 +91,8 @@ const SNIPPETS: &[&str] = &[
     "module M\nlet x = 1\nlet y = x + x\n",
     "module M\nlet t = System.String.Empty\nlet l = t.Length\n",
     "let s = \"abc\"\nlet c = s.Contains \"b\"\n",
+    "module M\nlet π = 10\nlet ab = 1\nlet c = 1+π+ab+1\n",
+    "module M\r\nlet é = \"é\"\r\nlet l = System.String.IsNullOrEmpty é\r\n",
 ];
 
 /// A real env over `FSharp.Core.dll` and `System.Runtime.dll`: without the
@@ -215,25 +218,31 @@ fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
     );
 }
 
-/// [`served_somewhere_in`] is the precedence read off byte by byte: a record
-/// `(range, res)` is served somewhere in its range exactly when some byte of
-/// the range, its ends included, is served `(range, res)`. Checked for every
-/// record of the resolver's two maps and of the paired inference's member
-/// table, over every resolved file crossed with every inference (and none),
-/// as the table above crosses them. The crossing reaches records served at
-/// no byte (a member record under a resolver answer over a longer range) and
-/// records served only away from their last byte, so each verdict and the
-/// helper's search past its first probe are reached, and counted.
+/// [`served_records`] is the precedence read off cursor by cursor: the set of
+/// what [`served_resolution_with_range`] answers at every byte a request's
+/// cursor can be at ([`is_cursor_offset`]). Checked over every resolved file
+/// crossed with every inference (and none), as the table above crosses them.
+/// The crossing reaches records served at no byte (a member record under a
+/// resolver answer over a longer range), records served at a byte inside a
+/// multi-byte character but at no cursor, and records served only strictly
+/// inside their range, at neither end; each is counted, so none passes
+/// vacuously.
 #[test]
-fn served_somewhere_in_is_some_byte_of_the_range_served_the_record() {
+fn served_records_are_what_some_cursor_is_served() {
     let env = real_env();
     let analysed: Vec<_> = SNIPPETS.iter().map(|src| analyse(src, &env)).collect();
-    let mut served = 0;
     let mut unserved = 0;
-    let mut away_from_last = 0;
-    for (resolved, _) in &analysed {
+    let mut off_cursor_only = 0;
+    let mut inside_only = 0;
+    for (src, (resolved, _)) in SNIPPETS.iter().zip(&analysed) {
         let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, i)| Some(i)));
         for inferred in inferences {
+            let at = |byte| served_resolution_with_range(resolved, inferred, byte);
+            let want: HashSet<(TextRange, Resolution)> = (0..=src.len())
+                .filter(|&byte| is_cursor_offset(src, byte))
+                .filter_map(at)
+                .collect();
+            assert_eq!(served_records(resolved, inferred, src), want, "{src:?}");
             let members = inferred.map(InferredFile::member_resolutions);
             let records = resolved
                 .resolutions()
@@ -242,28 +251,18 @@ fn served_somewhere_in_is_some_byte_of_the_range_served_the_record() {
                 .chain(members.into_iter().flatten());
             for (&range, &res) in records {
                 let (start, end) = (usize::from(range.start()), usize::from(range.end()));
-                let at = |byte| {
-                    served_resolution_with_range(resolved, inferred, byte) == Some((range, res))
-                };
-                let want = (start..=end).any(at);
-                assert_eq!(
-                    served_somewhere_in(resolved, inferred, range, res),
-                    want,
-                    "{range:?} {res:?}"
-                );
-                if !want {
+                let served_at = |byte: usize| at(byte) == Some((range, res));
+                if !want.contains(&(range, res)) {
                     unserved += 1;
-                } else {
-                    served += 1;
-                    if !(start < end && at(end - 1)) {
-                        away_from_last += 1;
-                    }
+                    off_cursor_only += usize::from((start..=end).any(served_at));
+                } else if !served_at(start) && !served_at(end) {
+                    inside_only += 1;
                 }
             }
         }
     }
     assert!(
-        served > 0 && unserved > 0 && away_from_last > 0,
-        "served {served}, unserved {unserved}, served only away from the last byte {away_from_last}"
+        unserved > 0 && off_cursor_only > 0 && inside_only > 0,
+        "unserved {unserved}, served only off a cursor {off_cursor_only}, served only inside {inside_only}"
     );
 }

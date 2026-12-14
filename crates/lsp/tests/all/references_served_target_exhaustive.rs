@@ -18,24 +18,33 @@
 //!   the cursor's target, compared by the project-wide identity a type takes
 //!   across files.
 //! - **The cursor does not matter.** Every cursor served one target gets
-//!   one answer.
-//! - **The declaration mode drops at most the declaration.** Without it the
-//!   answer is the answer with it, less at most one location, and less none
-//!   for a target with no source declaration (a referenced-assembly entity,
-//!   member or union case).
+//!   one answer, in each declaration mode.
+//! - **The declaration mode drops exactly the declaration.** Without it the
+//!   answer is the answer with it, less the target's binder, read off the
+//!   fold: a local's definition in its file, an item's or a type's in the
+//!   file declaring it. The answer with it holds the binder. A target with
+//!   no source declaration (a referenced-assembly entity, member or union
+//!   case) loses nothing.
+//!
+//! "Every byte" is every byte a request's cursor can be at
+//! ([`is_cursor_offset`]), and a location's witness is such a byte too: a
+//! byte inside a multi-byte character, which no `Position` names, serves no
+//! request.
 //!
 //! A byte the project serves nothing at is not graded: there every handler
 //! falls back to the cursor's file resolved alone, which this claim does not
-//! cover. Each fixture's own count of graded targets is asserted, so a
-//! fixture that stops reaching what it was written for fails rather than
-//! passing vacuously.
+//! cover. The served answer is compared between the whole fold and each
+//! item's prefix fold, each built cold before the whole one, as hover and
+//! go-to-definition can read either. Each fixture's own count of graded
+//! targets, by kind, is asserted, so a fixture that stops reaching what it was
+//! written for fails rather than passing vacuously.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use borzoi::handlers::{references, served_resolution_with_range};
-use borzoi::position::{offset_to_position, position_to_offset};
+use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
 use borzoi_cst::syntax::TextRange;
@@ -48,14 +57,16 @@ use lsp_types::{
 use crate::common::runtime_project_state_files;
 
 /// A fixture project: its Compile items in order, and how many distinct
-/// targets (by project-wide identity) its cursors must reach, so a fixture
-/// that stops reaching its subject fails.
+/// targets (by project-wide identity) of each kind its cursors must reach, so
+/// a fixture that stops reaching its subject fails.
 struct Fixture {
     name: &'static str,
     files: &'static [(&'static str, &'static str)],
-    /// Of the targets the cursors reach, how many are referenced-assembly
-    /// members, whether the resolver or inference serves them.
-    members: usize,
+    /// How many distinct targets of each [`kind`] the cursors reach, sorted
+    /// by kind.
+    /// A referenced-assembly member counts whether the resolver or inference
+    /// serves it.
+    targets: &'static [(&'static str, usize)],
 }
 
 const FIXTURES: &[Fixture] = &[
@@ -67,7 +78,7 @@ const FIXTURES: &[Fixture] = &[
             "Lib.fs",
             "module M\nlet a = \"hello\".Length\nlet b = \"h\".Length\n",
         )],
-        members: 1,
+        targets: &[("item", 2), ("member", 1)],
     },
     // A member used through a local, a parameter, a chain and a static
     // path, in two files; and module values used across them.
@@ -83,7 +94,19 @@ const FIXTURES: &[Fixture] = &[
                 "module B\nlet m = A.s.Length\nlet x = \"x\".Length\nlet k = A.n + A.n\nlet t = System.String.Empty.Length\nlet u = A.e.Length\nlet c = A.s.Contains \"b\"\nlet l = System.String.IsNullOrEmpty A.s\n",
             ),
         ],
-        members: 3,
+        targets: &[("entity", 1), ("item", 12), ("local", 2), ("member", 3)],
+    },
+    // A name of a two-byte character between operators, whose use no cursor
+    // is served (the operators claim both its ends, and its one inner byte
+    // is inside the character), and an ASCII name likewise placed, whose use
+    // is served only strictly inside it.
+    Fixture {
+        name: "names between operators",
+        files: &[(
+            "Lib.fs",
+            "module M\nlet π = 10\nlet ab = 1\nlet c = 1+π+ab+1\nlet d = π\n",
+        )],
+        targets: &[("item", 4)],
     },
     // A union declared in one file and matched, constructed and annotated
     // in it and in the next, qualified and not.
@@ -99,7 +122,7 @@ const FIXTURES: &[Fixture] = &[
                 "module B\nopen A\nlet describe (b: Body) =\n    match b with\n    | Body.InternalCall -> \"none\"\n    | Body.Il _ -> \"il\"\nlet x = Body.InternalCall\nlet y = A.size (Body.Il 3)\n",
             ),
         ],
-        members: 0,
+        targets: &[("item", 6), ("local", 3), ("type", 1)],
     },
     // Unqualified union cases, a type used across files, and a member on
     // a value of an earlier file's type.
@@ -115,7 +138,7 @@ const FIXTURES: &[Fixture] = &[
                 "module B\nopen A\nlet c = Circle 1.0\nlet d : Shape = Square 2.0\nlet f (x: Shape) = area x\nlet g = name.Length\nlet h = A.name.Length\n",
             ),
         ],
-        members: 1,
+        targets: &[("item", 9), ("local", 4), ("member", 1), ("type", 1)],
     },
     // A generic union in a namespace beside a module of its name, matched
     // in the module and in two later files of the namespace.
@@ -135,7 +158,7 @@ const FIXTURES: &[Fixture] = &[
                 "namespace N\n[<RequireQualifiedAccess>]\nmodule Format =\n    let g (b: Body<int>) =\n        match b with\n        | Body.InternalCall -> \"none\"\n        | Body.Il _ -> \"il\"\n",
             ),
         ],
-        members: 0,
+        targets: &[("item", 5), ("local", 6), ("type", 1)],
     },
 ];
 
@@ -179,12 +202,49 @@ fn key(resolved: &ResolvedProject, file: usize, res: Resolution) -> Key {
     }
 }
 
-/// Whether `res` has no source declaration in the project.
-fn assembly_target(res: Resolution) -> bool {
-    matches!(
-        res,
-        Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. }
-    )
+/// A target's kind, as [`Fixture::targets`] counts them.
+fn kind(key: Key) -> &'static str {
+    match key {
+        Key::InFile(..) => "local",
+        Key::Project(KeyRes(res)) => match res {
+            Resolution::Item(_) => "item",
+            Resolution::EarlierFileType { .. } => "type",
+            Resolution::Entity(_) => "entity",
+            Resolution::Member { .. } => "member",
+            Resolution::UnionCase { .. } => "assembly union case",
+            Resolution::Local(_) | Resolution::Deferred(_) | Resolution::Unresolved => {
+                unreachable!("not a target's project-wide identity: {res:?}")
+            }
+        },
+    }
+}
+
+/// The binder of `res`, served at a cursor in file `file`, as a location: a
+/// local's definition in that file, an item's or a type's in the file
+/// declaring it; none for a referenced-assembly target.
+fn declaration(resolved: &ResolvedProject, file: usize, res: Resolution) -> Option<Occurrence> {
+    let (file, range) = match res {
+        Resolution::Local(def) => (file, resolved.file(file).def(def).range),
+        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+            let (file, def) = resolved.item_def(res)?;
+            (file, def.range)
+        }
+        _ => return None,
+    };
+    Some((file, (usize::from(range.start()), usize::from(range.end()))))
+}
+
+/// The text around `byte`, for a failure's message.
+fn context(text: &str, byte: usize) -> &str {
+    let mut start = byte.saturating_sub(4);
+    while !text.is_char_boundary(start) {
+        start -= 1;
+    }
+    let mut end = (byte + 4).min(text.len());
+    while !text.is_char_boundary(end) {
+        end += 1;
+    }
+    &text[start..end]
 }
 
 fn params(uri: &Uri, text: &str, byte: usize, include_declaration: bool) -> ReferenceParams {
@@ -250,27 +310,32 @@ type Fold = (Arc<ResolvedProject>, Arc<InferredProject>);
 
 /// The project's whole fold, resolved and inferred, which find-references
 /// reads, and for each item the prefix fold up to it, which hover and
-/// go-to-definition read, all against one env, so their handles compare.
+/// go-to-definition read from a cold session, all against one env, so their
+/// handles compare. The prefixes are built first, shortest first, so each is
+/// folded up to its item and no further, rather than served from a longer
+/// fold in the cache.
 fn folds(state: &mut State, project: &Path, files: usize) -> (Fold, Vec<Fold>) {
-    let (resolved, env, inferred) = state
-        .semantic
-        .inferred_prefix_for(project, usize::MAX, &mut state.workspace, &state.docs)
-        .expect("the fixture project resolves");
-    assert_eq!(resolved.len(), files);
-    let prefixes = (0..files)
+    let mut envs = Vec::new();
+    let prefixes: Vec<Fold> = (0..files)
         .map(|idx| {
             let (prefix, prefix_env, prefix_inferred) = state
                 .semantic
                 .inferred_prefix_for(project, idx, &mut state.workspace, &state.docs)
                 .expect("the fixture project's prefix resolves");
-            assert!(
-                Arc::ptr_eq(&env, &prefix_env),
-                "one env serves every fold, so the folds' handles compare"
-            );
-            assert!(prefix.len() > idx);
+            assert_eq!(prefix.len(), idx + 1, "the prefix up to item {idx}");
+            envs.push(prefix_env);
             (prefix, prefix_inferred)
         })
         .collect();
+    let (resolved, env, inferred) = state
+        .semantic
+        .inferred_prefix_for(project, usize::MAX, &mut state.workspace, &state.docs)
+        .expect("the fixture project resolves");
+    assert_eq!(resolved.len(), files);
+    assert!(
+        envs.iter().all(|prefix_env| Arc::ptr_eq(&env, prefix_env)),
+        "one env serves every fold, so the folds' handles compare"
+    );
     ((resolved, inferred), prefixes)
 }
 
@@ -296,16 +361,17 @@ fn references_serve_the_served_target_at_every_cursor() {
             let (prefix, prefix_inferred) = &prefixes[file];
             served_resolution_with_range(prefix.file(file), prefix_inferred.file(file), byte)
         };
-        // Each target's answer, from the first cursor served it.
-        let mut answers: BTreeMap<Key, (String, Vec<Occurrence>)> = BTreeMap::new();
-        let mut members = 0;
+        // Each target's answers in the two declaration modes, from the first
+        // cursor served it.
+        type Answers = (Vec<Occurrence>, Vec<Occurrence>);
+        let mut answers: BTreeMap<Key, (String, Answers)> = BTreeMap::new();
         for (file, (_, text)) in fixture.files.iter().enumerate() {
-            for byte in 0..=text.len() {
+            for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
                 let at = format!(
                     "{}: {} byte {byte} ({:?})",
                     fixture.name,
                     fixture.files[file].0,
-                    &text[byte.saturating_sub(4)..(byte + 4).min(text.len())]
+                    context(text, byte)
                 );
                 if served(file, byte) != served_by_prefix(file, byte) {
                     failures.push(format!(
@@ -337,10 +403,13 @@ fn references_serve_the_served_target_at_every_cursor() {
                         u32::try_from(start).unwrap().into(),
                         u32::try_from(end).unwrap().into(),
                     );
-                    let witnessed = (start..=end).any(|b| {
-                        matches!(served(other, b), Some((r, found)) if r == at_range
-                            && key(&resolved, other, found) == target)
-                    });
+                    let other_text = fixture.files[other].1;
+                    let witnessed = (start..=end)
+                        .filter(|&b| is_cursor_offset(other_text, b))
+                        .any(|b| {
+                            matches!(served(other, b), Some((r, found)) if r == at_range
+                                && key(&resolved, other, found) == target)
+                        });
                     if !witnessed {
                         failures.push(format!(
                             "{at}: the location {:?} is served as no use of {res:?}",
@@ -349,35 +418,49 @@ fn references_serve_the_served_target_at_every_cursor() {
                     }
                 }
                 let without = references_at(&mut state, fixture, &uris, file, byte, false);
-                let dropped = with.iter().filter(|o| !without.contains(o)).count();
-                let added = without.iter().filter(|o| !with.contains(o)).count();
-                let allowed = usize::from(!assembly_target(res));
-                if added != 0 || dropped > allowed {
+                let declared = declaration(&resolved, file, res);
+                if let Some(declared) = declared
+                    && !with.contains(&declared)
+                {
                     failures.push(format!(
-                        "{at}: without the declaration {without:?}, with it {with:?}"
+                        "{at}: the answer {with:?} lacks {res:?}'s declaration {declared:?}"
                     ));
                 }
+                let expected: Vec<Occurrence> = with
+                    .iter()
+                    .filter(|o| Some(**o) != declared)
+                    .copied()
+                    .collect();
+                if without != expected {
+                    failures.push(format!(
+                        "{at}: without the declaration {declared:?}, {without:?}, not {expected:?}"
+                    ));
+                }
+                let answer = (with, without);
                 match answers.get(&target) {
-                    Some((first, answer)) if *answer != with => failures.push(format!(
-                        "{at}: answered {with:?} for {res:?}, but {first} answered {answer:?}"
-                    )),
+                    Some((first, first_answer)) if *first_answer != answer => {
+                        failures.push(format!(
+                            "{at}: answered {answer:?} for {res:?}, but {first} answered {first_answer:?}"
+                        ));
+                    }
                     Some(_) => {}
                     None => {
-                        members += usize::from(matches!(res, Resolution::Member { .. }));
-                        answers.insert(target, (at, with));
+                        answers.insert(target, (at, answer));
                     }
                 }
             }
         }
-        if members != fixture.members {
-            let reached: Vec<&str> = answers
-                .iter()
-                .filter(|(key, _)| matches!(key, Key::Project(KeyRes(Resolution::Member { .. }))))
-                .map(|(_, (first, _))| first.as_str())
-                .collect();
+        let mut reached: BTreeMap<&str, usize> = BTreeMap::new();
+        for &target in answers.keys() {
+            *reached.entry(kind(target)).or_default() += 1;
+        }
+        let reached: Vec<(&str, usize)> = reached.into_iter().collect();
+        if reached != fixture.targets {
             failures.push(format!(
-                "{}: the cursors reached {members} member targets, not {}: first at {reached:?}",
-                fixture.name, fixture.members
+                "{}: the cursors reached the targets {reached:?}, not {:?}: first at {:?}",
+                fixture.name,
+                fixture.targets,
+                answers.values().map(|(first, _)| first).collect::<Vec<_>>()
             ));
         }
     }

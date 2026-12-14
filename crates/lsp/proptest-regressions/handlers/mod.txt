@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 94a29a8d44b35ee63e279be5e211e15b170e716ee5b31be1f3ba671eb8643d55 # shrinks to resolver = [(2..2, EarlierFileType { file: 0, index: 0 })], members = [(1..1, EarlierFileType { file: 1, index: 0 })], text = "π"
+cc d018eacb99c0083c0de7097ddf756e048e9a4e3bffb9ae52289b32c13a797bf5 # shrinks to resolver = [(4..7, EarlierFileType { file: 0, index: 0 }), (3..6, EarlierFileType { file: 0, index: 1 })], members = [], text = "ππππ"
+cc fd119a8087d91f478a5d924a751c688ec2e9d572d8a9303ab21732ab106d47c6 # shrinks to resolver = [(2..5, EarlierFileType { file: 0, index: 0 }), (1..4, EarlierFileType { file: 0, index: 1 })], members = [], text = "π"

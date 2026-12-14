@@ -3,6 +3,7 @@
 //! (line, UTF-16 column) world.
 
 use crate::uri::UriExt as _;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
 use borzoi_cst::syntax::{AstNode, Expr, ImplFile, SyntaxNode};
@@ -13,7 +14,7 @@ use borzoi_sema::{
 };
 use lsp_types::{Location, Range, SymbolInformation, SymbolKind, Uri};
 
-use crate::position::LineIndex;
+use crate::position::{LineIndex, is_cursor_offset};
 use crate::vfs::Vfs;
 
 pub mod completion;
@@ -195,12 +196,39 @@ pub fn smallest_resolution_with_range(
     // resolutions: chain them in so go-to-definition / hover on `[<MyAttr>]`
     // reach the attribute's type. The two maps' ranges never collide — an
     // attribute name's range holds no other resolution.
-    file.resolutions()
-        .iter()
-        .chain(file.attribute_resolutions().iter())
+    smallest_containing(
+        file.resolutions()
+            .iter()
+            .chain(file.attribute_resolutions().iter()),
+        byte,
+    )
+}
+
+/// The rule [`smallest_resolution_with_range`] documents, over any records:
+/// of those containing `byte` (ends included), the shortest, then one `byte`
+/// is strictly inside, then the earliest start, then the first listed.
+fn smallest_containing<'a>(
+    records: impl IntoIterator<Item = (&'a TextRange, &'a Resolution)>,
+    byte: TextSize,
+) -> Option<(TextRange, Resolution)> {
+    records
+        .into_iter()
         .filter(|(range, _)| range.start() <= byte && byte <= range.end())
         .min_by_key(|(range, _)| (range.len(), byte == range.end(), range.start()))
         .map(|(r, res)| (*r, *res))
+}
+
+/// Steps 1 and 2 of the serving precedence over the two lookups' answers at
+/// a cursor: the resolver's unless it is a deferral or absent, else
+/// inference's member resolution, else the resolver's deferral (or nothing).
+fn precedence(
+    resolver: Option<(TextRange, Resolution)>,
+    member: Option<(TextRange, Resolution)>,
+) -> Option<(TextRange, Resolution)> {
+    match resolver {
+        Some((_, res)) if !matches!(res, Resolution::Deferred(_)) => resolver,
+        _ => member.or(resolver),
+    }
 }
 
 /// The resolution go-to-definition **serves** for a cursor at `byte`, with the
@@ -231,31 +259,153 @@ pub fn served_resolution_with_range(
     }
 }
 
-/// Whether `(range, res)`, a record of `file`'s resolver maps or of
-/// `inferred`'s member resolutions, is what some cursor in `range` (its ends
-/// included) is served ([`served_resolution_with_range`]): an occurrence of
-/// `res` under the precedence hover and go-to-definition answer by, which a
-/// reader of a symbol's uses (find-references) keeps and no other record.
+/// What some request's cursor in `text` is served
+/// ([`served_resolution_with_range`] at a byte [`is_cursor_offset`] holds
+/// for): the occurrences under the precedence hover and go-to-definition
+/// answer by, which a reader of a symbol's uses (find-references) keeps. A
+/// record of `file`'s resolver maps or of `inferred`'s member table that is
+/// not here is one every cursor in its range is served something else at.
 ///
-/// Inference's member table holds referenced-assembly members alone, so for
-/// any other `res` a cursor is served `(range, res)` only where the resolver
-/// answers with it ([`resolver_verdict`]), whether or not `inferred` is
-/// given; a member's record needs the `inferred` the cursor would be served
-/// with.
-///
-/// The last byte inside `range` is tried first, as the one a qualifier or an
-/// adjacent operator is least likely to claim, so the usual record costs one
-/// lookup.
-pub fn served_somewhere_in(
+/// `text` is the text `file` and `inferred` were folded from. One ordered
+/// sweep over the records' ends, so the cost is `O(n log n)` in the records
+/// and linear in `text`, however many of them name one symbol. The answer is
+/// constant at each end and on each open stretch between consecutive ends,
+/// since no record starts or ends inside one, so the sweep asks once at each
+/// end and once on each stretch, where some cursor is.
+pub fn served_records(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
-    range: TextRange,
-    res: Resolution,
-) -> bool {
-    let start = usize::from(range.start());
-    let end = usize::from(range.end());
-    let served_at = |byte| served_resolution_with_range(file, inferred, byte) == Some((range, res));
-    (start < end && served_at(end - 1)) || (start..=end).any(served_at)
+    text: &str,
+) -> HashSet<(TextRange, Resolution)> {
+    let resolver: Vec<(TextRange, Resolution)> = file
+        .resolutions()
+        .iter()
+        .chain(file.attribute_resolutions().iter())
+        .map(|(range, res)| (*range, *res))
+        .collect();
+    let members: Vec<(TextRange, Resolution)> = inferred
+        .map(|inferred| {
+            inferred
+                .member_resolutions()
+                .iter()
+                .map(|(range, res)| (*range, *res))
+                .collect()
+        })
+        .unwrap_or_default();
+    served_by_sweep(&resolver, &members, text)
+}
+
+/// [`served_records`] over the resolver's records (its two maps, in that
+/// order) and inference's member records, as lists: [`precedence`] over
+/// [`smallest_containing`] of each, at every cursor of `text`.
+fn served_by_sweep(
+    resolver: &[(TextRange, Resolution)],
+    members: &[(TextRange, Resolution)],
+    text: &str,
+) -> HashSet<(TextRange, Resolution)> {
+    let mut points: Vec<usize> = resolver
+        .iter()
+        .chain(members)
+        .flat_map(|(range, _)| [usize::from(range.start()), usize::from(range.end())])
+        .collect();
+    points.sort_unstable();
+    points.dedup();
+    let mut resolver = Smallest::new(resolver);
+    let mut members = Smallest::new(members);
+    let mut served = HashSet::new();
+    for (i, &point) in points.iter().enumerate() {
+        let at_point = precedence(resolver.at_point(point), members.at_point(point));
+        if is_cursor_offset(text, point) {
+            served.extend(at_point);
+        }
+        let next = points.get(i + 1).copied().unwrap_or(point);
+        if (point + 1..next).any(|byte| is_cursor_offset(text, byte)) {
+            served.extend(precedence(resolver.inside(), members.inside()));
+        }
+    }
+    served
+}
+
+/// [`smallest_containing`] over one list of records, asked at ascending
+/// points: the records containing the point, ordered as the rule orders them.
+struct Smallest<'a> {
+    records: &'a [(TextRange, Resolution)],
+    /// Indices into `records`, by start and by end.
+    by_start: Vec<usize>,
+    by_end: Vec<usize>,
+    started: usize,
+    ended: usize,
+    /// The records started and not ended, as `(length, start, index)`: the
+    /// rule's order inside a range, where no record ends at the cursor, with
+    /// ties (the same range in two maps) to the earlier record.
+    open: BTreeSet<(TextSize, TextSize, usize)>,
+}
+
+impl<'a> Smallest<'a> {
+    fn new(records: &'a [(TextRange, Resolution)]) -> Self {
+        let mut by_start: Vec<usize> = (0..records.len()).collect();
+        by_start.sort_by_key(|&i| records[i].0.start());
+        let mut by_end: Vec<usize> = (0..records.len()).collect();
+        by_end.sort_by_key(|&i| records[i].0.end());
+        Smallest {
+            records,
+            by_start,
+            by_end,
+            started: 0,
+            ended: 0,
+            open: BTreeSet::new(),
+        }
+    }
+
+    fn key(&self, i: usize) -> (TextSize, TextSize, usize) {
+        let range = self.records[i].0;
+        (range.len(), range.start(), i)
+    }
+
+    fn record(&self, key: (TextSize, TextSize, usize)) -> (TextRange, Resolution) {
+        self.records[key.2]
+    }
+
+    /// The rule's answer at `point`, opening the records starting there,
+    /// then closing the records ending there. A record ending at the cursor
+    /// loses a tie of length to one the cursor is strictly inside. Every
+    /// record's end must be asked at, ascending, so a record closes at its
+    /// own end.
+    fn at_point(&mut self, point: usize) -> Option<(TextRange, Resolution)> {
+        while let Some(&i) = self.by_start.get(self.started)
+            && usize::from(self.records[i].0.start()) <= point
+        {
+            self.open.insert(self.key(i));
+            self.started += 1;
+        }
+        let mut ending: Option<(TextSize, TextSize, usize)> = None;
+        while let Some(&i) = self.by_end.get(self.ended)
+            && usize::from(self.records[i].0.end()) <= point
+        {
+            assert_eq!(
+                usize::from(self.records[i].0.end()),
+                point,
+                "a record closes at its own end"
+            );
+            let key = self.key(i);
+            self.open.remove(&key);
+            ending = Some(ending.map_or(key, |ending| ending.min(key)));
+            self.ended += 1;
+        }
+        let inside = self.open.first().copied();
+        let best = match (inside, ending) {
+            (Some(inside), Some(ending)) if ending.0 < inside.0 => ending,
+            (Some(inside), _) => inside,
+            (None, ending) => ending?,
+        };
+        Some(self.record(best))
+    }
+
+    /// The rule's answer strictly between the last point asked and the next
+    /// record end or start: the smallest open record.
+    fn inside(&self) -> Option<(TextRange, Resolution)> {
+        self.open.first().map(|&key| self.record(key))
+    }
 }
 
 /// Step 1 of the serving precedence ([`served_resolution_with_range`]): what
@@ -378,12 +528,7 @@ pub fn smallest_member_resolution_with_range(
     byte: usize,
 ) -> Option<(TextRange, Resolution)> {
     let byte = TextSize::try_from(byte).ok()?;
-    inferred
-        .member_resolutions()
-        .iter()
-        .filter(|(range, _)| range.start() <= byte && byte <= range.end())
-        .min_by_key(|(range, _)| (range.len(), byte == range.end(), range.start()))
-        .map(|(range, res)| (*range, *res))
+    smallest_containing(inferred.member_resolutions().iter(), byte)
 }
 
 /// The URI the LSP client almost certainly knows `target_path` by: prefer an
@@ -407,4 +552,76 @@ pub fn preferred_uri(target_path: &Path, docs: &Vfs) -> Option<Uri> {
         return Some(uri.clone());
     }
     Uri::from_file_path(target_path).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use borzoi_sema::DeferredReason;
+    use proptest::prelude::*;
+
+    /// One level's records: short ranges over and just past a short text,
+    /// empty ones included, each a deferral or an answer. A range is listed
+    /// once, as a map keys it; the identity says which level and which
+    /// record, so the set compared tells them apart.
+    fn records(level: u32) -> impl Strategy<Value = Vec<(TextRange, Resolution)>> {
+        proptest::collection::vec((0u32..14, 0u32..4, any::<bool>()), 0..10).prop_map(
+            move |specs| {
+                let mut seen = HashSet::new();
+                let mut out = Vec::new();
+                for (index, (start, len, deferred)) in specs.into_iter().enumerate() {
+                    let range = TextRange::new(start.into(), (start + len).into());
+                    if !seen.insert(range) {
+                        continue;
+                    }
+                    let res = if deferred {
+                        Resolution::Deferred(DeferredReason::QualifiedAccess)
+                    } else {
+                        Resolution::EarlierFileType {
+                            file: level,
+                            index: u32::try_from(index).expect("few records"),
+                        }
+                    };
+                    out.push((range, res));
+                }
+                out
+            },
+        )
+    }
+
+    /// Texts whose cursors are not every byte: two- and four-byte
+    /// characters and `\r\n` pairs among ASCII.
+    fn text() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![Just("a"), Just("π"), Just("🦀"), Just("\r\n")],
+            0..8,
+        )
+        .prop_map(|tokens| tokens.concat())
+    }
+
+    proptest! {
+        /// The sweep is the precedence over the rule, asked at every cursor
+        /// byte by brute force: ties of length between a record ending at
+        /// the cursor and one starting there, empty records, records past
+        /// the text, deferrals under member records and bytes no cursor is
+        /// at all occur.
+        #[test]
+        fn the_sweep_is_the_precedence_at_every_cursor(
+            resolver in records(0),
+            members in records(1),
+            text in text(),
+        ) {
+            let want: HashSet<(TextRange, Resolution)> = (0..=text.len())
+                .filter(|&byte| is_cursor_offset(&text, byte))
+                .filter_map(|byte| {
+                    let byte = TextSize::try_from(byte).expect("short text");
+                    precedence(
+                        smallest_containing(resolver.iter().map(|(r, s)| (r, s)), byte),
+                        smallest_containing(members.iter().map(|(r, s)| (r, s)), byte),
+                    )
+                })
+                .collect();
+            prop_assert_eq!(served_by_sweep(&resolver, &members, &text), want);
+        }
+    }
 }

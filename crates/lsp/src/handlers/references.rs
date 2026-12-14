@@ -4,7 +4,7 @@
 //! cursor ([`super::served_resolution_with_range`]: the resolver's answer,
 //! else inference's member resolution, else the deferral). The handler then
 //! iterates every file in the [`ResolvedProject`] and collects the ranges
-//! served as that same resolution ([`super::served_somewhere_in`]), whichever
+//! served as that same resolution ([`super::served_records`]), whichever
 //! of the resolver and inference recorded it: so every location is one at
 //! which a cursor is served the target. A range in the
 //! label position of a call argument shaped `name = value` or `?name = value`
@@ -40,8 +40,8 @@ use borzoi_sema::{
 use lsp_types::{Location, ReferenceParams, Uri};
 
 use crate::handlers::{
-    ResolverVerdict, indexed_range_to_lsp, preferred_uri, resolver_verdict,
-    served_resolution_with_range, served_somewhere_in,
+    ResolverVerdict, indexed_range_to_lsp, preferred_uri, resolver_verdict, served_records,
+    served_resolution_with_range,
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
@@ -291,7 +291,8 @@ fn project_references(
             decl_anchor,
             include_declaration,
             docs,
-        ),
+            watch,
+        )?,
     }))
 }
 
@@ -321,7 +322,8 @@ fn declaration_anchor(
 /// Walk every file in the project, collecting the ranges served as
 /// `target_res` ([`matching_in_file`]). For a [`Resolution::Local`] only the
 /// cursor's file can match (locals never escape their file), so the
-/// iteration is bounded to one file in that case.
+/// iteration is bounded to one file in that case. Each file starts at a
+/// checkpoint of `watch`.
 fn collect_locations(
     fold: &ProjectFold,
     request_uri: &Uri,
@@ -329,7 +331,8 @@ fn collect_locations(
     decl_anchor: Option<(usize, TextRange)>,
     include_declaration: bool,
     docs: &Vfs,
-) -> ReferenceScan {
+    watch: &Watch,
+) -> Result<ReferenceScan, Superseded> {
     let ProjectFold {
         resolved, parses, ..
     } = fold;
@@ -393,6 +396,7 @@ fn collect_locations(
     let mut resolutions_scanned = 0;
     let mut decl_emitted = false;
     for file_idx in file_range {
+        watch.check()?;
         let file = resolved.file(file_idx);
         let inferred = fold.inferred_file(file_idx);
         resolutions_scanned += file.resolutions().len()
@@ -401,7 +405,7 @@ fn collect_locations(
         let ambiguous_labels =
             ambiguous_argument_label_ranges(parses.files()[file_idx].file.syntax());
         let is_target = |res| occurrence_key(file, file_idx, res) == target_key;
-        for range in matching_in_file(file, inferred, is_target) {
+        for range in matching_in_file(file, inferred, &parses.texts()[file_idx], is_target) {
             if ambiguous_labels.contains(&range) {
                 continue;
             }
@@ -431,11 +435,11 @@ fn collect_locations(
     }
     span.record("resolutions_scanned", resolutions_scanned as i64);
     span.record("result_count", out.len() as i64);
-    ReferenceScan {
+    Ok(ReferenceScan {
         locations: out,
         files_scanned,
         resolutions_scanned,
-    }
+    })
 }
 
 /// Whether a `parses.paths` entry is the same file as `request_uri` under
@@ -466,36 +470,32 @@ fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Reso
     }
 }
 
-/// Every range of `file` served as a target ([`served_somewhere_in`]), in
-/// source order, once each: a record `(range, res)` of `file.resolutions()`,
-/// of the attribute-type resolutions (which live in their own map, EX-3
-/// §2(d), but are ordinary occurrences for reference listing: `[<MyAttr>]` is
-/// a use of the attribute type), or of `inferred`'s member resolutions, where
-/// `is_target(res)` holds and some cursor in `range` is served `(range,
-/// res)`. A record no cursor is served (one every byte of which a smaller
-/// record claims, or a resolver deferral inference stands in for) is not an
-/// occurrence: a cursor there would be served something else.
+/// Every range of `file` (folded from `text`) served as a target
+/// ([`served_records`]), in source order, once each: a record `(range, res)`
+/// of `file.resolutions()`, of the attribute-type resolutions (which live in
+/// their own map, EX-3 §2(d), but are ordinary occurrences for reference
+/// listing: `[<MyAttr>]` is a use of the attribute type), or of `inferred`'s
+/// member resolutions, where `is_target(res)` holds and some cursor in
+/// `range` is served `(range, res)`. A record no cursor is served (one every
+/// cursor in which a smaller record claims, or a resolver deferral inference
+/// stands in for) is not an occurrence: a cursor there would be served
+/// something else.
 ///
-/// The maps are `HashMap`s, whose iteration order is randomised per instance,
-/// so without the ordered set two folds of the same text — a cache hit and a
-/// cold session, or two cold sessions — list the same references in
-/// different orders.
+/// The served set is a `HashSet`, whose iteration order is randomised per
+/// instance, so without the ordered set two folds of the same text — a cache
+/// hit and a cold session, or two cold sessions — list the same references
+/// in different orders.
 fn matching_in_file(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
+    text: &str,
     is_target: impl Fn(Resolution) -> bool,
 ) -> Vec<TextRange> {
-    let members = inferred.map(InferredFile::member_resolutions);
-    // Keyed by range, so a range the resolver and inference both record the
-    // target at is listed once.
-    let matches: BTreeSet<(TextSize, TextSize)> = file
-        .resolutions()
-        .iter()
-        .chain(file.attribute_resolutions().iter())
-        .chain(members.into_iter().flatten())
-        .filter(|(range, res)| {
-            is_target(**res) && served_somewhere_in(file, inferred, **range, **res)
-        })
+    // Keyed by range, so a range served as two resolutions of one target
+    // is listed once.
+    let matches: BTreeSet<(TextSize, TextSize)> = served_records(file, inferred, text)
+        .into_iter()
+        .filter(|(_, res)| is_target(*res))
         .map(|(range, _)| (range.start(), range.end()))
         .collect();
     matches
@@ -575,7 +575,7 @@ fn single_file_references(
     // Attribute-type occurrences live in their own map (EX-3 §2(d)) but are
     // ordinary references of the target type — `matching_in_file` chains them
     // in, exactly as for the project path.
-    for range in matching_in_file(&resolved, None, |res| res == target_res) {
+    for range in matching_in_file(&resolved, None, text, |res| res == target_res) {
         if ambiguous_labels.contains(&range) {
             continue;
         }
