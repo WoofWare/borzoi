@@ -42,7 +42,7 @@ use borzoi_sema::{
 use proptest::prelude::*;
 
 use crate::common::edit_script::{
-    Body, Decl, File, generate, render_all, seeded_tape, source_paths,
+    Body, Decl, File, Item, generate, item_paths, render_all, seeded_tape, source_paths,
 };
 use crate::common::{env_usize_or, full_bcl_env};
 
@@ -211,8 +211,7 @@ fn horizon(cuts: &[u8], k: usize, n: usize) -> usize {
 fn check(nums: Vec<u32>, cuts: &[u8]) -> Result<Tally, TestCaseError> {
     let env = full_bcl_env();
     let scenario = generate(nums);
-    let paths = source_paths(scenario.snapshots[0].len());
-    let mut fold = cold_fold(&paths, scenario.snapshots[0].clone(), env);
+    let mut fold = cold_fold(&scenario.paths, scenario.snapshots[0].clone(), env);
     let mut tally = Tally::default();
     for (k, sources) in scenario.snapshots.iter().enumerate().skip(1) {
         let h = horizon(cuts, k, sources.len());
@@ -241,9 +240,9 @@ fn contribution_preserving_edits(file: &File) -> Vec<(&'static str, String)> {
                 *body = f(body);
             }
         }
-        render_all(&[edited]).remove(0)
+        render_all(&[Item::Impl(edited)]).remove(0)
     };
-    let original = render_all(std::slice::from_ref(file)).remove(0);
+    let original = render_all(&[Item::Impl(file.clone())]).remove(0);
     let edits = vec![
         ("comment", format!("// edit\n{original}")),
         (
@@ -269,14 +268,22 @@ fn contribution_preserving_edits(file: &File) -> Vec<(&'static str, String)> {
         .collect()
 }
 
-/// For each file of `base`, and each contribution-preserving edit to it, the
-/// incremental fold infers only that file afresh and reuses every other.
-fn check_body_edits_reinfer_one_file(base: &[File]) -> Result<(), TestCaseError> {
+/// For each implementation file of `base`, and each contribution-preserving
+/// edit to it, the incremental fold infers only that file afresh and reuses
+/// every other. A file a signature precedes is left out: moving its text
+/// refolds every later file's resolution (#1525).
+fn check_body_edits_reinfer_one_file(base: &[Item]) -> Result<(), TestCaseError> {
     let env = full_bcl_env();
-    let paths = source_paths(base.len());
+    let paths = item_paths(base);
     let sources = render_all(base);
     let prev = cold_fold(&paths, sources.clone(), env);
-    for (i, file) in base.iter().enumerate() {
+    for (i, item) in base.iter().enumerate() {
+        let Some(file) = item.file() else {
+            continue;
+        };
+        if i > 0 && matches!(base[i - 1], Item::Sig(_)) {
+            continue;
+        }
         for (label, edited) in contribution_preserving_edits(file) {
             let mut after = sources.clone();
             after[i] = edited;
