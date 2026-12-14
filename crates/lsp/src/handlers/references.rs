@@ -233,24 +233,29 @@ fn project_references(
         ResolverVerdict::Served(_, res) => inference_can_name(res),
         ResolverVerdict::Undecided(_) => prefix.parses().files()[idx].file.as_impl().is_some(),
     };
-    let inferred = if reads_inference {
-        semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
-    } else {
-        None
-    };
     // The answer is read from one fold, so the target's handles and every
     // use's index into one env; and with the parses that fold ran over, so
     // the cursor's index and every location's text are the ones it folded.
     // The inference fold may have run over parses rebuilt since the first, so
-    // the cursor's item is found again in its own.
-    let (prefix, inferred) = match &inferred {
-        Some(inferred) => (inferred.prefix(), Some(Arc::clone(inferred.inferred()))),
-        None => (&prefix, None),
-    };
-    let fold = ProjectFold {
-        resolved: Arc::clone(prefix.resolved()),
-        inferred,
-        parses: prefix.parses().clone(),
+    // the cursor's item is found again in its own. An answer that needs
+    // inference and cannot have it is none.
+    let fold = if reads_inference {
+        let Some(inferred) =
+            semantic.inferred_prefix_watched(&project, usize::MAX, workspace, docs, watch)?
+        else {
+            return Ok(None);
+        };
+        ProjectFold {
+            resolved: Arc::clone(inferred.prefix().resolved()),
+            inferred: Some(Arc::clone(inferred.inferred())),
+            parses: inferred.prefix().parses().clone(),
+        }
+    } else {
+        ProjectFold {
+            resolved: Arc::clone(prefix.resolved()),
+            inferred: None,
+            parses: prefix.parses().clone(),
+        }
     };
     let Some(idx) = fold.parses.index_of(&path) else {
         return Ok(None);

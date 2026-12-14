@@ -595,8 +595,9 @@ mod tests {
     /// reader find an item's index there (find-references does): after a
     /// fold of one Compile list, whatever list the evaluation gives next or
     /// whichever item's text is rewritten, each later fold, cached or not,
-    /// resolved and inferred, equals a fold of its own parses and covers
-    /// what was asked of it. Exhaustive over the moves of
+    /// covers what was asked of it and equals a fold of its own parses, as
+    /// does its inference of every item it covers (past them an inference may
+    /// carry a deeper cached fold's items, which nothing reads: #1534). Exhaustive over the moves of
     /// [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`] and every
     /// depth asked before and after.
     #[test]
@@ -678,6 +679,10 @@ mod tests {
                             prefix.parses().files(),
                             prefix.resolved(),
                             prefix.env(),
+                        );
+                        assert!(
+                            inferred.inferred().len() >= prefix.resolved().len(),
+                            "{case}: the inference covers the resolved prefix"
                         );
                         for idx in 0..prefix.resolved().len() {
                             assert_eq!(
