@@ -2155,6 +2155,16 @@ impl SemanticState {
             .map(|(resolved, _env)| resolved.len())
     }
 
+    /// The number of Compile-order files in the cached inference fold for
+    /// `project`, if one is cached: the inference counterpart of
+    /// [`Self::cached_resolved_len`], which lets a test pin whether, and how
+    /// far, a handler inferred.
+    pub fn cached_inferred_len(&self, project: &Path) -> Option<usize> {
+        self.inferred_projects
+            .get(&ProjectId::new(project))
+            .map(|cached| cached.inferred.len())
+    }
+
     /// The Compile-ordered parses for the project at `project`, preferring
     /// the in-memory buffer of each member file over its on-disk text.
     /// Returns `None` when the project failed to evaluate or evaluated only

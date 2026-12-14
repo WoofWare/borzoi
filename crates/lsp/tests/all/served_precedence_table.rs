@@ -25,12 +25,13 @@
 //! which no snippet here reaches with its own two folds. Each cell's count is
 //! asserted non-zero, so no cell passes vacuously.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use borzoi::handlers::{
-    ResolverVerdict, ServedBy, resolver_verdict, served_resolution_with_range,
+    ResolverVerdict, ServedBy, resolver_verdict, served_records, served_resolution_with_range,
     smallest_member_resolution_with_range, smallest_resolution_with_range,
 };
+use borzoi::position::is_cursor_offset;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
 use borzoi_sema::{
     AssemblyEnv, InferredFile, PrecedingTypes, ProjectItems, Resolution, ResolvedFile,
@@ -90,6 +91,8 @@ const SNIPPETS: &[&str] = &[
     "module M\nlet x = 1\nlet y = x + x\n",
     "module M\nlet t = System.String.Empty\nlet l = t.Length\n",
     "let s = \"abc\"\nlet c = s.Contains \"b\"\n",
+    "module M\nlet π = 10\nlet ab = 1\nlet c = 1+π+ab+1\n",
+    "module M\r\nlet é = \"é\"\r\nlet l = System.String.IsNullOrEmpty é\r\n",
 ];
 
 /// A real env over `FSharp.Core.dll` and `System.Runtime.dll`: without the
@@ -213,4 +216,28 @@ fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
         ),
         "{served:?}"
     );
+}
+
+/// [`served_records`] is the precedence read off cursor by cursor: the set of
+/// what [`served_resolution_with_range`] answers at every byte a request's
+/// cursor can be at ([`is_cursor_offset`]). Checked over every resolved file
+/// crossed with every inference (and none), as the table above crosses them:
+/// the sweep held to the precedence's own composition over real records. The
+/// shapes the sweep must get right (length ties at a cursor, empty records,
+/// bytes no cursor is at) are its generated property's, beside it in
+/// `borzoi::handlers`.
+#[test]
+fn served_records_are_what_some_cursor_is_served() {
+    let env = real_env();
+    let analysed: Vec<_> = SNIPPETS.iter().map(|src| analyse(src, &env)).collect();
+    for (src, (resolved, _)) in SNIPPETS.iter().zip(&analysed) {
+        let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, i)| Some(i)));
+        for inferred in inferences {
+            let want: HashSet<(TextRange, Resolution)> = (0..=src.len())
+                .filter(|&byte| is_cursor_offset(src, byte))
+                .filter_map(|byte| served_resolution_with_range(resolved, inferred, byte))
+                .collect();
+            assert_eq!(served_records(resolved, inferred, src), want, "{src:?}");
+        }
+    }
 }
