@@ -41,8 +41,8 @@ use std::sync::Arc;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
-    AssemblyEnv, ProjectFile, Resolution, SourceFile, SyntaxRecovery, qualified_names,
-    resolve_project, resolve_project_files, resolve_project_files_incremental,
+    AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
+    qualified_names, resolve_project, resolve_project_files, resolve_project_files_incremental,
     resolve_project_incremental, resolve_project_incremental_with_reuse,
 };
 use proptest::prelude::*;
@@ -438,38 +438,31 @@ enum SignatureEdit {
 }
 
 /// What an edit to a signature alone (its file unchanged) changed of it, if
-/// anything, and the spellings by which a later file reads what it changed:
-/// `M{uid}.`, or for a hidden or exposed declaration, what that declaration
-/// contributes ([`reads_of`]).
+/// anything, and the names of the declarations it changed: `None` where it
+/// changed every declaration the signature shows.
 fn signature_edit(
     (before, file_before): (&Signature, &File),
     (after, file_after): (&Signature, &File),
-) -> Option<(SignatureEdit, Vec<String>)> {
+) -> Option<(SignatureEdit, Option<Vec<String>>)> {
     if file_before != file_after {
         return None;
     }
     let file = file_after;
-    let module = vec![format!("M{}.", after.uid)];
     match (before.paired, after.paired) {
-        (false, true) => return Some((SignatureEdit::Pair, module)),
-        (true, false) => return Some((SignatureEdit::Unpair, module)),
+        (false, true) => return Some((SignatureEdit::Pair, None)),
+        (true, false) => return Some((SignatureEdit::Unpair, None)),
         (false, false) => return None,
         (true, true) => {}
     }
     let shown_before = before.shown(file);
     let shown_after = after.shown(file);
     let decl = |key: &String| file.decls.iter().find(|d| d.key() == *key);
+    let names = |key: &String| Some(decl(key).map_or_else(Vec::new, names_of));
     if let Some(key) = shown_before.iter().find(|k| !shown_after.contains(k)) {
-        return Some((
-            SignatureEdit::Hide,
-            decl(key).map_or_else(Vec::new, |d| reads_of(d, file.uid)),
-        ));
+        return Some((SignatureEdit::Hide, names(key)));
     }
     if let Some(key) = shown_after.iter().find(|k| !shown_before.contains(k)) {
-        return Some((
-            SignatureEdit::Expose,
-            decl(key).map_or_else(Vec::new, |d| reads_of(d, file.uid)),
-        ));
+        return Some((SignatureEdit::Expose, names(key)));
     }
     // Whether it shows something it stashes an export for: a value or a
     // union's cases.
@@ -478,45 +471,86 @@ fn signature_edit(
         .filter_map(decl)
         .any(|d| matches!(d, Decl::Val { .. } | Decl::Func { .. } | Decl::Union { .. }));
     if before.rotate != after.rotate && shown_before != shown_after && stashes {
-        return Some((SignatureEdit::Reorder, module));
+        return Some((SignatureEdit::Reorder, None));
     }
     (before.pad != after.pad && shown_before == shown_after && stashes)
-        .then_some((SignatureEdit::Move, module))
+        .then_some((SignatureEdit::Move, None))
 }
 
-/// The spellings by which a later file reads what `decl`, declared in file
-/// `uid`, contributes. A static extension member has none: the generator
-/// writes no call a static member's name could join.
-fn reads_of(decl: &Decl, uid: u32) -> Vec<String> {
+/// The names a later file's reference can resolve to among what `decl`
+/// declares. An extension member has none: a call reads it through the
+/// extension names, not as a declaration
+/// ([`generator_edits_every_extension_family`] counts those).
+fn names_of(decl: &Decl) -> Vec<String> {
     match decl {
-        Decl::Val { name, .. } | Decl::Func { name, .. } => vec![format!("M{uid}.{name}")],
-        Decl::Union { id, .. } => vec![format!("M{uid}.A{id}")],
-        Decl::Record { id, .. } => vec![format!("R{id})")],
-        Decl::Extension {
-            name,
-            is_static: false,
-            ..
-        } => vec![format!("\"s\".{}()", ext_name(*name))],
+        Decl::Val { name, .. } | Decl::Func { name, .. } => vec![name.clone()],
+        Decl::Union { id, .. } => vec![format!("U{id}"), format!("A{id}"), format!("B{id}")],
+        Decl::Record { id, .. } => vec![format!("R{id}"), format!("F{id}")],
         Decl::Extension { .. } => Vec::new(),
     }
+}
+
+/// The cold fold of one snapshot of `scenario`.
+fn resolve_snapshot(scenario: &Scenario, k: usize, env: &AssemblyEnv) -> ResolvedProject {
+    resolve_project_files(
+        &compile_list(&scenario.paths, &scenario.snapshots[k], None),
+        env,
+    )
+}
+
+/// Whether a file after the signature at `slot` and its file reads, across
+/// an edit which changed no file after them, what the edit changed: a
+/// reference which on one side of the edit resolves to a declaration owned
+/// by the signature or its file, named one of `names` (of any name, where
+/// `names` is `None`), and on the other side does not resolve to that same
+/// declaration.
+fn read_across(
+    env: &AssemblyEnv,
+    (before, after): (&ResolvedProject, &ResolvedProject),
+    slot: usize,
+    names: Option<&[String]>,
+) -> bool {
+    let reads = |seen: &ResolvedProject, other: &ResolvedProject| {
+        (slot + 2..seen.len()).any(|j| {
+            seen.file(j).resolutions().iter().any(|(range, &res)| {
+                let Some((owner, def)) = seen.item_def(res) else {
+                    return false;
+                };
+                (owner == slot || owner == slot + 1)
+                    && names.is_none_or(|names| names.iter().any(|n| *def.spelling(env) == **n))
+                    && other
+                        .file(j)
+                        .resolutions()
+                        .get(range)
+                        .and_then(|&r| other.item_def(r))
+                        != Some((owner, def))
+            })
+        })
+    };
+    reads(before, after) || reads(after, before)
 }
 
 /// The generator edits a signature alone, its file unchanged, in each
 /// [`SignatureEdit`] way, each with and without a later file reading what
 /// the edit changed, over the seeds
-/// [`generator_exercises_suffix_reuse`] folds. `Reorder` and `Move` change a
-/// signature's stashed exports and nothing else the fold compares of it, so
-/// they are how `incremental_equals_batch` sees the comparison of the
-/// stashed exports; `Hide` and `Expose` move its screen too, and `Pair` and
-/// `Unpair` the slot inputs.
+/// [`generator_exercises_suffix_reuse`] folds. A later file reads it when a
+/// reference of it resolves, in the cold fold, to a declaration of the
+/// signature or its file on one side of the edit and not on the other
+/// ([`read_across`]): what the edit changed reaches what that file
+/// resolves, which a stale reuse of it would keep. `Reorder` and `Move`
+/// change a signature's stashed exports and nothing else the fold compares
+/// of it, so they are how `incremental_equals_batch` sees the comparison of
+/// the stashed exports; `Hide` and `Expose` move its screen too, and `Pair`
+/// and `Unpair` the slot inputs.
 #[test]
 fn generator_edits_every_signature_family() {
+    let env = AssemblyEnv::default();
     let mut seen: std::collections::HashMap<(SignatureEdit, bool), usize> =
         std::collections::HashMap::new();
     for seed in 0..3000u64 {
         let scenario = generate(seeded_tape(seed));
         for (k, pair) in scenario.models.windows(2).enumerate() {
-            let after_sources = &scenario.snapshots[k + 1];
+            let mut folds = None;
             for i in 0..pair[0].len() {
                 let (Item::Sig(before), Item::Sig(after)) = (&pair[0][i], &pair[1][i]) else {
                     continue;
@@ -526,16 +560,18 @@ fn generator_edits_every_signature_family() {
                 else {
                     panic!("a signature precedes its file");
                 };
-                let Some((edit, reads)) =
+                let Some((edit, names)) =
                     signature_edit((before, file_before), (after, file_after))
                 else {
                     continue;
                 };
-                // The file the signature screens is `i + 1`; its readers
-                // come after it.
-                let read_later = after_sources[i + 2..]
-                    .iter()
-                    .any(|src| reads.iter().any(|r| src.contains(r)));
+                let (fold_before, fold_after) = folds.get_or_insert_with(|| {
+                    (
+                        resolve_snapshot(&scenario, k, &env),
+                        resolve_snapshot(&scenario, k + 1, &env),
+                    )
+                });
+                let read_later = read_across(&env, (fold_before, fold_after), i, names.as_deref());
                 *seen.entry((edit, read_later)).or_default() += 1;
             }
         }
@@ -564,7 +600,7 @@ fn generator_edits_every_signature_family() {
 enum ExtensionPlace {
     /// In an implementation: its own extension-member names.
     Implementation,
-    /// In what a paired signature shows: the names it adds at its
+    /// In a paired signature's own members: the names it adds at its
     /// implementation's slot.
     Signature,
 }
@@ -624,21 +660,18 @@ fn extension_ops(before: &[Extension], after: &[Extension]) -> Vec<(ExtensionOp,
     ops
 }
 
-/// The extension members a paired `sig` shows of the file `item`.
-fn shown_extensions(sig: &Signature, item: &Item) -> Vec<Extension> {
-    let file = item.file().expect("a signature precedes its file");
-    let keys = sig.shown(file);
-    extensions(file.decls.iter().filter(|d| keys.contains(&d.key())))
-}
-
 /// The generator adds, removes and renames an extension member and makes
-/// one static or not, in an implementation and in what a paired signature
-/// shows, each with and without a later file calling an instance method of
-/// a name the edit touched, over the seeds
-/// [`generator_exercises_suffix_reuse`] folds. A member a signature comes to
-/// show or stops showing counts only where its file is unchanged, an edit
-/// of the signature alone; a renamed or restaticked one is the file's edit,
-/// which the signature shows.
+/// one static or not, in an implementation and in a paired signature alone
+/// (its own members, [`Signature::own_extensions`], its file unchanged),
+/// each with and without a later file reading the edit, over the seeds
+/// [`generator_exercises_suffix_reuse`] folds. A later file reads it when
+/// it calls a method of a name the edit touched and, in the cold fold, the
+/// extension names it is resolved beside
+/// ([`borzoi_sema::ResolvedFile::preceding_extension_names`]) answer
+/// otherwise for that name across the edit, which a stale reuse of it
+/// would keep. A member a signature shows of its file is not counted: the
+/// fold joins the file's names to the signature's, so showing or hiding it
+/// changes no later file's.
 /// Swapping which of two members is static changes a file's
 /// extension-member names and nothing else the fold compares of it (every
 /// other edit changes its tokens, which its static extension lookups
@@ -647,11 +680,13 @@ fn shown_extensions(sig: &Signature, item: &Item) -> Vec<Extension> {
 #[test]
 fn generator_edits_every_extension_family() {
     type Point = (ExtensionPlace, ExtensionOp, bool);
+    let env = AssemblyEnv::default();
     let mut seen: std::collections::HashMap<Point, usize> = std::collections::HashMap::new();
     for seed in 0..3000u64 {
         let scenario = generate(seeded_tape(seed));
         for (k, pair) in scenario.models.windows(2).enumerate() {
             let after_sources = &scenario.snapshots[k + 1];
+            let mut folds = None;
             for i in 0..pair[0].len() {
                 let (place, ops, readers) = match (&pair[0][i], &pair[1][i]) {
                     (Item::Impl(before), Item::Impl(after)) => (
@@ -659,27 +694,41 @@ fn generator_edits_every_extension_family() {
                         extension_ops(&extensions(&before.decls), &extensions(&after.decls)),
                         i + 1,
                     ),
-                    (Item::Sig(before), Item::Sig(after)) if before.paired && after.paired => {
-                        let file_unchanged = pair[0][i + 1] == pair[1][i + 1];
-                        let ops = extension_ops(
-                            &shown_extensions(before, &pair[0][i + 1]),
-                            &shown_extensions(after, &pair[1][i + 1]),
+                    (Item::Sig(before), Item::Sig(after))
+                        if before.paired && after.paired && pair[0][i + 1] == pair[1][i + 1] =>
+                    {
+                        (
+                            ExtensionPlace::Signature,
+                            extension_ops(
+                                &extensions(&before.own_extensions),
+                                &extensions(&after.own_extensions),
+                            ),
+                            i + 1,
                         )
-                        .into_iter()
-                        .filter(|(op, _)| match op {
-                            ExtensionOp::Add | ExtensionOp::Remove => file_unchanged,
-                            ExtensionOp::Rename | ExtensionOp::Restatic => !file_unchanged,
-                        })
-                        .collect();
-                        (ExtensionPlace::Signature, ops, i + 2)
                     }
                     _ => continue,
                 };
                 for (op, touched) in ops {
-                    let read_later = after_sources[readers..].iter().any(|src| {
-                        touched
-                            .iter()
-                            .any(|n| src.contains(&format!("\"s\".{}()", ext_name(*n))))
+                    let (fold_before, fold_after) = folds.get_or_insert_with(|| {
+                        (
+                            resolve_snapshot(&scenario, k, &env),
+                            resolve_snapshot(&scenario, k + 1, &env),
+                        )
+                    });
+                    // A later file calls a method of a touched name, and the
+                    // extension names it is resolved beside answer otherwise
+                    // for that name across the edit.
+                    let read_later = (readers..after_sources.len()).any(|j| {
+                        touched.iter().any(|&n| {
+                            let name = ext_name(n);
+                            let gate = |fold: &ResolvedProject| {
+                                fold.file(j)
+                                    .preceding_extension_names()
+                                    .may_have(name, false)
+                            };
+                            after_sources[j].contains(&format!("\"s\".{name}()"))
+                                && gate(fold_before) != gate(fold_after)
+                        })
                     });
                     *seen.entry((place, op, read_later)).or_default() += 1;
                 }

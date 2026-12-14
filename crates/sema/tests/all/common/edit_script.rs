@@ -30,15 +30,19 @@
 //! stashed exports), only where its exports sit (their order, or blank
 //! lines before them, which moves the stashed exports and nothing else the
 //! fold compares of the signature), and whether it pairs with the
-//! implementation at all (its header naming another module). A file may
+//! implementation at all (its header naming another module); a later file
+//! may gain a value reading what a signature shows or hides. A file may
 //! extend `System.String` ([`Decl::Extension`]), and edits add, remove and
 //! rename those members, or swap which of two is static, in the
 //! implementation and so in the signature, or hide and expose them in the
 //! signature alone, while a later file calls a `string` method of the same
-//! name ([`Body::ExtCall`]). A file's extension-member tokens all count
-//! towards what it contributes to later files' static extension lookups,
-//! so of these edits only the swap changes its extension-member names and
-//! nothing else the fold compares of it.
+//! name ([`Body::ExtCall`]). A signature may also declare extension members
+//! its implementation does not ([`Signature::own_extensions`], a signature
+//! written ahead of its implementation), and edits add, remove, rename and
+//! make static or not those alone. A file's extension-member tokens all
+//! count towards what it contributes to later files' static extension
+//! lookups, so of the edits to a file's members only the swap changes its
+//! extension-member names and nothing else the fold compares of it.
 
 use std::path::{Path, PathBuf};
 
@@ -126,7 +130,13 @@ pub enum Body {
 /// The names an extension member ([`Decl::Extension`]) and a call of one
 /// ([`Body::ExtCall`]) draw from: methods `string` declares with no
 /// argument, so the call is well-typed with no extension in scope.
-pub const EXT_NAMES: &[&str] = &["Trim", "ToUpper", "ToLower"];
+pub const EXT_NAMES: &[&str] = &[
+    "Trim",
+    "ToUpper",
+    "ToLower",
+    "ToUpperInvariant",
+    "ToLowerInvariant",
+];
 
 /// The bodies [`Body::Other`] renders: each a value of its own type, a
 /// generic one among them.
@@ -350,6 +360,12 @@ pub struct Signature {
     /// Whether its header names the implementation's module, `M{uid}`; if
     /// not it is `module S{uid}`, and pairs with nothing.
     pub paired: bool,
+    /// Extension members ([`Decl::Extension`]) it declares which its file
+    /// does not, after what it shows of the file: a signature written ahead
+    /// of its implementation. Each is given, when added or renamed, a name
+    /// no member of its file has, so that the edit changes the names the
+    /// signature adds at its implementation's slot.
+    pub own_extensions: Vec<Decl>,
 }
 
 impl Signature {
@@ -430,8 +446,15 @@ impl Signature {
                 String::new()
             }
         };
+        let own_extensions = |pad: &str| -> String {
+            self.own_extensions
+                .iter()
+                .filter_map(Decl::signature_text)
+                .map(|text| indent(&text, pad))
+                .collect()
+        };
         let in_namespace = |namespace: &str| {
-            if file.declares_nothing() {
+            if file.declares_nothing() && self.own_extensions.is_empty() {
                 return format!("namespace {namespace}\n");
             }
             let mut out = format!("namespace {namespace}\nmodule {module} =\n{blank}");
@@ -439,6 +462,7 @@ impl Signature {
             for (_, text) in &module_level {
                 out.push_str(&indent(text, "    "));
             }
+            out.push_str(&own_extensions("    "));
             out.push_str(&auto_open("    "));
             for (_, text) in &namespace_level {
                 out.push_str(text);
@@ -450,6 +474,7 @@ impl Signature {
             for (_, text) in &module_level {
                 out.push_str(text);
             }
+            out.push_str(&own_extensions(""));
             out.push_str(&auto_open(""));
             out
         };
@@ -729,11 +754,15 @@ enum Mix {
     /// file more often.
     Headers,
     /// A file starts in any [`Header`] form, and each has a signature or
-    /// not; a file may declare extension members, and a body may call a
-    /// method of their names. Three edits in four change what a signature
-    /// shows, the order or position of what it shows, or whether it pairs,
-    /// or add, rename or remove an extension member, or swap which of two is
-    /// static, or add a value calling one; the rest are [`Mix::Declarations`]'s. Projects are smaller and
+    /// not, which may start unpaired, hiding some of what it could show, or
+    /// declaring an extension member of its own; a file may declare
+    /// extension members, and a body may call a method of their names. Three
+    /// edits in four change what a signature shows, the order or position of
+    /// what it shows, or whether it pairs; add, rename or remove an
+    /// extension member of a file or of a signature's own, or swap which of
+    /// a file's two is static or make one of a signature's static or not; or
+    /// add a value calling a method or reading what a signature shows or
+    /// hides. The rest are [`Mix::Declarations`]'s. Projects are smaller and
     /// scripts longer, as for [`Mix::Headers`].
     Signatures,
 }
@@ -767,12 +796,25 @@ pub fn generate(nums: Vec<u32>) -> Scenario {
                 .filter(|d| d.signature_text().is_some() && t.choice(4) == 0)
                 .map(Decl::key)
                 .collect();
+            // And declares an extension member of its own in two, so that
+            // editing one is an edit from the start.
+            let own_extensions = if t.flip() {
+                gen_extension(&mut t, &mut names, &file.decls)
+                    .into_iter()
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            // It starts unpaired in four, so that pairing it is an edit
+            // from the start.
+            let paired = t.choice(4) != 0;
             items.push(Item::Sig(Signature {
                 uid: uid as u32,
                 hidden,
                 rotate: 0,
                 pad: 0,
-                paired: true,
+                paired,
+                own_extensions,
             }));
         }
         items.push(Item::Impl(file));
@@ -986,7 +1028,68 @@ fn split_at_file(items: &mut [Item], fi: usize) -> (&[Item], &mut File) {
 
 /// The positions of `file`'s declarations that `keep` accepts.
 fn decl_positions(file: &File, keep: impl Fn(&Decl) -> bool) -> Vec<usize> {
-    file.decls
+    positions(&file.decls, keep)
+}
+
+/// The positions of the extension members of `decls` whose staticness
+/// `keep` accepts.
+fn extension_positions(decls: &[Decl], keep: impl Fn(bool) -> bool) -> Vec<usize> {
+    positions(
+        decls,
+        |d| matches!(d, Decl::Extension { is_static, .. } if keep(*is_static)),
+    )
+}
+
+/// The extension members an extension edit acts on, and the extension
+/// members beside them whose names theirs must not repeat: a picked
+/// signature's own ([`Signature::own_extensions`]), beside its file's, or
+/// the declarations of the picked file `items[fi]`, beside none.
+fn extension_target(items: &mut [Item], picked: usize, fi: usize) -> (&mut Vec<Decl>, Vec<Decl>) {
+    let besides = if picked == fi {
+        Vec::new()
+    } else {
+        let file = items[fi].file().expect("a signature precedes its file");
+        file.decls
+            .iter()
+            .filter(|d| matches!(d, Decl::Extension { .. }))
+            .cloned()
+            .collect()
+    };
+    match &mut items[picked] {
+        Item::Sig(sig) => (&mut sig.own_extensions, besides),
+        Item::Impl(file) => (&mut file.decls, besides),
+    }
+}
+
+/// The item an extension edit lands on, and the file it is or precedes:
+/// half the time, where one is, a signature which `own` accepts of its own
+/// members and whose file a later file follows, so that the later file
+/// reads the signature's names; else `picked`.
+fn extension_item(
+    t: &mut Tape,
+    items: &[Item],
+    signatures: &[usize],
+    own: impl Fn(&[Decl]) -> bool,
+    (picked, fi): (usize, usize),
+) -> (usize, usize) {
+    let read: Vec<usize> = signatures
+        .iter()
+        .copied()
+        .filter(|&si| {
+            si + 2 < items.len() && matches!(&items[si], Item::Sig(sig) if own(&sig.own_extensions))
+        })
+        .collect();
+    if !read.is_empty() && t.flip() {
+        let si = read[t.choice(read.len())];
+        (si, si + 1)
+    } else {
+        (picked, fi)
+    }
+}
+
+/// The positions of `decls` that `keep` accepts.
+fn positions(decls: &[Decl], keep: impl Fn(&Decl) -> bool) -> Vec<usize> {
+    decls
         .iter()
         .enumerate()
         .filter(|(_, d)| keep(d))
@@ -996,17 +1099,18 @@ fn decl_positions(file: &File, keep: impl Fn(&Decl) -> bool) -> Vec<usize> {
 
 fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
     // An edit to a file lands on the picked item or, for a signature, on the
-    // file it precedes.
+    // file it precedes; an extension edit on a picked signature lands on its
+    // own extension members.
     let picked = t.choice(items.len());
     let fi = match items[picked] {
         Item::Impl(_) => picked,
         Item::Sig(_) => picked + 1,
     };
     // Arms 0 to 11 are every mix's; 12 to 15, [`Mix::Headers`]'s own; 16 to
-    // 24, [`Mix::Signatures`]'s.
+    // 25, [`Mix::Signatures`]'s.
     let arm = match mix {
         Mix::Headers if t.choice(4) != 0 => 12 + t.choice(4),
-        Mix::Signatures if t.choice(4) != 0 => 16 + t.choice(9),
+        Mix::Signatures if t.choice(4) != 0 => 16 + t.choice(10),
         Mix::Declarations | Mix::Headers | Mix::Signatures => t.choice(12),
     };
     let signatures: Vec<usize> = (0..items.len())
@@ -1179,8 +1283,8 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             };
             match arm {
                 // Show a declaration it hides, or hide one it shows, as the
-                // tape says where it has both; half the time, of those a
-                // later file reads, if any.
+                // tape says where it has both; three times in four, of those
+                // a later file reads, if any.
                 16 => {
                     let (hidden, shown): (Vec<usize>, Vec<usize>) =
                         (0..showable.len()).partition(|&k| sig.hidden.contains(&showable[k].0));
@@ -1188,7 +1292,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                     let pool = if expose { hidden } else { shown };
                     let read_pool: Vec<usize> =
                         pool.iter().copied().filter(|&k| showable[k].1).collect();
-                    let pool = if !read_pool.is_empty() && t.flip() {
+                    let pool = if !read_pool.is_empty() && t.choice(4) != 0 {
                         read_pool
                     } else {
                         pool
@@ -1209,34 +1313,40 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // A signature edit in a project with no signature does nothing.
         16..=19 => {}
-        // Add an extension member, of a name the file's others do not have.
+        // Add an extension member, of a name the item's others do not have.
         20 => {
-            let f = file_at(items, fi);
-            if let Some(extension) = gen_extension(t, names, &f.decls) {
-                f.decls.push(extension);
+            let (picked, fi) = extension_item(t, items, &signatures, |_| true, (picked, fi));
+            let (members, besides) = extension_target(items, picked, fi);
+            let taken = [besides, members.clone()].concat();
+            if let Some(extension) = gen_extension(t, names, &taken) {
+                members.push(extension);
             }
         }
-        // Rename an extension member to a name the file's others do not
+        // Rename an extension member to a name the item's others do not
         // have.
         21 => {
-            let f = file_at(items, fi);
-            let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
-            let free = free_ext_names(&f.decls);
+            let (picked, fi) =
+                extension_item(t, items, &signatures, |own| !own.is_empty(), (picked, fi));
+            let (members, besides) = extension_target(items, picked, fi);
+            let extensions = extension_positions(members, |_| true);
+            let free = free_ext_names(&[besides, members.clone()].concat());
             if !extensions.is_empty() && !free.is_empty() {
                 let di = extensions[t.choice(extensions.len())];
                 let new_name = free[t.choice(free.len())];
-                if let Decl::Extension { name, .. } = &mut f.decls[di] {
+                if let Decl::Extension { name, .. } = &mut members[di] {
                     *name = new_name;
                 }
             }
         }
         // Remove an extension member.
         22 => {
-            let f = file_at(items, fi);
-            let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
+            let (picked, fi) =
+                extension_item(t, items, &signatures, |own| !own.is_empty(), (picked, fi));
+            let (members, _) = extension_target(items, picked, fi);
+            let extensions = extension_positions(members, |_| true);
             if !extensions.is_empty() {
                 let di = extensions[t.choice(extensions.len())];
-                f.decls.remove(di);
+                members.remove(di);
             }
         }
         // Call, in the last file, a method of a name an earlier file's
@@ -1261,40 +1371,82 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                 body: Body::ExtCall(name),
             });
         }
-        // Swap whether two extension members are static, where one is and
-        // the other is not: the file's tokens are the same, and only which
-        // of its extension-member names are instance and which static
-        // changes.
+        // In a file, swap whether two extension members are static, where
+        // one is and the other is not: the file's tokens are the same, and
+        // only which of its extension-member names are instance and which
+        // static changes. In a signature, make one of its own static or not.
         24 => {
-            let f = file_at(items, fi);
-            let statics = decl_positions(f, |d| {
-                matches!(
-                    d,
-                    Decl::Extension {
-                        is_static: true,
-                        ..
-                    }
-                )
-            });
-            let instances = decl_positions(f, |d| {
-                matches!(
-                    d,
-                    Decl::Extension {
-                        is_static: false,
-                        ..
-                    }
-                )
-            });
-            if !statics.is_empty() && !instances.is_empty() {
-                let (si, ii) = (
-                    statics[t.choice(statics.len())],
-                    instances[t.choice(instances.len())],
-                );
-                for di in [si, ii] {
-                    if let Decl::Extension { is_static, .. } = &mut f.decls[di] {
-                        *is_static = !*is_static;
+            let (picked, fi) =
+                extension_item(t, items, &signatures, |own| !own.is_empty(), (picked, fi));
+            let (members, _) = extension_target(items, picked, fi);
+            let statics = extension_positions(members, |is_static| is_static);
+            let instances = extension_positions(members, |is_static| !is_static);
+            let flipped = if picked != fi {
+                let own = [statics, instances].concat();
+                (!own.is_empty()).then(|| vec![own[t.choice(own.len())]])
+            } else {
+                (!statics.is_empty() && !instances.is_empty()).then(|| {
+                    vec![
+                        statics[t.choice(statics.len())],
+                        instances[t.choice(instances.len())],
+                    ]
+                })
+            };
+            for di in flipped.unwrap_or_default() {
+                if let Decl::Extension { is_static, .. } = &mut members[di] {
+                    *is_static = !*is_static;
+                }
+            }
+        }
+        // Add, in the last file, a value reading a declaration that a
+        // signature's file declares and the signature can show, under a
+        // header from which `M{uid}.` names that file's module: half the
+        // time one the signature hides.
+        25 => {
+            let last = items.len() - 1;
+            let reader_header = file_at(items, last).header;
+            let mut shown = Vec::new();
+            let mut hidden = Vec::new();
+            for &si in &signatures {
+                let (Item::Sig(sig), Some(file)) = (&items[si], items[si + 1].file()) else {
+                    unreachable!("item {si} is a signature, before its file");
+                };
+                if si + 1 == last
+                    || (file.header == Header::Namespace && reader_header != Header::Namespace)
+                {
+                    continue;
+                }
+                for decl in file.decls.iter().filter(|d| d.signature_text().is_some()) {
+                    let body = match decl {
+                        Decl::Val { name, .. } | Decl::Func { name, .. } => Body::Ref {
+                            file: file.uid,
+                            name: name.clone(),
+                        },
+                        Decl::Union { id, .. } => Body::Case {
+                            file: file.uid,
+                            id: *id,
+                        },
+                        Decl::Record { .. } | Decl::Extension { .. } => continue,
+                    };
+                    if sig.hidden.contains(&decl.key()) {
+                        hidden.push(body);
+                    } else {
+                        shown.push(body);
                     }
                 }
+            }
+            let pool = if !hidden.is_empty() && (shown.is_empty() || t.flip()) {
+                hidden
+            } else {
+                shown
+            };
+            if !pool.is_empty() {
+                let body = pool[t.choice(pool.len())].clone();
+                file_at(items, last).decls.push(Decl::Val {
+                    name: names.value(),
+                    attr: false,
+                    body,
+                });
             }
         }
         // Add a union type: new type + case exports.
