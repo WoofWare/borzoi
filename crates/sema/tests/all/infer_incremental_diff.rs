@@ -41,7 +41,9 @@ use borzoi_sema::{
 };
 use proptest::prelude::*;
 
-use crate::common::edit_script::{Body, Decl, File, generate, render_all, seeded_tape};
+use crate::common::edit_script::{
+    Body, Decl, File, generate, render_all, seeded_tape, source_paths,
+};
 use crate::common::{env_usize_or, full_bcl_env};
 
 // ============================================================================
@@ -168,12 +170,6 @@ fn fold_step(
     Ok((fold, reuse))
 }
 
-fn generated_paths(n: usize) -> Vec<PathBuf> {
-    (0..n)
-        .map(|i| PathBuf::from(format!("/p/F{i}.fs")))
-        .collect()
-}
-
 // ============================================================================
 // The differential over generated edit scripts
 // ============================================================================
@@ -215,7 +211,7 @@ fn horizon(cuts: &[u8], k: usize, n: usize) -> usize {
 fn check(nums: Vec<u32>, cuts: &[u8]) -> Result<Tally, TestCaseError> {
     let env = full_bcl_env();
     let scenario = generate(nums);
-    let paths = generated_paths(scenario.snapshots[0].len());
+    let paths = source_paths(scenario.snapshots[0].len());
     let mut fold = cold_fold(&paths, scenario.snapshots[0].clone(), env);
     let mut tally = Tally::default();
     for (k, sources) in scenario.snapshots.iter().enumerate().skip(1) {
@@ -277,7 +273,7 @@ fn contribution_preserving_edits(file: &File) -> Vec<(&'static str, String)> {
 /// incremental fold infers only that file afresh and reuses every other.
 fn check_body_edits_reinfer_one_file(base: &[File]) -> Result<(), TestCaseError> {
     let env = full_bcl_env();
-    let paths = generated_paths(base.len());
+    let paths = source_paths(base.len());
     let sources = render_all(base);
     let prev = cold_fold(&paths, sources.clone(), env);
     for (i, file) in base.iter().enumerate() {
@@ -341,7 +337,7 @@ proptest! {
 #[test]
 fn generator_exercises_the_cutoff() {
     let mut total = Tally::default();
-    for seed in 0..600u64 {
+    for seed in 0..1500u64 {
         let t = check(seeded_tape(seed), &[]).expect("incremental == batch over seeded scripts");
         total.steps += t.steps;
         total.steps_with_suffix_reuse += t.steps_with_suffix_reuse;
@@ -365,7 +361,7 @@ fn generator_exercises_the_cutoff() {
 
 fn fold_of(sources: &[&str]) -> Fold {
     let sources: Vec<String> = sources.iter().map(|s| (*s).to_string()).collect();
-    cold_fold(&generated_paths(sources.len()), sources, full_bcl_env())
+    cold_fold(&source_paths(sources.len()), sources, full_bcl_env())
 }
 
 fn edit(prev: &Fold, i: usize, src: &str) -> (Fold, StepReuse) {
