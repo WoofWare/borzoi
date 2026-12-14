@@ -262,9 +262,10 @@ pub fn served_resolution_with_range(
 /// What some request's cursor in `text` is served
 /// ([`served_resolution_with_range`] at a byte [`is_cursor_offset`] holds
 /// for): the occurrences under the precedence hover and go-to-definition
-/// answer by, which a reader of a symbol's uses (find-references) keeps. A
-/// record of `file`'s resolver maps or of `inferred`'s member table that is
-/// not here is one every cursor in its range is served something else at.
+/// answer by, which a reader of a symbol's uses (find-references) keeps.
+/// Each is a record of `file`'s resolver maps or of `inferred`'s member
+/// table, and a record that is not here is one every cursor in its range is
+/// served something else at.
 ///
 /// `text` is the text `file` and `inferred` were folded from. One ordered
 /// sweep over the records' ends, so the cost is `O(n log n)` in the records
@@ -621,7 +622,12 @@ mod tests {
                     )
                 })
                 .collect();
-            prop_assert_eq!(served_by_sweep(&resolver, &members, &text), want);
+            let served = served_by_sweep(&resolver, &members, &text);
+            prop_assert!(
+                served.iter().all(|record| resolver.contains(record) || members.contains(record)),
+                "every served record is one of the records"
+            );
+            prop_assert_eq!(served, want);
         }
     }
 }

@@ -491,6 +491,18 @@ fn matching_in_file(
     text: &str,
     is_target: impl Fn(Resolution) -> bool,
 ) -> Vec<TextRange> {
+    // Every served record is one of these, so a file recording no target
+    // serves none, and is not swept.
+    let members = inferred.map(InferredFile::member_resolutions);
+    let records_a_target = file
+        .resolutions()
+        .iter()
+        .chain(file.attribute_resolutions().iter())
+        .chain(members.into_iter().flatten())
+        .any(|(_, res)| is_target(*res));
+    if !records_a_target {
+        return Vec::new();
+    }
     // Keyed by range, so a range served as two resolutions of one target
     // is listed once.
     let matches: BTreeSet<(TextSize, TextSize)> = served_records(file, inferred, text)

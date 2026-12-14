@@ -8,7 +8,7 @@
 //! declaration modes, and holds it to that answer:
 //!
 //! - **A decline is empty.** Where the served answer is a deferral or
-//!   `Unresolved`, references answers `[]`.
+//!   `Unresolved`, references answers `[]` in both declaration modes.
 //! - **The target is the served answer.** Where the served answer is a target
 //!   (`(range, resolution)`, any other resolution), the locations include
 //!   the cursor's own `range` — none of the fixtures holds a named-argument
@@ -33,11 +33,15 @@
 //!
 //! A byte the project serves nothing at is not graded: there every handler
 //! falls back to the cursor's file resolved alone, which this claim does not
-//! cover. The served answer is compared between the whole fold and each
-//! item's prefix fold, each built cold before the whole one, as hover and
-//! go-to-definition can read either. Each fixture's own count of graded
-//! targets, by kind, is asserted, so a fixture that stops reaching what it was
-//! written for fails rather than passing vacuously.
+//! cover. The served answer graded against is the precedence over the whole
+//! fold find-references reads. Hover and go-to-definition read it over the
+//! prefix fold up to the cursor's item, which serves the same there by the
+//! fold's own independence of later items, which `borzoi-sema` holds itself
+//! to (its `infer_suffix_irrelevance`, `resolve_incremental_diff` and
+//! `infer_incremental_diff` groups) and this group does not re-grade. Each
+//! fixture's own count of graded targets, by kind, is asserted, so a fixture
+//! that stops reaching what it was written for fails rather than passing
+//! vacuously.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -305,38 +309,19 @@ fn references_at(
     occurrences
 }
 
-/// A fold, resolved and inferred.
-type Fold = (Arc<ResolvedProject>, Arc<InferredProject>);
-
 /// The project's whole fold, resolved and inferred, which find-references
-/// reads, and for each item the prefix fold up to it, which hover and
-/// go-to-definition read from a cold session, all against one env, so their
-/// handles compare. The prefixes are built first, shortest first, so each is
-/// folded up to its item and no further, rather than served from a longer
-/// fold in the cache.
-fn folds(state: &mut State, project: &Path, files: usize) -> (Fold, Vec<Fold>) {
-    let mut envs = Vec::new();
-    let prefixes: Vec<Fold> = (0..files)
-        .map(|idx| {
-            let (prefix, prefix_env, prefix_inferred) = state
-                .semantic
-                .inferred_prefix_for(project, idx, &mut state.workspace, &state.docs)
-                .expect("the fixture project's prefix resolves");
-            assert_eq!(prefix.len(), idx + 1, "the prefix up to item {idx}");
-            envs.push(prefix_env);
-            (prefix, prefix_inferred)
-        })
-        .collect();
-    let (resolved, env, inferred) = state
+/// reads.
+fn whole_fold(
+    state: &mut State,
+    project: &Path,
+    files: usize,
+) -> (Arc<ResolvedProject>, Arc<InferredProject>) {
+    let (resolved, _env, inferred) = state
         .semantic
         .inferred_prefix_for(project, usize::MAX, &mut state.workspace, &state.docs)
         .expect("the fixture project resolves");
     assert_eq!(resolved.len(), files);
-    assert!(
-        envs.iter().all(|prefix_env| Arc::ptr_eq(&env, prefix_env)),
-        "one env serves every fold, so the folds' handles compare"
-    );
-    ((resolved, inferred), prefixes)
+    (resolved, inferred)
 }
 
 #[test]
@@ -351,15 +336,9 @@ fn references_serve_the_served_target_at_every_cursor() {
             .parent()
             .expect("in the project's directory")
             .join("P.fsproj");
-        let ((resolved, inferred), prefixes) = folds(&mut state, &project, fixture.files.len());
+        let (resolved, inferred) = whole_fold(&mut state, &project, fixture.files.len());
         let served = |file: usize, byte: usize| {
             served_resolution_with_range(resolved.file(file), inferred.file(file), byte)
-        };
-        // What hover and go-to-definition serve: the same precedence over the
-        // prefix fold up to the cursor's item.
-        let served_by_prefix = |file: usize, byte: usize| {
-            let (prefix, prefix_inferred) = &prefixes[file];
-            served_resolution_with_range(prefix.file(file), prefix_inferred.file(file), byte)
         };
         // Each target's answers in the two declaration modes, from the first
         // cursor served it.
@@ -373,21 +352,17 @@ fn references_serve_the_served_target_at_every_cursor() {
                     fixture.files[file].0,
                     context(text, byte)
                 );
-                if served(file, byte) != served_by_prefix(file, byte) {
-                    failures.push(format!(
-                        "{at}: the whole fold serves {:?}, the prefix fold {:?}",
-                        served(file, byte),
-                        served_by_prefix(file, byte)
-                    ));
-                }
                 let Some((range, res)) = served(file, byte) else {
                     continue;
                 };
                 let with = references_at(&mut state, fixture, &uris, file, byte, true);
                 if matches!(res, Resolution::Deferred(_) | Resolution::Unresolved) {
                     declines += 1;
-                    if !with.is_empty() {
-                        failures.push(format!("{at}: served {res:?}, yet referenced {with:?}"));
+                    let without = references_at(&mut state, fixture, &uris, file, byte, false);
+                    if !with.is_empty() || !without.is_empty() {
+                        failures.push(format!(
+                            "{at}: served {res:?}, yet referenced {with:?} with the declaration and {without:?} without"
+                        ));
                     }
                     continue;
                 }
