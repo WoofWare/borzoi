@@ -76,3 +76,11 @@ pub fn checked(mut env: SdkDiscoveryEnv) -> SdkDiscoveryEnv {
     }
     env
 }
+
+/// A link to the devshell's hostfxr at `dir`'s `libhostfxr`, outside any
+/// `host/fxr/<version>` layout, so a server answers for it in forks.
+pub fn linked_outside_layout(dir: &Path) -> PathBuf {
+    let link = dir.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(real_hostfxr(), &link).unwrap();
+    link
+}

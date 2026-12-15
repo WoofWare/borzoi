@@ -10,9 +10,14 @@ that sets the `enableCSharpProjectReferences` initialization option, as
 on-demand restore needs `enableOnDemandRestore`: both execute the workspace's
 MSBuild targets). One native call needs no opt-in: `sdk_host` asks the
 install root SDK discovery found which SDK its own `libhostfxr` resolves,
-loading that library in a helper child (or in a resident one that forks
-for each call, `__hostfxr-serve`, which `sdk_host::ResidentHostfxr` keeps
-one of, asking a fresh helper wherever it does not answer). Nothing makes
+loading that library in a helper child (or in a resident one,
+`__hostfxr-serve`, which `sdk_host::ResidentHostfxr` keeps one of, asking a
+fresh helper wherever it does not answer). The resident one forks for each
+call, except for a hostfxr version on `sdk_host/verified_hostfxr.txt`, which
+it calls in its own process: a version reaches that list only by being
+graded against fresh helpers (`tests/all/sdk_host_verified.rs`), and the
+list is exactly the devshell's version, so an SDK bump fails that test until
+the list is regenerated. Nothing makes
 the call yet: SDK
 discovery's host cross-check (#1455) will. The root comes from the
 user's environment (`$DOTNET_ROOT`, else the first `PATH` entry holding an

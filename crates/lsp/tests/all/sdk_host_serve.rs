@@ -32,7 +32,7 @@ use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 use borzoi::sdk_host::{
-    HostfxrAnswer, HostfxrPath, MOST_PATH, PathRefusal, Reply, ResultKey, SERVE_SUBCOMMAND,
+    HostfxrAnswer, HostfxrPath, MOST_PATH, PathRefusal, Reply, ResultKey, SERVE_SUBCOMMAND, Served,
     ask_hostfxr, encode_request, parse_response,
 };
 use borzoi::spawn::frame;
@@ -58,14 +58,14 @@ impl Rng {
         (self.next() % n as u64) as usize
     }
 
-    fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
+    pub(crate) fn pick<'a, T>(&mut self, items: &'a [T]) -> &'a T {
         &items[self.below(items.len())]
     }
 }
 
 /// The SDK versions an install may hold: releases of three majors and
 /// several bands, and prereleases above and below them.
-const VERSIONS: &[&str] = &[
+pub(crate) const VERSIONS: &[&str] = &[
     "8.0.100",
     "8.0.404",
     "9.0.100",
@@ -78,7 +78,7 @@ const VERSIONS: &[&str] = &[
 ];
 
 /// `rollForward` values, and none.
-const ROLL_FORWARD: &[Option<&str>] = &[
+pub(crate) const ROLL_FORWARD: &[Option<&str>] = &[
     None,
     Some("disable"),
     Some("patch"),
@@ -240,7 +240,7 @@ pub(crate) fn hostpolicy() -> PathBuf {
 }
 
 /// Build `source` with `rustc` as a library named `name` in `dir`.
-fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
+pub(crate) fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
     let source_path = dir.join(format!("{name}.rs"));
     std::fs::write(&source_path, source).unwrap();
     let library = dir.join(format!("lib{name}.{}", std::env::consts::DLL_EXTENSION));
@@ -262,7 +262,7 @@ fn stand_in(dir: &Path, name: &str, source: &str) -> PathBuf {
 }
 
 /// How long a server run in these tests may take.
-const RUN: Duration = Duration::from_secs(120);
+pub(crate) const RUN: Duration = Duration::from_secs(120);
 
 /// How long the tests wait for an ended call's process to be gone.
 const GONE: Duration = Duration::from_secs(60);
@@ -447,7 +447,11 @@ fn server(library: &Path) -> Command {
 /// what it wrote and how it exited, or how it failed to finish within
 /// `deadline`. For the runs [`serve`] does not read: a server killed at its
 /// deadline, or one handed bytes that are not frames of requests.
-fn run_raw(library: &Path, stdin: Vec<u8>, deadline: Duration) -> Result<Output, ChildFailure> {
+pub(crate) fn run_raw(
+    library: &Path,
+    stdin: Vec<u8>,
+    deadline: Duration,
+) -> Result<Output, ChildFailure> {
     BoundedCommand::new(server(library))
         .stdin_bytes(stdin)
         .timeout(deadline)
@@ -455,7 +459,7 @@ fn run_raw(library: &Path, stdin: Vec<u8>, deadline: Duration) -> Result<Output,
 }
 
 /// The frames of `stdout`, each read as a response.
-fn replies(stdout: &[u8]) -> Vec<Reply> {
+pub(crate) fn replies(stdout: &[u8]) -> Vec<Reply> {
     let mut stdout = stdout;
     let mut replies = Vec::new();
     loop {
@@ -517,13 +521,13 @@ fn served(outcome: Outcome) -> Vec<Reply> {
 /// The answer, or the reason, a reply holds.
 fn answer(reply: &Reply) -> Result<HostfxrAnswer, String> {
     match reply {
-        Reply::Answer(answer) => Ok(answer.clone()),
+        Reply::Answer(_, answer) => Ok(answer.clone()),
         Reply::Reason(why) => Err(String::from_utf8_lossy(why).into_owned()),
     }
 }
 
 /// The request for `exe_dir` and `working_dir`.
-fn request(exe_dir: &Path, working_dir: &Path) -> Vec<u8> {
+pub(crate) fn request(exe_dir: &Path, working_dir: &Path) -> Vec<u8> {
     encode_request(&hostfxr_path(exe_dir), &hostfxr_path(working_dir))
 }
 
@@ -568,20 +572,30 @@ fn running(pid: libc::pid_t) -> bool {
 /// call), fails. The fixed questions' answers are their known ones.
 #[test]
 fn a_server_answers_as_a_fresh_helper_does() {
-    let (_dir, scratch) = scratch();
-    let real = real_hostfxr();
+    use crate::common::hostfxr::linked_outside_layout;
+    let (_in_server, here) = scratch();
+    answers_as_a_fresh_helper_does(&here, &real_hostfxr(), Served::InServer);
+    let (_in_fork, there) = scratch();
+    let link = linked_outside_layout(&there);
+    answers_as_a_fresh_helper_does(&there, &link, Served::InFork);
+}
+
+/// [`a_server_answers_as_a_fresh_helper_does`] over `real`, the devshell's
+/// hostfxr or a link to it, with cases under `scratch`: every reply an
+/// answer given by `by`'s process.
+fn answers_as_a_fresh_helper_does(scratch: &Path, real: &Path, by: Served) {
     let mut rng = Rng(0x5eed_1455);
-    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(&scratch);
+    let mut cases: Vec<(Case, HostfxrAnswer)> = fixed(scratch);
     let ask = |case: &Case| {
         ask_hostfxr(
             helper(),
-            &hostfxr_path(&real),
+            &hostfxr_path(real),
             &hostfxr_path(&case.root),
             &hostfxr_path(&case.working),
         )
     };
     for index in 0..CASES {
-        let case = case(&scratch, index, &mut rng);
+        let case = case(scratch, index, &mut rng);
         let fresh = ask(&case).unwrap_or_else(|why| {
             panic!(
                 "a fresh helper gives no answer for {} in {}: {why}",
@@ -606,12 +620,12 @@ fn a_server_answers_as_a_fresh_helper_does() {
         .iter()
         .map(|&index| request(&cases[index].0.root, &cases[index].0.working))
         .collect();
-    let replies = served(serve(&real, &requests));
+    let replies = served(serve(real, &requests));
     for (asked, (&index, reply)) in order.iter().zip(&replies).enumerate() {
         let (case, expected) = &cases[index];
         assert_eq!(
-            answer(reply).as_ref(),
-            Ok(expected),
+            reply,
+            &Reply::Answer(by, expected.clone()),
             "request {asked} (case {index}) of {} in {}",
             case.root.display(),
             case.working.display()
@@ -689,7 +703,7 @@ fn a_request_holding_what_parse_refuses_is_refused() {
         let verdict = pinned(name);
         assert_eq!(verdict, expect_asked(asked), "{field} {name}: the pin");
         match (verdict, reply) {
-            (Asked::Answer, Reply::Answer(served)) => {
+            (Asked::Answer, Reply::Answer(_, served)) => {
                 let path = |bytes: &[u8]| HostfxrPath::parse(bytes).unwrap();
                 let fresh = ask_hostfxr(
                     helper(),
@@ -707,7 +721,7 @@ fn a_request_holding_what_parse_refuses_is_refused() {
                 format!("the {field}: {refusal}"),
                 "{field} {name}"
             ),
-            (Asked::Refused(refusal), Reply::Answer(served)) => {
+            (Asked::Refused(refusal), Reply::Answer(_, served)) => {
                 panic!("{field} {name}: answered {served:?}, though {refusal}")
             }
         }
@@ -761,7 +775,10 @@ fn a_library_that_cannot_be_had_ends_the_server() {
         );
         match (verdict, outcome) {
             (Loaded::Serves, Outcome::Served(replies)) => {
-                assert_eq!(replies, [Reply::Answer(expected.clone())], "{name}")
+                assert!(
+                    matches!(&replies[..], [Reply::Answer(_, answer)] if *answer == expected),
+                    "{name}: {replies:?}"
+                )
             }
             (Loaded::Serves, Outcome::Refused(why)) => panic!("{name}: refused: {why}"),
             (Loaded::Refused(refusal), Outcome::Refused(why)) => {
@@ -911,5 +928,8 @@ fn a_request_over_the_limit_ends_the_server() {
     let output = run_raw(&real_hostfxr(), stdin, RUN).unwrap();
     assert!(!output.status.success(), "{:?}", output.status);
     assert!(!output.stderr.is_empty(), "no reason");
-    assert_eq!(replies(&output.stdout), [Reply::Answer(expected)]);
+    assert_eq!(
+        replies(&output.stdout),
+        [Reply::Answer(Served::InServer, expected)]
+    );
 }

@@ -1,17 +1,21 @@
 //! The wire of the resident hostfxr server, [`SERVE_SUBCOMMAND`]
 //! (`hostfxr_helper.rs`), which loads a library once and answers each
-//! request as a fresh [`super::ask_hostfxr`] helper would, in a fork. That
-//! is not claimed where a file hostfxr reads resolves into the reading
-//! process's own namespace (`/dev/fd/N`, `/proc/self/*`, …): there no answer
-//! is the right one (#1499).
+//! request as a fresh [`super::ask_hostfxr`] helper would: in its own
+//! process for a library [`super::answered_in_server`] names, a verified
+//! version (`verified.rs`), and in a fork for every other. That is not
+//! claimed where a file hostfxr reads resolves into the reading process's
+//! own namespace (`/dev/fd/N`, `/proc/self/*`, …): there no answer is the
+//! right one (#1499).
 //!
 //! Requests and responses travel in [`borzoi_spawn::frame`]s, one response
 //! to each request, in order. A request ([`encode_request`]) is two fields,
 //! `exe_dir` and `working_dir`, each a `u32` little-endian length and its
-//! bytes. A response is a tag, then one field: [`ANSWER_TAG`] and an answer
-//! [`super::Recorder::finish`] encoded ([`encode_answer`]), or
-//! [`REASON_TAG`] and at most [`REASON_LIMIT`] bytes of reason
-//! ([`encode_reason`]). Nothing follows the last field.
+//! bytes. A response is a tag, then one field: [`ANSWER_TAG`] (answered in
+//! a fork) or [`ANSWERED_HERE_TAG`] (answered in the server's own process)
+//! and an answer [`super::Recorder::finish`] encoded ([`encode_answer`]),
+//! or [`REASON_TAG`] and at most [`REASON_LIMIT`] bytes of reason
+//! ([`encode_reason`]). Nothing follows the last field. So every answer
+//! says which process gave it ([`Served`]).
 //!
 //! [`parse_request`] and [`parse_response`] are the exact inverses of the
 //! encoders on everything they produce, and refuse every other byte string:
@@ -31,12 +35,16 @@ pub const SERVE_SUBCOMMAND: &str = "__hostfxr-serve";
 /// what the library holds, at any length.
 pub const REASON_LIMIT: usize = 1024;
 
-/// The interval of the real-time timer each call's fork arms before it
-/// calls: the fork ends when the timer fires.
+/// The interval of the real-time timer armed around each call: in a fork,
+/// which ends when it fires, or in the server's own process, which then
+/// ends.
 pub const CALL_BOUND: Duration = Duration::from_secs(5);
 
-/// A response that carries an answer.
+/// A response that carries an answer a fork of the server gave.
 pub const ANSWER_TAG: u8 = b'A';
+
+/// A response that carries an answer the server's own process gave.
+pub const ANSWERED_HERE_TAG: u8 = b'H';
 
 /// A response that carries a reason.
 pub const REASON_TAG: u8 = b'E';
@@ -95,19 +103,32 @@ pub fn parse_request(mut bytes: &[u8]) -> Result<(HostfxrPath, HostfxrPath), Str
     Ok((exe_dir, working_dir))
 }
 
+/// Which process gave an answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Served {
+    /// The server's own process ([`super::answered_in_server`]).
+    InServer,
+    /// A fork of the server.
+    InFork,
+}
+
 /// What a server responds to one request.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    /// The answer [`super::Recorder::finish`] encoded, read back.
-    Answer(HostfxrAnswer),
+    /// The answer [`super::Recorder::finish`] encoded, read back, and which
+    /// process gave it.
+    Answer(Served, HostfxrAnswer),
     /// Why there is no answer: a diagnostic, whose text is not promised.
     Reason(Vec<u8>),
 }
 
 /// The response carrying `answer`, which [`super::Recorder::finish`]
-/// produced.
-pub fn encode_answer(answer: &[u8]) -> Vec<u8> {
-    let mut out = vec![ANSWER_TAG];
+/// produced, given by `served`'s process.
+pub fn encode_answer(served: Served, answer: &[u8]) -> Vec<u8> {
+    let mut out = vec![match served {
+        Served::InFork => ANSWER_TAG,
+        Served::InServer => ANSWERED_HERE_TAG,
+    }];
     field(&mut out, answer);
     out
 }
@@ -131,9 +152,16 @@ pub fn parse_response(bytes: &[u8]) -> Result<Reply, String> {
         return Err("the response goes on past its field".to_owned());
     }
     match tag {
-        ANSWER_TAG => parse_answer(body)
-            .map(Reply::Answer)
-            .map_err(|why| format!("the answer {why}")),
+        ANSWER_TAG | ANSWERED_HERE_TAG => {
+            let served = if tag == ANSWER_TAG {
+                Served::InFork
+            } else {
+                Served::InServer
+            };
+            parse_answer(body)
+                .map(|answer| Reply::Answer(served, answer))
+                .map_err(|why| format!("the answer {why}"))
+        }
         REASON_TAG if body.len() <= REASON_LIMIT => Ok(Reply::Reason(body.to_vec())),
         REASON_TAG => Err(format!(
             "the reason is {} bytes, more than the {REASON_LIMIT}-byte limit",

@@ -81,14 +81,16 @@ use std::time::Duration;
 #[cfg(unix)]
 mod resident;
 mod serve;
+mod verified;
 
 #[cfg(unix)]
 pub use resident::{ResidentHostfxr, SERVER_ASK};
 
 pub use serve::{
-    CALL_BOUND, REASON_LIMIT, Reply, SERVE_SUBCOMMAND, encode_answer, encode_reason,
+    CALL_BOUND, REASON_LIMIT, Reply, SERVE_SUBCOMMAND, Served, encode_answer, encode_reason,
     encode_request, parse_request, parse_response,
 };
+pub use verified::{answered_in_server, verified_hostfxr_versions};
 
 /// How long the helper may take before [`ask_hostfxr`] gives up.
 #[cfg(unix)]

@@ -1,7 +1,8 @@
 //! A resident accelerator for [`super::ask_hostfxr`]: [`ResidentHostfxr::ask`]
 //! puts the question to one live [`super::SERVE_SUBCOMMAND`] server, which
-//! loaded the library once and answers in a fork of itself, and asks a
-//! fresh helper wherever the server does not answer.
+//! loaded the library once and answers in its own process for a library
+//! [`super::answered_in_server`] names, and in a fork of itself for every
+//! other, and asks a fresh helper wherever the server does not answer.
 //!
 //! ## The claim
 //!
@@ -19,7 +20,10 @@
 //! that cannot be read, a relative helper, a server that fails, wedges,
 //! gives a reason or an unreadable response) drops the server and returns
 //! the fresh helper's result. The two counts, [`ResidentHostfxr::spawns`] and
-//! [`ResidentHostfxr::fallbacks`], say how often each happened.
+//! [`ResidentHostfxr::fallbacks`], say how often each happened, and a
+//! third, [`ResidentHostfxr::answered_in_server`], how many of the server's
+//! answers its own process gave rather than a fork ([`Reply::Answer`]'s
+//! [`Served`]).
 //!
 //! Not claimed: a library replaced after the reading taken when an ask
 //! began, before the call (the window `ask_hostfxr` has between its
@@ -44,12 +48,14 @@ use std::time::Duration;
 use borzoi_spawn::ResidentChild;
 
 use super::{
-    CALL_BOUND, HostfxrAnswer, HostfxrPath, Reply, SERVE_SUBCOMMAND, ask_hostfxr, encode_request,
-    parse_response,
+    CALL_BOUND, HostfxrAnswer, HostfxrPath, Reply, SERVE_SUBCOMMAND, Served, ask_hostfxr,
+    encode_request, parse_response,
 };
 
 /// The deadline for the server's response to each ask: longer than the
-/// interval of the timer each of its forks arms.
+/// interval of the timer the server arms around each call, in a fork or in
+/// its own process, so a call that does not return is ended by that timer
+/// first, and the fork's is reaped by its server.
 pub const SERVER_ASK: Duration = Duration::from_secs(10);
 
 const _: () = assert!(SERVER_ASK.as_millis() > CALL_BOUND.as_millis());
@@ -97,6 +103,7 @@ pub struct ResidentHostfxr {
     slot: Option<Slot>,
     spawns: usize,
     fallbacks: usize,
+    answered_in_server: usize,
 }
 
 impl ResidentHostfxr {
@@ -110,6 +117,7 @@ impl ResidentHostfxr {
             slot: None,
             spawns: 0,
             fallbacks: 0,
+            answered_in_server: 0,
         }
     }
 
@@ -121,6 +129,11 @@ impl ResidentHostfxr {
     /// How many asks were answered by a fresh helper.
     pub fn fallbacks(&self) -> usize {
         self.fallbacks
+    }
+
+    /// How many asks a server answered in its own process, not in a fork.
+    pub fn answered_in_server(&self) -> usize {
+        self.answered_in_server
     }
 
     /// The live server's process id, where one runs.
@@ -184,7 +197,12 @@ impl ResidentHostfxr {
             server,
         });
         match parse_response(&response) {
-            Ok(Reply::Answer(answer)) => Some(answer),
+            Ok(Reply::Answer(served, answer)) => {
+                if served == Served::InServer {
+                    self.answered_in_server += 1;
+                }
+                Some(answer)
+            }
             _ => None,
         }
     }

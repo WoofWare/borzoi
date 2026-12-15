@@ -1,0 +1,4 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all sdk_host_verified::the_verified_list_is_the_graded_hostfxr
+10.0.12
