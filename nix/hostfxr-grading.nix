@@ -5,8 +5,8 @@
 # exactly the versions in it that pass the grading.
 #
 # It holds the devshell's own hostfxr (`dotnetRoot`'s, linked in place) and
-# each version `builds` names: Microsoft's published build, pinned by the
-# SHA-512 Microsoft publishes for the file in
+# each version `builds` names that the devshell does not provide: Microsoft's
+# published build, pinned by the SHA-512 Microsoft publishes for the file in
 # https://builds.dotnet.microsoft.com/dotnet/checksums/<version>-sha.txt.
 # On Linux that file is the `dotnet-hostfxr-<version>-x64.deb` package,
 # whose library alone is extracted and given a RUNPATH into the store; on
@@ -92,7 +92,14 @@ if !(lib.elem system systems) then
 else
   pkgs.runCommand "hostfxr-grading" { } ''
     mkdir -p $out/host/fxr
-    for dir in ${dotnetRoot}/host/fxr/* ${lib.concatMapStringsSep " " (v: "${extracted v builds.${v}}/host/fxr/${v}") (lib.attrNames builds)}; do
-      ln -s "$dir" "$out/host/fxr/''${dir##*/}"
+    for dir in ${dotnetRoot}/host/fxr/*; do
+      ln -sn "$dir" "$out/host/fxr/''${dir##*/}"
+    done
+    # A pinned version the devshell already provides is graded as the
+    # devshell's build, the one the rest of the suite loads.
+    for dir in ${lib.concatMapStringsSep " " (v: "${extracted v builds.${v}}/host/fxr/${v}") (lib.attrNames builds)}; do
+      if [ ! -L "$out/host/fxr/''${dir##*/}" ]; then
+        ln -sn "$dir" "$out/host/fxr/''${dir##*/}"
+      fi
     done
   ''
