@@ -183,8 +183,9 @@ pub fn smallest_resolution_at(file: &ResolvedFile, byte: usize) -> Option<Resolu
 }
 
 /// Same containment rule as [`smallest_resolution_at`], but also returns the
-/// matching `TextRange`. Hover uses the range to scope its tooltip to the
-/// symbol under the cursor; the other handlers don't need it.
+/// matching `TextRange`: step 1 of the serving precedence
+/// ([`resolver_verdict`]) reads it, and hover scopes its tooltip to the range
+/// served.
 pub fn smallest_resolution_with_range(
     file: &ResolvedFile,
     byte: usize,
@@ -264,9 +265,10 @@ pub fn inference_stands_in(deferral: Option<TextRange>, member: TextRange) -> bo
 /// The composition of that precedence's two steps, [`resolver_verdict`] and
 /// [`Undecided::with_inference`], which are its one definition.
 /// Go-to-definition (which takes the steps apart, to run inference only where
-/// the resolver left something to decide), the "no definition available"
-/// explanation, and the whole-project differential against FCS all read them,
-/// so what the user is shown and what the oracle grades cannot drift apart.
+/// the resolver left something to decide), hover, find-references, the "no
+/// definition available" explanation, and the whole-project differential
+/// against FCS all read them, so what the user is shown and what the oracle
+/// grades cannot drift apart.
 /// `inferred` is `None` where there is no inference to consult (a signature
 /// buffer, or the single-file fallback).
 pub fn served_resolution_with_range(

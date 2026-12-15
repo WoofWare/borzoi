@@ -40,6 +40,7 @@ mod handlers_semantic_tokens;
 mod handlers_workspace_symbol;
 mod hover_curried_signatures;
 mod hover_measure_labels;
+mod hover_served_exhaustive;
 mod ifdef_diagnostics_integration;
 mod incremental_state_machine;
 mod lsp_integration;

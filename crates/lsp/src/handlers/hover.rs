@@ -59,8 +59,8 @@ use crate::handlers::definition_availability::{
     Analysis, classify, classify_signature, explanation_range,
 };
 use crate::handlers::{
-    inference_stands_in, innermost_inferred_type_with_range, range_to_lsp,
-    smallest_member_resolution_with_range, smallest_resolution_with_range,
+    innermost_inferred_type_with_range, range_to_lsp, served_resolution_with_range,
+    smallest_resolution_with_range,
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
@@ -303,14 +303,19 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
 
     // Inference is folded over the prefix in Compile order (a use of an earlier
     // file's value takes the type that file published) and cached: it enriches
-    // a resolved-name hover with the binder's type *and* serves the literal /
-    // member-access fallback below.
+    // a resolved-name hover with the binder's type, may stand in for the
+    // resolver at a member name, and serves the literal fallback below.
     let inferred = inference.inferred_file()?;
 
-    // A name resolution under the cursor takes precedence (it's the more specific
-    // answer; we enrich it with the binder's inferred type when we have one).
-    let resolver = smallest_resolution_with_range(file, byte);
-    if let Some((range, res)) = resolver {
+    // The name under the cursor is the one the serving precedence serves
+    // ([`served_resolution_with_range`]), as go-to-definition and
+    // find-references read it: the resolver's answer, else inference's member
+    // resolution where it may stand in (where the resolver left a member name
+    // `recv.Name` as `Deferred(QualifiedAccess)`, so hover on `Length` in
+    // `s.Length` shows the member), else the resolver's deferral. Both folds
+    // ran against `env`, so it renders either's handles. A served answer with
+    // no body (a deferral) falls to the fallback below.
+    if let Some((range, res)) = served_resolution_with_range(file, Some(inferred), byte) {
         // Entity/member resolutions render against the inference fold's
         // `AssemblyEnv`; a plain local/value renders its inferred type. The
         // prefix is owned, so `semantic` is free to re-borrow here — the same
@@ -349,25 +354,8 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
         }
     }
 
-    // Member-resolution enrichment (Stage 3.3b): where the resolver left a
-    // member-name (`recv.Name`) as `Deferred(QualifiedAccess)` — so the block
-    // above produced no body — inference may have resolved the member against the
-    // receiver's type. Render it via the same `Resolution::Member` path an
-    // assembly-path member (`System.Console.WriteLine`) takes, so hover on
-    // `Length` in `s.Length` shows the member, not just the whole access's type.
-    // Over a deferral, only a member record the deferral's range holds stands
-    // in for it, as go-to-definition serves ([`inference_stands_in`]).
-    let deferral =
-        resolver.and_then(|(range, res)| matches!(res, Resolution::Deferred(_)).then_some(range));
-    if let Some((range, res)) = smallest_member_resolution_with_range(inferred, byte)
-        && inference_stands_in(deferral, range)
-        && let Some(body) = hover_body(semantic, resolved, file, res, env, None)
-    {
-        return Some(make_hover(body, text, range));
-    }
-
-    // Fallback: an inferred expression type (a literal or a tuple), where no
-    // name resolution surfaced a hover.
+    // Fallback: an inferred expression type (a literal or a tuple), where the
+    // served name, if any, has no body.
     let root = impl_file.syntax();
     let (range, ty) = innermost_inferred_type_with_range(inferred, root, byte)?;
     Some(make_hover(
