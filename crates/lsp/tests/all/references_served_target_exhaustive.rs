@@ -2,7 +2,8 @@
 //!
 //! Hover and go-to-definition serve, at a cursor, what
 //! [`served_resolution_with_range`] answers there: the resolver's answer,
-//! else inference's member resolution, else the resolver's deferral. This
+//! else inference's member resolution where it may stand in for the
+//! resolver, else the resolver's deferral. This
 //! group puts the references handler at **every byte** of a closed table of
 //! fixture projects, against a real `System.Runtime.dll`, in both
 //! declaration modes, and holds it to that answer:
@@ -14,10 +15,7 @@
 //!   cursor's own `range` — none of the fixtures holds a named-argument
 //!   label, the one place the handler declines a target.
 //! - **An occurrence is listed once.** No two locations of an answer
-//!   overlap: where one use is served as the target under a range and under
-//!   a range inside it (a static member's whole path, and its last name at
-//!   a byte an adjacent operator's deferral hands to inference), the answer
-//!   lists the outer one.
+//!   overlap.
 //! - **Every location is served as the target.** Each location `(file, R)`
 //!   has a byte in `R` at which the served answer is `(R, res)` with `res`
 //!   the cursor's target, compared by the project-wide identity a type takes
@@ -107,7 +105,8 @@ const FIXTURES: &[Fixture] = &[
     },
     // A static member's path glued to an operator: the resolver serves the
     // whole path, and at its last byte, where the operator's deferral is the
-    // smallest record, inference serves the member's own name.
+    // smallest record, the deferral is served, not inference's record of the
+    // member's own name, which ends there.
     Fixture {
         name: "a member path glued to an operator",
         files: &[(

@@ -59,8 +59,8 @@ use crate::handlers::definition_availability::{
     Analysis, classify, classify_signature, explanation_range,
 };
 use crate::handlers::{
-    innermost_inferred_type_with_range, range_to_lsp, smallest_member_resolution_with_range,
-    smallest_resolution_with_range,
+    inference_stands_in, innermost_inferred_type_with_range, range_to_lsp,
+    smallest_member_resolution_with_range, smallest_resolution_with_range,
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
@@ -309,7 +309,8 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
 
     // A name resolution under the cursor takes precedence (it's the more specific
     // answer; we enrich it with the binder's inferred type when we have one).
-    if let Some((range, res)) = smallest_resolution_with_range(file, byte) {
+    let resolver = smallest_resolution_with_range(file, byte);
+    if let Some((range, res)) = resolver {
         // Entity/member resolutions render against the inference fold's
         // `AssemblyEnv`; a plain local/value renders its inferred type. The
         // prefix is owned, so `semantic` is free to re-borrow here — the same
@@ -354,7 +355,12 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     // receiver's type. Render it via the same `Resolution::Member` path an
     // assembly-path member (`System.Console.WriteLine`) takes, so hover on
     // `Length` in `s.Length` shows the member, not just the whole access's type.
+    // Over a deferral, only a member record the deferral's range holds stands
+    // in for it, as go-to-definition serves ([`inference_stands_in`]).
+    let deferral =
+        resolver.and_then(|(range, res)| matches!(res, Resolution::Deferred(_)).then_some(range));
     if let Some((range, res)) = smallest_member_resolution_with_range(inferred, byte)
+        && inference_stands_in(deferral, range)
         && let Some(body) = hover_body(semantic, resolved, file, res, env, None)
     {
         return Some(make_hover(body, text, range));

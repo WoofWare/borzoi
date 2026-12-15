@@ -2,7 +2,8 @@
 //!
 //! The target is the resolution hover and go-to-definition serve at the
 //! cursor ([`super::served_resolution_with_range`]: the resolver's answer,
-//! else inference's member resolution, else the deferral). The handler then
+//! else inference's member resolution where it may stand in
+//! ([`super::inference_stands_in`]), else the deferral). The handler then
 //! iterates every file in the [`ResolvedProject`] and collects the ranges
 //! served as that same resolution ([`super::served_records`]), whichever
 //! of the resolver and inference recorded it: so every location is one at
@@ -189,11 +190,11 @@ fn inference_can_name(res: Resolution) -> bool {
 ///
 /// The target is the cursor's served resolution
 /// ([`served_resolution_with_range`]): the resolver's answer, else
-/// inference's member resolution, else the deferral, exactly as hover and
-/// go-to-definition serve it. Inference is read for the whole project when
-/// the resolver leaves the cursor undecided or serves a referenced-assembly
-/// member there ([`inference_can_name`]), since uses of a member elsewhere in
-/// the project may be inference's alone.
+/// inference's member resolution where it may stand in, else the deferral,
+/// exactly as hover and go-to-definition serve it. Inference is read for the
+/// whole project when the resolver leaves the cursor undecided or serves a
+/// referenced-assembly member there ([`inference_can_name`]), since uses of a
+/// member elsewhere in the project may be inference's alone.
 fn project_references(
     state: &mut State,
     uri: &Uri,
@@ -513,11 +514,10 @@ fn matching_in_file(
         .filter(|(_, res)| is_target(*res))
         .map(|(range, _)| (range.start(), Reverse(range.end())))
         .collect();
-    // A range inside another served as the target is the same use, served
-    // under its last name too (a static member's path, whose last name
-    // inference serves at the byte an adjacent operator's deferral claims
-    // from the resolver): the outer range lists it. In this order a range is
-    // inside an earlier one exactly when an earlier one ends at or past it.
+    // A range inside another served as the target would be the same use,
+    // served under a part of its name too: the outer range lists it. In this
+    // order a range is inside an earlier one exactly when an earlier one ends
+    // at or past it.
     let mut furthest_end: Option<TextSize> = None;
     let mut outermost = Vec::new();
     for (start, Reverse(end)) in matches {
