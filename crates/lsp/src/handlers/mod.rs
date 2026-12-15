@@ -220,23 +220,46 @@ fn smallest_containing<'a>(
 
 /// Steps 1 and 2 of the serving precedence over the two lookups' answers at
 /// a cursor: the resolver's unless it is a deferral or absent, else
-/// inference's member resolution, else the resolver's deferral (or nothing).
+/// inference's member resolution where it may stand in
+/// ([`inference_stands_in`]), else the resolver's deferral (or nothing).
 fn precedence(
     resolver: Option<(TextRange, Resolution)>,
     member: Option<(TextRange, Resolution)>,
 ) -> Option<(TextRange, Resolution)> {
     match resolver {
         Some((_, res)) if !matches!(res, Resolution::Deferred(_)) => resolver,
-        _ => member.or(resolver),
+        _ => match member {
+            Some((range, _)) if inference_stands_in(resolver.map(|(d, _)| d), range) => member,
+            _ => resolver,
+        },
     }
+}
+
+/// Whether inference's member record at `member`, the smallest it holds at a
+/// cursor, may stand in for the resolver there, where the resolver's smallest
+/// record at the cursor is a deferral over `deferral`, or `None` where it
+/// recorded nothing: only where it recorded nothing, or where the
+/// deferral's range holds `member`.
+///
+/// The deferral is the name under the cursor (rule 2 of
+/// [`smallest_resolution_with_range`]). Inference's record inside it
+/// resolves that name, or a part of it; a record reaching outside it names
+/// something else, which the cursor is on only at a byte the two share: a
+/// static member's last name (`KeepAlive` in `System.GC.KeepAlive(*)`)
+/// ending where an operator the resolver defers starts. There FCS's own
+/// record is the operator's, so the deferral, a decline, is served.
+pub fn inference_stands_in(deferral: Option<TextRange>, member: TextRange) -> bool {
+    deferral.is_none_or(|deferral| deferral.contains_range(member))
 }
 
 /// The resolution go-to-definition **serves** for a cursor at `byte`, with the
 /// range it was recorded at: the resolver's answer
 /// ([`smallest_resolution_with_range`]) unless it deferred or recorded nothing
 /// there, in which case inference's member resolution
-/// ([`smallest_member_resolution_with_range`]) stands in, and failing that the
-/// resolver's deferral (or nothing) is the verdict.
+/// ([`smallest_member_resolution_with_range`]) stands in where the resolver
+/// recorded nothing or the deferral's range holds it
+/// ([`inference_stands_in`]), and failing that the resolver's deferral (or
+/// nothing) is the verdict.
 ///
 /// The composition of that precedence's two steps, [`resolver_verdict`] and
 /// [`Undecided::with_inference`], which are its one definition.
@@ -417,7 +440,7 @@ pub enum ResolverVerdict {
     /// range it was recorded at.
     Served(TextRange, Resolution),
     /// The resolver deferred or recorded nothing; inference may stand in
-    /// ([`Undecided::with_inference`]).
+    /// ([`Undecided::with_inference`], [`inference_stands_in`]).
     Undecided(Undecided),
 }
 
@@ -464,9 +487,10 @@ pub fn resolver_verdict(file: &ResolvedFile, byte: usize) -> ResolverVerdict {
 impl Undecided {
     /// Step 2 of the serving precedence: inference's member resolution at the
     /// cursor ([`smallest_member_resolution_with_range`]) if `inference` is
-    /// given and has one, else the resolver's deferral (or nothing). The answer
-    /// says which fold recorded it, and an inference answer carries back the
-    /// value the caller paired with the [`InferredFile`].
+    /// given and has one that may stand in for the resolver there
+    /// ([`inference_stands_in`]), else the resolver's deferral (or nothing).
+    /// The answer says which fold recorded it, and an inference answer
+    /// carries back the value the caller paired with the [`InferredFile`].
     pub fn with_inference<E>(
         self,
         inference: Option<(&InferredFile, E)>,
@@ -474,6 +498,7 @@ impl Undecided {
         let Undecided { deferral, byte } = self;
         let inferred = inference.and_then(|(inferred, paired)| {
             smallest_member_resolution_with_range(inferred, byte)
+                .filter(|(range, _)| inference_stands_in(deferral.map(|(d, _)| d), *range))
                 .map(|(range, res)| (range, res, ServedBy::Inference(paired)))
         });
         inferred.or(deferral.map(|(range, res)| (range, res, ServedBy::Resolver)))

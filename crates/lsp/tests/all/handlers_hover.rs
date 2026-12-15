@@ -1075,6 +1075,32 @@ fn member_name_hover_shows_the_member_via_inference() {
     );
 }
 
+/// At the byte a static member's path ends and a glued operator the resolver
+/// defers starts (`System.GC.KeepAlive(*)` against `System.Runtime.dll`
+/// alone, before `(*)`), the name under the cursor is the operator's, as
+/// FCS's records say: hover does not show the member there under its last
+/// name, which inference records ending at that byte (#1526). Every byte of
+/// the path itself shows the member under the whole path.
+#[test]
+fn a_member_path_is_not_hovered_where_a_glued_deferral_starts() {
+    let src = "module M\nlet a = System.GC.KeepAlive(*)\n";
+    let (mut state, uri) = runtime_project_state(src);
+    // `System` starts at column 8 on line 1, `(*)` at column 27.
+    let path = run(&mut state, &uri, 1, 26).expect("hover on the path");
+    assert!(body(&path).contains("KeepAlive"), "{}", body(&path));
+    assert_eq!(
+        path.range.map(|r| (r.start.character, r.end.character)),
+        Some((8, 27))
+    );
+    let at_operator = run(&mut state, &uri, 1, 27);
+    assert!(
+        at_operator
+            .as_ref()
+            .is_none_or(|hover| !body(hover).contains("KeepAlive")),
+        "{at_operator:?}"
+    );
+}
+
 #[test]
 fn member_name_hover_for_literal_receiver() {
     // The `DotGet` shape (`"hi".Length`) surfaces the member too.

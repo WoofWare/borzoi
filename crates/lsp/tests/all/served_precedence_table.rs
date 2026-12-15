@@ -4,26 +4,30 @@
 //! definition of what go-to-definition serves at a cursor, and
 //! [`served_resolution_with_range`] is their composition. The table they
 //! implement, over the closed case set of what the resolver recorded at the
-//! cursor × what inference offers there:
+//! cursor × what inference offers there, where inference's member resolution
+//! is "held" when the range of the resolver's record at the cursor holds the
+//! member's range:
 //!
-//! | resolver \ inference | absent        | no member resolution | member resolution |
-//! |----------------------|---------------|----------------------|-------------------|
-//! | nothing              | nothing       | nothing              | inference's       |
-//! | a deferral           | the deferral  | the deferral         | inference's       |
-//! | any other answer     | the resolver's| the resolver's       | the resolver's    |
+//! | resolver \ inference | absent         | no member resolution | member resolution, held | member resolution, not held |
+//! |----------------------|----------------|----------------------|-------------------------|-----------------------------|
+//! | nothing              | nothing        | nothing              | (no range to hold it)   | inference's                 |
+//! | a deferral           | the deferral   | the deferral         | inference's             | the deferral                |
+//! | any other answer     | the resolver's | the resolver's       | the resolver's          | the resolver's              |
 //!
 //! with every answer tagged by the fold that recorded it ([`ServedBy`]), and
 //! an inference answer carrying back the value its caller paired with it.
 //!
 //! The cells are reached with real values: every snippet is resolved and
-//! inferred against a real `FSharp.Core.dll` and `System.Runtime.dll`, and
+//! inferred against a real `System.Runtime.dll`, with and without a real
+//! `FSharp.Core.dll` (without it the resolver defers F#'s operators), and
 //! every resolved file is paired with every snippet's inference (and with
 //! none) at every byte. The precedence reads the two recorded maps alone, so
 //! a resolver's record crossed with another snippet's inference is a point of
 //! its domain like any other; the crossing is what reaches the cell where the
-//! resolver answers and inference holds a member resolution at the same byte,
-//! which no snippet here reaches with its own two folds. Each cell's count is
-//! asserted non-zero, so no cell passes vacuously.
+//! resolver answers and inference holds a member resolution at the same byte
+//! that the answer's range does not hold, which no snippet here reaches with
+//! its own two folds. Each reachable cell's count is asserted non-zero, so no
+//! cell passes vacuously.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -53,7 +57,12 @@ enum ResolverCell {
 enum InferenceCell {
     Absent,
     NoMemberResolution,
-    MemberResolution,
+    /// A member resolution whose range the resolver's record at the byte
+    /// holds.
+    MemberHeld,
+    /// A member resolution with no resolver record at the byte, or one whose
+    /// range does not hold it.
+    MemberNotHeld,
 }
 
 /// A cell of the table: what the resolver recorded × what inference offers.
@@ -63,26 +72,32 @@ type Cell = (ResolverCell, InferenceCell);
 /// nothing with the inference.
 type Served = Option<(TextRange, Resolution, ServedBy<()>)>;
 
-const ALL_CELLS: [Cell; 9] = {
+/// Every cell, but `(Nothing, MemberHeld)`: with no resolver record there is
+/// no range to hold a member.
+const ALL_CELLS: [Cell; 11] = {
     use InferenceCell as I;
     use ResolverCell as R;
     [
         (R::Nothing, I::Absent),
         (R::Nothing, I::NoMemberResolution),
-        (R::Nothing, I::MemberResolution),
+        (R::Nothing, I::MemberNotHeld),
         (R::Deferral, I::Absent),
         (R::Deferral, I::NoMemberResolution),
-        (R::Deferral, I::MemberResolution),
+        (R::Deferral, I::MemberHeld),
+        (R::Deferral, I::MemberNotHeld),
         (R::Answer, I::Absent),
         (R::Answer, I::NoMemberResolution),
-        (R::Answer, I::MemberResolution),
+        (R::Answer, I::MemberHeld),
+        (R::Answer, I::MemberNotHeld),
     ]
 };
 
 /// Snippets whose resolver and inference records between them land in every
 /// cell: member accesses inference resolves (on a literal, a local, a
-/// parameter, a chain), ones nothing resolves, and plain local and
-/// module-level names the resolver answers.
+/// parameter, a chain), ones nothing resolves, plain local and module-level
+/// names the resolver answers, and a static member's path glued to an
+/// operator, whose last name inference records where the operator's
+/// deferral (without `FSharp.Core.dll`) starts.
 const SNIPPETS: &[&str] = &[
     "module M\nlet n = \"hi\".Length\n",
     "module M\nlet s = \"hi\"\nlet n = s.Length\n",
@@ -93,21 +108,40 @@ const SNIPPETS: &[&str] = &[
     "let s = \"abc\"\nlet c = s.Contains \"b\"\n",
     "module M\nlet π = 10\nlet ab = 1\nlet c = 1+π+ab+1\n",
     "module M\r\nlet é = \"é\"\r\nlet l = System.String.IsNullOrEmpty é\r\n",
+    "module M\nlet a = System.GC.KeepAlive(*)\n",
 ];
 
-/// A real env over `FSharp.Core.dll` and `System.Runtime.dll`: without the
-/// latter, `"hi".Length` has no declaration to resolve against, and inference
-/// records no member resolution anywhere.
-fn real_env() -> AssemblyEnv {
-    let core =
-        crate::common::host_fs::read(ensure_fsharp_core_dll()).expect("read FSharp.Core.dll");
+/// A real env over `System.Runtime.dll`, and over `FSharp.Core.dll` too
+/// where `with_core`: without the former, `"hi".Length` has no declaration
+/// to resolve against, and inference records no member resolution anywhere;
+/// without the latter, the resolver defers F#'s operators.
+fn real_env(with_core: bool) -> AssemblyEnv {
     let sysrt =
         crate::common::host_fs::read(ensure_system_runtime_dll()).expect("read System.Runtime.dll");
-    let views = vec![
-        borzoi_assembly::Ecma335Assembly::parse(&core).expect("parse FSharp.Core.dll"),
-        borzoi_assembly::Ecma335Assembly::parse(&sysrt).expect("parse System.Runtime.dll"),
-    ];
+    let mut images = vec![sysrt];
+    if with_core {
+        images.push(
+            crate::common::host_fs::read(ensure_fsharp_core_dll()).expect("read FSharp.Core.dll"),
+        );
+    }
+    let views = images
+        .iter()
+        .map(|image| borzoi_assembly::Ecma335Assembly::parse(image).expect("parse the assembly"))
+        .collect::<Vec<_>>();
     AssemblyEnv::from_views(&views).expect("build AssemblyEnv")
+}
+
+/// Every snippet analysed in each env, with its source.
+fn analysed() -> Vec<(&'static str, ResolvedFile, InferredFile)> {
+    [real_env(true), real_env(false)]
+        .iter()
+        .flat_map(|env| {
+            SNIPPETS.iter().map(move |src| {
+                let (resolved, inferred) = analyse(src, env);
+                (*src, resolved, inferred)
+            })
+        })
+        .collect()
 }
 
 fn analyse(src: &str, env: &AssemblyEnv) -> (ResolvedFile, InferredFile) {
@@ -137,13 +171,17 @@ fn expected(
     let inference_cell = match (inferred, member) {
         (None, _) => InferenceCell::Absent,
         (Some(_), None) => InferenceCell::NoMemberResolution,
-        (Some(_), Some(_)) => InferenceCell::MemberResolution,
+        (Some(_), Some((member, _))) => match resolver {
+            Some((range, _)) if range.contains_range(member) => InferenceCell::MemberHeld,
+            _ => InferenceCell::MemberNotHeld,
+        },
     };
     let from_resolver = resolver.map(|(range, res)| (range, res, ServedBy::Resolver));
     let from_inference = member.map(|(range, res)| (range, res, ServedBy::Inference(())));
     let answer = match (resolver_cell, inference_cell) {
         (ResolverCell::Answer, _) => from_resolver,
-        (_, InferenceCell::MemberResolution) => from_inference,
+        (ResolverCell::Deferral, InferenceCell::MemberHeld)
+        | (ResolverCell::Nothing, InferenceCell::MemberNotHeld) => from_inference,
         (ResolverCell::Deferral | ResolverCell::Nothing, _) => from_resolver,
     };
     ((resolver_cell, inference_cell), answer)
@@ -161,12 +199,11 @@ fn two_steps(resolved: &ResolvedFile, inferred: Option<&InferredFile>, byte: usi
 
 #[test]
 fn the_two_steps_and_their_composition_follow_the_table_in_every_cell() {
-    let env = real_env();
-    let analysed: Vec<_> = SNIPPETS.iter().map(|src| analyse(src, &env)).collect();
+    let analysed = analysed();
     let longest = SNIPPETS.iter().map(|src| src.len()).max().unwrap_or(0);
     let mut counts: BTreeMap<Cell, usize> = BTreeMap::new();
-    for (resolved, _) in &analysed {
-        let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, i)| Some(i)));
+    for (_, resolved, _) in &analysed {
+        let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, _, i)| Some(i)));
         for inferred in inferences {
             for byte in 0..=longest {
                 let (cell, want) = expected(resolved, inferred, byte);
@@ -197,7 +234,7 @@ fn the_two_steps_and_their_composition_follow_the_table_in_every_cell() {
 /// answer is the env that inference ran against.
 #[test]
 fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
-    let env = real_env();
+    let env = real_env(true);
     let src = "module M\nlet n = \"hi\".Length\n";
     let byte = src.find("Length").expect("the needle occurs") + 2;
     let (resolved, inferred) = analyse(src, &env);
@@ -228,10 +265,9 @@ fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
 /// `borzoi::handlers`.
 #[test]
 fn served_records_are_what_some_cursor_is_served() {
-    let env = real_env();
-    let analysed: Vec<_> = SNIPPETS.iter().map(|src| analyse(src, &env)).collect();
-    for (src, (resolved, _)) in SNIPPETS.iter().zip(&analysed) {
-        let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, i)| Some(i)));
+    let analysed = analysed();
+    for (src, resolved, _) in &analysed {
+        let inferences = std::iter::once(None).chain(analysed.iter().map(|(_, _, i)| Some(i)));
         for inferred in inferences {
             let want: HashSet<(TextRange, Resolution)> = (0..=src.len())
                 .filter(|&byte| is_cursor_offset(src, byte))
