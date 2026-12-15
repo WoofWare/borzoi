@@ -4,10 +4,14 @@
 //!
 //! A version reaches the list only by being graded: the `sdk_host_verified`
 //! tests hold a server's in-process answers to a fresh helper's over
-//! generated sequences of changes to installs and workspaces, against the
-//! devshell's own hostfxr, and the list is exactly that hostfxr's version
-//! (`the_verified_list_is_the_graded_hostfxr`). Every other library is
-//! answered in a fork, as before.
+//! generated sequences of changes to installs and workspaces, against each
+//! hostfxr in the flake's grading set (`nix/hostfxr-grading.nix`: the
+//! devshell's own, and Microsoft's builds of the other versions it pins),
+//! and the list is exactly that set's versions
+//! (`the_verified_list_is_the_graded_set`). The list has no platform
+//! dimension: each gate run grades the set on its own OS and holds the one
+//! list to what it graded. Every other library is answered in a fork, as
+//! before.
 //!
 //! Why a server's own process can answer as a fresh helper does, for these
 //! versions: `hostfxr_resolve_sdk2` builds its resolver afresh on each call,

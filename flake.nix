@@ -247,6 +247,15 @@
           pkgs.dotnetCorePackages.sdk_8_0
         ];
 
+        # The hostfxr builds the resident server's verified list is graded
+        # against, exported as `BORZOI_HOSTFXR_GRADING`: the devshell's own and
+        # those `nix/hostfxr-grading.nix` pins. Null on a system the gate does
+        # not run on, where nothing is exported and the list's test fails.
+        hostfxrGrading = import ./nix/hostfxr-grading.nix {
+          inherit pkgs system;
+          dotnetRoot = "${dotnet-sdk}/share/dotnet";
+        };
+
         # Offline NuGet store: a content-addressed closure of every package
         # `cargo test` restores (the C# sidecar, fcs-dump, the xUnit tests,
         # the assembly fixtures, and the bundled-e2e synthetic pair). Built
@@ -459,6 +468,10 @@
             # Likewise only for the compile-order differentials' oracles (see
             # `dotnet-sdk-sdk8` above).
             export BORZOI_DOTNET_ROOT_SDK8=${dotnet-sdk-sdk8}/share/dotnet
+            ${lib.optionalString (hostfxrGrading != null) ''
+              # See `hostfxrGrading` above.
+              export BORZOI_HOSTFXR_GRADING=${hostfxrGrading}
+            ''}
             export DOTNET_CLI_TELEMETRY_OPTOUT=1
             export DOTNET_NOLOGO=1
             export DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
