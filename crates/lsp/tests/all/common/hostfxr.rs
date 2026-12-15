@@ -54,6 +54,33 @@ pub fn real_hostfxr() -> PathBuf {
     dir.join(HOSTFXR_LIBRARY)
 }
 
+/// The hostfxr libraries the verified list is graded against, each with
+/// its version, sorted by version: every `host/fxr/<version>/` under
+/// `$BORZOI_HOSTFXR_GRADING`, the flake's grading set
+/// (`nix/hostfxr-grading.nix`). Each such directory must hold the library.
+pub fn grading_set() -> Vec<(String, PathBuf)> {
+    let root = std::env::var_os("BORZOI_HOSTFXR_GRADING").unwrap_or_else(|| {
+        panic!(
+            "BORZOI_HOSTFXR_GRADING is unset: run under nix develop, on a system \
+             nix/hostfxr-grading.nix names"
+        )
+    });
+    let fxr = Path::new(&root).join("host").join("fxr");
+    let mut set: Vec<(String, PathBuf)> = host_fs::read_dir(&fxr)
+        .unwrap_or_else(|why| panic!("{}: {why}", fxr.display()))
+        .map(|entry| {
+            let dir = entry.unwrap().path();
+            let library = dir.join(HOSTFXR_LIBRARY);
+            host_fs::metadata(&library)
+                .unwrap_or_else(|why| panic!("{}: {why}", library.display()));
+            let version = dir.file_name().unwrap().to_str().unwrap().to_owned();
+            (version, library)
+        })
+        .collect();
+    set.sort();
+    set
+}
+
 /// Give the install at `root` the devshell's hostfxr, where it has none
 /// yet: a link to it at `root/host/fxr/<its version>/`.
 pub fn host(root: &Path) {

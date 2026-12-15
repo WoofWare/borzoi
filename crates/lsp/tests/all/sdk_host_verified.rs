@@ -11,10 +11,11 @@
 //!   each answer is held to a fresh helper's; one spawn, no fallback.
 //! - **P2**: a server with a generated history answers each question as a
 //!   server with none does.
-//! - Both hold over the devshell's hostfxr, which is what puts its version on
-//!   the list (`the_verified_list_is_the_graded_hostfxr`), and over a
-//!   faithful stand-in; and both fail over stand-ins that memoise or drift,
-//!   so neither is vacuous.
+//! - Both hold over every hostfxr in the flake's grading set, the
+//!   devshell's among them, which is what puts their versions on the list
+//!   (`the_verified_list_is_the_graded_set`), and over a faithful stand-in;
+//!   and both fail over stand-ins that memoise or drift, so neither is
+//!   vacuous.
 //! - The guards: a call that leaves a descriptor or a thread behind is
 //!   declined and its server respawned, never answered; one that does not
 //!   return is bounded by the ask's deadline, and one that aborts ends its
@@ -34,7 +35,7 @@ use borzoi::sdk_host::{
 use borzoi_oracle_harness::manifest::{Manifest, check};
 
 use crate::common::host_fs;
-use crate::common::hostfxr::{helper, hostfxr_path, install_root, real_hostfxr};
+use crate::common::hostfxr::{grading_set, helper, hostfxr_path, install_root, real_hostfxr};
 use crate::sdk_host_serve::{
     ROLL_FORWARD, RUN, Rng, VERSIONS, behaving, named, replies, request, run_raw, scratch, stand_in,
 };
@@ -46,13 +47,42 @@ const SEEDS: [u64; 2] = [0x5eed_1455, 0x5eed_1513];
 /// per seed.
 const STEPS: usize = 60;
 
-/// The list grading `candidate`, a hostfxr of version `version`, writes:
-/// P1 and P2 over it, every answer given by the server's own process,
-/// through a link to it in a listed version's layout, so a version the
-/// compiled-in list does not hold yet is graded in-process too; and only
-/// once both hold, the list naming `version`. Otherwise the grading's first
-/// failure, and no list.
-fn graded(candidate: &Path, version: &str) -> Result<Manifest, Failure> {
+/// The list grading `candidates` writes, each a hostfxr and its version:
+/// P1 and P2 over every one, every answer given by the server's own
+/// process, through a link to it in a listed version's layout, so a version
+/// the compiled-in list does not hold yet is graded in-process too; and only
+/// once every candidate has passed both, the list naming each version.
+/// Otherwise the first failing candidate's first failure, and no list.
+///
+/// Each candidate is graded on its own thread; the list is built only once
+/// every thread has finished.
+fn graded(candidates: &[(String, PathBuf)]) -> Result<Manifest, Failure> {
+    let outcomes: Vec<Result<(), Failure>> = std::thread::scope(|scope| {
+        let grading: Vec<_> = candidates
+            .iter()
+            .map(|(_, library)| scope.spawn(move || grade(library)))
+            .collect();
+        grading
+            .into_iter()
+            .map(|thread| {
+                thread
+                    .join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect()
+    });
+    for ((version, _), outcome) in candidates.iter().zip(outcomes) {
+        outcome.map_err(|failure| failure.of(version))?;
+    }
+    Ok(
+        Manifest::from_entries(candidates.iter().map(|(version, _)| version.clone()))
+            .expect("versions are distinct manifest entries"),
+    )
+}
+
+/// P1 and P2 over `candidate`, every answer given by the server's own
+/// process, through a link to it in a listed version's layout.
+fn grade(candidate: &Path) -> Result<(), Failure> {
     let (_dir, dir) = scratch();
     let fxr = dir.join("graded").join("host").join("fxr").join(listed());
     std::fs::create_dir_all(&fxr).unwrap();
@@ -62,29 +92,39 @@ fn graded(candidate: &Path, version: &str) -> Result<Manifest, Failure> {
         p1(&linked, seed, STEPS, Served::InServer)?;
         p2(&linked, seed, STEPS, Served::InServer)?;
     }
-    Ok(Manifest::from_entries([version.to_owned()]).expect("a version is a manifest entry"))
+    Ok(())
 }
 
-/// The verified list is exactly the version of the devshell's hostfxr, once
-/// [`graded`] has graded it: a version reaches the list only by being
-/// graded, and leaves it once it is not. So regenerating the list, the
-/// command its failure prints, grades the candidate before it writes it.
-/// Unless the list is being regenerated, the compiled-in list is the file.
+/// The verified list is exactly the versions of the flake's grading set
+/// (`grading_set`), once [`graded`] has graded every one: a version reaches
+/// the list only by being graded, and leaves it once it is not. So
+/// regenerating the list, the command its failure prints, grades every
+/// candidate before it writes any. Unless the list is being regenerated,
+/// the compiled-in list is the file.
+///
+/// The list has no platform dimension. Each gate run grades the set on its
+/// own OS, and the list must equal what it graded, so a version on the list
+/// has passed on every OS whose gate passes; the flake names one set of
+/// versions for every system it grades on.
 #[test]
-fn the_verified_list_is_the_graded_hostfxr() {
+fn the_verified_list_is_the_graded_set() {
+    let set = grading_set();
     let real = real_hostfxr();
-    let version = real
+    let devshell = real
         .parent()
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
-        .expect("the devshell's hostfxr stands in host/fxr/<version>")
-        .to_owned();
-    let manifest = graded(&real, &version).unwrap();
+        .expect("the devshell's hostfxr stands in host/fxr/<version>");
+    assert!(
+        set.iter().any(|(version, _)| version == devshell),
+        "the grading set {set:?} holds the devshell's hostfxr, {devshell}"
+    );
+    let manifest = graded(&set).unwrap();
     check(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sdk_host/verified_hostfxr.txt"),
         &manifest,
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all \
-         sdk_host_verified::the_verified_list_is_the_graded_hostfxr",
+         sdk_host_verified::the_verified_list_is_the_graded_set",
     );
     if std::env::var_os("BORZOI_UPDATE_MANIFESTS").is_none() {
         assert_eq!(
@@ -95,14 +135,21 @@ fn the_verified_list_is_the_graded_hostfxr() {
     }
 }
 
-/// A candidate that fails the grading yields no list to write: here a
-/// stand-in that keeps each question's first answer.
+/// A candidate that fails the grading yields no list to write, wherever it
+/// stands among the candidates: here a stand-in that keeps each question's
+/// first answer, before and after a faithful one.
 #[test]
 fn a_candidate_that_fails_grading_yields_no_list() {
     let (_dir, dir) = scratch();
-    let memo = viewing(&dir, "memo");
-    let outcome = graded(&memo, "0.0.1");
-    assert!(matches!(outcome, Err(Failure::Mismatch(_))), "{outcome:?}");
+    let memo = ("0.0.1".to_owned(), viewing(&dir, "memo"));
+    let faithful = ("0.0.2".to_owned(), viewing(&dir, "faithful"));
+    for candidates in [[memo.clone(), faithful.clone()], [faithful, memo]] {
+        let outcome = graded(&candidates);
+        assert!(
+            matches!(&outcome, Err(Failure::Mismatch(what)) if what.starts_with("0.0.1: ")),
+            "{candidates:?}: {outcome:?}"
+        );
+    }
 }
 
 // ============================================================================
@@ -358,13 +405,22 @@ fn both(
 /// How P1 or P2 failed. Each holds what disagreed, which a failing test
 /// prints through `Debug`.
 #[derive(Debug)]
-#[expect(dead_code, reason = "the descriptions are read through Debug")]
 enum Failure {
     /// Two answers to one question differ, each an answer.
     Mismatch(String),
     /// Anything else: an `Err` on either side where the other differs, or
     /// a server that fell back or was spawned again.
     Other(String),
+}
+
+impl Failure {
+    /// The failure, naming the candidate `version` it was found in.
+    fn of(self, version: &str) -> Failure {
+        match self {
+            Failure::Mismatch(what) => Failure::Mismatch(format!("{version}: {what}")),
+            Failure::Other(what) => Failure::Other(format!("{version}: {what}")),
+        }
+    }
 }
 
 /// `ours` and `theirs` disagreeing, described by `what`: a mismatch where

@@ -16,8 +16,10 @@ fresh helper wherever it does not answer). The resident one forks for each
 call, except for a hostfxr version on `sdk_host/verified_hostfxr.txt`, which
 it calls in its own process: a version reaches that list only by being
 graded against fresh helpers (`tests/all/sdk_host_verified.rs`), and the
-list is exactly the devshell's version, so an SDK bump fails that test until
-the list is regenerated. Nothing makes
+list is exactly the versions of the flake's grading set
+(`nix/hostfxr-grading.nix`: the devshell's hostfxr and Microsoft's builds of
+the others, exported as `BORZOI_HOSTFXR_GRADING`), so an SDK bump or a change
+to that set fails that test until the list is regenerated. Nothing makes
 the call yet: SDK
 discovery's host cross-check (#1455) will. The root comes from the
 user's environment (`$DOTNET_ROOT`, else the first `PATH` entry holding an
