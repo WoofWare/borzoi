@@ -27,8 +27,8 @@ use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_msbuild::ItemKind;
 use borzoi_msbuild::observed::{self as msbuild_observed, EntryKind, Observer, ReadSet};
 use borzoi_sema::{
-    AbbreviationVisibility, AssemblyEnv, InferredProject, ProjectFile, ResolvedProject, SourceFile,
-    SyntaxRecovery,
+    AbbreviationVisibility, AssemblyEnv, InferredFile, InferredProject, ItemId, PrecedingGap,
+    ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
 use crate::assembly_cache::AssemblyCache;
@@ -2053,17 +2053,17 @@ impl SemanticState {
     /// earlier files contributed what they did before
     /// ([`borzoi_sema::infer_project_reusing`]).
     ///
-    /// `None` when the project cannot be resolved. The inferred project covers
-    /// the files up to `up_to_index` (clamped to the project), inferred from
-    /// the resolutions returned beside it; past them it claims nothing
-    /// ([`InferredPrefix::inferred`]).
+    /// `None` when the project cannot be resolved. The inference covers at
+    /// least the files up to `up_to_index` (clamped to the project), and is
+    /// read only where it is the inference of the resolved prefix returned
+    /// beside it ([`PrefixInference`]).
     pub fn inferred_prefix_for(
         &mut self,
         project: &Path,
         up_to_index: usize,
         workspace: &mut Workspace,
         docs: &Vfs,
-    ) -> Option<(Arc<ResolvedProject>, Arc<AssemblyEnv>, Arc<InferredProject>)> {
+    ) -> Option<InferredPrefix> {
         never_superseded(self.inferred_prefix_watched(
             project,
             up_to_index,
@@ -2071,7 +2071,6 @@ impl SemanticState {
             docs,
             &Watch::unwatched(),
         ))
-        .map(|InferredPrefix { prefix, inferred }| (prefix.resolved, prefix.env, inferred))
     }
 
     /// [`Self::inferred_prefix_for`], stopping at the checkpoints of
@@ -2106,7 +2105,7 @@ impl SemanticState {
             && cached.shared_prefix(resolved) >= want
         {
             let inferred = Arc::clone(cached);
-            return Ok(Some(InferredPrefix { prefix, inferred }));
+            return Ok(Some(InferredPrefix::new(prefix, inferred)));
         }
         // The files the resolved prefix was folded over: inference reads
         // each file's tree beside its resolution.
@@ -2137,7 +2136,14 @@ impl SemanticState {
         // Inference publishes its types into the env's type table, which the
         // cap bounds with the name table.
         self.drop_env_past_name_cap(&key, env);
-        Ok(Some(InferredPrefix { prefix, inferred }))
+        let inferred = InferredPrefix::new(prefix, inferred);
+        // A fresh fold infers every item of the resolved prefix.
+        assert_eq!(
+            inferred.inference.covered(),
+            inferred.prefix.resolved.len(),
+            "a fresh inference of the resolved prefix"
+        );
+        Ok(Some(inferred))
     }
 
     /// The [`ResolvedProject`] for `project` — the env-less view of
@@ -2969,23 +2975,89 @@ impl ResolvedPrefix {
 #[derive(Debug, Clone)]
 pub struct InferredPrefix {
     prefix: ResolvedPrefix,
-    inferred: Arc<InferredProject>,
+    inference: PrefixInference,
 }
 
 impl InferredPrefix {
+    /// `prefix` with `inferred` read where it is `prefix`'s inference
+    /// ([`PrefixInference`]). `inferred` must have been folded against
+    /// [`ResolvedPrefix::env`].
+    fn new(prefix: ResolvedPrefix, inferred: Arc<InferredProject>) -> Self {
+        let inference = PrefixInference::new(inferred, Arc::clone(&prefix.resolved));
+        InferredPrefix { prefix, inference }
+    }
+
     /// The resolved prefix this inference ran over.
     pub fn prefix(&self) -> &ResolvedPrefix {
         &self.prefix
     }
 
-    /// The inferred prefix. Each item up to the index
-    /// [`SemanticState::inferred_prefix_watched`] was asked for is inferred
-    /// from its resolution in [`ResolvedPrefix::resolved`], over
-    /// [`ResolvedPrefix::parses`]. Past that index it claims nothing: a
-    /// cached fold may cover fewer items than the resolved prefix, or more,
-    /// of another build of the parses, and nothing reads those (#1534).
-    pub fn inferred(&self) -> &Arc<InferredProject> {
-        &self.inferred
+    /// The inference of [`Self::prefix`]'s leading items.
+    pub fn inference(&self) -> &PrefixInference {
+        &self.inference
+    }
+}
+
+/// An inference fold, read only where it is the inference of a resolved
+/// prefix: item `i` below [`Self::covered`] was inferred from that prefix's
+/// own resolution of item `i`, as was every item before it, against the env
+/// it was resolved in ([`InferredProject::shared_prefix`]). Nothing past
+/// that is read: a cached fold may run deeper than the prefix, over another
+/// build of the items past it, or stop short of it.
+#[derive(Debug, Clone)]
+pub struct PrefixInference {
+    inferred: Arc<InferredProject>,
+    resolved: Arc<ResolvedProject>,
+    covered: usize,
+}
+
+impl PrefixInference {
+    /// `inferred`, read where it is `resolved`'s inference. `inferred` must
+    /// have been folded against the env `resolved` was: that is the one
+    /// input [`InferredProject::shared_prefix`] cannot compare.
+    fn new(inferred: Arc<InferredProject>, resolved: Arc<ResolvedProject>) -> Self {
+        let covered = inferred.shared_prefix(&resolved);
+        PrefixInference {
+            inferred,
+            resolved,
+            covered,
+        }
+    }
+
+    /// How many leading items of the resolved prefix this reads the
+    /// inference of.
+    pub fn covered(&self) -> usize {
+        self.covered
+    }
+
+    /// Item `idx`'s inference, or `None` for a signature slot or an
+    /// implementation that repeats an earlier one's identity
+    /// ([`InferredProject::file`]).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `idx` is not below [`Self::covered`].
+    pub fn file(&self, idx: usize) -> Option<&InferredFile> {
+        assert!(
+            idx < self.covered,
+            "item {idx} of an inference that covers {} items",
+            self.covered
+        );
+        self.inferred.file(idx)
+    }
+
+    /// The type a covered item published for its top-level value `id`
+    /// ([`InferredProject::item_type`]), and [`PrecedingGap::NotInferred`]
+    /// for a value no covered item declares.
+    pub fn item_type(&self, id: ItemId) -> Result<&Ty, PrecedingGap> {
+        if self.resolved.files()[..self.covered]
+            .iter()
+            .any(|file| file.owns_item(id))
+        {
+            self.inferred.item_type(id)
+        } else {
+            Err(PrecedingGap::NotInferred)
+        }
     }
 }
 
@@ -9466,15 +9538,21 @@ mod tests {
 
         // A cold fold builds a fresh env, so the warm fold is compared in the
         // cold one's table.
-        let assert_matches_cold =
-            |warm: &(Arc<ResolvedProject>, Arc<AssemblyEnv>, Arc<InferredProject>), docs: &Vfs| {
-                let mut ws = Workspace::default();
-                let mut sema = SemanticState::new();
-                let (_, cold_env, cold) = sema
-                    .inferred_prefix_for(&proj, 2, &mut ws, docs)
-                    .expect("cold fold");
-                assert_eq!(rekeyed_inference(&warm.2, &warm.1, &cold_env), *cold);
-            };
+        let assert_matches_cold = |warm: &InferredPrefix, docs: &Vfs| {
+            let mut ws = Workspace::default();
+            let mut sema = SemanticState::new();
+            let cold = sema
+                .inferred_prefix_for(&proj, 2, &mut ws, docs)
+                .expect("cold fold");
+            assert_eq!(
+                rekeyed_inference(
+                    &warm.inference.inferred,
+                    warm.prefix().env(),
+                    cold.prefix().env()
+                ),
+                *cold.inference.inferred
+            );
+        };
 
         docs.insert(a_uri.clone(), "module A\nlet x = (1)\n".to_string());
         let warm = sema
@@ -9650,10 +9728,10 @@ mod tests {
                 .resolved_project_and_env_for(&proj, &mut ws, &docs)
                 .expect("resolution");
             let resolved_entries = before.interned_count();
-            let (_, inferred_env, _) = sema
+            let inferred = sema
                 .inferred_prefix_for(&proj, 0, &mut ws, &docs)
                 .expect("inference");
-            let inferred_entries = inferred_env.interned_count();
+            let inferred_entries = inferred.prefix().env().interned_count();
             let (_, after) = sema
                 .resolved_project_and_env_for(&proj, &mut ws, &docs)
                 .expect("resolution again");
@@ -9753,9 +9831,10 @@ mod tests {
             docs,
             ..
         } = &mut state;
-        let (resolved, _, inferred) = semantic
+        let inferred = semantic
             .inferred_prefix_for(&root.join("P.fsproj"), 0, workspace, docs)
             .expect("the project folds");
+        let resolved = inferred.prefix().resolved();
         let at = |needle: &str| src.find(needle).unwrap() + 2;
         assert!(matches!(
             crate::handlers::smallest_resolution_at(resolved.file(0), at("String")),
@@ -9766,7 +9845,7 @@ mod tests {
             Some(Resolution::Deferred(_))
         ));
         assert!(matches!(
-            inferred.file(0).and_then(|file| {
+            inferred.inference().file(0).and_then(|file| {
                 crate::handlers::smallest_member_resolution_with_range(file, at("Length"))
             }),
             Some((_, Resolution::Member { .. }))

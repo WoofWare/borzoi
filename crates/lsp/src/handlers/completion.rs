@@ -41,13 +41,12 @@ use borzoi_cst::syntax::{
     SyntaxKind, SyntaxNode, SyntaxToken,
 };
 use borzoi_sema::FcsRange as _;
-use borzoi_sema::{
-    AssemblyEnv, InferredFile, InferredProject, Resolution, ResolvedFile, Ty, TyKind,
-};
+use borzoi_sema::{AssemblyEnv, InferredFile, Resolution, ResolvedFile, Ty, TyKind};
 use lsp_types::{CompletionItem, CompletionParams, CompletionResponse, Position};
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
+use crate::semantic::PrefixInference;
 use crate::server::State;
 
 /// Run the completion handler. Returns member candidates for a `recv.`
@@ -142,7 +141,7 @@ fn member_candidates(
         &access,
         inference.resolution().file(),
         inferred,
-        inference.inferred_project(),
+        inference.inference(),
     )
     .and_then(|recv_ty| members_of(inference.env(), &recv_ty))
     .map(|names| names.into_iter().map(str::to_string).collect()))
@@ -283,7 +282,7 @@ fn receiver_type(
     access: &Access,
     file: &ResolvedFile,
     inferred: &InferredFile,
-    project: &InferredProject,
+    project: &PrefixInference,
 ) -> Option<Ty> {
     if let Some(ty) = inferred.receiver_type_at(access.dot.fcs_range()) {
         return Some(*ty);

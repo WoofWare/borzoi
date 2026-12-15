@@ -35,8 +35,8 @@ use std::sync::Arc;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
 use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
-    AssemblyEnv, InferredFile, InferredProject, ProjectItems, Resolution, ResolvedFile,
-    ResolvedProject, SyntaxRecovery, resolve_file,
+    AssemblyEnv, InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject,
+    SyntaxRecovery, resolve_file,
 };
 use lsp_types::{Location, ReferenceParams, Uri};
 
@@ -48,7 +48,7 @@ use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::position::LineIndex;
 use crate::position::position_to_offset;
-use crate::semantic::ProjectParses;
+use crate::semantic::{PrefixInference, ProjectParses};
 use crate::server::State;
 use crate::vfs::Vfs;
 
@@ -156,16 +156,16 @@ struct ProjectFold {
     /// `Some` where the answer read inference: every item inferred, against
     /// the env `resolved` ran against (the two are one
     /// [`crate::semantic::SemanticState::inferred_prefix_watched`] fold).
-    inferred: Option<Arc<InferredProject>>,
+    inferred: Option<PrefixInference>,
     parses: ProjectParses,
 }
 
 impl ProjectFold {
     /// Inference's record of item `idx`, where the answer read inference and
-    /// inference has one ([`InferredProject::file`]).
+    /// inference has one ([`PrefixInference::file`]).
     fn inferred_file(&self, idx: usize) -> Option<&InferredFile> {
         self.inferred
-            .as_deref()
+            .as_ref()
             .and_then(|inferred| inferred.file(idx))
     }
 }
@@ -247,7 +247,7 @@ fn project_references(
         };
         ProjectFold {
             resolved: Arc::clone(inferred.prefix().resolved()),
-            inferred: Some(Arc::clone(inferred.inferred())),
+            inferred: Some(inferred.inference().clone()),
             parses: inferred.prefix().parses().clone(),
         }
     } else {

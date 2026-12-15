@@ -30,11 +30,10 @@ use std::sync::Arc;
 
 use borzoi_cst::syntax::TextRange;
 use borzoi_sema::{
-    AssemblyEnv, InferredFile, InferredProject, ProjectFile, ResolvedFile, ResolvedProject,
-    SemanticClass,
+    AssemblyEnv, InferredFile, ProjectFile, ResolvedFile, ResolvedProject, SemanticClass,
 };
 
-use super::{InferredPrefix, ProjectParses, ResolvedPrefix, SemanticState};
+use super::{InferredPrefix, PrefixInference, ProjectParses, ResolvedPrefix, SemanticState};
 use crate::inbox::{Superseded, Watch};
 use crate::vfs::Vfs;
 use crate::workspace::Workspace;
@@ -128,7 +127,7 @@ impl FileResolution {
 #[derive(Debug, Clone)]
 pub struct FileInference {
     resolution: FileResolution,
-    inferred: Arc<InferredProject>,
+    inference: PrefixInference,
 }
 
 impl FileInference {
@@ -145,15 +144,15 @@ impl FileInference {
     }
 
     /// The located item's inference, or `None` where inference has none for
-    /// it ([`InferredProject::file`]).
+    /// it ([`PrefixInference::file`]).
     pub fn inferred_file(&self) -> Option<&InferredFile> {
-        self.inferred.file(self.resolution.idx)
+        self.inference.file(self.resolution.idx)
     }
 
     /// The inferred prefix, for a reader of what an earlier item published
-    /// ([`InferredProject::item_type`]).
-    pub fn inferred_project(&self) -> &InferredProject {
-        &self.inferred
+    /// ([`PrefixInference::item_type`]).
+    pub fn inference(&self) -> &PrefixInference {
+        &self.inference
     }
 }
 
@@ -208,7 +207,7 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileInference>, Superseded> {
-        let Some(InferredPrefix { prefix, inferred }) =
+        let Some(InferredPrefix { prefix, inference }) =
             self.inferred_prefix_watched(&located.project, located.idx, workspace, docs, watch)?
         else {
             return Ok(None);
@@ -216,7 +215,7 @@ impl SemanticState {
         Ok(
             FileResolution::of(located, prefix).map(|resolution| FileInference {
                 resolution,
-                inferred,
+                inference,
             }),
         )
     }
@@ -443,6 +442,15 @@ mod tests {
         format!("<Project><ItemGroup>{items}</ItemGroup></Project>")
     }
 
+    /// The handle of every item `resolved`'s files export.
+    fn exports_of(resolved: &borzoi_sema::ResolvedProject) -> Vec<borzoi_sema::ItemId> {
+        resolved
+            .files()
+            .iter()
+            .flat_map(|file| file.exports().iter().map(borzoi_sema::ExportedItem::id))
+            .collect()
+    }
+
     /// What moves between locating an item and folding for it.
     #[derive(Debug, Clone, PartialEq, Eq)]
     enum Move {
@@ -613,11 +621,15 @@ mod tests {
     /// fold of one Compile list, whatever list the evaluation gives next or
     /// whichever item's text is rewritten, each later fold, cached or not,
     /// covers what was asked of it and equals a fold of its own parses, and
-    /// each later inference, asked at a depth of its own, is the inference of
-    /// its resolved prefix over those parses up to that depth (past it an
-    /// inference claims nothing: #1534). Exhaustive over the moves of
-    /// [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`] and every
-    /// depth asked before and after.
+    /// each later inference, asked at a depth of its own, covers that depth,
+    /// and every item and value type it hands out is the inference of its
+    /// resolved prefix over those parses
+    /// ([`crate::semantic::PrefixInference`]): an item past what it covers
+    /// is not read, and a value no covered item declares is not inferred,
+    /// even where the cached fold holds another build's. Exhaustive over the
+    /// moves of [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`],
+    /// every depth asked before and after, and every value either fold
+    /// declares.
     #[test]
     fn a_prefix_is_the_fold_of_the_parses_it_carries() {
         use crate::inbox::Watch;
@@ -646,6 +658,8 @@ mod tests {
             .flat_map(|(first, second)| depths.into_iter().map(move |third| (first, second, third)))
             .collect();
         let mut checked = 0;
+        let (mut deeper, mut shorter, mut typed) = (0, 0, 0);
+        let mut failures = Vec::new();
         for before in lists.iter().filter(|list| !list.is_empty()) {
             let moves = lists
                 .iter()
@@ -662,9 +676,13 @@ mod tests {
                     let mut workspace = Workspace::default();
                     let mut sema = SemanticState::new();
                     let docs = Vfs::new();
-                    sema.inferred_prefix_watched(&proj, first, &mut workspace, &docs, &watch)
-                        .expect("unwatched")
-                        .expect("a first fold");
+                    let first_ids = exports_of(
+                        sema.inferred_prefix_watched(&proj, first, &mut workspace, &docs, &watch)
+                            .expect("unwatched")
+                            .expect("a first fold")
+                            .prefix()
+                            .resolved(),
+                    );
                     if let Some(after) = &after {
                         write(&proj, &race_fsproj(after));
                         workspace.drop_every_evaluation();
@@ -705,22 +723,72 @@ mod tests {
                         prefix.env(),
                     );
                     let asked = third.saturating_add(1).min(prefix.parses().len());
-                    assert!(
-                        inferred.inferred().len() >= asked,
-                        "{case}: the inference covers the depth asked"
-                    );
-                    for idx in 0..asked {
-                        assert_eq!(
-                            inferred.inferred().file(idx),
-                            oracle.file(idx),
-                            "{case}: item {idx}"
-                        );
+                    let inference = inferred.inference();
+                    let covered = inference.covered();
+                    if covered < asked || covered > prefix.resolved().len() {
+                        failures.push(format!(
+                            "{case}: covers {covered} items, asked {asked} of {}",
+                            prefix.resolved().len()
+                        ));
                     }
+                    for idx in 0..covered {
+                        if inference.file(idx) != oracle.file(idx) {
+                            failures.push(format!("{case}: item {idx}"));
+                        }
+                    }
+                    // Past what it covers, an item is refused, not read as
+                    // having no inference.
+                    let past = covered..inference.inferred.len().max(prefix.resolved().len());
+                    for idx in past {
+                        let read =
+                            borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+                                inference.file(idx).is_some()
+                            });
+                        if read.is_ok() {
+                            failures.push(format!("{case}: item {idx}, past {covered}, read"));
+                        }
+                    }
+                    // Every value either fold declares, the first's included,
+                    // whose handles may name another build's items.
+                    for id in first_ids
+                        .iter()
+                        .chain(&exports_of(prefix.resolved()))
+                        .copied()
+                    {
+                        let owner = prefix
+                            .resolved()
+                            .files()
+                            .iter()
+                            .position(|f| f.owns_item(id));
+                        let expected = match owner {
+                            Some(owner) if owner < covered => oracle.item_type(id),
+                            _ => Err(borzoi_sema::PrecedingGap::NotInferred),
+                        };
+                        typed += usize::from(expected.is_ok());
+                        if inference.item_type(id) != expected {
+                            failures.push(format!("{case}: the type of {id:?}"));
+                        }
+                    }
+                    // The fold read holds items past what is read of it, or
+                    // stops short of the resolved prefix.
+                    deeper += usize::from(inference.inferred.len() > covered);
+                    shorter += usize::from(covered < prefix.resolved().len());
                     checked += 1;
                 }
             }
         }
         restore();
         assert!(checked > 0);
+        // Both hazards are reached, and some value is typed.
+        assert!(
+            deeper > 0 && shorter > 0 && typed > 0,
+            "deeper {deeper}, shorter {shorter}, typed {typed}"
+        );
+        assert!(
+            failures.is_empty(),
+            "{} failures, e.g.\n{}",
+            failures.len(),
+            failures[..failures.len().min(10)].join("\n")
+        );
     }
 }
