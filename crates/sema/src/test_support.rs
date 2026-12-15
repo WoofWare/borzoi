@@ -141,6 +141,7 @@ pub fn extension_named_in_namespace(
 
 pub mod binder_completeness;
 pub mod entity_placement;
+pub mod fold_field;
 pub mod inference_demand;
 pub mod names;
 

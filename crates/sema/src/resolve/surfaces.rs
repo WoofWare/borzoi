@@ -16,7 +16,7 @@
 
 use std::sync::Arc;
 
-use super::model::{FileSurface, ResolvedFile, item_def_in};
+use super::model::{FileSurface, FoldComparison, ResolvedFile, item_def_in};
 use super::{FoldOutput, FoldSlot, FoldState, ProjectFile, fold, signature_partners};
 use crate::AssemblyEnv;
 use crate::def::Def;
@@ -185,7 +185,7 @@ pub fn resolve_project_surfaces_incremental(
     assemblies: &AssemblyEnv,
 ) -> (ProjectSurfaces, Vec<bool>) {
     let folded = fold(
-        Some((prev_files, &prev.files)),
+        Some((prev_files, &prev.files, FoldComparison::EveryField)),
         new_files,
         horizon,
         assemblies,

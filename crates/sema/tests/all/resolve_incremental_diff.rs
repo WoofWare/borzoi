@@ -40,6 +40,9 @@ use std::sync::Arc;
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_sema::test_support::fold_field::{
+    FoldField, resolve_project_files_prefix_incremental_all_but,
+};
 use borzoi_sema::{
     AssemblyEnv, ProjectFile, Resolution, SourceFile, SyntaxRecovery, qualified_names,
     resolve_project, resolve_project_files, resolve_project_files_incremental,
@@ -60,7 +63,7 @@ use crate::common::edit_script::{
 /// for — a property that only ever recomputed everything would still satisfy
 /// `incremental ≡ batch` vacuously.
 #[derive(Debug, Default, Clone, Copy)]
-struct Tally {
+pub(crate) struct Tally {
     /// Edit steps folded incrementally.
     steps: usize,
     /// Steps at which at least one file was reused verbatim.
@@ -115,6 +118,10 @@ fn compile_list(
         .collect()
 }
 
+/// The seeds of [`generator_exercises_suffix_reuse`]'s scenarios
+/// ([`seeded_tape`]), which `fold_field_census.rs` folds too.
+pub(crate) const SEEDS: std::ops::Range<u64> = 0..3000;
+
 /// Fold `scenario`'s snapshots incrementally and assert each step equals a cold
 /// fold. Files whose source text is unchanged between snapshots are reused as
 /// the *same* parse-tree instance (a clone), so the incremental fold's identity
@@ -123,7 +130,14 @@ fn compile_list(
 /// would make the incremental fold silently degenerate to the cold fold and the
 /// test vacuous. Returns a [`Tally`] of the reuse observed so a caller can assert
 /// the reuse path is genuinely exercised.
-fn check(scenario: &Scenario) -> Result<Tally, TestCaseError> {
+///
+/// The incremental fold is [`resolve_project_files_incremental`], or, with
+/// `skipped`, the fold that leaves that [`FoldField`] out of its reuse
+/// comparison, as `fold_field_census.rs` runs it.
+pub(crate) fn check(
+    scenario: &Scenario,
+    skipped: Option<FoldField>,
+) -> Result<Tally, TestCaseError> {
     let env = AssemblyEnv::default();
     let snaps = &scenario.snapshots;
 
@@ -138,8 +152,17 @@ fn check(scenario: &Scenario) -> Result<Tally, TestCaseError> {
         // hit), fresh-parse where it changed.
         let new_files = compile_list(paths, sources, Some((&prev_sources, &prev_files)));
 
-        let (incr, reused) =
-            resolve_project_files_incremental(&prev_files, &prev, &new_files, &env);
+        let (incr, reused) = match skipped {
+            None => resolve_project_files_incremental(&prev_files, &prev, &new_files, &env),
+            Some(field) => resolve_project_files_prefix_incremental_all_but(
+                &prev_files,
+                &prev,
+                &new_files,
+                new_files.len(),
+                &env,
+                field,
+            ),
+        };
         let cold = resolve_project_files(&new_files, &env);
 
         if incr != cold {
@@ -259,7 +282,7 @@ proptest! {
     /// forward as the next `prev`.
     #[test]
     fn incremental_equals_batch(nums in prop::collection::vec(any::<u32>(), 0..96)) {
-        check(&generate(nums))?;
+        check(&generate(nums), None)?;
     }
 
     /// A **prefix fold is a prefix of the full fold**: resolving `files[..m]`
@@ -317,9 +340,9 @@ proptest! {
 #[test]
 fn generator_exercises_suffix_reuse() {
     let mut total = Tally::default();
-    for seed in 0..3000u64 {
+    for seed in SEEDS {
         let scenario = generate(seeded_tape(seed));
-        let t = check(&scenario).expect("incremental == batch over the seeded scenarios");
+        let t = check(&scenario, None).expect("incremental == batch over the seeded scenarios");
         total.add(t);
     }
     assert!(total.steps > 0, "no edit steps were folded");
@@ -364,7 +387,7 @@ struct HeaderEdit {
 #[test]
 fn generator_changes_every_header_form() {
     let mut seen: std::collections::HashMap<HeaderEdit, usize> = std::collections::HashMap::new();
-    for seed in 0..3000u64 {
+    for seed in SEEDS {
         let scenario = generate(seeded_tape(seed));
         for (k, pair) in scenario.models.windows(2).enumerate() {
             let after_sources = &scenario.snapshots[k + 1];
