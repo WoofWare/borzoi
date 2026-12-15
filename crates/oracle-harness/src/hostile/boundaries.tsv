@@ -125,6 +125,7 @@ crates/lsp/src/sdk_discovery/tests.rs	pending	3
 crates/lsp/src/sdk_host/serve/tests.rs	not-applicable	an in-memory codec: its generators are paths and field bytes (short and arbitrary, or at the path limit's edge), recorded answers and reasons of any length, cuts and extensions, and arbitrary byte strings, graded against the encoders that produce them and HostfxrPath::parse; no name, file, environment or process boundary is crossed
 crates/lsp/src/sdk_host/tests.rs	draws	hostfxr_listing_names=name
 crates/lsp/src/semantic.rs	pending	3
+crates/lsp/src/semantic/file_folds.rs	not-applicable	the race it drives is a project's parses rebuilt between locating an item and folding for it, crossed exhaustively over every Compile list of distinct items from a closed three-file table, every list the evaluation may give next, each item's text rewritten, both folds and every fold depth, each answer held to a fold of the parses it was located in; what moves is which build of the parses a fold ran over, which no hostile value spells, and how the file system shows a rewrite is the Vfs's (crates/lsp/src/vfs/tests.rs); its path-spelling grid draws from a closed table of case, . and .. spellings that ProjectParses::index_of decides
 crates/lsp/src/server.rs	draws	uri_classifier_names=name
 crates/lsp/src/uri.rs	pending	3
 crates/lsp/src/uri/reread_tests.rs	not-applicable	its inputs are URL strings, a grammar no hostile kind describes; the file names a file: URI carries are the inputs of crates/lsp/src/uri.rs's own generators

@@ -7,12 +7,14 @@
 //! by locating a path in its owning project's parses, and each fold is made
 //! only from a [`LocatedFile`] and sized to its index.
 //!
-//! Not claimed: that the fold ran over the parses the index was found in.
-//! The fold entry points confirm the project's cached parses again
+//! A fold is read only at an index found in the parses it ran over. The fold
+//! entry points confirm the project's cached parses again
 //! (`SemanticState::validate_cached_fold`) and rebuild them if they moved, so
-//! a Compile list that changed between locating and folding leaves the index
-//! naming another item, or none (#1513). The handlers locate and fold within
-//! one request; nothing here detects such a change.
+//! the parses a fold ran over ([`ResolvedPrefix::parses`]) can be a later
+//! build than the [`LocatedFile`]'s, with another Compile list or other
+//! texts. A stage is made only from a fold over the very parses the item was
+//! located in ([`ProjectParses::is_same_build`]), and otherwise the entry
+//! point answers `None`, as for a project it cannot fold.
 //!
 //! Each fold keeps the env it ran against beside it. The handles a fold
 //! records (`EntityHandle`, `MemberIndex`) index into that env and no other,
@@ -32,7 +34,7 @@ use borzoi_sema::{
     SemanticClass,
 };
 
-use super::{ProjectParses, SemanticState};
+use super::{InferredPrefix, ProjectParses, ResolvedPrefix, SemanticState};
 use crate::inbox::{Superseded, Watch};
 use crate::vfs::Vfs;
 use crate::workspace::Workspace;
@@ -181,7 +183,9 @@ impl SemanticState {
     /// The Compile prefix up to `located`, resolved, with its env
     /// ([`Self::resolved_prefix_and_env_watched`]). F# is order-sensitive, so
     /// the item's resolution, and any earlier item's binder it resolves to,
-    /// lie in that prefix; the suffix is not folded.
+    /// lie in that prefix; the suffix is not folded. `None` when the project
+    /// cannot be folded, or when the fold ran over parses rebuilt since
+    /// `located` was found in them ([`ProjectParses::is_same_build`]).
     pub fn file_resolution_watched(
         &mut self,
         located: &LocatedFile,
@@ -189,25 +193,14 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileResolution>, Superseded> {
-        let Some((resolved, env)) = self.resolved_prefix_and_env_watched(
-            &located.project,
-            located.idx,
-            workspace,
-            docs,
-            watch,
-        )?
-        else {
-            return Ok(None);
-        };
-        Ok(Some(FileResolution {
-            resolved,
-            env,
-            idx: located.idx,
-        }))
+        Ok(self
+            .resolved_prefix_and_env_watched(&located.project, located.idx, workspace, docs, watch)?
+            .and_then(|prefix| FileResolution::of(located, prefix)))
     }
 
     /// The Compile prefix up to `located`, resolved and inferred, with the env
-    /// both ran against ([`Self::inferred_prefix_watched`]).
+    /// both ran against ([`Self::inferred_prefix_watched`]). `None` as for
+    /// [`Self::file_resolution_watched`].
     pub fn file_inference_watched(
         &mut self,
         located: &LocatedFile,
@@ -215,19 +208,46 @@ impl SemanticState {
         docs: &Vfs,
         watch: &Watch,
     ) -> Result<Option<FileInference>, Superseded> {
-        let Some((resolved, env, inferred)) =
+        let Some(InferredPrefix { prefix, inferred }) =
             self.inferred_prefix_watched(&located.project, located.idx, workspace, docs, watch)?
         else {
             return Ok(None);
         };
-        Ok(Some(FileInference {
-            resolution: FileResolution {
-                resolved,
-                env,
-                idx: located.idx,
-            },
-            inferred,
-        }))
+        Ok(
+            FileResolution::of(located, prefix).map(|resolution| FileInference {
+                resolution,
+                inferred,
+            }),
+        )
+    }
+}
+
+impl FileResolution {
+    /// `located`'s resolution in `prefix`, or `None` when `prefix` was folded
+    /// over parses other than those `located` was found in: its index there
+    /// may name another item, or none.
+    fn of(located: &LocatedFile, prefix: ResolvedPrefix) -> Option<Self> {
+        if !prefix.parses.is_same_build(&located.parses) {
+            tracing::debug!(
+                project = %located.project.display(),
+                "the project's parses were rebuilt between locating an item and folding for it; \
+                 answering nothing"
+            );
+            return None;
+        }
+        // A fold covers at least the prefix it was asked for, up to the
+        // parses' length, and the index is one of these parses' items.
+        assert!(
+            prefix.resolved.len() > located.idx,
+            "a fold of {} files for item {}",
+            prefix.resolved.len(),
+            located.idx
+        );
+        Some(FileResolution {
+            resolved: prefix.resolved,
+            env: prefix.env,
+            idx: located.idx,
+        })
     }
 }
 
@@ -384,5 +404,323 @@ mod tests {
             assert_eq!(&**located.text(), format!("// item {idx}\n"));
         }
         assert!(LocatedFile::locate(project, &parses, Path::new("/proj/D.fs")).is_none());
+    }
+
+    /// The files [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`]
+    /// draws Compile lists from. Each reads the ones before it, so where an
+    /// item resolves to depends on what precedes it, and no two items
+    /// resolve alike.
+    const RACE_FILES: [(&str, &str); 3] = [
+        ("A.fs", "module A\nlet a = 1\n"),
+        ("B.fs", "module B\nlet b = A.a\n"),
+        ("C.fs", "module C\nlet c = B.b\nlet d = A.a\nlet e = c\n"),
+    ];
+
+    /// Every list of distinct items of [`RACE_FILES`], the empty one
+    /// included, in every order.
+    fn every_distinct_list() -> Vec<Vec<&'static str>> {
+        fn extend(list: Vec<&'static str>, out: &mut Vec<Vec<&'static str>>) {
+            out.push(list.clone());
+            for (name, _) in RACE_FILES {
+                if !list.contains(&name) {
+                    let mut longer = list.clone();
+                    longer.push(name);
+                    extend(longer, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        extend(Vec::new(), &mut out);
+        out
+    }
+
+    /// An SDK-less project compiling `items` in order.
+    fn race_fsproj(items: &[&str]) -> String {
+        let items: String = items
+            .iter()
+            .map(|item| format!("<Compile Include=\"{item}\" />"))
+            .collect();
+        format!("<Project><ItemGroup>{items}</ItemGroup></Project>")
+    }
+
+    /// What moves between locating an item and folding for it.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum Move {
+        /// The project's evaluation is run again and gives this Compile
+        /// list, which may be the one it gave.
+        Compile(Vec<&'static str>),
+        /// The located item's text is rewritten.
+        Text,
+    }
+
+    /// Which fold a handler asks for.
+    #[derive(Debug, Clone, Copy)]
+    enum Fold {
+        Resolution,
+        Inference,
+    }
+
+    /// A handler locates its file, then asks for a fold
+    /// ([`SemanticState::file_resolution_watched`],
+    /// [`SemanticState::file_inference_watched`]); between the two the
+    /// project's parses may be rebuilt (#1513). Whatever moved in between,
+    /// an answer is the located item's, read from a fold over the very parses
+    /// it was located in: the fold covers its index, and the item's resolution
+    /// and inference there are those of a fold of the located parses. Every
+    /// move rebuilds the parses, a fold over the rebuilt ones answers nothing,
+    /// whatever it would have resolved, and an unmoved project answers.
+    ///
+    /// Exhaustive over every Compile list of distinct items of
+    /// [`RACE_FILES`], every item of it located, every list the evaluation
+    /// may give next (shorter, longer, reordered, other items, the same) or
+    /// the item's text rewritten, and both folds.
+    #[test]
+    fn a_fold_answers_at_the_index_of_the_parses_it_ran_over() {
+        use crate::inbox::Watch;
+        use crate::semantic::SemanticState;
+        use crate::vfs::Vfs;
+        use crate::workspace::Workspace;
+        use std::collections::BTreeMap;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let proj = root.join("P.fsproj");
+        let write = |path: &Path, text: &str| std::fs::write(path, text).unwrap();
+        for (name, text) in RACE_FILES {
+            write(&root.join(name), text);
+        }
+        let watch = Watch::unwatched();
+        let lists = every_distinct_list();
+        let mut answered = 0;
+        let mut failures: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for before in lists.iter().filter(|list| !list.is_empty()) {
+            let moves = lists.iter().cloned().map(Move::Compile).chain([Move::Text]);
+            for change in moves {
+                for (at, located_name) in before.iter().enumerate() {
+                    for fold in [Fold::Resolution, Fold::Inference] {
+                        let case = format!("{before:?} -> {change:?}, {located_name}, {fold:?}");
+                        let located_path = root.join(located_name);
+                        write(&proj, &race_fsproj(before));
+                        let mut workspace = Workspace::default();
+                        let mut sema = SemanticState::new();
+                        let docs = Vfs::new();
+                        let located = sema
+                            .locate_file_watched(&located_path, &mut workspace, &docs, &watch)
+                            .expect("unwatched")
+                            .expect("an item of the project");
+                        assert_eq!(located.index(), at, "{case}");
+                        match &change {
+                            Move::Compile(after) => {
+                                write(&proj, &race_fsproj(after));
+                                workspace.drop_every_evaluation();
+                            }
+                            Move::Text => write(&located_path, "module Z\nlet z = 0\n"),
+                        }
+                        let unchanged = change == Move::Compile(before.clone());
+                        let idx = located.index();
+                        let oracle = |env: &borzoi_sema::AssemblyEnv| {
+                            borzoi_sema::resolve_project_files_prefix(
+                                located.parses().files(),
+                                idx + 1,
+                                env,
+                            )
+                        };
+                        let mut some = false;
+                        let failure = match fold {
+                            Fold::Resolution => match sema
+                                .file_resolution_watched(&located, &mut workspace, &docs, &watch)
+                                .expect("unwatched")
+                            {
+                                None => unchanged.then_some("unchanged, and withheld"),
+                                Some(answer) if answer.project().len() <= idx => {
+                                    Some("the fold does not cover the index")
+                                }
+                                Some(answer) => {
+                                    some = true;
+                                    answered += 1;
+                                    (*answer.file() != *oracle(answer.env()).file(idx))
+                                        .then_some("another item's resolution")
+                                }
+                            },
+                            Fold::Inference => match sema
+                                .file_inference_watched(&located, &mut workspace, &docs, &watch)
+                                .expect("unwatched")
+                            {
+                                None => unchanged.then_some("unchanged, and withheld"),
+                                Some(answer) if answer.resolution().project().len() <= idx => {
+                                    Some("the fold does not cover the index")
+                                }
+                                Some(answer) => {
+                                    some = true;
+                                    answered += 1;
+                                    let resolved = oracle(answer.env());
+                                    let inferred = borzoi_sema::infer_project(
+                                        located.parses().files(),
+                                        &resolved,
+                                        answer.env(),
+                                    );
+                                    if *answer.resolution().file() != *resolved.file(idx) {
+                                        Some("another item's resolution")
+                                    } else if answer.inferred_file() != inferred.file(idx) {
+                                        Some("another item's inference")
+                                    } else {
+                                        None
+                                    }
+                                }
+                            },
+                        };
+                        // The fold left the parses it ran over cached: whether
+                        // they are the located build is what the answer
+                        // turns on, whatever the two builds resolve to.
+                        let rebuilt = !sema
+                            .project_parses
+                            .get(&crate::semantic::ProjectId::new(&proj))
+                            .is_some_and(|cached| cached.parses.is_same_build(located.parses()));
+                        let failure = failure.or(match (unchanged, rebuilt, some) {
+                            (true, true, _) => Some("unchanged, and the parses rebuilt"),
+                            (false, false, _) => Some("moved, and the parses kept"),
+                            (false, true, true) => Some("a fold over rebuilt parses answered"),
+                            _ => None,
+                        });
+                        if let Some(failure) = failure {
+                            failures.entry(failure.to_owned()).or_default().push(case);
+                        }
+                        if change == Move::Text {
+                            write(
+                                &located_path,
+                                RACE_FILES
+                                    .iter()
+                                    .find(|(name, _)| name == located_name)
+                                    .unwrap()
+                                    .1,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert!(answered > 0, "no case answered");
+        let summary: Vec<String> = failures
+            .iter()
+            .map(|(failure, cases)| format!("{failure}: {} cases, e.g. {}", cases.len(), cases[0]))
+            .collect();
+        assert!(failures.is_empty(), "{}", summary.join("\n"));
+    }
+
+    /// A fold's prefix is the fold of the parses it carries
+    /// ([`crate::semantic::ResolvedPrefix::parses`]), which is what lets a
+    /// reader find an item's index there (find-references does): after a
+    /// fold of one Compile list, whatever list the evaluation gives next or
+    /// whichever item's text is rewritten, each later fold, cached or not,
+    /// covers what was asked of it and equals a fold of its own parses, and
+    /// each later inference, asked at a depth of its own, is the inference of
+    /// its resolved prefix over those parses up to that depth (past it an
+    /// inference claims nothing: #1534). Exhaustive over the moves of
+    /// [`a_fold_answers_at_the_index_of_the_parses_it_ran_over`] and every
+    /// depth asked before and after.
+    #[test]
+    fn a_prefix_is_the_fold_of_the_parses_it_carries() {
+        use crate::inbox::Watch;
+        use crate::semantic::SemanticState;
+        use crate::vfs::Vfs;
+        use crate::workspace::Workspace;
+
+        let tmp = tempfile::TempDir::new().unwrap();
+        let root = tmp.path();
+        let proj = root.join("P.fsproj");
+        let write = |path: &Path, text: &str| std::fs::write(path, text).unwrap();
+        let restore = || {
+            for (name, text) in RACE_FILES {
+                write(&root.join(name), text);
+            }
+        };
+        let watch = Watch::unwatched();
+        let lists = every_distinct_list();
+        // The depth of the first fold, of the second, and of the inference
+        // after it.
+        // Every index of a three-item project, and the whole project.
+        let depths = [0, 1, 2, usize::MAX];
+        let depth_triples: Vec<(usize, usize, usize)> = depths
+            .into_iter()
+            .flat_map(|first| depths.into_iter().map(move |second| (first, second)))
+            .flat_map(|(first, second)| depths.into_iter().map(move |third| (first, second, third)))
+            .collect();
+        let mut checked = 0;
+        for before in lists.iter().filter(|list| !list.is_empty()) {
+            let moves = lists
+                .iter()
+                .cloned()
+                .map(|after| (Some(after), None))
+                .chain(before.iter().map(|name| (None, Some(*name))));
+            for (after, rewritten) in moves {
+                for &(first, second, third) in &depth_triples {
+                    let case = format!(
+                        "{before:?} -> {after:?} / {rewritten:?} rewritten, depths {first} then {second}, inferred at {third}"
+                    );
+                    restore();
+                    write(&proj, &race_fsproj(before));
+                    let mut workspace = Workspace::default();
+                    let mut sema = SemanticState::new();
+                    let docs = Vfs::new();
+                    sema.inferred_prefix_watched(&proj, first, &mut workspace, &docs, &watch)
+                        .expect("unwatched")
+                        .expect("a first fold");
+                    if let Some(after) = &after {
+                        write(&proj, &race_fsproj(after));
+                        workspace.drop_every_evaluation();
+                    }
+                    if let Some(name) = rewritten {
+                        write(&root.join(name), "module Z\nlet z = 0\n");
+                    }
+                    let resolved = sema
+                        .resolved_prefix_and_env_watched(
+                            &proj,
+                            second,
+                            &mut workspace,
+                            &docs,
+                            &watch,
+                        )
+                        .expect("unwatched")
+                        .expect("a second fold");
+                    let inferred = sema
+                        .inferred_prefix_watched(&proj, third, &mut workspace, &docs, &watch)
+                        .expect("unwatched")
+                        .expect("a second inference");
+                    for (prefix, depth) in [(&resolved, second), (inferred.prefix(), third)] {
+                        let files = prefix.parses().files();
+                        let len = prefix.resolved().len();
+                        assert!(
+                            len <= files.len() && len >= depth.saturating_add(1).min(files.len()),
+                            "{case}: {len} of {} files",
+                            files.len()
+                        );
+                        let oracle =
+                            borzoi_sema::resolve_project_files_prefix(files, len, prefix.env());
+                        assert_eq!(**prefix.resolved(), oracle, "{case}");
+                    }
+                    let prefix = inferred.prefix();
+                    let oracle = borzoi_sema::infer_project(
+                        prefix.parses().files(),
+                        prefix.resolved(),
+                        prefix.env(),
+                    );
+                    let asked = third.saturating_add(1).min(prefix.parses().len());
+                    assert!(
+                        inferred.inferred().len() >= asked,
+                        "{case}: the inference covers the depth asked"
+                    );
+                    for idx in 0..asked {
+                        assert_eq!(
+                            inferred.inferred().file(idx),
+                            oracle.file(idx),
+                            "{case}: item {idx}"
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+        restore();
+        assert!(checked > 0);
     }
 }
