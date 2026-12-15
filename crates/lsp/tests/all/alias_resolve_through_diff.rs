@@ -849,8 +849,13 @@ fn render_ours(env: &AssemblyEnv, res: Resolution) -> String {
 
 /// Whether our served `res` names exactly FCS's record `u`: the same
 /// assembly, full name (or the structural declaration our resolution
-/// certifies), and kind.
-fn agrees(env: &AssemblyEnv, rf: &ResolvedFile, res: Resolution, u: &NormalisedProjectUse) -> bool {
+/// certifies), and kind. `served_precedence_abutting_grid` grades by it too.
+pub(crate) fn agrees(
+    env: &AssemblyEnv,
+    rf: &ResolvedFile,
+    res: Resolution,
+    u: &NormalisedProjectUse,
+) -> bool {
     let names = |assembly: &str, ours: String| {
         u.decl.is_none()
             && u.assembly.as_deref() == Some(assembly)

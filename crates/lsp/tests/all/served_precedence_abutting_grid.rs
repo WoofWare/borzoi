@@ -29,9 +29,10 @@
 //!   have named another. How many such bytes the grid reaches is pinned, so
 //!   it cannot pass without reaching one.
 //! - **Where inference stands in**, FCS's record at the byte names the same
-//!   member, holds the served range and ends where it ends (FCS spans a
-//!   member use from its receiver, `s.Length`, where inference records
-//!   `Length`).
+//!   member (its assembly, declaring entity, name and kind, as
+//!   `alias_resolve_through_diff` compares them), holds the served range and
+//!   ends where it ends (FCS spans a member use from its receiver,
+//!   `s.Length`, where inference records `Length`).
 
 use borzoi::handlers::{
     inference_stands_in, served_resolution_with_range, smallest_member_resolution_with_range,
@@ -196,9 +197,6 @@ fn inference_stands_in_for_a_deferral_only_where_fcs_agrees() {
                 if inference_stands_in(deferral, member_range) {
                     stood_in += 1;
                     assert_eq!(served, member, "{src:?} at {byte}");
-                    let Resolution::Member { parent, idx } = member_res else {
-                        panic!("{src:?} at {byte}: inference recorded {member_res:?}");
-                    };
                     let fcs = fcs.unwrap_or_else(|| {
                         panic!("{src:?} at {byte}: FCS records nothing where inference serves")
                     });
@@ -206,7 +204,9 @@ fn inference_stands_in_for_a_deferral_only_where_fcs_agrees() {
                     assert!(
                         fcs.start <= start
                             && fcs.end == end
-                            && fcs.name == env.member_display_name(parent, idx),
+                            && crate::alias_resolve_through_diff::agrees(
+                                &env, &resolved, member_res, fcs
+                            ),
                         "{src:?} at {byte}: inference serves {member_range:?}, FCS {fcs:?}"
                     );
                 } else {
