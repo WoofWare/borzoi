@@ -4223,11 +4223,14 @@ impl FileSurface {
     /// The item count is checked before either value is built, so that a
     /// file whose count changed does not pay for deriving both export
     /// indices ([`FileExportIndices::derive`] can be quadratic in the file's
-    /// declarations). The count is also a field of the value (of its
-    /// [`DirectContribution`]), so this is still exactly the value's equality.
+    /// declarations). The count is also a field of the value
+    /// ([`FoldField::ItemCount`]), so this is still exactly "every
+    /// [`FoldField`] agrees" ([`FoldContribution::agrees`]).
     pub(super) fn same_contribution(&self, other: &FileSurface, names: &NameTable) -> bool {
         self.exports.items.len() == other.exports.items.len()
-            && self.fold_contribution(names) == other.fold_contribution(names)
+            && self
+                .fold_contribution(names)
+                .agrees(&other.fold_contribution(names))
     }
 
     /// What the incremental fold compares of this file ([`FoldContribution`]).
@@ -4379,9 +4382,10 @@ impl FileSurface {
 /// ([`FileSurface::same_contribution`]), built by
 /// [`FileSurface::fold_contribution`]: one field for each part of the
 /// [`FileSurface`] that the fold's transition reads, holding the part itself
-/// or the projection of it that the transition reads. The relation is the
-/// derived equality, field by field (the placed types compare as their
-/// [`LaterFileType`]s, [`LaterFileTypes`]).
+/// or the projection of it that the transition reads. The relation is
+/// [`Self::agrees`]: every [`FoldField`] agrees, each by its field's own
+/// equality (the placed types compare as their [`LaterFileType`]s,
+/// [`LaterFileTypes`]).
 ///
 /// [`ProjectItems::extend_with`] folds [`Self::direct`] itself, so for those
 /// parts what is compared and what is folded are one value. For the rest,
@@ -4414,7 +4418,7 @@ impl FileSurface {
 ///   a signature or an implementation, whether it is headerless, and its
 ///   qualified name of file), and the paired signature's surface at the
 ///   signature's own slot.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct FoldContribution<'a> {
     /// The part [`ProjectItems::extend_with`] folds as it is.
     direct: DirectContribution<'a>,
@@ -4446,7 +4450,7 @@ pub(super) struct FoldContribution<'a> {
 /// types that it copies. `extend_with` reads these parts of a file only
 /// through this value ([`ProjectItems::fold_direct`] destructures it), so a
 /// part it folds cannot be missing from the comparison.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct DirectContribution<'a> {
     /// How many items the file exports: `fold_direct` advances the
     /// accumulator's item count by it, so it is the base of every later
@@ -4482,6 +4486,109 @@ pub(super) struct DirectContribution<'a> {
     /// implementation pairs with it. `FoldState::advance` (`resolve.rs`)
     /// passes the surface's own copy to that implementation's `extend_with`.
     sig_screen: &'a Option<Arc<SigScreen>>,
+}
+
+impl FoldContribution<'_> {
+    /// Whether `self` and `other` agree on every [`FoldField`], compared in
+    /// the order of [`FoldField::ALL`].
+    pub(super) fn agrees(&self, other: &FoldContribution<'_>) -> bool {
+        FoldField::ALL.iter().all(|field| field.agrees(self, other))
+    }
+}
+
+/// Declares [`FoldField`] and its [`FoldField::ALL`] from one list of
+/// variants, so `ALL` holds every variant, in declaration order.
+macro_rules! fold_field_enum {
+    ($($(#[$doc:meta])* $field:ident,)*) => {
+        /// One field of a [`FoldContribution`], its [`DirectContribution`]'s
+        /// fields each its own: [`FoldContribution::agrees`] is "every field
+        /// agrees", each by [`FoldField::agrees`].
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub(super) enum FoldField {
+            $($(#[$doc])* $field,)*
+        }
+
+        impl FoldField {
+            /// Every field, in declaration order.
+            pub(super) const ALL: [FoldField; [$(FoldField::$field),*].len()] =
+                [$(FoldField::$field),*];
+        }
+    };
+}
+
+fold_field_enum! {
+    /// [`DirectContribution::item_count`].
+    ItemCount,
+    /// [`DirectContribution::own_type_simple_names`].
+    OwnTypeSimpleNames,
+    /// [`DirectContribution::placed_types`].
+    PlacedTypes,
+    /// [`DirectContribution::unplaced_types`].
+    UnplacedTypes,
+    /// [`DirectContribution::unplaced_type_places`].
+    UnplacedTypePlaces,
+    /// [`DirectContribution::own_module_simple_names`].
+    OwnModuleSimpleNames,
+    /// [`DirectContribution::contributions`].
+    Contributions,
+    /// [`DirectContribution::declares_core_attribute_alias`].
+    DeclaresCoreAttributeAlias,
+    /// [`DirectContribution::sig_screen`].
+    SigScreen,
+    /// [`FoldContribution::export_indices`].
+    ExportIndices,
+    /// [`FoldContribution::sig_exports`].
+    SigExports,
+    /// [`FoldContribution::extension_names`].
+    ExtensionNames,
+}
+
+impl FoldField {
+    /// Whether `a` and `b` agree on this field, by the field's own equality.
+    ///
+    /// Every field of `a` is bound by name and each binding is read by one
+    /// arm, so a field added to [`FoldContribution`] or
+    /// [`DirectContribution`] fails to compile here (an unlisted field) or
+    /// under `-D warnings` (an unread binding) until an arm, and so a
+    /// variant, compares it.
+    fn agrees(self, a: &FoldContribution<'_>, b: &FoldContribution<'_>) -> bool {
+        let FoldContribution {
+            direct:
+                DirectContribution {
+                    item_count,
+                    own_type_simple_names,
+                    placed_types,
+                    unplaced_types,
+                    unplaced_type_places,
+                    own_module_simple_names,
+                    contributions,
+                    declares_core_attribute_alias,
+                    sig_screen,
+                },
+            export_indices,
+            sig_exports,
+            extension_names,
+        } = a;
+        let direct = &b.direct;
+        match self {
+            FoldField::ItemCount => *item_count == direct.item_count,
+            FoldField::OwnTypeSimpleNames => *own_type_simple_names == direct.own_type_simple_names,
+            FoldField::PlacedTypes => *placed_types == direct.placed_types,
+            FoldField::UnplacedTypes => *unplaced_types == direct.unplaced_types,
+            FoldField::UnplacedTypePlaces => *unplaced_type_places == direct.unplaced_type_places,
+            FoldField::OwnModuleSimpleNames => {
+                *own_module_simple_names == direct.own_module_simple_names
+            }
+            FoldField::Contributions => *contributions == direct.contributions,
+            FoldField::DeclaresCoreAttributeAlias => {
+                *declares_core_attribute_alias == direct.declares_core_attribute_alias
+            }
+            FoldField::SigScreen => *sig_screen == direct.sig_screen,
+            FoldField::ExportIndices => *export_indices == b.export_indices,
+            FoldField::SigExports => *sig_exports == b.sig_exports,
+            FoldField::ExtensionNames => *extension_names == b.extension_names,
+        }
+    }
 }
 
 /// The result of resolving a single file: the definition arena, a map from each
