@@ -52,10 +52,11 @@ use std::sync::Arc;
 
 use borzoi::handlers::{references, served_resolution_with_range};
 use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
+use borzoi::semantic::PrefixInference;
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
 use borzoi_cst::syntax::TextRange;
-use borzoi_sema::{InferredProject, Resolution, ResolvedProject};
+use borzoi_sema::{Resolution, ResolvedProject};
 use lsp_types::{
     Location, PartialResultParams, ReferenceContext, ReferenceParams, TextDocumentIdentifier,
     TextDocumentPositionParams, Uri, WorkDoneProgressParams,
@@ -330,13 +331,14 @@ fn whole_fold(
     state: &mut State,
     project: &Path,
     files: usize,
-) -> (Arc<ResolvedProject>, Arc<InferredProject>) {
-    let (resolved, _env, inferred) = state
+) -> (Arc<ResolvedProject>, PrefixInference) {
+    let inferred = state
         .semantic
         .inferred_prefix_for(project, usize::MAX, &mut state.workspace, &state.docs)
         .expect("the fixture project resolves");
+    let resolved = Arc::clone(inferred.prefix().resolved());
     assert_eq!(resolved.len(), files);
-    (resolved, inferred)
+    (resolved, inferred.inference().clone())
 }
 
 #[test]

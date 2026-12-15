@@ -328,7 +328,7 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
                 .and_then(|def| inferred.def_type(def))
                 .or_else(|| match res {
                     Resolution::Item(id) if !file.owns_item(id) => {
-                        inference.inferred_project().item_type(id).ok()
+                        inference.inference().item_type(id).ok()
                     }
                     _ => None,
                 });
