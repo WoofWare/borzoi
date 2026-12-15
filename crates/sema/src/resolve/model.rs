@@ -4225,12 +4225,20 @@ impl FileSurface {
     /// indices ([`FileExportIndices::derive`] can be quadratic in the file's
     /// declarations). The count is also a field of the value
     /// ([`FoldField::ItemCount`]), so this is still exactly "every
-    /// [`FoldField`] agrees" ([`FoldContribution::agrees`]).
-    pub(super) fn same_contribution(&self, other: &FileSurface, names: &NameTable) -> bool {
-        self.exports.items.len() == other.exports.items.len()
+    /// [`FoldField`] that `comparison` compares agrees"
+    /// ([`FoldContribution::agrees`]); the fold compares every one
+    /// ([`FoldComparison::EveryField`]).
+    pub(super) fn same_contribution(
+        &self,
+        other: &FileSurface,
+        names: &NameTable,
+        comparison: FoldComparison,
+    ) -> bool {
+        (self.exports.items.len() == other.exports.items.len()
+            || !comparison.compares(FoldField::ItemCount))
             && self
                 .fold_contribution(names)
-                .agrees(&other.fold_contribution(names))
+                .agrees(&other.fold_contribution(names), comparison)
     }
 
     /// What the incremental fold compares of this file ([`FoldContribution`]).
@@ -4393,7 +4401,9 @@ impl FileSurface {
 /// `incremental_equals_batch` fails when a part the fold reads is missing
 /// here (a stale suffix is reused), and `body_edit_preserves_full_suffix_reuse`
 /// fails when a part that an edit moving only positions changes is here (the
-/// suffix is refolded for nothing).
+/// suffix is refolded for nothing). Which [`FoldField`]s the first direction
+/// sees, each measured by leaving that field out of the comparison, is
+/// pinned by `fold_field_census.rs`.
 ///
 /// What is not yet true of it:
 ///
@@ -4489,10 +4499,49 @@ pub(super) struct DirectContribution<'a> {
 }
 
 impl FoldContribution<'_> {
-    /// Whether `self` and `other` agree on every [`FoldField`], compared in
-    /// the order of [`FoldField::ALL`].
-    pub(super) fn agrees(&self, other: &FoldContribution<'_>) -> bool {
-        FoldField::ALL.iter().all(|field| field.agrees(self, other))
+    /// Whether `self` and `other` agree on every [`FoldField`] that
+    /// `comparison` compares, compared in the order of [`FoldField::ALL`].
+    pub(super) fn agrees(&self, other: &FoldContribution<'_>, comparison: FoldComparison) -> bool {
+        FoldField::ALL
+            .iter()
+            .filter(|field| comparison.compares(**field))
+            .all(|field| field.agrees(self, other))
+    }
+}
+
+/// Which [`FoldField`]s [`FileSurface::same_contribution`] compares.
+///
+/// The incremental fold compares every one ([`Self::EveryField`]). Builds
+/// with the `test-support` feature also have `AllBut`, which leaves
+/// one field out of the comparison, so that a test can measure whether its
+/// incremental ≡ batch properties see that field
+/// (`tests/all/fold_field_census.rs`). It is a value each fold is called
+/// with, never a setting the process holds, so a fold run with one field
+/// left out changes no other fold.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoldComparison {
+    /// Every field in [`FoldField::ALL`].
+    EveryField,
+    /// Every field but this one.
+    #[cfg(feature = "test-support")]
+    AllBut(FoldField),
+}
+
+impl FoldComparison {
+    /// Whether this comparison compares `field`.
+    #[cfg_attr(
+        not(feature = "test-support"),
+        expect(
+            unused_variables,
+            reason = "only `AllBut`, a test-support variant, reads the field"
+        )
+    )]
+    fn compares(self, field: FoldField) -> bool {
+        match self {
+            FoldComparison::EveryField => true,
+            #[cfg(feature = "test-support")]
+            FoldComparison::AllBut(skipped) => field != skipped,
+        }
     }
 }
 
@@ -4503,14 +4552,21 @@ macro_rules! fold_field_enum {
         /// One field of a [`FoldContribution`], its [`DirectContribution`]'s
         /// fields each its own: [`FoldContribution::agrees`] is "every field
         /// agrees", each by [`FoldField::agrees`].
+        // Public only through `test_support::fold_field`, for the census; its
+        // docs and its variants' name the crate-private contribution it is a
+        // field of, which the private-items doc build documents and resolves.
+        #[cfg_attr(
+            feature = "test-support",
+            allow(rustdoc::private_intra_doc_links)
+        )]
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub(super) enum FoldField {
+        pub enum FoldField {
             $($(#[$doc])* $field,)*
         }
 
         impl FoldField {
             /// Every field, in declaration order.
-            pub(super) const ALL: [FoldField; [$(FoldField::$field),*].len()] =
+            pub const ALL: [FoldField; [$(FoldField::$field),*].len()] =
                 [$(FoldField::$field),*];
         }
     };

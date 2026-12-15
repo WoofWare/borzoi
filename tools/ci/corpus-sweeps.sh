@@ -56,7 +56,7 @@ steps=(
   "sema auto-open-member"            # ~10 min
   "sema infer-corpus-diff"           # ~30 s
   "sema infer-corpus-dump"           # ~40 s
-  "sema infer-incremental"           # ~40 s
+  "sema infer-incremental"           # ~9 min
   "sema infer-extension-damage"      # ~4 min
   "lsp lsp-parser-corpus"            # ~50 s
   "lsp xml-doc-shipped"              # ~10 s
@@ -123,8 +123,12 @@ run_step() { # name
     infer-corpus-diff) ignored --test all infer_corpus_diff:: ;;
     infer-corpus-dump) ignored --test all infer_corpus_dump:: ;;
     infer-incremental)
-      ignored --test all \
-        infer_incremental_diff::incremental_equals_batch_over_a_corpus_sample
+      # The incremental inference differential over a corpus sample, and the
+      # census of which fields of the incremental fold's reuse comparison the
+      # edit-script properties see (`fold_field_census`).
+      ignored_filters \
+        infer_incremental_diff::incremental_equals_batch_over_a_corpus_sample \
+        fold_field_census::
       ;;
     infer-extension-damage) ignored --test all infer_extension_damage_sweep::full_sweep ;;
     lsp-parser-corpus)
