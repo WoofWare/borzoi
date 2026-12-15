@@ -46,27 +46,40 @@ const SEEDS: [u64; 2] = [0x5eed_1455, 0x5eed_1513];
 /// per seed.
 const STEPS: usize = 60;
 
-/// The verified list is exactly the version of the devshell's hostfxr,
-/// which P1 and P2 grade in the server's own process: every answer they
-/// take says it was given there ([`Served::InServer`]). A version reaches
-/// the list only by being graded, and leaves it once it is not.
-///
-/// The devshell's library is asked through a link in its own version's
-/// layout, so the list is checked first: a version it does not hold fails
-/// there, printing the command that regenerates it. A regenerated list is
-/// compiled in only on the next build, so until then its new version is
-/// answered in forks and the grading fails; it passes once rebuilt, which
-/// is the grading the list's new line rests on.
+/// The list grading `candidate`, a hostfxr of version `version`, writes:
+/// P1 and P2 over it, every answer given by the server's own process,
+/// through a link to it in a listed version's layout, so a version the
+/// compiled-in list does not hold yet is graded in-process too; and only
+/// once both hold, the list naming `version`. Otherwise the grading's first
+/// failure, and no list.
+fn graded(candidate: &Path, version: &str) -> Result<Manifest, Failure> {
+    let (_dir, dir) = scratch();
+    let fxr = dir.join("graded").join("host").join("fxr").join(listed());
+    std::fs::create_dir_all(&fxr).unwrap();
+    let linked = fxr.join(HOSTFXR_LIBRARY);
+    std::os::unix::fs::symlink(candidate, &linked).unwrap();
+    for seed in SEEDS {
+        p1(&linked, seed, STEPS, Served::InServer)?;
+        p2(&linked, seed, STEPS, Served::InServer)?;
+    }
+    Ok(Manifest::from_entries([version.to_owned()]).expect("a version is a manifest entry"))
+}
+
+/// The verified list is exactly the version of the devshell's hostfxr, once
+/// [`graded`] has graded it: a version reaches the list only by being
+/// graded, and leaves it once it is not. So regenerating the list, the
+/// command its failure prints, grades the candidate before it writes it.
+/// Unless the list is being regenerated, the compiled-in list is the file.
 #[test]
 fn the_verified_list_is_the_graded_hostfxr() {
     let real = real_hostfxr();
-    let graded = real
+    let version = real
         .parent()
         .and_then(Path::file_name)
         .and_then(|name| name.to_str())
         .expect("the devshell's hostfxr stands in host/fxr/<version>")
         .to_owned();
-    let manifest = Manifest::from_entries([graded.clone()]).expect("a version is a manifest entry");
+    let manifest = graded(&real, &version).unwrap();
     check(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("src/sdk_host/verified_hostfxr.txt"),
         &manifest,
@@ -80,15 +93,16 @@ fn the_verified_list_is_the_graded_hostfxr() {
             "the compiled-in list is the file"
         );
     }
+}
+
+/// A candidate that fails the grading yields no list to write: here a
+/// stand-in that keeps each question's first answer.
+#[test]
+fn a_candidate_that_fails_grading_yields_no_list() {
     let (_dir, dir) = scratch();
-    let fxr = dir.join("graded").join("host").join("fxr").join(&graded);
-    std::fs::create_dir_all(&fxr).unwrap();
-    let linked = fxr.join(HOSTFXR_LIBRARY);
-    std::os::unix::fs::symlink(&real, &linked).unwrap();
-    for seed in SEEDS {
-        p1(&linked, seed, STEPS, Served::InServer).unwrap();
-        p2(&linked, seed, STEPS, Served::InServer).unwrap();
-    }
+    let memo = viewing(&dir, "memo");
+    let outcome = graded(&memo, "0.0.1");
+    assert!(matches!(outcome, Err(Failure::Mismatch(_))), "{outcome:?}");
 }
 
 // ============================================================================
