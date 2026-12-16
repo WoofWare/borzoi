@@ -58,7 +58,12 @@ enum Role {
 /// compile that ran to its diagnostics, or a panic naming what it printed.
 fn fsc_role(fsc: &Path, rsp: &Path, line: &str) -> Role {
     let mut cmd = Command::new("dotnet");
-    cmd.arg(fsc).arg(format!("@{}", rsp.display()));
+    // The verdict reads fsc's English messages, whatever the developer's
+    // locale; the option is an argument of its own, outside the response file
+    // under test.
+    cmd.arg(fsc)
+        .arg("--preferreduilang:en-US")
+        .arg(format!("@{}", rsp.display()));
     let out = BoundedCommand::new(cmd)
         .timeout(Duration::from_secs(120))
         .run()
