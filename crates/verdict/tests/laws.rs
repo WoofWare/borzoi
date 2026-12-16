@@ -118,6 +118,11 @@ fn the_domain_is_what_the_laws_assume() {
         let n = alphabet.len();
         let count = 1 + n + n.pow(2) + n.pow(3) + n.pow(4);
         assert_eq!((all.len(), distinct.len()), (count, count));
+        // `n^k` of each length `k`, the empty word once.
+        for k in 0..=4u32 {
+            let of_length = all.iter().filter(|w| w.len() == k as usize).count();
+            assert_eq!(of_length, n.pow(k), "words of length {k}");
+        }
         assert!(
             all.iter().flatten().all(|letter| alphabet.contains(letter)),
             "{all:?}"
@@ -507,7 +512,9 @@ fn expected_polls(seq: &[V]) -> usize {
         .map_or(seq.len() + 1, |at| at + 1)
 }
 
-fn check_discipline<const D: u8>() {
+/// Checks collecting by discipline `D` over every sequence and size hint, and
+/// returns `D`, so the caller can see which disciplines it ran.
+fn check_discipline<const D: u8>() -> u8 {
     // Hidden past the end of the source: never read, never decisive.
     let after_end = vec![Verdict::Unknown('b'), Verdict::Certain(1)];
     for hint in HINTS_REPORTED {
@@ -515,6 +522,7 @@ fn check_discipline<const D: u8>() {
             check_discipline_on::<D>(&seq, &after_end, hint);
         }
     }
+    D
 }
 
 fn check_discipline_on<const D: u8>(seq: &[V], after_end: &[V], hint: Hint) {
@@ -563,13 +571,17 @@ fn verdict_collect_gives_the_leftmost_unknown_however_the_collection_reads() {
         4,
         "EVERY, ASKS_AFTER_END and RECORDS_HINTS model alike, as do NOTHING and LOWER_BOUND"
     );
-    check_discipline::<EVERY>();
-    check_discipline::<NOTHING>();
-    check_discipline::<FIRST>();
-    check_discipline::<THROUGH_ZERO>();
-    check_discipline::<ASKS_AFTER_END>();
-    check_discipline::<LOWER_BOUND>();
-    check_discipline::<RECORDS_HINTS>();
+    let ran = [
+        check_discipline::<EVERY>(),
+        check_discipline::<NOTHING>(),
+        check_discipline::<FIRST>(),
+        check_discipline::<THROUGH_ZERO>(),
+        check_discipline::<ASKS_AFTER_END>(),
+        check_discipline::<LOWER_BOUND>(),
+        check_discipline::<RECORDS_HINTS>(),
+    ];
+    // Each discipline, once.
+    assert_eq!(ran, DISCIPLINES);
 }
 
 /// Values `items`, then an end, then `after_end`, with an exact size hint
@@ -627,6 +639,63 @@ fn drive_hinted<const D: u8>(items: &[u8], after_end: &[u8], hint: Hint) -> (Vec
     (read, values.asked)
 }
 
+/// What `Iterator::size_hint` returns.
+type SizeHint = (usize, Option<usize>);
+
+/// The size hint `iter` reports before each of `steps` calls to `next`, and
+/// what each call yields.
+fn trace<I: Iterator>(iter: &mut I, steps: usize) -> Vec<(SizeHint, Option<I::Item>)> {
+    (0..steps)
+        .map(|_| (iter.size_hint(), iter.next()))
+        .collect()
+}
+
+#[test]
+fn the_fixture_sources_yield_and_hint_as_they_say() {
+    // The sources the collect sweeps read: each yields its items, ends, then
+    // yields what is planted after the end, in order, and reports the size
+    // hint its `Hint` names.
+    let c = |x| Verdict::Certain(x);
+    let u = |c| Verdict::Unknown(c);
+    let mut source = Source::new(vec![c(0), u('a')], vec![u('b'), c(1)], Hint::Exact);
+    assert_eq!(
+        trace(&mut source, 7),
+        [
+            ((2, Some(2)), Some(c(0))),
+            ((1, Some(1)), Some(u('a'))),
+            ((0, Some(0)), None),
+            ((2, Some(2)), Some(u('b'))),
+            ((1, Some(1)), Some(c(1))),
+            ((0, Some(0)), None),
+            ((0, Some(0)), None),
+        ]
+    );
+    assert_eq!((source.handed_out, source.polls), (4, 7));
+    for (hint, first) in [
+        (Hint::Exact, (2, Some(2))),
+        (Hint::Loose, (0, Some(3))),
+        (Hint::Unbounded, (2, None)),
+    ] {
+        let source = Source::new(vec![c(0), c(1)], vec![], hint);
+        assert_eq!(source.size_hint(), first, "{hint:?}");
+        let mut values = Values {
+            items: vec![1, 0],
+            after_end: vec![5, 6],
+            hint,
+            next: 0,
+            asked: 0,
+        };
+        assert_eq!(values.size_hint(), first, "{hint:?}");
+        let yielded: Vec<Option<u8>> = (0..7).map(|_| values.next()).collect();
+        assert_eq!(
+            yielded,
+            [Some(1), Some(0), None, Some(5), Some(6), None, None],
+            "{hint:?}"
+        );
+        assert_eq!(values.asked, 7);
+    }
+}
+
 #[test]
 fn each_collection_reads_as_its_discipline_says() {
     // The disciplines the collect law is checked under, held to what each
@@ -636,8 +705,12 @@ fn each_collection_reads_as_its_discipline_says() {
     assert_eq!(drive::<NOTHING>(&items, &[]), (vec![], 0));
     assert_eq!(drive::<FIRST>(&items, &[]), (vec![1], 1));
     assert_eq!(drive::<THROUGH_ZERO>(&items, &[]), (vec![1, 0], 2));
+    // A zero first stops it at once too.
+    assert_eq!(drive::<THROUGH_ZERO>(&[0, 1], &[]), (vec![0], 1));
     // To the end (four asks), then three more.
     assert_eq!(drive::<ASKS_AFTER_END>(&items, &[]), (vec![1, 0, 1], 7));
+    // Having read nothing, it still asks three more times.
+    assert_eq!(drive::<ASKS_AFTER_END>(&[], &[]), (vec![], 4));
     // What it is given after the end is recorded as 99.
     assert_eq!(
         drive::<ASKS_AFTER_END>(&items, &[5, 5]),
