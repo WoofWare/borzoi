@@ -217,10 +217,149 @@ pub fn alphabet() -> &'static Alphabet<Mutation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
+    /// The alphabet is the table, row for row, so a harness that enumerates
+    /// it reaches every dimension of the kind.
     #[test]
     fn the_alphabet_covers_every_source_dimension() {
-        assert_eq!(alphabet().kind(), Kind::SourceText);
+        let alphabet = alphabet();
+        assert_eq!(alphabet.kind(), Kind::SourceText);
+        let entries: Vec<_> = alphabet
+            .entries()
+            .iter()
+            .map(|e| (e.dimension, e.value, e.why))
+            .collect();
+        assert_eq!(entries, TABLE.to_vec());
+        let covered: BTreeSet<_> = entries.iter().map(|(d, _, _)| *d).collect();
+        assert_eq!(covered, Kind::SourceText.dimensions().collect());
+    }
+
+    /// [`Mutation::apply`], spelt another way: line ends are found by a scan
+    /// of characters, not by replacement.
+    fn model(mutation: &Mutation, source: &str) -> Vec<u8> {
+        let ended = if source.ends_with('\n') {
+            source.to_owned()
+        } else {
+            format!("{source}\n")
+        };
+        match *mutation {
+            Prepend(bytes) => [bytes, source.as_bytes()].concat(),
+            Append(bytes) => [ended.as_bytes(), bytes].concat(),
+            AppendRepeated(bytes, n) => [ended.as_bytes(), bytes.repeat(n).as_slice()].concat(),
+            LineEnds(end) => {
+                let mut out = String::new();
+                let mut last_was_end = false;
+                let mut chars = source.chars().peekable();
+                while let Some(c) = chars.next() {
+                    last_was_end = c == '\n' || c == '\r';
+                    if c == '\r' && chars.peek() == Some(&'\n') {
+                        chars.next();
+                    }
+                    if last_was_end {
+                        out.push_str(end);
+                    } else {
+                        out.push(c);
+                    }
+                }
+                if !last_was_end {
+                    out.push_str(end);
+                }
+                out.into_bytes()
+            }
+        }
+    }
+
+    /// Every mutation of the alphabet, and of a grid over `apply`'s own
+    /// boundaries (no bytes and some, none to three repeats, each line end),
+    /// against the model, on sources empty, of one line ended and not, and
+    /// spelling each line end and each pair of them.
+    #[test]
+    fn every_mutation_is_the_model_and_varies_where_it_changes_the_file() {
+        let grid = [
+            Prepend(b""),
+            Prepend(b"x"),
+            Append(b""),
+            Append(b"x"),
+            Append(b"x\n"),
+            AppendRepeated(b"", 2),
+            AppendRepeated(b"ab", 0),
+            AppendRepeated(b"ab", 1),
+            AppendRepeated(b"ab", 2),
+            AppendRepeated(b"ab", 3),
+            LineEnds("\n"),
+            LineEnds("\r"),
+            LineEnds("\r\n"),
+        ];
+        let sources = [
+            "",
+            "x",
+            "\n",
+            "\r",
+            "x\n",
+            "x\r",
+            "x\r\n",
+            "a\r\nb\rc\nd",
+            "\r\r\n",
+            "\n\r",
+            "\n\n",
+            "module M\nlet x = 1",
+            "\u{feff}\u{e9}\n",
+        ];
+        let table = alphabet().entries().iter().map(|e| e.value);
+        for mutation in grid.into_iter().chain(table) {
+            for source in sources {
+                let want = model(&mutation, source);
+                assert_eq!(mutation.apply(source), want, "{mutation:?} of {source:?}");
+                assert_eq!(
+                    mutation.varies(source),
+                    want != source.as_bytes(),
+                    "{mutation:?} of {source:?}"
+                );
+            }
+        }
+
+        // The model's answers, pinned where it could share a mistake.
+        assert_eq!(Prepend(b"\xef\xbb\xbf").apply("x"), b"\xef\xbb\xbfx");
+        assert_eq!(Append(b"B").apply("x"), b"x\nB");
+        assert_eq!(Append(b"B").apply("x\n"), b"x\nB");
+        assert_eq!(AppendRepeated(b"ab", 3).apply("x"), b"x\nababab");
+        assert_eq!(AppendRepeated(b"ab", 2).apply("x\n"), b"x\nabab");
+        assert_eq!(LineEnds("\r\n").apply(""), b"\r\n");
+        assert_eq!(LineEnds("\r").apply("\r\r\n"), b"\r\r");
+        assert!(!Append(b"").varies("a\n"));
+        assert!(Append(b"").varies("a"));
+        assert!(!Prepend(b"").varies("a"));
+        assert!(!AppendRepeated(b"x", 0).varies("a\n"));
+    }
+
+    /// The dimensions whose bytes are their point: a byte order mark is the
+    /// UTF-8 one, before the file; text that is not text holds, between its
+    /// entries, a byte that is not UTF-8 and a NUL, each in every file.
+    #[test]
+    fn the_byte_dimensions_put_their_bytes_in_the_file() {
+        let source = "module M\nlet x = 1\n";
+        for entry in alphabet().of(Dimension::ByteOrderMark) {
+            assert_eq!(
+                entry.value.apply(source),
+                [b"\xef\xbb\xbf".as_slice(), source.as_bytes()].concat(),
+                "{}",
+                entry.why
+            );
+        }
+        let (mut invalid, mut nul) = (0, 0);
+        for entry in alphabet().of(Dimension::NotText) {
+            let mutated = entry.value.apply(source);
+            let not_utf8 = String::from_utf8(mutated.clone()).is_err();
+            let has_nul = mutated.contains(&0);
+            assert!(not_utf8 || has_nul, "{} is text", entry.why);
+            invalid += usize::from(not_utf8);
+            nul += usize::from(has_nul);
+        }
+        assert!(
+            invalid > 0 && nul > 0,
+            "{invalid} not UTF-8, {nul} with a NUL"
+        );
     }
 
     #[test]
