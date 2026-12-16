@@ -9,6 +9,7 @@
 //! two-element domain with every function on it holds over any.
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 
 use borzoi_verdict::{Lookup, Verdict};
 
@@ -60,19 +61,49 @@ fn at_cause<T: Copy>(table: [T; 2], c: char) -> T {
 
 #[test]
 fn the_domain_is_what_the_laws_assume() {
-    // Anti-vacuity: the enumerations are complete and distinct.
-    assert_eq!(verdicts().len(), 4);
-    assert_eq!(lookups().len(), 5);
-    assert_eq!(optional_verdicts().len(), 5);
-    assert_eq!(tables(&VALUES).len(), 4);
-    assert_eq!(tables(&verdicts()).len(), 16);
-    assert_eq!(tables(&lookups()).len(), 25);
-    let distinct = |n: usize, items: Vec<String>| {
-        let set: std::collections::BTreeSet<_> = items.into_iter().collect();
-        assert_eq!(set.len(), n);
-    };
-    distinct(4, verdicts().iter().map(|v| format!("{v:?}")).collect());
-    distinct(5, lookups().iter().map(|l| format!("{l:?}")).collect());
+    // Anti-vacuity: each enumeration is exactly its domain, each element once.
+    fn exactly<T: std::fmt::Debug>(items: Vec<T>, expected: &[&str]) {
+        let shown: Vec<String> = items.iter().map(|x| format!("{x:?}")).collect();
+        let distinct: BTreeSet<&str> = shown.iter().map(String::as_str).collect();
+        assert_eq!(shown.len(), expected.len(), "{shown:?}");
+        assert_eq!(distinct, expected.iter().copied().collect(), "{shown:?}");
+    }
+    exactly(
+        verdicts(),
+        &["Certain(0)", "Certain(1)", "Unknown('a')", "Unknown('b')"],
+    );
+    exactly(
+        lookups(),
+        &[
+            "Found(0)",
+            "Found(1)",
+            "ProvedAbsent",
+            "Unknown('a')",
+            "Unknown('b')",
+        ],
+    );
+    exactly(
+        optional_verdicts(),
+        &[
+            "Certain(None)",
+            "Certain(Some(0))",
+            "Certain(Some(1))",
+            "Unknown('a')",
+            "Unknown('b')",
+        ],
+    );
+    // Every function into a range of `n` is one of `n * n` tables, each entry
+    // drawn from the range; so `n * n` distinct tables are all of them.
+    fn every_function<T: Copy + std::fmt::Debug>(range: &[T]) {
+        let all = tables(range);
+        let shown: BTreeSet<String> = all.iter().map(|t| format!("{t:?}")).collect();
+        let n = range.len();
+        assert_eq!((all.len(), shown.len()), (n * n, n * n), "{shown:?}");
+    }
+    every_function(&VALUES);
+    every_function(&CAUSES);
+    every_function(&verdicts());
+    every_function(&lookups());
 }
 
 // ---- Verdict --------------------------------------------------------------
@@ -401,7 +432,9 @@ impl Iterator for Source {
         item
     }
 
-    /// As [`Hint`] says before the end.
+    /// As [`Hint`] says before the end. After it, exactly what is left of
+    /// `after_end`: a source that resumes says so, with a lower bound that is
+    /// not zero, which the collection must still not be offered.
     fn size_hint(&self) -> (usize, Option<usize>) {
         if self.next < self.items.len() || !self.ended {
             let left = self.items.len().saturating_sub(self.next);
@@ -411,7 +444,11 @@ impl Iterator for Source {
                 Hint::Unbounded => (left, None),
             }
         } else {
-            (0, None)
+            let left = self
+                .after_end
+                .len()
+                .saturating_sub(self.next - self.items.len());
+            (left, Some(left))
         }
     }
 }
@@ -507,6 +544,75 @@ fn verdict_collect_gives_the_leftmost_unknown_however_the_collection_reads() {
     check_discipline::<ASKS_AFTER_END>();
     check_discipline::<LOWER_BOUND>();
     check_discipline::<RECORDS_HINTS>();
+}
+
+/// Values `items`, then an end, then `after_end`, with an exact size hint
+/// before the end; counts how often it is asked for a value.
+struct Values {
+    items: Vec<u8>,
+    after_end: Vec<u8>,
+    next: usize,
+    asked: usize,
+}
+
+impl Iterator for Values {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<u8> {
+        self.asked += 1;
+        let at = self.next;
+        self.next += 1;
+        match at.cmp(&self.items.len()) {
+            std::cmp::Ordering::Less => Some(self.items[at]),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => self.after_end.get(at - self.items.len() - 1).copied(),
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.items.len().saturating_sub(self.next);
+        (left, Some(left))
+    }
+}
+
+/// What a collection reading by `D` holds after `items`, an end and
+/// `after_end` are offered, and how often it asked for a value.
+fn drive<const D: u8>(items: &[u8], after_end: &[u8]) -> (Vec<u8>, usize) {
+    let mut values = Values {
+        items: items.to_vec(),
+        after_end: after_end.to_vec(),
+        next: 0,
+        asked: 0,
+    };
+    let Collector(read) = Collector::<D>::from_iter(&mut values);
+    (read, values.asked)
+}
+
+#[test]
+fn each_collection_reads_as_its_discipline_says() {
+    // The disciplines the collect law is checked under, held to what each
+    // says it does, on `1, 0, 1` offered with an exact size hint.
+    let items = [1, 0, 1];
+    assert_eq!(drive::<EVERY>(&items, &[]), (vec![1, 0, 1], 4));
+    assert_eq!(drive::<NOTHING>(&items, &[]), (vec![], 0));
+    assert_eq!(drive::<FIRST>(&items, &[]), (vec![1], 1));
+    assert_eq!(drive::<THROUGH_ZERO>(&items, &[]), (vec![1, 0], 2));
+    // To the end (four asks), then three more.
+    assert_eq!(drive::<ASKS_AFTER_END>(&items, &[]), (vec![1, 0, 1], 7));
+    // What it is given after the end is recorded as 99.
+    assert_eq!(
+        drive::<ASKS_AFTER_END>(&items, &[5, 5]),
+        (vec![1, 0, 1, 99, 99], 7)
+    );
+    assert_eq!(drive::<LOWER_BOUND>(&items, &[]), (vec![1, 0, 1], 3));
+    assert_eq!(drive::<LOWER_BOUND>(&[], &[]), (vec![], 0));
+    assert_eq!(drive::<RECORDS_HINTS>(&items, &[]), (vec![1, 0, 1], 4));
+    let recorded = HINTS.with(|recorded| recorded.borrow().clone());
+    assert_eq!(
+        recorded,
+        [3, 2, 1, 0, 0].map(|n| (n, Some(n))),
+        "a hint before each read and one after the end"
+    );
 }
 
 #[test]
