@@ -215,14 +215,14 @@ impl tracing::Subscriber for EnvOpens {
 }
 
 /// One `SemanticState`'s build of `project`'s env through the cache at
-/// `cache_dir`: the env's type count, the build's time, the `opens` its env
+/// `cache_dir`: the env, the build's time, the `opens` its env
 /// resolution reports, and the DLLs the env was built from, in reference
 /// order (a DLL that does not project, such as one that is not a managed
 /// assembly, is left out of the env and of the cache; one a same-named
 /// assembly of a higher version supersedes is left out of the env, but
 /// cached). The caller reads only the difference of two builds' `opens`,
 /// which the DLL reads the cache spares make up.
-fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<PathBuf>) {
+fn build_env(project: &Path, cache_dir: &Path) -> (Arc<AssemblyEnv>, f64, u64, Vec<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
     let mut sema = SemanticState::new();
@@ -236,7 +236,7 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<Path
 
     let target_framework = workspace2.served_tfm_for_project(project);
     let opens = EnvOpens::default();
-    let (len, ms) = crate::common::with_subscriber(opens.clone(), || {
+    let (env, ms) = crate::common::with_subscriber(opens.clone(), || {
         let t = Instant::now();
         let env = sema.assembly_env_for_project(
             project,
@@ -244,7 +244,7 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<Path
             &target_framework,
             &workspace2,
         );
-        (env.len(), t.elapsed().as_secs_f64() * 1e3)
+        (env, t.elapsed().as_secs_f64() * 1e3)
     });
     let opens = opens.0.lock().unwrap().clone();
     assert_eq!(opens.len(), 1, "one env resolution per build: {opens:?}");
@@ -258,7 +258,7 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<Path
         !retryable,
         "the env was not cached, so these DLLs may not be the ones it was built from"
     );
-    (len, ms, opens[0], kept)
+    (env, ms, opens[0], kept)
 }
 
 #[test]
@@ -283,11 +283,13 @@ fn warm_restart_reads_cache_and_is_faster() {
     ));
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
-    let (len_cold, cold_ms, opens_cold, kept_dlls) = build_env_len(&project, &cache_dir);
+    let (env_cold, cold_ms, opens_cold, kept_dlls) = build_env(&project, &cache_dir);
     let kept = kept_dlls.len();
-    let cached = entries(&cache_dir).len();
+    let cold_entries = entries(&cache_dir);
+    let cached = cold_entries.len();
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
-    let (len_warm, warm_ms, opens_warm, warm_dlls) = build_env_len(&project, &cache_dir);
+    let (env_warm, warm_ms, opens_warm, warm_dlls) = build_env(&project, &cache_dir);
+    let (len_cold, len_warm) = (env_cold.len(), env_warm.len());
 
     println!(
         "{}: env types cold={len_cold} warm={len_warm} | {kept} DLLs kept, {cached} cached | opens cold={opens_cold} warm={opens_warm} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
@@ -299,14 +301,24 @@ fn warm_restart_reads_cache_and_is_faster() {
         warm_dlls, kept_dlls,
         "the warm env was built from other DLLs"
     );
+    assert!(
+        contents(&env_warm) == contents(&env_cold),
+        "the warm env holds other entities or implicit opens"
+    );
+    // The warm build wrote nothing, so every entry the checks below read is
+    // the cold build's.
+    assert_eq!(
+        entries(&cache_dir),
+        cold_entries,
+        "the warm build wrote an entry"
+    );
     assert_eq!(
         opens_warm + cached as u64,
         opens_cold,
         "the warm build opened a DLL the cold build cached"
     );
-    assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
-    // DLL by DLL, rather than as a total of every open: the cache serves each
-    // DLL the cold build kept without reading it.
+    // DLL by DLL, rather than as a total of every open: the cold build's
+    // entries serve each DLL its env kept without reading it.
     let (_, served, read) = build(&kept_dlls, &AssemblyCache::at(cache_dir.clone()));
     assert_eq!(served, kept_dlls, "a warm build kept other DLLs");
     assert_eq!(read, 0, "a warm build read a DLL the cold build cached");
