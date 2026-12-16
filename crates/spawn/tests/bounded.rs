@@ -64,41 +64,47 @@ fn a_nonzero_exit_is_an_answer_not_a_failure() {
 /// The wedge — the failure this crate exists for. A child that never exits must
 /// be killed, reaped and reported *within its budget*, not waited on forever.
 ///
-/// The child writes its process id to a file before it `exec`s the sleep. A
-/// child killed before it wrote it never does; one that wrote it must be gone,
-/// which a child killed but not reaped is not.
+/// The child writes its process id to a file before it `exec`s the sleep, and
+/// that process must be gone once `run` returns, which a child killed but not
+/// reaped is not. A child killed before it wrote its id leaves nothing to
+/// check, so the run is repeated until one has.
 #[test]
 fn a_wedged_child_is_killed_and_reported_within_its_budget() {
     let dir = tempfile::tempdir().expect("a temporary directory");
-    let pid = dir.path().join("pid");
-    let script = format!(
-        "echo $$ > '{pid}.part' && mv '{pid}.part' '{pid}' && exec sleep 600",
-        pid = pid.display()
-    );
+    for attempt in 0..5 {
+        let pid = dir.path().join(format!("pid{attempt}"));
+        let script = format!(
+            "echo $$ > '{pid}.part' && mv '{pid}.part' '{pid}' && exec sleep 600",
+            pid = pid.display()
+        );
 
-    let started = Instant::now();
-    let err = BoundedCommand::new(sh(&script))
-        .timeout(Duration::from_millis(300))
-        .run()
-        .expect_err("a child that never exits must not be waited on");
-    let waited = started.elapsed();
+        let started = Instant::now();
+        let err = BoundedCommand::new(sh(&script))
+            .timeout(Duration::from_millis(300))
+            .run()
+            .expect_err("a child that never exits must not be waited on");
+        let waited = started.elapsed();
 
-    assert!(
-        matches!(err, ChildFailure::Wedged { .. }),
-        "expected a wedge, got {err:?}"
-    );
-    // Bounded, and loose enough not to flake on a loaded machine: the point is
-    // that it returned at all rather than blocking for the child's full 600 s.
-    assert!(waited < Duration::from_secs(60), "took {waited:?}");
-    if let Some(id) = written_pid(&pid) {
-        assert!(!alive(&id), "the wedged child {id} is still there");
+        assert!(
+            matches!(err, ChildFailure::Wedged { .. }),
+            "expected a wedge, got {err:?}"
+        );
+        // Bounded, and loose enough not to flake on a loaded machine: the point
+        // is that it returned at all rather than blocking for the child's full
+        // 600 s.
+        assert!(waited < Duration::from_secs(60), "took {waited:?}");
+        if let Some(id) = written_pid(&pid) {
+            assert!(!alive(&id), "the wedged child {id} is still there");
+            return;
+        }
     }
+    panic!("each wedged child was killed before it wrote its process id");
 }
 
 /// The process id at `path`, once it is there; `None` where it is not
-/// there a few seconds on, the child having been killed before writing it.
+/// there two seconds on, the child having been killed before writing it.
 fn written_pid(path: &Path) -> Option<String> {
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = Instant::now() + Duration::from_secs(2);
     while Instant::now() < until {
         if let Ok(id) = std::fs::read_to_string(path) {
             return Some(id.trim().to_string());
@@ -136,7 +142,7 @@ fn a_child_that_outlives_its_budget_is_a_wedge() {
 /// a driver that drains stderr only once stdout has ended deadlocks there.
 #[test]
 fn large_stdin_echoed_to_an_output_cannot_deadlock() {
-    for lines in [1, 1_000, 50_000, 200_000] {
+    for lines in [0, 1, 1_000, 50_000, 200_000] {
         let input: Vec<String> = (0..lines)
             .map(|i| format!("line-{i}-{}", "x".repeat(40)))
             .collect();
@@ -174,16 +180,17 @@ fn large_stdin_echoed_to_an_output_cannot_deadlock() {
 /// `run_ok` is the "any failure is a harness bug" shorthand: it panics loudly,
 /// naming the child, rather than returning.
 #[test]
-#[should_panic(expected = "the-oracle")]
+#[should_panic(expected = "the-oracle exited with")]
 fn run_ok_panics_loudly_naming_the_child() {
     BoundedCommand::new(sh("exit 1")).run_ok("the-oracle");
 }
 
-/// ...and names it too when the child cannot be spawned at all.
+/// ...and names it too when the child cannot be spawned at all, saying so.
 #[test]
-#[should_panic(expected = "the-missing-oracle failed")]
+#[should_panic(expected = "the-missing-oracle failed (budget 7s): could not spawn the child")]
 fn run_ok_panics_naming_a_child_that_cannot_spawn() {
     BoundedCommand::new(Command::new("/nonexistent/borzoi-no-such-child"))
+        .timeout(Duration::from_secs(7))
         .run_ok("the-missing-oracle");
 }
 
@@ -222,21 +229,33 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
     }
 }
 
-/// The deadline for collecting the output is the run's one deadline, not a
-/// fresh budget from the child's exit: a child that exits 0.3 s into a
-/// 0.4 s budget, leaving a descendant holding stdout until 0.55 s, is a
-/// wedge.
+/// The deadline for collecting the output is the run's one deadline, neither
+/// a fresh budget from the child's exit nor a budget of its own: a child that
+/// exits 0.3 s into a 0.4 s budget, leaving a descendant holding stdout or
+/// stderr until 0.55 s, is a wedge, and under a 5 s budget it is an answer.
 #[test]
 fn collecting_the_output_shares_the_run_s_deadline() {
-    let err = BoundedCommand::new(sh("sleep 0.55 2>/dev/null & sleep 0.3; exit 0"))
-        .timeout(Duration::from_millis(400))
-        .run()
-        .expect_err("stdout is held past the run's deadline");
+    for script in [
+        "sleep 0.55 2>/dev/null & sleep 0.3; exit 0",
+        "sleep 0.55 >/dev/null & sleep 0.3; exit 0",
+    ] {
+        let err = BoundedCommand::new(sh(script))
+            .timeout(Duration::from_millis(400))
+            .run()
+            .expect_err("a pipe is held past the run's deadline");
 
-    assert!(
-        matches!(err, ChildFailure::Wedged { .. }),
-        "expected a wedge, got {err:?}"
-    );
+        assert!(
+            matches!(err, ChildFailure::Wedged { .. }),
+            "{script}: expected a wedge, got {err:?}"
+        );
+
+        let out = BoundedCommand::new(sh(script))
+            .timeout(Duration::from_secs(5))
+            .run()
+            .unwrap_or_else(|e| panic!("{script}: the pipe is released within the budget: {e}"));
+
+        assert!(out.status.success(), "{script}: {:?}", out.status);
+    }
 }
 
 /// Undelivered stdin must not pass for a successful run.
@@ -264,7 +283,11 @@ fn stdin_that_could_not_be_delivered_is_not_silently_dropped() {
         .expect_err("the child never received most of its input");
 
     assert!(
-        matches!(&err, ChildFailure::Stdin(e) if e.kind() == std::io::ErrorKind::BrokenPipe),
+        matches!(
+            &err,
+            ChildFailure::Stdin(e)
+                if e.kind() == std::io::ErrorKind::BrokenPipe && e.raw_os_error().is_some()
+        ),
         "expected an undelivered-stdin failure, got {err:?}"
     );
 }
