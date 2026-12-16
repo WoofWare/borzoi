@@ -47,6 +47,13 @@ dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
 cannot be built; CI runs the printer's tests under the `cst` change filter.
 
+The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
+the binding check to the printer's stack: each holder that checks a pattern
+binds no name twice (`LinearPat`, `Params`, `LetBang`) must take, on one
+stack, every position of a pattern nested in itself one level deeper than the
+printer survives there. The check keeps its own stack of steps, so the stack
+it needs does not grow with the pattern's depth.
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-print`, which runs only the

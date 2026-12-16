@@ -125,7 +125,7 @@ A survivor is killed with a test where one belongs; only a mutant no test
 
 ## One test binary per crate
 
-`cst`, `sema`, `assembly`, `nuget`, `msbuild` and `lsp` each have exactly one
+`cst`, `sema`, `assembly`, `nuget`, `msbuild`, `print` and `lsp` each have exactly one
 integration-test target, `tests/all/main.rs`, whose submodules are the case
 groups. One binary links once per change, starts what its groups share (a
 resident oracle, a built tool) once rather than once per group, and runs every
