@@ -23,6 +23,24 @@ definition at 9:37-9:39 "s."	same	unbuilt: a location	built: a location
 definition at 9:9-9:16 "length "	same	unbuilt: a location	built: a location
 env built	holds namespace Shared: true	identities incomplete: false	short of: None
 env unbuilt	holds namespace Shared: false	identities incomplete: true	short of: Some(NotBuilt)
+hover at 10:17-11:1 "2\n"	same	unbuilt: `2` — `int` literal	built: `2` — `int` literal
+hover at 10:9-10:15 "limit "	same	unbuilt: `limit : int` — value	built: `limit : int` — value
+hover at 11:16-11:18 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
+hover at 11:33-11:35 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
+hover at 11:37-12:1 "limit\n"	same	unbuilt: `limit : int` — value	built: `limit : int` — value
+hover at 11:9-11:15 "twice "	same	unbuilt: `twice` — function	built: `twice : int -> int` — function
+hover at 12:16-13:1 "1\n"	same	unbuilt: `1` — `int` literal	built: `1` — `int` literal
+hover at 12:9-12:14 "sqrt "	same	unbuilt: `sqrt : int` — value	built: `sqrt : int` — value
+hover at 14:9-14:14 "root "	same	unbuilt: `root` — value	built: `root` — value
+hover at 7:19-7:21 "m "	same	unbuilt: `m` — parameter	built: `m : Shared.MethodInfo<int>` — parameter
+hover at 7:67-8:1 "m\n"	same	unbuilt: `m` — parameter	built: `m : Shared.MethodInfo<int>` — parameter
+hover at 7:9-7:18 "describe "	same	unbuilt: `describe` — function	built: `describe : Shared.MethodInfo<int> -> string` — function
+hover at 8:20-8:22 "m "	same	unbuilt: `m` — parameter	built: `m : System.Reflection.MethodInfo` — parameter
+hover at 8:47-8:49 "m."	same	unbuilt: `m` — parameter	built: `m : System.Reflection.MethodInfo` — parameter
+hover at 8:9-8:19 "reflected "	same	unbuilt: `reflected` — function	built: `reflected : System.Reflection.MethodInfo -> string` — function
+hover at 9:17-9:19 "s "	same	unbuilt: `s` — parameter	built: `s : string` — parameter
+hover at 9:37-9:39 "s."	same	unbuilt: `s` — parameter	built: `s : string` — parameter
+hover at 9:9-9:16 "length "	same	unbuilt: `length` — function	built: `length : string -> int` — function
 name at 10:9-10:14 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
 name at 11:16-11:17 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
 name at 11:20-11:23 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
