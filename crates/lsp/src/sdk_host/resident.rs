@@ -33,11 +33,14 @@
 //! from what it loaded until the stamp next moves (#1461); and a rewrite
 //! that moves none of the stamp's fields.
 //!
-//! It rests on no signal state of this process: the server puts `SIGALRM`
-//! and `SIGCHLD` at their default dispositions, and unblocks `SIGALRM`,
-//! before it loads the library, so its forks are its own to wait for and
-//! the timer it arms around each call, in a fork or in its own process,
-//! ends that call.
+//! The server's own bounds rest on no signal state of this process: it puts
+//! `SIGALRM` and `SIGCHLD` at their default dispositions, and unblocks
+//! `SIGALRM`, before it loads the library, so its forks are its own to wait
+//! for and the timer it arms around each call, in a fork or in its own
+//! process, ends that call. Ending the server, and the fresh helper, is this
+//! process's: each is killed and waited for by its process id, which rests
+//! on `borzoi_spawn`'s reaping precondition, that this process does not
+//! ignore `SIGCHLD` (#1462).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
