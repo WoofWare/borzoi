@@ -93,10 +93,12 @@ fn a_wedged_child_is_killed_at_the_deadline() {
 }
 
 /// A child that never reads its request, so that writing it blocks, is
-/// killed once the deadline passes: the deadline bounds the write too.
+/// killed once the deadline passes: the deadline bounds the write too, and
+/// a response the child has already written does not stand in for it.
 #[test]
 fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
-    let child = ResidentChild::spawn(sh(&format!("sleep {OUTLIVE}"))).unwrap();
+    let script = format!(r"printf '\000\000\000\000'; sleep {OUTLIVE}");
+    let child = ResidentChild::spawn(sh(&script)).unwrap();
     let id = child.id();
     let started = Instant::now();
     let deadline = Duration::from_millis(200);
@@ -105,6 +107,22 @@ fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
     assert_eq!(reason(asked), "the deadline passed");
     assert!(waited >= deadline, "failed after {waited:?}");
     assert!(waited < PROMPT, "failed after {waited:?}");
+    assert!(!alive(id), "the child was not killed");
+}
+
+/// The deadline bounds the write and the response together: a child that
+/// takes 0.3 s to read its request and 0.3 s more to answer misses a
+/// 0.4 s deadline, though each wait alone would fit in it.
+#[test]
+fn one_deadline_bounds_the_whole_exchange() {
+    let request = frame::LENGTH_BYTES + frame::MOST;
+    let script = format!(
+        r"sleep 0.3; head -c {request} >/dev/null; sleep 0.3; printf '\000\000\000\000'; sleep {OUTLIVE}"
+    );
+    let child = ResidentChild::spawn(sh(&script)).unwrap();
+    let id = child.id();
+    let asked = child.ask(&vec![b'x'; frame::MOST], Duration::from_millis(400));
+    assert_eq!(reason(asked), "the deadline passed");
     assert!(!alive(id), "the child was not killed");
 }
 
@@ -145,8 +163,8 @@ fn a_response_over_the_most_or_cut_short_fails() {
     }
 }
 
-/// A request over what a frame holds fails before it is sent, and the
-/// child is killed.
+/// A request over what a frame holds fails as too long, and the child is
+/// killed.
 #[test]
 fn a_request_over_the_most_fails() {
     let child = ResidentChild::spawn(Command::new("cat")).unwrap();
