@@ -24,17 +24,19 @@
 //!   under up to [`NESTING`] of the places a converted pattern holds another
 //!   ([`converting_slots`]); and the active pattern sits under up to
 //!   [`CONTEXT_DEPTH`] of the places a pattern holds another ([`steps`]),
-//!   and at every site of a pattern the tree has. A shape FCS converts must
-//!   be well typed as an expression over the prelude's names
-//!   ([`expr_type`]); one it refuses is any at all. FCS must report FS0723
-//!   and nothing else exactly when the reference refuses. Each rule of the
-//!   reference ([`Rules`]), changed, misreads some cell. The cells are
-//!   checked at the default version, and those of [`EVERY_VERSION_GROUPS`]
-//!   at every version the tree targets. Each shape is printed by [`render`],
-//!   whose text must lower to the pattern the tree's constructors build
-//!   ([`build`]).
+//!   where the pattern around it is well typed and binds as F# requires
+//!   ([`is_context`]), and at every site of a pattern the tree has
+//!   ([`sites`]). A shape FCS converts must be well typed as an expression
+//!   over the prelude's names ([`expr_type`]); one it refuses is any at
+//!   all. FCS must report FS0723 and nothing else exactly when the
+//!   reference refuses. Each rule of the reference ([`Rules`]), changed,
+//!   misreads some cell. The cells are checked at the default version, and
+//!   those of [`EVERY_VERSION_GROUPS`] at every version the tree targets
+//!   that reads their syntax. Each shape is printed by [`render`], whose
+//!   text must lower to a pattern holding the shape ([`shape_of`]).
 //! * **The tree builds every shape, those the reference refuses among them**
-//!   (#1454): it takes any pattern as any argument, and lowers every cell.
+//!   (#1454): it takes any pattern as any argument and holds it as given
+//!   ([`build`], read back by [`shape_of`]), and lowers every cell.
 //!   [`the_tree_builds_what_the_reference_refuses`] pins how many shapes the
 //!   reference refuses, by the kind of the pattern the conversion refuses,
 //!   on every shape of up to [`TREE_SIZE`] nodes over [`compose`]'s alphabet
@@ -131,28 +133,6 @@ const KINDS: [Kind; 15] = [
     Kind::Record,
     Kind::IsInst,
 ];
-
-/// The kind of the tree's pattern `p`. It names every variant, so a variant
-/// the tree gains has no kind until this module gives it one.
-fn kind_of(p: &P) -> Kind {
-    match p {
-        Pat::Wildcard => Kind::Wildcard,
-        Pat::Name(_) => Kind::Name,
-        Pat::Ctor { .. } => Kind::Ctor,
-        Pat::Const(_) => Kind::Const,
-        Pat::Null => Kind::Null,
-        Pat::Tuple(_) => Kind::Tuple,
-        Pat::List(_) => Kind::List,
-        Pat::Array(_) => Kind::Array,
-        Pat::Cons { .. } => Kind::Cons,
-        Pat::Typed { .. } => Kind::Typed,
-        Pat::As { .. } => Kind::As,
-        Pat::Or(..) => Kind::Or,
-        Pat::Ands(_) => Kind::Ands,
-        Pat::Record(_) => Kind::Record,
-        Pat::IsInst(_) => Kind::IsInst,
-    }
-}
 
 impl Shape {
     fn kind(&self) -> Kind {
@@ -398,6 +378,69 @@ fn build(s: &Shape) -> P {
                 .expect("a field"),
         ),
         Shape::IsInst => Pat::IsInst(Type::Name(path("int"))),
+    }
+}
+
+/// Every name a shape spells: a pattern's, a constructor's and a record
+/// field's.
+const NAMES: [&str; 13] = [
+    "x", "y", "A", "N.v", "One", "Ap", "Ap2", "add", "Eq", "Part", "nameof", "a", "b",
+];
+
+/// The shape the tree's pattern `p` holds, read through the tree's
+/// accessors: [`build`]'s inverse. It names every variant, so a variant the
+/// tree gains has no shape until this module gives it one.
+fn shape_of(p: &P) -> Shape {
+    let all = |ps: &[P]| ps.iter().map(shape_of).collect::<Vec<_>>();
+    let boxed = |p: &P| Box::new(shape_of(p));
+    let spelled = |path: &LongIdent| {
+        let segments: Vec<&str> = path.segments().iter().map(Ident::as_str).collect();
+        let text = segments.join(".");
+        NAMES
+            .into_iter()
+            .find(|n| *n == text)
+            .unwrap_or_else(|| panic!("no shape spells {text}"))
+    };
+    match p {
+        Pat::Wildcard => Shape::Wildcard,
+        Pat::Name(name) => Shape::Name(spelled(name)),
+        Pat::Ctor { name, exprs, last } => Shape::Ctor(
+            spelled(name),
+            super::ctor_args(exprs, last).map(shape_of).collect(),
+        ),
+        Pat::Const(c) => {
+            assert_eq!(*c, Const::Int32(1), "no shape holds this constant");
+            Shape::Const
+        }
+        Pat::Null => Shape::Null,
+        Pat::Tuple(ps) => Shape::Tuple(all(ps.as_slice())),
+        Pat::List(ps) => Shape::List(all(ps)),
+        Pat::Array(ps) => Shape::Array(all(ps)),
+        Pat::Cons { head, tail } => Shape::Cons(boxed(head), boxed(tail)),
+        Pat::Typed { pat, ty } => {
+            assert_eq!(*ty, Type::Anon, "no shape holds this annotation");
+            Shape::Typed(boxed(pat))
+        }
+        Pat::As { pat, alias } => match alias {
+            AsAlias::Var(v) => {
+                assert_eq!(v.as_str(), "v", "no shape binds this alias");
+                Shape::AsVar(boxed(pat))
+            }
+            AsAlias::Pat(q) => Shape::AsPat(boxed(pat), boxed(q.pat())),
+        },
+        Pat::Or(l, r) => Shape::Or(boxed(l), boxed(r)),
+        Pat::Ands(ps) => Shape::Ands(all(ps.as_slice())),
+        Pat::Record(fields) => Shape::Record(
+            fields
+                .as_slice()
+                .iter()
+                .map(|(f, p)| (spelled(f), shape_of(p)))
+                .collect(),
+        ),
+        Pat::IsInst(ty) => {
+            assert_eq!(*ty, Type::Name(path("int")), "no shape tests this type");
+            Shape::IsInst
+        }
     }
 }
 
@@ -658,9 +701,10 @@ const TREE_SIZE: usize = 5;
 /// counted on.
 const TREE_NESTING: usize = 3;
 
-/// The tree builds every shape, and of those the reference refuses, as many
-/// as are pinned here by the kind of the first pattern the conversion
-/// refuses (`None`: a shape the reference admits).
+/// The tree builds every shape, holding the pattern it was given in each
+/// argument ([`shape_of`] reads the shape back), and of those the reference
+/// refuses, as many as are pinned here by the kind of the first pattern the
+/// conversion refuses (`None`: a shape the reference admits).
 #[test]
 fn the_tree_builds_what_the_reference_refuses() {
     let fcs_rules = fcs_rules();
@@ -668,7 +712,7 @@ fn the_tree_builds_what_the_reference_refuses() {
     let mut census: BTreeMap<(&str, Option<Kind>), usize> = BTreeMap::new();
     let mut check = |drawn: &'static str, s: &Shape| {
         let built = build(s);
-        assert_eq!(kind_of(&built), s.kind(), "{s:?} built as {built:?}");
+        assert_eq!(&shape_of(&built), s, "built as {built:?}");
         *census.entry((drawn, refused(s, &fcs_rules))).or_default() += 1;
     };
     for_each_up_to(TREE_SIZE, &mut |s| check("enumerated", s));
@@ -890,6 +934,24 @@ fn steps() -> Vec<Slot> {
         .collect()
 }
 
+/// Every site of a pattern the tree has, by name, with [`binds_once::HOLE`]
+/// where its pattern goes: each site of one pattern, a `let!`'s among them
+/// ([`binds_once::SITES`]); each site of parameters, with one parameter
+/// ([`binds_once::PARAM_SITES`]); and a `let!`'s `and!`, which shares its
+/// names with the `let!` before it.
+fn sites() -> Vec<(&'static str, &'static str)> {
+    const AND_BANG: (&str, &str) = (
+        "and!",
+        "let {g} =\n    bld {\n        let! _ = failwith \"\"\n        and! ⟨h⟩ = failwith \"\"\n        return 0\n    }",
+    );
+    binds_once::SITES
+        .iter()
+        .map(|(site, template, _)| (*site, *template))
+        .chain(binds_once::PARAM_SITES.iter().copied())
+        .chain([AND_BANG])
+        .collect()
+}
+
 /// Every cell of the domain.
 fn cells() -> Vec<Cell> {
     let mut out: Vec<Cell> = Vec::new();
@@ -975,10 +1037,7 @@ fn cells() -> Vec<Cell> {
         }
     }
     for e in enumerated(1) {
-        for (site, template, _) in binds_once::SITES {
-            at("at a site", site, template, &ap(e.clone()));
-        }
-        for (site, template) in binds_once::PARAM_SITES {
+        for (site, template) in sites() {
             at("at a site", site, template, &ap(e.clone()));
         }
     }
@@ -1005,19 +1064,19 @@ fn lowered(s: &Shape) -> Result<P, Decline> {
     lone_binding_pattern::<DefaultVersion>(&normalise_parse(&parse))
 }
 
-/// The largest shape whose lowering is held to [`build`].
+/// The largest shape whose lowering is read back.
 const LOWERED_SIZE: usize = 4;
 
-/// [`render`]'s text for a shape lowers to the pattern [`build`] makes of
-/// it, so a cell's text is its shape's.
+/// [`render`]'s text for a shape lowers to a pattern holding that shape
+/// ([`shape_of`]), so a cell's text is its shape's.
 #[test]
-fn every_shape_lowers_as_the_tree_builds_it() {
+fn every_shape_lowers_to_itself() {
     let mut failures = Vec::new();
     let mut shapes = 0usize;
     let mut check = |s: &Shape| {
         shapes += 1;
         let lowered = lowered(s);
-        if lowered != Ok(build(s)) {
+        if lowered.as_ref().map(shape_of) != Ok(s.clone()) {
             failures.push(format!("{}: lowers to {lowered:?}", render(s)));
         }
     };
@@ -1027,27 +1086,6 @@ fn every_shape_lowers_as_the_tree_builds_it() {
     }
     assert!(failures.is_empty(), "{}", binds_once::report(&failures));
     assert!(shapes > 0, "no shape");
-}
-
-/// Each way `e` is a kind's sample under converting places alone: the
-/// labels of the places from the outermost, and the kind.
-fn nestings_of(e: &Shape) -> Vec<(Vec<&'static str>, Kind)> {
-    let mut found = Vec::new();
-    for kind in KINDS {
-        for_each_nesting(
-            &converting_slots(),
-            NESTING,
-            &Shape::Name("x"),
-            &sample(kind),
-            &mut Vec::new(),
-            &mut |labels, nested| {
-                if nested == e {
-                    found.push((labels.to_vec(), kind));
-                }
-            },
-        );
-    }
-    found
 }
 
 #[test]
@@ -1102,11 +1140,7 @@ fn the_reference_reads_as_fcs_on_the_domain() {
     assert!(failures.is_empty(), "{}", binds_once::report(&failures));
     eprintln!("(group, site, FCS refuses) -> cells: {census:#?}");
     eprintln!("rule changed -> cells misread: {misread:#?}");
-    let sites = binds_once::SITES
-        .iter()
-        .map(|(s, ..)| *s)
-        .chain(binds_once::PARAM_SITES.iter().map(|(s, _)| *s));
-    for site in sites {
+    for (site, _) in sites() {
         for fcs in [true, false] {
             assert!(
                 census
@@ -1138,67 +1172,42 @@ fn the_reference_reads_as_fcs_on_the_domain() {
     }
 }
 
-/// The domain holds each kind of pattern where an active pattern takes an
-/// expression, alone and under every list of up to [`NESTING`] converting
-/// places, and an active pattern under every place a pattern holds one;
-/// each cell of those is one FCS grades.
+/// The domain holds each kind of pattern where `Ap` takes its expression,
+/// alone and under every list of up to [`NESTING`] converting places, and
+/// `Ap` taking `x` and taking `_` under each place a pattern holds one.
 #[test]
 fn the_domain_holds_every_kind_in_every_place() {
     let cells = cells();
-    let nested: BTreeSet<(Vec<&'static str>, Kind)> = cells
-        .iter()
-        .filter(|c| c.group == "nested" || c.group == "enumerated")
-        .flat_map(|c| match &c.pat {
-            Shape::Ctor("Ap", args) => nestings_of(&args[0]),
-            _ => Vec::new(),
-        })
-        .collect();
-    let slots = converting_slots();
-    let mut lists: Vec<Vec<&'static str>> = vec![Vec::new()];
-    for depth in 1..=NESTING {
-        let longer: Vec<Vec<&'static str>> = lists
-            .iter()
-            .filter(|l| l.len() == depth - 1)
-            .flat_map(|l| {
-                slots.iter().map(move |s| {
-                    let mut l = l.clone();
-                    l.insert(0, s.label);
-                    l
-                })
-            })
-            .collect();
-        lists.extend(longer);
+    let patterns: BTreeSet<&Shape> = cells.iter().map(|c| &c.pat).collect();
+    let converting = converting_slots();
+    let mut nestings = 0usize;
+    for kind in KINDS {
+        for_each_nesting(
+            &converting,
+            NESTING,
+            &Shape::Name("x"),
+            &sample(kind),
+            &mut Vec::new(),
+            &mut |labels, e| {
+                nestings += 1;
+                assert!(
+                    patterns.contains(&ap(e.clone())),
+                    "no cell with {kind:?} under {labels:?}"
+                );
+            },
+        );
     }
-    assert_eq!(lists.len(), 1 + slots.len() + slots.len() * slots.len());
-    for labels in &lists {
-        for kind in KINDS {
+    let lists = 1 + converting.len() + converting.len() * converting.len();
+    assert_eq!(nestings, KINDS.len() * lists);
+    for step in steps() {
+        for e in [Shape::Name("x"), Shape::Wildcard] {
+            let pat = (step.wrap)(ap(e), Shape::Wildcard);
             assert!(
-                nested.contains(&(labels.clone(), kind)),
-                "no cell with {kind:?} under {labels:?}"
+                patterns.contains(&pat),
+                "no cell with an active pattern at {}: {pat:?}",
+                step.label
             );
         }
-    }
-    let contexts: BTreeSet<&str> = cells
-        .iter()
-        .filter(|c| c.group == "in a context")
-        .flat_map(|c| {
-            steps()
-                .into_iter()
-                .filter(|s| {
-                    [Shape::Name("x"), Shape::Wildcard]
-                        .into_iter()
-                        .any(|e| (s.wrap)(ap(e), Shape::Wildcard) == c.pat)
-                })
-                .map(|s| s.label)
-                .collect::<Vec<_>>()
-        })
-        .collect();
-    for step in steps() {
-        assert!(
-            contexts.contains(step.label),
-            "no cell with an active pattern at {}",
-            step.label
-        );
     }
 }
 
@@ -1358,6 +1367,7 @@ fn an_only_argument_is_a_pattern_unless_the_name_says_otherwise() {
     for ((s, expected), codes) in cases.iter().zip(codes) {
         assert_eq!(&codes, expected, "{}", render(s));
         assert_eq!(refused(s, &fcs_rules()), None, "{s:?}");
-        assert_eq!(lowered(s), Ok(build(s)), "{s:?}");
+        assert_eq!(shape_of(&build(s)), *s);
+        assert_eq!(lowered(s).as_ref().map(shape_of), Ok(s.clone()));
     }
 }
