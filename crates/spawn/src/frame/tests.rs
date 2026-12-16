@@ -326,10 +326,20 @@ fn patterned(n: usize) -> Vec<u8> {
 
 /// Each way a stream can end, at each side of each boundary of a length
 /// and of [`MOST`], reads as the reference decoder reads it; with the
-/// reader handing over a few bytes or everything, interrupted or not.
+/// reader handing over a few bytes or everything, interrupted or not. Each
+/// frame the streams are built from is first checked to be its payload's
+/// length, little-endian, then the payload, so the model reads what was
+/// meant to be framed.
 #[test]
 fn the_pinned_streams_read_as_the_model_reads_them() {
-    let frame = |n: usize| encode(&patterned(n)).unwrap();
+    let frame = |n: usize| {
+        let payload = patterned(n);
+        let framed = encode(&payload).unwrap();
+        let mut want = (n as u32).to_le_bytes().to_vec();
+        want.extend(&payload);
+        assert!(framed == want, "a payload of {n} bytes is framed wrongly");
+        framed
+    };
     let header = |n: u32| n.to_le_bytes().to_vec();
     let cases: Vec<Vec<u8>> = vec![
         vec![],
