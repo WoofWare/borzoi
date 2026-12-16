@@ -1,0 +1,44 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all unbuilt_reference_answers::
+env built	holds namespace Shared: true	identities incomplete: false
+env unbuilt	holds namespace Shared: false	identities incomplete: false
+name at 10:9-10:14 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
+name at 11:16-11:17 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
+name at 11:20-11:23 "int"	same	unbuilt: entity Microsoft.FSharp.Core.int of FSharp.Core	built: entity Microsoft.FSharp.Core.int of FSharp.Core
+name at 11:27-11:30 "int"	same	unbuilt: entity Microsoft.FSharp.Core.int of FSharp.Core	built: entity Microsoft.FSharp.Core.int of FSharp.Core
+name at 11:33-11:34 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
+name at 11:35-11:36 "*"	same	unbuilt: member Microsoft.FSharp.Core.Operators.op_Multiply of FSharp.Core	built: member Microsoft.FSharp.Core.Operators.op_Multiply of FSharp.Core
+name at 11:37-11:42 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
+name at 11:9-11:14 "twice"	same	unbuilt: Value { is_function: true } `twice` declared in file 0 at 11:9-11:14 "twice"	built: Value { is_function: true } `twice` declared in file 0 at 11:9-11:14 "twice"
+name at 7:19-7:20 "m"	same	unbuilt: Parameter `m` declared in file 0 at 7:19-7:20 "m"	built: Parameter `m` declared in file 0 at 7:19-7:20 "m"
+name at 7:23-7:33 "MethodInfo"	declined	unbuilt: deferred: ShadowableType	built: entity Shared.MethodInfo of Lib
+name at 7:34-7:37 "int"	same	unbuilt: entity Microsoft.FSharp.Core.int of FSharp.Core	built: entity Microsoft.FSharp.Core.int of FSharp.Core
+name at 7:42-7:48 "string"	same	unbuilt: entity Microsoft.FSharp.Core.string of FSharp.Core	built: entity Microsoft.FSharp.Core.string of FSharp.Core
+name at 7:51-7:61 "MethodInfo"	WRONG	unbuilt: entity System.Reflection.MethodInfo of System.Runtime	built: entity Shared.MethodInfo of Lib
+name at 7:51-7:66 "MethodInfo.name"	declined	unbuilt: no record	built: member Shared.MethodInfo.name of Lib
+name at 7:62-7:66 "name"	declined	unbuilt: deferred: QualifiedAccess	built: no record
+name at 7:67-7:68 "m"	same	unbuilt: Parameter `m` declared in file 0 at 7:19-7:20 "m"	built: Parameter `m` declared in file 0 at 7:19-7:20 "m"
+name at 7:9-7:17 "describe"	same	unbuilt: Value { is_function: true } `describe` declared in file 0 at 7:9-7:17 "describe"	built: Value { is_function: true } `describe` declared in file 0 at 7:9-7:17 "describe"
+name at 8:20-8:21 "m"	same	unbuilt: Parameter `m` declared in file 0 at 8:20-8:21 "m"	built: Parameter `m` declared in file 0 at 8:20-8:21 "m"
+name at 8:24-8:34 "MethodInfo"	same	unbuilt: entity System.Reflection.MethodInfo of System.Runtime	built: entity System.Reflection.MethodInfo of System.Runtime
+name at 8:38-8:44 "string"	same	unbuilt: entity Microsoft.FSharp.Core.string of FSharp.Core	built: entity Microsoft.FSharp.Core.string of FSharp.Core
+name at 8:47-8:48 "m"	same	unbuilt: Parameter `m` declared in file 0 at 8:20-8:21 "m"	built: Parameter `m` declared in file 0 at 8:20-8:21 "m"
+name at 8:49-8:53 "Name"	same	unbuilt: member System.Reflection.MemberInfo.Name of System.Runtime	built: member System.Reflection.MemberInfo.Name of System.Runtime
+name at 8:9-8:18 "reflected"	same	unbuilt: Value { is_function: true } `reflected` declared in file 0 at 8:9-8:18 "reflected"	built: Value { is_function: true } `reflected` declared in file 0 at 8:9-8:18 "reflected"
+name at 9:17-9:18 "s"	same	unbuilt: Parameter `s` declared in file 0 at 9:17-9:18 "s"	built: Parameter `s` declared in file 0 at 9:17-9:18 "s"
+name at 9:21-9:27 "String"	same	unbuilt: entity System.String of System.Runtime	built: entity System.String of System.Runtime
+name at 9:31-9:34 "int"	same	unbuilt: entity Microsoft.FSharp.Core.int of FSharp.Core	built: entity Microsoft.FSharp.Core.int of FSharp.Core
+name at 9:37-9:38 "s"	same	unbuilt: Parameter `s` declared in file 0 at 9:17-9:18 "s"	built: Parameter `s` declared in file 0 at 9:17-9:18 "s"
+name at 9:39-9:45 "Length"	same	unbuilt: member System.String.Length of System.Runtime	built: member System.String.Length of System.Runtime
+name at 9:9-9:15 "length"	same	unbuilt: Value { is_function: true } `length` declared in file 0 at 9:9-9:15 "length"	built: Value { is_function: true } `length` declared in file 0 at 9:9-9:15 "length"
+type of binder at 10:9-10:14 "limit"	same	unbuilt: System.Int32	built: System.Int32
+type of binder at 11:16-11:17 "n"	same	unbuilt: System.Int32	built: System.Int32
+type of binder at 11:9-11:14 "twice"	same	unbuilt: System.Int32 -> System.Int32	built: System.Int32 -> System.Int32
+type of binder at 7:19-7:20 "m"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32>
+type of binder at 7:9-7:17 "describe"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32> -> System.String
+type of binder at 8:20-8:21 "m"	same	unbuilt: System.Reflection.MethodInfo	built: System.Reflection.MethodInfo
+type of binder at 8:9-8:18 "reflected"	same	unbuilt: System.Reflection.MethodInfo -> System.String	built: System.Reflection.MethodInfo -> System.String
+type of binder at 9:17-9:18 "s"	same	unbuilt: System.String	built: System.String
+type of binder at 9:9-9:15 "length"	same	unbuilt: System.String -> System.Int32	built: System.String -> System.Int32
+type of expression at 10:17-10:18 "2"	same	unbuilt: System.Int32	built: System.Int32
