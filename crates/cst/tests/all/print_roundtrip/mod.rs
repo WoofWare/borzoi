@@ -41,7 +41,7 @@ use std::io::Write as _;
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, LinearPat, ModuleDecl, ModuleDecls, Params, Pat};
+use borzoi_print::tree::{ExprArg, ImplFile, LinearPat, ModuleDecl, ModuleDecls, Params, Pat};
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{LanguageVersion, Version};
 
@@ -259,6 +259,15 @@ mod generated {
         v11_0: V11_0;
         preview: Preview;
     }
+}
+
+/// A constructor pattern's arguments, in order: those before the last, each
+/// in the pattern's syntax it is written in, and the last.
+pub fn ctor_args<'a, V: Version>(
+    exprs: &'a [ExprArg<V>],
+    last: &'a Pat<V>,
+) -> impl Iterator<Item = &'a Pat<V>> {
+    exprs.iter().map(ExprArg::pat).chain([last])
 }
 
 /// Hand-written `decls` as one list, which F# admits.

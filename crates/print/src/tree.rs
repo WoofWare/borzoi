@@ -2031,10 +2031,13 @@ pub enum Pat<V: Version> {
     /// or matches a union case is name resolution's business, not the
     /// parser's.
     Name(LongIdent),
-    /// `A.B p1 p2`
+    /// `A.B e1 e2 p`: a union case, an exception or an active pattern
+    /// applied to its arguments, an active pattern's before its last
+    /// (`exprs`) apart from the last.
     Ctor {
         name: LongIdent,
-        args: Vec1<Pat<V>>,
+        exprs: Vec<ExprArg<V>>,
+        last: Box<Pat<V>>,
     },
     Const(Const),
     /// `null`
@@ -2083,7 +2086,10 @@ impl<V: Version> Pat<V> {
                 }
             }
             Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-            Pat::Ctor { args, .. } => args.as_slice().iter().for_each(|p| p.names(out)),
+            Pat::Ctor { exprs, last, .. } => {
+                exprs.iter().for_each(|e| e.pat().names(out));
+                last.names(out);
+            }
             Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| p.names(out)),
             Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| p.names(out)),
             Pat::Cons { head, tail } => {
@@ -2123,7 +2129,7 @@ impl<V: Version> Pat<V> {
                 _ => false,
             },
             Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => false,
-            Pat::Ctor { args, .. } => args.as_slice().iter().any(one),
+            Pat::Ctor { exprs, last, .. } => exprs.iter().any(|e| one(e.pat())) || one(last),
             Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().any(one),
             Pat::List(ps) | Pat::Array(ps) => ps.iter().any(one),
             Pat::Cons { head, tail } => one(head) || one(tail),
@@ -2138,6 +2144,24 @@ impl<V: Version> Pat<V> {
             Pat::Or(l, r) => one(l) || one(r),
             Pat::Record(fs) => fs.as_slice().iter().any(|(_, p)| one(p)),
         }
+    }
+}
+
+/// An argument a constructor pattern takes before its last, `e` in `A e p`:
+/// an active pattern's, which F# reads as an expression written in a
+/// pattern's syntax.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExprArg<V: Version>(Pat<V>);
+
+impl<V: Version> ExprArg<V> {
+    /// `pat` as an argument before the last.
+    pub fn new(pat: Pat<V>) -> Self {
+        ExprArg(pat)
+    }
+
+    /// The argument, in the pattern's syntax it is written in.
+    pub fn pat(&self) -> &Pat<V> {
+        &self.0
     }
 }
 
@@ -2277,10 +2301,7 @@ fn bound<V: Version>(pat: &Pat<V>) -> Result<Bound, Ident> {
         // A union case or an exception takes one argument, and an active
         // pattern's arguments before its last are expressions, which bind
         // nothing.
-        Pat::Ctor { args, .. } => match args.as_slice() {
-            [.., last] => bound(last),
-            [] => Ok(Bound::of(HashSet::new())),
-        },
+        Pat::Ctor { last, .. } => bound(last),
         Pat::Tuple(ps) | Pat::Ands(ps) => bound_apart(ps.as_slice()),
         Pat::List(ps) | Pat::Array(ps) => bound_apart(ps),
         Pat::Cons { head, tail } => bound_apart([&**head, &**tail]),
