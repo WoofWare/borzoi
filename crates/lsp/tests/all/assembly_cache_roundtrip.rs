@@ -1,10 +1,13 @@
-//! End-to-end check of the on-disk projection cache against a **real, complex
-//! assembly**: the projected `Entity` tree must survive a serialize→deserialize
-//! round-trip byte-for-byte (so a warm hit is indistinguishable from a fresh
-//! projection), and a warm read must be faster than the cold parse+project.
+//! End-to-end check of the on-disk projection cache's `get`/`put` against a
+//! **real, complex assembly**: the projected `Entity` tree must survive a
+//! serialize→deserialize round-trip equal to a fresh projection, and a warm
+//! read must be faster than the cold parse+project.
 //!
-//! `#[ignore]`d because it needs a restored FSharp.Core on disk; run with
-//! `--ignored --nocapture`. Skips (does not fail) when no FSharp.Core is found.
+//! `#[ignore]`d because its timing comparison is sensitive to the machine's
+//! load; run with `--ignored --nocapture`. The assembly is the
+//! `netstandard2.1` FSharp.Core that `tools/fcs-dump` restores
+//! ([`crate::common::ensure_netstandard_fsharp_core_dll`]), so the test has
+//! an assembly to read wherever the suite runs.
 
 // The enabled cache is Unix-only — it needs POSIX overwrite-on-`rename` and
 // degrades to disabled off-Unix (see `AssemblyCache::enabled`) — so a warm hit
@@ -12,36 +15,15 @@
 // against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
-use crate::common::host_fs::HostPath as _;
-use std::path::PathBuf;
 use std::time::Instant;
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 
-/// A real FSharp.Core under the NuGet global package cache, if any.
-fn find_fsharp_core() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    let root = PathBuf::from(home).join(".nuget/packages/fsharp.core");
-    let mut best: Option<PathBuf> = None;
-    for ver in crate::common::host_fs::read_dir(&root).ok()?.flatten() {
-        for tfm in ["netstandard2.1", "netstandard2.0"] {
-            let dll = ver.path().join("lib").join(tfm).join("FSharp.Core.dll");
-            if dll.host_is_file() {
-                best = Some(dll); // last wins; any is fine
-            }
-        }
-    }
-    best
-}
-
 #[test]
-#[ignore = "needs a restored FSharp.Core; run with --ignored --nocapture"]
+#[ignore = "times a cache read against a parse; run with --ignored --nocapture"]
 fn projection_survives_cache_round_trip_and_warm_is_faster() {
-    let Some(dll) = find_fsharp_core() else {
-        eprintln!("no FSharp.Core under ~/.nuget/packages/fsharp.core; skipping");
-        return;
-    };
+    let dll = crate::common::ensure_netstandard_fsharp_core_dll();
 
     // Cold: read + parse + project directly (what a cache miss recomputes).
     let compute = || {
