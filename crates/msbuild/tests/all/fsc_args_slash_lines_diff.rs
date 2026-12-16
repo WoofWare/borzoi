@@ -4,20 +4,22 @@
 //! no switch (another `/` in it, anywhere after the first), `/X:/path`, which
 //! fsc takes as an option only when one of its options named `X` accepts that
 //! argument, and as a positional argument otherwise; and, as the other side of
-//! that rule, a `/`-led switch (`/out:Other:Part.dll`, no other `/`), which
-//! fsc takes as an option whatever its name's length, its argument everything
-//! after the first `:`.
+//! that rule, a `/`-led switch (`/out:Other:Part.dll:`, `/nologo`, no other
+//! `/`), which fsc takes as an option whatever its name's length, its argument
+//! everything after the first `:`.
 //!
-//! For every letter, and for `//borzoi-missing.fs` and a `/X:/path` source
-//! carrying a trailing quote, and every installed SDK's `fsc.dll`, a response
-//! file holds the one line, naming a file that does not exist. fsc's verdict on
-//! each is read positively, from a compile that ran to its diagnostics (it
-//! exits 1): a line it takes for a source draws "source file could not be
-//! found" (FS0225) naming the file it looked for; a line it takes for an
-//! option leaves no inputs (FS0207). A report with neither, or a child that
-//! did not exit 1, is no verdict and fails the test. The reading must give the
-//! line the same role, exactly: the one source, named as fsc names it, or the
-//! one option with the line's own name and argument.
+//! For every letter, and for a handful of lines at the edges of those rules
+//! (another `/` first or last, a source carrying a space and a quote it trims),
+//! and every installed SDK's `fsc.dll`, a response file holds the one line,
+//! naming a file that does not exist. fsc's verdict on each is read
+//! positively, from a compile that ran to its diagnostics (it exits 1): a line
+//! it takes for a source draws "source file could not be found" (FS0225), or,
+//! for a name with no source extension, "file extension ... not recognized"
+//! (FS0226), naming the file; a line it takes for an option leaves no inputs
+//! (FS0207). A report with neither, or a child that did not exit 1, is no
+//! verdict and fails the test. The reading must give the line the same role,
+//! exactly: the one source, named as fsc names it, or the one option with the
+//! line's own name and argument.
 
 use crate::common;
 
@@ -76,22 +78,31 @@ fn fsc_role(fsc: &Path, rsp: &Path, line: &str) -> Role {
     if out.status.code() != Some(1) {
         no_verdict("fsc did not exit 1");
     }
-    // Each FS0225 names the file fsc looked for:
-    // `Source file '<name>' could not be found`.
-    let sources: BTreeSet<&str> = report
+    // Each FS0225 and FS0226 names the source fsc took:
+    // `Source file '<name>' could not be found`, or
+    // `The file extension of '<name>' is not recognized`.
+    let named = |l: &str, before: &str, after: &str| {
+        l.split_once(before)
+            .and_then(|(_, rest)| rest.split_once(after))
+            .map(|(name, _)| name.to_string())
+            .unwrap_or_else(|| no_verdict("an FS0225 or FS0226 naming no file"))
+    };
+    let sources: BTreeSet<String> = report
         .lines()
-        .filter(|l| l.contains("FS0225"))
-        .map(|l| {
-            l.split_once("Source file '")
-                .and_then(|(_, rest)| rest.split_once("' could not be found"))
-                .map(|(name, _)| name)
-                .unwrap_or_else(|| no_verdict("an FS0225 naming no file"))
+        .filter_map(|l| {
+            if l.contains("FS0225") {
+                Some(named(l, "Source file '", "' could not be found"))
+            } else if l.contains("FS0226") {
+                Some(named(l, "The file extension of '", "' is not recognized"))
+            } else {
+                None
+            }
         })
         .collect();
     let no_inputs = report.lines().any(|l| l.contains("FS0207"));
-    let sources: Vec<&str> = sources.into_iter().collect();
+    let sources: Vec<String> = sources.into_iter().collect();
     match (sources.as_slice(), no_inputs) {
-        ([name], false) => Role::Source(name.to_string()),
+        ([name], false) => Role::Source(name.clone()),
         ([], true) => Role::Option,
         _ => no_verdict("fsc reported neither one source nor no inputs"),
     }
@@ -99,16 +110,16 @@ fn fsc_role(fsc: &Path, rsp: &Path, line: &str) -> Role {
 
 /// Our reading's role for `line`, the last of `rsp_text`, whose earlier lines
 /// are `leading` options: the one source, or the one option the line spells,
-/// `/name:argument` split at its first `:`.
+/// `/name:argument` split at its first `:`, or `/name` with no argument.
 fn our_role(rsp_text: &str, line: &str, leading: usize) -> Role {
     let args = FscArguments::parse(rsp_text).unwrap_or_else(|e| panic!("{line}: {e:?}"));
-    let spelt = line
-        .strip_prefix('/')
-        .and_then(|rest| rest.split_once(':'))
-        .map(|(name, argument)| FscOption {
+    let spelt = line.strip_prefix('/').map(|rest| {
+        let (name, argument) = rest.split_once(':').unwrap_or((rest, ""));
+        FscOption {
             name: name.to_string(),
             argument: argument.to_string(),
-        });
+        }
+    });
     match (
         args.options.len().checked_sub(leading),
         args.sources.as_slice(),
@@ -131,13 +142,16 @@ fn slash_led_lines_read_as_fsc_reads_them() {
         .collect();
     lines.extend(
         [
-            // A switch: no other `/`, a name of more than one letter, an
-            // argument holding a `:`.
-            "/out:Other:Part.dll",
-            // Another `/` straight after the first: no switch.
+            // Switches: no other `/`, a name of more than one letter, an
+            // argument holding a `:` and ending in one; and no argument.
+            "/out:Other:Part.dll:",
+            "/nologo",
+            // Another `/` straight after the first, or only as the last
+            // character: no switch (fsc reports the second as FS0226).
             "//borzoi-missing.fs",
-            // A source fsc names without the quote it trims.
-            "/x:/nonexistent/borzoi/Fx.fs\"",
+            "/out:borzoi-missing/",
+            // A source fsc names without the space and quote it trims.
+            "/x:/nonexistent/borzoi/Fx.fs \"",
         ]
         .map(String::from),
     );
