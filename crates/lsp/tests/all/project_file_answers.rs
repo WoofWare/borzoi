@@ -1,9 +1,13 @@
 //! What hover and go-to-definition answer in a file a project's analysis
 //! serves, held to that analysis:
 //!
-//! > At every cursor of an implementation file its project's folds serve,
-//! > hover and go-to-definition answer what those folds serve at that cursor,
-//! > and nothing where they serve no answer.
+//! > At every cursor of an implementation file its project's folds resolve
+//! > and infer, hover and go-to-definition answer what those folds serve at
+//! > that cursor, and nothing where they serve no answer.
+//!
+//! The inference fold skips an implementation that repeats an earlier one's
+//! identity, which FCS rejects whole (FS0239): hover describes nothing in
+//! such a file ([`a_repeated_implementation_is_described_nowhere`]).
 //!
 //! For hover that is `hover_served_exhaustive`'s claim
 //! ([`crate::hover_served_exhaustive::judge`]): the served name, else the
@@ -126,8 +130,14 @@ fn write_workspace(root: &Path, reference: Reference) -> (PathBuf, PathBuf) {
     let source = app.join("App.fs");
     std::fs::write(&source, SOURCE).expect("write App.fs");
 
+    restore(&project);
+    (project, source)
+}
+
+/// `dotnet restore` of `project`.
+fn restore(project: &Path) {
     let mut restore = Command::new("dotnet");
-    restore.args(["restore", "-nologo", "-v:q"]).arg(&project);
+    restore.args(["restore", "-nologo", "-v:q"]).arg(project);
     // The deadline stops a run that has stalled (on a NuGet lock a concurrent
     // run holds, say), not a slow one.
     BoundedCommand::new(restore)
@@ -136,7 +146,6 @@ fn write_workspace(root: &Path, reference: Reference) -> (PathBuf, PathBuf) {
             "`dotnet restore` of {} (run under `nix develop`)",
             project.display()
         ));
-    (project, source)
 }
 
 /// What a hover says.
@@ -542,5 +551,71 @@ fn a_projects_signature_item_is_answered_single_file() {
             ),
         "the abbreviation's target is answered in the signature: {:?}",
         answers[target]
+    );
+}
+
+/// The text of both implementations of [`a_repeated_implementation_is_described_nowhere`]'s
+/// project: one module, given twice.
+const TWIN: &str = "module Twin\n\nlet f x = x\n";
+
+/// The use of `f`'s parameter in [`TWIN`].
+const TWIN_USE: &str = "x\n";
+
+/// An implementation that repeats an earlier one's identity is one FCS
+/// rejects whole (FS0239) and checks nothing in, so the inference fold skips
+/// it, and hover, which describes a name from that fold's file, describes
+/// nothing in it (#1598). The first implementation, of the same text, is
+/// described.
+#[test]
+fn a_repeated_implementation_is_described_nowhere() {
+    let root = tempfile::Builder::new()
+        .prefix("project-file-answers-twin-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("a temporary directory");
+    let app = root.path().join("App");
+    std::fs::create_dir_all(&app).expect("mkdir App");
+    let project = app.join("App.fsproj");
+    std::fs::write(
+        &project,
+        format!(
+            "{PROJECT}  <ItemGroup>\n    <Compile Include=\"First.fs\" />\n    \
+             <Compile Include=\"Second.fs\" />\n  </ItemGroup>\n</Project>\n"
+        ),
+    )
+    .expect("write App.fsproj");
+    let sources = ["First.fs", "Second.fs"].map(|name| app.join(name));
+    for source in &sources {
+        std::fs::write(source, TWIN).expect("write an implementation");
+    }
+    restore(&project);
+
+    let mut state = crate::common::state();
+    let [first, second] = sources.map(|source| {
+        let uri = Uri::from_file_path(&source).expect("an implementation as a URI");
+        handler_answers(&mut state, &uri, TWIN)
+    });
+    let fold = state
+        .semantic
+        .inferred_prefix_for(&project, 1, &mut state.workspace, &state.docs)
+        .expect("the project resolves");
+    assert!(
+        fold.inference().file(0).is_some() && fold.inference().file(1).is_none(),
+        "inference reads the first implementation and skips the one repeating it"
+    );
+
+    let parameter = TWIN.rfind(TWIN_USE).expect("the body uses the parameter");
+    assert!(
+        matches!(&first[parameter].hover, HoverAnswer::Describes(_, body) if body.contains('x')),
+        "the first implementation's parameter is described: {:?}",
+        first[parameter]
+    );
+    let described: Vec<_> = second
+        .iter()
+        .enumerate()
+        .filter(|(_, answer)| matches!(answer.hover, HoverAnswer::Describes(..)))
+        .collect();
+    assert!(
+        described.is_empty(),
+        "hover describes nothing in the repeated implementation: {described:?}"
     );
 }

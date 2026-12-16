@@ -316,7 +316,10 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     // Inference is folded over the prefix in Compile order (a use of an earlier
     // file's value takes the type that file published) and cached: it enriches
     // a resolved-name hover with the binder's type, may stand in for the
-    // resolver at a member name, and serves the literal fallback below.
+    // resolver at a member name, and serves the literal fallback below. The
+    // fold skips an implementation that repeats an earlier one's identity
+    // (`InferredProject::file`): FCS rejects that file whole (FS0239) and
+    // checks nothing in it, so hover describes nothing in it either (#1598).
     let inferred = inference.inferred_file()?;
 
     // The name under the cursor is the one the serving precedence serves
