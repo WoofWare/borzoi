@@ -622,6 +622,10 @@ fn the_env_and_the_fold_are_kept_exactly_when_what_they_read_is() {
     let covering = [
         vec![Edit::Comment(1), Edit::Define("FOO")],
         vec![Edit::Reference(Ref::CSharp), Edit::Reference(Ref::Lib)],
+        // An unbuilt reference beside an unread one, either first: the env's
+        // inputs move, so what a fresh env reports must move with them.
+        vec![Edit::Reference(Ref::CSharp), Edit::Reference(Ref::Unbuilt)],
+        vec![Edit::Reference(Ref::Unbuilt), Edit::Reference(Ref::CSharp)],
     ];
     for edits in &covering {
         run(edits, &mut census.borrow_mut()).unwrap();

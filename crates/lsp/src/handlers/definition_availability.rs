@@ -161,8 +161,7 @@ impl UnavailableReason {
                 "A project this one references has no built output where the analyzer looks for \
                  it (usually because it hasn't been built yet), so any name that resolves into a \
                  referenced assembly could be shadowed by something that project declares — the \
-                 analyzer declines all of them rather than guess. Build the referenced projects; \
-                 the server log names the one that is missing."
+                 analyzer declines all of them rather than guess. Build the referenced projects."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -556,6 +555,7 @@ mod tests {
                     None,
                     Some(ReferenceShortfall::Unread),
                     Some(ReferenceShortfall::NotBuilt),
+                    Some(ReferenceShortfall::UnreadAndNotBuilt),
                 ] {
                     let want = match (reason, shortfall) {
                         (
