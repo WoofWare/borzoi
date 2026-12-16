@@ -45,8 +45,8 @@ use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sd
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::sdk_layout::{
-    EntryDll, Placement, SDK, TARGETS, complete, copy_dotnet_root, lay_out_placement, picked_in,
-    placements, props,
+    EntryDll, NotRegular, Placement, SDK, TARGETS, complete, copy_dotnet_root, lay_out_placement,
+    picked_in, placements, props,
 };
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
@@ -716,6 +716,42 @@ enum StrayDll {
     Absent,
     Regular,
     Odd(Odd),
+    /// An absolute link to one in another directory ([`Odd::DirLink`] is
+    /// the directory's).
+    LinkTo(NotRegular),
+}
+
+impl StrayDll {
+    /// Every shape: [`Odd::ALL`], and a link to each [`NotRegular`] kind.
+    fn all() -> Vec<StrayDll> {
+        let mut shapes = vec![StrayDll::Absent, StrayDll::Regular];
+        shapes.extend(Odd::ALL.iter().map(|&odd| StrayDll::Odd(odd)));
+        shapes.extend([
+            StrayDll::LinkTo(NotRegular::Fifo),
+            StrayDll::LinkTo(NotRegular::Socket),
+        ]);
+        shapes
+    }
+
+    /// The shape's pinned verdicts: the SDK hostfxr runs, and the one we
+    /// serve the name from (`None` where we decline).
+    ///
+    /// hostfxr passes the stray over where `access(F_OK)` does not find its
+    /// `dotnet.dll` (absent, a dangling link, a loop), and selects it
+    /// otherwise. Of those, we commit only to a regular file that is the
+    /// stray's own: a `dotnet.dll` that links out of it runs the link's
+    /// target and the files beside that, and one that is no regular file
+    /// runs no build (#1297), so both decline
+    /// (`the_build_runs_from_the_selected_sdk_s_own_directory` grades both
+    /// against the build).
+    fn verdicts(self) -> (&'static str, Option<&'static str>) {
+        match self {
+            StrayDll::Absent | StrayDll::Odd(Odd::Dangling | Odd::Loop) => ("high", Some("high")),
+            StrayDll::Regular => ("stray", Some("stray")),
+            StrayDll::Odd(Odd::Dir | Odd::DirLink | Odd::FileLink | Odd::Socket | Odd::Fifo)
+            | StrayDll::LinkTo(_) => ("stray", None),
+        }
+    }
 }
 
 /// What hostfxr's trace says, from the start of a line, where it resolves no
@@ -780,11 +816,11 @@ fn hostfxr_resolved_sdk(fake: &Path, project: &Path, trace: &Path) -> Option<Pat
 /// hostfxr runs the highest installed SDK whose directory holds a
 /// `dotnet.dll` that `access(F_OK)` finds: an SDK directory without one is
 /// passed over, and so is one whose `dotnet.dll` is a dangling link or a
-/// loop, while a directory, a socket or a FIFO of that name counts. The
-/// resolver order then serves that SDK's copy of a name, so a stray version
-/// directory decides which copy we commit to. Where the stray's `dotnet.dll`
-/// links out of it, hostfxr still selects it, but the build runs the link's
-/// target and reads the files beside that, so we decline.
+/// loop, while a directory, a socket or a FIFO of that name, or a link to
+/// one, counts. The resolver order then serves that SDK's copy of a name, so
+/// a stray version directory decides which copy we commit to. Each shape's
+/// verdicts, hostfxr's and ours, are pinned ([`StrayDll::verdicts`]), and a
+/// copy we commit to must be the SDK hostfxr runs.
 #[test]
 fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
     let real = PathBuf::from(
@@ -795,10 +831,8 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
     let scratch = tempfile::TempDir::new().unwrap();
     let aside = scratch.path().join("aside");
     let trace = scratch.path().join("trace.txt");
-    let mut shapes = vec![StrayDll::Absent, StrayDll::Regular];
-    shapes.extend(Odd::ALL.iter().map(|&odd| StrayDll::Odd(odd)));
     let mut failures = Vec::new();
-    for (index, shape) in shapes.iter().enumerate() {
+    for (index, shape) in StrayDll::all().into_iter().enumerate() {
         let case_dir = scratch.path().join(format!("case{index}"));
         let fake = case_dir.join("dotnet");
         copy_dotnet_root(&real, &fake);
@@ -817,7 +851,12 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
         match shape {
             StrayDll::Absent => {}
             StrayDll::Regular => std::fs::write(&dll, "").unwrap(),
-            StrayDll::Odd(odd) => odd_entry::place(*odd, &dll, "", &aside),
+            StrayDll::Odd(odd) => odd_entry::place(odd, &dll, "", &aside),
+            StrayDll::LinkTo(kind) => {
+                let elsewhere = case_dir.join("elsewhere").join("dotnet.dll");
+                kind.place(&elsewhere, &aside);
+                std::os::unix::fs::symlink(&elsewhere, &dll).unwrap();
+            }
         }
         let project = case_dir.join("project");
         std::fs::create_dir_all(&project).unwrap();
@@ -841,20 +880,24 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
                 "{shape:?}: we serve {ours}, hostfxr runs {theirs:?}"
             ));
         }
-        // A `dotnet.dll` that links out of the stray directory is run from
-        // the link's target, whose files the build then reads, so the
-        // resolution declines (`the_build_runs_from_the_selected_sdk_s_own_directory`
-        // grades that against the build); every other shape must commit.
-        let links_out = matches!(shape, StrayDll::Odd(Odd::DirLink | Odd::FileLink))
-            && theirs.as_deref() == Some("stray");
-        match (&ours, links_out) {
-            (Err(SdkResolveError::UnsupportedLayout { .. }), true) | (Ok(_), false) => {}
-            (_, true) => failures.push(format!(
-                "{shape:?}: the stray's dotnet.dll links out of it, yet we say {ours:?}"
-            )),
-            (Err(_), false) => failures.push(format!(
-                "{shape:?}: we decline where both SDKs ship the name: {ours:?}"
-            )),
+        let (pinned_theirs, pinned_ours) = shape.verdicts();
+        if theirs.as_deref() != Some(pinned_theirs) {
+            failures.push(format!(
+                "{shape:?}: hostfxr runs {theirs:?}, pinned as {pinned_theirs}"
+            ));
+        }
+        let verdict = match &ours {
+            Ok(ours) => Some(ours.as_str()),
+            Err(SdkResolveError::UnsupportedLayout { .. }) => None,
+            Err(SdkResolveError::NotFound) => Some("not found"),
+            Err(SdkResolveError::VersionNotSatisfied { .. }) => Some("not satisfied"),
+        };
+        if verdict != pinned_ours {
+            failures.push(format!(
+                "{shape:?}: we say {ours:?}, pinned as {}",
+                pinned_ours
+                    .map_or_else(|| "a decline".to_owned(), |name| format!("serving {name}"))
+            ));
         }
         let _ = std::fs::remove_dir_all(&case_dir);
     }
@@ -1216,7 +1259,9 @@ fn walk_toolset_seeds(
 /// its toolset (`MSBuildBinPath`, `MSBuildSDKsPath`, …) and the SDKs it
 /// serves from there, not from the entry hostfxr selected. So where the
 /// entry's `dotnet.dll` is a link out of the entry's own directory, the build
-/// reads another SDK's files.
+/// reads another SDK's files. And where that `dotnet.dll` is no regular file
+/// (a directory, a FIFO, a socket, or a link to one), which hostfxr still
+/// selects, no build runs (#1297).
 ///
 /// Over every [`Placement`] of links between `DOTNET_ROOT` and that
 /// `dotnet.dll`: where `running_sdk_dir` commits to a directory, a real build
@@ -1230,21 +1275,25 @@ fn walk_toolset_seeds(
 /// reports the SDK it runs lacks the name (MSB4236). A decline makes no claim,
 /// and where that build evaluates nothing, neither may the walk's reads. Wherever the build runs a
 /// `dotnet.dll` that is a regular file in its entry, all three must commit.
+/// Where the selected `dotnet.dll` is a directory or a socket, the build is
+/// pinned to evaluate nothing; where it is a FIFO the build is not run (its
+/// open of the FIFO would block) and counts as evaluating nothing, so our
+/// side alone is held to a decline.
 ///
 /// The ordinary test runs every `dotnet.dll` shape under two placements of
 /// the directories above it: none linked, and the devshell's (a linked root
-/// and entry). [`every_placement_of_links_is_graded`] runs all forty, from
-/// the crate's CI sweep.
+/// and entry). [`every_placement_of_links_is_graded`] runs all ninety-six,
+/// from the crate's CI sweep.
 #[test]
 fn the_build_runs_from_the_selected_sdk_s_own_directory() {
     grade_placements(|p| p.root == p.entry && !p.sdk);
 }
 
 /// [`the_build_runs_from_the_selected_sdk_s_own_directory`] over every
-/// [`Placement`]: eighty `dotnet msbuild` launches, so ignored by `cargo test`
-/// and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
+/// [`Placement`]: a hundred and sixty `dotnet msbuild` launches, so ignored by
+/// `cargo test` and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
 #[test]
-#[ignore = "launches dotnet msbuild eighty times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+#[ignore = "launches dotnet msbuild 160 times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
 fn every_placement_of_links_is_graded() {
     grade_placements(|_| true);
 }
@@ -1277,15 +1326,22 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
             "DOTNET_ROOT".to_owned(),
             dotnet_root.to_string_lossy().into_owned(),
         );
+        // A FIFO is never handed to the build: the host opens the selected
+        // `dotnet.dll`, and that open blocks until a writer comes. So our side
+        // alone is held to a decline, as against a build that evaluates
+        // nothing.
+        let run = |file: &str, names: &[&str]| {
+            if placement.dll.not_regular() == Some(NotRegular::Fifo) {
+                Err(NoProperties::Other(
+                    "not run: the selected dotnet.dll is a FIFO".to_owned(),
+                ))
+            } else {
+                msbuild_properties(&dotnet_root, &project_dir, file, names, &env)
+            }
+        };
         // Where the toolset runs from, which an SDK-less project reports.
         std::fs::write(project_dir.join("bare.proj"), "<Project />").unwrap();
-        let toolset = msbuild_properties(
-            &dotnet_root,
-            &project_dir,
-            "bare.proj",
-            &["MSBuildBinPath"],
-            &env,
-        );
+        let toolset = run("bare.proj", &["MSBuildBinPath"]);
         // The project the walk evaluates, asking for `SDK`: which copy it
         // imports (only the two laid out here hold one, each naming its SDK),
         // and the seeds, both read off that one evaluation.
@@ -1296,7 +1352,19 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
         .unwrap();
         let mut asked = TOOLSET_SEEDS.to_vec();
         asked.push("Picked");
-        let theirs = msbuild_properties(&dotnet_root, &project_dir, "sdk.proj", &asked, &env);
+        let theirs = run("sdk.proj", &asked);
+        // The reference's own verdict, pinned: where hostfxr selects an entry
+        // whose `dotnet.dll` is no regular file, no build runs (#1297).
+        if matches!(
+            placement.dll.not_regular(),
+            Some(NotRegular::Directory | NotRegular::Socket)
+        ) && (toolset.is_ok() || theirs.is_ok())
+        {
+            failures.push(format!(
+                "{placement:?}: a build ran from a dotnet.dll that is no regular file: \
+                 {toolset:?} {theirs:?}"
+            ));
+        }
         let running = borzoi_msbuild::running_sdk_dir(&dotnet_root, None, &Observer::new());
         let located = locate_dotnet_sdk(&dotnet_root, None, SDK, None, None, &Observer::new());
         let resolver = |name: &str, observer: &Observer| {
@@ -1400,6 +1468,7 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
         // the entry's own where it is a regular file, and the lower SDK's
         // where a dangling link passes the entry over.
         let must_commit = placement.dll == EntryDll::Regular
+            || placement.dll == EntryDll::Dangling
             || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry);
         if must_commit {
             // Every seed: the comparison above holds each to MSBuild's value.

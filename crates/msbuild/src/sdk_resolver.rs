@@ -62,7 +62,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
 use crate::dotnet_io;
-use crate::observed::{self, Observer};
+use crate::observed::{self, EntryKind, Observer};
 use crate::{SdkPaths, SdkResolution};
 use version_spec::{RollForward, VersionSpec, select_sdk_version};
 
@@ -197,7 +197,8 @@ impl std::error::Error for SdkResolveError {}
 ///   NuGet folder NuGet would consult is a relative path, the host's
 ///   `sdk/` holds an SDK directory whose name is outside the version
 ///   spellings modelled (`host_sdk_versions`), or the selected host SDK's
-///   build reads another directory's files (`runs_its_own_files`).
+///   build reads another directory's files or does not start, its
+///   `dotnet.dll` being no regular file (`runs_its_own_files`).
 ///
 /// The function does not canonicalise the returned paths; they are
 /// `dotnet_root.join("sdk").join(...)` or
@@ -915,7 +916,8 @@ pub fn nuget_package_version(
 /// at all is `NotFound`; installed versions all rejected by the spec is
 /// `VersionNotSatisfied` with the sorted available list, matching ordinary
 /// SDK resolution's diagnostic split. A selected directory whose build reads
-/// another directory's files is `UnsupportedLayout` (`runs_its_own_files`).
+/// another directory's files, or does not start, is `UnsupportedLayout`
+/// (`runs_its_own_files`).
 pub fn running_sdk_dir(
     dotnet_root: &Path,
     spec: Option<&VersionSpec>,
@@ -944,8 +946,8 @@ pub fn running_sdk_dir(
 }
 
 /// `version_dir`, the `{dotnet_root}/sdk/{version}` entry hostfxr selected,
-/// where the build it starts reads that entry's files; `UnsupportedLayout`
-/// otherwise.
+/// where a build starts from it and reads that entry's files;
+/// `UnsupportedLayout` otherwise.
 ///
 /// hostfxr selects the entry by its name but runs the entry's `dotnet.dll`
 /// from its real path, and MSBuild takes its toolset (`MSBuildBinPath`,
@@ -956,17 +958,47 @@ pub fn running_sdk_dir(
 /// files, and one to a file of another name in the same directory runs no
 /// build. A link anywhere above the file (the dotnet root, or the entry
 /// itself, as Nix's wrapped .NET links each entry) moves both sides alike.
-/// Not asked here: what kind of file the real path is. hostfxr also selects
-/// an entry whose `dotnet.dll` is a directory, a FIFO or a socket, and no
-/// build runs from one (#1297).
+///
+/// And the build starts only where that file is a regular file. hostfxr
+/// selects an entry whose `dotnet.dll` `access(F_OK)` finds, whatever its
+/// kind, but no build runs from a directory, a FIFO or a socket (#1297). So
+/// the entry is the build's only where `stat` of its `dotnet.dll`, which
+/// follows links, reads a regular file. Where it reads another kind, the
+/// entry is provably no build's; where it fails (`EACCES`, say), whether it
+/// is one cannot be told. Both decline. It is the read [`host_sdk_versions`]
+/// counted the entry by, through the same observer, so a change of kind
+/// fails the evaluation's read set; that read succeeded, so the failure is
+/// reached only where the file changed between the two `stat`s of an
+/// observer that asks every time.
+///
 /// `sdk_directory_probe_diff`'s
 /// `the_build_runs_from_the_selected_sdk_s_own_directory` holds this to
-/// `dotnet msbuild` over the placements of links on the way.
+/// `dotnet msbuild` over the placements of links on the way and the kinds of
+/// file at their end.
 fn runs_its_own_files(version_dir: &Path, observer: &Observer) -> Result<PathBuf, SdkResolveError> {
-    let dll = observed::canonicalize(observer, &version_dir.join("dotnet.dll"));
+    let dll_path = version_dir.join("dotnet.dll");
+    let dll = observed::canonicalize(observer, &dll_path);
     let own = observed::canonicalize(observer, version_dir).map(|dir| dir.join("dotnet.dll"));
     let reason = match (dll, own) {
-        (Ok(dll), Ok(own)) if dll == own => return Ok(version_dir.to_path_buf()),
+        (Ok(dll), Ok(own)) if dll == own => match observed::kind(observer, &dll_path) {
+            Ok(EntryKind::File) => return Ok(version_dir.to_path_buf()),
+            Ok(kind @ (EntryKind::Dir | EntryKind::Symlink | EntryKind::Other)) => format!(
+                "the SDK {}'s dotnet.dll, which the .NET host runs the build from, is {}, \
+                 not a regular file, so no build runs from it",
+                version_dir.display(),
+                match kind {
+                    EntryKind::Dir => "a directory",
+                    // `stat` follows links, so it never reads one.
+                    EntryKind::Symlink => "a symbolic link",
+                    _ => "a FIFO, a socket or a device",
+                }
+            ),
+            Err(failure) => format!(
+                "whether the SDK {}'s dotnet.dll, which the .NET host runs the build from, is \
+                 a regular file cannot be read: {failure}",
+                version_dir.display()
+            ),
+        },
         (Ok(dll), _) => format!(
             "the .NET host runs the SDK {} from its dotnet.dll's real path {}, which is not that \
              directory's own dotnet.dll, so the build reads other files than the directory's",

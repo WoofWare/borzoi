@@ -199,8 +199,8 @@ which asks the host which SDK each of thousands of `global.json` `sdk`
 blocks selects, and `sdk_directory_probe_diff`'s, which asks it which SDK
 directory it runs beside each of thousands of misspelt directory names, and
 asks `dotnet msbuild` where it runs from under every placement of links on the
-way to the selected SDK's `dotnet.dll`; each ordinary test runs a small part of
-its grid.
+way to the selected SDK's `dotnet.dll` and every kind of file at their end;
+each ordinary test runs a small part of its grid.
 
 Workspace builds always turn this crate's `test-support` feature on, so an item gated on `any(test, feature = "test-support")` can hide a use or an intra-doc link from them. After a change here run CI's featureless pair as well:
 
