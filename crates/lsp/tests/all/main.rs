@@ -65,6 +65,7 @@ mod sdk_host_choose;
 mod sdk_host_crosscheck;
 mod sdk_host_resident;
 mod sdk_host_serve;
+mod sdk_host_signals;
 mod sdk_host_verified;
 mod sdk_language_diff;
 mod sdk_paths_root_choice_e2e;
