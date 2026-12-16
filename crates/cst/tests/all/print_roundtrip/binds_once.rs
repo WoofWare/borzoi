@@ -113,7 +113,7 @@ use super::lower::{Decline, lambda_params, lone_binding_pattern, lower_file_stri
 use crate::common::normalised_ast::normalise_parse;
 use crate::common::par_map;
 
-type P = Pat<DefaultVersion>;
+pub(super) type P = Pat<DefaultVersion>;
 
 /// What FCS's checker reports of patterns sharing one set of names.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
@@ -219,6 +219,11 @@ fn or_ablations() -> Vec<(&'static str, OrRules)> {
 /// read as the tree reads them.
 fn reference(pats: &[&P]) -> Reading {
     reference_under(pats, FCS_OR)
+}
+
+/// Whether FCS's rules refuse nothing of `p` alone, as [`reference`] reads it.
+pub(super) fn accepted(p: &P) -> bool {
+    reference(&[p]) == Reading::default()
 }
 
 /// [`reference`], with FCS's rules for an or-pattern `rules`.
@@ -598,7 +603,7 @@ fn let_bang(p: &P, ands: &[&P]) -> Result<(), PatRefusal> {
 }
 
 /// The first `LIMIT` of `failures`, and how many there are.
-fn report(failures: &[String]) -> String {
+pub(super) fn report(failures: &[String]) -> String {
     const LIMIT: usize = 40;
     let shown: Vec<&str> = failures.iter().take(LIMIT).map(String::as_str).collect();
     format!("{} disagreements:\n{}", failures.len(), shown.join("\n"))
@@ -756,7 +761,7 @@ fn is_expression(e: &P) -> bool {
 
 /// A type as FCS infers it for a pattern of the domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Ty {
+pub(super) enum Ty {
     Var(usize),
     Int,
     Exn,
@@ -963,7 +968,7 @@ impl Infer {
 }
 
 /// `p` in F#, every pattern but a name parenthesised.
-fn render(p: &P) -> String {
+pub(super) fn render(p: &P) -> String {
     let all = |ps: &[P], sep: &str| ps.iter().map(render).collect::<Vec<_>>().join(sep);
     match p {
         Pat::Wildcard => "_".to_owned(),
@@ -1039,8 +1044,8 @@ let y = 1
 
 /// The placeholders of a site: the pattern, and the type of the value it
 /// matches.
-const HOLE: &str = "⟨h⟩";
-const TYPE: &str = "⟨t⟩";
+pub(super) const HOLE: &str = "⟨h⟩";
+pub(super) const TYPE: &str = "⟨t⟩";
 
 /// A site holding one pattern, [`HOLE`], in a declaration named `{g}`, and
 /// the type its pattern matches, if the site fixes one.
@@ -1145,7 +1150,7 @@ struct Cell {
 
 /// The type `p` matches at a site fixing `site_ty`, if `p` is well typed
 /// there.
-fn typed_at(p: &P, site_ty: &Option<Ty>) -> Option<String> {
+pub(super) fn typed_at(p: &P, site_ty: &Option<Ty>) -> Option<String> {
     let mut infer = Infer::default();
     let ty = match site_ty {
         Some(t) => t.clone(),
@@ -1168,7 +1173,7 @@ fn typed_together(pats: &[&P]) -> bool {
 
 /// The domain's patterns of the enumerations: those of up to
 /// [`EVERY_SITE_SIZE`] nodes, and the rest.
-fn domain_patterns() -> (Vec<P>, Vec<P>) {
+pub(super) fn domain_patterns() -> (Vec<P>, Vec<P>) {
     let (mut small, mut rest) = (Vec::new(), Vec::new());
     for (alphabet, max) in [(full(), DOMAIN_FULL_SIZE), (deep(), DOMAIN_DEEP_SIZE)] {
         for_each_up_to(&alphabet, max, &mut |p| {

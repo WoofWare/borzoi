@@ -14,8 +14,8 @@ use borzoi_cst::language_version::FcsStage;
 use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, AndBang, AsAlias, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context,
-    Expr, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody, ListComp, MatchClause,
+    AliasPat, AndBang, AsAlias, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
+    ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody, ListComp, MatchClause,
     ModuleBindings, ModuleDecl, Pat, Stmt, StmtExpr, UseBang, UseName,
 };
 use borzoi_print::vec::Vec1;
@@ -43,7 +43,7 @@ fn var<V: Version>(s: &str) -> Pat<V> {
 /// `let x () = e`.
 fn let_x<V: Version>(e: Expr<V>) -> ImplFile<V> {
     ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(Binding::new(
+        ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
             Vec::new(),
             false,
             BindingHead::Function {

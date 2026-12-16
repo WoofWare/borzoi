@@ -16,7 +16,6 @@ use borzoi_print::version::DefaultVersion;
 type Expr = borzoi_print::tree::Expr<DefaultVersion>;
 type ImplFile = borzoi_print::tree::ImplFile<DefaultVersion>;
 type ModuleDecl = borzoi_print::tree::ModuleDecl<DefaultVersion>;
-type Binding = borzoi_print::tree::Binding<DefaultVersion>;
 type LetBindings = borzoi_print::tree::LetBindings<DefaultVersion>;
 type NestedModule = borzoi_print::tree::NestedModule<DefaultVersion>;
 type NamedModule = borzoi_print::tree::NamedModule<DefaultVersion>;
@@ -109,7 +108,7 @@ fn name(id: &Ident) -> Expr {
 }
 
 fn let_decl(head: BindingHead, body: Expr) -> ModuleDecl {
-    module_let(LetBindings::NonRec(Box::new(Binding::new(
+    module_let(LetBindings::NonRec(Box::new(super::binding(
         Vec::new(),
         false,
         head,
@@ -146,7 +145,7 @@ fn name_positions(id: &Ident) -> ImplFile {
             },
             Expr::Name(path.clone()),
         ),
-        module_let(LetBindings::NonRec(Box::new(Binding::new(
+        module_let(LetBindings::NonRec(Box::new(super::binding(
             vec![Attribute {
                 name: path.clone(),
                 args: AttributeArgs::List(Args::Named {
@@ -378,7 +377,7 @@ fn every_operator_round_trips(max_len: usize) {
     let failures = par_map(ops.len(), |i| {
         let op = &ops[i];
         let mut decls = vec![
-            module_let(LetBindings::NonRec(Box::new(Binding::new(
+            module_let(LetBindings::NonRec(Box::new(super::binding(
                 Vec::new(),
                 false,
                 BindingHead::Function {

@@ -26,6 +26,7 @@
 
 mod binds_once;
 mod check;
+mod compiled_name;
 mod corpus;
 mod duplicates;
 mod fantomas;
@@ -41,7 +42,10 @@ use std::io::Write as _;
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
-use borzoi_print::tree::{ImplFile, LinearPat, ModuleDecl, ModuleDecls, Params, Pat};
+use borzoi_print::tree::{
+    Attribute, Binding, BindingHead, Expr, ImplFile, LinearPat, ModuleDecl, ModuleDecls, Params,
+    Pat,
+};
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{LanguageVersion, Version};
 
@@ -264,6 +268,16 @@ mod generated {
 /// Hand-written `decls` as one list, which F# admits.
 pub fn one_list<V: Version>(decls: Vec<ModuleDecl<V>>) -> ModuleDecls<V> {
     ModuleDecls::new(decls).expect("a list F# admits")
+}
+
+/// A hand-written binding, which F# admits.
+pub fn binding<V: Version>(
+    attributes: Vec<Attribute<V>>,
+    is_inline: bool,
+    head: BindingHead<V>,
+    body: Expr<V>,
+) -> Binding<V> {
+    Binding::new(attributes, is_inline, head, body).expect("a binding F# admits")
 }
 
 /// A hand-written pattern at a site of one pattern, which the tree admits.
