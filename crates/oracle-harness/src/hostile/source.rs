@@ -292,6 +292,12 @@ mod tests {
             LineEnds("\r"),
             LineEnds("\r\n"),
         ];
+        let ends = ["\n", "\r", "\r\n"];
+        // Each line end after each, bare and between text.
+        let pairs = ends.iter().flat_map(|a| {
+            ends.iter()
+                .flat_map(move |b| [format!("{a}{b}"), format!("x{a}y{b}z")])
+        });
         let sources = [
             "",
             "x",
@@ -302,17 +308,19 @@ mod tests {
             "x\r\n",
             "a\r\nb\rc\nd",
             "\r\r\n",
-            "\r\r",
-            "\n\r",
             // Line separators that are no line end to `apply`.
             "a\u{85}b\u{2028}c\u{2029}d",
-            "\n\n",
             "module M\nlet x = 1",
             "\u{feff}\u{e9}\n",
-        ];
+        ]
+        .map(String::from)
+        .into_iter()
+        .chain(pairs)
+        .collect::<Vec<_>>();
         let table = alphabet().entries().iter().map(|e| e.value);
         for mutation in grid.into_iter().chain(table) {
-            for source in sources {
+            for source in &sources {
+                let source = source.as_str();
                 let want = model(&mutation, source);
                 assert_eq!(mutation.apply(source), want, "{mutation:?} of {source:?}");
                 assert_eq!(
@@ -337,13 +345,16 @@ mod tests {
         assert!(!AppendRepeated(b"x", 0).varies("a\n"));
     }
 
-    /// The rows whose text is their point say what their reasons say, read
-    /// off what they do to a file: the directives in each spelling, the long
-    /// runs at their length, the line ends of each kind, the byte order mark
-    /// before the file, and, between the not-text rows, a byte that is not
-    /// UTF-8 and a NUL, with no not-text row that leaves the file text.
+    /// The rows of the dimensions named here say what their reasons say, read
+    /// off what they do to a file: the line directives in each spelling, each
+    /// with a declaration after it to be reported in the other place; the
+    /// long runs at their length; the line ends of each kind; the byte order
+    /// mark before the file; and each not-text row's bytes as its reason
+    /// names them. The rows of the other dimensions (lookalikes, script
+    /// directives, tool defines) are F# text whose point no check of bytes
+    /// can read, and are not checked here.
     #[test]
-    fn each_row_is_what_its_reason_says() {
+    fn the_byte_and_line_rows_are_what_their_reasons_say() {
         let source = "module M\nlet x = 1\n";
         let appended = |dimension| -> BTreeSet<Vec<u8>> {
             alphabet()
@@ -354,12 +365,14 @@ mod tests {
         let directives: BTreeSet<_> = appended(Dimension::LineDirective)
             .into_iter()
             .map(|added| {
-                String::from_utf8(added)
-                    .unwrap()
-                    .lines()
-                    .next()
-                    .unwrap()
-                    .to_owned()
+                let added = String::from_utf8(added).unwrap();
+                let mut lines = added.lines();
+                let directive = lines.next().unwrap().to_owned();
+                assert!(
+                    lines.next().is_some_and(|l| l.starts_with("module ")),
+                    "no declaration after {directive:?}"
+                );
+                directive
             })
             .collect();
         assert_eq!(
@@ -408,6 +421,13 @@ mod tests {
             let not_utf8 = String::from_utf8(mutated.clone()).is_err();
             let has_nul = mutated.contains(&0);
             assert!(not_utf8 || has_nul, "{} is text", entry.why);
+            // The reason names what the bytes are.
+            assert_eq!(
+                (entry.why.contains("not UTF-8"), entry.why.contains("NUL")),
+                (not_utf8, has_nul),
+                "{}",
+                entry.why
+            );
             invalid += usize::from(not_utf8);
             nul += usize::from(has_nul);
         }
