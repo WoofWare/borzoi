@@ -76,43 +76,60 @@ fn a_response_is_what_the_child_wrote() {
     assert_eq!(response, b"two");
 }
 
-/// A child that reads its request and answers nothing is killed once the
+/// A child that reads its request and answers nothing within the deadline,
+/// whether never or half as long again after it, is killed once the
 /// deadline passes, and not before.
 #[test]
 fn a_wedged_child_is_killed_at_the_deadline() {
-    let child = ResidentChild::spawn(sh("cat >/dev/null")).unwrap();
-    let id = child.id();
-    let started = Instant::now();
     let deadline = Duration::from_millis(200);
-    let asked = child.ask(b"anything", deadline);
-    let waited = started.elapsed();
-    assert_eq!(reason(asked), "the deadline passed");
-    assert!(waited >= deadline, "failed after {waited:?}");
-    assert!(waited < PROMPT, "failed after {waited:?}");
-    assert!(!alive(id), "the wedged child was not killed");
+    for script in [
+        "cat >/dev/null".to_string(),
+        format!(
+            r"dd bs=1 count=12 >/dev/null 2>&1; sleep 0.3; printf '\000\000\000\000'; sleep {OUTLIVE}"
+        ),
+    ] {
+        let child = ResidentChild::spawn(sh(&script)).unwrap();
+        let id = child.id();
+        let started = Instant::now();
+        let asked = child.ask(b"anything", deadline);
+        let waited = started.elapsed();
+        assert_eq!(reason(asked), "the deadline passed", "{script}");
+        assert!(waited >= deadline, "{script}: failed after {waited:?}");
+        assert!(waited < PROMPT, "{script}: failed after {waited:?}");
+        assert!(!alive(id), "{script}: the wedged child was not killed");
+    }
 }
 
-/// A child that never reads its request, so that writing it blocks, is
+/// A child that does not read its request within the deadline, whether
+/// never or half as long again after it, so that writing it blocks, is
 /// killed once the deadline passes: the deadline bounds the write too, and
 /// a response the child has already written does not stand in for it.
 #[test]
 fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
-    let script = format!(r"printf '\000\000\000\000'; sleep {OUTLIVE}");
-    let child = ResidentChild::spawn(sh(&script)).unwrap();
-    let id = child.id();
-    let started = Instant::now();
+    let request = frame::LENGTH_BYTES + frame::MOST;
     let deadline = Duration::from_millis(200);
-    let asked = child.ask(&vec![b'x'; frame::MOST], deadline);
-    let waited = started.elapsed();
-    assert_eq!(reason(asked), "the deadline passed");
-    assert!(waited >= deadline, "failed after {waited:?}");
-    assert!(waited < PROMPT, "failed after {waited:?}");
-    assert!(!alive(id), "the child was not killed");
+    for script in [
+        format!(r"printf '\000\000\000\000'; sleep {OUTLIVE}"),
+        format!(
+            r"printf '\000\000\000\000'; sleep 0.3; head -c {request} >/dev/null; sleep {OUTLIVE}"
+        ),
+    ] {
+        let child = ResidentChild::spawn(sh(&script)).unwrap();
+        let id = child.id();
+        let started = Instant::now();
+        let asked = child.ask(&vec![b'x'; frame::MOST], deadline);
+        let waited = started.elapsed();
+        assert_eq!(reason(asked), "the deadline passed", "{script}");
+        assert!(waited >= deadline, "{script}: failed after {waited:?}");
+        assert!(waited < PROMPT, "{script}: failed after {waited:?}");
+        assert!(!alive(id), "{script}: the child was not killed");
+    }
 }
 
 /// The deadline bounds the write and the response together: a child that
 /// takes 0.3 s to read its request and 0.3 s more to answer misses a
-/// 0.4 s deadline, though each wait alone would fit in it.
+/// 0.4 s deadline, though each wait alone would fit in it; and the
+/// exchange fails only once the deadline has passed.
 #[test]
 fn one_deadline_bounds_the_whole_exchange() {
     let request = frame::LENGTH_BYTES + frame::MOST;
@@ -121,8 +138,12 @@ fn one_deadline_bounds_the_whole_exchange() {
     );
     let child = ResidentChild::spawn(sh(&script)).unwrap();
     let id = child.id();
-    let asked = child.ask(&vec![b'x'; frame::MOST], Duration::from_millis(400));
+    let started = Instant::now();
+    let deadline = Duration::from_millis(400);
+    let asked = child.ask(&vec![b'x'; frame::MOST], deadline);
+    let waited = started.elapsed();
     assert_eq!(reason(asked), "the deadline passed");
+    assert!(waited >= deadline, "failed after {waited:?}");
     assert!(!alive(id), "the child was not killed");
 }
 
@@ -139,17 +160,14 @@ fn a_child_that_ends_gives_no_response() {
 /// short; the child, still running, is killed either way.
 #[test]
 fn a_response_over_the_most_or_cut_short_fails() {
-    let over = FrameError::Oversize {
-        length: frame::MOST as u64 + 1,
-    };
     for (script, why) in [
         (
             format!(r"read -r _; printf '\001\000\020\000'; sleep {OUTLIVE}"),
-            format!("the response cannot be read: {over}"),
+            "the response cannot be read: a frame of 1048577 bytes is over the 1048576-byte limit",
         ),
         (
             format!(r"read -r _; printf '\005\000\000\000ab'; exec 1>&-; sleep {OUTLIVE}"),
-            format!("the response cannot be read: {}", FrameError::Truncated),
+            "the response cannot be read: the stream ends inside a frame",
         ),
     ] {
         let child = ResidentChild::spawn(sh(&script)).unwrap();
@@ -170,10 +188,10 @@ fn a_request_over_the_most_fails() {
     let child = ResidentChild::spawn(Command::new("cat")).unwrap();
     let id = child.id();
     let asked = child.ask(&vec![0; frame::MOST + 1], DEADLINE);
-    let over = FrameError::Oversize {
-        length: frame::MOST as u64 + 1,
-    };
-    assert_eq!(reason(asked), over.to_string());
+    assert_eq!(
+        reason(asked),
+        "a frame of 1048577 bytes is over the 1048576-byte limit"
+    );
     assert!(!alive(id), "the child was not killed");
 }
 
@@ -201,12 +219,15 @@ fn a_request_not_written_whole_fails() {
     let script = format!(r"printf '\000\000\000\000'; sleep 0.3; exec 0<&-; sleep {OUTLIVE}");
     let child = ResidentChild::spawn(sh(&script)).unwrap();
     let id = child.id();
+    let started = Instant::now();
     let asked = child.ask(&vec![b'x'; frame::MOST], DEADLINE);
+    let waited = started.elapsed();
     let why = reason(asked);
     assert!(
         why.starts_with("the request was not written whole: "),
         "{why}"
     );
+    assert!(waited < PROMPT, "failed after {waited:?}");
     assert!(!alive(id), "the child was not killed");
 }
 
