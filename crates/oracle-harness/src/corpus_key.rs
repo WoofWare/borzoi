@@ -115,6 +115,220 @@ impl<'a> Positions<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::panic_silence::{catch_unwind_silent, take_silenced_panic};
+
+    /// Every sequence of one to three of these pieces: the suffix, counters
+    /// of one and two digits, a letter that is no digit, a tilde, and text.
+    fn names() -> Vec<String> {
+        const PIECES: &[&str] = &[NIX_CASE_HACK, "1", "12", "b", "~", "x", "\u{e9}"];
+        let mut names: Vec<String> = PIECES.iter().map(|p| (*p).to_owned()).collect();
+        let mut last = names.clone();
+        for _ in 1..3 {
+            last = last
+                .iter()
+                .flat_map(|n| PIECES.iter().map(move |p| format!("{n}{p}")))
+                .collect();
+            names.extend(last.iter().cloned());
+        }
+        names
+    }
+
+    /// [`decode_component`], spelt another way: the digits at the end
+    /// taken off, and the suffix before them, if there were digits and it
+    /// is there.
+    fn decode_model(name: &str) -> &str {
+        let undigited = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        match undigited.strip_suffix(NIX_CASE_HACK) {
+            Some(stem) if undigited.len() < name.len() => stem,
+            _ => name,
+        }
+    }
+
+    #[test]
+    fn every_component_decodes_as_the_model_does() {
+        let root = Path::new("/store/src");
+        let names = names();
+        assert_eq!(names.len(), 7 + 49 + 343);
+        for name in &names {
+            assert_eq!(decode_component(name), decode_model(name), "{name:?}");
+            // And as a directory and as the file, through the path.
+            let path = root.join(name).join(name);
+            let want = format!("{0}/{0}", decode_model(name));
+            assert_eq!(corpus_relative(root, &path), want, "{name:?}");
+        }
+        // The model's answers, pinned where it could share a mistake.
+        for (name, decoded) in [
+            ("fsc~nix~case~hack~1", "fsc"),
+            ("fsc~nix~case~hack~12", "fsc"),
+            (
+                "x~nix~case~hack~name~nix~case~hack~1",
+                "x~nix~case~hack~name",
+            ),
+            ("x~nix~case~hack~", "x~nix~case~hack~"),
+            ("x~nix~case~hack~1b", "x~nix~case~hack~1b"),
+            ("x~nix~case~hack~b1", "x~nix~case~hack~b1"),
+            ("fsc1", "fsc1"),
+        ] {
+            assert_eq!(decode_component(name), decoded, "{name:?}");
+        }
+    }
+
+    /// A component that is not UTF-8 is read lossily, and its suffix still
+    /// decoded.
+    #[cfg(unix)]
+    #[test]
+    fn a_component_that_is_not_utf8_is_read_lossily() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let root = Path::new("/store/src");
+        let path = root
+            .join(OsStr::from_bytes(b"x\xff~nix~case~hack~1"))
+            .join("a.fs");
+        assert_eq!(corpus_relative(root, &path), "x\u{fffd}/a.fs");
+    }
+
+    #[test]
+    #[should_panic(expected = "is not under the corpus root")]
+    fn a_path_outside_the_root_is_refused() {
+        corpus_relative(Path::new("/store/src"), Path::new("/store/src-other/a.fs"));
+    }
+
+    /// Distinct source-tree paths, the files a corpus holds: names that
+    /// differ by case, a name and its extension, and a name beside a
+    /// directory it prefixes.
+    const LINUX: &[&str] = &[
+        "Fsc/a.fs",
+        "fsc/a.fs",
+        "fsc/b.fs",
+        "fsc-x/a.fs",
+        "fsc.fs",
+        "Dir.fs",
+        "Dir/a.fs",
+        "Dir/fsc/a.fs",
+        "Dir/Fsc/a.fs",
+    ];
+
+    /// `path` with every component suffixed with counter `n`, as a macOS
+    /// store spells a name that collides with a sibling's by case.
+    fn as_mac(path: &str, n: usize) -> String {
+        path.split('/')
+            .map(|c| format!("{c}{NIX_CASE_HACK}{n}"))
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// Sorting every spelling of the corpus, mixed and in every rotation,
+    /// gives the source tree's `PathBuf` order.
+    #[test]
+    fn corpus_keys_sort_as_the_source_tree_does() {
+        let root = Path::new("/store/src");
+        let mut want: Vec<PathBuf> = LINUX.iter().map(|p| root.join(p)).collect();
+        want.sort();
+        let want: Vec<String> = want.iter().map(|p| corpus_relative(root, p)).collect();
+        // Each file spelt plainly, suffixed, or with a two-digit counter.
+        for spelling in 0..3 {
+            let spelt: Vec<PathBuf> = LINUX
+                .iter()
+                .enumerate()
+                .map(|(i, p)| match (i + spelling) % 3 {
+                    0 => root.join(p),
+                    1 => root.join(as_mac(p, 1)),
+                    _ => root.join(as_mac(p, 12)),
+                })
+                .collect();
+            for rotation in 0..spelt.len() {
+                for reversed in [false, true] {
+                    let mut files = spelt.clone();
+                    files.rotate_left(rotation);
+                    if reversed {
+                        files.reverse();
+                    }
+                    sort_by_corpus_key(root, &mut files);
+                    let keys: Vec<String> =
+                        files.iter().map(|p| corpus_relative(root, p)).collect();
+                    assert_eq!(keys, want, "spelling {spelling}, rotation {rotation}");
+                }
+            }
+        }
+    }
+
+    /// A second spelling of any file of the corpus is refused, wherever it
+    /// sorts among the others.
+    #[test]
+    fn two_files_on_one_key_are_refused_wherever_they_sort() {
+        let root = Path::new("/store/src");
+        for twin in LINUX {
+            let mac = as_mac(twin, 1);
+            assert_ne!(&mac, twin, "{twin} has no second spelling");
+            let mut files: Vec<PathBuf> = LINUX.iter().map(|p| root.join(p)).collect();
+            files.push(root.join(&mac));
+            assert!(
+                catch_unwind_silent(|| sort_by_corpus_key(root, &mut files)).is_err(),
+                "{twin} and {mac} were both kept"
+            );
+            let panic = take_silenced_panic().expect("the refusal's message");
+            assert!(
+                panic.message.contains("share a manifest key"),
+                "{}",
+                panic.message
+            );
+        }
+    }
+
+    /// [`Positions::at`], spelt another way: a walk of the characters before
+    /// `offset`, a leading byte order mark skipped, and an offset inside it
+    /// at its start.
+    fn position_model(source: &str, offset: usize) -> String {
+        let bom = if source.starts_with('\u{feff}') { 3 } else { 0 };
+        let (mut line, mut col) = (1, 1);
+        for (i, c) in source.char_indices() {
+            if i >= offset {
+                break;
+            }
+            if i < bom {
+                continue;
+            }
+            if c == '\n' {
+                (line, col) = (line + 1, 1);
+            } else {
+                col += 1;
+            }
+        }
+        format!("{line}:{col}")
+    }
+
+    /// Every source of up to three of a letter, a line feed, a carriage
+    /// return, a two-byte, a four-byte character and a byte order mark, at
+    /// every character boundary and inside a leading byte order mark. An
+    /// offset inside another character is outside the domain: no caller
+    /// takes one.
+    #[test]
+    fn every_position_is_the_model_s() {
+        const CHARS: &[char] = &['a', '\n', '\r', '\u{e9}', '\u{1f600}', '\u{feff}'];
+        let mut sources = vec![String::new()];
+        let mut last = sources.clone();
+        for _ in 0..3 {
+            last = last
+                .iter()
+                .flat_map(|s| CHARS.iter().map(move |c| format!("{s}{c}")))
+                .collect();
+            sources.extend(last.iter().cloned());
+        }
+        assert_eq!(sources.len(), 1 + 6 + 36 + 216);
+        for source in &sources {
+            let p = Positions::new(source);
+            let offsets = (0..=source.len()).filter(|&o| {
+                source.is_char_boundary(o) || (source.starts_with('\u{feff}') && o < 3)
+            });
+            for offset in offsets {
+                assert_eq!(
+                    p.at(offset),
+                    position_model(source, offset),
+                    "{source:?} at {offset}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn corpus_keys_decode_the_nix_case_hack() {
@@ -126,7 +340,6 @@ mod tests {
         assert_eq!(key("x~nix~case~hack~/a.fs"), "x~nix~case~hack~/a.fs");
         assert_eq!(key("x~nix~case~hack~1b/a.fs"), "x~nix~case~hack~1b/a.fs");
 
-        // The macOS spelling sorts like the Linux one.
         // The macOS spelling sorts like the Linux one, which is `PathBuf` order.
         let linux = ["Fsc/a.fs", "fsc/a.fs", "fsc-x/a.fs", "fsc.fs"];
         let mut want: Vec<PathBuf> = linux.iter().map(|p| root.join(p)).collect();
