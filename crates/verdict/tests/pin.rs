@@ -9,9 +9,9 @@
 //! new or removed file, fails here until the pin is regenerated, and the
 //! regenerated pin is in the diff the reviewer reads.
 //!
-//! The crate's `Cargo.toml` is pinned with them: it says which file rustc
-//! compiles as the crate root (`[lib] path`), so a crate compiled from a file
-//! outside `src` is an edit to a pinned file.
+//! The crate's `Cargo.toml` is pinned with them, since it could name a crate
+//! root outside `src` (`[lib] path`), and it is held to naming no library
+//! target at all, so that the root is Cargo's default, `src/lib.rs`.
 //!
 //! The bytes hashed are the ones rustc compiles: it reads a CRLF line end as
 //! LF, so a checkout under `core.autocrlf` compiles the same crate, and pins
@@ -20,7 +20,7 @@
 //! Regenerate with
 //! `BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-verdict --test pin`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -212,6 +212,31 @@ fn line_ends_pin_as_rustc_compiles_them() {
     }
     assert_eq!(reference_as_compiled(b"\r\r\n\n\r"), b"\r\n\n\r");
 
+    // Two files pin alike exactly when rustc compiles the same bytes from
+    // them: a pin line determines the compiled bytes, and is determined by
+    // them.
+    let mut compiled_by_line: BTreeMap<String, BTreeSet<Vec<u8>>> = BTreeMap::new();
+    for bytes in &all {
+        compiled_by_line
+            .entry(pin_line("src/x.rs", bytes))
+            .or_default()
+            .insert(reference_as_compiled(bytes));
+    }
+    let compiled: BTreeSet<Vec<u8>> = all.iter().map(|b| reference_as_compiled(b)).collect();
+    for (line, sources) in &compiled_by_line {
+        assert_eq!(sources.len(), 1, "{line:?} pins {sources:?}");
+    }
+    assert_eq!(compiled_by_line.len(), compiled.len());
+    // And the hash is SHA-1 of those bytes (FIPS 180 test vectors).
+    assert_eq!(
+        pin_line("src/x.rs", b""),
+        "src/x.rs\tda39a3ee5e6b4b0d3255bfef95601890afd80709\t0\n"
+    );
+    assert_eq!(
+        pin_line("src/y.rs", b"abc"),
+        "src/y.rs\ta9993e364706816aba3e25717850c26c9cd0d89d\t3\n"
+    );
+
     let lf = b"//! a\nfn f() {}\n";
     let crlf = b"//! a\r\nfn f() {}\r\n";
     assert_eq!(pin_line("src/x.rs", lf), pin_line("src/x.rs", crlf));
@@ -252,4 +277,15 @@ fn the_pin_covers_at_least_the_manifest_and_the_crate_root() {
         .collect();
     assert!(paths.contains("Cargo.toml"), "{PIN}");
     assert!(paths.contains("src/lib.rs"), "{PIN}");
+    // `src/lib.rs` is the crate root only while the manifest names no library
+    // target of its own (`[lib]`, `lib.path`, `lib = { .. }`), and every
+    // spelling of one holds the text `lib`. With none, a crate compiled from
+    // a file outside `src` needs an edit here as well as to the pin.
+    let manifest =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
+            .expect("a readable manifest");
+    assert!(
+        !manifest.contains("lib"),
+        "Cargo.toml names a library target, so its root may not be src/lib.rs:\n{manifest}"
+    );
 }
