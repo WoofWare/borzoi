@@ -121,17 +121,35 @@ pub fn handle_watched(
     let byte = position_to_offset(&text, pos);
 
     Ok(match project_definition(state, &uri, byte, watch)? {
-        Some(Located::Deferred(pending)) => DefinitionOutcome::Deferred(pending),
-        Some(Located::Ready(loc)) => {
+        ProjectDefinition::Served(Some(Located::Deferred(pending))) => {
+            DefinitionOutcome::Deferred(pending)
+        }
+        ProjectDefinition::Served(Some(Located::Ready(loc))) => {
             DefinitionOutcome::Ready(Some(GotoDefinitionResponse::Scalar(loc)))
         }
-        // Fallback: parse the buffer in isolation. Resolves locals/params even
-        // when the file is orphan (no project), the project failed to evaluate,
-        // or the file's path didn't match any Compile item.
-        None => DefinitionOutcome::Ready(
+        ProjectDefinition::Served(None) => DefinitionOutcome::Ready(None),
+        // Fallback: parse the buffer in isolation. Resolves locals/params
+        // where the file is orphan (no project), the project failed to
+        // evaluate, the file's path didn't match any Compile item, or the file
+        // is a signature item.
+        ProjectDefinition::NotServed => DefinitionOutcome::Ready(
             single_file_definition(state, &uri, &text, byte).map(GotoDefinitionResponse::Scalar),
         ),
     })
+}
+
+/// What a project's folds say of a cursor.
+enum ProjectDefinition {
+    /// No project's folds serve the cursor's file: it is in no evaluated
+    /// project, its project could not be resolved, or it is a signature item,
+    /// which the folds leave inert. The single-file analysis answers.
+    NotServed,
+    /// The folds serve the file, and this is their answer: `None` where they
+    /// declined the name under the cursor, recorded nothing there, or named a
+    /// symbol with no source to go to. The single-file analysis reads neither
+    /// the files before this one nor the project's assemblies, so a name it
+    /// resolves where the folds declined is one it resolved by not looking.
+    Served(Option<Located>),
 }
 
 /// Build the go-to-definition response for a fetched source file: the worker
@@ -206,19 +224,18 @@ fn locate_source(source: DefinitionSource) -> Option<Located> {
     }
 }
 
-/// Project-level lookup: full `ResolvedProject` against the project the URI
-/// belongs to. Returns `None` if the URI isn't in any project, the project
-/// failed to evaluate, the URI isn't a Compile item, or the cursor has no
-/// resolvable resolution. A referenced-assembly source not yet cached resolves
-/// to [`Located::Deferred`] for the shell to fetch.
+/// Project-level lookup: what the folds of the project the URI belongs to say
+/// of the cursor. [`ProjectDefinition::NotServed`] if the URI isn't in any
+/// project, the project failed to evaluate, the URI isn't a Compile item, or
+/// it is a signature item the folds say nothing of.
 fn project_definition(
     state: &mut State,
     uri: &Uri,
     byte: usize,
     watch: &Watch,
-) -> Result<Option<Located>, Superseded> {
+) -> Result<ProjectDefinition, Superseded> {
     let Ok(path) = uri.to_file_path() else {
-        return Ok(None);
+        return Ok(ProjectDefinition::NotServed);
     };
     let State {
         semantic,
@@ -227,15 +244,41 @@ fn project_definition(
         ..
     } = state;
     let Some(located) = semantic.locate_file_watched(&path, workspace, docs, watch)? else {
-        return Ok(None);
+        return Ok(ProjectDefinition::NotServed);
     };
     // Only the prefix up to this file is folded: F# is order-sensitive, so the
     // use under the cursor resolves to a def in this file or an earlier one
     // (`item_def` cross-file targets an earlier file), never in the suffix.
     let Some(resolution) = semantic.file_resolution_watched(&located, workspace, docs, watch)?
     else {
-        return Ok(None);
+        return Ok(ProjectDefinition::NotServed);
     };
+    let answer = fold_definition(state, &located, &resolution, uri, byte, watch)?;
+    Ok(match answer {
+        // A `.fsi` Compile slot is inert in the folds, which is not a decline.
+        None if located.file().file.as_impl().is_none() => ProjectDefinition::NotServed,
+        answer => ProjectDefinition::Served(answer),
+    })
+}
+
+/// Where the folds' record at `byte` of the located file leads: `None` where
+/// they declined the name there, recorded nothing, or named a symbol with no
+/// source to go to. A referenced-assembly source not yet cached resolves to
+/// [`Located::Deferred`] for the shell to fetch.
+fn fold_definition(
+    state: &mut State,
+    located: &LocatedFile,
+    resolution: &FileResolution,
+    uri: &Uri,
+    byte: usize,
+    watch: &Watch,
+) -> Result<Option<Located>, Superseded> {
+    let State {
+        semantic,
+        workspace,
+        docs,
+        ..
+    } = state;
     let file = resolution.file();
     // The served answer, in the two steps of [`served_resolution_with_range`]:
     // the resolver's first; where it leaves a member-name as
@@ -260,7 +303,7 @@ fn project_definition(
             // Inference folds the prefix in Compile order (a receiver may be
             // an earlier file's value) and is cached per project.
             let inferred = match located.file().file.as_impl() {
-                Some(_) => semantic.file_inference_watched(&located, workspace, docs, watch)?,
+                Some(_) => semantic.file_inference_watched(located, workspace, docs, watch)?,
                 None => None,
             };
             // The file's inference, paired with the env it ran against.
@@ -280,8 +323,8 @@ fn project_definition(
         }
     };
     // A referenced-assembly member or entity resolves to source via its DLL's
-    // portable PDB (`located` and `resolution` are owned values, so `semantic`
-    // is free to borrow again here).
+    // portable PDB (`located` and `resolution` borrow nothing of the state, so
+    // `semantic` is free to borrow again here).
     if let Resolution::Member { parent, idx } = res {
         return Ok(assembly_member_location(semantic, &env, parent, idx));
     }
@@ -294,7 +337,7 @@ fn project_definition(
     if let Resolution::UnionCase { union, .. } = res {
         return Ok(assembly_entity_location(semantic, &env, union));
     }
-    Ok(location_for_resolution(&located, &resolution, res, uri, docs).map(Located::Ready))
+    Ok(location_for_resolution(located, resolution, res, uri, docs).map(Located::Ready))
 }
 
 /// Locate the source of a referenced-assembly **method**: obtain its owning
