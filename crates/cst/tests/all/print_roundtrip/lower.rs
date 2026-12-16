@@ -343,7 +343,7 @@ fn rec_rank_after<V: Version>(d: &ModuleDecl<V>, rank: u8) -> L<u8> {
         return decline("module rec: an open or abbreviation after a declaration");
     }
     if let ModuleDecl::Let(group) = d {
-        let refused = group.bindings().as_slice().iter().any(|b| match &b.head {
+        let refused = group.bindings().as_slice().iter().any(|b| match b.head() {
             BindingHead::Name { is_mutable, .. } => *is_mutable,
             BindingHead::Function { .. } => false,
             BindingHead::Pattern(p) => !matches!(p.pat(), Pat::Wildcard),
@@ -603,12 +603,12 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
             BindingHead::Pattern(linear(p)?)
         }
     };
-    Ok(Binding {
-        attributes: attributes_of(&b.attributes)?,
-        is_inline: b.is_inline,
+    Ok(Binding::new(
+        attributes_of(&b.attributes)?,
+        b.is_inline,
         head,
-        body: expr(&b.expr)?,
-    })
+        expr(&b.expr)?,
+    ))
 }
 
 fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {

@@ -2282,15 +2282,7 @@ fn binding<V: Version>(
                 s.clone()
             };
             head_and_body(scope).prop_map(move |(head, body, vs)| {
-                (
-                    Binding {
-                        attributes: attributes.clone(),
-                        is_inline,
-                        head,
-                        body,
-                    },
-                    vs,
-                )
+                (Binding::new(attributes.clone(), is_inline, head, body), vs)
             })
         })
         .boxed()
@@ -2589,7 +2581,7 @@ fn fresh_group<V: Version>(decls: &[ModuleDecl<V>], sc: &Scope) -> bool {
             match d {
                 ModuleDecl::Let(group) => {
                     for b in group.bindings().as_slice() {
-                        match &b.head {
+                        match b.head() {
                             BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => {
                                 if let ValueName::Ident(i) = name {
                                     values.push(i.as_str().to_owned());
@@ -2881,10 +2873,10 @@ fn every_admitted_alias_checks() {
                 Vec::new(),
             ),
         };
-        let binding = Binding {
-            attributes: Vec::new(),
-            is_inline: false,
-            head: BindingHead::Function {
+        let binding = Binding::new(
+            Vec::new(),
+            false,
+            BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(ident("f")),
                 params: admitted_params(vec![Pat::Typed {
@@ -2893,7 +2885,7 @@ fn every_admitted_alias_checks() {
                 }]),
             },
             body,
-        };
+        );
         let group = ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).expect("a group");
         ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(group)]))
     }
@@ -2972,16 +2964,16 @@ fn namespace_values_are_refused_exactly() {
 
     let entity = |s: &str| EntityName::new(ident(s)).expect("an entity's name");
     let value = || {
-        let binding = Binding {
-            attributes: Vec::new(),
-            is_inline: false,
-            head: BindingHead::Name {
+        let binding = Binding::new(
+            Vec::new(),
+            false,
+            BindingHead::Name {
                 is_mutable: false,
                 access: None,
                 name: ValueName::Ident(ident("x")),
             },
-            body: Expr::Const(Const::Int32(1)),
-        };
+            Expr::Const(Const::Int32(1)),
+        );
         D::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(binding))).expect("a group"))
     };
     let kinds: Vec<(&str, D)> = vec![

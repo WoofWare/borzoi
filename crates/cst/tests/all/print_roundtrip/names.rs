@@ -109,12 +109,12 @@ fn name(id: &Ident) -> Expr {
 }
 
 fn let_decl(head: BindingHead, body: Expr) -> ModuleDecl {
-    module_let(LetBindings::NonRec(Box::new(Binding {
-        attributes: Vec::new(),
-        is_inline: false,
+    module_let(LetBindings::NonRec(Box::new(Binding::new(
+        Vec::new(),
+        false,
         head,
         body,
-    })))
+    ))))
 }
 
 /// A file using `id` in every position a name takes. A union case's or an
@@ -146,16 +146,16 @@ fn name_positions(id: &Ident) -> ImplFile {
             },
             Expr::Name(path.clone()),
         ),
-        module_let(LetBindings::NonRec(Box::new(Binding {
-            attributes: vec![Attribute {
+        module_let(LetBindings::NonRec(Box::new(Binding::new(
+            vec![Attribute {
                 name: path.clone(),
                 args: AttributeArgs::List(Args::Named {
                     positional: vec![name(id)],
                     named: Vec1::new((id.clone(), name(id)), Vec::new()),
                 }),
             }],
-            is_inline: false,
-            head: BindingHead::Function {
+            false,
+            BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(id.clone()),
                 params: parameters(Vec1::new(
@@ -166,7 +166,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     ))],
                 )),
             },
-            body: Expr::Sequential(
+            Expr::Sequential(
                 Box::new(Expr::MethodApp {
                     func: Box::new(Expr::FieldGet {
                         expr: Box::new(name(id)),
@@ -197,7 +197,7 @@ fn name_positions(id: &Ident) -> ImplFile {
                     }),
                 )),
             ),
-        }))),
+        )))),
         // A parameter binds a name once, so the name in a constructor's
         // pattern is a declaration of its own.
         let_decl(
@@ -378,16 +378,16 @@ fn every_operator_round_trips(max_len: usize) {
     let failures = par_map(ops.len(), |i| {
         let op = &ops[i];
         let mut decls = vec![
-            module_let(LetBindings::NonRec(Box::new(Binding {
-                attributes: Vec::new(),
-                is_inline: false,
-                head: BindingHead::Function {
+            module_let(LetBindings::NonRec(Box::new(Binding::new(
+                Vec::new(),
+                false,
+                BindingHead::Function {
                     access: None,
                     name: ValueName::Operator(op.clone()),
                     params: parameters(Vec1::new(Pat::Wildcard, vec![Pat::Wildcard])),
                 },
-                body: a(),
-            }))),
+                a(),
+            )))),
             let_decl(
                 BindingHead::Pattern(linear_pat(Pat::Wildcard)),
                 Expr::OpValue(op.clone()),

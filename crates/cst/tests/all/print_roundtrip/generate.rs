@@ -392,11 +392,8 @@ fn binding<V: Version>(expr: BoxedStrategy<Expr<V>>) -> BoxedStrategy<Binding<V>
         linear_pat().prop_map(BindingHead::Pattern),
     ];
     (attributes(expr.clone()), any::<bool>(), head, expr)
-        .prop_map(|(attributes, is_inline, head, body)| Binding {
-            attributes,
-            is_inline,
-            head,
-            body,
+        .prop_map(|(attributes, is_inline, head, body)| {
+            Binding::new(attributes, is_inline, head, body)
         })
         .boxed()
 }
