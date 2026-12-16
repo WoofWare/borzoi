@@ -30,11 +30,13 @@
 //!   name and not its assembly, which tells the fixture's two `MethodInfo`s
 //!   apart by their namespaces.
 //! - **handlers**: what hover and go-to-definition answer at every byte of
-//!   the consumer's source ([`handler_answers`]). In each state every such
-//!   answer is what the folds serve at its cursor ([`verdicts`]), so the
-//!   handlers add no answer of their own to the names and types above; and a
-//!   location go-to-definition gives in the unbuilt state is held to the
-//!   built one's.
+//!   the consumer's source ([`handler_answers`]), each answer whole. A
+//!   description the unbuilt state's hover gives is the built state's over
+//!   the same range, but that it may leave a binder's type out
+//!   ([`hover_is_the_built_ones`]); a location its go-to-definition gives is
+//!   the built one's. In each state, besides, the symbol a hover names and
+//!   the place a definition goes to are the ones the folds serve at the
+//!   cursor ([`verdicts`]).
 //!
 //! The workspace is one closed fixture ([`LIB_SOURCE`], [`APP_SOURCE`]): a
 //! consumer in the namespace its sibling declares, where the sibling has a
@@ -522,9 +524,53 @@ fn rows(unbuilt: &Reading, built: &Reading) -> Vec<(Verdict, String)> {
                     Said::Committed("a location".to_string())
                 }
             },
-            |answer| &answer.definition,
+            |ours, theirs| ours.definition == theirs.definition,
+        ))
+        .chain(handler_rows(
+            "hover",
+            &unbuilt.handlers,
+            &built.handlers,
+            // An explanation of why there is no definition commits to none.
+            |answer| match &answer.hover {
+                HoverAnswer::Silent | HoverAnswer::Explains(..) => Said::Nothing,
+                HoverAnswer::Describes(_, text) => Said::Committed(text.escape_debug().to_string()),
+            },
+            |ours, theirs| hover_is_the_built_ones(&ours.hover, &theirs.hover),
         ))
         .collect()
+}
+
+/// A hover's description in two parts: the type its first code span gives a
+/// binder, where it gives one (`` `name : type` — kind ``), and the
+/// description without that type.
+fn description_parts(text: &str) -> (String, Option<&str>) {
+    let typed = text.strip_prefix('`').and_then(|rest| {
+        let (code, after) = rest.split_once('`')?;
+        let (name, ty) = code.split_once(" : ")?;
+        Some((format!("`{name}`{after}"), ty))
+    });
+    match typed {
+        Some((rest, ty)) => (rest, Some(ty)),
+        None => (text.to_string(), None),
+    }
+}
+
+/// Whether what the unbuilt state's hover describes (`ours`) is what the
+/// built state's does (`theirs`): a description over the same range, the
+/// same text but for a binder's type, and the same type wherever the unbuilt
+/// state gives one. An unbuilt state that leaves the type out has declined
+/// it; one that gives a type the built state does not has answered wrongly.
+fn hover_is_the_built_ones(ours: &HoverAnswer, theirs: &HoverAnswer) -> bool {
+    let (HoverAnswer::Describes(our_range, ours), HoverAnswer::Describes(their_range, theirs)) =
+        (ours, theirs)
+    else {
+        return false;
+    };
+    let (our_rest, our_type) = description_parts(ours);
+    let (their_rest, their_type) = description_parts(theirs);
+    our_range == their_range
+        && our_rest == their_rest
+        && our_type.is_none_or(|ty| Some(ty) == their_type)
 }
 
 /// What a handler said at a cursor, as a row shows it.
@@ -544,18 +590,18 @@ impl Said {
 }
 
 /// One handler's rows: a row for each run of bytes over which both states
-/// say the same pair of things, where the unbuilt state commits. The unbuilt
-/// state's committed answer is the built one's where the whole answers
-/// (`answer`) are equal, not only what a row shows of them (`said`). Where
+/// say the same pair of things, where the unbuilt state commits. Whether the
+/// unbuilt state's committed answer is the built one's is `same`'s to say of
+/// the whole answers, not of what a row shows of them (`said`). Where
 /// the unbuilt state says nothing there is no row: what the built state
 /// gives up to a referenced assembly's source depends on what symbols and
 /// sources the machine holds, and the names' rows already show the decline.
-fn handler_rows<'a, A: PartialEq + 'a>(
+fn handler_rows<'a>(
     what: &'a str,
     unbuilt: &'a [HandlerAnswer],
     built: &'a [HandlerAnswer],
     said: impl Fn(&HandlerAnswer) -> Said + 'a,
-    answer: impl Fn(&'a HandlerAnswer) -> &'a A + 'a,
+    same: impl Fn(&HandlerAnswer, &HandlerAnswer) -> bool + 'a,
 ) -> impl Iterator<Item = (Verdict, String)> + 'a {
     assert_eq!(unbuilt.len(), built.len(), "both states read one source");
     let cells: Vec<(Verdict, Said, Said)> = unbuilt
@@ -563,9 +609,8 @@ fn handler_rows<'a, A: PartialEq + 'a>(
         .zip(built)
         .map(|(ours, theirs)| {
             let (ours_said, theirs_said) = (said(ours), said(theirs));
-            let verdict = Verdict::of(
-                matches!(ours_said, Said::Committed(_)).then(|| answer(ours) == answer(theirs)),
-            );
+            let verdict =
+                Verdict::of(matches!(ours_said, Said::Committed(_)).then(|| same(ours, theirs)));
             (verdict, ours_said, theirs_said)
         })
         .collect();
@@ -722,4 +767,70 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all \
          unbuilt_reference_answers::",
     );
+}
+
+/// [`hover_is_the_built_ones`] over each way two descriptions can stand to
+/// one another.
+#[test]
+fn a_hover_is_the_built_ones_only_where_it_says_no_more() {
+    let range = |start: u32| lsp_types::Range {
+        start: lsp_types::Position::new(0, start),
+        end: lsp_types::Position::new(0, start + 1),
+    };
+    let describes = |start: u32, text: &str| HoverAnswer::Describes(range(start), text.to_string());
+    let explains = HoverAnswer::Explains(range(0), "**No definition available**".to_string());
+    let typed = "`n : int` \u{2014} parameter";
+    let untyped = "`n` \u{2014} parameter";
+    // (the unbuilt state's hover, the built state's, whether it is the built one's)
+    let table = [
+        (describes(0, typed), describes(0, typed), true),
+        // The type declined.
+        (describes(0, untyped), describes(0, typed), true),
+        (describes(0, untyped), describes(0, untyped), true),
+        // A type the built state does not give.
+        (
+            describes(0, "`n : string` \u{2014} parameter"),
+            describes(0, typed),
+            false,
+        ),
+        (describes(0, typed), describes(0, untyped), false),
+        // Another binder, another kind, another range, more text.
+        (
+            describes(0, "`m` \u{2014} parameter"),
+            describes(0, typed),
+            false,
+        ),
+        (
+            describes(0, "`n` \u{2014} value"),
+            describes(0, typed),
+            false,
+        ),
+        (describes(1, untyped), describes(0, typed), false),
+        (
+            describes(0, "`n` \u{2014} parameter\n\ndocs"),
+            describes(0, typed),
+            false,
+        ),
+        // An expression's line holds its type outside the first code span.
+        (
+            describes(0, "`2` \u{2014} `int` literal"),
+            describes(0, "`2` \u{2014} `int` literal"),
+            true,
+        ),
+        (
+            describes(0, "`2` \u{2014} `string` literal"),
+            describes(0, "`2` \u{2014} `int` literal"),
+            false,
+        ),
+        // The built state describes nothing.
+        (describes(0, untyped), explains.clone(), false),
+        (describes(0, untyped), HoverAnswer::Silent, false),
+    ];
+    for (ours, theirs, expected) in table {
+        assert_eq!(
+            hover_is_the_built_ones(&ours, &theirs),
+            expected,
+            "unbuilt {ours:?} against built {theirs:?}"
+        );
+    }
 }
