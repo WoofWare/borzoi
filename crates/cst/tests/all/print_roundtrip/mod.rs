@@ -28,6 +28,7 @@ mod binds_once;
 mod check;
 mod corpus;
 mod duplicates;
+mod expr_args;
 mod fantomas;
 mod gates;
 mod generate;
