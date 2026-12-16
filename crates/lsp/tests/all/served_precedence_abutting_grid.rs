@@ -35,8 +35,8 @@
 //!   `s.Length`, where inference records `Length`).
 
 use borzoi::handlers::{
-    inference_stands_in, served_resolution_with_range, smallest_member_resolution_with_range,
-    smallest_resolution_with_range,
+    inference_stands_in, served_records, served_resolution_with_range,
+    smallest_member_resolution_with_range, smallest_resolution_with_range,
 };
 use borzoi::position::is_cursor_offset;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
@@ -115,6 +115,16 @@ fn env(with_core: bool) -> AssemblyEnv {
     AssemblyEnv::from_views(&views).expect("build AssemblyEnv")
 }
 
+/// Every head glued into every template, as the file `S{i}` of the grid.
+fn grid_sources() -> Vec<String> {
+    HEADS
+        .iter()
+        .flat_map(|head| TEMPLATES.iter().map(move |t| t.replace("{h}", head)))
+        .enumerate()
+        .map(|(i, expr)| format!("module S{i}\nlet s = \"hi\"\nlet a = {expr}\n"))
+        .collect()
+}
+
 fn analyse(src: &str, env: &AssemblyEnv) -> (ResolvedFile, InferredFile) {
     let parse = borzoi_cst::parser::parse(src);
     let recovery = SyntaxRecovery::of(&parse);
@@ -140,13 +150,11 @@ fn span(range: TextRange) -> (usize, usize) {
 #[test]
 fn inference_stands_in_for_a_deferral_only_where_fcs_agrees() {
     let dir = tempfile::TempDir::new().expect("temp dir");
-    let sources: Vec<(std::path::PathBuf, String)> = HEADS
-        .iter()
-        .flat_map(|head| TEMPLATES.iter().map(move |t| t.replace("{h}", head)))
+    let sources: Vec<(std::path::PathBuf, String)> = grid_sources()
+        .into_iter()
         .enumerate()
-        .map(|(i, expr)| {
+        .map(|(i, src)| {
             let path = dir.path().join(format!("S{i}.fs"));
-            let src = format!("module S{i}\nlet s = \"hi\"\nlet a = {expr}\n");
             std::fs::write(&path, &src).expect("write a grid file");
             (path, src)
         })
@@ -231,4 +239,43 @@ fn inference_stands_in_for_a_deferral_only_where_fcs_agrees() {
         "bytes where a deferral does not hold inference's record: {not_held:?}"
     );
     assert!(stood_in > 0, "no byte where inference stands in");
+}
+
+/// How many of inference's member records, over every grid file in both of
+/// our envs, lie strictly inside a range the resolver is served as the same
+/// member: a static member's last name, inside its path.
+const MEMBERS_INSIDE_THEIR_PATH: usize = 38;
+
+/// Over every grid file, FCS-clean or not, in both of our envs, with its own
+/// inference and with none: no range is served as two answers, and the
+/// ranges served as one answer never nest. Inference's record of a static
+/// member's last name lies inside the path the resolver serves as that
+/// member, and is not served: how many such records the grid reaches is
+/// pinned, so the check cannot pass without reaching the shape it is about.
+#[test]
+fn served_answers_are_one_per_range_and_never_nest_within_a_resolution() {
+    let mut inside = 0usize;
+    for env in [env(true), env(false)] {
+        for src in grid_sources() {
+            let (resolved, inferred) = analyse(&src, &env);
+            for inferred in [None, Some(&inferred)] {
+                let served = served_records(&resolved, inferred, &src);
+                let clashes = crate::served_precedence_table::clashing_answers(&served);
+                assert!(clashes.is_empty(), "{src:?}: {clashes:?}");
+                let Some(inferred) = inferred else {
+                    continue;
+                };
+                inside += inferred
+                    .member_resolutions()
+                    .iter()
+                    .filter(|&(member, res)| {
+                        served.iter().any(|(range, r)| {
+                            r == res && range != member && range.contains_range(*member)
+                        })
+                    })
+                    .count();
+            }
+        }
+    }
+    assert_eq!(inside, MEMBERS_INSIDE_THEIR_PATH);
 }

@@ -105,7 +105,7 @@ crates/lsp/src/batch.rs	pending	3
 crates/lsp/src/diagnostics.rs	pending	3
 crates/lsp/src/fsproj_diagnostics.rs	pending	3
 crates/lsp/src/handlers/definition_availability.rs	pending	3
-crates/lsp/src/handlers/mod.rs	not-applicable	generates lists of short byte ranges with stand-in resolutions over texts of one-, two- and four-byte characters and `\r\n` pairs, for the sweep of which records some request cursor is served, held to the serving precedence asked at every cursor byte; no name, path, value or F# source reaches it, and the records real source yields are the references sweep's to grade (crates/lsp/tests/all/references_served_target_exhaustive.rs)
+crates/lsp/src/handlers/mod.rs	not-applicable	generates lists of short byte ranges with stand-in resolutions over texts of one-, two- and four-byte characters and `\r\n` pairs, for the sweep of which records some request cursor is served, held to the serving precedence asked at every cursor byte, and sets of short ranges over a few stand-in resolutions for the check that no two served answers share a range or nest within a resolution, held to the pairwise comparison; no name, path, value or F# source reaches it, and the records real source yields are the references sweep's to grade (crates/lsp/tests/all/references_served_target_exhaustive.rs)
 crates/lsp/src/handlers/semantic_tokens.rs	pending	3
 crates/lsp/src/handlers/workspace_diagnostic.rs	pending	3
 crates/lsp/src/parses/tests.rs	pending	3

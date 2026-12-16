@@ -29,12 +29,11 @@
 use crate::uri::UriExt as _;
 use borzoi_cst::parser::FileKind;
 use borzoi_sema::FcsRange as _;
-use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
+use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AppExpr, AstNode, Expr, ImplFile, SyntaxKind, SyntaxNode};
-use borzoi_cst::syntax::{TextRange, TextSize};
 use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectItems, Resolution, ResolvedFile, ResolvedProject,
     SyntaxRecovery, resolve_file,
@@ -473,8 +472,7 @@ fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Reso
 }
 
 /// Every range of `file` (folded from `text`) served as a target
-/// ([`served_records`]) and inside no other such range, in source order,
-/// once each: a record `(range, res)`
+/// ([`served_records`]), in source order: a record `(range, res)`
 /// of `file.resolutions()`, of the attribute-type resolutions (which live in
 /// their own map, EX-3 §2(d), but are ordinary occurrences for reference
 /// listing: `[<MyAttr>]` is a use of the attribute type), or of `inferred`'s
@@ -484,10 +482,16 @@ fn occurrence_key(file: &ResolvedFile, file_idx: usize, res: Resolution) -> Reso
 /// stands in for) is not an occurrence: a cursor there would be served
 /// something else.
 ///
+/// Each use is listed once, by one range: `is_target` holds of one
+/// resolution in a file (a type the file declares is keyed as
+/// [`Resolution::EarlierFileType`] of this file, which no record of the file
+/// itself names), and [`served_records`] serves no range as two answers and no
+/// range of one answer inside another.
+///
 /// The served set is a `HashSet`, whose iteration order is randomised per
-/// instance, so without the ordered set two folds of the same text — a cache
-/// hit and a cold session, or two cold sessions — list the same references
-/// in different orders.
+/// instance, so without the sort two folds of the same text — a cache hit and
+/// a cold session, or two cold sessions — list the same references in
+/// different orders.
 fn matching_in_file(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -506,27 +510,13 @@ fn matching_in_file(
     if !records_a_target {
         return Vec::new();
     }
-    // Keyed by range, so a range served as two resolutions of one target
-    // is listed once; ordered by start, and of two starting together the
-    // longer first.
-    let matches: BTreeSet<(TextSize, Reverse<TextSize>)> = served_records(file, inferred, text)
+    let mut ranges: Vec<TextRange> = served_records(file, inferred, text)
         .into_iter()
         .filter(|(_, res)| is_target(*res))
-        .map(|(range, _)| (range.start(), Reverse(range.end())))
+        .map(|(range, _)| range)
         .collect();
-    // A range inside another served as the target would be the same use,
-    // served under a part of its name too: the outer range lists it. In this
-    // order a range is inside an earlier one exactly when an earlier one ends
-    // at or past it.
-    let mut furthest_end: Option<TextSize> = None;
-    let mut outermost = Vec::new();
-    for (start, Reverse(end)) in matches {
-        if furthest_end.is_none_or(|furthest| end > furthest) {
-            outermost.push(TextRange::new(start, end));
-            furthest_end = Some(end);
-        }
-    }
-    outermost
+    ranges.sort_unstable_by_key(|range| (range.start(), range.end()));
+    ranges
 }
 
 /// Single-file fallback: parse the buffer in isolation. Resolves locals /
