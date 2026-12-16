@@ -6,19 +6,39 @@
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
 //! --ignored --nocapture`.
+//!
+//! Beside that measurement, `a_warm_cache_serves_each_dll_alone_and_together`
+//! runs in the default suite over two fixture DLLs, a reference-pack
+//! `System.Runtime.dll` and FSharp.Core, both of which project and neither of
+//! which has a racy stamp (the test asserts the second). For the pair, and for
+//! each DLL alone, a build into an empty cache directory opens one file per
+//! DLL and writes one entry per DLL. A second build that shares only that
+//! directory then opens no file through its observer, rewrites no entry, and
+//! keeps the DLLs and builds the entities and implicit opens that a cacheless
+//! build does. "Opens" counts what the build's observer sees, which is every
+//! read of a DLL's bytes; the cache's own `stat` of each DLL is outside it.
+//! This is not "a warm build reads no DLL": a DLL with a racy stamp, or one
+//! that does not project, is read whatever the cache holds, and the test has
+//! neither. With two or more cores `build_env_from_dll_paths` projects the
+//! pair on worker threads and a lone DLL on the calling thread, but the test
+//! does not observe which path ran.
 
 // The enabled cache is Unix-only — it needs POSIX overwrite-on-`rename` and
 // degrades to disabled off-Unix (see `AssemblyCache::enabled`) — so the warm
-// build only reads the cache there. Gated so the "warm beats cold" assertion
-// isn't run against a disabled cache on a non-POSIX host.
+// build only reads the cache there. Gated so the assertions that a warm build
+// reads the cache aren't run against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
-use std::path::PathBuf;
-use std::time::Instant;
+use std::os::unix::fs::MetadataExt as _;
+use std::path::{Path, PathBuf};
+use std::time::{Instant, SystemTime};
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::semantic::SemanticState;
+use borzoi::semantic::{SemanticState, build_env_from_dll_paths};
+use borzoi_assembly::Entity;
+use borzoi_msbuild::observed::{Observer, STAMP_RACY_WINDOW};
+use borzoi_sema::AssemblyEnv;
 
 fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usize, f64) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
@@ -69,4 +89,135 @@ fn warm_restart_reads_cache_and_is_faster() {
         warm_ms < cold_ms,
         "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
     );
+}
+
+/// The cache's entry files under `dir`, each with its inode and mtime: a
+/// rewrite of an entry (the cache writes a temporary file and renames it over
+/// the entry) changes its inode.
+fn entries(dir: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let Ok(listing) = crate::common::host_fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<_> = listing
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let meta = crate::common::host_fs::metadata(&path).unwrap();
+            (path, meta.ino(), meta.modified().unwrap())
+        })
+        .collect();
+    entries.sort();
+    entries
+}
+
+/// What a warm build must reproduce of an env: every entity, in interning
+/// order, and the implicit opens its assemblies declare.
+fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
+    (
+        env.all_handles().map(|handle| env.entity(handle)).collect(),
+        env.implicit_open_namespace_paths(),
+    )
+}
+
+/// Precondition: no DLL of `dlls` has a racy stamp, by the product's own
+/// predicate (a modification or change time within [`STAMP_RACY_WINDOW`] of
+/// the stamp). A racy DLL is read whatever the cache holds.
+fn assert_no_racy_stamp(dlls: &[PathBuf]) {
+    for dll in dlls {
+        let stamp = borzoi_msbuild::observed::stamp(&Observer::new(), dll).unwrap();
+        assert!(
+            !stamp.racy,
+            "precondition: {} changed within {STAMP_RACY_WINDOW:?}, where the cache is bypassed; rerun later",
+            dll.display()
+        );
+    }
+}
+
+/// One env build over `dlls` through `cache`: the env, the DLLs it kept, and
+/// how many files the build opened through its observer, which every read of
+/// a DLL's bytes goes through. (The cache's staleness check `stat`s each DLL
+/// outside it.)
+fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64) {
+    let observer = Observer::new();
+    let (env, kept) = build_env_from_dll_paths(dlls.iter().map(PathBuf::as_path), cache, &observer);
+    (env, kept, observer.finish().1.opens)
+}
+
+/// For the pair of fixture DLLs and for each alone: a build into an empty
+/// cache directory opens one file per DLL and writes one entry per DLL; a
+/// second build that shares only that directory opens no file, rewrites no
+/// entry, and keeps the DLLs and builds the entities and implicit opens a
+/// cacheless build does. FSharp.Core declares implicit opens, so that
+/// comparison is not between two empty lists.
+#[test]
+fn a_warm_cache_serves_each_dll_alone_and_together() {
+    let dlls = [
+        crate::common::ensure_system_runtime_dll(),
+        crate::common::ensure_netstandard_fsharp_core_dll(),
+    ];
+    assert_no_racy_stamp(&dlls);
+    let sets: [&[PathBuf]; 3] = [&dlls, &dlls[..1], &dlls[1..]];
+    // A path FSharp.Core's manifest declares, rather than the `Microsoft` the
+    // env adds for any FSharp.Core.
+    let collections = ["Microsoft", "FSharp", "Collections"].map(String::from);
+
+    for set in sets {
+        let reference = build(set, &AssemblyCache::disabled());
+        assert_eq!(
+            reference.2,
+            set.len() as u64,
+            "a cacheless build of {set:?} opens one file per DLL"
+        );
+        assert_eq!(reference.1, set.to_vec(), "every DLL of {set:?} projects");
+        if set.contains(&dlls[1]) {
+            assert!(
+                reference
+                    .0
+                    .implicit_open_namespace_paths()
+                    .contains(&collections.to_vec()),
+                "precondition: FSharp.Core's manifest opens Microsoft.FSharp.Collections: {:?}",
+                reference.0.implicit_open_namespace_paths()
+            );
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        // Absent until the cold build's first write creates it.
+        let dir = tmp.path().join("entities");
+        let cold = build(set, &AssemblyCache::at(dir.clone()));
+        assert_eq!(
+            cold.2,
+            set.len() as u64,
+            "a cold build of {set:?} opens one file per DLL"
+        );
+        assert_eq!(
+            cold.1, reference.1,
+            "a cold build of {set:?} kept other DLLs"
+        );
+        assert!(
+            contents(&cold.0) == contents(&reference.0),
+            "a cold build of {set:?} built other entities or implicit opens"
+        );
+        let cached = entries(&dir);
+        assert_eq!(
+            cached.len(),
+            set.len(),
+            "a cold build of {set:?} writes one entry per DLL"
+        );
+
+        // A warm restart: a cache value of its own over the same directory.
+        let warm = build(set, &AssemblyCache::at(dir.clone()));
+        assert_eq!(warm.2, 0, "a warm build of {set:?} opened a file");
+        assert_eq!(
+            warm.1, reference.1,
+            "a warm build of {set:?} kept other DLLs"
+        );
+        assert!(
+            contents(&warm.0) == contents(&reference.0),
+            "a warm build of {set:?} built other entities or implicit opens"
+        );
+        assert_eq!(
+            entries(&dir),
+            cached,
+            "a warm build of {set:?} rewrote an entry"
+        );
+    }
 }
