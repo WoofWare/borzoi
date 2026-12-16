@@ -1,0 +1,410 @@
+//! The binding check needs no more stack than printing the pattern it
+//! checks.
+//!
+//! A pattern's holder ([`LinearPat`], [`Params`], [`LetBang`]) checks, as it
+//! is built, what the pattern binds: no name twice, and the same names on an
+//! or-pattern's two sides. A program that builds a
+//! tree goes on to print it, and the printer recurses over a pattern, so the
+//! stack a tree needs is the printer's unless a constructor needs more.
+//!
+//! For every position of a pattern that holds a pattern ([`Shape`]), the case
+//! is that position nested in itself one level deeper than the printer
+//! survives on [`PROBE_STACK_BYTES`]. Each holder ([`Site`]) must take that
+//! pattern on the same stack. Each run is in a child copy of this binary
+//! ([`stack_probe`]), since an overflow aborts the process.
+//!
+//! A check that stopped near the top would survive any stack, so the innermost
+//! pattern is `(x, x)` and the holder must refuse it, as binding a name twice,
+//! wherever the check reads that position. The printer prints the same nest
+//! around `(x, y)`.
+
+use borzoi_oracle_harness::par_map::par_map;
+use borzoi_oracle_harness::stack_probe::{self, Outcome};
+use borzoi_print::names::{Ident, LongIdent, VarName};
+use borzoi_print::print_impl_file;
+use borzoi_print::tree::{
+    AliasPat, AndBang, AsAlias, Binding, BindingHead, Expr, ImplFile, InBuilder, LetBindings,
+    ModuleBindings, ModuleDecl, ModuleDecls, PatRefusal, Type,
+};
+use borzoi_print::vec::{Vec1, Vec2};
+use borzoi_print::version::{Available, DefaultVersion};
+
+type Pat = borzoi_print::tree::Pat<DefaultVersion>;
+type LinearPat = borzoi_print::tree::LinearPat<DefaultVersion>;
+type Params = borzoi_print::tree::Params<DefaultVersion>;
+type LetBang = borzoi_print::tree::LetBang<DefaultVersion, InBuilder>;
+
+/// The stack each measured walk runs on.
+const PROBE_STACK_BYTES: usize = 1 << 20;
+
+/// The stack a child builds its case on: enough for any walk over a nest the
+/// printer nearly survives on [`PROBE_STACK_BYTES`], and for dropping it.
+const SETUP_STACK_BYTES: usize = 256 << 20;
+
+/// The printer must survive a nest this deep on [`PROBE_STACK_BYTES`], or the
+/// depth the cases run at says nothing about a deep pattern.
+const PRINTER_FLOOR: usize = 256;
+
+/// The printer must overflow [`PROBE_STACK_BYTES`] by a nest this deep, which
+/// bounds the size of a case.
+const PRINTER_CEILING: usize = 1 << 16;
+
+/// The child entry's full test path, for [`stack_probe::run_case`].
+const CHILD: &str = "stack_bound::probe_child";
+
+/// The variable that hands a child its case.
+const CASE_VAR: &str = "BORZOI_PRINT_STACK_BOUND_CASE";
+
+/// A position of a pattern that holds a pattern.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Shape {
+    CtorLastArg,
+    CtorEarlierArg,
+    TupleItem,
+    AndsItem,
+    ListItem,
+    ArrayItem,
+    ConsHead,
+    ConsTail,
+    Typed,
+    AsPat,
+    AsAlias,
+    OrLeft,
+    OrRight,
+    RecordField,
+}
+
+const SHAPES: &[Shape] = &[
+    Shape::CtorLastArg,
+    Shape::CtorEarlierArg,
+    Shape::TupleItem,
+    Shape::AndsItem,
+    Shape::ListItem,
+    Shape::ArrayItem,
+    Shape::ConsHead,
+    Shape::ConsTail,
+    Shape::Typed,
+    Shape::AsPat,
+    Shape::AsAlias,
+    Shape::OrLeft,
+    Shape::OrRight,
+    Shape::RecordField,
+];
+
+/// The positions of `pat` that hold a pattern. The match names every
+/// variant, so a new one does not compile until its positions are here, and
+/// [`every_position_is_a_shape`] holds [`SHAPES`] to them.
+fn positions(pat: &Pat) -> &'static [Shape] {
+    match pat {
+        Pat::Wildcard | Pat::Name(_) | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => &[],
+        Pat::Ctor { .. } => &[Shape::CtorLastArg, Shape::CtorEarlierArg],
+        Pat::Tuple(_) => &[Shape::TupleItem],
+        Pat::Ands(_) => &[Shape::AndsItem],
+        Pat::List(_) => &[Shape::ListItem],
+        Pat::Array(_) => &[Shape::ArrayItem],
+        Pat::Cons { .. } => &[Shape::ConsHead, Shape::ConsTail],
+        Pat::Typed { .. } => &[Shape::Typed],
+        Pat::As { .. } => &[Shape::AsPat, Shape::AsAlias],
+        Pat::Or(..) => &[Shape::OrLeft, Shape::OrRight],
+        Pat::Record(_) => &[Shape::RecordField],
+    }
+}
+
+fn id(s: &str) -> Ident {
+    Ident::new(s).expect("an identifier")
+}
+
+fn var(s: &str) -> Pat {
+    Pat::Name(LongIdent::single(id(s)))
+}
+
+/// `(x, <second>)`: the innermost pattern of a nest.
+fn leaf(second: &str) -> Pat {
+    Pat::Tuple(Vec2::new(var("x"), var(second), Vec::new()))
+}
+
+impl Shape {
+    /// `inner` at this position of a pattern that binds nothing else, but
+    /// for an alias of its own at `level`, and for an or-pattern's other
+    /// side, which binds `x` and `y` as the printed nest does, so that the
+    /// two sides bind the same names. The side beside `(x, x)` binds no name
+    /// twice, so a holder's refusal of that nest is of its innermost pattern.
+    fn around(self, inner: Pat, level: usize) -> Pat {
+        let boxed = |p: Pat| Box::new(p);
+        match self {
+            Shape::CtorLastArg => Pat::Ctor {
+                name: LongIdent::single(id("Some")),
+                args: Vec1::new(inner, Vec::new()),
+            },
+            Shape::CtorEarlierArg => Pat::Ctor {
+                name: LongIdent::single(id("A")),
+                args: Vec1::new(inner, vec![Pat::Wildcard]),
+            },
+            Shape::TupleItem => Pat::Tuple(Vec2::new(Pat::Wildcard, inner, Vec::new())),
+            Shape::AndsItem => Pat::Ands(Vec2::new(Pat::Wildcard, inner, Vec::new())),
+            Shape::ListItem => Pat::List(vec![inner]),
+            Shape::ArrayItem => Pat::Array(vec![inner]),
+            Shape::ConsHead => Pat::Cons {
+                head: boxed(inner),
+                tail: boxed(Pat::Wildcard),
+            },
+            Shape::ConsTail => Pat::Cons {
+                head: boxed(Pat::Wildcard),
+                tail: boxed(inner),
+            },
+            Shape::Typed => Pat::Typed {
+                pat: boxed(inner),
+                ty: Type::Name(LongIdent::single(id("int"))),
+            },
+            Shape::AsPat => Pat::As {
+                pat: boxed(inner),
+                alias: AsAlias::Var(VarName::new(id(&format!("a{level}"))).expect("a variable")),
+            },
+            Shape::AsAlias => Pat::As {
+                pat: boxed(Pat::Wildcard),
+                alias: AsAlias::Pat(AliasPat::new(Available, inner).expect("no variable")),
+            },
+            Shape::OrLeft => Pat::Or(boxed(inner), boxed(leaf("y"))),
+            Shape::OrRight => Pat::Or(boxed(leaf("y")), boxed(inner)),
+            Shape::RecordField => {
+                Pat::Record(Vec1::new((LongIdent::single(id("F")), inner), Vec::new()))
+            }
+        }
+    }
+
+    /// `leaf` under `depth` levels of this position.
+    fn nest(self, leaf: Pat, depth: usize) -> Pat {
+        (0..depth).fold(leaf, |inner, level| self.around(inner, level))
+    }
+
+    /// Whether the binding check reads this position. An argument of a
+    /// constructor before its last is an active pattern's, an expression, which
+    /// binds nothing.
+    fn is_checked(self) -> bool {
+        self != Shape::CtorEarlierArg
+    }
+}
+
+#[test]
+fn every_position_is_a_shape() {
+    let mut found: Vec<Shape> = Vec::new();
+    for &shape in SHAPES {
+        let around = positions(&shape.around(Pat::Wildcard, 0));
+        assert!(around.contains(&shape), "{shape:?} is not among {around:?}");
+        for position in around {
+            if !found.contains(position) {
+                found.push(*position);
+            }
+        }
+    }
+    assert_eq!(found.len(), SHAPES.len(), "{found:?}");
+    assert!(
+        found.iter().all(|shape| SHAPES.contains(shape)),
+        "{found:?}"
+    );
+}
+
+/// A holder whose constructor runs the binding check, and where in it the
+/// pattern goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Site {
+    Linear,
+    FirstParam,
+    LaterParam,
+    LetBang,
+    AndBang,
+}
+
+const SITES: &[Site] = &[
+    Site::Linear,
+    Site::FirstParam,
+    Site::LaterParam,
+    Site::LetBang,
+    Site::AndBang,
+];
+
+/// What a child runs on the probe stack.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Walk {
+    /// Print a file whose one binding's head is the pattern.
+    Print,
+    /// Build the site's holder of the pattern.
+    Build(Site),
+}
+
+/// How a holder answered.
+const REFUSED: &str = "refused: a name bound twice";
+const SIDES_DIFFER: &str = "refused: an or-pattern's sides bind different names";
+const ADMITTED: &str = "admitted";
+/// What the printer reports.
+const PRINTED: &str = "printed";
+
+/// How `built` answered, and `built` itself, for the caller to drop on its own
+/// stack: dropping a nest recurses as deep as it is.
+fn held<T: Send + 'static, E: Send + 'static>(
+    built: Result<T, (PatRefusal, E)>,
+) -> (&'static str, Box<dyn Send>) {
+    let verdict = match &built {
+        Ok(_) => ADMITTED,
+        Err((PatRefusal::BoundTwice, _)) => REFUSED,
+        Err((PatRefusal::SidesBindDifferently, _)) => SIDES_DIFFER,
+    };
+    (verdict, Box::new(built))
+}
+
+fn y() -> Expr<DefaultVersion> {
+    Expr::Name(LongIdent::single(id("y")))
+}
+
+/// Child entry: run one walk over one nest on [`PROBE_STACK_BYTES`], and
+/// report how it answered.
+///
+/// The case arrives as `<walk> <shape> <depth>`, the first two as indices
+/// (`0` for the printer, else one more than the site's in [`SITES`]). The nest
+/// is built, and what the walk returns dropped, on [`SETUP_STACK_BYTES`]: the
+/// measured thread runs the walk alone.
+#[test]
+#[ignore = "child-process entry for stack_bound"]
+fn probe_child() {
+    let Some(spec) = stack_probe::requested_case(CASE_VAR) else {
+        return;
+    };
+    let fields: Vec<usize> = spec
+        .split(' ')
+        .map(|field| field.parse().expect("a number"))
+        .collect();
+    let [walk, shape, depth] = fields[..] else {
+        panic!("three fields: {spec:?}")
+    };
+    let walk = match walk {
+        0 => Walk::Print,
+        site => Walk::Build(SITES[site - 1]),
+    };
+    let shape = SHAPES[shape];
+    let facts = stack_probe::on_stack(SETUP_STACK_BYTES, move || match walk {
+        Walk::Print => {
+            let pat = shape.nest(leaf("y"), depth);
+            let head = BindingHead::Pattern(LinearPat::new(pat).expect("a pattern F# takes"));
+            let binding = Binding::new(Vec::new(), false, head, y());
+            let bindings = ModuleBindings::new(LetBindings::NonRec(Box::new(binding)))
+                .expect("one pattern binding");
+            let file: ImplFile<DefaultVersion> = ImplFile::AnonModule(
+                ModuleDecls::new(vec![ModuleDecl::Let(bindings)]).expect("one declaration"),
+            );
+            let (text, _file) =
+                stack_probe::on_stack(PROBE_STACK_BYTES, move || (print_impl_file(&file), file));
+            assert!(text.matches('(').count() > depth, "a parenthesis per level");
+            PRINTED
+        }
+        Walk::Build(site) => {
+            let pat = shape.nest(leaf("x"), depth);
+            let (verdict, _built) = stack_probe::on_stack(PROBE_STACK_BYTES, move || match site {
+                Site::Linear => held(LinearPat::new(pat)),
+                Site::FirstParam => held(Params::new(Vec1::new(pat, Vec::new()))),
+                Site::LaterParam => held(Params::new(Vec1::new(Pat::Wildcard, vec![pat]))),
+                Site::LetBang => held(LetBang::new(Available, pat, y(), Vec::new())),
+                Site::AndBang => {
+                    let and = AndBang {
+                        gate: Available,
+                        pat,
+                        value: y(),
+                    };
+                    held(LetBang::new(Available, Pat::Wildcard, y(), vec![and]))
+                }
+            });
+            verdict
+        }
+    });
+    stack_probe::report(facts);
+}
+
+/// Run `walk` over `depth` levels of the shape at `shape` in [`SHAPES`], in a
+/// child.
+fn run(walk: Walk, shape: usize, depth: usize) -> Outcome {
+    let walk = match walk {
+        Walk::Print => 0,
+        Walk::Build(site) => {
+            1 + SITES
+                .iter()
+                .position(|s| *s == site)
+                .expect("a site in SITES")
+        }
+    };
+    stack_probe::run_case(CHILD, CASE_VAR, &format!("{walk} {shape} {depth}"))
+}
+
+/// The deepest nest of the shape at `shape` in [`SHAPES`] that the printer
+/// survives on [`PROBE_STACK_BYTES`]. The stack the printer needs grows with
+/// the depth, so the search gallops out to a depth it overflows at and bisects.
+fn printer_limit(shape: usize) -> usize {
+    let prints = |depth: usize| match run(Walk::Print, shape, depth) {
+        Outcome::Survived(facts) => {
+            assert_eq!(facts, PRINTED);
+            true
+        }
+        Outcome::Overflowed => false,
+    };
+    assert!(
+        prints(PRINTER_FLOOR),
+        "the printer overflowed {PROBE_STACK_BYTES} bytes on {:?} nested {PRINTER_FLOOR} deep",
+        SHAPES[shape]
+    );
+    let (mut survived, mut overflowed) = (PRINTER_FLOOR, 2 * PRINTER_FLOOR);
+    while prints(overflowed) {
+        survived = overflowed;
+        overflowed *= 2;
+        assert!(
+            overflowed <= PRINTER_CEILING,
+            "the printer survived {:?} nested {survived} deep on {PROBE_STACK_BYTES} bytes: \
+             shrink PROBE_STACK_BYTES, so that the cases stay small",
+            SHAPES[shape]
+        );
+    }
+    while overflowed - survived > 1 {
+        let mid = survived + (overflowed - survived) / 2;
+        if prints(mid) {
+            survived = mid;
+        } else {
+            overflowed = mid;
+        }
+    }
+    survived
+}
+
+#[test]
+fn a_holder_takes_a_pattern_too_deep_to_print() {
+    let runs = par_map(SHAPES.len(), |shape| {
+        let depth = printer_limit(shape) + 1;
+        let outcomes: Vec<Outcome> = SITES
+            .iter()
+            .map(|&site| run(Walk::Build(site), shape, depth))
+            .collect();
+        (depth, outcomes)
+    });
+    let mut failures = Vec::new();
+    for (shape, (depth, outcomes)) in SHAPES.iter().zip(runs) {
+        let expected = if shape.is_checked() {
+            REFUSED
+        } else {
+            ADMITTED
+        };
+        for (site, outcome) in SITES.iter().zip(outcomes) {
+            match outcome {
+                Outcome::Overflowed => failures.push(format!(
+                    "{site:?} overflowed on {shape:?} nested {depth} deep"
+                )),
+                Outcome::Survived(verdict) if verdict != expected => failures.push(format!(
+                    "{site:?} {verdict} {shape:?} nested {depth} deep around `(x, x)`, where \
+                     it must have {expected} it"
+                )),
+                Outcome::Survived(_) => {}
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "on {PROBE_STACK_BYTES} bytes of stack, at the first depth the printer overflows \
+         them:\n{}",
+        failures.join("\n")
+    );
+}
