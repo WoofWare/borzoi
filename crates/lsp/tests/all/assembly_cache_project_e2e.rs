@@ -60,6 +60,24 @@ fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
     )
 }
 
+/// Precondition: no DLL of `dlls` has a racy stamp, by the product's own
+/// predicate (a modification or change time within [`STAMP_RACY_WINDOW`] of
+/// the stamp). A racy DLL is read whatever the cache holds. A DLL that cannot
+/// be `stat`ed (a reference to a missing file) is never cached, and its build
+/// fails to read it either way.
+fn assert_no_racy_stamp(dlls: &[PathBuf]) {
+    for dll in dlls {
+        let Ok(stamp) = borzoi_msbuild::observed::stamp(&Observer::new(), dll) else {
+            continue;
+        };
+        assert!(
+            !stamp.racy,
+            "precondition: {} changed within {STAMP_RACY_WINDOW:?}, where the cache is bypassed; rerun later",
+            dll.display()
+        );
+    }
+}
+
 /// One env build over `dlls` through `cache`: the env, the DLLs it kept, and
 /// how many files the build opened through its observer, which every read of
 /// a DLL's bytes goes through. (The cache's staleness check `stat`s each DLL
@@ -81,16 +99,7 @@ fn a_warm_cache_serves_every_dll_on_both_build_branches() {
         crate::common::ensure_system_runtime_dll(),
         crate::common::ensure_netstandard_fsharp_core_dll(),
     ];
-    for dll in &dlls {
-        let changed = crate::common::host_fs::metadata(dll)
-            .and_then(|meta| meta.modified())
-            .unwrap_or_else(|e| panic!("{}: {e}", dll.display()));
-        assert!(
-            changed + STAMP_RACY_WINDOW < SystemTime::now(),
-            "precondition: {} changed within the racy window, where the cache is bypassed",
-            dll.display()
-        );
-    }
+    assert_no_racy_stamp(&dlls);
     assert!(
         std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2),
         "precondition: two DLLs are projected by worker threads, which needs two cores"
@@ -207,10 +216,12 @@ impl tracing::Subscriber for EnvOpens {
 
 /// One `SemanticState`'s build of `project`'s env through the cache at
 /// `cache_dir`: the env's type count, the build's time, the `opens` its env
-/// resolution reports, and the DLLs the env was built from (a DLL that
-/// does not project, such as one that is not a managed assembly, is left out
-/// of the env, and of the cache). The caller reads only the difference of two
-/// builds' `opens`, which the DLL reads the cache spares make up.
+/// resolution reports, and the DLLs the env was built from, in reference
+/// order (a DLL that does not project, such as one that is not a managed
+/// assembly, is left out of the env and of the cache; one a same-named
+/// assembly of a higher version supersedes is left out of the env, but
+/// cached). The caller reads only the difference of two builds' `opens`,
+/// which the DLL reads the cache spares make up.
 fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
@@ -259,13 +270,24 @@ fn warm_restart_reads_cache_and_is_faster() {
     );
     let tmp = tempfile::tempdir().unwrap();
     let cache_dir = tmp.path().join("entities");
+    // Every DLL the project references, before any build: a racy one would
+    // be read by the warm build too.
+    let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
+    let dotnet_root = workspace.dotnet_root_for_project(&project);
+    let target_framework = workspace.served_tfm_for_project(&project);
+    assert_no_racy_stamp(&SemanticState::new().reference_dlls_for_project(
+        &project,
+        dotnet_root.as_deref(),
+        &target_framework,
+        &workspace,
+    ));
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
     let (len_cold, cold_ms, opens_cold, kept_dlls) = build_env_len(&project, &cache_dir);
     let kept = kept_dlls.len();
     let cached = entries(&cache_dir).len();
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
-    let (len_warm, warm_ms, opens_warm, _) = build_env_len(&project, &cache_dir);
+    let (len_warm, warm_ms, opens_warm, warm_dlls) = build_env_len(&project, &cache_dir);
 
     println!(
         "{}: env types cold={len_cold} warm={len_warm} | {kept} DLLs kept, {cached} cached | opens cold={opens_cold} warm={opens_warm} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
@@ -274,8 +296,8 @@ fn warm_restart_reads_cache_and_is_faster() {
     );
     assert!(len_cold > 0, "empty env — project not restored?");
     assert_eq!(
-        cached, kept,
-        "the cold build cached {cached} of the {kept} DLLs its env was built from"
+        warm_dlls, kept_dlls,
+        "the warm env was built from other DLLs"
     );
     assert_eq!(
         opens_warm + cached as u64,
