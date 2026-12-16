@@ -1315,6 +1315,49 @@ let private errorRecords (diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnos
     |> Array.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
     |> Array.map (fun d -> {| Line = d.StartLine; Code = d.ErrorNumber; Message = d.Message |})
 
+/// FCS's diagnostic that it could not determine a script's .NET SDK
+/// (`scriptSdkNotDetermined` and its two siblings share the number).
+let private sdkUndetermined = 3384
+
+/// Whether the FS3384 `d` reports `dotnet`'s own verdict that no installed SDK
+/// satisfies the script directory's `global.json`: hostfxr's "You intended to
+/// execute a .NET SDK command:" in its output, and its exit code 155
+/// (`SdkResolveFailure`). That verdict is a function of the `global.json` and
+/// the installed SDKs. A `dotnet` killed by SIGPROF also exits 155, but prints
+/// nothing. The text is FCS's English `scriptSdkNotDetermined`; in any other
+/// language this answers `false`, which refuses.
+let private noInstalledSdkSatisfiesThePin (d: FSharp.Compiler.Diagnostics.FSharpDiagnostic) =
+    d.Message.Contains "You intended to execute a .NET SDK command:"
+    && d.Message.EndsWith "and the exit code was '155'."
+
+/// Script resolution of `sourceText` as though it were the file `path`, with
+/// the SDK's references, refused unless FCS learnt from `dotnet` which SDK the
+/// script's directory selects.
+///
+/// FCS finds a script's SDK by running `dotnet --version` in the script's
+/// directory (`FxResolver`). When that fails it warns with FS3384 and falls
+/// back to the installed SDK whose directory name sorts last. Where `dotnet`
+/// found that no installed SDK satisfies the directory's `global.json`
+/// ([`noInstalledSdkSatisfiesThePin`]), that fallback is what FCS checks the
+/// directory's scripts against on this toolchain, and the options stand. Any
+/// other failure (a `dotnet` killed, timed out or crashing, a `global.json` it
+/// cannot read) might have selected another SDK had it run, so the options are
+/// not the ones asked for. The refusal is an exception, which `file-batch`
+/// reports as a `BatchError` line.
+let private scriptOptions (checker: FSharpChecker) (path: string) (sourceText: ISourceText) =
+    let opts, diags =
+        checker.GetProjectOptionsFromScript(
+            path, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
+        |> Async.RunSynchronously
+    match diags |> List.tryFind (fun d -> d.ErrorNumber = sdkUndetermined && not (noInstalledSdkSatisfiesThePin d)) with
+    | Some d ->
+        failwithf
+            "dotnet could not say which .NET SDK the script %s selects, so FCS's fallback SDK may not be it: FS%04d: %s"
+            path
+            d.ErrorNumber
+            d.Message
+    | None -> opts, diags
+
 /// Resident, multi-projection single-file oracle: the checks the `cst` and
 /// `sema` harnesses pin below the current oracle's support floor. Driven as a
 /// [`BatchChild`]-style resident child, its .NET + FCS cold start is paid once
@@ -1368,10 +1411,7 @@ let private fileBatchCore () =
             // Script-mode options (SDK refs, no .fsproj) plus this request's
             // fixture refs, fail hard on a
             // *reference-resolution* error, then parse-and-check.
-            let opts0, scriptDiags =
-                checker.GetProjectOptionsFromScript(
-                    absolute, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
-                |> Async.RunSynchronously
+            let opts0, scriptDiags = scriptOptions checker absolute sourceText
             let langVersionArgs = pinnedLangVersionArgs (requestLangVersion root)
             let scriptSwitches =
                 if Array.isEmpty langVersionArgs then opts0.OtherOptions

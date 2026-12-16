@@ -66,11 +66,14 @@ Three things the prototype showed that the design must carry:
 
 1. **A kill can be absorbed.** FCS resolves a script's SDK by running
    `dotnet --version` (`FxResolver`, 30 s timeout). When the sandbox killed
-   that child, FCS did not fail: it answered with FS3384 ("The .NET SDK for
-   this script could not be determined") and checked without the SDK. So
-   fcs-dump must refuse any answer whose script resolution failed, as it
-   already refuses answers computed while `RegularFilesOnly` refused a read.
-   The sandbox also allows `exec` of nothing else, so that is the only child
+   that child, FCS did not fail: it warned with FS3384 ("The .NET SDK for
+   this script could not be determined") and fell back to the installed SDK
+   whose directory name sorts last, which need not be the one the directory
+   selects. So fcs-dump and fcs-dump-legacy refuse any answer whose script
+   resolution reported FS3384 (stage 2a), as they refuse answers computed while
+   `RegularFilesOnly` refused a read, unless `dotnet` itself said that no
+   installed SDK satisfies the directory's `global.json`: then the fallback is
+   FCS's answer for that directory on that toolchain. The sandbox also allows `exec` of nothing else, so that is the only child
    whose death can be absorbed.
 2. **Paths match as spelled.** `/etc/localtime` and `/private/etc/localtime`
    are separate rules, as are the root entries `/etc`, `/var`, `/tmp` and
@@ -111,11 +114,21 @@ Each is its own PR.
    store's own collection of what went a week unused. Graded answers must not
    move: certified by unchanged manifests. (The other crates' oracle
    fixtures are MSBuild and NuGet projects, out of scope below.)
-2. **The sandboxed child.** `BatchChild` gains a sandboxed spawn: fixed cwd,
-   private `TMPDIR`, closed environment, generated profile. fcs-dump refuses
-   answers whose SDK resolution failed. Grader: a fake oracle that reads a
-   path outside the profile dies loudly, and one that runs a forbidden `exec`
-   dies loudly; the sema grid groups pass sandboxed.
+2. **The sandboxed child**, in two PRs.
+   - **2a.** Both oracles resolve every script through one function,
+     `scriptOptions`, which refuses when FCS reports FS3384, the warning it
+     gives when `dotnet --version` fails and it falls back to the SDK sorted
+     last, unless the failure is hostfxr's verdict that no installed SDK
+     satisfies the `global.json` (exit 155 and its SDK-command line). Grader:
+     `fcs_dump_unresolved_sdk` asks every mode that resolves a script with
+     the toolchain's `dotnet` (an answer) and with one that kills itself (a
+     refusal), and asks `file-batch` how each way `dotnet` can end is read;
+     each oracle's usage text names its modes, and every one is asked or
+     listed as resolving no script.
+   - **2b.** `BatchChild` gains a sandboxed spawn: fixed cwd, private
+     `TMPDIR`, closed environment, generated profile. Grader: a fake oracle
+     that reads a path outside the profile dies loudly, and one that runs a
+     forbidden `exec` dies loudly; the sema grid groups pass sandboxed.
 3. **The cache.** Keyed lookup in front of a sandboxed child, the VERIFY mode,
    and property tests: a change to any key input misses; concurrent writers
    of one key agree; a torn or foreign entry is a miss, never an answer.

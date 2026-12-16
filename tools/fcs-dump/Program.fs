@@ -276,6 +276,73 @@ let private isScriptPath (absolute: string) =
     ext = ".fsx" || ext = ".fsscript"
 
 // ============================================================================
+// Script resolution.
+// ============================================================================
+
+/// FCS's diagnostic that it could not determine a script's .NET SDK
+/// (`scriptSdkNotDetermined` and its two siblings share the number).
+let private sdkUndetermined = 3384
+
+/// Whether the FS3384 `d` reports `dotnet`'s own verdict that no installed SDK
+/// satisfies the script directory's `global.json`: hostfxr's "You intended to
+/// execute a .NET SDK command:" in its output, and its exit code 155
+/// (`SdkResolveFailure`). That verdict is a function of the `global.json` and
+/// the installed SDKs. A `dotnet` killed by SIGPROF also exits 155, but prints
+/// nothing. The text is FCS's English `scriptSdkNotDetermined`; in any other
+/// language this answers `false`, which refuses.
+let private noInstalledSdkSatisfiesThePin (d: FSharp.Compiler.Diagnostics.FSharpDiagnostic) =
+    d.Message.Contains "You intended to execute a .NET SDK command:"
+    && d.Message.EndsWith "and the exit code was '155'."
+
+/// Script resolution of `sourceText` as though it were the file `path`, with
+/// the SDK's references, as FCS reports it: the options and every diagnostic,
+/// FS3384 included. Only `script-options-batch`, whose answer is the
+/// resolution itself, reads a resolution this way; every mode that answers a
+/// check resolves through [`scriptOptions`].
+let private scriptResolutionAsReported
+    (checker: FSharpChecker)
+    (path: string)
+    (sourceText: ISourceText)
+    (otherFlags: string[])
+    =
+    checker.GetProjectOptionsFromScript(
+        path,
+        sourceText,
+        assumeDotNetFramework = false,
+        useSdkRefs = true,
+        otherFlags = otherFlags)
+    |> Async.RunSynchronously
+
+/// [`scriptResolutionAsReported`], refused unless FCS learnt from `dotnet`
+/// which SDK the script's directory selects.
+///
+/// FCS finds a script's SDK by running `dotnet --version` in the script's
+/// directory (`FxResolver`). When that fails it warns with FS3384 and falls
+/// back to the installed SDK whose directory name sorts last. Where `dotnet`
+/// found that no installed SDK satisfies the directory's `global.json`
+/// ([`noInstalledSdkSatisfiesThePin`]), that fallback is what FCS checks the
+/// directory's scripts against on this toolchain, and the options stand. Any
+/// other failure (a `dotnet` killed, timed out or crashing, a `global.json` it
+/// cannot read) might have selected another SDK had it run, so the options are
+/// not the ones asked for. The refusal is an exception, which each mode reports as it
+/// reports any: a `BatchError` line, a file's `Ok: false`, a failed exit.
+let private scriptOptions
+    (checker: FSharpChecker)
+    (path: string)
+    (sourceText: ISourceText)
+    (otherFlags: string[])
+    =
+    let opts, diags = scriptResolutionAsReported checker path sourceText otherFlags
+    match diags |> List.tryFind (fun d -> d.ErrorNumber = sdkUndetermined && not (noInstalledSdkSatisfiesThePin d)) with
+    | Some d ->
+        failwithf
+            "dotnet could not say which .NET SDK the script %s selects, so FCS's fallback SDK may not be it: FS%04d: %s"
+            path
+            d.ErrorNumber
+            d.Message
+    | None -> opts, diags
+
+// ============================================================================
 // Files that are not regular.
 //
 // Nothing fcs-dump reads, and nothing it lets FCS read (`RegularFilesOnly`),
@@ -5357,12 +5424,7 @@ let private dumpEntities (dllAbsolute: string) =
     let source = SourceText.ofString (sprintf "%s#r @\"%s\"\n()\n" refLines dllAbsolute)
 
     let opts, scriptDiags =
-        checker.GetProjectOptionsFromScript(
-            scriptPath,
-            source,
-            assumeDotNetFramework = false,
-            useSdkRefs = true)
-        |> Async.RunSynchronously
+        scriptOptions checker scriptPath source [||]
 
     let blocking =
         scriptDiags
@@ -6038,12 +6100,7 @@ let private dumpUses (absolute: string) =
     // implicit open or a referenced assembly is out of this slice's scope and
     // the Stage C consumer is permitted to leave it `Deferred`.
     let opts0, scriptDiags =
-        checker.GetProjectOptionsFromScript(
-            absolute,
-            sourceText,
-            assumeDotNetFramework = false,
-            useSdkRefs = true)
-        |> Async.RunSynchronously
+        scriptOptions checker absolute sourceText [||]
 
     // Append any fixture references (`BORZOI_FCS_EXTRA_REFS`) so a snippet
     // can reference a test assembly's types.
@@ -6094,12 +6151,7 @@ let private dumpTooltips (absolute: string) =
     let checker = liveChecker (FSharpChecker.Create())
 
     let opts0, scriptDiags =
-        checker.GetProjectOptionsFromScript(
-            absolute,
-            sourceText,
-            assumeDotNetFramework = false,
-            useSdkRefs = true)
-        |> Async.RunSynchronously
+        scriptOptions checker absolute sourceText [||]
 
     let opts =
         { opts0 with
@@ -6379,12 +6431,7 @@ let private dumpAttrs (absolute: string) =
     // Script-mode options, exactly as `dumpUses`: SDK references without an
     // .fsproj, plus any fixture references from `BORZOI_FCS_EXTRA_REFS`.
     let opts0, scriptDiags =
-        checker.GetProjectOptionsFromScript(
-            absolute,
-            sourceText,
-            assumeDotNetFramework = false,
-            useSdkRefs = true)
-        |> Async.RunSynchronously
+        scriptOptions checker absolute sourceText [||]
 
     let opts =
         { opts0 with
@@ -6491,15 +6538,10 @@ let private sharedScriptPath (firstPath: string) (firstText: string) : string =
     | Some dir, Some name when onlyPathFreeDirectives firstText -> Path.Combine(sdkResolutionDir dir, name)
     | _ -> firstPath
 
-/// Script resolution of `text` as though it were the file `path`.
+/// Script resolution of `text` as though it were the file `path`
+/// ([`scriptOptions`]).
 let private scriptOptionsAs (checker: FSharpChecker) (path: string) (text: string) (otherFlags: string[]) =
-    checker.GetProjectOptionsFromScript(
-        path,
-        SourceText.ofString text,
-        assumeDotNetFramework = false,
-        useSdkRefs = true,
-        otherFlags = otherFlags)
-    |> Async.RunSynchronously
+    scriptOptions checker path (SourceText.ofString text) otherFlags
 
 /// Script resolution for a project whose first file is `firstPath`, run where
 /// it can share FCS's per-directory SDK resolution with other projects
@@ -6764,8 +6806,15 @@ let private scriptOptionsBatch () =
                     let text = readRegularText path
                     JsonSerializer.Serialize(
                         {| ResolvedAs = sharedScriptPath path text
-                           Shared = side (projectScriptOptions checker path text [||])
-                           Direct = side (scriptOptionsAs checker path text [||]) |},
+                           Shared =
+                               side (
+                                   scriptResolutionAsReported
+                                       checker
+                                       (sharedScriptPath path text)
+                                       (SourceText.ofString text)
+                                       [||]
+                               )
+                           Direct = side (scriptResolutionAsReported checker path (SourceText.ofString text) [||]) |},
                         compact
                     )
                 with ex ->
@@ -8566,12 +8615,7 @@ let private checkScriptImplFileWithDiags
     let checker = liveChecker (FSharpChecker.Create(keepAssemblyContents = true))
 
     let opts0, scriptDiags =
-        checker.GetProjectOptionsFromScript(
-            absolute,
-            sourceText,
-            assumeDotNetFramework = false,
-            useSdkRefs = true)
-        |> Async.RunSynchronously
+        scriptOptions checker absolute sourceText [||]
 
     let opts =
         { opts0 with
@@ -10194,9 +10238,7 @@ let private fileBatchCore () =
                 // refs, no .fsproj) plus this request's fixture refs, fail hard on a
                 // *reference-resolution* error, then parse-and-check.
                 let opts0, scriptDiags =
-                    checker.GetProjectOptionsFromScript(
-                        absolute, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
-                    |> Async.RunSynchronously
+                    scriptOptions checker absolute sourceText [||]
                 let langVersionArgs = pinnedLangVersionArgs request.LangVersion
                 let scriptSwitches =
                     if Array.isEmpty langVersionArgs then opts0.OtherOptions
