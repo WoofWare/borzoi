@@ -109,9 +109,16 @@ fn a_warm_cache_serves_every_dll_on_both_build_branches() {
             reference
         })
         .collect();
+    // A path FSharp.Core's manifest declares, rather than the `Microsoft` the
+    // env adds for any FSharp.Core.
+    let collections = ["Microsoft", "FSharp", "Collections"].map(String::from);
     assert!(
-        !references[2].0.implicit_open_namespace_paths().is_empty(),
-        "precondition: FSharp.Core declares implicit opens"
+        references[2]
+            .0
+            .implicit_open_namespace_paths()
+            .contains(&collections.to_vec()),
+        "precondition: FSharp.Core's manifest opens Microsoft.FSharp.Collections: {:?}",
+        references[2].0.implicit_open_namespace_paths()
     );
 
     let tmp = tempfile::tempdir().unwrap();
@@ -200,16 +207,18 @@ impl tracing::Subscriber for EnvOpens {
 
 /// One `SemanticState`'s build of `project`'s env through the cache at
 /// `cache_dir`: the env's type count, the build's time, the `opens` its env
-/// resolution reports, and how many DLLs the env was built from (a DLL that
+/// resolution reports, and the DLLs the env was built from (a DLL that
 /// does not project, such as one that is not a managed assembly, is left out
 /// of the env, and of the cache). The caller reads only the difference of two
 /// builds' `opens`, which the DLL reads the cache spares make up.
-fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, usize) {
+fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
     let mut sema = SemanticState::new();
     sema.set_assembly_cache(AssemblyCache::at(cache_dir.to_path_buf()));
-    // Prime the parses cache so the timing isolates the assembly-env build.
+    // Parse the project first, which evaluates it through `workspace2`, so
+    // the timed call reuses that evaluation and times the env build: its
+    // reference resolution and the projection of each DLL.
     let docs = borzoi::vfs::Vfs::new();
     let mut workspace2 = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let _ = sema.parses_for_project(project, &mut workspace2, &docs);
@@ -238,7 +247,7 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, usize) {
         !retryable,
         "the env was not cached, so these DLLs may not be the ones it was built from"
     );
-    (len, ms, opens[0], kept.len())
+    (len, ms, opens[0], kept)
 }
 
 #[test]
@@ -252,7 +261,8 @@ fn warm_restart_reads_cache_and_is_faster() {
     let cache_dir = tmp.path().join("entities");
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
-    let (len_cold, cold_ms, opens_cold, kept) = build_env_len(&project, &cache_dir);
+    let (len_cold, cold_ms, opens_cold, kept_dlls) = build_env_len(&project, &cache_dir);
+    let kept = kept_dlls.len();
     let cached = entries(&cache_dir).len();
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
     let (len_warm, warm_ms, opens_warm, _) = build_env_len(&project, &cache_dir);
@@ -273,6 +283,11 @@ fn warm_restart_reads_cache_and_is_faster() {
         "the warm build opened a DLL the cold build cached"
     );
     assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
+    // DLL by DLL, rather than as a total of every open: the cache serves each
+    // DLL the cold build kept without reading it.
+    let (_, served, read) = build(&kept_dlls, &AssemblyCache::at(cache_dir.clone()));
+    assert_eq!(served, kept_dlls, "a warm build kept other DLLs");
+    assert_eq!(read, 0, "a warm build read a DLL the cold build cached");
     assert!(
         warm_ms < cold_ms,
         "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
