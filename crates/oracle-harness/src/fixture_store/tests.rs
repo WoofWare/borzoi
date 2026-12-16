@@ -303,8 +303,10 @@ fn concurrent_writers_of_one_file_agree() {
 /// pinned for one request.
 #[test]
 fn the_file_digest_is_pinned() {
+    // Spelt out rather than read from `FILE_ENCODING`, as in
+    // `the_digest_is_pinned`.
     let mut expected = Sha1::new();
-    expected.update(FILE_ENCODING);
+    expected.update(b"borzoi-fixture-file-1\0");
     for part in [&b"p_"[..], b"fs", b"let x = 1\n"] {
         expected.update((part.len() as u64).to_le_bytes());
         expected.update(part);
@@ -314,6 +316,7 @@ fn the_file_digest_is_pinned() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    assert_eq!(expected, "edb9dee6bc67ffa7fdae89f1e66ad06b88370e59");
     assert_eq!(file_digest("p_", "fs", b"let x = 1\n"), expected);
 }
 
@@ -558,8 +561,10 @@ fn a_root_below_a_searched_name_is_refused() {
 #[test]
 fn the_digest_is_pinned() {
     let wanted = canonical(&[("b.fs", "2"), ("a.fs", "1")]);
+    // Spelt out rather than read from `ENCODING`, so that a change to the
+    // tag, which renames every tree, fails here until the pin is updated.
     let mut expected = Sha1::new();
-    expected.update(ENCODING);
+    expected.update(b"borzoi-fixture-tree-1\0");
     for (path, contents) in [("a.fs", "1"), ("b.fs", "2")] {
         expected.update(4u64.to_le_bytes());
         expected.update(path);
@@ -571,6 +576,7 @@ fn the_digest_is_pinned() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
+    assert_eq!(expected, "2357b967d38352f6319559e92691ca46767a990e");
     assert_eq!(digest(&wanted), expected);
     assert!(is_digest(&expected));
 }
