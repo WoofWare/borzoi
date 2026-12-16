@@ -56,13 +56,25 @@ fn model(bytes: &[u8]) -> (Vec<Vec<u8>>, End, usize) {
     }
 }
 
-/// The message of the failure a [`Scripted`] reader's stream fails with.
-const FAILURE: &str = "the scripted stream fails here";
+/// The failure a [`Scripted`] reader's stream fails with: a broken pipe
+/// carrying this, naming where the stream failed.
+#[derive(Debug, PartialEq)]
+struct Failure {
+    at: usize,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "the scripted stream fails at byte {}", self.at)
+    }
+}
+
+impl std::error::Error for Failure {}
 
 /// A reader over `bytes` that hands over at most `chunk` bytes a read, is
 /// interrupted `interrupts` times before each read that succeeds, and, with
-/// `fail_at`, fails with a broken pipe saying [`FAILURE`] on every read once
-/// that many bytes have been handed over.
+/// `fail_at`, fails with a broken pipe carrying a [`Failure`] on every read
+/// once that many bytes have been handed over.
 struct Scripted {
     bytes: Cursor<Vec<u8>>,
     chunk: usize,
@@ -92,7 +104,7 @@ impl Read for Scripted {
         let mut n = buf.len().min(self.chunk);
         if let Some(at) = self.fail_at {
             if self.position() >= at {
-                return Err(io::Error::new(io::ErrorKind::BrokenPipe, FAILURE));
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, Failure { at }));
             }
             n = n.min(at - self.position());
         }
@@ -218,9 +230,9 @@ proptest! {
     }
 
     /// A stream that fails once `at` bytes have been read is
-    /// [`FrameError::Io`] holding the stream's own error, after exactly the
-    /// frames that ended at or before `at`; wherever in a header or a
-    /// payload `at` falls.
+    /// [`FrameError::Io`] holding the stream's own error, its [`Failure`]
+    /// included, after exactly the frames that ended at or before `at`;
+    /// wherever in a header or a payload `at` falls.
     #[test]
     fn a_failing_stream_is_its_own_io_error_after_its_whole_frames(
         payloads in payloads(),
@@ -246,7 +258,9 @@ proptest! {
             matches!(
                 &end,
                 Some(FrameError::Io(e))
-                    if e.kind() == io::ErrorKind::BrokenPipe && e.to_string() == FAILURE
+                    if e.kind() == io::ErrorKind::BrokenPipe
+                        && e.get_ref().and_then(|inner| inner.downcast_ref::<Failure>())
+                            == Some(&Failure { at })
             ),
             "{end:?}"
         );
