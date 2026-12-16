@@ -13,10 +13,11 @@
 //! the exports as they were while changing what a later file reads through
 //! them — a body whose type changes (`1` to `"s"` to `fun q -> q`), a union
 //! case gaining a payload, a record made generic. Among the second kind, an
-//! abbreviation's target switches between `AutoOpenAttribute` and another
-//! attribute type ([`Decl::Abbrev`]), which changes whether a later file's
+//! abbreviation's target switches between attribute types
+//! ([`Decl::Abbrev`], [`AbbrevTarget`]), which changes whether a later file's
 //! `[<AutoOpen>]` is taken at its word, and so what the value read bare
-//! after that file's auto-open module names.
+//! after that file's auto-open module names, or whether a later file's
+//! attributed record may be a struct.
 //!
 //! A file's header form ([`Header`]) is edited too: named module, named
 //! namespace, `namespace global`, or none. A declaration-free file
@@ -193,11 +194,15 @@ pub enum Decl {
     /// level after the module in a namespace file, so the defs of every body
     /// before it number ahead of it. Edits make it generic or `private`, which
     /// leaves its exported path as it was and changes what a later file's use
-    /// of it resolves to.
+    /// of it resolves to. With `attributed` it carries `[<CLIMutable>]`, an
+    /// attribute that is `[<Struct>]` only when an earlier file may alias
+    /// `StructAttribute` ([`AbbrevTarget::Struct`]): whether that may be so
+    /// decides whether the record keeps its name out of the unqualified slot.
     Record {
         id: u32,
         generic: bool,
         private: bool,
+        attributed: bool,
     },
     /// `type U{id} = A{id} | B{id}` — a union type plus its two constructor
     /// cases, exercising the type / qualified-case export channels. With
@@ -209,13 +214,38 @@ pub enum Decl {
     /// `id` is its identity across a rename, and what a signature hides it
     /// by (`X{id}`). The generator keeps a file's names distinct.
     Extension { id: u32, name: u32, is_static: bool },
-    /// `type T{id} = AutoOpenAttribute` with `core`, else `type T{id} =
-    /// System.ObsoleteAttribute`. With `core` the file may alias
-    /// `[<AutoOpen>]`, so no written attribute name in it or a later file is
-    /// taken at its word; edits switch the target, which leaves the type's
+    /// `type T{id} = {target}`, an abbreviation of an attribute type
+    /// ([`AbbrevTarget`]). Edits switch the target, which leaves the type's
     /// path and arity as they were.
-    Abbrev { id: u32, core: bool },
+    Abbrev { id: u32, target: AbbrevTarget },
 }
+
+/// The attribute type a [`Decl::Abbrev`] abbreviates, each of which tells a
+/// later file something different about the attributes it writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbbrevTarget {
+    /// `System.ObsoleteAttribute`: an alias of no attribute whose written
+    /// name the resolver trusts.
+    Obsolete,
+    /// `AutoOpenAttribute`: the file may alias `[<AutoOpen>]`, so no written
+    /// attribute name in it or a later file is taken at its word.
+    AutoOpen,
+    /// `Microsoft.FSharp.Core.StructAttribute`: the file may alias
+    /// `[<Struct>]`, so any attribute in it or a later file may be one, and
+    /// an attributed record ([`Decl::Record`]) may be a struct. Written as a
+    /// qualified path, as [`Self::Obsolete`] is: a switch between the two then
+    /// changes nothing else the file contributes, where a bare
+    /// `StructAttribute` changes more, and so is never compared on the alias
+    /// alone.
+    Struct,
+}
+
+/// Every [`AbbrevTarget`], the domain an abbreviation draws its target from.
+pub const ABBREV_TARGETS: [AbbrevTarget; 3] = [
+    AbbrevTarget::Obsolete,
+    AbbrevTarget::AutoOpen,
+    AbbrevTarget::Struct,
+];
 
 impl Decl {
     /// The name a [`Signature`] hides the declaration by.
@@ -242,9 +272,11 @@ impl Decl {
             }
             Decl::Record { private: true, .. } => None,
             Decl::Record {
-                id, generic: true, ..
-            } => Some(format!("type R{id}<'a> = {{ F{id} : 'a }}\n")),
-            Decl::Record { id, .. } => Some(format!("type R{id} = {{ F{id} : int }}\n")),
+                id,
+                generic,
+                attributed,
+                ..
+            } => Some(record_text(*id, *generic, false, *attributed)),
             Decl::Union { id, payload } => {
                 let of = if *payload { " of int" } else { "" };
                 Some(format!("type U{id} = A{id}{of} | B{id}\n"))
@@ -258,17 +290,29 @@ impl Decl {
                     ext_name(*name)
                 ))
             }
-            Decl::Abbrev { id, core } => Some(abbrev_text(*id, *core)),
+            Decl::Abbrev { id, target } => Some(abbrev_text(*id, *target)),
         }
     }
 }
 
-/// The text of [`Decl::Abbrev`], unindented: the same in a signature.
-fn abbrev_text(id: u32, core: bool) -> String {
-    let target = if core {
-        "AutoOpenAttribute"
+/// The text of [`Decl::Record`], unindented: with `private` false, the same
+/// in a signature.
+fn record_text(id: u32, generic: bool, private: bool, attributed: bool) -> String {
+    let attribute = if attributed { "[<CLIMutable>]\n" } else { "" };
+    let access = if private { "private " } else { "" };
+    if generic {
+        format!("{attribute}type {access}R{id}<'a> = {{ F{id} : 'a }}\n")
     } else {
-        "System.ObsoleteAttribute"
+        format!("{attribute}type {access}R{id} = {{ F{id} : int }}\n")
+    }
+}
+
+/// The text of [`Decl::Abbrev`], unindented: the same in a signature.
+fn abbrev_text(id: u32, target: AbbrevTarget) -> String {
+    let target = match target {
+        AbbrevTarget::Obsolete => "System.ObsoleteAttribute",
+        AbbrevTarget::AutoOpen => "AutoOpenAttribute",
+        AbbrevTarget::Struct => "Microsoft.FSharp.Core.StructAttribute",
     };
     format!("type T{id} = {target}\n")
 }
@@ -483,7 +527,7 @@ pub struct File {
     /// contributes both an exportable auto-open path and the extension signal
     /// — followed by `let autoRead = auto`, which reads the module's value
     /// bare: what that names depends on whether the attribute's written name
-    /// is trusted ([`Decl::Abbrev`]).
+    /// is trusted ([`AbbrevTarget::AutoOpen`]).
     pub auto_open: bool,
     pub header: Header,
     pub decls: Vec<Decl>,
@@ -559,13 +603,9 @@ impl File {
                     id,
                     generic,
                     private,
+                    attributed,
                 } => {
-                    let access = if *private { "private " } else { "" };
-                    let record = if *generic {
-                        format!("type {access}R{id}<'a> = {{ F{id} : 'a }}\n")
-                    } else {
-                        format!("type {access}R{id} = {{ F{id} : int }}\n")
-                    };
+                    let record = record_text(*id, *generic, *private, *attributed);
                     if records_at_namespace_level {
                         records.push_str(&record);
                     } else {
@@ -585,8 +625,8 @@ impl File {
                         ext_name(*name)
                     ));
                 }
-                Decl::Abbrev { id, core } => {
-                    out.push_str(&format!("{pad}{}", abbrev_text(*id, *core)));
+                Decl::Abbrev { id, target } => {
+                    out.push_str(&format!("{pad}{}", abbrev_text(*id, *target)));
                 }
             }
         }
@@ -855,6 +895,7 @@ fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: 
             id: names.union(),
             generic: false,
             private: false,
+            attributed: t.flip(),
         },
         3 => Decl::Union {
             id: names.union(),
@@ -862,7 +903,7 @@ fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: 
         },
         4 => Decl::Abbrev {
             id: names.union(),
-            core: t.flip(),
+            target: ABBREV_TARGETS[t.choice(ABBREV_TARGETS.len())],
         },
         _ => gen_extension(t, names, decls).unwrap_or_else(|| Decl::Union {
             id: names.union(),
@@ -1050,11 +1091,15 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             f.auto_open = !f.auto_open;
         }
         // Add a record type: a new type later namespace files may name.
-        6 => file_at(items, fi).decls.push(Decl::Record {
-            id: names.union(),
-            generic: false,
-            private: false,
-        }),
+        6 => {
+            let attributed = t.flip();
+            file_at(items, fi).decls.push(Decl::Record {
+                id: names.union(),
+                generic: false,
+                private: false,
+                attributed,
+            });
+        }
         // Annotate a function's parameter with an earlier file's record, or
         // drop the annotation.
         7 => {
@@ -1109,16 +1154,18 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                 }
             }
         }
-        // Switch an abbreviation's target between a core attribute and
-        // another: the same type at the same path, with or without a possible
-        // alias of `[<AutoOpen>]`.
+        // Switch an abbreviation's target to another attribute type: the
+        // same type at the same path, with or without a possible alias of
+        // `[<AutoOpen>]` or of `[<Struct>]`.
         12 => {
             let f = file_at(items, fi);
             let abbrevs = decl_positions(f, |d| matches!(d, Decl::Abbrev { .. }));
             if !abbrevs.is_empty() {
                 let di = abbrevs[t.choice(abbrevs.len())];
-                if let Decl::Abbrev { core, .. } = &mut f.decls[di] {
-                    *core = !*core;
+                if let Decl::Abbrev { target, .. } = &mut f.decls[di] {
+                    let others: Vec<AbbrevTarget> =
+                        ABBREV_TARGETS.into_iter().filter(|o| o != target).collect();
+                    *target = others[t.choice(others.len())];
                 }
             }
         }
