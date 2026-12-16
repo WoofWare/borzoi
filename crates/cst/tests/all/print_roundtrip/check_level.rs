@@ -17,7 +17,7 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Four pairs are
+//! would pin `same` for every file that holds the shape. Five pairs are
 //! ones the comparison is known not to tell apart, pinned `same` beside the
 //! issue that owns them.
 
@@ -533,11 +533,20 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         ),
         verdict: "differ uses binders",
     },
-    // FCS's checker tells the two texts of each of the four that follow
-    // apart, and no currency does: they exchange two type parameters where a
-    // definition reads them and use each as often as before, and a currency
-    // renders each type alone (#1594). Each is pinned `same`, so a currency
-    // that comes to say which parameter a type holds moves it.
+    Pair {
+        name: "a type parameter's equality constraint made a comparison one",
+        original: "let f<'a when 'a : equality> (x: 'a) = ()\n",
+        printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
+        verdict: "differ binders",
+    },
+    // FCS's checker tells the two texts of each of the five that follow
+    // apart, and no currency does (#1594). The first four exchange two type
+    // parameters where a definition reads them and use each as often as
+    // before, and a currency renders each type alone. The fifth exchanges
+    // two functions' bodies and with them the constraints of a parameter FCS
+    // names as it does the one written beside it, and a binder's constraints
+    // are read once per parameter name. Each is pinned `same`, so a currency
+    // that comes to hold what it shows moves it.
     Pair {
         name: "a generic record's field types exchanged",
         original: "type R<'a, 'b> = { X: 'a; Y: 'b }\n",
@@ -572,6 +581,12 @@ type C<'a, 'b>() =
     static member Q : 'a = Unchecked.defaultof<'a>
 ",
         ),
+        verdict: "same",
+    },
+    Pair {
+        name: "two functions' inferred constraints exchanged",
+        original: "let f (x: 'a) y = y = y\nlet g (x: 'a) y = y < y\n",
+        printing: Printing::Text("let f (x: 'a) y = y < y\nlet g (x: 'a) y = y = y\n"),
         verdict: "same",
     },
     // The names FCS makes for the six that follow hold a line each or, for
