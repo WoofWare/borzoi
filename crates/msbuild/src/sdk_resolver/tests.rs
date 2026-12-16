@@ -465,6 +465,130 @@ fn a_selected_sdk_whose_dotnet_dll_is_not_its_own_declines() {
     assert_eq!(running, Ok(root.join("sdk/8.0.401")));
 }
 
+/// hostfxr selects an entry whose `dotnet.dll` `access(F_OK)` finds,
+/// whatever it is, and the host runs no build from one that is no regular
+/// file (#1297). So where the selected entry's `dotnet.dll` is, once links
+/// are resolved, a directory, a FIFO or a socket, both resolutions decline:
+/// in place, through a linked entry (where the link moves both sides of
+/// `runs_its_own_files`'s comparison alike), and through a link of its own.
+/// A dangling `dotnet.dll` passes the entry over, and the lower SDK is
+/// served. `sdk_directory_probe_diff` holds both to the host and the build.
+#[cfg(unix)]
+#[test]
+fn a_selected_sdk_whose_dotnet_dll_is_no_regular_file_declines() {
+    use borzoi_oracle_harness::sdk_layout::NotRegular;
+    use std::os::unix::fs::symlink;
+    /// What the selected entry's `dotnet.dll` is.
+    #[derive(Clone, Copy, Debug)]
+    enum Dll {
+        Regular,
+        Kind(NotRegular),
+        LinkTo(NotRegular),
+        Dangling,
+    }
+    let mut shapes = vec![Dll::Regular, Dll::Dangling];
+    shapes.extend(NotRegular::ALL.map(Dll::Kind));
+    shapes.extend(NotRegular::ALL.map(Dll::LinkTo));
+    for shape in shapes {
+        for linked_entry in [false, true] {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path().join("root");
+            install_sdk(&root, "8.0.100", "Microsoft.NET.Sdk");
+            let entry = if linked_entry {
+                let store = tmp.path().join("store");
+                install_sdk(&store, "8.0.401", "Microsoft.NET.Sdk");
+                symlink(store.join("sdk/8.0.401"), root.join("sdk/8.0.401")).unwrap();
+                store.join("sdk/8.0.401")
+            } else {
+                install_sdk(&root, "8.0.401", "Microsoft.NET.Sdk");
+                root.join("sdk/8.0.401")
+            };
+            let dll = entry.join("dotnet.dll");
+            let aside = tmp.path().join("aside");
+            match shape {
+                Dll::Regular => {}
+                Dll::Kind(kind) => kind.place(&dll, &aside),
+                Dll::LinkTo(kind) => {
+                    let elsewhere = tmp.path().join("elsewhere/dotnet.dll");
+                    kind.place(&elsewhere, &aside);
+                    fs::remove_file(&dll).unwrap();
+                    symlink(&elsewhere, &dll).unwrap();
+                }
+                Dll::Dangling => {
+                    fs::remove_file(&dll).unwrap();
+                    symlink(tmp.path().join("missing"), &dll).unwrap();
+                }
+            }
+            let located = locate_dotnet_sdk(
+                &root,
+                None,
+                "Microsoft.NET.Sdk",
+                None,
+                None,
+                &Observer::new(),
+            )
+            .map(|paths| paths.root);
+            let running = super::running_sdk_dir(&root, None, &Observer::new());
+            let at = format!("{shape:?}, the entry linked: {linked_entry}");
+            let served = |version: &str| {
+                (
+                    Ok(root
+                        .join("sdk")
+                        .join(version)
+                        .join("Sdks/Microsoft.NET.Sdk/Sdk")),
+                    Ok(root.join("sdk").join(version)),
+                )
+            };
+            match shape {
+                Dll::Regular => assert_eq!((located, running), served("8.0.401"), "{at}"),
+                Dll::Dangling => assert_eq!((located, running), served("8.0.100"), "{at}"),
+                Dll::Kind(_) | Dll::LinkTo(_) => {
+                    assert!(
+                        matches!(located, Err(SdkResolveError::UnsupportedLayout { .. })),
+                        "{at}: {located:?}"
+                    );
+                    assert!(
+                        matches!(running, Err(SdkResolveError::UnsupportedLayout { .. })),
+                        "{at}, the running SDK: {running:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The selected entry's `dotnet.dll` is read through the evaluation's
+/// observer, so a read set recorded with it a regular file no longer holds
+/// once it is a directory, nor one recorded with it a directory once it is a
+/// regular file again; and the verdict follows the file.
+#[cfg(unix)]
+#[test]
+fn the_kind_of_the_selected_dotnet_dll_is_a_read() {
+    let tmp = TempDir::new().unwrap();
+    install_sdk(tmp.path(), "8.0.401", "Microsoft.NET.Sdk");
+    let dll = tmp.path().join("sdk/8.0.401/dotnet.dll");
+    let pick = || {
+        let observer = Observer::new();
+        let running = super::running_sdk_dir(tmp.path(), None, &observer);
+        (running, observer.finish().0)
+    };
+    let (running, reads) = pick();
+    assert_eq!(running, Ok(tmp.path().join("sdk/8.0.401")));
+    assert_eq!(reads.first_stale(), None);
+    fs::remove_file(&dll).unwrap();
+    fs::create_dir(&dll).unwrap();
+    assert!(reads.first_stale().is_some(), "a directory now: {reads:?}");
+    let (running, reads) = pick();
+    assert!(
+        matches!(running, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "{running:?}"
+    );
+    fs::remove_dir(&dll).unwrap();
+    fs::write(&dll, "").unwrap();
+    assert!(reads.first_stale().is_some(), "a file again: {reads:?}");
+    assert_eq!(pick().0, Ok(tmp.path().join("sdk/8.0.401")));
+}
+
 #[test]
 fn files_under_sdk_dir_are_ignored() {
     let tmp = TempDir::new().unwrap();

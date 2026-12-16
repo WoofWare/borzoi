@@ -14,6 +14,8 @@
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
+use crate::odd_entry::{self, Odd};
+
 /// The SDK name every copy's `Sdks` holds.
 pub const SDK: &str = "Contoso.Sdk";
 
@@ -121,16 +123,65 @@ pub enum EntryDll {
     RelativeOtherVersion,
     /// A link to a copy beside it named `dotnet-real.dll`.
     Sibling,
+    /// No regular file, in place.
+    Kind(NotRegular),
+    /// An absolute link to no regular file, in another directory.
+    LinkTo(NotRegular),
+    /// A link to nothing, which hostfxr's `access(F_OK)` does not find, so
+    /// it passes the entry over.
+    Dangling,
 }
 
 impl EntryDll {
-    pub const ALL: [EntryDll; 5] = [
+    pub const ALL: [EntryDll; 12] = [
         EntryDll::Regular,
         EntryDll::SameVersionElsewhere,
         EntryDll::OtherVersion,
         EntryDll::RelativeOtherVersion,
         EntryDll::Sibling,
+        EntryDll::Kind(NotRegular::Directory),
+        EntryDll::Kind(NotRegular::Fifo),
+        EntryDll::Kind(NotRegular::Socket),
+        EntryDll::LinkTo(NotRegular::Directory),
+        EntryDll::LinkTo(NotRegular::Fifo),
+        EntryDll::LinkTo(NotRegular::Socket),
+        EntryDll::Dangling,
     ];
+
+    /// What the `dotnet.dll` is once links are resolved, where it is a file
+    /// but no regular one: `None` for a regular file or a dangling link.
+    pub fn not_regular(self) -> Option<NotRegular> {
+        match self {
+            EntryDll::Kind(kind) | EntryDll::LinkTo(kind) => Some(kind),
+            _ => None,
+        }
+    }
+}
+
+/// A file that is no regular file once links are resolved, of a kind
+/// hostfxr's `access(F_OK)` finds: so hostfxr selects an entry whose
+/// `dotnet.dll` is one, and the host runs no build from it (#1297).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotRegular {
+    Directory,
+    /// A named pipe, which a reader's `open` blocks on until a writer comes.
+    Fifo,
+    Socket,
+}
+
+impl NotRegular {
+    pub const ALL: [NotRegular; 3] = [NotRegular::Directory, NotRegular::Fifo, NotRegular::Socket];
+
+    /// Put one at `path`. A socket is bound under `aside`, as
+    /// [`odd_entry::place`] binds one.
+    pub fn place(self, path: &Path, aside: &Path) {
+        let odd = match self {
+            NotRegular::Directory => Odd::Dir,
+            NotRegular::Fifo => Odd::Fifo,
+            NotRegular::Socket => Odd::Socket,
+        };
+        odd_entry::place(odd, path, "", aside);
+    }
 }
 
 /// Where a placement case puts a symbolic link on the way from `DOTNET_ROOT`
@@ -146,7 +197,7 @@ pub struct Placement {
     pub dll: EntryDll,
 }
 
-/// Every [`Placement`]: forty.
+/// Every [`Placement`]: ninety-six.
 pub fn placements() -> Vec<Placement> {
     let mut out = Vec::new();
     for root in [false, true] {
@@ -231,6 +282,13 @@ pub fn lay_out_placement(
             std::fs::copy(real_high.join("dotnet.dll"), entry.join("dotnet-real.dll")).unwrap();
             symlink("dotnet-real.dll", &dll).unwrap();
         }
+        EntryDll::Kind(kind) => kind.place(&dll, &case_dir.join("aside")),
+        EntryDll::LinkTo(kind) => {
+            let elsewhere = case_dir.join("dll-elsewhere").join("dotnet.dll");
+            kind.place(&elsewhere, &case_dir.join("aside"));
+            symlink(&elsewhere, &dll).unwrap();
+        }
+        EntryDll::Dangling => symlink(case_dir.join("missing").join("dotnet.dll"), &dll).unwrap(),
     }
     if placement.root {
         let link = case_dir.join("root-link");
