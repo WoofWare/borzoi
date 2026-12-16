@@ -2113,37 +2113,54 @@ impl<V: Version> Pat<V> {
     /// Adds every single name in `self` to `out`: each binds a variable unless
     /// it resolves to a union case, an active pattern or a literal, which
     /// only name resolution can tell.
+    ///
+    /// The walk keeps its own stack of what is left to read, as
+    /// [`bound_apart`] does, so the stack it needs does not grow with the
+    /// pattern's depth.
     fn names(&self, out: &mut Vec<Ident>) {
-        match self {
-            Pat::Name(path) => {
-                if let [only] = path.segments() {
-                    out.push(only.clone());
+        /// What is left to read, the next on top.
+        enum Left<'a, V: Version> {
+            Pat(&'a Pat<V>),
+            Alias(&'a VarName),
+        }
+        let mut left = vec![Left::Pat(self)];
+        while let Some(next) = left.pop() {
+            let pat = match next {
+                Left::Pat(pat) => pat,
+                Left::Alias(alias) => {
+                    out.push(alias.ident().clone());
+                    continue;
+                }
+            };
+            match pat {
+                Pat::Name(path) => {
+                    if let [only] = path.segments() {
+                        out.push(only.clone());
+                    }
+                }
+                Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+                Pat::Ctor { exprs, last, .. } => {
+                    left.push(Left::Pat(last));
+                    left.extend(exprs.iter().rev().map(|e| Left::Pat(e.pat())));
+                }
+                Pat::Tuple(ps) | Pat::Ands(ps) => {
+                    left.extend(ps.as_slice().iter().rev().map(Left::Pat));
+                }
+                Pat::List(ps) | Pat::Array(ps) => left.extend(ps.iter().rev().map(Left::Pat)),
+                Pat::Cons { head, tail } => left.extend([Left::Pat(tail), Left::Pat(head)]),
+                Pat::Typed { pat, .. } => left.push(Left::Pat(pat)),
+                Pat::As { pat, alias } => {
+                    left.push(match alias {
+                        AsAlias::Var(v) => Left::Alias(v),
+                        AsAlias::Pat(a) => Left::Pat(a.pat()),
+                    });
+                    left.push(Left::Pat(pat));
+                }
+                Pat::Or(l, r) => left.extend([Left::Pat(r), Left::Pat(l)]),
+                Pat::Record(fields) => {
+                    left.extend(fields.as_slice().iter().rev().map(|(_, p)| Left::Pat(p)));
                 }
             }
-            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-            Pat::Ctor { exprs, last, .. } => {
-                exprs.iter().for_each(|e| e.pat().names(out));
-                last.names(out);
-            }
-            Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| p.names(out)),
-            Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| p.names(out)),
-            Pat::Cons { head, tail } => {
-                head.names(out);
-                tail.names(out);
-            }
-            Pat::Typed { pat, .. } => pat.names(out),
-            Pat::As { pat, alias } => {
-                pat.names(out);
-                match alias {
-                    AsAlias::Var(v) => out.push(v.ident().clone()),
-                    AsAlias::Pat(a) => a.pat().names(out),
-                }
-            }
-            Pat::Or(l, r) => {
-                l.names(out);
-                r.names(out);
-            }
-            Pat::Record(fields) => fields.as_slice().iter().for_each(|(_, p)| p.names(out)),
         }
     }
 
@@ -2400,8 +2417,8 @@ fn queue_apart<'a, V: Version + 'a>(
 ///
 /// The walk keeps its own stack of steps and of the sets they have made, so
 /// the stack it needs does not grow with a pattern's depth: a holder that
-/// runs it takes a pattern too deep for the printer's recursion
-/// (`tests/all/stack_bound.rs`).
+/// runs it takes a pattern too deep for the printer's recursion, in a debug
+/// build and an optimised one (`tests/all/stack_bound.rs`).
 fn bound_apart<'a, V: Version + 'a>(
     pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
     counted: Counted,
