@@ -563,8 +563,10 @@ mod tests {
         let templates = [
             "", "x", "{}", "{}x", "x{}", "{}{}", "{};{}", "a{}b{}c", "{{}}",
         ];
-        // Units of none, one and two characters, each none to three times.
-        let repeats = ["", "x", ";x"]
+        // Units of none, one and two characters, and holding the text of a
+        // placeholder, which a unit appends as it is; each none to three
+        // times.
+        let repeats = ["", "x", ";x", "{}", "a{}"]
             .into_iter()
             .flat_map(|unit| (0..=3).map(move |n| Text::Repeat(unit, n)));
         let grid = templates
@@ -599,6 +601,7 @@ mod tests {
         };
         assert_eq!(repeat(";x", 0).render("a"), "a");
         assert_eq!(repeat(";x", 2).render("a"), "a;x;x");
+        assert_eq!(repeat("{}", 1).render("Demo"), "Demo{}");
         let long: Vec<_> = alphabet()
             .of(Dimension::LongValue)
             .map(|e| e.value.render("Demo"))
@@ -621,9 +624,11 @@ mod tests {
                 "{}",
                 e.why
             );
-            // No rendered value is the plain one: each is hostile in itself.
-            let rendered = e.value.render("Demo");
-            assert_ne!(rendered, "Demo", "{}", e.why);
+            // No rendered value is the plain one: each is hostile in itself,
+            // around a name, a boolean, a number or a version.
+            for plain in ["Demo", "true", "false", "1", "1.0"] {
+                assert_ne!(e.value.render(plain), plain, "{}", e.why);
+            }
             // A blank value is whitespace alone, whatever the plain one.
             if e.dimension == Dimension::Blank {
                 for plain in PLAINS {
