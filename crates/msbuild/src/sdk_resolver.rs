@@ -198,7 +198,9 @@ impl std::error::Error for SdkResolveError {}
 ///   `sdk/` holds an SDK directory whose name is outside the version
 ///   spellings modelled (`host_sdk_versions`), or the selected host SDK's
 ///   build reads another directory's files or does not start, its
-///   `dotnet.dll` being no regular file (`runs_its_own_files`).
+///   `dotnet.dll` being no regular file (`runs_its_own_files`), or runs on
+///   another root's runtime, `{dotnet_root}/sdk` leading out of
+///   `dotnet_root` (`runs_on_its_own_root`).
 ///
 /// The function does not canonicalise the returned paths; they are
 /// `dotnet_root.join("sdk").join(...)` or
@@ -251,6 +253,7 @@ pub fn locate_dotnet_sdk(
             .iter()
             .position(|v| v == version)
             .expect("selection returns a candidate from the slice");
+        runs_on_its_own_root(dotnet_root, observer)?;
         Some(runs_its_own_files(&host_versions[idx].1, observer)?)
     };
     serve(
@@ -917,7 +920,8 @@ pub fn nuget_package_version(
 /// `VersionNotSatisfied` with the sorted available list, matching ordinary
 /// SDK resolution's diagnostic split. A selected directory whose build reads
 /// another directory's files, or does not start, is `UnsupportedLayout`
-/// (`runs_its_own_files`).
+/// (`runs_its_own_files`), and so is any selection where `{dotnet_root}/sdk`
+/// leads out of `dotnet_root` (`runs_on_its_own_root`).
 pub fn running_sdk_dir(
     dotnet_root: &Path,
     spec: Option<&VersionSpec>,
@@ -942,6 +946,7 @@ pub fn running_sdk_dir(
         .iter()
         .position(|v| v == chosen)
         .expect("selection returns a candidate from the slice");
+    runs_on_its_own_root(dotnet_root, observer)?;
     runs_its_own_files(&candidates.swap_remove(index).1, observer)
 }
 
@@ -1009,6 +1014,48 @@ fn runs_its_own_files(version_dir: &Path, observer: &Observer) -> Result<PathBuf
             "the real path of the SDK {}'s dotnet.dll, which the .NET host runs the build from, \
              cannot be resolved: {failure}",
             version_dir.display()
+        ),
+    };
+    Err(SdkResolveError::UnsupportedLayout { reason })
+}
+
+/// `Ok` where the dotnet root the .NET host runs a selected SDK's build on is
+/// `dotnet_root` itself; `UnsupportedLayout` otherwise.
+///
+/// hostfxr lists `{dotnet_root}/sdk` at its real path, appends the selected
+/// version, and takes the directory two levels above that SDK path as the
+/// dotnet root whose frameworks it runs the build on (#1295). That root is
+/// the parent of the real path of `{dotnet_root}/sdk`, whichever entry is
+/// selected. Where `sdk/` is a link out of `dotnet_root`, the build runs on
+/// the runtime of the directory it leads into, or fails where that holds
+/// none, and what the evaluation reads may depend on which. So the root
+/// derived must be `dotnet_root`, both spelt through their real paths (a
+/// link to the root itself, as Nix's wrapped .NET is, moves both alike).
+/// Where they differ, the host provably runs on another root; where either
+/// real path cannot be read, which root it runs on cannot be told. Both
+/// decline. Whether the other root holds a runtime, and the same one, is not
+/// asked: either way, which runtime the build runs on is outside the model.
+///
+/// `sdk_directory_probe_diff`'s
+/// `the_build_runs_from_the_selected_sdk_s_own_directory` holds this to
+/// `dotnet msbuild` over an `sdk/` linked into another install and into a
+/// directory with no runtime.
+fn runs_on_its_own_root(dotnet_root: &Path, observer: &Observer) -> Result<(), SdkResolveError> {
+    let named = observed::canonicalize(observer, dotnet_root);
+    let sdk = observed::canonicalize(observer, &dotnet_root.join("sdk"));
+    let reason = match (named, sdk) {
+        (Ok(named), Ok(sdk)) if sdk.parent() == Some(named.as_path()) => return Ok(()),
+        (Ok(named), Ok(sdk)) => format!(
+            "the .NET host runs a build from {} on the frameworks of the directory above the \
+             real path of its sdk directory, {}, which is not that dotnet root ({})",
+            dotnet_root.display(),
+            sdk.display(),
+            named.display()
+        ),
+        (Err(failure), _) | (_, Err(failure)) => format!(
+            "the dotnet root the .NET host runs a build from {} on cannot be told: a real path \
+             cannot be resolved: {failure}",
+            dotnet_root.display()
         ),
     };
     Err(SdkResolveError::UnsupportedLayout { reason })

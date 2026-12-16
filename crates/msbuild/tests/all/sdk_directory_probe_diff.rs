@@ -45,8 +45,8 @@ use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sd
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::sdk_layout::{
-    EntryDll, NotRegular, Placement, SDK, TARGETS, complete, copy_dotnet_root, lay_out_placement,
-    picked_in, placements, props,
+    EntryDll, NotRegular, Placement, SDK, SdkDir, TARGETS, complete, copy_dotnet_root,
+    lay_out_placement, picked_in, placements, props,
 };
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
@@ -1274,26 +1274,37 @@ fn walk_toolset_seeds(
 /// `VersionNotSatisfied`, and it may say `NotFound` only where that build
 /// reports the SDK it runs lacks the name (MSB4236). A decline makes no claim,
 /// and where that build evaluates nothing, neither may the walk's reads. Wherever the build runs a
-/// `dotnet.dll` that is a regular file in its entry, all three must commit.
-/// Where the selected `dotnet.dll` is a directory or a socket, the build is
-/// pinned to evaluate nothing; where it is a FIFO the build is not run (its
-/// open of the FIFO would block) and counts as evaluating nothing, so our
-/// side alone is held to a decline.
+/// `dotnet.dll` that is a regular file in its entry, from the root's own
+/// `sdk/`, all three must commit. Where the selected `dotnet.dll` is a
+/// directory or a socket, the build is pinned to evaluate nothing; where it
+/// is a FIFO the build is not run (its open of the FIFO would block) and
+/// counts as evaluating nothing, so our side alone is held to a decline.
 ///
-/// The ordinary test runs every `dotnet.dll` shape under two placements of
-/// the directories above it: none linked, and the devshell's (a linked root
-/// and entry). [`every_placement_of_links_is_graded`] runs all ninety-six,
+/// The host also runs the frameworks of the root it derives from the
+/// selected SDK, the directory above the real path of `{DOTNET_ROOT}/sdk`
+/// (#1295). Where `sdk/` links out of the root, both resolutions must
+/// decline: the build runs on the other directory's runtime, and where that
+/// holds none ([`SdkDir::IntoBare`], whose build is pinned to evaluate
+/// nothing), on no runtime at all.
+///
+/// The ordinary test runs every `dotnet.dll` shape under three placements of
+/// the directories above it: none linked, the devshell's (a linked root and
+/// entry), and `sdk/` alone linked into a directory with no runtime.
+/// [`every_placement_of_links_is_graded`] runs all hundred and forty-four,
 /// from the crate's CI sweep.
 #[test]
 fn the_build_runs_from_the_selected_sdk_s_own_directory() {
-    grade_placements(|p| p.root == p.entry && !p.sdk);
+    grade_placements(|p| {
+        (p.root == p.entry && p.sdk == SdkDir::Own)
+            || (!p.root && !p.entry && p.sdk == SdkDir::IntoBare)
+    });
 }
 
 /// [`the_build_runs_from_the_selected_sdk_s_own_directory`] over every
-/// [`Placement`]: a hundred and sixty `dotnet msbuild` launches, so ignored by
-/// `cargo test` and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
+/// [`Placement`]: two hundred and forty `dotnet msbuild` launches, so ignored
+/// by `cargo test` and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
 #[test]
-#[ignore = "launches dotnet msbuild 160 times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+#[ignore = "launches dotnet msbuild 240 times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
 fn every_placement_of_links_is_graded() {
     grade_placements(|_| true);
 }
@@ -1367,6 +1378,36 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
         }
         let running = borzoi_msbuild::running_sdk_dir(&dotnet_root, None, &Observer::new());
         let located = locate_dotnet_sdk(&dotnet_root, None, SDK, None, None, &Observer::new());
+        // The reference's own verdict, pinned: the host finds no runtime
+        // beside a linked `sdk/` that holds none, and no build runs.
+        if placement.sdk == SdkDir::IntoBare && (toolset.is_ok() || theirs.is_ok()) {
+            failures.push(format!(
+                "{placement:?}: a build ran beside an `sdk/` with no runtime: {toolset:?} \
+                 {theirs:?}"
+            ));
+        }
+        // Pinned: an `sdk/` linked out of the root moves the runtime the build
+        // runs on, so both resolutions decline (#1295).
+        if placement.sdk != SdkDir::Own {
+            for (what, declined) in [
+                (
+                    "running_sdk_dir",
+                    matches!(running, Err(SdkResolveError::UnsupportedLayout { .. })),
+                ),
+                (
+                    "locate_dotnet_sdk",
+                    matches!(located, Err(SdkResolveError::UnsupportedLayout { .. })),
+                ),
+            ] {
+                if !declined {
+                    failures.push(format!(
+                        "{placement:?}: `sdk/` links out of the root, yet {what} does not \
+                         decline: running {running:?}, located {:?}",
+                        located.as_ref().map(|paths| &paths.root)
+                    ));
+                }
+            }
+        }
         let resolver = |name: &str, observer: &Observer| {
             locate_dotnet_sdk(&dotnet_root, None, name, None, None, observer).map(Into::into)
         };
@@ -1464,12 +1505,14 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
             }
         }
         // Must commit: the build runs a `dotnet.dll` that is a regular file
-        // in its entry, however the directories above it are reached. That is
-        // the entry's own where it is a regular file, and the lower SDK's
-        // where a dangling link passes the entry over.
-        let must_commit = placement.dll == EntryDll::Regular
-            || placement.dll == EntryDll::Dangling
-            || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry);
+        // in its entry, from the root's own `sdk/`, however the root and the
+        // entry are reached. That is the entry's own where it is a regular
+        // file, and the lower SDK's where a dangling link passes the entry
+        // over.
+        let must_commit = placement.sdk == SdkDir::Own
+            && (placement.dll == EntryDll::Regular
+                || placement.dll == EntryDll::Dangling
+                || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry));
         if must_commit {
             // Every seed: the comparison above holds each to MSBuild's value.
             let committed_seeds = matches!(

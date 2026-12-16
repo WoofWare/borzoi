@@ -184,24 +184,41 @@ impl NotRegular {
     }
 }
 
+/// What `{DOTNET_ROOT}/sdk` is in a placement case. hostfxr lists `sdk/` at
+/// its real path and runs the frameworks of the directory above that real
+/// path, so a link out of the root moves the runtime the build runs on
+/// (#1295).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SdkDir {
+    /// A directory in the root.
+    Own,
+    /// A link to the `sdk/` of another install, which holds the runtime.
+    IntoInstall,
+    /// A link to the `sdk/` of a directory that holds no runtime.
+    IntoBare,
+}
+
+impl SdkDir {
+    pub const ALL: [SdkDir; 3] = [SdkDir::Own, SdkDir::IntoInstall, SdkDir::IntoBare];
+}
+
 /// Where a placement case puts a symbolic link on the way from `DOTNET_ROOT`
-/// to the selected SDK's `dotnet.dll`: each of the root, its `sdk/` (into
-/// another install, #1295), and the entry `sdk/{high}` is a link to a
-/// directory elsewhere or not, and the entry's `dotnet.dll` is one of
-/// [`EntryDll`].
+/// to the selected SDK's `dotnet.dll`: each of the root and the entry
+/// `sdk/{high}` is a link to a directory elsewhere or not, the root's `sdk/`
+/// is one of [`SdkDir`], and the entry's `dotnet.dll` is one of [`EntryDll`].
 #[derive(Clone, Copy, Debug)]
 pub struct Placement {
     pub root: bool,
-    pub sdk: bool,
+    pub sdk: SdkDir,
     pub entry: bool,
     pub dll: EntryDll,
 }
 
-/// Every [`Placement`]: ninety-six.
+/// Every [`Placement`]: a hundred and forty-four.
 pub fn placements() -> Vec<Placement> {
     let mut out = Vec::new();
     for root in [false, true] {
-        for sdk in [false, true] {
+        for sdk in SdkDir::ALL {
             for entry in [false, true] {
                 for dll in EntryDll::ALL {
                     out.push(Placement {
@@ -229,21 +246,25 @@ pub fn lay_out_placement(
     let physical_root = case_dir.join("root");
     link_install(real, &physical_root);
     std::fs::copy(real.join("dotnet"), physical_root.join("dotnet")).unwrap();
-    let sdk = if placement.sdk {
-        // hostfxr lists `sdk/` at its real path and runs the frameworks of
-        // the directory above that, so the link lands in another install.
-        // Where that has no runtime, the build fails while discovery commits
-        // (#1295); that shape is not in this grid.
-        let other = case_dir.join("other-install");
-        link_install(real, &other);
-        let elsewhere = other.join("sdk");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        symlink(&elsewhere, physical_root.join("sdk")).unwrap();
-        elsewhere
-    } else {
-        let sdk = physical_root.join("sdk");
-        std::fs::create_dir_all(&sdk).unwrap();
-        sdk
+    let sdk = match placement.sdk {
+        SdkDir::Own => {
+            let sdk = physical_root.join("sdk");
+            std::fs::create_dir_all(&sdk).unwrap();
+            sdk
+        }
+        SdkDir::IntoInstall | SdkDir::IntoBare => {
+            let other = if placement.sdk == SdkDir::IntoInstall {
+                let other = case_dir.join("other-install");
+                link_install(real, &other);
+                other
+            } else {
+                case_dir.join("bare")
+            };
+            let elsewhere = other.join("sdk");
+            std::fs::create_dir_all(&elsewhere).unwrap();
+            symlink(&elsewhere, physical_root.join("sdk")).unwrap();
+            elsewhere
+        }
     };
     let low_dir = sdk.join(low);
     fill_sdk_dir(&real.join("sdk").join(low), &low_dir, "low");
