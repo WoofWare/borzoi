@@ -117,10 +117,22 @@ mod tests {
     use super::*;
     use crate::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
-    /// Every sequence of one to three of these pieces: the suffix, counters
-    /// of one and two digits, a letter that is no digit, a tilde, and text.
+    /// Every sequence of one to three of these pieces: the suffix; counters
+    /// of each end of the ASCII digits and of two digits; a digit that is not
+    /// ASCII; a letter; a tilde; and text.
     fn names() -> Vec<String> {
-        const PIECES: &[&str] = &[NIX_CASE_HACK, "1", "12", "b", "~", "x", "\u{e9}"];
+        const PIECES: &[&str] = &[
+            NIX_CASE_HACK,
+            "0",
+            "1",
+            "9",
+            "12",
+            "\u{661}",
+            "b",
+            "~",
+            "x",
+            "\u{e9}",
+        ];
         let mut names: Vec<String> = PIECES.iter().map(|p| (*p).to_owned()).collect();
         let mut last = names.clone();
         for _ in 1..3 {
@@ -148,18 +160,23 @@ mod tests {
     fn every_component_decodes_as_the_model_does() {
         let root = Path::new("/store/src");
         let names = names();
-        assert_eq!(names.len(), 7 + 49 + 343);
+        assert_eq!(names.len(), 10 + 100 + 1000);
         for name in &names {
-            assert_eq!(decode_component(name), decode_model(name), "{name:?}");
-            // And as a directory and as the file, through the path.
-            let path = root.join(name).join(name);
-            let want = format!("{0}/{0}", decode_model(name));
-            assert_eq!(corpus_relative(root, &path), want, "{name:?}");
+            let decoded = decode_model(name);
+            assert_eq!(decode_component(name), decoded, "{name:?}");
+            // And through the path, as a directory and as the file, each
+            // beside a plain component.
+            let path = root.join(name).join("a.fs");
+            assert_eq!(corpus_relative(root, &path), format!("{decoded}/a.fs"));
+            let path = root.join("d").join(name);
+            assert_eq!(corpus_relative(root, &path), format!("d/{decoded}"));
         }
         // The model's answers, pinned where it could share a mistake.
         for (name, decoded) in [
             ("fsc~nix~case~hack~1", "fsc"),
             ("fsc~nix~case~hack~12", "fsc"),
+            ("fsc~nix~case~hack~90", "fsc"),
+            ("fsc~nix~case~hack~\u{661}", "fsc~nix~case~hack~\u{661}"),
             (
                 "x~nix~case~hack~name~nix~case~hack~1",
                 "x~nix~case~hack~name",
@@ -217,38 +234,74 @@ mod tests {
             .join("/")
     }
 
-    /// Sorting every spelling of the corpus, mixed and in every rotation,
-    /// gives the source tree's `PathBuf` order.
+    /// `path` as a store spells it under `spelling`: each component plain,
+    /// suffixed, or suffixed with a two-digit counter, chosen by the path to
+    /// it, so the files of one directory share its spelling and one path
+    /// may mix them.
+    fn spelt(path: &str, spelling: usize) -> String {
+        let parts: Vec<&str> = path.split('/').collect();
+        (0..parts.len())
+            .map(|i| {
+                let to_it = parts[..=i].join("/");
+                let choice = to_it.bytes().map(usize::from).sum::<usize>() + spelling;
+                match choice % 3 {
+                    0 => parts[i].to_owned(),
+                    1 => format!("{}{NIX_CASE_HACK}1", parts[i]),
+                    _ => format!("{}{NIX_CASE_HACK}12", parts[i]),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    /// Sorting the corpus under each spelling, every prefix of every rotation
+    /// of it, forward and reversed, gives back the spelt paths themselves in
+    /// the source tree's `PathBuf` order.
     #[test]
     fn corpus_keys_sort_as_the_source_tree_does() {
         let root = Path::new("/store/src");
-        let mut want: Vec<PathBuf> = LINUX.iter().map(|p| root.join(p)).collect();
-        want.sort();
-        let want: Vec<String> = want.iter().map(|p| corpus_relative(root, p)).collect();
-        // Each file spelt plainly, suffixed, or with a two-digit counter.
+        let mut mixed = 0;
         for spelling in 0..3 {
-            let spelt: Vec<PathBuf> = LINUX
+            let pairs: Vec<(PathBuf, PathBuf)> = LINUX
                 .iter()
-                .enumerate()
-                .map(|(i, p)| match (i + spelling) % 3 {
-                    0 => root.join(p),
-                    1 => root.join(as_mac(p, 1)),
-                    _ => root.join(as_mac(p, 12)),
-                })
+                .map(|p| (root.join(p), root.join(spelt(p, spelling))))
                 .collect();
-            for rotation in 0..spelt.len() {
+            mixed += pairs
+                .iter()
+                .filter(|(_, s)| {
+                    let suffixed = s
+                        .strip_prefix(root)
+                        .unwrap()
+                        .components()
+                        .filter(|c| c.as_os_str().to_string_lossy().contains(NIX_CASE_HACK))
+                        .count();
+                    suffixed > 0 && suffixed < s.strip_prefix(root).unwrap().components().count()
+                })
+                .count();
+            for rotation in 0..pairs.len() {
                 for reversed in [false, true] {
-                    let mut files = spelt.clone();
-                    files.rotate_left(rotation);
+                    let mut all = pairs.clone();
+                    all.rotate_left(rotation);
                     if reversed {
-                        files.reverse();
+                        all.reverse();
                     }
-                    sort_by_corpus_key(root, &mut files);
-                    let keys: Vec<String> =
-                        files.iter().map(|p| corpus_relative(root, p)).collect();
-                    assert_eq!(keys, want, "spelling {spelling}, rotation {rotation}");
+                    for len in 0..=all.len() {
+                        let mut want = all[..len].to_vec();
+                        want.sort_by(|a, b| a.0.cmp(&b.0));
+                        let want: Vec<PathBuf> = want.into_iter().map(|(_, s)| s).collect();
+                        let mut files: Vec<PathBuf> =
+                            all[..len].iter().map(|(_, s)| s.clone()).collect();
+                        sort_by_corpus_key(root, &mut files);
+                        assert_eq!(files, want, "spelling {spelling}, rotation {rotation}");
+                    }
                 }
             }
+        }
+        assert!(mixed > 0, "no path mixes plain and suffixed components");
+        // The files of one directory share its spelling.
+        for spelling in 0..3 {
+            let parent = |p: &str| Path::new(&spelt(p, spelling)).parent().unwrap().to_owned();
+            assert_eq!(parent("fsc/a.fs"), parent("fsc/b.fs"));
         }
     }
 
