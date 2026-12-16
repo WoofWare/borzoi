@@ -1,8 +1,9 @@
 //! End-to-end smoke test for `src/fsproj` against a tiny in-tree fsproj.
 //! The project is `<Project Sdk="Microsoft.NET.Sdk">`-style — phase 7a
 //! defers SDK resolution, so we expect exactly one diagnostic (the
-//! SDK shorthand) and the explicit Compile item. Larger corpus walks
-//! against vendored F# compiler fsproj live in `tests/all/fsproj_corpus.rs`.
+//! SDK shorthand, spanning the root element) and the explicit Compile item.
+//! Larger corpus walks against vendored F# compiler fsproj live in
+//! `tests/all/fsproj_corpus.rs`.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,7 @@ use std::path::{Path, PathBuf};
 use borzoi_msbuild::{DiagnosticKind, ItemKind, parse_fsproj};
 
 fn repo_root() -> PathBuf {
-    // CARGO_MANIFEST_DIR is `crates/lsp/`; `tools/` sits at the workspace
+    // CARGO_MANIFEST_DIR is `crates/msbuild/`; `tools/` sits at the workspace
     // root, two directories up.
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -18,6 +19,19 @@ fn repo_root() -> PathBuf {
         .parent()
         .expect("workspace root parent")
         .to_path_buf()
+}
+
+/// The byte range of the root `<Project>` element in `source`, start tag to
+/// end tag, found by text: the fixture has one of each, and nothing but
+/// whitespace before the start tag.
+fn root_element_span(source: &str) -> std::ops::Range<usize> {
+    const START: &str = "<Project";
+    const END: &str = "</Project>";
+    assert_eq!(source.matches(START).count(), 1, "one root start tag");
+    assert_eq!(source.matches(END).count(), 1, "one root end tag");
+    let start = source.find(START).unwrap();
+    assert!(source[..start].trim().is_empty(), "{:?}", &source[..start]);
+    start..source.find(END).unwrap() + END.len()
 }
 
 #[test]
@@ -35,7 +49,8 @@ fn fcs_dump_fsproj_extracts_single_program_fs() {
 
     // The fixture is SDK-style (`<Project Sdk="Microsoft.NET.Sdk">`),
     // so the pure parser (no SDK resolver) flags the SDK shorthand as
-    // `SdkResolverAbsent` and reports the project as partial. Everything else about the walk should
+    // `SdkResolverAbsent`, on the root element, and reports the project as
+    // partial. Everything else about the walk should
     // be clean: one explicit Compile, no other diagnostics.
     let kinds: Vec<&DiagnosticKind> = project.diagnostics.iter().map(|d| &d.kind).collect();
     assert_eq!(
@@ -45,6 +60,11 @@ fn fcs_dump_fsproj_extracts_single_program_fs() {
         }],
         "expected exactly the SDK shorthand diagnostic, got: {:?}",
         project.diagnostics
+    );
+    assert_eq!(
+        project.diagnostics[0].span,
+        root_element_span(&source),
+        "the SDK shorthand diagnostic spans the root element"
     );
     assert!(project.is_partial);
 
