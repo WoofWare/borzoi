@@ -1,0 +1,668 @@
+//! The check-level comparison: what FCS's checker says of a text against what
+//! it says of a printing of it.
+//!
+//! The round trip ([`super::check_printed`]) compares parses, and the lowering
+//! strips parentheses, so a printing that parses back to its tree and means
+//! something else passes it. The checked trees ([`super::check`]) are held
+//! only to "no error", which a silent change of meaning passes too: `let f ()
+//! = 1` printed `let f (()) = (1)` compiles with a real unit parameter, with
+//! no diagnostic and equal types. Here both texts are checked, each once
+//! ([`check`], `fcs-dump`'s `check-currencies`), and compared in every
+//! currency of that record ([`compare`]): multisets that hold no source
+//! position, so layout alone cannot move them.
+//!
+//! The corpus sweep pins a [`Verdict`] per file ([`super::corpus`]). The table
+//! here ([`PAIRS`]) holds the comparison itself to FCS: pairs of texts FCS's
+//! checker tells apart, each with the exact verdict the two checks must
+//! compare to, and pairs that must compare `same` (a program and its
+//! printing, a program and itself laid out differently). A comparison too
+//! weak to tell a pair apart fails there by the pair's name, where the sweep
+//! would pin `same` for every file that holds the shape.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use borzoi_print::print_impl_file;
+use serde::Deserialize;
+use serde_json::Value;
+
+use super::corpus::lower_source;
+use crate::common::{catch_unwind_silent, fcs_check_currencies, par_map};
+
+/// A currency of a check that reports no error, other than its warnings: a
+/// multiset of records with no position in them. `checkCurrencies` in
+/// `tools/fcs-dump` says what each holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Currency {
+    /// Each use name resolution reports.
+    Uses,
+    /// Each declaration, with its compiled shape.
+    Definitions,
+    /// Each value the typed tree binds.
+    Binders,
+    /// Each node of the typed tree.
+    Exprs,
+    /// Each member a node of the typed tree calls.
+    Calls,
+}
+
+impl Currency {
+    const ALL: [Currency; 5] = [
+        Currency::Uses,
+        Currency::Definitions,
+        Currency::Binders,
+        Currency::Exprs,
+        Currency::Calls,
+    ];
+
+    /// The currency's name in a verdict.
+    fn name(self) -> &'static str {
+        match self {
+            Currency::Uses => "uses",
+            Currency::Definitions => "definitions",
+            Currency::Binders => "binders",
+            Currency::Exprs => "exprs",
+            Currency::Calls => "calls",
+        }
+    }
+}
+
+/// How many times each member occurs.
+type Multiset<T> = BTreeMap<T, usize>;
+
+fn multiset<T: Ord>(members: impl IntoIterator<Item = T>) -> Multiset<T> {
+    let mut counts = Multiset::new();
+    for member in members {
+        *counts.entry(member).or_default() += 1;
+    }
+    counts
+}
+
+/// The records of one currency, each by its JSON text.
+fn records(values: Vec<Value>) -> Multiset<String> {
+    multiset(values.iter().map(Value::to_string))
+}
+
+/// What FCS's checker said of a text it reports no error in.
+#[derive(Debug)]
+pub struct Clean {
+    /// The code of each diagnostic.
+    warnings: Multiset<i64>,
+    uses: Multiset<String>,
+    definitions: Multiset<String>,
+    binders: Multiset<String>,
+    exprs: Multiset<String>,
+    calls: Multiset<String>,
+}
+
+impl Clean {
+    fn records(&self, currency: Currency) -> &Multiset<String> {
+        match currency {
+            Currency::Uses => &self.uses,
+            Currency::Definitions => &self.definitions,
+            Currency::Binders => &self.binders,
+            Currency::Exprs => &self.exprs,
+            Currency::Calls => &self.calls,
+        }
+    }
+}
+
+/// What FCS's checker said of a text.
+#[derive(Debug)]
+pub enum Check {
+    /// It reports errors, with these codes.
+    Rejected(BTreeSet<i64>),
+    /// It reports none.
+    Clean(Clean),
+}
+
+/// A `check-currencies` record of a text with errors.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+struct RejectedRecord {
+    errors: Vec<i64>,
+}
+
+/// A `check-currencies` record of a text with no error.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+struct CleanRecord {
+    warnings: Vec<i64>,
+    uses: Vec<Value>,
+    definitions: Vec<Value>,
+    binders: Vec<Value>,
+    exprs: Vec<Value>,
+    calls: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Record {
+    Rejected(RejectedRecord),
+    Clean(CleanRecord),
+}
+
+/// Whether a text is checked as a source file or as a script, which FCS
+/// reads differently: a script may discard an expression's value where a
+/// file is warned (FS0020), and holds directives a file may not.
+#[derive(Clone, Copy, Debug)]
+pub enum SourceKind {
+    /// A `.fs` file.
+    File,
+    /// A `.fsx` script.
+    Script,
+}
+
+thread_local! {
+    /// Where this thread's texts are checked. Every text is checked under one
+    /// file name, as a text with no module header is the module its file
+    /// names, so two texts compared must not differ in it.
+    static CHECK_DIRECTORY: tempfile::TempDir =
+        tempfile::tempdir().expect("a temporary directory");
+}
+
+/// FCS's check of `text` at the default language version, alone, as a file of
+/// `kind`.
+///
+/// # Panics
+///
+/// Panics if the oracle has no answer for the text, as it has none for a file
+/// holding a directive that is a script's (`#time`): its failure is not a
+/// verdict.
+pub fn check(text: &str, kind: SourceKind) -> Check {
+    let json = CHECK_DIRECTORY.with(|directory| {
+        let path = directory.path().join(match kind {
+            SourceKind::File => "Checked.fs",
+            SourceKind::Script => "Checked.fsx",
+        });
+        std::fs::write(&path, text).expect("write the text to check");
+        fcs_check_currencies(&path)
+    });
+    let record: Record = serde_json::from_str(&json).unwrap_or_else(|e| {
+        let shown: String = json.chars().take(400).collect();
+        panic!("no check-currencies record ({e}): {shown}")
+    });
+    match record {
+        Record::Rejected(RejectedRecord { errors }) => {
+            assert!(!errors.is_empty(), "a rejected text has an error");
+            Check::Rejected(errors.into_iter().collect())
+        }
+        Record::Clean(record) => Check::Clean(Clean {
+            warnings: multiset(record.warnings),
+            uses: records(record.uses),
+            definitions: records(record.definitions),
+            binders: records(record.binders),
+            exprs: records(record.exprs),
+            calls: records(record.calls),
+        }),
+    }
+}
+
+/// How the check of a printing compares with the check of the text it prints,
+/// which has no error.
+#[derive(Debug)]
+pub enum Verdict {
+    /// The printing has errors, with these codes. Nothing else is compared:
+    /// what FCS's recovery makes of such a text is not its meaning.
+    PrintingRejected(BTreeSet<i64>),
+    /// The printing has none. All three empty is `same`.
+    Compared {
+        /// The codes of the warnings the printing has fewer of.
+        lost: BTreeSet<i64>,
+        /// The codes of the warnings the printing has more of.
+        gained: BTreeSet<i64>,
+        /// The currencies whose multisets differ.
+        differ: BTreeSet<Currency>,
+    },
+}
+
+/// The verdict as a manifest pins it: `same`, `printing-errors FS0039`, or
+/// `differ` and what differs, `differ warnings(-FS3189) uses definitions`.
+/// It names codes and currencies and counts nothing, so it moves only when
+/// what differs does.
+impl fmt::Display for Verdict {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Verdict::PrintingRejected(codes) => {
+                f.write_str("printing-errors")?;
+                codes.iter().try_for_each(|code| write!(f, " FS{code:04}"))
+            }
+            Verdict::Compared {
+                lost,
+                gained,
+                differ,
+            } => {
+                if lost.is_empty() && gained.is_empty() && differ.is_empty() {
+                    return f.write_str("same");
+                }
+                f.write_str("differ")?;
+                if !(lost.is_empty() && gained.is_empty()) {
+                    let codes: Vec<String> = lost
+                        .iter()
+                        .map(|code| format!("-FS{code:04}"))
+                        .chain(gained.iter().map(|code| format!("+FS{code:04}")))
+                        .collect();
+                    write!(f, " warnings({})", codes.join(","))?;
+                }
+                differ
+                    .iter()
+                    .try_for_each(|currency| write!(f, " {}", currency.name()))
+            }
+        }
+    }
+}
+
+/// The members `a` holds more of than `b` does.
+fn more_of(a: &Multiset<i64>, b: &Multiset<i64>) -> BTreeSet<i64> {
+    a.iter()
+        .filter(|&(code, n)| n > b.get(code).unwrap_or(&0))
+        .map(|(&code, _)| code)
+        .collect()
+}
+
+/// `printing`'s check against `original`'s.
+pub fn compare(original: &Clean, printing: &Check) -> Verdict {
+    let printing = match printing {
+        Check::Rejected(codes) => return Verdict::PrintingRejected(codes.clone()),
+        Check::Clean(printing) => printing,
+    };
+    Verdict::Compared {
+        lost: more_of(&original.warnings, &printing.warnings),
+        gained: more_of(&printing.warnings, &original.warnings),
+        differ: Currency::ALL
+            .into_iter()
+            .filter(|&currency| original.records(currency) != printing.records(currency))
+            .collect(),
+    }
+}
+
+/// What a pair compares its original with.
+enum Printing {
+    /// This text: a spelling of the original a printer could write.
+    Text(&'static str),
+    /// What the printer writes for the original today, lowered whole as the
+    /// corpus sweep lowers a file.
+    Printer,
+}
+
+/// Two texts, and the verdict FCS's checks of them must compare to.
+struct Pair {
+    name: &'static str,
+    original: &'static str,
+    printing: Printing,
+    verdict: &'static str,
+}
+
+/// Each pair is a text and a second spelling of it that FCS's checker tells
+/// from it, or does not. Both texts of a pair that differs are fixed, so its
+/// verdict does not move when the printer stops writing the second.
+const PAIRS: &[Pair] = &[
+    Pair {
+        name: "a unit parameter in parentheses",
+        original: "let f () = 1\n",
+        printing: Printing::Text("let f (()) = 1\n"),
+        verdict: "differ uses definitions binders",
+    },
+    Pair {
+        name: "a unit parameter in parentheses before a function body",
+        original: "let test () = function | 1 -> 'a' | _ -> 'b'\n",
+        printing: Printing::Text("let test (()) = function | 1 -> 'a' | _ -> 'b'\n"),
+        verdict: "differ uses definitions binders exprs",
+    },
+    Pair {
+        name: "a lambda's unit parameter in parentheses",
+        original: "let g = fun () -> 1\n",
+        printing: Printing::Text("let g = fun (()) -> 1\n"),
+        verdict: "differ uses definitions binders",
+    },
+    Pair {
+        name: "a tuple parameter in a second pair of parentheses",
+        original: "let f ((a: int, b: int)) = a + b\n",
+        printing: Printing::Text("let f (a: int, b: int) = a + b\n"),
+        verdict: "differ uses definitions binders exprs",
+    },
+    Pair {
+        name: "a let's lambda in parentheses",
+        original: "let x = fun (1.0 | 2.0) -> 1\n",
+        printing: Printing::Text("let x = (fun (1.0 | 2.0) -> 1)\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "an application head in parentheses, redundant arguments",
+        original: "let r : int = failwith \"Used\" \"Ignored\"\n",
+        printing: Printing::Text("let r : int = (failwith \"Used\") \"Ignored\"\n"),
+        verdict: "differ warnings(-FS3189)",
+    },
+    Pair {
+        name: "an application head in parentheses, a format's arguments",
+        original: "let s = sprintf \"%d %d\" 1 2\n",
+        printing: Printing::Text("let s = (sprintf \"%d %d\" 1) 2\n"),
+        verdict: "differ exprs",
+    },
+    // The two that follow differ only in how many of a record there are: each
+    // record of the printing is one the original has.
+    Pair {
+        name: "one application head of two in parentheses, redundant arguments",
+        original: "\
+let r : int = failwith \"Used\" \"Ignored\"
+let q : int = failwith \"Used\" \"Ignored\"
+",
+        printing: Printing::Text(
+            "\
+let r : int = failwith \"Used\" \"Ignored\"
+let q : int = (failwith \"Used\") \"Ignored\"
+",
+        ),
+        verdict: "differ warnings(-FS3189)",
+    },
+    Pair {
+        name: "the second application head of two in parentheses, a format's arguments",
+        original: "\
+let s = (sprintf \"%d %d\" 1) 2
+let t = sprintf \"%d %d\" 1 2
+",
+        printing: Printing::Text(
+            "\
+let s = (sprintf \"%d %d\" 1) 2
+let t = (sprintf \"%d %d\" 1) 2
+",
+        ),
+        verdict: "differ exprs",
+    },
+    Pair {
+        name: "a prefix operator read as the operator's function, its result discarded",
+        original: "+ -86\n",
+        printing: Printing::Text("(+) -86\n"),
+        verdict: "differ warnings(-FS0020,+FS0193) uses binders exprs calls",
+    },
+    Pair {
+        name: "a prefix operator read as the operator's function",
+        original: "let p = 1\nlet n = -p\n",
+        printing: Printing::Text("let p = 1\nlet n = (-) p\n"),
+        verdict: "differ uses definitions binders exprs calls",
+    },
+    Pair {
+        name: "a type test in parentheses under as",
+        original: "let g (o: obj) = match o with | :? string as s -> box s | _ -> null\n",
+        printing: Printing::Text(
+            "let g (o: obj) = match o with | (:? string) as s -> box s | _ -> null\n",
+        ),
+        verdict: "differ uses binders exprs calls",
+    },
+    Pair {
+        name: "a lambda body in parentheses, given to an overloaded method",
+        original: "\
+type T =
+    static member M (f: int -> string -> int) = 1
+    static member M (f: int -> int) = 2
+let r = T.M (fun x -> fun y -> y.Length)
+",
+        printing: Printing::Text(
+            "\
+type T =
+    static member M (f: int -> string -> int) = 1
+    static member M (f: int -> int) = 2
+let r = T.M (fun x -> (fun y -> y.Length))
+",
+        ),
+        verdict: "printing-errors FS0072",
+    },
+    Pair {
+        name: "a unit argument in parentheses, given to an overloaded method",
+        original: "\
+type T =
+    static member H () : int = 0
+    static member H (x: obj) : int = 1
+let a = T.H ()
+",
+        printing: Printing::Text(
+            "\
+type T =
+    static member H () : int = 0
+    static member H (x: obj) : int = 1
+let a = T.H (())
+",
+        ),
+        verdict: "differ warnings(+FS3397) uses exprs calls",
+    },
+    Pair {
+        name: "a copied struct record in parentheses",
+        original: "\
+[<Struct>]
+type R = { mutable A: int; mutable B: string }
+let mutable t = { A = 1; B = \"1\" }
+let c = { t with A = 2 }
+",
+        printing: Printing::Text(
+            "\
+[<Struct>]
+type R = { mutable A: int; mutable B: string }
+let mutable t = { A = 1; B = \"1\" }
+let c = { (t) with A = 2 }
+",
+        ),
+        verdict: "differ binders exprs",
+    },
+    Pair {
+        name: "a union case's fields in parentheses",
+        original: "type U = | A of int * string\n",
+        printing: Printing::Text("type U = | A of (int * string)\n"),
+        verdict: "differ definitions binders exprs calls",
+    },
+    Pair {
+        name: "a recursive function's return type as an annotation on its body",
+        original: "let rec h (x: int) : float = if x = 0 then 1.0 else 2.0 * h (x - 1)\n",
+        printing: Printing::Text(
+            "let rec h (x: int) = (if x = 0 then 1.0 else 2.0 * h (x - 1) : float)\n",
+        ),
+        verdict: "differ uses",
+    },
+    Pair {
+        name: "a polymorphically recursive function's return type as an annotation on its body",
+        original: "let rec f<'a> (x: 'a) : string = if true then \"\" else f 1 + f \"s\"\n",
+        printing: Printing::Text(
+            "let rec f<'a> (x: 'a) = (if true then \"\" else f 1 + f \"s\" : string)\n",
+        ),
+        verdict: "printing-errors FS0001 FS0043",
+    },
+    // The three that follow change nothing a program computes, and FCS's
+    // checks differ all the same.
+    Pair {
+        name: "a type's postfix parameter declared in angle brackets",
+        original: "type 'a node = INT of int | ALPHA of 'a\n",
+        printing: Printing::Text("type node<'a> = INT of int | ALPHA of 'a\n"),
+        verdict: "differ exprs",
+    },
+    Pair {
+        name: "a misplaced documentation comment dropped",
+        original: "let f x =\n    /// misplaced\n    x + 1\n",
+        printing: Printing::Text("let f x =\n    x + 1\n"),
+        verdict: "differ warnings(-FS3520)",
+    },
+    Pair {
+        name: "a reserved identifier quoted",
+        original: "let component = 1\n",
+        printing: Printing::Text("let ``component`` = 1\n"),
+        verdict: "differ warnings(-FS0046)",
+    },
+    Pair {
+        name: "a let! binder's annotation dropped",
+        original: "let a = async { let! res: int = async { return 1 } in return res }\n",
+        printing: Printing::Text("let a = async { let! res = async { return 1 } in return res }\n"),
+        verdict: "differ uses",
+    },
+    Pair {
+        name: "a #nowarn dropped",
+        original: "\
+#nowarn \"44\"
+[<System.Obsolete \"old\">]
+let old = 1
+let y = old
+",
+        printing: Printing::Text(
+            "\
+[<System.Obsolete \"old\">]
+let old = 1
+let y = old
+",
+        ),
+        verdict: "differ warnings(+FS0044)",
+    },
+    // The names FCS generates for these hold a line each and, for the active
+    // pattern's result, a stamp that differs from one check to the next.
+    Pair {
+        name: "a module's pattern bindings and active patterns, laid out lower",
+        original: "\
+let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd
+let (a, b) = (1, 2)
+let (Even | Odd) = a
+let f = function | (x, y) -> x + y
+",
+        printing: Printing::Text(
+            "\
+// The same program.
+
+let (|Even|Odd|) n =
+    if n % 2 = 0 then Even else Odd
+
+let (a, b) =
+    (1, 2)
+
+let (Even | Odd) = a
+let f =
+    function
+    | (x, y) -> x + y
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
+        name: "an incomplete match, which both texts are warned of",
+        original: "let f x = match x with | 1 -> 0\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "functions, a match, a record and a union",
+        original: "\
+type R = { A: int; B: string }
+type U =
+    | X of int * string
+    | Y
+let add (a: int) (b: int) = a + b
+let pair (a: int, b: string) = (a, b)
+let rec fact n = if n <= 1 then 1 else n * fact (n - 1)
+let describe u =
+    match u with
+    | X (n, s) -> s + string n
+    | Y -> \"y\"
+let r = { A = add 1 2; B = \"b\" }
+let xs = [ 1; 2; 3 ] |> List.map (fun x -> x * 2) |> List.filter (fun x -> x > 2)
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a type test under as, a unit argument and an operator's function",
+        original: "\
+let size (o: obj) =
+    match o with
+    | :? string as s -> s.Length
+    | _ -> 0
+let now = System.DateTime.Now.ToString ()
+let sum = List.fold (+) 0 [ 1; 2 ]
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "computation expressions",
+        original: "\
+let evens = seq { for x in [ 1; 2; 3 ] do if x % 2 = 0 then yield x }
+let work = async {
+    let! a = async { return 1 }
+    return a + 1
+}
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+];
+
+#[test]
+fn the_comparison_tells_each_pair_as_fcs_does() {
+    let verdicts = par_map(PAIRS.len(), |i| {
+        let pair = &PAIRS[i];
+        let Check::Clean(original) = check(pair.original, SourceKind::File) else {
+            panic!("{}: FCS reports an error in the original", pair.name)
+        };
+        let printing = match pair.printing {
+            Printing::Text(text) => text.to_owned(),
+            Printing::Printer => {
+                let (tree, tally) = lower_source(pair.original)
+                    .unwrap_or_else(|why| panic!("{}: the original has no tree: {why}", pair.name));
+                assert!(
+                    tally.dropped.is_empty(),
+                    "{}: the lowering drops {:?}",
+                    pair.name,
+                    tally.dropped
+                );
+                print_impl_file(&tree)
+            }
+        };
+        compare(&original, &check(&printing, SourceKind::File)).to_string()
+    });
+    let wrong: Vec<String> = PAIRS
+        .iter()
+        .zip(&verdicts)
+        .filter(|(pair, verdict)| pair.verdict != *verdict)
+        .map(|(pair, verdict)| {
+            format!(
+                "{}: FCS's checks compare `{verdict}`, the table says `{}`",
+                pair.name, pair.verdict
+            )
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A text is checked as the kind of file it is given as: a file is warned of
+/// the value it discards, and a script is not.
+#[test]
+fn a_script_is_checked_as_a_script() {
+    let text = "1 + 1\n";
+    let Check::Clean(file) = check(text, SourceKind::File) else {
+        panic!("FCS reports an error in the file")
+    };
+    let script = check(text, SourceKind::Script);
+    assert_eq!(
+        compare(&file, &script).to_string(),
+        "differ warnings(-FS0020)"
+    );
+}
+
+/// The oracle refuses a file that holds a script's directive, and a refusal
+/// is no check.
+#[test]
+fn a_text_the_oracle_refuses_has_no_check() {
+    let text = "#time \"on\"\nlet x = 1\n";
+    assert!(catch_unwind_silent(|| check(text, SourceKind::File)).is_err());
+    assert!(matches!(check(text, SourceKind::Script), Check::Clean(_)));
+}
+
+/// Every part of a verdict is one some pair's verdict has, so each currency
+/// tells some pair apart and each spelling of [`Verdict`] is one FCS grades.
+#[test]
+fn every_part_of_a_verdict_is_in_some_pair() {
+    let parts: BTreeSet<&str> = PAIRS
+        .iter()
+        .flat_map(|pair| pair.verdict.split(' '))
+        .map(|part| part.split('(').next().expect("a first piece"))
+        .collect();
+    let wanted: BTreeSet<&str> = ["same", "printing-errors", "differ", "warnings"]
+        .into_iter()
+        .chain(Currency::ALL.map(Currency::name))
+        .collect();
+    let missing: Vec<&&str> = wanted.difference(&parts).collect();
+    assert!(missing.is_empty(), "no pair's verdict has {missing:?}");
+}
