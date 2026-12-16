@@ -19,6 +19,8 @@ serde.workspace = true
 serde_json.workspace = true
 # The directory a `project_graph` fixture is written to.
 tempfile.workspace = true
+# `fixture_store` names a tree by the digest of its contents.
+sha1.workspace = true
 # `xml_pump` locates the element paths it repeats.
 roxmltree.workspace = true
 # `hostile` offers its alphabets as proptest strategies, and its fixture

@@ -19,9 +19,7 @@
 //! separately stress-tests the scoping model FCS-free.
 
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::common::generator::{RefKind, generate, seed_tape};
 use crate::common::{invoke_fcs_dump, parse_fcs_uses};
@@ -311,16 +309,8 @@ const CORPUS: &[&str] = &[
 
 /// Write `source` to a uniquely-named temp `.fs` file (parallel-safe) and
 /// return the path. Left on disk for the duration of the `fcs-dump` child.
-fn temp_fs_file(source: &str) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "borzoi_sema_resolve_diff_{}_{n}.fs",
-        std::process::id()
-    ));
-    let mut f = std::fs::File::create(&path).expect("create temp .fs");
-    f.write_all(source.as_bytes()).expect("write temp .fs");
-    path
+fn fixture_file(source: &str) -> PathBuf {
+    crate::common::fixture_file("resolve_diff", source)
 }
 
 fn span(start: usize, end: usize) -> TextRange {
@@ -375,9 +365,8 @@ fn assert_matches_fcs_under(source: &str, env: &AssemblyEnv) -> HashSet<TextRang
     let rf = resolve_file(&file, &ProjectItems::default(), env, &recovery);
 
     // FCS oracle.
-    let path = temp_fs_file(source);
+    let path = fixture_file(source);
     let json = invoke_fcs_dump("uses", &path);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, source);
 
     let mut adjudicated: HashSet<TextRange> = HashSet::new();
@@ -580,9 +569,8 @@ fn member_scope_collisions_never_wrong_resolve() {
                     );
                     checked += 1;
 
-                    let path = temp_fs_file(&s);
+                    let path = fixture_file(&s);
                     let json = invoke_fcs_dump("uses", &path);
-                    let _ = std::fs::remove_file(&path);
                     let uses = parse_fcs_uses(&json, &s);
 
                     for u in &uses {

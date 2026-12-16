@@ -55,8 +55,8 @@ use std::path::Path;
 use crate::common::FileUses;
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    ensure_fsharp_core_dll, ensure_global_root_fixture_built, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree, unmodelled_project_binder_failures,
+    ensure_fsharp_core_dll, ensure_global_root_fixture_built, fixture_tree,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, render_fcs};
@@ -699,11 +699,10 @@ fn every_rooted_path_agrees_with_fcs() {
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("global_root_grid", &rel);
+        let (_, written) = fixture_tree("global_root_grid", &rel);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         (written, fcs)
     };
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -1120,11 +1119,10 @@ fn every_bare_marker_declines() {
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
+        let (_, written) = fixture_tree("global_root_grid_bare", &rel);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         let probe_idx = written.len() - 2;
         let later_idx = written.len() - 1;
 
@@ -1208,11 +1206,10 @@ fn every_bare_marker_declines() {
     // commit to if the marker were read as that class.
     let source = "module M\nopen Bare\nopen type ``global``\nlet v = Zero 5\n";
     let rel = [("M.fs", source)];
-    let (root, written) = temp_fs_tree("global_root_grid_bare", &rel);
+    let (_, written) = fixture_tree("global_root_grid_bare", &rel);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
     let fcs = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
     let zero = last_range(source, "Zero");
     let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
     assert!(errors.is_empty(), "FCS rejects the control: {errors:?}");

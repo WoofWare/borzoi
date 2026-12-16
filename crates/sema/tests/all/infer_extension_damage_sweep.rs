@@ -54,7 +54,7 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    CensusUse, FileCensus, full_bcl_env, invoke_fcs_dump_census, parse_census_jsonl, temp_fs_tree,
+    CensusUse, FileCensus, fixture_tree, full_bcl_env, invoke_fcs_dump_census, parse_census_jsonl,
 };
 
 /// How many perturbed cases the ordinary suite checks, about.
@@ -412,10 +412,9 @@ fn check(cases: &[Case]) {
         .map(|(k, c)| (format!("case_{k}.fs"), c.source.as_str()))
         .collect();
     let rows_ref: Vec<(&str, &str)> = rows.iter().map(|(p, s)| (p.as_str(), *s)).collect();
-    let (root, written) = temp_fs_tree("ext_damage_sweep", &rows_ref);
+    let (_, written) = fixture_tree("ext_damage_sweep", &rows_ref);
     let paths: Vec<_> = written.iter().map(|(p, _)| p.clone()).collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    let _ = std::fs::remove_dir_all(&root);
     let env = oracle_env(&census);
     let by_path: HashMap<String, _> = census
         .iter()

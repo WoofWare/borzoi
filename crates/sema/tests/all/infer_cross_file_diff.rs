@@ -43,7 +43,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
-use crate::common::{GradedDumps, full_bcl_env, invoke_fcs_dump_types_project, temp_fs_tree};
+use crate::common::{GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_types_project};
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, LetDecl, SigFile, SyntaxKind};
 use borzoi_sema::{
@@ -873,10 +873,9 @@ fn grade(label: &str, folded: &Folded) -> Graded {
         .iter()
         .map(|(p, s)| (p.as_str(), s.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree(label, &rows);
+    let (_, written) = fixture_tree(label, &rows);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let dumps = invoke_fcs_dump_types_project(&paths);
-    let _ = std::fs::remove_dir_all(&root);
     let partners = signature_partners(&folded.files);
     let mut g = Graded::default();
     for (idx, (types_json, binders_json)) in dumps.iter().enumerate() {

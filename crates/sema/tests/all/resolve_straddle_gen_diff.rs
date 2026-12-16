@@ -36,7 +36,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -276,7 +276,7 @@ fn diff_chunk(scenarios: &[Scenario], kind: Kind) -> (Vec<Divergence>, Resolved)
         let built = build(gi, sc, kind);
         let base = written.len();
         for (label, src) in &built.files {
-            let path = temp_fs_file(label, src);
+            let path = fixture_file(label, src);
             written.push((path, src.clone()));
         }
         probes.push(Probe {
@@ -292,10 +292,6 @@ fn diff_chunk(scenarios: &[Scenario], kind: Kind) -> (Vec<Divergence>, Resolved)
 
     let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
     let proj = resolve_project(&asts, &AssemblyEnv::default());
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut divergences = Vec::new();
     let mut resolved = Resolved::default();

@@ -22,7 +22,7 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    FileUses, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree,
+    FileUses, fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use crate::resolve_signatures::{
     SigProject, assert_item_in, assert_sig_matches_fcs, assert_uncommitted, ensure_reflib_built,
@@ -718,7 +718,7 @@ fn intervening_collision_agrees_with_fcs() {
         ),
         ("A.fs", "module ProbeNs.Shared\n\nlet shown = 1\n"),
     ];
-    let (root, written) = temp_fs_tree("sig2_intervening", &files);
+    let (_, written) = fixture_tree("sig2_intervening", &files);
     let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[reflib]);
     let fcs_files = parse_fcs_uses_project(&json, &written);
@@ -735,7 +735,6 @@ fn intervening_collision_agrees_with_fcs() {
         .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
         .collect();
     let proj = resolve_project_files(&input, &reflib_env());
-    let _ = std::fs::remove_dir_all(&root);
 
     // The FCS premise: the intervening use resolves to the assembly.
     let between = fcs_files
@@ -1308,7 +1307,7 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                     .collect();
                 let label = format!("sig2frag_{ilabel}_{e1:?}_{e2:?}").to_lowercase();
 
-                let (root, written) = temp_fs_tree(&label, &row_refs);
+                let (_, written) = fixture_tree(&label, &row_refs);
                 let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
                 let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
                 let fcs_files = parse_fcs_uses_project(&json, &written);
@@ -1327,7 +1326,6 @@ fn fragment_interleaving_matrix_agrees_with_fcs() {
                     .map(|(file, qnof)| ProjectFile::new(file, qnof, SyntaxRecovery::Unretained))
                     .collect();
                 let proj = resolve_project_files(&input, &AssemblyEnv::default());
-                let _ = std::fs::remove_dir_all(&root);
 
                 let use_idx = written.len() - 1;
                 let (use_path, use_source) = &written[use_idx];
@@ -2978,7 +2976,7 @@ fn accessibility_matrix_agrees_with_fcs() {
                     access.trim().replace(' ', "_"),
                     if collision { "coll" } else { "nocoll" }
                 );
-                let (root, written) = temp_fs_tree(&label, &files);
+                let (_, written) = fixture_tree(&label, &files);
                 let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
                 let refs: Vec<&Path> = if collision { vec![reflib] } else { vec![] };
                 let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
@@ -3002,7 +3000,6 @@ fn accessibility_matrix_agrees_with_fcs() {
                     AssemblyEnv::default()
                 };
                 let proj = resolve_project_files(&input, &env);
-                let _ = std::fs::remove_dir_all(&root);
 
                 // Site-keyed: for each reading site, our verdict must match
                 // FCS's — in-project decl ⇒ exact Item or deferral; assembly ⇒
@@ -3151,7 +3148,7 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                         "sig3ao_{shape}_{placement}_{container}_{}",
                         if collision { "coll" } else { "nocoll" }
                     );
-                    let (root, written) = temp_fs_tree(&label, &files);
+                    let (_, written) = fixture_tree(&label, &files);
                     let paths: Vec<&Path> =
                         written.iter().map(|(path, _)| path.as_path()).collect();
                     let refs: Vec<&Path> = if collision { vec![reflib] } else { vec![] };
@@ -3178,7 +3175,6 @@ fn auto_open_type_matrix_agrees_with_fcs() {
                         AssemblyEnv::default()
                     };
                     let proj = resolve_project_files(&input, &env);
-                    let _ = std::fs::remove_dir_all(&root);
 
                     let what = format!("{label}: Use.fs");
                     match site_verdict_vs_fcs(&proj, &fcs_files, &written, 3, "asmOnly", &what) {

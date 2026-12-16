@@ -36,8 +36,8 @@ use proptest::prelude::*;
 
 use crate::common::scope_gen::{Expected, Form, Generated, RefKind, generate, generate_seed};
 use crate::common::{
-    CensusDecl, census_oracle_binders, census_resolve_uses, env_usize_or, invoke_fcs_dump_census,
-    parse_census_jsonl, temp_fs_file, unmodelled_binder_failures,
+    CensusDecl, census_oracle_binders, census_resolve_uses, env_usize_or, fixture_file,
+    invoke_fcs_dump_census, parse_census_jsonl, unmodelled_binder_failures,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -198,12 +198,9 @@ fn generated_programs_agree_with_fcs() {
     }
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|g| temp_fs_file("scope_gen", &g.src))
+        .map(|g| fixture_file("scope_gen", &g.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut rejected = Vec::new();

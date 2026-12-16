@@ -29,6 +29,10 @@
 //! a child process, so an overflow names its case rather than aborting the
 //! test binary.
 //!
+//! [`fixture_store`] writes the trees of source files tests hand an oracle
+//! under directories named by their contents, so that the same question is
+//! asked under the same paths in every run.
+//!
 //! [`temp_root`] checks that the temporary directory test trees are made in
 //! has no file in or above it that the .NET host, MSBuild or NuGet would
 //! read; the library unit tests of this crate and of each package that
@@ -42,6 +46,7 @@ pub mod alloc_limit;
 pub mod assembly_entities;
 pub mod corpus_key;
 pub mod fcs_position;
+pub mod fixture_store;
 pub mod fsc_args;
 pub mod hostile;
 pub mod instructions;

@@ -17,10 +17,8 @@
 //! corners — the module-function/value split, enum cases, exceptions — that a
 //! per-branch unit test could miss.
 
-use std::io::Write;
 use std::path::PathBuf;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -51,16 +49,8 @@ fn fixture_env() -> AssemblyEnv {
     AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv")
 }
 
-fn temp_fs_file(source: &str) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path = std::env::temp_dir().join(format!(
-        "borzoi_sema_classify_asm_diff_{}_{n}.fs",
-        std::process::id()
-    ));
-    let mut f = std::fs::File::create(&path).expect("create temp .fs");
-    f.write_all(source.as_bytes()).expect("write temp .fs");
-    path
+fn fixture_file(source: &str) -> PathBuf {
+    crate::common::fixture_file("classify_asm_diff", source)
 }
 
 fn span(start: usize, end: usize) -> TextRange {
@@ -79,13 +69,10 @@ fn corpus_census() -> &'static std::collections::HashMap<&'static str, Vec<Censu
     CENSUS.get_or_init(|| {
         let dll = ensure_assembly_fixture_built().to_path_buf();
         let files: Vec<(PathBuf, &'static str)> =
-            CORPUS.iter().map(|&s| (temp_fs_file(s), s)).collect();
+            CORPUS.iter().map(|&s| (fixture_file(s), s)).collect();
         let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
         let json = invoke_fcs_dump_census_with_refs(&paths, &[dll.as_path()]);
         let parsed = parse_census_jsonl(&json);
-        for (p, _) in &files {
-            let _ = std::fs::remove_file(p);
-        }
         let mut by_source = std::collections::HashMap::new();
         for fc in parsed {
             let name = std::path::Path::new(&fc.path).file_name();
@@ -137,13 +124,10 @@ fn census_over(
     dll: &std::path::Path,
 ) -> std::collections::HashMap<&'static str, Vec<CensusUse>> {
     let files: Vec<(PathBuf, &'static str)> =
-        corpus.iter().map(|&s| (temp_fs_file(s), s)).collect();
+        corpus.iter().map(|&s| (fixture_file(s), s)).collect();
     let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
     let json = invoke_fcs_dump_census_with_refs(&paths, &[dll]);
     let parsed = parse_census_jsonl(&json);
-    for (p, _) in &files {
-        let _ = std::fs::remove_file(p);
-    }
     let mut by_source = std::collections::HashMap::new();
     for fc in parsed {
         let name = std::path::Path::new(&fc.path).file_name();

@@ -51,7 +51,7 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::common::{LineIndex, invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{LineIndex, fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -271,12 +271,12 @@ fn earlier_export_case(gi: usize, sc: &Scenario) -> Case {
 }
 
 /// The headerless sweep: the same scenario shape but in a **headerless** file — no
-/// file-module header, so the file's implicit module (named after its temp file) is
+/// file-module header, so the file's implicit module (named after its fixture file) is
 /// the anonymous root and nested-module bindings carry no `qualified` path. This is
 /// the layout where an *accessible* companion value's accessibility is unprovable, so
 /// the companion branch must keep its sound `Miss` delegation rather than step the
 /// walk over it onto a farther candidate (the root union case) — a wrong target the
-/// file-module sweeps cannot express. Distinct temp file names keep the implicit
+/// file-module sweeps cannot express. Distinct fixture file names keep the implicit
 /// modules distinct, so scenarios combine in one FCS invocation without colliding.
 fn headerless_case(gi: usize, sc: &Scenario) -> Case {
     let outer_block = if sc.outer {
@@ -415,7 +415,7 @@ fn diff_cases(cases: &[Case]) -> (Vec<Divergence>, Tally) {
     for case in cases {
         let base = written.len();
         for (name, src) in &case.files {
-            let path = temp_fs_file(name, src);
+            let path = fixture_file(name, src);
             written.push((path, src.clone()));
         }
         probes.push(Probe {
@@ -432,10 +432,6 @@ fn diff_cases(cases: &[Case]) -> (Vec<Divergence>, Tally) {
 
     let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
     let proj = resolve_project(&asts, &AssemblyEnv::default());
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut divergences = Vec::new();
     let mut tally = Tally::default();

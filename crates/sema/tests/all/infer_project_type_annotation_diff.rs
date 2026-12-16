@@ -27,7 +27,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use crate::common::{GradedDumps, full_bcl_env, invoke_fcs_dump_types_project, temp_fs_tree};
+use crate::common::{GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_types_project};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{
@@ -327,10 +327,9 @@ fn grade(programs: &[(String, String)], expect_errors: bool) -> Graded {
     let mut g = Graded::default();
     for (label, src) in programs {
         // The file name is the headerless file's implicit module.
-        let (root, written) = temp_fs_tree("project_type_annotation", &[("Headerless.fs", src)]);
+        let (_, written) = fixture_tree("project_type_annotation", &[("Headerless.fs", src)]);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let dumps = invoke_fcs_dump_types_project(&paths);
-        let _ = std::fs::remove_dir_all(&root);
         let parsed = parse(src);
         assert!(
             parsed.errors.is_empty(),

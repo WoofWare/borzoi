@@ -36,9 +36,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    ensure_fsharp_core_dll, env_usize_or, invoke_fcs_dump_census,
-    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project, temp_fs_file,
-    temp_fs_tree, unmodelled_project_binder_failures,
+    ensure_fsharp_core_dll, env_usize_or, fixture_file, fixture_tree, invoke_fcs_dump_census,
+    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project,
+    unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -1040,11 +1040,10 @@ fn ask_fcs(
         .iter()
         .map(|(p, s)| (p.as_str(), s.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree("contributor_oracle", &rel);
+    let (_, written) = fixture_tree("contributor_oracle", &rel);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
     let fcs = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
     let raw: serde_json::Value = serde_json::from_str(&json).expect("uses-project JSON");
     let mut errors = Vec::new();
     // What the check reported in no file bears on the whole program.
@@ -1332,9 +1331,8 @@ fn every_augmentable_representation_is_a_generated_target() {
 fn an_abbreviation_cannot_be_augmented() {
     let src =
         "module M\ntype A = System.Text.StringBuilder\ntype A with\n    static member S = 1\n";
-    let path = temp_fs_file("augmented_abbreviation", src);
+    let path = fixture_file("augmented_abbreviation", src);
     let census = parse_census_jsonl(&invoke_fcs_dump_census(std::slice::from_ref(&path)));
-    let _ = std::fs::remove_file(&path);
     assert!(
         census.len() == 1 && census[0].ok && census[0].has_check_errors,
         "FCS accepted an augmentation of an abbreviation"

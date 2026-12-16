@@ -41,8 +41,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::{
     NormalisedProjectUse, ensure_abbrev_fixture_built, ensure_case_pattern_autoopen_fixture_built,
-    ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_file,
+    ensure_fsharp_core_dll, fixture_file, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -266,9 +266,9 @@ fn run_probes(
     // FCS reads the sources from disk, in Compile order.
     let mut written: Vec<(PathBuf, String)> = Vec::new();
     if let Some(src) = earlier {
-        written.push((temp_fs_file("casepat_gen_proj", &src), src));
+        written.push((fixture_file("casepat_gen_proj", &src), src));
     }
-    written.push((temp_fs_file("casepat_gen_probe", &probe_src), probe_src));
+    written.push((fixture_file("casepat_gen_probe", &probe_src), probe_src));
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
 
     let json = invoke_fcs_dump_project_with_refs(&paths, fcs_refs);
@@ -292,10 +292,6 @@ fn run_probes(
         })
         .collect();
     let proj = resolve_project(&asts, &env);
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let probe_idx = written.len() - 1;
     let probe_path = &written[probe_idx].0;

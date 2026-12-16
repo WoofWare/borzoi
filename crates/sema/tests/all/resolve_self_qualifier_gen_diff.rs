@@ -70,7 +70,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    ensure_fsharp_core_dll, invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file,
+    ensure_fsharp_core_dll, fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -320,7 +320,7 @@ fn self_qualifier_head_agrees_with_fcs() {
         let base = written.len();
         let ref_src = files[ref_local].1.clone();
         for (name, src) in &files {
-            written.push((temp_fs_file(name, src), src.clone()));
+            written.push((fixture_file(name, src), src.clone()));
         }
         probes.push(Probe {
             label: provider.tag().to_string(),
@@ -339,10 +339,6 @@ fn self_qualifier_head_agrees_with_fcs() {
 
     let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
     let proj = resolve_project(&asts, &env);
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut divergences: Vec<Divergence> = Vec::new();
     let mut tally = Tally::default();

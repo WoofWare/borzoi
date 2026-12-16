@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, invoke_fcs_dump_census, parse_census_jsonl, temp_fs_file,
+    CensusDecl, census_resolve_uses, fixture_file, invoke_fcs_dump_census, parse_census_jsonl,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -44,12 +44,9 @@ fn abbreviation_targets_shadow_values_as_fcs_does() {
     }
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|(_, _, _, src)| temp_fs_file("abbreviation_case", src))
+        .map(|(_, _, _, src)| fixture_file("abbreviation_case", src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     let mut failures = Vec::new();
     let mut graded = 0usize;
     for ((label, rqa, names_type, src), file) in programs.iter().zip(&census) {

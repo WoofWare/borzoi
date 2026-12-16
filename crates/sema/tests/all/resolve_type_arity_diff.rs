@@ -19,7 +19,7 @@
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, invoke_fcs_dump_census, parse_census_jsonl, temp_fs_file,
+    CensusDecl, census_resolve_uses, fixture_file, invoke_fcs_dump_census, parse_census_jsonl,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -86,12 +86,9 @@ fn same_named_types_of_different_arity_never_wrong_resolve() {
     }
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|(_, src)| temp_fs_file("type_arity", src))
+        .map(|(_, src)| fixture_file("type_arity", src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut wrong = Vec::new();
@@ -170,9 +167,8 @@ fn same_named_types_of_different_arity_never_wrong_resolve() {
 #[test]
 fn an_in_file_type_does_not_capture_a_use_of_another_arity() {
     let src = "module M\nopen System.Collections.Generic\ntype List(x: int) =\n    member _.X = x\nlet f (t: List<int>) = t.Count\nlet g (t: List) = t.X\n";
-    let path = temp_fs_file("type_arity_bcl", src);
+    let path = fixture_file("type_arity_bcl", src);
     let census = parse_census_jsonl(&invoke_fcs_dump_census(std::slice::from_ref(&path)));
-    let _ = std::fs::remove_file(&path);
     let file = &census[0];
     assert!(file.ok && !file.has_check_errors, "FCS rejected {src}");
     let parsed = parse(src);
@@ -208,9 +204,8 @@ fn an_in_file_type_does_not_capture_a_use_of_another_arity() {
 #[test]
 fn an_open_in_a_closed_nested_module_does_not_contest_a_type() {
     let src = "module M\ntype T =\n    | A\nmodule N =\n    open System\n    let n = 0\nlet f (t: T) = t\n";
-    let path = temp_fs_file("type_open_scope", src);
+    let path = fixture_file("type_open_scope", src);
     let census = parse_census_jsonl(&invoke_fcs_dump_census(std::slice::from_ref(&path)));
-    let _ = std::fs::remove_file(&path);
     let file = &census[0];
     assert!(file.ok && !file.has_check_errors, "FCS rejected {src}");
     let parsed = parse(src);

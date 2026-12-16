@@ -23,9 +23,9 @@
 //! grid cannot pass by declining everything.
 
 use crate::common::{
-    ensure_case_pattern_autoopen_fixture_built, fsharp_core_bytes, fsharp_core_env,
-    invoke_fcs_dump_project, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_file, temp_fs_tree,
+    ensure_case_pattern_autoopen_fixture_built, fixture_file, fixture_tree, fsharp_core_bytes,
+    fsharp_core_env, invoke_fcs_dump_project, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use crate::resolve_signatures::project;
 use borzoi_assembly::Ecma335Assembly;
@@ -180,12 +180,11 @@ fn check_with(cell: &Cell<'_>, names: &[&str], refs: &[&std::path::Path], env: &
         .copied()
         .zip(cell.files.iter().copied())
         .collect();
-    let (root, written) = temp_fs_tree(&format!("dupcase_{}", cell.name), &rows);
+    let (_, written) = fixture_tree(&format!("dupcase_{}", cell.name), &rows);
     let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
     let proj = resolve_project_files(&project(&rows), env);
-    let _ = std::fs::remove_dir_all(&root);
 
     let file_index = |path: &std::path::Path| {
         written
@@ -715,7 +714,7 @@ fn grade_project(label: &str, files: &[String], head_text: &str) -> (bool, usize
         .enumerate()
         .map(|(i, src)| {
             (
-                temp_fs_file(&format!("dupgrid_{label}_{i}"), src),
+                fixture_file(&format!("dupgrid_{label}_{i}"), src),
                 src.clone(),
             )
         })
@@ -725,9 +724,6 @@ fn grade_project(label: &str, files: &[String], head_text: &str) -> (bool, usize
     let fcs_files = parse_fcs_uses_project(&json, &written);
     let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
     let proj = resolve_project(&asts, fsharp_core_env());
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
     let file_index = |path: &std::path::Path| {
         written
             .iter()

@@ -24,8 +24,8 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, env_usize_or, full_bcl_env, invoke_fcs_dump_census,
-    parse_census_jsonl, temp_fs_file,
+    CensusDecl, census_resolve_uses, env_usize_or, fixture_file, full_bcl_env,
+    invoke_fcs_dump_census, parse_census_jsonl,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -194,12 +194,9 @@ fn in_file_type_names_agree_with_fcs_over_every_write_sequence() {
     let programs = programs();
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|p| temp_fs_file("type_name_env", &p.src))
+        .map(|p| fixture_file("type_name_env", &p.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut wrong = Vec::new();

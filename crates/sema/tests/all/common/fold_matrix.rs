@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    FileUses, ensure_abbrev_fixture_built, ensure_autoopen_fixture_built,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
+    FileUses, ensure_abbrev_fixture_built, ensure_autoopen_fixture_built, fixture_file,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
@@ -277,7 +277,7 @@ fn our_resolved(env: &AssemblyEnv, decls: &[&str], src: &str, probe: TextRange) 
 /// value to an exact rendering: a gap entry alone only asserts FCS resolves
 /// *something*, which cannot hold a claim about WHICH contestant FCS picked
 /// (codex review of the project-half grid) — pin the cells whose reason text
-/// makes such a claim. `file_prefix` names the per-cell temp files (they must
+/// makes such a claim. `file_prefix` names the per-cell fixture files (they must
 /// not collide across matrices in one test binary).
 pub fn run_matrix(
     cells: &[Cell],
@@ -320,7 +320,7 @@ pub fn run_matrix(
         .iter()
         .map(|cell| {
             let (src, probe) = cell_source(cell);
-            let path = temp_fs_file(file_prefix, &src);
+            let path = fixture_file(file_prefix, &src);
             let decls = cell
                 .decls
                 .iter()
@@ -328,7 +328,7 @@ pub fn run_matrix(
                     let dp = match decl_files.iter().find(|(s, _)| s == d) {
                         Some((_, p)) => p.clone(),
                         None => {
-                            let p = temp_fs_file(&format!("{file_prefix}_decl"), d);
+                            let p = fixture_file(&format!("{file_prefix}_decl"), d);
                             decl_files.push((d, p.clone()));
                             p
                         }
@@ -356,9 +356,6 @@ pub fn run_matrix(
     }
     let json = invoke_fcs_dump_project_with_refs(&paths, &[autoopen, abbrev]);
     let fcs_files = parse_fcs_uses_project(&json, &sources);
-    for (p, _) in &sources {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut mismatches: Vec<String> = Vec::new();
     for (cell, b) in cells.iter().zip(built.iter()) {

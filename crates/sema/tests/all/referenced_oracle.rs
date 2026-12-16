@@ -474,11 +474,11 @@ fn unnamed_reference_request() -> GraphRequest {
         without_runtime.len() < framework.len(),
         "the framework set holds System.Runtime.dll"
     );
-    let producer = crate::common::temp_fs_file(
+    let producer = crate::common::fixture_file(
         "referenced_unnamed_producer",
         "namespace N\ntype T = { X: int }\n",
     );
-    let consumer = crate::common::temp_fs_file(
+    let consumer = crate::common::fixture_file(
         "referenced_unnamed_consumer",
         "module Consumer.Use\nlet x = 1\n",
     );
@@ -750,7 +750,7 @@ fn a_type_provider_project_anywhere_in_the_graph_is_refused() {
         .cloned()
         .map(Reference::Dll)
         .collect();
-    let source = |label: &str, text: &str| crate::common::temp_fs_file(label, text);
+    let source = |label: &str, text: &str| crate::common::fixture_file(label, text);
     let project = |id: &str, sources: Vec<PathBuf>, refs: &[&str]| GraphProject {
         id: plain(id),
         assembly_name: plain(id),

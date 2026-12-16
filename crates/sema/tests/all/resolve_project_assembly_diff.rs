@@ -18,8 +18,8 @@
 //! passing vacuously.
 
 use crate::common::{
-    ensure_assembly_fixture_built, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_file,
+    ensure_assembly_fixture_built, fixture_file, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use borzoi_assembly::{Ecma335Assembly, Member};
 use borzoi_cst::parser::parse;
@@ -99,7 +99,7 @@ fn assert_matches_fcs(project: &Project) {
     let written: Vec<(std::path::PathBuf, String)> = project
         .files
         .iter()
-        .map(|(label, src)| (temp_fs_file(label, src), (*src).to_string()))
+        .map(|(label, src)| (fixture_file(label, src), (*src).to_string()))
         .collect();
     let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
 
@@ -112,10 +112,6 @@ fn assert_matches_fcs(project: &Project) {
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
     let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
     let proj = resolve_project(&asts, &env);
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut agreed = 0usize;
     for (i, (path, _src)) in written.iter().enumerate() {
@@ -344,7 +340,7 @@ fn assert_project_type_complete(
 
     let written: Vec<(std::path::PathBuf, String)> = files
         .iter()
-        .map(|(label, src)| (temp_fs_file(label, src), (*src).to_string()))
+        .map(|(label, src)| (fixture_file(label, src), (*src).to_string()))
         .collect();
     let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
@@ -382,10 +378,6 @@ fn assert_project_type_complete(
         .unwrap_or_else(|| {
             panic!("oracle: FCS does not resolve {needle:?} → {expected_full} in {src:?}")
         });
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     match proj.file(file_idx).resolution_at(span(start, end)) {
         Some(res @ Resolution::Entity(_)) => {
@@ -523,7 +515,7 @@ fn assert_merge_sound(label: &str, files: &[(&'static str, &'static str)]) {
     let fixture = ensure_assembly_fixture_built();
     let written: Vec<(std::path::PathBuf, String)> = files
         .iter()
-        .map(|(l, s)| (temp_fs_file(l, s), (*s).to_string()))
+        .map(|(l, s)| (fixture_file(l, s), (*s).to_string()))
         .collect();
     let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
@@ -534,9 +526,6 @@ fn assert_merge_sound(label: &str, files: &[(&'static str, &'static str)]) {
     let env = AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv");
     let asts: Vec<ImplFile> = written.iter().map(|(_, s)| impl_file(s)).collect();
     let proj = resolve_project(&asts, &env);
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     for (i, (path, _)) in written.iter().enumerate() {
         let fu = fcs_files

@@ -28,8 +28,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, ResolveDiffUse, census_resolve_uses, full_bcl_env, invoke_fcs_dump_census,
-    invoke_fcs_dump_census_project, parse_census_jsonl, temp_fs_file,
+    CensusDecl, ResolveDiffUse, census_resolve_uses, fixture_file, full_bcl_env,
+    invoke_fcs_dump_census, invoke_fcs_dump_census_project, parse_census_jsonl,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -192,12 +192,9 @@ fn named_argument_labels_never_bind_a_local() {
         .collect();
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|(p, _)| temp_fs_file("named_args", &p.src))
+        .map(|(p, _)| fixture_file("named_args", &p.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let empty = AssemblyEnv::default();
@@ -328,12 +325,9 @@ fn implicit_union_field_names_are_labels() {
         .collect();
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|p| temp_fs_file("named_args_items", &p.src))
+        .map(|p| fixture_file("named_args_items", &p.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
     let mut wrong = Vec::new();
     for (program, file) in programs.iter().zip(&census) {
@@ -379,16 +373,13 @@ fn a_cross_file_function_head_keeps_both_equality_operands() {
             "    g (‹a› = ‹a›) && h true (‹a› = ‹a›)\n",
         ),
     ];
-    let mut paths = vec![temp_fs_file("named_args_first", first)];
+    let mut paths = vec![fixture_file("named_args_first", first)];
     paths.extend(
         later
             .iter()
-            .map(|p| temp_fs_file("named_args_later", &p.src)),
+            .map(|p| fixture_file("named_args_later", &p.src)),
     );
     let census = parse_census_jsonl(&invoke_fcs_dump_census_project(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), paths.len(), "one census line per file");
     for file in &census {
         assert!(
@@ -522,12 +513,9 @@ fn fcs_adjudicates_every_head_and_wrapper() {
         .collect();
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|p| temp_fs_file("named_args_matrix", &p.src))
+        .map(|p| fixture_file("named_args_matrix", &p.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut readings: BTreeMap<Reading, Vec<String>> = BTreeMap::new();

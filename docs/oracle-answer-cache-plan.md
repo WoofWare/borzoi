@@ -1,0 +1,131 @@
+# Oracle answer cache
+
+A plan for making the inner loop's FCS oracle cost scale with the number of
+distinct questions asked, not with runs × worktrees.
+
+## Why
+
+Measured on 2026-12-16 (a logging proxy in front of `fcs-dump`):
+
+- A partial `cargo test -p borzoi-sema` spent ~2,500 CPU-s in fcs-dump across
+  109 children: `file-batch` ~77 ms per request, `uses-census-batch` ~46 ms,
+  `uses-project-batch` ~95 ms.
+- Three grid groups (`type_arity_route_grid`, `infer_builtin_operators_diff`,
+  `global_root_grid`) run twice: 9,739 requests each, **0** identical request
+  lines across the runs, **all 9,362** distinct inputs identical by content.
+  The difference is the fixture file names (`borzoi_sema_<label>_<pid>_<n>`),
+  which FCS turns into module names, so today an answer cannot be reused.
+
+A rerun after a change to Rust code asks fcs-dump the same questions again,
+and every concurrent worktree asks them too.
+
+## The claim
+
+> A cached answer is served for a request only if the oracle, run now on that
+> request, could have given it: every input the oracle can read is either in
+> the cache key or unable to change.
+
+"Could have given it", not "would give it": the resident child's answers may
+depend on earlier requests in the same child. fcs-dump already holds itself to
+history independence (it refuses type providers for exactly that reason); the
+cache inherits that claim rather than adding one.
+
+## What the oracle reads
+
+Traced with an interposed `open`/`stat`/`opendir` logger over `file-batch`,
+`uses-project-batch` and `uses-census-batch` requests, then confirmed by
+sandboxing the oracle to exactly the set below and comparing answers byte for
+byte:
+
+| Input | Seen as | How it is held |
+| --- | --- | --- |
+| The request's sources | named in the request | content-addressed store (below) |
+| Referenced fixture DLLs (`crates/*/tests/fixtures/*/bin/…`) | named in the request | content hash of each named directory, in the key |
+| fcs-dump's build output | its own directory | content hash, in the key |
+| The .NET toolchain | 4 store paths read directly; 49 in its Nix closure (ICU, OpenSSL, zlib, …) | the closure's paths and a stat listing, in the key |
+| macOS system files (dyld cache, `/usr/share/icu`, `/System/Library/CoreServices/SystemVersion.plist`) | sealed system volume | OS build version, in the key; firmlinked subtrees excluded (below) |
+| The working directory | probes of `v4.5` … `v4.8.1`, `opt/corebreadcrumbs` relative to cwd | a fixed empty directory |
+| Every ancestor's `global.json`, `/Applications/dotnet/dotnet` | existence probes | their absence, checked at start and in the key |
+| `/etc/localtime`, `/var/db/timezone` | read | the link target and the tz version, in the key |
+| `/Library/Preferences/Logging/com.apple.diagnosticd.filter.plist` | read | content hash, in the key |
+| `TMPDIR` | written and read by the child | a fresh private directory per child |
+| Environment variables | inherited | a closed list of names, values in the key |
+
+The trace is evidence, not proof: it saw only the system calls it interposed,
+and only the requests it ran. Completeness is enforced instead.
+
+## Enforcement
+
+The cached oracle runs under `sandbox-exec` with a profile that kills the
+process on any read outside the set above (`(deny file-read* (with
+send-signal SIGKILL))`, then the allowed roots), and on any `exec` other than
+the toolchain's own `dotnet`. Prototyped: answers identical to the
+unsandboxed oracle for `uses-project-batch` and `uses-census-batch`.
+
+Three things the prototype showed that the design must carry:
+
+1. **A kill can be absorbed.** FCS resolves a script's SDK by running
+   `dotnet --version` (`FxResolver`, 30 s timeout). When the sandbox killed
+   that child, FCS did not fail: it answered with FS3384 ("The .NET SDK for
+   this script could not be determined") and checked without the SDK. So
+   fcs-dump must refuse any answer whose script resolution failed, as it
+   already refuses answers computed while `RegularFilesOnly` refused a read.
+   The sandbox also allows `exec` of nothing else, so that is the only child
+   whose death can be absorbed.
+2. **Paths match as spelled.** `/etc/localtime` and `/private/etc/localtime`
+   are separate rules, as are the root entries `/etc`, `/var`, `/tmp` and
+   `/Applications` themselves.
+3. **Firmlinks put mutable data under allowed roots.** `/usr/local`,
+   `/System/Library/Caches`, `/System/Library/Assets*`,
+   `/System/Volumes/Data` and others (`/usr/share/firmlinks`) are on the data
+   volume. Each must be denied explicitly after the allow.
+
+`sandbox-exec` exists only on macOS, and is deprecated (but present on 27.2).
+Elsewhere, CI included, the cache is off and nothing changes.
+
+## Cache layout and use
+
+- Opt-in: `BORZOI_ORACLE_CACHE=<dir>`. Unset, every path is today's.
+- `<dir>/store/<sha256 of the tree>/<relative path>`: fixtures written once
+  (temp + rename), never deleted by a test. Content-addressed, so a path names
+  its contents.
+- `<dir>/answers/<key>`: one answer line, written temp + rename.
+- Key: SHA-256 over a versioned encoding of (oracle hash, toolchain
+  fingerprint, OS build, environment, mode, request line, hashes of named
+  non-store files).
+- A child is spawned only on the first miss, as today.
+- `BORZOI_ORACLE_CACHE_VERIFY=1`: answer every request fresh as well, and fail
+  on any difference. This is the calibration run for a change to the profile,
+  the toolchain or fcs-dump.
+
+## Stages
+
+Each is its own PR.
+
+1. **Fixture paths by content.** `temp_fs_file` and `temp_fs_tree` (sema,
+   and their twins in lsp and corpus-diff) name fixtures by content hash,
+   never delete a shared one, and live under the store root when the cache is
+   configured. Graded answers must not move: certified by unchanged manifests.
+2. **The sandboxed child.** `BatchChild` gains a sandboxed spawn: fixed cwd,
+   private `TMPDIR`, closed environment, generated profile. fcs-dump refuses
+   answers whose SDK resolution failed. Grader: a fake oracle that reads a
+   path outside the profile dies loudly, and one that runs a forbidden `exec`
+   dies loudly; the sema grid groups pass sandboxed.
+3. **The cache.** Keyed lookup in front of a sandboxed child, the VERIFY mode,
+   and property tests: a change to any key input misses; concurrent writers
+   of one key agree; a torn or foreign entry is a miss, never an answer.
+
+The `msbuild-condition-oracle` and real `dotnet msbuild` builds are out of
+scope: MSBuild reads the NuGet package folder and user configuration, and its
+read set has not been traced.
+
+## Open decisions
+
+- **Toolchain fingerprint.** A stat listing (path, size, mtime, ctime, inode,
+  link target) of the 49 closure paths, about 8,000 files, catches any
+  modification that changes ctime, as git's index does. Alternatively, trust
+  that a Nix store path never changes, which is Nix-specific.
+- **What happens to fixtures outside the cache.** Stage 1 could keep today's
+  names when the cache is off, so that CI's behaviour cannot move at all.
+- **Store growth.** Bounded by distinct fixture contents (tens of MB for
+  sema). For now the only clean-up is deleting the directory.
