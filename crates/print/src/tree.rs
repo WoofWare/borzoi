@@ -603,9 +603,13 @@ fn renaming_args<V: Version>(a: &Attribute<V>) -> Vec<&Expr<V>> {
 
 /// Whether F# may read one of `attributes` as `CompiledName` naming what
 /// they mark: by [`attribute_names`]'s reading, one is passed a string, or an
-/// argument the tree cannot read, where `CompiledName` takes its name. The
-/// tree cannot resolve an attribute's name (an abbreviation may name
-/// `CompiledName` anything), so it reads every attribute so.
+/// argument the tree cannot read, where `CompiledName` takes its name or
+/// `CompilationRepresentation` its flags ([`renaming_args`]). The tree cannot
+/// resolve an attribute's name (an abbreviation may name `CompiledName`
+/// anything), so it reads every attribute so. That reading takes for
+/// `CompiledName` some attributes no name makes it: one passed a string by
+/// the name `flags`, or other arguments by name beside `compiledName`
+/// (#1553).
 fn may_be_compiled_name<V: Version>(attributes: &[Attribute<V>]) -> bool {
     attribute_names(attributes).map_or(true, |names| !names.is_empty())
 }
@@ -972,12 +976,13 @@ impl<V: Version> LocalBindings<V> {
 /// (FS0755), so [`Binding::new`] refuses a pattern that may bind two names or
 /// more (`may_bind_several`) marked by an attribute that may be
 /// `CompiledName` (`may_be_compiled_name`). The tree cannot resolve either
-/// name, so the refusal is sound, not exact: it refuses an attribute passed a
-/// string where `CompiledName` takes its name that is not `CompiledName`,
-/// and a pattern whose capitalised name resolves to a union case or a
-/// literal, binding nothing (#1553). It refuses at every version, as the
-/// checker's rule reads none, though the compilers that take a version below
-/// 8.0 predate the rule (#1554).
+/// name, so the refusal is sound, not exact: it refuses an attribute that is
+/// not `CompiledName`, passed a string or an argument the tree cannot read
+/// where `may_be_compiled_name` looks for one, and a pattern whose
+/// capitalised name resolves to a union case or a literal, binding nothing
+/// (#1553). It refuses at every version, as the checker's rule reads none,
+/// though the compilers that take a version below 8.0 predate the rule
+/// (#1554).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding<V: Version> {
     attributes: Vec<Attribute<V>>,

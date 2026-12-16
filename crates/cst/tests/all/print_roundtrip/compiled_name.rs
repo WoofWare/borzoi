@@ -10,23 +10,27 @@
 //! texts at each place a `let` sits ([`SITES`]), each marked by each of
 //! [`ATTRIBUTES`] and binding each of a set of patterns, and the tree's
 //! verdict on a cell is whether its text lowers ([`lower_file_strict`]),
-//! which builds each [`Binding`] through [`Binding::new`]. A cell the tree
-//! admits is graded as the printer writes it, and must draw no error; one
-//! the tree refuses as [`RENAMES_SEVERAL_VALUES`] must draw FS0755 alone,
-//! unless it is one of the over-refusals the module pins
-//! ([`over_refused`]), or the tree refuses its pattern unmarked too (a
-//! recursive group takes only `_`), where FCS must draw some error; a
+//! which builds each [`Binding`] through [`Binding::new`].
+//!
+//! Which cells the tree refuses as [`RENAMES_SEVERAL_VALUES`] is pinned from
+//! the cell alone ([`pinned`]), and the tree must refuse exactly those,
+//! wherever a marked binding of the cell's pattern can stand. A cell the
+//! tree admits is graded as the printer writes it, and must draw no error;
+//! one it refuses as several values must draw FS0755 alone
+//! ([`Refusal::Exact`]), or nothing where the pin says FCS accepts it
+//! ([`Refusal::Over`]); where the tree refuses the cell's pattern unmarked
+//! too (a recursive group takes only `_`), FCS must draw some error; a
 //! marked cell at a local site must draw FS0824, whatever the tree's
 //! reason; and one it declines for another reason is not graded here
 //! ([`Grade`]).
 //!
 //! The tree cannot resolve an attribute's name, nor whether a capitalised
 //! name in a pattern resolves to a union case or a literal, binding
-//! nothing, so it refuses conservatively there. [`over_refused`] names
-//! those cells, which FCS accepts: an attribute passed a string or an
-//! argument the tree cannot read where `CompiledName` takes its name that
-//! is not `CompiledName`, and a pattern whose capitalised name resolves
-//! (#1553). FCS's rule is not gated on a language version
+//! nothing, so it refuses conservatively there. Those cells FCS accepts: an
+//! attribute that is not `CompiledName`, passed a string or an argument the
+//! tree cannot read where `CompiledName` takes its name or
+//! `CompilationRepresentation` its flags, and a pattern whose capitalised
+//! name resolves (#1553). FCS's rule is not gated on a language version
 //! (dotnet/fsharp#19924), but the legacy oracle, which grades every version
 //! below 8.0, predates it and accepts every cell the tree refuses. The tree
 //! refuses at every version alike, so below 8.0 each of those cells is an
@@ -65,8 +69,10 @@ use crate::common::par_map;
 /// and `y` their expressions name), `U`'s case `A` and the literal `Lit`,
 /// which capitalised names resolve to, a builder `bld`, and the
 /// attributes: an abbreviation of `CompiledName`, a string literal, and
-/// attributes that are not `CompiledName`, taking nothing, an `int`, and a
-/// string by position or by the name `CompiledName` takes its by.
+/// attributes that are not `CompiledName`, taking nothing, an `int`, a
+/// string by position or by the name `CompiledName` takes its by, beside a
+/// property, and a string by the name `CompilationRepresentation` takes its
+/// flags by.
 const PRELUDE: &str = "type O<'a> = | One of 'a
 type R<'a, 'b> = { a : 'a; b : 'b }
 type U = | A
@@ -89,6 +95,9 @@ type PlainAttribute() =
 type IntArgAttribute(n : int) =
     inherit System.Attribute()
 type StrArgAttribute(compiledName : string) =
+    inherit System.Attribute()
+    member val Other = 0 with get, set
+type FlagsArgAttribute(flags : string) =
     inherit System.Attribute()
 ";
 
@@ -142,8 +151,9 @@ enum Reading {
     /// Not `CompiledName`, and nothing the tree reads as it may be.
     Other,
     /// Not `CompiledName`, but passed a string, or an argument the tree
-    /// cannot read, where `CompiledName` takes its name, which the tree reads
-    /// as it may be.
+    /// cannot read, where `CompiledName` takes its name or
+    /// `CompilationRepresentation` its flags, which the tree reads as it may
+    /// be.
     Lookalike,
 }
 
@@ -151,7 +161,8 @@ enum Reading {
 /// `CompiledName` spelled every way F# names it (its attribute type's own
 /// name, qualified, an abbreviation, its argument by name, a literal), one
 /// beside another attribute, and attributes that are not `CompiledName`,
-/// passed nothing, a constant, a string, `null` and a name.
+/// passed nothing, a constant, a string (by position, by either name the
+/// tree reads, and beside a property), `null` and a name.
 const ATTRIBUTES: &[(&str, Reading)] = &[
     ("", Reading::Other),
     ("[<CompiledName(\"Q\")>]", Reading::CompiledName),
@@ -171,6 +182,11 @@ const ATTRIBUTES: &[(&str, Reading)] = &[
     ("[<IntArg(1)>]", Reading::Other),
     ("[<StrArg(\"Q\")>]", Reading::Lookalike),
     ("[<StrArg(compiledName = \"Q\")>]", Reading::Lookalike),
+    (
+        "[<StrArg(compiledName = \"Q\", Other = 1)>]",
+        Reading::Lookalike,
+    ),
+    ("[<FlagsArg(flags = \"Q\")>]", Reading::Lookalike),
     ("[<System.Obsolete(\"Q\")>]", Reading::Lookalike),
     ("[<CompiledName(null)>]", Reading::Lookalike),
     (
@@ -182,26 +198,28 @@ const ATTRIBUTES: &[(&str, Reading)] = &[
 /// Patterns holding a capitalised name, which binds a value unless it
 /// resolves to something: [`PRELUDE`]'s union case `A` and literal `Lit`,
 /// and `Xy`, which resolves to nothing. Each with the type it
-/// matches and how many values FCS binds. A capitalised name twice binds
-/// nothing if it resolves and is FS0038 if not, never two values, but
-/// beside it two other names bind two.
-const CAPITALISED: &[(&str, &str, usize)] = &[
-    ("A", "U", 0),
-    ("(A, x)", "(U * int)", 1),
-    ("(Lit, x)", "(int * int)", 1),
-    ("Xy", "int", 1),
-    ("(Xy, x)", "(int * int)", 2),
-    ("(Lit, Lit, x, y)", "(int * int * int * int)", 2),
+/// matches, how many values FCS binds, and how many names may bind one,
+/// which is each it spells. A capitalised name twice binds nothing if it
+/// resolves and is FS0038 if not, never two values, but beside it two other
+/// names bind two.
+const CAPITALISED: &[(&str, &str, usize, usize)] = &[
+    ("A", "U", 0, 1),
+    ("(A, x)", "(U * int)", 1, 2),
+    ("(Lit, x)", "(int * int)", 1, 2),
+    ("Xy", "int", 1, 1),
+    ("(Xy, x)", "(int * int)", 2, 2),
+    ("(Lit, Lit, x, y)", "(int * int * int * int)", 2, 3),
 ];
 
 /// A pattern of a cell: its text, the type it matches, how many values FCS
-/// binds, and whether it holds a capitalised name.
+/// binds, and how many names in it may bind one whatever is in scope: the
+/// same, but where a capitalised name resolves.
 #[derive(Debug, Clone)]
 struct Pattern {
     text: String,
     ty: String,
     values: usize,
-    capitalised: bool,
+    may_bind: usize,
 }
 
 /// How many values a domain pattern FCS accepts binds: its distinct names,
@@ -254,11 +272,12 @@ fn collect_bound(p: &P, out: &mut std::collections::BTreeSet<String>) {
 /// and it is well typed at a module's `let`.
 fn domain_pattern(p: &P) -> Option<Pattern> {
     let ty = typed_at(p, &None).filter(|_| accepted(p))?;
+    let values = values(p);
     Some(Pattern {
         text: render(p),
         ty,
-        values: values(p),
-        capitalised: false,
+        values,
+        may_bind: values,
     })
 }
 
@@ -283,12 +302,16 @@ fn representatives() -> Vec<Pattern> {
                 .clone()
         })
         .collect();
-    out.extend(CAPITALISED.iter().map(|(text, ty, values)| Pattern {
-        text: (*text).to_owned(),
-        ty: (*ty).to_owned(),
-        values: *values,
-        capitalised: true,
-    }));
+    out.extend(
+        CAPITALISED
+            .iter()
+            .map(|(text, ty, values, may_bind)| Pattern {
+                text: (*text).to_owned(),
+                ty: (*ty).to_owned(),
+                values: *values,
+                may_bind: *may_bind,
+            }),
+    );
     out
 }
 
@@ -365,22 +388,44 @@ fn fcs_codes(texts: &[String], lang: LanguageVersion) -> Vec<Vec<i64>> {
 /// Why the tree refuses a cell below F# 8.0 that FCS refuses from 8.0.
 const BELOW_8_0: &str = "below 8.0, where the oracle predates the rule";
 
-/// Why the tree refuses a cell FCS accepts, if it is one: the tree cannot
-/// tell the cell's attribute from `CompiledName`, nor whether its
-/// capitalised name binds (#1553), and below F# 8.0 the oracle predates the
-/// rule and refuses no cell for it (#1554).
-fn over_refused(cell: &Cell, lang: LanguageVersion) -> Option<&'static str> {
+/// Why the tree refuses a cell whose attribute is not `CompiledName`.
+const LOOKALIKE: &str = "an attribute the tree cannot tell from CompiledName";
+
+/// Why the tree refuses a cell whose pattern binds one value or none.
+const RESOLVES: &str = "a capitalised name that resolves, binding nothing";
+
+/// What FCS makes of a cell the tree refuses as several values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Refusal {
+    /// It refuses the cell too, with FS0755 alone.
+    Exact,
+    /// It accepts the cell, which the tree over-refuses for this reason.
+    Over(&'static str),
+}
+
+/// Whether the tree must refuse `cell` as several values, and what FCS makes
+/// of the cell at `lang` if so, from the cell alone. The tree refuses an
+/// attribute it reads as one that may be `CompiledName`, which is every
+/// [`Reading`] but [`Reading::Other`], on a pattern of two names or more
+/// that may bind. FCS refuses `CompiledName` on a pattern binding two values
+/// or more, from 8.0. So the tree over-refuses where it cannot tell the
+/// cell's attribute from `CompiledName`, or whether its capitalised name
+/// binds (#1553), and below F# 8.0, where the oracle predates the rule and
+/// refuses no cell for it (#1554).
+fn pinned(cell: &Cell, lang: LanguageVersion) -> Option<Refusal> {
+    if cell.reading() == Reading::Other || cell.pattern.may_bind < 2 {
+        return None;
+    }
     let several = cell.pattern.values >= 2;
-    if lang < LanguageVersion::V8_0 && several && cell.reading() != Reading::Other {
-        return Some(BELOW_8_0);
-    }
-    if cell.reading() == Reading::Lookalike && (several || cell.pattern.capitalised) {
-        return Some("an attribute the tree cannot tell from CompiledName");
-    }
-    if cell.reading() == Reading::CompiledName && !several && cell.pattern.capitalised {
-        return Some("a capitalised name that resolves, binding nothing");
-    }
-    None
+    Some(if lang < LanguageVersion::V8_0 && several {
+        Refusal::Over(BELOW_8_0)
+    } else if cell.reading() == Reading::Lookalike {
+        Refusal::Over(LOOKALIKE)
+    } else if !several {
+        Refusal::Over(RESOLVES)
+    } else {
+        Refusal::Exact
+    })
 }
 
 /// How a cell is graded, by the tree's verdict on it.
@@ -388,9 +433,11 @@ fn over_refused(cell: &Cell, lang: LanguageVersion) -> Option<&'static str> {
 enum Grade {
     /// The tree admits it: FCS must report nothing.
     Admits,
-    /// The tree refuses it as several values: FCS must report FS0755
-    /// alone, or nothing where the cell is over-refused, for this reason.
-    Several(Option<&'static str>),
+    /// The tree refuses it as several values, as pinned: FCS must report
+    /// FS0755 alone, or nothing where the cell is over-refused.
+    Several(Refusal),
+    /// The tree refuses it as several values, which no pin has it do.
+    Unpinned,
     /// At a local site, marked: the tree refuses it, for whatever reason,
     /// and FCS must report FS0824.
     Local,
@@ -429,25 +476,35 @@ fn disagreements<V: Version>(cells: &[Cell]) -> (Vec<String>, Census) {
     let mut failures = Vec::new();
     let mut census = Census::new();
     for ((cell, (text, verdict)), codes) in cells.iter().zip(&verdicts).zip(&codes) {
-        let grade = match verdict {
-            Ok(_) => Grade::Admits,
-            Err(_) if LOCAL_SITES.contains(&cell.site) && cell.attributed() => Grade::Local,
-            Err(d) if *d != RENAMES_SEVERAL_VALUES => Grade::Declines(d.0),
-            Err(_) if unmarked_declined::<V>(cell) => Grade::SiteRefuses,
-            Err(_) => Grade::Several(over_refused(cell, lang)),
+        let pin = pinned(cell, lang);
+        let local = LOCAL_SITES.contains(&cell.site);
+        let several = *verdict == Err(RENAMES_SEVERAL_VALUES);
+        let grade = match (verdict, pin) {
+            (Ok(_), _) => Grade::Admits,
+            (Err(_), _) if local && cell.attributed() => Grade::Local,
+            (Err(d), _) if !several => Grade::Declines(d.0),
+            (Err(_), None) => Grade::Unpinned,
+            (Err(_), Some(_)) if unmarked_declined::<V>(cell) => Grade::SiteRefuses,
+            (Err(_), Some(refusal)) => Grade::Several(refusal),
         };
-        let agrees = match &grade {
-            Grade::Admits => codes.is_empty(),
-            Grade::Several(None) => codes.as_slice() == [755],
-            Grade::Several(Some(_)) => codes.is_empty(),
-            Grade::Local => codes.contains(&824),
-            Grade::SiteRefuses => !codes.is_empty(),
-            Grade::Declines(_) => true,
-        };
+        // The tree refuses a pinned cell so wherever a binding of its
+        // pattern can stand marked: not at a local site, which takes no
+        // attribute, nor where the tree declines the pattern unmarked.
+        let delivered = several || pin.is_none() || local || unmarked_declined::<V>(cell);
+        let agrees = delivered
+            && match &grade {
+                Grade::Admits => codes.is_empty(),
+                Grade::Several(Refusal::Exact) => codes.as_slice() == [755],
+                Grade::Several(Refusal::Over(_)) => codes.is_empty(),
+                Grade::Unpinned => false,
+                Grade::Local => codes.contains(&824),
+                Grade::SiteRefuses => !codes.is_empty(),
+                Grade::Declines(_) => true,
+            };
         if !agrees {
             let printed = verdict.as_ref().map_or("", String::as_str);
             failures.push(format!(
-                "{} at {lang:?}: the tree {grade:?}, FCS reports {codes:?}\n{text}\n{printed}",
+                "{} at {lang:?}: the tree {grade:?}, pinned {pin:?}, FCS reports {codes:?}\n{text}\n{printed}",
                 cell.site
             ));
         }
@@ -521,7 +578,7 @@ fn grade<V: Version>(cells: &[Cell]) -> Census {
         let marked = !LOCAL_SITES.contains(&site) && site != "let rec" && site != "module rec let";
         if marked && V::LANGUAGE >= LanguageVersion::V8_0 {
             assert!(
-                some(Grade::Several(None)),
+                some(Grade::Several(Refusal::Exact)),
                 "{site} refuses no cell FCS refuses as several values: {census:#?}"
             );
         }
@@ -536,18 +593,15 @@ fn grade_at<V: Version>() {
     let mut cells = domain_cells(&small);
     cells.extend(product_cells());
     let census = grade::<V>(&cells);
-    // Each reason [`over_refused`] gives at this version is some cell's.
-    let mut reasons = vec![
-        "an attribute the tree cannot tell from CompiledName",
-        "a capitalised name that resolves, binding nothing",
-    ];
+    // Each reason [`pinned`] gives at this version is some cell's.
+    let mut reasons = vec![LOOKALIKE, RESOLVES];
     if V::LANGUAGE < LanguageVersion::V8_0 {
         reasons.push(BELOW_8_0);
     }
     for reason in reasons {
         let cells: usize = census
             .iter()
-            .filter(|((_, g), _)| *g == Grade::Several(Some(reason)))
+            .filter(|((_, g), _)| *g == Grade::Several(Refusal::Over(reason)))
             .map(|(_, n)| n)
             .sum();
         assert!(cells > 0, "no cell is over-refused for {reason:?}");
@@ -562,43 +616,6 @@ fn grade_at<V: Version>() {
 fn the_domain_beyond_every_site_size_is_refused_exactly() {
     let (_, rest) = domain();
     grade::<DefaultVersion>(&domain_cells(&rest));
-}
-
-/// The tree's reading of each attribute and of each capitalised pattern at
-/// `V` is the one [`over_refused`] assumes, whatever the version: of a
-/// binding of `(x, y)`, the tree refuses one exactly when its attribute is
-/// not [`Reading::Other`], and of a binding marked `CompiledName`, one
-/// exactly when its pattern may bind two values.
-fn the_tree_reads_each_attribute_and_pattern_as_pinned<V: Version>() {
-    let pattern = |text: &str| Pattern {
-        text: text.to_owned(),
-        ty: "(int * int)".to_owned(),
-        values: 2,
-        capitalised: false,
-    };
-    for (i, (text, reading)) in ATTRIBUTES.iter().enumerate() {
-        let cell = Cell {
-            site: "module let",
-            attribute: i,
-            pattern: pattern("x, y"),
-        };
-        let refused = tree_verdict::<V>(&cell.text("g")) == Err(RENAMES_SEVERAL_VALUES);
-        assert_eq!(refused, *reading != Reading::Other, "{text}");
-    }
-    for (text, ty, values) in CAPITALISED {
-        let cell = Cell {
-            site: "module let",
-            attribute: attribute("[<CompiledName(\"Q\")>]"),
-            pattern: Pattern {
-                text: (*text).to_owned(),
-                ty: (*ty).to_owned(),
-                values: *values,
-                capitalised: true,
-            },
-        };
-        let refused = tree_verdict::<V>(&cell.text("g")) == Err(RENAMES_SEVERAL_VALUES);
-        assert_eq!(refused, text.contains(", "), "{text}");
-    }
 }
 
 /// [`LocalBindings::new`] refuses a group whose binding has an attribute,
@@ -632,11 +649,6 @@ macro_rules! per_version {
             #[test]
             fn compiled_name_on_several_values_is_refused_exactly() {
                 grade_at::<$version>();
-            }
-
-            #[test]
-            fn the_tree_reads_each_attribute_and_pattern_as_pinned() {
-                super::the_tree_reads_each_attribute_and_pattern_as_pinned::<$version>();
             }
         }
     )*};
