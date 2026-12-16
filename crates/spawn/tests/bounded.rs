@@ -92,6 +92,7 @@ fn a_wedged_child_is_killed_and_reported_within_its_budget() {
         // Bounded, and loose enough not to flake on a loaded machine: the point
         // is that it returned at all rather than blocking for the child's full
         // 600 s.
+        assert!(waited >= Duration::from_millis(300), "took {waited:?}");
         assert!(waited < Duration::from_secs(60), "took {waited:?}");
         if let Some(id) = written_pid(&pid) {
             assert!(!alive(&id), "the wedged child {id} is still there");
@@ -208,34 +209,44 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
             "{script}: expected a wedge, got {err:?}"
         );
         assert!(
+            waited >= Duration::from_millis(500),
+            "{script}: gave up after {waited:?}, before the deadline"
+        );
+        assert!(
             waited < Duration::from_secs(60),
             "{script}: waited {waited:?} — the deadline didn't cover the drain"
         );
     }
 }
 
-/// Collecting the output waits as long as the run's budget allows, not for a
-/// budget of its own: a child that exits 0.3 s into a 5 s budget, leaving a
-/// descendant holding stdout or stderr that writes `late` to it at 0.45 s,
-/// is an answer holding `late`. (A pipe
-/// held past the deadline is a wedge, above. Whether collection gets only
+/// Collecting the output waits as long as the run's budget allows, not only
+/// until the child exits, nor for a budget of its own: a child that exits at
+/// once, leaving a descendant holding stdout or stderr that writes `late` to
+/// it once the child has been reaped (`kill -0` fails), is an answer holding
+/// `late`. The descendant gives up waiting after 5 s, the budget, so a run
+/// that never reaps the child ends too. (A pipe held past the deadline is a
+/// wedge, above. Whether collection gets only
 /// what the child's exit left of the deadline needs a wall-clock window that
 /// a loaded machine can miss both ways, so it is not checked here: #1576.)
 #[test]
 fn collecting_the_output_waits_within_the_run_s_budget() {
+    /// Wait, in a subshell of `sh -c`, until the shell itself has been reaped,
+    /// or for 5 s at most.
+    const AFTER_REAPING: &str =
+        "i=0; while kill -0 $$ 2>/dev/null && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done";
     for (script, stdout, stderr) in [
         (
-            "(sleep 0.45; printf late) 2>/dev/null & sleep 0.3; exit 0",
+            format!("({AFTER_REAPING}; printf late) 2>/dev/null & exit 0"),
             "late",
             "",
         ),
         (
-            "(sleep 0.45; printf late >&2) >/dev/null & sleep 0.3; exit 0",
+            format!("({AFTER_REAPING}; printf late >&2) >/dev/null & exit 0"),
             "",
             "late",
         ),
     ] {
-        let out = BoundedCommand::new(sh(script))
+        let out = BoundedCommand::new(sh(&script))
             .timeout(Duration::from_secs(5))
             .run()
             .unwrap_or_else(|e| panic!("{script}: the pipe is released within the budget: {e}"));
