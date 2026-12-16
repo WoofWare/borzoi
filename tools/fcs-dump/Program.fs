@@ -5514,24 +5514,16 @@ let private canonicalTyparName (i: int) : string =
 /// side fails loudly instead of matching by accident. Falls back to FCS's `Format`
 /// for shapes [`renderType`] still does not model (struct tuples), which
 /// inference never produces.
-///
-/// The parameters in `declared` are numbered first, in that order, whether or
-/// not `t` holds them: a caller that renders several types of one declaration
-/// passes the declaration's own parameters, and the renderings then say which
-/// parameter each holds. [`renderTypeCanonical`] is this with none declared.
-let private renderTypeCanonicalUnder (declared: seq<FSharpGenericParameter>) (t: FSharpType) : string =
+let private renderTypeCanonical (t: FSharpType) : string =
     // A rename table threaded through one top-level render call, mapping each
-    // generic parameter to its canonical index: the declared ones, then the
-    // rest by first appearance. Fresh per call, so distinct binders rendered
-    // with none declared each start their numbering at `'a`. Keyed on
+    // generic parameter to its canonical index by first appearance. Fresh per
+    // call, so distinct binders each start their numbering at `'a`. Keyed on
     // the parameter itself (`FSharpGenericParameter` compares by typar
     // identity), not its name: FCS names a generalised inference variable
     // `'a`, `'b`, … without avoiding the names a type annotation wrote, so in
     // `let f (x: 'a) y = 1` both parameters' variables are named `a`, and a
     // name-keyed table renders `'a -> 'a -> int` for FCS's `'a -> 'b -> int`.
     let rename = System.Collections.Generic.Dictionary<FSharpGenericParameter, int>()
-    for tp in declared do
-        rename.[tp] <- rename.Count
     let canonTypar (tp: FSharpGenericParameter) : string =
         match rename.TryGetValue tp with
         | true, i -> canonicalTyparName i
@@ -5672,10 +5664,6 @@ let private renderTypeCanonicalUnder (declared: seq<FSharpGenericParameter>) (t:
         else
             try renderType t with _ -> renderExprType t
     go t
-
-/// [`renderTypeCanonicalUnder`] with no parameter declared: `t` alone, its
-/// generic parameters numbered by first appearance in it.
-let private renderTypeCanonical (t: FSharpType) : string = renderTypeCanonicalUnder Seq.empty t
 
 /// What identifies the symbol a use binds, where it is not a binder of the
 /// checked file: the declaring assembly's simple name and the symbol's full name
@@ -9071,32 +9059,83 @@ let private isMadeName (marked: bool) (logicalName: string) : bool =
 let private logicalNameOf (v: FSharpMemberOrFunctionOrValue) : string =
     if isMadeName v.IsCompilerGenerated v.LogicalName then positionFree v.LogicalName else v.LogicalName
 
+/// Whether `name` is what stands at `at` in `text`.
+let private standsAt (at: int) (name: string) (text: string) : bool =
+    at >= 0
+    && at + name.Length <= text.Length
+    && String.CompareOrdinal(text, at, name, 0, name.Length) = 0
+
+/// `text` with `name`, which stands at `at` in it, `positionFree`. Nothing
+/// else of `text` is changed, whatever it holds.
+let private positionFreeAt (at: int) (name: string) (text: string) : string =
+    text.Substring(0, at) + positionFree name + text.Substring(at + name.Length)
+
 /// The documentation signature of `v`, with `v`'s own name `positionFree` if
-/// FCS made it. The signature holds the compiled name, which is the logical
-/// one and, for a value of a module, a line after it
-/// (`activePatternResult8916@12`). The longer of the two names is replaced
-/// first, as one may start with the other. The rest of the signature (the
-/// names of what encloses the value, its parameters' types) stands.
+/// FCS made it and it holds a position.
+///
+/// FCS writes a value's signature as a kind, the path of the entity that
+/// declares it, a dot and the value's name, and then its parameters
+/// (`XmlDocSigOfVal`), and the entity's own signature as a kind and that
+/// path. So the name starts where that path and the dot end, and what stands
+/// there is all that is changed: the same characters in the name of what
+/// encloses the value stand. The name there is the compiled one, which is
+/// the logical one and, for a value of a module, a line after it
+/// (`activePatternResult8916@12`); the longer is looked for first, as one
+/// may start with the other.
+///
+/// Fails if the signature is not written so, or holds neither name there.
 let private signatureOf (v: FSharpMemberOrFunctionOrValue) : string =
-    if isMadeName v.IsCompilerGenerated v.LogicalName then
-        [ v.CompiledName; v.LogicalName ]
-        |> List.filter (fun name -> name <> "")
-        |> List.sortByDescending String.length
-        |> List.fold (fun (signature: string) name -> signature.Replace(name, positionFree name)) v.XmlDocSig
+    let signature = v.XmlDocSig
+    let positioned =
+        if isMadeName v.IsCompilerGenerated v.LogicalName then
+            [ v.CompiledName; v.LogicalName ]
+            |> List.filter (fun name -> positionFree name <> name)
+            |> List.sortByDescending String.length
+        else
+            []
+    // A value with no signature is one no entity declares: a local.
+    if signature = "" || List.isEmpty positioned then
+        signature
     else
-        v.XmlDocSig
+        let at =
+            match v.DeclaringEntity with
+            | Some e when e.XmlDocSig.Length > 2 && standsAt 2 (e.XmlDocSig.Substring 2 + ".") signature ->
+                e.XmlDocSig.Length + 1
+            | _ -> -1
+        match positioned |> List.tryFind (fun name -> standsAt at name signature) with
+        | Some name -> positionFreeAt at name signature
+        | None ->
+            failwithf
+                "check-currencies: the signature `%s` does not hold the name `%s` after its declaring entity's"
+                signature
+                v.LogicalName
 
 /// A `Uses` record of `checkCurrencies`.
 let private currencyUse (u: FSharpSymbolUse) =
     let p = projectSymbolUse u
-    let ofSymbol (text: objnull) : objnull =
-        match text, p.LogicalName with
-        | (:? string as text), (:? string as own) when own <> "" && isMadeName p.IsCompilerGenerated own ->
-            box (text.Replace(own, positionFree own))
-        | _ -> text
+    // The logical name of a value FCS made that holds a position.
+    let positioned : string option =
+        match p.LogicalName with
+        | :? string as own when isMadeName p.IsCompilerGenerated own && positionFree own <> own -> Some own
+        | _ -> None
+    // FCS writes the full name of a value, method or property as the path of
+    // what declares it, a dot and the name it displays the symbol by
+    // (`FullNameOfItem`), or as that name alone: so that name is where the
+    // full name ends, and it alone is changed. Fails if the full name does
+    // not end so.
+    let fullName : objnull =
+        match positioned, p.FullName with
+        | Some _, (:? string as full) ->
+            let shown = p.SymbolName
+            let at = full.Length - shown.Length
+            if shown <> "" && standsAt at shown full && (at = 0 || full.[at - 1] = '.') then
+                box (positionFreeAt at shown full)
+            else
+                failwithf "check-currencies: the full name `%s` does not end in the name `%s`" full shown
+        | _ -> p.FullName
     {| SymbolKind = p.SymbolKind
-       FullName = ofSymbol p.FullName
-       LogicalName = ofSymbol p.LogicalName
+       FullName = fullName
+       LogicalName = (match positioned with Some own -> box (positionFree own) | None -> p.LogicalName)
        Value = p.Value
        GenericArity = p.GenericArity
        IsConstructor = p.IsConstructor
@@ -9108,34 +9147,31 @@ let private currencyUse (u: FSharpSymbolUse) =
        IsFromComputationExpression = u.IsFromComputationExpression
        IsFromOpenStatement = u.IsFromOpenStatement |}
 
-/// A field of a record, a union case or a class whose type parameters are
-/// `declared`, in a `Definitions` record. A field the compiler adds to a
-/// class is named for a line (`init@4`), which is removed.
-let private currencyField (declared: seq<FSharpGenericParameter>) (f: FSharpField) =
+/// A field of a record, a union case or a class, in a `Definitions` record.
+/// A field the compiler adds to a class is named for a line (`init@4`),
+/// which is removed.
+let private currencyField (f: FSharpField) =
     {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
-       Type = renderTypeCanonicalUnder declared f.FieldType |}
+       Type = renderTypeCanonical f.FieldType |}
 
 /// The `Definitions` record of a type, module or namespace.
 let private currencyEntity (e: FSharpEntity) : objnull =
-    let declared = e.GenericParameters
-    let fields (fs: seq<FSharpField>) = fs |> Seq.map (currencyField declared) |> Seq.toArray
+    let fields (fs: seq<FSharpField>) = fs |> Seq.map currencyField |> Seq.toArray
     box
         {| Entity = (if e.IsNamespace then "Namespace" else entityKindString e)
            Signature = e.XmlDocSig
-           TypeParameters = declared.Count
-           Abbreviates =
-            (if e.IsFSharpAbbreviation then renderTypeCanonicalUnder declared e.AbbreviatedType else "")
+           TypeParameters = e.GenericParameters.Count
+           Abbreviates = (if e.IsFSharpAbbreviation then renderTypeCanonical e.AbbreviatedType else "")
            Fields = fields e.FSharpFields
            Cases = e.UnionCases |> Seq.map (fun c -> {| Name = c.Name; Fields = fields c.Fields |}) |> Seq.toArray |}
 
 /// The `Definitions` record of a value, function or member.
 let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
-    let declared = v.GenericParameters
     let parameter (p: FSharpParameter) =
-        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonicalUnder declared p.Type |}
+        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonical p.Type |}
     box
         {| Signature = signatureOf v
-           Type = renderTypeCanonicalUnder declared v.FullType
+           Type = renderTypeCanonical v.FullType
            Parameters =
             v.CurriedParameterGroups
             |> Seq.map (fun group -> group |> Seq.map parameter |> Seq.toArray)
@@ -9252,23 +9288,27 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
 ///     documentation signature and declaring type) and the number of
 ///     arguments it is given.
 ///
-/// A type is rendered as `renderTypeCanonicalUnder` renders it. In
-/// `Definitions` the types of one declaration are rendered under its own type
-/// parameters (a type's fields, cases and abbreviated type under the type's;
-/// a value's type and parameters under the value's), so they say which
-/// parameter each holds. Every other type is rendered alone, its parameters
-/// numbered by first appearance in it: two such records do not say whether
-/// they hold one parameter.
+/// A type is rendered as `renderTypeCanonical` renders it: alone, its type
+/// parameters numbered by first appearance in it, or written by name where
+/// that renderer writes one so (a measure parameter, a statically resolved
+/// one, an anonymous record's). So no record says which of a declaration's
+/// type parameters a type holds, and two texts that differ only in that (a
+/// generic record whose two fields exchange their types) answer alike
+/// (#1594).
 ///
 /// A value whose name FCS made (`isMadeName`) and a field it marks
 /// compiler-generated are reported with the position in their own name
-/// removed (`generatedNamePosition`), wherever that name stands: a value's
-/// name, its full name and its documentation signature, in `Uses`, `Binders`,
-/// `Calls` and `Definitions` alike, and a field's name in `Definitions`.
-/// Every other name is reported as it stands.
+/// removed (`generatedNamePosition`), where that name stands as the symbol's
+/// own: a value's name in `Uses`, `Binders` and `Calls`, the end of its full
+/// name in `Uses`, its place in its documentation signature (`signatureOf`)
+/// in `Calls` and `Definitions`, and a field's name in `Definitions`. Every
+/// other name is reported as it stands, the name of what encloses such a
+/// value included.
 ///
 /// Fails, as every `file-batch` kind does, when the check itself cannot be
-/// read: no implementation file, or a typed tree FCS cannot convert. For one
+/// read: no implementation file, a typed tree FCS cannot convert, or a name
+/// FCS made that does not stand where its signature or full name is taken to
+/// hold it. For one
 /// text it gives no answer at all: FCS's conversion of the equality and
 /// comparison it generates for a union with a null case
 /// (`UseNullAsTrueValue`) has not been seen to end, so the caller's wait for
