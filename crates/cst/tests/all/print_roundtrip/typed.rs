@@ -937,7 +937,10 @@ fn renamed<V: Version>(p: &Pat<V>, renaming: &HashMap<Ident, Ident>) -> Pat<V> {
         Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => p.clone(),
         Pat::Ctor { name, exprs, last } => Pat::Ctor {
             name: name.clone(),
-            exprs: exprs.iter().map(|e| ExprArg::new(one(e.pat()))).collect(),
+            exprs: exprs
+                .iter()
+                .map(|e| ExprArg::new(one(e.pat())).expect("an expression under any names"))
+                .collect(),
             last: Box::new(one(last)),
         },
         Pat::Tuple(ps) => {

@@ -91,9 +91,12 @@
 //!   read as a constructor's last argument, a pattern, which refuses more
 //!   than FCS, `(Eq x, x)` and `(Eq x | _)` with `Eq` matching nothing after
 //!   its expression (#1449,
-//!   [`an_expression_of_an_active_pattern_with_no_result_is_counted`]);
-//! * a record or a cons where an active pattern takes an expression, which
-//!   FCS refuses (FS0723), is admitted (#1454).
+//!   [`an_expression_of_an_active_pattern_with_no_result_is_counted`]).
+//!
+//! The alphabets apply `Ap` and `Ap2` to every pattern, and hold each
+//! application the tree builds: one with an argument before its last that F#
+//! does not read as an expression is no pattern of the tree's
+//! ([`ExprArg::new`], which [`super::expr_args`] holds to FCS).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -338,13 +341,18 @@ fn name(text: &str) -> P {
     Pat::Name(LongIdent::single(id(text)))
 }
 
-fn ctor(head: &str, mut args: Vec<P>) -> P {
+/// `head` applied to `args`, if the tree reads each of them before the last
+/// as an expression.
+fn ctor(head: &str, mut args: Vec<P>) -> Option<P> {
     let last = args.pop().expect("one");
-    Pat::Ctor {
+    Some(Pat::Ctor {
         name: LongIdent::single(id(head)),
-        exprs: args.into_iter().map(ExprArg::new).collect(),
+        exprs: args
+            .into_iter()
+            .map(|e| ExprArg::new(e).ok())
+            .collect::<Option<_>>()?,
         last: Box::new(last),
-    }
+    })
 }
 
 fn two(ps: Vec<P>) -> Vec2<P> {
@@ -417,7 +425,7 @@ const DOMAIN_DEEP_SIZE: usize = 5;
 /// The most nodes a `let!`'s patterns FCS checks hold in all.
 const DOMAIN_LET_BANG_SIZE: usize = 4;
 
-fn alias_gate() -> <DefaultVersion as Version>::NonVariablePatternsToRightOfAsPatterns {
+pub(super) fn alias_gate() -> <DefaultVersion as Version>::NonVariablePatternsToRightOfAsPatterns {
     <DefaultVersion as Version>::NonVariablePatternsToRightOfAsPatterns::WITNESS
         .expect("F# 6 at the default version")
 }
@@ -435,7 +443,7 @@ fn compose(alphabet: &Alphabet, n: usize, smaller: &[Vec<P>], out: &mut dyn FnMu
                 pat: boxed(p),
                 ty: Type::Anon,
             });
-            out(ctor("One", vec![p.clone()]));
+            out(ctor("One", vec![p.clone()]).expect("no argument before the last"));
             out(Pat::List(vec![p.clone()]));
             out(Pat::Array(vec![p.clone()]));
             out(Pat::Record(
@@ -468,7 +476,9 @@ fn compose(alphabet: &Alphabet, n: usize, smaller: &[Vec<P>], out: &mut dyn FnMu
                 if alphabet.arrays {
                     out(Pat::Array(vec![p.clone(), q.clone()]));
                 }
-                out(ctor("Ap", vec![p.clone(), q.clone()]));
+                ctor("Ap", vec![p.clone(), q.clone()])
+                    .into_iter()
+                    .for_each(&mut *out);
                 if let Ok(alias) = AliasPat::new(alias_gate(), q.clone()) {
                     out(Pat::As {
                         pat: boxed(p),
@@ -498,7 +508,7 @@ fn compose(alphabet: &Alphabet, n: usize, smaller: &[Vec<P>], out: &mut dyn FnMu
                             out(Pat::Tuple(two(ps())));
                             out(Pat::Ands(two(ps())));
                             out(Pat::List(ps()));
-                            out(ctor("Ap2", ps()));
+                            ctor("Ap2", ps()).into_iter().for_each(&mut *out);
                         }
                     }
                 }
@@ -601,7 +611,7 @@ fn let_bang(p: &P, ands: &[&P]) -> Result<(), PatRefusal> {
 }
 
 /// The first `LIMIT` of `failures`, and how many there are.
-fn report(failures: &[String]) -> String {
+pub(super) fn report(failures: &[String]) -> String {
     const LIMIT: usize = 40;
     let shown: Vec<&str> = failures.iter().take(LIMIT).map(String::as_str).collect();
     format!("{} disagreements:\n{}", failures.len(), shown.join("\n"))
@@ -759,7 +769,7 @@ fn is_expression(e: &P) -> bool {
 
 /// A type as FCS infers it for a pattern of the domain.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Ty {
+pub(super) enum Ty {
     Var(usize),
     Int,
     Exn,
@@ -1021,7 +1031,7 @@ fn render(p: &P) -> String {
 /// `y` are values those expressions name. `U`'s cases `A` and `B` and the
 /// literals `Lit` and `Ā` are what names not leading with a lower-case
 /// letter resolve to.
-const PRELUDE: &str = "type O<'a> = | One of 'a
+pub(super) const PRELUDE: &str = "type O<'a> = | One of 'a
 type R<'a, 'b> = { a : 'a; b : 'b }
 type U = | A | B
 [<Literal>]
@@ -1046,12 +1056,12 @@ let y = 1
 
 /// The placeholders of a site: the pattern, and the type of the value it
 /// matches.
-const HOLE: &str = "⟨h⟩";
-const TYPE: &str = "⟨t⟩";
+pub(super) const HOLE: &str = "⟨h⟩";
+pub(super) const TYPE: &str = "⟨t⟩";
 
 /// A site holding one pattern, [`HOLE`], in a declaration named `{g}`, and
 /// the type its pattern matches, if the site fixes one.
-const SITES: &[(&str, &str, Option<Ty>)] = &[
+pub(super) const SITES: &[(&str, &str, Option<Ty>)] = &[
     (
         "module let",
         "module M{g} =\n    let (⟨h⟩) = (failwith \"\" : ⟨t⟩)",
@@ -1261,14 +1271,14 @@ fn cells() -> Vec<Cell> {
 
 /// The tree's verdict on `text`: whether the strict lowering admits it, or
 /// the decline it gives.
-fn tree_verdict(text: &str) -> Result<(), Decline> {
+pub(super) fn tree_verdict(text: &str) -> Result<(), Decline> {
     let parse = borzoi_cst::parser::parse(text);
     assert!(parse.errors.is_empty(), "{text:?}: {:?}", parse.errors);
     lower_file_strict::<DefaultVersion>(&normalise_parse(&parse)).map(|_| ())
 }
 
 /// How many cells one checked file holds.
-const CELLS_PER_FILE: usize = 300;
+pub(super) const CELLS_PER_FILE: usize = 300;
 
 /// FCS's error codes for each of `texts`, checked as one file after the
 /// prelude.
@@ -1279,7 +1289,17 @@ fn fcs_codes(texts: &[String]) -> Vec<Vec<i64>> {
 /// FCS's error codes for each of `texts`, checked at `lang` as one file
 /// after the prelude.
 fn fcs_codes_at(texts: &[String], lang: LanguageVersion) -> Vec<Vec<i64>> {
-    let mut source = format!("module M\n{PRELUDE}");
+    fcs_codes_under(PRELUDE, texts, lang)
+}
+
+/// FCS's error codes for each of `texts`, checked at `lang` as one file
+/// after `prelude`.
+pub(super) fn fcs_codes_under(
+    prelude: &str,
+    texts: &[String],
+    lang: LanguageVersion,
+) -> Vec<Vec<i64>> {
+    let mut source = format!("module M\n{prelude}");
     let mut lines = source.lines().count() as u64;
     let mut ranges = Vec::new();
     for (i, text) in texts.iter().enumerate() {
@@ -1565,7 +1585,7 @@ fn a_name_of_an_unsure_initial_is_counted() {
 /// refuses both (#1449).
 #[test]
 fn an_expression_of_an_active_pattern_with_no_result_is_counted() {
-    let eq = || ctor("Eq", vec![name("x")]);
+    let eq = || ctor("Eq", vec![name("x")]).expect("no argument before the last");
     let pats = [
         Pat::Tuple(two(vec![eq(), name("x")])),
         Pat::Or(Box::new(eq()), Box::new(Pat::Wildcard)),
@@ -1957,7 +1977,7 @@ fn every_spelled_draw_is_reached() {
 /// the last parameter binds again, where after none `()` takes `unitVar1`.
 #[test]
 fn a_draw_past_every_spelled_name_is_tried() {
-    let one = ctor("One", vec![name("_arg1")]);
+    let one = ctor("One", vec![name("_arg1")]).expect("no argument before the last");
     let unit_var = name("unitVar2");
     let params = [&one, &Pat::Const(Const::Unit), &unit_var];
     assert!(
@@ -2001,32 +2021,32 @@ fn params_refuse_what_the_reference_refuses() {
     // below, and this from above, so a refusal it gains or loses shows.
     use PatRefusal::{BoundTwice, SidesBindDifferently};
     let pinned: BTreeMap<(usize, Reading, Option<PatRefusal>), usize> = BTreeMap::from([
-        ((1, read_as(false, false), None), 556_165),
-        ((1, read_as(false, false), Some(BoundTwice)), 157_332),
-        ((1, read_as(false, true), Some(BoundTwice)), 34_496),
+        ((1, read_as(false, false), None), 520_241),
+        ((1, read_as(false, false), Some(BoundTwice)), 149_230),
+        ((1, read_as(false, true), Some(BoundTwice)), 34_292),
         (
             (1, read_as(false, true), Some(SidesBindDifferently)),
-            41_136,
+            40_704,
         ),
-        ((1, read_as(true, false), Some(BoundTwice)), 41_813),
+        ((1, read_as(true, false), Some(BoundTwice)), 41_527),
         ((1, read_as(true, true), Some(BoundTwice)), 3_012),
-        ((2, read_as(false, false), None), 734_821),
-        ((2, read_as(false, false), Some(BoundTwice)), 223_867),
+        ((2, read_as(false, false), None), 711_015),
+        ((2, read_as(false, false), Some(BoundTwice)), 220_265),
         ((2, read_as(false, true), Some(BoundTwice)), 27_222),
         (
             (2, read_as(false, true), Some(SidesBindDifferently)),
             29_756,
         ),
-        ((2, read_as(true, false), Some(BoundTwice)), 156_325),
+        ((2, read_as(true, false), Some(BoundTwice)), 154_191),
         ((2, read_as(true, true), Some(BoundTwice)), 13_282),
-        ((3, read_as(false, false), None), 620_239),
-        ((3, read_as(false, false), Some(BoundTwice)), 221_662),
+        ((3, read_as(false, false), None), 611_914),
+        ((3, read_as(false, false), Some(BoundTwice)), 219_965),
         ((3, read_as(false, true), Some(BoundTwice)), 18_436),
         (
             (3, read_as(false, true), Some(SidesBindDifferently)),
             18_474,
         ),
-        ((3, read_as(true, false), Some(BoundTwice)), 269_357),
+        ((3, read_as(true, false), Some(BoundTwice)), 267_319),
         ((3, read_as(true, true), Some(BoundTwice)), 18_428),
     ]);
     assert_eq!(census, pinned);
@@ -2077,7 +2097,7 @@ const DOMAIN_PARAMS_SIZE: usize = 4;
 
 /// A site holding parameters, [`HOLE`], in a declaration named `{g}`, as
 /// the first in its declaration to draw a generated name.
-const PARAM_SITES: &[(&str, &str)] = &[
+pub(super) const PARAM_SITES: &[(&str, &str)] = &[
     ("module function", "let {g} ⟨h⟩ = 0"),
     ("local function", "let {g} () =\n    let f ⟨h⟩ = 0\n    0"),
     ("lambda", "let {g} = fun ⟨h⟩ -> 0"),

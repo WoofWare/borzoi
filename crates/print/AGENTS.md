@@ -41,7 +41,12 @@ transcription of FCS's rules on every pattern up to a size, and the
 transcription to the checker's FS0038 and FS0018 at every site of one
 pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
 does, at every version; and likewise, soundly, a function's or a lambda's
-parameters), and
+parameters), constructor patterns with an argument before the last that F#
+does not read as an expression (`print_roundtrip::expr_args`, which holds
+the tree's refusals to a transcription of FCS's conversion of a pattern to
+an expression on every shape up to a size, and the transcription to the
+checker's FS0723 on a domain of well-typed arguments of an active pattern,
+at every version), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
