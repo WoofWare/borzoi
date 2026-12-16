@@ -13,6 +13,11 @@
 //! root outside `src` (`[lib] path`), and it is held to naming no library
 //! target at all, so that the root is Cargo's default, `src/lib.rs`.
 //!
+//! All of this holds while this target runs. A manifest that turns off test
+//! discovery (`autotests = false`) stops it from running at all, and no test
+//! in the crate can see that; CI selecting the target by name is what would
+//! (#1573).
+//!
 //! The bytes hashed are the ones rustc compiles: it reads a CRLF line end as
 //! LF, so a checkout under `core.autocrlf` compiles the same crate, and pins
 //! the same. A lone CR is kept.
@@ -150,11 +155,13 @@ const FIXTURE: [(&str, &[u8]); 11] = [
 ];
 
 /// A fresh copy of [`FIXTURE`], with an empty directory under `src`, in a
-/// directory of its own named `name`.
+/// directory of its own: named `name` and this process's id, so that runs of
+/// this binary that overlap (on one target directory) do not share one. A
+/// directory left by an earlier process that had the same id is cleared.
 fn fixture_crate(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
     if dir.exists() {
-        std::fs::remove_dir_all(&dir).expect("clearing the last run's fixture");
+        std::fs::remove_dir_all(&dir).expect("clearing an earlier run's fixture");
     }
     for (relative, bytes) in FIXTURE {
         let path = dir.join(relative);
@@ -190,6 +197,7 @@ fn the_walk_pins_the_manifest_and_every_file_under_src_and_nothing_else() {
     .map(|(relative, bytes)| pin_line(relative, bytes).trim_end().to_owned())
     .collect();
     assert_eq!(pinned, expected);
+    std::fs::remove_dir_all(&dir).expect("removing the fixture");
 }
 
 #[test]
@@ -212,6 +220,7 @@ fn regenerating_writes_the_pin_the_check_then_accepts() {
         &written,
         "# stale\nsrc/lib.rs\tstale\t0\n"
     ));
+    std::fs::remove_dir_all(&dir).expect("removing the fixture");
 }
 
 /// Each CRLF as LF, by the definition: the two-byte sequence cannot overlap

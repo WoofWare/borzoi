@@ -19,7 +19,9 @@ crate's `Cargo.toml`, which names the crate root (by hash of the
 bytes rustc compiles, so CRLF reads as LF, in `tests/src.pin`) and the set of
 their names: any edit or new file fails until
 the pin is regenerated with `BORZOI_UPDATE_MANIFESTS=1`, so the reviewer sees
-every change to the primitive. Do not add any such reading; a consumer that
+every change to the primitive. That holds while the `pin` target runs: a
+manifest that turns off test discovery stops it, which only CI naming the
+target can see (#1573). Do not add any such reading; a consumer that
 needs one writes the `match` that makes its choice visible.
 
 Every operation's laws are in its doc comment, and `tests/laws.rs` checks
