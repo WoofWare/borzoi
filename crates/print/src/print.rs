@@ -1360,15 +1360,11 @@ mod tests {
                 .flat_map(|w| POOL.iter().map(move |c| format!("{w}{c}")))
                 .collect();
             for w in &words {
-                let Ok(ident) = Ident::new(w) else {
-                    // The pool's only names `Ident` refuses are the wildcard
-                    // and the operator-like.
-                    assert!(
-                        w == "_" || w.chars().all(|c| matches!(c, '/' | ':')),
-                        "{w:?}"
-                    );
-                    continue;
-                };
+                // The pool's names `Ident` refuses are exactly the wildcard
+                // and the operator-like.
+                let refused = w == "_" || w.chars().all(|c| matches!(c, '/' | ':'));
+                assert_eq!(Ident::new(w).is_err(), refused, "{w:?}");
+                let Ok(ident) = Ident::new(w) else { continue };
                 let printed = file(vec![ModuleDecl::Let(
                     ModuleBindings::new(LetBindings::NonRec(Box::new(value(
                         "x",
@@ -1499,6 +1495,7 @@ mod tests {
         }
         let all: String = boundaries.iter().collect();
         assert_eq!(read_string(&literal_of(&all)), all);
+        assert_eq!(literal_of(""), "\"\"");
     }
 
     #[test]
@@ -1511,6 +1508,15 @@ mod tests {
             field: id("B"),
         };
         assert_eq!(let_x(e), "let x = (((1).A).B)\n");
+        // As an application's head too, where the access itself is bare.
+        let call = Expr::App {
+            func: Box::new(Expr::FieldGet {
+                expr: Box::new(Expr::Const(Const::Int32(1))),
+                field: id("A"),
+            }),
+            arg: Box::new(name("b")),
+        };
+        assert_eq!(let_x(call), "let x = ((1).A (b))\n");
     }
 
     #[test]
@@ -1590,6 +1596,25 @@ mod tests {
                 "after {head:?}"
             );
         }
+    }
+
+    /// The `and` keeps its `let`'s column when the binding before it asks for
+    /// columns of its own.
+    #[test]
+    fn an_and_keeps_its_column_after_a_body_that_counts_columns() {
+        let group = LetBindings::Rec(Vec1::new(
+            value("f", computation(ret("a"))),
+            vec![value("g", Expr::Const(Const::Int32(2)))],
+        ));
+        let e = Expr::LetIn {
+            bindings: crate::tree::LocalBindings::new(group).unwrap(),
+            body: Box::new(name("f")),
+        };
+        let col = " ".repeat("let x = (".len());
+        assert_eq!(
+            let_x(e),
+            format!("let x = (let rec f = (async {{ return (a) }})\n{col}and g = (2) in (f))\n")
+        );
     }
 
     #[test]
@@ -1694,6 +1719,8 @@ mod tests {
         );
     }
 
+    /// Each `and!` starts a line in its `let!`'s column, after a value that
+    /// asks for no column and after one that asks for its own.
     #[test]
     fn each_and_bang_starts_a_line_in_its_let_bangs_column() {
         let and = |p: &str, e: &str| crate::tree::AndBang::<DefaultVersion> {
@@ -1701,27 +1728,32 @@ mod tests {
             pat: Pat::Name(LongIdent::single(id(p))),
             value: name(e),
         };
-        let let_bang = LetBang::new(
-            Available,
-            Pat::Name(LongIdent::single(id("x"))),
-            name("a"),
-            vec![and("y", "b"), and("z", "c")],
-        )
-        .unwrap();
-        let body = Comp {
-            init: vec![CompItem::LetBang(let_bang)],
-            last: Stmt::Return {
-                gate: Available,
-                expr: name("x"),
-            },
-        };
-        let col = " ".repeat("let x = (async { ".len());
-        assert_eq!(
-            let_x(computation(body)),
-            format!(
-                "let x = (async {{ let! (x) = (a)\n{col}and! (y) = (b)\n{col}and! (z) = (c)\n{col}return (x) }})\n"
+        for (value, text) in [
+            (name("a"), "(a)"),
+            (computation(ret("a")), "(async { return (a) })"),
+        ] {
+            let let_bang = LetBang::new(
+                Available,
+                Pat::Name(LongIdent::single(id("x"))),
+                value,
+                vec![and("y", "b"), and("z", "c")],
             )
-        );
+            .unwrap();
+            let body = Comp {
+                init: vec![CompItem::LetBang(let_bang)],
+                last: Stmt::Return {
+                    gate: Available,
+                    expr: name("x"),
+                },
+            };
+            let col = " ".repeat("let x = (async { ".len());
+            assert_eq!(
+                let_x(computation(body)),
+                format!(
+                    "let x = (async {{ let! (x) = {text}\n{col}and! (y) = (b)\n{col}and! (z) = (c)\n{col}return (x) }})\n"
+                )
+            );
+        }
     }
 
     #[test]
@@ -2040,6 +2072,35 @@ mod tests {
         items
     }
 
+    /// Each kind of statement, alone in a body, prints with its own keywords.
+    #[test]
+    fn each_statement_kind_prints_its_own_keywords() {
+        let col = " ".repeat("let x = (async { ".len());
+        let expected = [
+            "e".to_owned(),
+            "do! (e)".to_owned(),
+            "return (e)".to_owned(),
+            "return! (e)".to_owned(),
+            "yield (e)".to_owned(),
+            "yield! (e)".to_owned(),
+            "if (d) then return (a)".to_owned(),
+            format!("match (e) with\n{col}| (p) -> return (a)"),
+            format!("match! (e) with\n{col}| (p) -> return (a)"),
+            "while (e) do return (a) done".to_owned(),
+            "while! (e) do return (a) done".to_owned(),
+            "for i = (e) to (e) do return (a) done".to_owned(),
+            "for (i) in (e) do return (a) done".to_owned(),
+            format!("try return (a)\n{col}with\n{col}| (p) -> return (a)"),
+            format!("try return (a)\n{col}finally (e)"),
+        ];
+        for (s, text) in one_of_each_statement().into_iter().zip(expected) {
+            assert_eq!(
+                let_x(computation(Comp::stmt(s))),
+                format!("let x = (async {{ {text} }})\n")
+            );
+        }
+    }
+
     /// For each kind of item first in an `else` branch, the branch's only
     /// statement or the first of two: the `else` ends its line exactly when
     /// that item is an `if` statement, and is otherwise followed by a space
@@ -2350,9 +2411,10 @@ mod tests {
     }
 
     /// What `Printer::scanned` meters, the text since the last count, adds up
-    /// to no more than the output. The meter sees that slice only: a scan of
-    /// anything else that gives the same column is invisible to it, and a
-    /// count from anywhere but the start of the line fails `let_x`.
+    /// to exactly the output before the last count: each byte once. The meter
+    /// sees that slice only: a scan of anything else that gives the same
+    /// column is invisible to it, and a count from anywhere but the start of
+    /// the line fails `let_x`.
     #[test]
     fn the_column_is_counted_once_per_character() {
         // Each computation asks for its column, on one ever longer line.
@@ -2363,6 +2425,9 @@ mod tests {
         );
         let p = super::print_file(&file);
         assert!(p.scanned <= p.out.len(), "{} of {}", p.scanned, p.out.len());
+        // The last count is the last statement's, at its `return`.
+        let last_count = p.out.rfind("return (a)").expect("a statement");
+        assert_eq!(p.scanned, last_count, "of {}", p.out.len());
     }
 
     #[test]
@@ -2409,21 +2474,53 @@ mod tests {
         );
     }
 
+    /// Each level of nested module indents its declarations, and its
+    /// attributes' line, two more columns.
     #[test]
     fn each_level_of_nested_module_indents_two_more_columns() {
-        let module = |n: &str, mut decls: Vec<ModuleDecl>| {
+        let module = |n: &str, with_attribute: bool, mut decls: Vec<ModuleDecl>| {
             decls.push(ModuleDecl::Expr(Expr::Const(Const::Unit)));
+            let attributes = if with_attribute {
+                vec![crate::tree::Attribute {
+                    name: LongIdent::single(id("T")),
+                    args: crate::tree::AttributeArgs::Value(Expr::Const(Const::Unit)),
+                }]
+            } else {
+                Vec::new()
+            };
             ModuleDecl::NestedModule(NestedModule {
-                attributes: Vec::new(),
+                attributes,
                 access: None,
                 name: EntityName::new(id(n)).unwrap(),
                 body: ModuleBody::NonRec(crate::tree::ModuleDecls::new(decls).expect("one list")),
             })
         };
-        let nested = module("A", vec![module("B", vec![module("C", Vec::new())])]);
-        assert_eq!(
-            file(vec![nested]),
-            "module A =\n  module B =\n    module C =\n      ()\n    ()\n  ()\n"
-        );
+        for with_attribute in [false, true] {
+            let nested = module(
+                "A",
+                with_attribute,
+                vec![module(
+                    "B",
+                    with_attribute,
+                    vec![module("C", with_attribute, Vec::new())],
+                )],
+            );
+            let attr = |depth: usize| {
+                if with_attribute {
+                    format!("{}[<T>]\n", "  ".repeat(depth))
+                } else {
+                    String::new()
+                }
+            };
+            assert_eq!(
+                file(vec![nested]),
+                format!(
+                    "{}module A =\n{}  module B =\n{}    module C =\n      ()\n    ()\n  ()\n",
+                    attr(0),
+                    attr(1),
+                    attr(2)
+                )
+            );
+        }
     }
 }
