@@ -64,7 +64,7 @@ fn bind<V: Version>(
     head: BindingHead<V>,
     body: Expr<V>,
 ) -> Binding<V> {
-    Binding::new(attributes, false, head, body)
+    super::binding(attributes, false, head, body)
 }
 
 fn binding<V: Version>(head: BindingHead<V>) -> Binding<V> {

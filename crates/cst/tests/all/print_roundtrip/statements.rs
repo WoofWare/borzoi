@@ -215,7 +215,7 @@ fn local_groups<V: Version>(binding: Binding<V>) -> Vec<LocalBindings<V>> {
         } else {
             "v"
         });
-        Binding::new(Vec::new(), is_inline, head, body)
+        super::binding(Vec::new(), is_inline, head, body)
     };
     let function = |f: &str| BindingHead::Function {
         access: None,
@@ -266,7 +266,7 @@ fn bodies<V: Version, K: Context>() -> Vec<Comp<V, K>> {
         out.push(then(CompItem::Stmt(s.clone()), r()));
         out.push(last(s));
     }
-    let x = Binding::new(
+    let x = super::binding(
         Vec::new(),
         false,
         BindingHead::Name {
@@ -321,7 +321,7 @@ fn nestings<V: Version, K: Context>() -> Vec<Comp<V, K>> {
 /// type is generic, is not a value the checker must generalise.
 fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
     ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(Binding::new(
+        ModuleBindings::new(LetBindings::NonRec(Box::new(super::binding(
             Vec::new(),
             false,
             BindingHead::Function {
@@ -557,7 +557,7 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             else_branch: Some(n()),
         },
         Expr::LetIn {
-            bindings: LocalBindings::new(LetBindings::NonRec(Box::new(Binding::new(
+            bindings: LocalBindings::new(LetBindings::NonRec(Box::new(super::binding(
                 Vec::new(),
                 false,
                 BindingHead::Name {
