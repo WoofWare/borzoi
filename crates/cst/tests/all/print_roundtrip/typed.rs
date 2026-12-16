@@ -25,7 +25,7 @@
 //! rejections: a filter whose predicate cannot pass by redrawing what it
 //! filters fails there, naming itself, rather than spinning.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Debug;
 use std::rc::Rc;
 
@@ -593,13 +593,23 @@ fn pat_raw<V: Version>(ty: &Ty, depth: u32, binds: bool) -> BoxedStrategy<(Pat<V
             .prop_map(|((l, _), (r, _))| (Pat::Or(Box::new(l), Box::new(r)), Vec::new()))
             .boxed(),
     ));
-    // Both sides of `|` one pattern, so both bind its names; the tree refuses
-    // one of them bound beside the or-pattern too.
+    // Both sides of `|` bind the same names at the same types, in shapes and
+    // orders of their own ([`reshaped`]); the tree refuses one of them bound
+    // beside the or-pattern too.
     if binds {
+        let t = ty.clone();
         alts.push((
             1,
             pat::<V>(ty, d, true)
-                .prop_map(|(p, b)| (Pat::Or(Box::new(p.clone()), Box::new(p)), b))
+                .prop_flat_map(move |(p, b)| {
+                    let bound = b.clone();
+                    (Just(p.clone()), reshaped(&p, &b, &t), any::<bool>()).prop_map(
+                        move |(p, q, swap)| {
+                            let (l, r) = if swap { (q, p) } else { (p, q) };
+                            (Pat::Or(Box::new(l), Box::new(r)), bound.clone())
+                        },
+                    )
+                })
                 .boxed(),
         ));
     }
@@ -695,6 +705,266 @@ fn narrowed<V: Version>(p: &Pat<V>, ty: &Ty) -> Option<Ty> {
             _ => None,
         },
         _ => None,
+    }
+}
+
+/// Whether `p` binds no name.
+fn binds_nothing<V: Version>(p: &Pat<V>) -> bool {
+    let mut names = Vec::new();
+    pat_names(p, &mut names);
+    names.is_empty()
+}
+
+/// A pattern matching values of `ty` that binds the names `p` binds, each at
+/// the type `p` binds it at (`bound`), in another shape and order: `p` with
+/// each part binding nothing redrawn, a binder annotated or joined by `&` to
+/// a pattern binding nothing, the parts of `&`, `|` and a record taken in
+/// either order, and the names bound at one type permuted among their
+/// places. So `p | q` is an or-pattern whose sides bind the same names, which
+/// the tree admits.
+fn reshaped<V: Version>(p: &Pat<V>, bound: &Bound, ty: &Ty) -> BoxedStrategy<Pat<V>> {
+    // Names are permuted only among those of one type and one kind: a
+    // variable's name stays one, where `as` takes it.
+    let mut groups: BTreeMap<(String, bool), Vec<Ident>> = BTreeMap::new();
+    for (n, t) in bound {
+        groups
+            .entry((format!("{t:?}"), VarName::new(n.clone()).is_ok()))
+            .or_default()
+            .push(n.clone());
+    }
+    let permutations: Vec<BoxedStrategy<(Vec<Ident>, Vec<Ident>)>> = groups
+        .into_values()
+        .map(|names| {
+            Just(names.clone())
+                .prop_shuffle()
+                .prop_map(move |to| (names.clone(), to))
+                .boxed()
+        })
+        .collect();
+    (rearranged(p, ty), permutations)
+        .prop_map(|(q, permutations)| {
+            let renaming: HashMap<Ident, Ident> = permutations
+                .into_iter()
+                .flat_map(|(from, to)| from.into_iter().zip(to))
+                .collect();
+            renamed(&q, &renaming)
+        })
+        .boxed()
+}
+
+/// A pattern binding nothing, matching values of `ty`.
+fn nothing<V: Version>(ty: &Ty) -> BoxedStrategy<Pat<V>> {
+    pat::<V>(ty, 1, false).prop_map(|(p, _)| p).boxed()
+}
+
+/// `p`, matching values of `ty`, rearranged as [`reshaped`] says, binding
+/// each name where `p` does.
+fn rearranged<V: Version>(p: &Pat<V>, ty: &Ty) -> BoxedStrategy<Pat<V>> {
+    if binds_nothing(p) {
+        return prop_oneof![Just(p.clone()), nothing::<V>(ty)].boxed();
+    }
+    let t = ty.clone();
+    let inner: BoxedStrategy<Pat<V>> = match (p, ty) {
+        (Pat::Tuple(ps), Ty::Tuple(ts)) => ps
+            .as_slice()
+            .iter()
+            .zip(ts)
+            .map(|(p, t)| rearranged(p, t))
+            .collect::<Vec<_>>()
+            .prop_map(|ps| Pat::Tuple(Vec2::from_vec(ps).expect("two")))
+            .boxed(),
+        (Pat::List(ps), Ty::List(t)) | (Pat::Array(ps), Ty::Array(t)) => {
+            let is_list = matches!(p, Pat::List(_));
+            ps.iter()
+                .map(|p| rearranged(p, t))
+                .collect::<Vec<_>>()
+                .prop_map(move |ps| {
+                    if is_list {
+                        Pat::List(ps)
+                    } else {
+                        Pat::Array(ps)
+                    }
+                })
+                .boxed()
+        }
+        (Pat::Cons { head, tail }, Ty::List(t)) => (rearranged(head, t), rearranged(tail, ty))
+            .prop_map(|(h, tl)| Pat::Cons {
+                head: Box::new(h),
+                tail: Box::new(tl),
+            })
+            .boxed(),
+        (Pat::Ctor { name, args }, _) => {
+            let at = match ty {
+                Ty::Option(t) => (**t).clone(),
+                Ty::Exn => Ty::Str,
+                _ => unreachable!("a constructor at {ty:?}"),
+            };
+            let name = name.clone();
+            let [arg] = args.as_slice() else {
+                unreachable!("a union case's or an exception's one argument")
+            };
+            rearranged(arg, &at)
+                .prop_map(move |a| Pat::Ctor {
+                    name: name.clone(),
+                    args: Vec1::new(a, Vec::new()),
+                })
+                .boxed()
+        }
+        (Pat::Record(fields), Ty::Record) => {
+            let names: Vec<LongIdent> = fields.as_slice().iter().map(|(f, _)| f.clone()).collect();
+            (
+                fields
+                    .as_slice()
+                    .iter()
+                    .map(|(_, p)| rearranged(p, &Ty::Int))
+                    .collect::<Vec<_>>(),
+                any::<bool>(),
+            )
+                .prop_map(move |(ps, reverse)| {
+                    let mut fields: Vec<_> = names.iter().cloned().zip(ps).collect();
+                    if reverse {
+                        fields.reverse();
+                    }
+                    Pat::Record(Vec1::from_vec(fields).expect("non-empty"))
+                })
+                .boxed()
+        }
+        (
+            Pat::Typed {
+                pat,
+                ty: annotation,
+            },
+            _,
+        ) => {
+            let annotation = annotation.clone();
+            rearranged(pat, ty)
+                .prop_map(move |p| Pat::Typed {
+                    pat: Box::new(p),
+                    ty: annotation.clone(),
+                })
+                .boxed()
+        }
+        (Pat::As { pat, alias }, _) => {
+            // A type test before `as` fixes the type the alias is bound at,
+            // so it stays.
+            let lhs = if matches!(**pat, Pat::IsInst(_)) {
+                Just((**pat).clone()).boxed()
+            } else {
+                rearranged(pat, ty)
+            };
+            let alias = match alias {
+                AsAlias::Var(_) => Just(alias.clone()).boxed(),
+                AsAlias::Pat(a) => {
+                    let at = narrowed(pat, ty).expect("an alias at a type of the scope");
+                    let (gate, original) = (a.gate(), alias.clone());
+                    rearranged(a.pat(), &at)
+                        .prop_map(move |q| {
+                            AliasPat::new(gate, q).map_or(original.clone(), AsAlias::Pat)
+                        })
+                        .boxed()
+                }
+            };
+            (lhs, alias)
+                .prop_map(|(p, alias)| Pat::As {
+                    pat: Box::new(p),
+                    alias,
+                })
+                .boxed()
+        }
+        (Pat::Or(l, r), _) => (rearranged(l, ty), rearranged(r, ty), any::<bool>())
+            .prop_map(|(l, r, swap)| {
+                let (l, r) = if swap { (r, l) } else { (l, r) };
+                Pat::Or(Box::new(l), Box::new(r))
+            })
+            .boxed(),
+        (Pat::Ands(ps), _) => (
+            ps.as_slice()
+                .iter()
+                .map(|p| rearranged(p, ty))
+                .collect::<Vec<_>>(),
+            any::<bool>(),
+        )
+            .prop_map(|(mut ps, reverse)| {
+                if reverse {
+                    ps.reverse();
+                }
+                Pat::Ands(Vec2::from_vec(ps).expect("two"))
+            })
+            .boxed(),
+        _ => Just(p.clone()).boxed(),
+    };
+    let annotate = {
+        let t = t.clone();
+        inner
+            .clone()
+            .prop_map(move |p| Pat::Typed {
+                pat: Box::new(p),
+                ty: type_of(&t),
+            })
+            .boxed()
+    };
+    let joined = (inner.clone(), nothing::<V>(&t), any::<bool>())
+        .prop_map(|(p, q, first)| {
+            let ps = if first { vec![p, q] } else { vec![q, p] };
+            Pat::Ands(Vec2::from_vec(ps).expect("two"))
+        })
+        .boxed();
+    weighted(vec![(4, inner), (1, annotate), (1, joined)])
+}
+
+/// `p` with each name `renaming` holds renamed.
+fn renamed<V: Version>(p: &Pat<V>, renaming: &HashMap<Ident, Ident>) -> Pat<V> {
+    let one = |p: &Pat<V>| renamed(p, renaming);
+    let new = |n: &Ident| renaming.get(n).unwrap_or(n).clone();
+    match p {
+        Pat::Name(path) => match path.segments() {
+            [only] => Pat::Name(LongIdent::single(new(only))),
+            _ => p.clone(),
+        },
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => p.clone(),
+        Pat::Ctor { name, args } => Pat::Ctor {
+            name: name.clone(),
+            args: Vec1::from_vec(args.as_slice().iter().map(one).collect()).expect("one"),
+        },
+        Pat::Tuple(ps) => {
+            Pat::Tuple(Vec2::from_vec(ps.as_slice().iter().map(one).collect()).expect("two"))
+        }
+        Pat::Ands(ps) => {
+            Pat::Ands(Vec2::from_vec(ps.as_slice().iter().map(one).collect()).expect("two"))
+        }
+        Pat::List(ps) => Pat::List(ps.iter().map(one).collect()),
+        Pat::Array(ps) => Pat::Array(ps.iter().map(one).collect()),
+        Pat::Cons { head, tail } => Pat::Cons {
+            head: Box::new(one(head)),
+            tail: Box::new(one(tail)),
+        },
+        Pat::Typed { pat, ty } => Pat::Typed {
+            pat: Box::new(one(pat)),
+            ty: ty.clone(),
+        },
+        Pat::As { pat, alias } => Pat::As {
+            pat: Box::new(one(pat)),
+            alias: match alias {
+                AsAlias::Var(v) => AsAlias::Var(
+                    VarName::new(new(v.ident()))
+                        .expect("a variable's name permuted with variables'"),
+                ),
+                AsAlias::Pat(a) => AsAlias::Pat(
+                    AliasPat::new(a.gate(), one(a.pat())).expect("an alias renamed in its kind"),
+                ),
+            },
+        },
+        Pat::Or(l, r) => Pat::Or(Box::new(one(l)), Box::new(one(r))),
+        Pat::Record(fields) => Pat::Record(
+            Vec1::from_vec(
+                fields
+                    .as_slice()
+                    .iter()
+                    .map(|(f, p)| (f.clone(), one(p)))
+                    .collect(),
+            )
+            .expect("non-empty"),
+        ),
     }
 }
 
@@ -3126,6 +3396,83 @@ fn every_header_name_checks() {
         })
         .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// The or-patterns the generator draws bind names, where the tree admits
+/// them, in shapes and orders that differ between the sides, so that the
+/// checker grades what the tree admits of FS0018's rule rather than `p | p`
+/// alone.
+#[test]
+fn or_patterns_bind_names_in_shapes_and_orders_of_their_own() {
+    use borzoi_print::version::DefaultVersion;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+
+    /// Each or-pattern in `p`.
+    fn ors<'a>(p: &'a Pat<DefaultVersion>, out: &mut Vec<&'a Pat<DefaultVersion>>) {
+        let mut each =
+            |ps: &mut dyn Iterator<Item = &'a Pat<DefaultVersion>>| ps.for_each(|p| ors(p, out));
+        match p {
+            Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+            Pat::Ctor { args, .. } => each(&mut args.as_slice().iter()),
+            Pat::Tuple(ps) | Pat::Ands(ps) => each(&mut ps.as_slice().iter()),
+            Pat::List(ps) | Pat::Array(ps) => each(&mut ps.iter()),
+            Pat::Cons { head, tail } => each(&mut [&**head, &**tail].into_iter()),
+            Pat::Typed { pat, .. } => ors(pat, out),
+            Pat::As { pat, alias } => {
+                ors(pat, out);
+                if let AsAlias::Pat(a) = alias {
+                    ors(a.pat(), out);
+                }
+            }
+            Pat::Or(l, r) => {
+                out.push(p);
+                ors(l, out);
+                ors(r, out);
+            }
+            Pat::Record(fs) => each(&mut fs.as_slice().iter().map(|(_, p)| p)),
+        }
+    }
+
+    let types = [
+        Ty::Tuple(vec![Ty::Int, Ty::Int]),
+        Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Int]),
+        Ty::list(Ty::Int),
+        Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int]))),
+        Ty::Record,
+        Ty::Obj,
+    ];
+    let mut runner = TestRunner::deterministic();
+    // (sides bind names, the sides differ, they spell their names in another
+    // order) -> or-patterns.
+    let mut census: BTreeMap<(bool, bool, bool), usize> = BTreeMap::new();
+    for ty in &types {
+        let strategy = pat::<DefaultVersion>(ty, 3, true);
+        for _ in 0..500 {
+            let (p, _) = strategy.new_tree(&mut runner).expect("a pattern").current();
+            if LinearPat::new(p.clone()).is_err() {
+                continue;
+            }
+            let mut found = Vec::new();
+            ors(&p, &mut found);
+            for or in found {
+                let Pat::Or(l, r) = or else { unreachable!() };
+                let (mut ln, mut rn) = (Vec::new(), Vec::new());
+                pat_names(l, &mut ln);
+                pat_names(r, &mut rn);
+                *census
+                    .entry((!ln.is_empty(), l != r, ln != rn))
+                    .or_default() += 1;
+            }
+        }
+    }
+    eprintln!("(binds, the sides differ, in another order) -> or-patterns: {census:?}");
+    for key in [(true, true, false), (true, true, true)] {
+        assert!(
+            census.get(&key).copied().unwrap_or(0) > 0,
+            "no or-pattern drawn {key:?}: {census:?}"
+        );
+    }
 }
 
 /// The typed checks: each version's trees, drawn from a fixed seed, and a deep

@@ -331,7 +331,10 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
             (b.clone(), b.clone()).prop_map(|(head, tail)| Pat::Cons { head, tail }),
             (b.clone(), ty()).prop_map(|(pat, ty)| Pat::Typed { pat, ty }),
             (b.clone(), as_alias(inner.clone())).prop_map(|(pat, alias)| Pat::As { pat, alias }),
-            (b.clone(), b).prop_map(|(l, r)| Pat::Or(l, r)),
+            (b.clone(), b.clone()).prop_map(|(l, r)| Pat::Or(l, r)),
+            // Two sides drawn apart rarely bind the same names, which the
+            // tree refuses (FS0018); one drawn twice does.
+            b.prop_map(|p| Pat::Or(p.clone(), p)),
             prop::collection::vec(inner.clone(), 2..=3)
                 .prop_map(|ps| Pat::Ands(Vec2::from_vec(ps).expect("two"))),
             prop::collection::vec((long_ident(), inner), 1..=2)

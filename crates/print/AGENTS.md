@@ -35,11 +35,13 @@ operator spellings, computation-expression statements nested in each
 other, and pairs of declarations in one list (`print_roundtrip::duplicates`,
 which holds the tree to the checker's FS0037 refusals, with lists drawn over
 names that are each other's derived spellings), patterns that bind one name
-twice (`print_roundtrip::binds_once`, which holds the tree's refusals to a
-transcription of FCS's rule on every pattern up to a size, and the
-transcription to the checker's FS0038 at every site of one pattern and a
-`let!`'s, on a domain of patterns whose names it reads as FCS does; and
-likewise, soundly, a function's or a lambda's parameters), and
+twice or hold an or-pattern whose sides bind different names
+(`print_roundtrip::binds_once`, which holds the tree's refusals to a
+transcription of FCS's rules on every pattern up to a size, and the
+transcription to the checker's FS0038 and FS0018 at every site of one
+pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
+does, at every version; and likewise, soundly, a function's or a lambda's
+parameters), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
