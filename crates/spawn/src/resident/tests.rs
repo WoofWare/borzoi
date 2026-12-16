@@ -101,17 +101,18 @@ fn a_wedged_child_is_killed_at_the_deadline() {
 }
 
 /// A child that does not read its request within the deadline, whether
-/// never or half as long again after it, so that writing it blocks, is
-/// killed once the deadline passes: the deadline bounds the write too, and
-/// a response the child has already written does not stand in for it.
+/// never or half as long again after its first byte comes, so that writing
+/// it blocks, is killed once the deadline passes: the deadline bounds the
+/// write too, and a response the child has already written does not stand
+/// in for it.
 #[test]
 fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
-    let request = frame::LENGTH_BYTES + frame::MOST;
+    let rest = frame::LENGTH_BYTES + frame::MOST - 1;
     let deadline = Duration::from_millis(200);
     for script in [
         format!(r"printf '\000\000\000\000'; sleep {OUTLIVE}"),
         format!(
-            r"printf '\000\000\000\000'; sleep 0.3; head -c {request} >/dev/null; sleep {OUTLIVE}"
+            r"printf '\000\000\000\000'; dd bs=1 count=1 >/dev/null 2>&1; sleep 0.3; head -c {rest} >/dev/null; sleep {OUTLIVE}"
         ),
     ] {
         let child = ResidentChild::spawn(sh(&script)).unwrap();
@@ -127,24 +128,39 @@ fn a_child_that_reads_nothing_is_killed_at_the_deadline() {
 }
 
 /// The deadline bounds the write and the response together: a child that
-/// takes 0.3 s to read its request and 0.3 s more to answer misses a
-/// 0.4 s deadline, though each wait alone would fit in it; and the
-/// exchange fails only once the deadline has passed.
+/// reads the rest of its request 0.3 s after its first byte comes, and
+/// answers 0.3 s after that, misses a 0.4 s deadline, though each wait alone
+/// would fit in it; and the exchange fails only once the deadline has
+/// passed.
+///
+/// The child marks the request read whole. The property is about the
+/// response's wait, so a run in which the child had not marked it by the
+/// time the exchange failed (its write timed out on a loaded machine) does
+/// not count, and the run is repeated until one does.
 #[test]
 fn one_deadline_bounds_the_whole_exchange() {
-    let request = frame::LENGTH_BYTES + frame::MOST;
-    let script = format!(
-        r"sleep 0.3; head -c {request} >/dev/null; sleep 0.3; printf '\000\000\000\000'; sleep {OUTLIVE}"
-    );
-    let child = ResidentChild::spawn(sh(&script)).unwrap();
-    let id = child.id();
-    let started = Instant::now();
+    let dir = tempfile::tempdir().expect("a temporary directory");
+    let rest = frame::LENGTH_BYTES + frame::MOST - 1;
     let deadline = Duration::from_millis(400);
-    let asked = child.ask(&vec![b'x'; frame::MOST], deadline);
-    let waited = started.elapsed();
-    assert_eq!(reason(asked), "the deadline passed");
-    assert!(waited >= deadline, "failed after {waited:?}");
-    assert!(!alive(id), "the child was not killed");
+    for attempt in 0..5 {
+        let read = dir.path().join(format!("read{attempt}"));
+        let script = format!(
+            r"dd bs=1 count=1 >/dev/null 2>&1; sleep 0.3; head -c {rest} >/dev/null; : > '{read}'; sleep 0.3; printf '\000\000\000\000'; sleep {OUTLIVE}",
+            read = read.display()
+        );
+        let child = ResidentChild::spawn(sh(&script)).unwrap();
+        let id = child.id();
+        let started = Instant::now();
+        let asked = child.ask(&vec![b'x'; frame::MOST], deadline);
+        let waited = started.elapsed();
+        assert_eq!(reason(asked), "the deadline passed");
+        assert!(waited >= deadline, "failed after {waited:?}");
+        assert!(!alive(id), "the child was not killed");
+        if read.exists() {
+            return;
+        }
+    }
+    panic!("no child read its request whole before its exchange failed");
 }
 
 /// A child that reads its request and ends without responding is a
@@ -231,9 +247,10 @@ fn a_request_not_written_whole_fails() {
     assert!(!alive(id), "the child was not killed");
 }
 
-/// A child is killed when it is dropped, one that ignores `SIGTERM`
-/// included: that child has answered a request first, so it ignores the
-/// signal by the time it is dropped.
+/// A child is killed when it is dropped, promptly, one that ignores
+/// `SIGTERM` and does not end when its input does included: that child has
+/// answered a request first, so it ignores the signal by the time it is
+/// dropped.
 #[test]
 fn a_dropped_child_is_killed() {
     let child = ResidentChild::spawn(Command::new("cat")).unwrap();
@@ -241,10 +258,14 @@ fn a_dropped_child_is_killed() {
     assert!(alive(id));
     drop(child);
     assert!(!alive(id), "the dropped child is still running");
-    let child = ResidentChild::spawn(sh("trap '' TERM; exec cat")).unwrap();
+    let script = format!("trap '' TERM; dd bs=1 count=9 2>/dev/null; exec sleep {OUTLIVE}");
+    let child = ResidentChild::spawn(sh(&script)).unwrap();
     let id = child.id();
     let (child, response) = child.ask(b"ready", DEADLINE).unwrap();
     assert_eq!(response, b"ready");
+    let started = Instant::now();
     drop(child);
+    let waited = started.elapsed();
+    assert!(waited < PROMPT, "the drop took {waited:?}");
     assert!(!alive(id), "the dropped child is still running");
 }
