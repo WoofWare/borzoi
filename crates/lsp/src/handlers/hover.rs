@@ -64,7 +64,7 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{FileInference, LocatedFile, SemanticState};
+use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
 use crate::server::{State, path_extension};
 use crate::xml_doc::inherit::Outcome;
 use crate::xml_doc::key::DocTarget;
@@ -240,6 +240,7 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
         text,
         byte,
         Analysis::Project,
+        inference.resolution().reference_shortfall(),
     ))
 }
 
@@ -266,7 +267,8 @@ fn single_file_unavailable(
     );
     // No project, so no assembly env worth inferring against: the member
     // side-table would be empty anyway.
-    let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis);
+    // Resolved against an empty env, which is short of nothing.
+    let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis, None);
     if hover.is_some() || !is_signature_buffer(uri) {
         return hover;
     }
@@ -288,6 +290,9 @@ fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
 
 /// Turn a [`classify`] verdict into an explanatory hover, anchored to the
 /// symbol / identifier it concerns. `None` when there's nothing to explain.
+/// `shortfall` is why the env `file` was resolved against is incomplete,
+/// where it is
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)).
 fn unavailable_hover(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -295,8 +300,9 @@ fn unavailable_hover(
     text: &str,
     byte: usize,
     analysis: Analysis,
+    shortfall: Option<ReferenceShortfall>,
 ) -> Option<Hover> {
-    let explanation = classify(file, inferred, root, byte, analysis)?;
+    let explanation = classify(file, inferred, root, byte, analysis)?.in_env(shortfall);
     let range = explanation_range(file, inferred, root, byte)?;
     Some(make_hover(explanation.explain(), text, range))
 }

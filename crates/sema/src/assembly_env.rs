@@ -187,16 +187,10 @@ impl ExtensionView<'_> {
     /// assembly-level auto-open names, module-shaped ones included
     /// ([`ExistenceSet::lends_extensions_through_an_abbreviation`]).
     ///
-    /// **Knowingly unsound under an unbuilt project reference.** A project
-    /// reference with no built output is missing from the existence index, and
-    /// this query does not answer for it: an extension the unbuilt project
-    /// declares in a namespace the file opens reads as absent here. That is
-    /// the decision that a not-built reference keeps the env complete. Two
-    /// routes are still covered: a project `open` declines while a reference
-    /// is unbuilt (`GateInput::ProjectOpenReferencesNotBuilt`), and an open
-    /// the gate cannot enumerate reads the universe as unbounded
-    /// ([`Self::extension_named_anywhere`]). A namespace that a built
-    /// assembly and the unbuilt project both declare is not.
+    /// A reference the host could not read, or that has no built output to
+    /// read, is missing from the existence index; the host marks the surface
+    /// unknowable for it ([`AssemblyEnv::mark_extension_surface_unknowable`]),
+    /// and this then answers `true` for every name.
     pub(crate) fn extension_named_in_scope(
         self,
         in_scope_namespaces: &[Vec<String>],
@@ -221,16 +215,9 @@ impl ExtensionView<'_> {
     }
 
     /// Whether any referenced assembly may declare an extension of `name`
-    /// anywhere ([`ExistenceSet::extension_named_anywhere`]). A project
-    /// reference with no built output is missing from the universe, so with
-    /// one the universe bounds nothing.
+    /// anywhere ([`ExistenceSet::extension_named_anywhere`]).
     pub(crate) fn extension_named_anywhere(self, name: &str, is_static: bool) -> bool {
-        self.0.references_not_built || self.0.existence.extension_named_anywhere(name, is_static)
-    }
-
-    /// Whether some project reference has no built output yet.
-    pub(crate) fn references_not_built(self) -> bool {
-        self.0.references_not_built
+        self.0.existence.extension_named_anywhere(name, is_static)
     }
 }
 
@@ -1157,14 +1144,6 @@ pub struct AssemblyEnv {
     /// a C#-style extension there is unread, not absent, so each answers every
     /// extension name. Set by [`Self::mark_namespace_unreadable_attribute`].
     namespaces_with_unreadable_attributes: HashSet<Vec<String>>,
-    /// Whether some `<ProjectReference>` of the project has no built output
-    /// yet (the LSP's `ReferenceOutcome::NotBuilt`). The env counts as complete
-    /// without it, a decision taken for navigation; but the assembly it will
-    /// be may declare an extension of any name in any namespace it shares
-    /// with the project, so the extension gate declines every call in a file
-    /// that opens a project module or namespace. Set by
-    /// [`Self::mark_references_not_built`].
-    references_not_built: bool,
     /// Lazily-built index behind [`Self::assembly_bare_value_surface_could_supply`]
     /// for the arms that do **not** vary per call: the implicit-open namespaces,
     /// the contested ones, and the root. Rebuilding their fold surfaces per name
@@ -5381,18 +5360,6 @@ impl AssemblyEnv {
     /// (the LSP), which reads the projection, and by [`Self::from_views`].
     pub fn mark_namespace_unreadable_attribute(&mut self, namespace: Vec<String>) {
         self.namespaces_with_unreadable_attributes.insert(namespace);
-    }
-
-    /// Record that some project reference has no built output yet (see
-    /// [`Self::references_not_built`]). Called by the host (the LSP).
-    pub fn mark_references_not_built(&mut self) {
-        self.references_not_built = true;
-    }
-
-    /// Whether some project reference has no built output yet
-    /// ([`Self::mark_references_not_built`]).
-    pub fn references_not_built(&self) -> bool {
-        self.references_not_built
     }
 
     /// The extension-scope gate's view of the referenced assemblies
