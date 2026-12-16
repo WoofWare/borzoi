@@ -3211,17 +3211,6 @@ pub fn ext_universe_env() -> &'static borzoi_sema::AssemblyEnv {
     })
 }
 
-/// [`ext_universe_env`] as the LSP builds it while some project reference
-/// has no built output ([`borzoi_sema::AssemblyEnv::mark_references_not_built`]).
-pub fn ext_universe_env_not_built() -> &'static borzoi_sema::AssemblyEnv {
-    static ENV: OnceLock<borzoi_sema::AssemblyEnv> = OnceLock::new();
-    ENV.get_or_init(|| {
-        let mut env = ext_universe_env().clone();
-        env.mark_references_not_built();
-        env
-    })
-}
-
 /// Build the **companion-head** corpus (`tests/fixtures/companion_env`) once per
 /// test binary and return its `.dll` path.
 ///

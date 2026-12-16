@@ -1442,16 +1442,13 @@ impl<'a> Resolver<'a> {
                     // `open global` (empty path) opens the always-in-scope root — a
                     // no-op here.
                     if !path.is_empty() {
-                        let mut opens_project = self.open_imports_project_values(&path);
                         let mut interpretations = Vec::with_capacity(interps.len());
                         for interp in &interps {
                             interpretations.push(match interp {
                                 OpenInterpretation::Reading(r) => {
-                                    opens_project |= self.is_project_namespace_path(r);
                                     open_certify::Interpretation::Namespace { path: r }
                                 }
                                 OpenInterpretation::Module(m) => {
-                                    opens_project = true;
                                     open_certify::Interpretation::ProjectModule {
                                         path: m,
                                         listable: !self.index.module_aliases.contains_key(m)
@@ -1483,9 +1480,6 @@ impl<'a> Resolver<'a> {
                         match open_certify::certify(&facts, self.assemblies.existence()) {
                             Some(namespace) => self.out.open_extension_namespaces.push(namespace),
                             None => self.out.unknowables.raise(Unknowable::UnenumeratedSurface),
-                        }
-                        if opens_project {
-                            self.out.unknowables.raise(Unknowable::ProjectSurface);
                         }
                     }
 
