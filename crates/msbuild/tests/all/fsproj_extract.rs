@@ -1,8 +1,8 @@
 //! End-to-end smoke test for `src/fsproj` against a tiny in-tree fsproj.
 //! The project is `<Project Sdk="Microsoft.NET.Sdk">`-style — phase 7a
 //! defers SDK resolution, so we expect exactly one diagnostic (the
-//! SDK shorthand, spanning the root element, wherever the element starts) and
-//! the explicit Compile item, spelt exactly.
+//! SDK shorthand, spanning the root element and nothing around it) and the
+//! explicit Compile item, spelt exactly.
 //! Larger corpus walks against vendored F# compiler fsproj live in
 //! `tests/all/fsproj_corpus.rs`.
 
@@ -39,12 +39,19 @@ fn root_element_span(source: &str) -> std::ops::Range<usize> {
 #[test]
 fn fcs_dump_fsproj_extracts_single_program_fs() {
     let path = repo_root().join("tools/fcs-dump/fcs-dump.fsproj");
-    let source =
+    let fixture =
         borzoi_msbuild::observed::host_fs::read_to_string(&path).expect("fcs-dump.fsproj exists");
-    // The fixture as written starts with its root element; a run of
-    // whitespace before it moves the element off the first byte, so the span
-    // must start where the element does, not at the start of the text.
-    for source in [source.clone(), format!("\n  \n{source}")] {
+    let root = root_element_span(&fixture);
+    // The fixture as written starts with its root element and ends with it
+    // and a line break. Whitespace before it moves the element off the first
+    // byte, and a comment after it puts more than whitespace past its end tag,
+    // so the span must be the element's own, not the text's.
+    for (prefix, suffix) in [
+        ("", ""),
+        ("\n  \n", ""),
+        ("", "<!-- after the root element -->\n"),
+    ] {
+        let source = format!("{prefix}{fixture}{suffix}");
         let project = parse_fsproj(
             &borzoi_msbuild::ProjectFile::buffer(&path, &source)
                 .expect("a project path spelt as its full path"),
@@ -69,8 +76,8 @@ fn fcs_dump_fsproj_extracts_single_program_fs() {
         );
         assert_eq!(
             project.diagnostics[0].span,
-            root_element_span(&source),
-            "the SDK shorthand diagnostic spans the root element"
+            root.start + prefix.len()..root.end + prefix.len(),
+            "the SDK shorthand diagnostic spans the root element ({prefix:?}, {suffix:?})"
         );
         assert!(project.is_partial);
 
