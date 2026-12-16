@@ -34,6 +34,9 @@ use std::path::{Path, PathBuf};
 
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, LetDecl, SigFile, SyntaxKind};
+use borzoi_sema::test_support::fold_field::{
+    FoldField, resolve_project_files_prefix_incremental_all_but,
+};
 use borzoi_sema::{
     AssemblyEnv, InferredProject, ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery,
     infer_project, infer_project_reusing_with_reuse, qualified_names, resolve_project_files,
@@ -125,16 +128,35 @@ struct StepReuse {
 }
 
 /// Fold `sources` (the first `horizon` files) incrementally from `prev`, and
-/// check the inference equals a cold fold's.
+/// check the inference equals a cold fold's. The resolver's incremental fold
+/// is [`resolve_project_files_prefix_incremental`], or, with `skipped`, the
+/// fold that leaves that [`FoldField`] out of its reuse comparison, as
+/// `fold_field_census.rs` runs it.
 fn fold_step(
     prev: &Fold,
     sources: Vec<String>,
     horizon: usize,
     env: &AssemblyEnv,
+    skipped: Option<FoldField>,
 ) -> Result<(Fold, StepReuse), String> {
     let files = compile_list(&prev.paths, &sources, Some(prev));
-    let (resolved, resolve) =
-        resolve_project_files_prefix_incremental(&prev.files, &prev.resolved, &files, horizon, env);
+    let (resolved, resolve) = match skipped {
+        None => resolve_project_files_prefix_incremental(
+            &prev.files,
+            &prev.resolved,
+            &files,
+            horizon,
+            env,
+        ),
+        Some(field) => resolve_project_files_prefix_incremental_all_but(
+            &prev.files,
+            &prev.resolved,
+            &files,
+            horizon,
+            env,
+            field,
+        ),
+    };
     let (inferred, infer) =
         infer_project_reusing_with_reuse(&files, &resolved, env, &prev.inferred);
     let cold = infer_project(
@@ -177,7 +199,7 @@ fn fold_step(
 /// What the generated scripts made the incremental fold do, so a batch run can
 /// assert they reach both sides of the cutoff.
 #[derive(Debug, Default, Clone, Copy)]
-struct Tally {
+pub(crate) struct Tally {
     steps: usize,
     /// Steps where a file was reused after an earlier one was inferred
     /// afresh: the cutoff kept the suffix.
@@ -208,7 +230,18 @@ fn horizon(cuts: &[u8], k: usize, n: usize) -> usize {
     }
 }
 
-fn check(nums: Vec<u32>, cuts: &[u8]) -> Result<Tally, TestCaseError> {
+/// The seeds of [`generator_exercises_the_cutoff`]'s scripts
+/// ([`seeded_tape`]), which `fold_field_census.rs` folds too.
+pub(crate) const SEEDS: std::ops::Range<u64> = 0..1500;
+
+/// Fold the script `nums` generates, each step's horizon read off `cuts`
+/// ([`horizon`]), holding every step to a cold fold ([`fold_step`], which
+/// `skipped` is passed to).
+pub(crate) fn check(
+    nums: Vec<u32>,
+    cuts: &[u8],
+    skipped: Option<FoldField>,
+) -> Result<Tally, TestCaseError> {
     let env = full_bcl_env();
     let scenario = generate(nums);
     let mut fold = cold_fold(&scenario.paths, scenario.snapshots[0].clone(), env);
@@ -216,7 +249,7 @@ fn check(nums: Vec<u32>, cuts: &[u8]) -> Result<Tally, TestCaseError> {
     for (k, sources) in scenario.snapshots.iter().enumerate().skip(1) {
         let h = horizon(cuts, k, sources.len());
         let (next, reuse) =
-            fold_step(&fold, sources.clone(), h, env).map_err(TestCaseError::fail)?;
+            fold_step(&fold, sources.clone(), h, env, skipped).map_err(TestCaseError::fail)?;
         tally.record(&reuse);
         fold = next;
     }
@@ -288,7 +321,7 @@ fn check_body_edits_reinfer_one_file(base: &[Item]) -> Result<(), TestCaseError>
             let mut after = sources.clone();
             after[i] = edited;
             let (_, reuse) =
-                fold_step(&prev, after, base.len(), env).map_err(TestCaseError::fail)?;
+                fold_step(&prev, after, base.len(), env, None).map_err(TestCaseError::fail)?;
             let expected: Vec<bool> = (0..base.len()).map(|j| j != i).collect();
             prop_assert_eq!(
                 &reuse.resolve,
@@ -321,7 +354,7 @@ proptest! {
         nums in prop::collection::vec(any::<u32>(), 0..96),
         cuts in prop::collection::vec(any::<u8>(), 0..8),
     ) {
-        check(nums, &cuts)?;
+        check(nums, &cuts, None)?;
     }
 
     /// An edit that leaves a file's contribution as it was infers that file
@@ -344,8 +377,9 @@ proptest! {
 #[test]
 fn generator_exercises_the_cutoff() {
     let mut total = Tally::default();
-    for seed in 0..1500u64 {
-        let t = check(seeded_tape(seed), &[]).expect("incremental == batch over seeded scripts");
+    for seed in SEEDS {
+        let t =
+            check(seeded_tape(seed), &[], None).expect("incremental == batch over seeded scripts");
         total.steps += t.steps;
         total.steps_with_suffix_reuse += t.steps_with_suffix_reuse;
         total.withheld_and_changed += t.withheld_and_changed;
@@ -375,7 +409,7 @@ fn edit(prev: &Fold, i: usize, src: &str) -> (Fold, StepReuse) {
     let mut sources = prev.sources.clone();
     sources[i] = src.to_string();
     let n = sources.len();
-    fold_step(prev, sources, n, full_bcl_env()).unwrap_or_else(|e| panic!("{e}"))
+    fold_step(prev, sources, n, full_bcl_env(), None).unwrap_or_else(|e| panic!("{e}"))
 }
 
 /// A body edit that keeps every export's type reuses the whole suffix.
@@ -447,7 +481,7 @@ fn a_shallower_prev_is_extended() {
         sources: full.sources.clone(),
         files: full.files.clone(),
     };
-    let (_, reuse) = fold_step(&shallow, full.sources.clone(), 3, full_bcl_env())
+    let (_, reuse) = fold_step(&shallow, full.sources.clone(), 3, full_bcl_env(), None)
         .unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reuse.infer, vec![true, false, false]);
 }
@@ -472,7 +506,8 @@ fn a_screened_implementation_edit_reuses_the_suffix() {
     let prev = cold_fold(&paths, sources.clone(), full_bcl_env());
     let mut after = sources;
     after[1] = "module A\nlet a = 2\n".to_string();
-    let (_, reuse) = fold_step(&prev, after, 3, full_bcl_env()).unwrap_or_else(|e| panic!("{e}"));
+    let (_, reuse) =
+        fold_step(&prev, after, 3, full_bcl_env(), None).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!(reuse.infer, vec![true, false, true]);
 }
 
@@ -613,7 +648,7 @@ fn incremental_equals_batch_over_a_corpus_sample() {
             for (label, edited) in corpus_edits(&sources[i]) {
                 let mut after = sources.clone();
                 after[i] = edited;
-                let (_, reuse) = fold_step(&base, after, paths.len(), env)
+                let (_, reuse) = fold_step(&base, after, paths.len(), env, None)
                     .unwrap_or_else(|e| panic!("{} [{label}]: {e}", paths[i].display()));
                 steps += 1;
                 withheld += reuse.withheld_and_changed;

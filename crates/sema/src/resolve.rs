@@ -105,6 +105,9 @@ mod unknowables;
 mod windows;
 
 pub use extension_names::{ExtensionNames, NamesUnknowable};
+use model::FoldComparison;
+#[cfg(feature = "test-support")]
+pub use model::FoldField;
 pub use model::{
     CaseKind, DeclineCause, DeclineSite, DeclineTier, DeferredReason, ExportedItem, ExportedItems,
     FieldLabel, FileSurface, ItemId, OpaqueRegion, OpenOpacity, OpenTrace, ProjectItems,
@@ -1618,15 +1621,22 @@ pub(crate) struct Folded<T> {
     pub(crate) state: FoldState,
 }
 
+/// An earlier fold [`fold`] may reuse from: the Compile list it folded, what
+/// it built at each item, and how a rebuilt item's contribution is compared
+/// with the one it built there.
+pub(crate) type Earlier<'a, T> = (&'a [ProjectFile], &'a [Arc<T>], FoldComparison);
+
 /// The Compile-order fold over `files[..horizon]`, with pairing from the whole
 /// `files` list, building a `T` at each item. With `prev`, an earlier fold of
 /// `prev.0` that returned `prev.1`, an item is reused rather than rebuilt
 /// while the state entering it still equals the earlier fold's and its tree
-/// and [`SlotInputs`] are the same. `labels`, when present, tags each rebuilt
-/// item's span (`file`) for trace attribution; it is read only under the
-/// `otel` feature and never influences the result.
+/// and [`SlotInputs`] are the same; a rebuilt item's contribution is compared
+/// with the earlier fold's by `prev.2` ([`FileSurface::same_contribution`]).
+/// `labels`, when present, tags each rebuilt item's span (`file`) for trace
+/// attribution; it is read only under the `otel` feature and never
+/// influences the result.
 pub(crate) fn fold<T: FoldOutput>(
-    prev: Option<(&[ProjectFile], &[Arc<T>])>,
+    prev: Option<Earlier<'_, T>>,
     files: &[ProjectFile],
     horizon: usize,
     assemblies: &AssemblyEnv,
@@ -1637,7 +1647,7 @@ pub(crate) fn fold<T: FoldOutput>(
         "fold horizon {horizon} exceeds the Compile list ({})",
         files.len()
     );
-    let partners_prev = prev.map(|(prev_files, _)| signature_partners(prev_files));
+    let partners_prev = prev.map(|(prev_files, _, _)| signature_partners(prev_files));
     let partners = signature_partners(files);
     let mut state = FoldState::new(assemblies);
     let mut built: Vec<Arc<T>> = Vec::with_capacity(horizon);
@@ -1648,22 +1658,24 @@ pub(crate) fn fold<T: FoldOutput>(
     // file sees a different `preceding`, so reuse can never resume.
     let mut in_sync = prev.is_some();
     for (i, pf) in files.iter().take(horizon).enumerate() {
-        let earlier = prev
-            .zip(partners_prev.as_deref())
-            .filter(|((prev_files, prev_built), _)| i < prev_built.len() && i < prev_files.len());
+        let earlier =
+            prev.zip(partners_prev.as_deref())
+                .filter(|((prev_files, prev_built, _), _)| {
+                    i < prev_built.len() && i < prev_files.len()
+                });
         let slot = FoldSlot::of(files, &partners, &built, i);
         // What the transition reads of the Compile item, besides the
         // surfaces, is the same as in the earlier fold: both reuse and sync
         // require it. (For a reused item `same_tree` already fixes every part
         // of it but the pairing partner, which the rest of the list decides.)
         let same_slot = in_sync
-            && earlier.is_some_and(|((prev_files, _), partners_prev)| {
+            && earlier.is_some_and(|((prev_files, _, _), partners_prev)| {
                 SlotInputs::of(&prev_files[i], partners_prev[i]) == slot.inputs
             });
-        let reuse =
-            same_slot && earlier.is_some_and(|((prev_files, _), _)| same_tree(&prev_files[i], pf));
+        let reuse = same_slot
+            && earlier.is_some_and(|((prev_files, _, _), _)| same_tree(&prev_files[i], pf));
         reused.push(reuse);
-        let output: Arc<T> = if let (true, Some(((_, prev_built), _))) = (reuse, earlier) {
+        let output: Arc<T> = if let (true, Some(((_, prev_built, _), _))) = (reuse, earlier) {
             // Same entering state + same tree ⇒ building would return an
             // identical output. Reuse it — an `Arc` refcount bump, *not* a
             // deep clone, so a keystroke's reuse is O(1) per file rather than
@@ -1697,15 +1709,17 @@ pub(crate) fn fold<T: FoldOutput>(
             // Completed before the in-sync comparison: the earlier fold's
             // slot holds the completed surface too.
             slot.complete(output.surface_mut(), assemblies.names());
-            if let (true, Some(((_, prev_built), _))) = (in_sync, earlier) {
+            if let (true, Some(((_, prev_built, comparison), _))) = (in_sync, earlier) {
                 // Entering state matched the earlier fold's, so the item base
                 // matched and the exports are comparable. Does the rebuild
                 // leave what `FoldState::advance` threads unchanged? If so,
                 // and the slot is the same, the tail stays reusable.
                 in_sync = same_slot
-                    && output
-                        .surface()
-                        .same_contribution(prev_built[i].surface(), assemblies.names());
+                    && output.surface().same_contribution(
+                        prev_built[i].surface(),
+                        assemblies.names(),
+                        comparison,
+                    );
             } else {
                 in_sync = false;
             }
@@ -2109,6 +2123,7 @@ pub fn resolve_project_incremental(
         new_files.len(),
         assemblies,
         None,
+        FoldComparison::EveryField,
     )
     .0
 }
@@ -2135,6 +2150,7 @@ pub fn resolve_project_files_incremental(
         new_files.len(),
         assemblies,
         None,
+        FoldComparison::EveryField,
     )
 }
 
@@ -2154,7 +2170,15 @@ pub fn resolve_project_files_prefix_incremental(
     len: usize,
     assemblies: &AssemblyEnv,
 ) -> (ResolvedProject, Vec<bool>) {
-    resolve_project_files_incremental_impl(prev_files, prev, new_files, len, assemblies, None)
+    resolve_project_files_incremental_impl(
+        prev_files,
+        prev,
+        new_files,
+        len,
+        assemblies,
+        None,
+        FoldComparison::EveryField,
+    )
 }
 
 /// Like [`resolve_project_incremental`], but also returns, per Compile-order
@@ -2179,6 +2203,7 @@ pub fn resolve_project_incremental_with_reuse(
         new_files.len(),
         assemblies,
         None,
+        FoldComparison::EveryField,
     )
 }
 
@@ -2208,6 +2233,35 @@ pub fn resolve_project_files_prefix_incremental_labeled(
         len,
         assemblies,
         Some(labels),
+        FoldComparison::EveryField,
+    )
+}
+
+/// [`resolve_project_files_prefix_incremental`], but a rebuilt file's
+/// contribution is compared with `prev`'s on every [`FoldField`] except
+/// `skipped` ([`crate::test_support::fold_field`]). Its preconditions are
+/// that function's.
+///
+/// # Panics
+///
+/// Panics when `len > new_files.len()`.
+#[cfg(feature = "test-support")]
+pub fn resolve_project_files_prefix_incremental_all_but(
+    prev_files: &[ProjectFile],
+    prev: &ResolvedProject,
+    new_files: &[ProjectFile],
+    len: usize,
+    assemblies: &AssemblyEnv,
+    skipped: FoldField,
+) -> (ResolvedProject, Vec<bool>) {
+    resolve_project_files_incremental_impl(
+        prev_files,
+        prev,
+        new_files,
+        len,
+        assemblies,
+        None,
+        FoldComparison::AllBut(skipped),
     )
 }
 
@@ -2215,6 +2269,8 @@ pub fn resolve_project_files_prefix_incremental_labeled(
 /// (`reused[i]` = file `i` was reused verbatim). `_labels`, when present, tags
 /// each *recomputed* file's `resolve_file` span (`file`) for trace attribution;
 /// it is read only under the `otel` feature and never influences the result.
+/// `comparison` is how a rebuilt file's contribution is compared with
+/// `prev`'s ([`FileSurface::same_contribution`]).
 fn resolve_project_files_incremental_impl(
     prev_files: &[ProjectFile],
     prev: &ResolvedProject,
@@ -2222,9 +2278,10 @@ fn resolve_project_files_incremental_impl(
     horizon: usize,
     assemblies: &AssemblyEnv,
     labels: Option<&[String]>,
+    comparison: FoldComparison,
 ) -> (ResolvedProject, Vec<bool>) {
     let folded = fold(
-        Some((prev_files, &prev.files)),
+        Some((prev_files, &prev.files, comparison)),
         new_files,
         horizon,
         assemblies,
@@ -3219,9 +3276,11 @@ mod contribution_tests {
         let before = resolve_one("module M\nlet f x = x\nlet g = 1\n", &env);
         let after = resolve_one("module M\nlet f x = (let y = x in y)\nlet g = 1\n", &env);
         assert!(
-            before
-                .surface
-                .same_contribution(&after.surface, env.names()),
+            before.surface.same_contribution(
+                &after.surface,
+                env.names(),
+                FoldComparison::EveryField
+            ),
             "a body-local binder must not change the downstream contribution"
         );
         assert_ne!(
@@ -3239,9 +3298,11 @@ mod contribution_tests {
         let before = resolve_one("module M\nlet f = 1\n", &env);
         let after = resolve_one("module M\nlet f = 1\nlet h = 2\n", &env);
         assert!(
-            !before
-                .surface
-                .same_contribution(&after.surface, env.names()),
+            !before.surface.same_contribution(
+                &after.surface,
+                env.names(),
+                FoldComparison::EveryField
+            ),
             "a new top-level export must change the contribution"
         );
     }
