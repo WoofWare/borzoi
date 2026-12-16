@@ -9021,6 +9021,210 @@ let private errorRecords (diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnos
     |> Array.map (fun d -> {| Line = d.StartLine; Code = d.ErrorNumber; Message = d.Message |})
 
 // ============================================================================
+// One check, in currencies that hold no position (`check-currencies` batch kind)
+// ============================================================================
+
+/// The two parts of a name the compiler generates that are no part of what
+/// the text means. One is the line the name was made on, and how many of its
+/// kind that line holds (`patternInput@9-1`): a position. The other is the
+/// stamp in an active pattern's result (`activePatternResult429`,
+/// `PatternMatchCompilation.fs`): the next number of a counter the process
+/// keeps, so one text checked twice is given two. A number the text alone
+/// decides (`_arg1`, `unitVar0`, `clo1`) is not matched.
+let private generatedNamePosition =
+    System.Text.RegularExpressions.Regex "@[0-9]+(-[0-9]+)?|(?<=^activePatternResult)[0-9]+"
+
+/// `text`, which holds the name `own` of a value, with that name's position
+/// (`generatedNamePosition`) removed if the value is `generated`. The rest of
+/// `text` (the names of what encloses the value, its parameters' types)
+/// stands.
+let private withoutPosition (generated: bool) (own: string) (text: string) : string =
+    if generated && own <> "" then text.Replace(own, generatedNamePosition.Replace(own, "")) else text
+
+/// `text`, which holds a name of `v`, with `v`'s position removed. The
+/// compiled name first: it is the logical one and, for a value of a module,
+/// the line after it (`activePatternResult8916@12`).
+let private withoutPositionOf (v: FSharpMemberOrFunctionOrValue) (text: string) : string =
+    text |> withoutPosition v.IsCompilerGenerated v.CompiledName |> withoutPosition v.IsCompilerGenerated v.LogicalName
+
+/// A `Uses` record of `checkCurrencies`.
+let private currencyUse (u: FSharpSymbolUse) =
+    let p = projectSymbolUse u
+    let ofSymbol (text: objnull) : objnull =
+        match text, p.LogicalName with
+        | (:? string as text), (:? string as own) -> box (withoutPosition p.IsCompilerGenerated own text)
+        | _ -> text
+    {| SymbolKind = p.SymbolKind
+       FullName = ofSymbol p.FullName
+       LogicalName = ofSymbol p.LogicalName
+       Value = p.Value
+       GenericArity = p.GenericArity
+       IsConstructor = p.IsConstructor
+       IsCompilerGenerated = p.IsCompilerGenerated
+       IsFromDefinition = u.IsFromDefinition
+       IsFromPattern = u.IsFromPattern
+       IsFromType = u.IsFromType
+       IsFromAttribute = u.IsFromAttribute
+       IsFromComputationExpression = u.IsFromComputationExpression
+       IsFromOpenStatement = u.IsFromOpenStatement |}
+
+/// A field of a record, a union case or a class, in a `Definitions` record.
+let private currencyField (f: FSharpField) =
+    {| Name = f.Name; Type = renderTypeCanonical f.FieldType |}
+
+/// The `Definitions` record of a type, module or namespace.
+let private currencyEntity (e: FSharpEntity) : objnull =
+    box
+        {| Entity = (if e.IsNamespace then "Namespace" else entityKindString e)
+           Signature = e.XmlDocSig
+           TypeParameters = e.GenericParameters.Count
+           Abbreviates = (if e.IsFSharpAbbreviation then renderTypeCanonical e.AbbreviatedType else "")
+           Fields = e.FSharpFields |> Seq.map currencyField |> Seq.toArray
+           Cases =
+            e.UnionCases
+            |> Seq.map (fun c -> {| Name = c.Name; Fields = c.Fields |> Seq.map currencyField |> Seq.toArray |})
+            |> Seq.toArray |}
+
+/// The `Definitions` record of a value, function or member.
+let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
+    let parameter (p: FSharpParameter) =
+        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonical p.Type |}
+    box
+        {| Signature = withoutPositionOf v v.XmlDocSig
+           Type = renderTypeCanonical v.FullType
+           Parameters =
+            v.CurriedParameterGroups
+            |> Seq.map (fun group -> group |> Seq.map parameter |> Seq.toArray)
+            |> Seq.toArray |}
+
+/// A `Binders` record of `checkCurrencies`.
+let private currencyBinder (v: FSharpMemberOrFunctionOrValue) : objnull =
+    box
+        {| Name = withoutPositionOf v v.LogicalName
+           Type = renderTypeCanonical v.FullType
+           TyparConstraints = typarConstraints v.FullType
+           IsCompilerGenerated = v.IsCompilerGenerated
+           IsMutable = v.IsMutable |}
+
+/// The `Calls` record of the node `e`, which calls `m` with `arguments`.
+let private currencyCall (e: FSharpExpr) (m: FSharpMemberOrFunctionOrValue) (arguments: int) : objnull =
+    box
+        {| Kind = classifyExpr e
+           Signature = withoutPositionOf m m.XmlDocSig
+           Name = withoutPositionOf m m.LogicalName
+           DeclaringType = declaringTypeName m
+           Arguments = arguments |}
+
+/// The records of a typed tree, as `checkCurrencies` reports them.
+type private TreeCurrencies =
+    { Definitions: ResizeArray<objnull>
+      Binders: ResizeArray<objnull>
+      Exprs: ResizeArray<objnull>
+      Calls: ResizeArray<objnull> }
+
+/// Add the node `e` and every node under it to `into`.
+let rec private addExprCurrencies (into: TreeCurrencies) (e: FSharpExpr) : unit =
+    let binder (v: FSharpMemberOrFunctionOrValue) = into.Binders.Add(currencyBinder v)
+    into.Exprs.Add(box {| Kind = classifyExpr e; Type = renderTypeCanonical e.Type |})
+    match e with
+    | Call(_, m, _, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
+    | NewObject(m, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
+    | Let((v, _, _), _) -> binder v
+    | LetRec(bindings, _) ->
+        for (v, _, _) in bindings do
+            binder v
+    | Lambda(v, _) -> binder v
+    | DecisionTree(_, targets) ->
+        for (variables, _) in targets do
+            List.iter binder variables
+    | TryWith(_, filterVariable, _, catchVariable, _, _, _) ->
+        binder filterVariable
+        binder catchVariable
+    | _ -> ()
+    for sub in e.ImmediateSubExpressions do
+        addExprCurrencies into sub
+
+/// Add the declaration `d` and everything under it to `into`.
+let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplementationFileDeclaration) : unit =
+    match d with
+    | FSharpImplementationFileDeclaration.Entity(e, sub) ->
+        into.Definitions.Add(currencyEntity e)
+        List.iter (addDeclarationCurrencies into) sub
+    | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
+        into.Definitions.Add(currencyValue v)
+        into.Binders.Add(currencyBinder v)
+        for group in parameters do
+            for parameter in group do
+                into.Binders.Add(currencyBinder parameter)
+        addExprCurrencies into body
+    | FSharpImplementationFileDeclaration.InitAction e -> addExprCurrencies into e
+
+/// Everything one check said about a text, in currencies that hold no source
+/// position, for a reader that compares two texts' answers as multisets:
+/// laying a program out differently moves none of them.
+///
+/// The diagnostics are the check's, as `check-diagnostics` reports them.
+///
+/// A text with an error answers `{ Errors }` alone: the code of each error.
+/// What FCS's recovery makes of such a text is not the text's meaning, so no
+/// other currency is reported for it.
+///
+/// A text with no error answers the six others, each a list in no order that
+/// means anything, with nothing de-duplicated and nothing left out for where
+/// it sits or for who wrote it (the compiler's own names and nodes are in):
+///
+///   * `Warnings`: the code of each diagnostic, whatever its severity.
+///   * `Uses`: each use FCS's name resolution reports, as the symbol (kind,
+///     full name, logical name, its type if it is a value or a field) and how
+///     the use occurs.
+///   * `Definitions`: each declaration of the implementation file. A type or
+///     module with its kind, documentation signature, type-parameter count,
+///     abbreviated type, fields and union cases; a value, function or member
+///     with its documentation signature (which holds the compiled parameter
+///     list), its type, and its curried parameter groups by name and type.
+///   * `Binders`: each value the typed tree binds, by name, type and
+///     type-parameter constraints: a declaration's value and its parameters,
+///     and the variables of each `Let`, `LetRec`, `Lambda`, decision-tree
+///     target and `TryWith`.
+///   * `Exprs`: each node of the typed tree, as its kind and type.
+///   * `Calls`: each `Call` and `NewObject` node, as the member called (its
+///     documentation signature and declaring type) and the number of
+///     arguments it is given.
+///
+/// A value FCS marks compiler-generated is reported with the line and the
+/// stamp in its own name removed (`generatedNamePosition`), wherever that
+/// name stands: its name, its full name and its documentation signature, in
+/// `Uses`, `Binders`, `Calls` and `Definitions` alike. Every other name is
+/// reported as it stands.
+///
+/// Fails, as every `file-batch` kind does, when the check itself cannot be
+/// read: no implementation file, or a typed tree FCS cannot convert.
+let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSharpCheckFileResults) : string =
+    let errors, others =
+        checkResults.Diagnostics
+        |> Array.partition (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+    let codes (ds: FSharp.Compiler.Diagnostics.FSharpDiagnostic[]) = ds |> Array.map (fun d -> d.ErrorNumber)
+    match checkResults.ImplementationFile with
+    | _ when not (Array.isEmpty errors) -> JsonSerializer.Serialize({| Errors = codes errors |}, options)
+    | None -> failwith "check-currencies: no implementation file for a text with no error"
+    | Some impl ->
+        let tree =
+            { Definitions = ResizeArray()
+              Binders = ResizeArray()
+              Exprs = ResizeArray()
+              Calls = ResizeArray() }
+        List.iter (addDeclarationCurrencies tree) impl.Declarations
+        JsonSerializer.Serialize(
+            {| Warnings = codes others
+               Uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.map currencyUse |> Seq.toArray
+               Definitions = tree.Definitions.ToArray()
+               Binders = tree.Binders.ToArray()
+               Exprs = tree.Exprs.ToArray()
+               Calls = tree.Calls.ToArray() |},
+            options
+        )
+
+// ============================================================================
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
@@ -9937,6 +10141,9 @@ let private fileBatchCore () =
                     // The check's diagnostics with their ranges, for the language
                     // features FCS checks only in the type checker. Batch-only.
                     JsonSerializer.Serialize({| Diagnostics = rangedRecords checkResults.Diagnostics |}, compact)
+                | "check-currencies" ->
+                    // See `checkCurrencies`. Batch-only.
+                    checkCurrencies compact checkResults
                 | "overloads" ->
                     let calls = collectOverloads (implFile ())
                     JsonSerializer.Serialize({| File = absolute; Calls = calls; Errors = errorLines () |}, compact)
