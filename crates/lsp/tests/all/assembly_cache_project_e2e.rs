@@ -1,11 +1,12 @@
 //! A warm restart reads the on-disk projection cache instead of each
 //! referenced DLL: a build that shares an earlier build's cache directory, but
-//! nothing else, opens no DLL, and builds the env a cacheless build builds.
+//! nothing else, reads no DLL, and builds the entities and implicit opens a
+//! cacheless build builds.
 //!
-//! `a_warm_cache_serves_every_dll_on_both_build_branches` holds this over two
-//! DLLs of the SDK's reference pack, on both of `build_env_from_dll_paths`'s
-//! branches: one DLL, projected inline, and several, projected by worker
-//! threads.
+//! `a_warm_cache_serves_every_dll_on_both_build_branches` holds this over a
+//! reference-pack DLL and FSharp.Core, on both of
+//! `build_env_from_dll_paths`'s branches: one DLL, projected inline, and
+//! several, projected by worker threads.
 //!
 //! `warm_restart_reads_cache_and_is_faster` measures it over a real restored
 //! project, through two independent `SemanticState`s (a cold start, then a
@@ -19,23 +20,35 @@
 // assertions aren't run against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
-use crate::common::host_fs::HostPath as _;
+use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi::observed::ENV_RESOLUTION_EVENT;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{SemanticState, build_env_from_dll_paths};
 use borzoi_assembly::Entity;
-use borzoi_msbuild::observed::Observer;
+use borzoi_msbuild::observed::{Observer, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
 
-/// The cache's entry files under `dir`: one per DLL it holds.
-fn entries(dir: &Path) -> usize {
-    crate::common::host_fs::read_dir(dir)
-        .map_or(0, |entries| entries.filter(|entry| entry.is_ok()).count())
+/// The cache's entry files under `dir`, each with its inode and mtime: a
+/// rewrite of an entry (the cache writes a temporary file and renames it over
+/// the entry) changes its inode.
+fn entries(dir: &Path) -> Vec<(PathBuf, u64, SystemTime)> {
+    let Ok(listing) = crate::common::host_fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<_> = listing
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let meta = crate::common::host_fs::metadata(&path).unwrap();
+            (path, meta.ino(), meta.modified().unwrap())
+        })
+        .collect();
+    entries.sort();
+    entries
 }
 
 /// What a warm build must reproduce of an env: every entity, in interning
@@ -48,7 +61,9 @@ fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
 }
 
 /// One env build over `dlls` through `cache`: the env, the DLLs it kept, and
-/// how many files the build opened.
+/// how many files the build opened through its observer, which every read of
+/// a DLL's bytes goes through. (The cache's staleness check `stat`s each DLL
+/// outside it.)
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64) {
     let observer = Observer::new();
     let (env, kept) = build_env_from_dll_paths(dlls.iter().map(PathBuf::as_path), cache, &observer);
@@ -56,20 +71,26 @@ fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>,
 }
 
 /// A cold build writes one entry per DLL; a build that shares only its
-/// directory then opens no DLL and builds the cacheless build's env, whether
-/// it builds both DLLs (worker threads) or either alone (inline). The pack's
-/// DLLs were installed long before the test runs, outside the window in
-/// which a stamp is racy and the cache is bypassed.
+/// directory then reads no DLL, rewrites no entry, and builds the cacheless
+/// build's entities and implicit opens, whether it builds both DLLs (worker
+/// threads) or either alone (inline). FSharp.Core declares implicit opens, so
+/// that comparison is not between two empty lists.
 #[test]
 fn a_warm_cache_serves_every_dll_on_both_build_branches() {
-    let runtime = crate::common::ensure_system_runtime_dll();
-    let collections = runtime.with_file_name("System.Collections.dll");
-    assert!(
-        collections.host_is_file(),
-        "no {} beside System.Runtime.dll",
-        collections.display()
-    );
-    let dlls = [runtime, collections];
+    let dlls = [
+        crate::common::ensure_system_runtime_dll(),
+        crate::common::ensure_netstandard_fsharp_core_dll(),
+    ];
+    for dll in &dlls {
+        let changed = crate::common::host_fs::metadata(dll)
+            .and_then(|meta| meta.modified())
+            .unwrap_or_else(|e| panic!("{}: {e}", dll.display()));
+        assert!(
+            changed + STAMP_RACY_WINDOW < SystemTime::now(),
+            "precondition: {} changed within the racy window, where the cache is bypassed",
+            dll.display()
+        );
+    }
     assert!(
         std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2),
         "precondition: two DLLs are projected by worker threads, which needs two cores"
@@ -82,12 +103,16 @@ fn a_warm_cache_serves_every_dll_on_both_build_branches() {
             assert_eq!(
                 reference.2,
                 set.len() as u64,
-                "a cacheless build opens each DLL once"
+                "a cacheless build reads each DLL once"
             );
-            assert_eq!(reference.1, set.to_vec(), "every pack DLL projects");
+            assert_eq!(reference.1, set.to_vec(), "every DLL projects");
             reference
         })
         .collect();
+    assert!(
+        !references[2].0.implicit_open_namespace_paths().is_empty(),
+        "precondition: FSharp.Core declares implicit opens"
+    );
 
     let tmp = tempfile::tempdir().unwrap();
     // Absent until the cold build's first write creates it.
@@ -96,33 +121,38 @@ fn a_warm_cache_serves_every_dll_on_both_build_branches() {
     assert_eq!(
         cold.2,
         dlls.len() as u64,
-        "the cold build opens each DLL once"
+        "the cold build reads each DLL once"
     );
+    let cached = entries(&dir);
     assert_eq!(
-        entries(&dir),
+        cached.len(),
         dlls.len(),
         "the cold build caches each DLL it projected"
     );
-    assert_eq!(contents(&cold.0), contents(&references[0].0));
+    assert!(contents(&cold.0) == contents(&references[0].0));
 
     for (set, reference) in sets.iter().zip(&references) {
         // A warm restart: a cache value of its own over the same directory.
         let warm = build(set, &AssemblyCache::at(dir.clone()));
-        assert_eq!(warm.2, 0, "a warm build of {set:?} opened a DLL");
+        assert_eq!(warm.2, 0, "a warm build of {set:?} read a DLL");
         assert_eq!(
             warm.1, reference.1,
             "a warm build of {set:?} kept other DLLs"
         );
         assert!(
             contents(&warm.0) == contents(&reference.0),
-            "a warm build of {set:?} built another env"
+            "a warm build of {set:?} built other entities or implicit opens"
+        );
+        assert_eq!(
+            entries(&dir),
+            cached,
+            "a warm build of {set:?} wrote an entry"
         );
     }
-    assert_eq!(entries(&dir), dlls.len(), "a warm build wrote an entry");
 }
 
-/// The `opens` of each [`ENV_RESOLUTION_EVENT`] reported on this thread: one
-/// per env built.
+/// The `opens` field of each [`ENV_RESOLUTION_EVENT`] reported on this
+/// thread: one per env built.
 #[derive(Clone, Default)]
 struct EnvOpens(Arc<Mutex<Vec<u64>>>);
 
@@ -169,10 +199,11 @@ impl tracing::Subscriber for EnvOpens {
 }
 
 /// One `SemanticState`'s build of `project`'s env through the cache at
-/// `cache_dir`: the env's type count, the build's time, the files its env
-/// resolution opened, and how many DLLs the env was built from (a DLL that
+/// `cache_dir`: the env's type count, the build's time, the `opens` its env
+/// resolution reports, and how many DLLs the env was built from (a DLL that
 /// does not project, such as one that is not a managed assembly, is left out
-/// of the env, and of the cache).
+/// of the env, and of the cache). The caller reads only the difference of two
+/// builds' `opens`, which the DLL reads the cache spares make up.
 fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, usize) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
@@ -203,7 +234,10 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, usize) {
         &target_framework,
         &workspace2,
     );
-    assert!(!retryable, "the env was built whole");
+    assert!(
+        !retryable,
+        "the env was not cached, so these DLLs may not be the ones it was built from"
+    );
     (len, ms, opens[0], kept.len())
 }
 
@@ -219,7 +253,7 @@ fn warm_restart_reads_cache_and_is_faster() {
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
     let (len_cold, cold_ms, opens_cold, kept) = build_env_len(&project, &cache_dir);
-    let cached = entries(&cache_dir);
+    let cached = entries(&cache_dir).len();
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
     let (len_warm, warm_ms, opens_warm, _) = build_env_len(&project, &cache_dir);
 
