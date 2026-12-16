@@ -11,3 +11,6 @@ test-support = []
 
 [dependencies]
 borzoi-cst.workspace = true
+
+[dev-dependencies]
+borzoi-oracle-harness.workspace = true

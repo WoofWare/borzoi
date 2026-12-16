@@ -84,6 +84,13 @@ line: the parser and the oracle are not given one set of symbols. The comparison
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained.
 
+The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
+the binding check to the printer's stack: each holder that checks a pattern
+binds no name twice (`LinearPat`, `Params`, `LetBang`) must take, on one
+stack, every position of a pattern nested in itself one level deeper than the
+printer survives there. The check keeps its own stack of steps, so the stack
+it needs does not grow with the pattern's depth.
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-print`, which runs only the
