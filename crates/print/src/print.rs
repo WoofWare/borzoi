@@ -1325,11 +1325,15 @@ mod tests {
         assert_eq!(let_x(name("x'")), "let x = (x')\n");
     }
 
-    /// Every name of one to three characters from a pool holding each side of
-    /// each character class of the plain shape `[A-Za-z_][A-Za-z0-9_']*`
-    /// (`A`–`Z` between `@` and `[`, `0`–`9` between `/` and `:`, and
-    /// non-ASCII letters) prints bare exactly when it has that shape and is
-    /// not a word F# reserves; and every reserved word prints quoted.
+    /// Every name of one to three characters from a pool holding each end of
+    /// each character class of the plain shape `[A-Za-z_][A-Za-z0-9_']*` and
+    /// a character past it where `Ident` takes one (`[` and `{` past the
+    /// letters, `/` and `:` around the digits, `DEL`, and non-ASCII letters)
+    /// prints bare exactly when it has that shape and is not in
+    /// [`crate::names::QUOTED_WORDS`]; and every word of that list, and every
+    /// reserved identifier `borzoi-cst`'s lexer lists, prints quoted. Which
+    /// words F# reserves is held to FCS by `borzoi-cst`'s `print_roundtrip`
+    /// tests.
     #[test]
     fn a_name_is_bare_exactly_when_it_has_the_plain_ascii_shape() {
         const POOL: &[char] = &[
@@ -1356,7 +1360,15 @@ mod tests {
                 .flat_map(|w| POOL.iter().map(move |c| format!("{w}{c}")))
                 .collect();
             for w in &words {
-                let Ok(ident) = Ident::new(w) else { continue };
+                let Ok(ident) = Ident::new(w) else {
+                    // The pool's only names `Ident` refuses are the wildcard
+                    // and the operator-like.
+                    assert!(
+                        w == "_" || w.chars().all(|c| matches!(c, '/' | ':')),
+                        "{w:?}"
+                    );
+                    continue;
+                };
                 let printed = file(vec![ModuleDecl::Let(
                     ModuleBindings::new(LetBindings::NonRec(Box::new(value(
                         "x",
@@ -1379,7 +1391,10 @@ mod tests {
             bare > 0 && quoted > 0 && quoted_after_a_plain_start > 0,
             "{bare} bare, {quoted} quoted, {quoted_after_a_plain_start} quoted after a plain start"
         );
-        for &word in crate::names::QUOTED_WORDS {
+        for &word in crate::names::QUOTED_WORDS
+            .iter()
+            .chain(borzoi_cst::lexer::RESERVED_IDENTS)
+        {
             assert_eq!(let_x(name(word)), format!("let x = (``{word}``)\n"));
         }
     }
@@ -1405,7 +1420,10 @@ mod tests {
         let mut chars = body.chars();
         let hex = |chars: &mut std::str::Chars<'_>, digits: usize| {
             let hex: String = chars.by_ref().take(digits).collect();
-            assert_eq!(hex.len(), digits, "{literal:?}");
+            assert!(
+                hex.len() == digits && hex.chars().all(|c| c.is_ascii_hexdigit()),
+                "{hex:?} in {literal:?}"
+            );
             char::from_u32(u32::from_str_radix(&hex, 16).expect("hex digits")).expect("a char")
         };
         while let Some(c) = chars.next() {
@@ -1748,6 +1766,56 @@ mod tests {
         assert_eq!(let_x(comprehension), "let x = ([do (u)])\n");
     }
 
+    /// Every list body of one to three expression statements, each `do u` or
+    /// `v`: it is a comprehension exactly when some statement is a bare `do`,
+    /// wherever it stands, and then prints one statement per line.
+    #[test]
+    fn a_list_body_is_a_comprehension_exactly_when_a_statement_is_a_bare_do() {
+        let statement = |is_do: bool| {
+            ListStmt::Expr(stmt_expr(if is_do {
+                Expr::Do(Box::new(name("u")))
+            } else {
+                name("v")
+            }))
+        };
+        let col = " ".repeat("let x = ([".len());
+        let mut shapes: Vec<Vec<bool>> = vec![Vec::new()];
+        for _ in 0..3 {
+            shapes = shapes
+                .iter()
+                .flat_map(|s| {
+                    [false, true].map(|d| {
+                        let mut s = s.clone();
+                        s.push(d);
+                        s
+                    })
+                })
+                .collect();
+            for shape in &shapes {
+                let (last, init) = shape.split_last().expect("one or more");
+                let body = CollectionComp {
+                    init: init.iter().map(|&d| ListItem::Stmt(statement(d))).collect(),
+                    last: statement(*last),
+                };
+                match crate::tree::ListComp::<DefaultVersion>::new(body) {
+                    Ok(comp) => {
+                        assert!(shape.contains(&true), "{shape:?} taken as a comprehension");
+                        let lines: Vec<&str> = shape
+                            .iter()
+                            .map(|&d| if d { "do (u)" } else { "v" })
+                            .collect();
+                        assert_eq!(
+                            let_x(Expr::List(Some(Box::new(ListBody::Comp(comp))))),
+                            format!("let x = ([{}])\n", lines.join(&format!("\n{col}"))),
+                            "{shape:?}"
+                        );
+                    }
+                    Err(_) => assert!(!shape.contains(&true), "{shape:?} refused"),
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_statements_later_parts_start_lines_in_its_column() {
         let inner_if = Stmt::IfThenElse {
@@ -1818,6 +1886,212 @@ mod tests {
             format!("{head} let y = (1)\n{col}     if (d) then return (a) }})\n")
         );
         assert_eq!(with_else(ret("e")), format!("{head} return (e) }})\n"));
+    }
+
+    /// One statement of each kind a builder's body holds, `if` the only one
+    /// without an `else`, and which kind each is: `index` matches on every
+    /// kind, so the compiler holds the list to the enum.
+    fn one_of_each_statement() -> Vec<Stmt> {
+        let clauses = || {
+            Vec1::new(
+                crate::tree::CompClause::<DefaultVersion, InBuilder> {
+                    pat: LinearPat::new(Pat::Name(LongIdent::single(id("p")))).unwrap(),
+                    guard: None,
+                    body: ret("a"),
+                },
+                Vec::new(),
+            )
+        };
+        let body = || Box::new(ret("a"));
+        let statements = vec![
+            Stmt::Expr(stmt_expr(name("e"))),
+            Stmt::DoBang {
+                gate: Available,
+                expr: name("e"),
+            },
+            Stmt::Return {
+                gate: Available,
+                expr: name("e"),
+            },
+            Stmt::ReturnFrom {
+                gate: Available,
+                expr: name("e"),
+            },
+            Stmt::Yield(name("e")),
+            Stmt::YieldFrom(name("e")),
+            Stmt::IfThenElse {
+                cond: name("d"),
+                then_branch: body(),
+                else_branch: None,
+            },
+            Stmt::Match {
+                scrutinee: name("e"),
+                clauses: clauses(),
+            },
+            Stmt::MatchBang {
+                gate: Available,
+                scrutinee: name("e"),
+                clauses: clauses(),
+            },
+            Stmt::While {
+                cond: name("e"),
+                body: body(),
+            },
+            Stmt::WhileBang {
+                gate: Available,
+                bang: Available,
+                cond: name("e"),
+                body: body(),
+            },
+            Stmt::For {
+                var: id("i"),
+                from: name("e"),
+                direction: crate::tree::ForDirection::To,
+                to: name("e"),
+                body: body(),
+            },
+            Stmt::ForEach {
+                pat: LinearPat::new(Pat::Name(LongIdent::single(id("i")))).unwrap(),
+                source: ForSource::Expr(name("e")),
+                body: body(),
+            },
+            Stmt::TryWith {
+                gate: Available,
+                body: body(),
+                clauses: clauses(),
+            },
+            Stmt::TryFinally {
+                body: body(),
+                finally: name("e"),
+            },
+        ];
+        fn index(s: &Stmt) -> usize {
+            match s {
+                Stmt::Expr(_) => 0,
+                Stmt::DoBang { .. } => 1,
+                Stmt::Return { .. } => 2,
+                Stmt::ReturnFrom { .. } => 3,
+                Stmt::Yield(_) => 4,
+                Stmt::YieldFrom(_) => 5,
+                Stmt::IfThenElse { .. } => 6,
+                Stmt::Match { .. } => 7,
+                Stmt::MatchBang { .. } => 8,
+                Stmt::While { .. } => 9,
+                Stmt::WhileBang { .. } => 10,
+                Stmt::For { .. } => 11,
+                Stmt::ForEach { .. } => 12,
+                Stmt::TryWith { .. } => 13,
+                Stmt::TryFinally { .. } => 14,
+            }
+        }
+        let indices: Vec<usize> = statements.iter().map(index).collect();
+        assert_eq!(
+            indices,
+            (0..15).collect::<Vec<_>>(),
+            "one statement of each kind"
+        );
+        statements
+    }
+
+    /// One item of each kind that binds rather than states.
+    fn one_of_each_binding() -> Vec<CompItem> {
+        let items = vec![
+            CompItem::Let(
+                crate::tree::LocalBindings::new(LetBindings::NonRec(Box::new(value(
+                    "y",
+                    name("e"),
+                ))))
+                .unwrap(),
+            ),
+            CompItem::Use(crate::tree::UseBinding {
+                name: crate::tree::UseName::Named(ValueName::Ident(id("y"))),
+                value: name("e"),
+            }),
+            CompItem::LetBang(
+                LetBang::new(
+                    Available,
+                    Pat::Name(LongIdent::single(id("y"))),
+                    name("e"),
+                    Vec::new(),
+                )
+                .unwrap(),
+            ),
+            CompItem::UseBang(crate::tree::UseBang {
+                gate: Available,
+                name: crate::tree::UseName::Named(ValueName::Ident(id("y"))),
+                value: name("e"),
+            }),
+        ];
+        let kinds: Vec<usize> = items
+            .iter()
+            .map(|item| match item {
+                CompItem::Stmt(_) => 0,
+                CompItem::Let(_) => 1,
+                CompItem::Use(_) => 2,
+                CompItem::LetBang(_) => 3,
+                CompItem::UseBang(_) => 4,
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            (1..5).collect::<Vec<_>>(),
+            "one binding of each kind"
+        );
+        items
+    }
+
+    /// For each kind of item first in an `else` branch, the branch's only
+    /// statement or the first of two: the `else` ends its line exactly when
+    /// that item is an `if` statement, and is otherwise followed by a space
+    /// and the item.
+    #[test]
+    fn an_else_ends_its_line_before_an_if_and_no_other_first_item() {
+        let col = " ".repeat("let x = (async { ".len());
+        let else_line = format!("\n{col}else");
+        let check = |branch: Comp, is_if: bool| {
+            let printed = let_x(computation(Comp::stmt(Stmt::IfThenElse {
+                cond: name("c"),
+                then_branch: Box::new(ret("b")),
+                else_branch: Some(Box::new(branch)),
+            })));
+            let at = printed.find(&else_line).expect("an `else`") + else_line.len();
+            let after = &printed[at..];
+            if is_if {
+                assert!(after.starts_with(&format!("\n{col}  if ")), "{printed:?}");
+            } else {
+                assert!(
+                    after.starts_with(' ') && !after.starts_with(" if "),
+                    "{printed:?}"
+                );
+            }
+        };
+        for s in one_of_each_statement() {
+            let is_if = matches!(s, Stmt::IfThenElse { .. });
+            check(Comp::stmt(s.clone()), is_if);
+            check(
+                Comp {
+                    init: vec![CompItem::Stmt(s)],
+                    last: Stmt::Return {
+                        gate: Available,
+                        expr: name("e"),
+                    },
+                },
+                is_if,
+            );
+        }
+        for item in one_of_each_binding() {
+            check(
+                Comp {
+                    init: vec![item],
+                    last: Stmt::IfThenElse {
+                        cond: name("d"),
+                        then_branch: Box::new(ret("a")),
+                        else_branch: None,
+                    },
+                },
+                false,
+            );
+        }
     }
 
     /// Each `|` clause, `with` and `finally` starts a line in its statement's
@@ -2075,6 +2349,10 @@ mod tests {
             .expect("the drop does not overflow");
     }
 
+    /// What `Printer::scanned` meters, the text since the last count, adds up
+    /// to no more than the output. The meter sees that slice only: a scan of
+    /// anything else that gives the same column is invisible to it, and a
+    /// count from anywhere but the start of the line fails `let_x`.
     #[test]
     fn the_column_is_counted_once_per_character() {
         // Each computation asks for its column, on one ever longer line.
