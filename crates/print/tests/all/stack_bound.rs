@@ -12,6 +12,11 @@
 //! pattern on the same stack. Each run is in a child copy of this binary
 //! ([`stack_probe`]), since an overflow aborts the process.
 //!
+//! How much stack a walk needs a level depends on how the binary was built,
+//! and the printer's frames shrink more under optimisation than a walk's
+//! that carries less. The claim is of both builds: run the group with
+//! `--release` as well after a change to a walk over a pattern.
+//!
 //! A check that stopped near the top would survive any stack, so the innermost
 //! pattern is `(x, x)` and the holder must refuse it wherever the check reads
 //! that position. The printer prints the same nest around `(x, y)`.
@@ -21,8 +26,8 @@ use borzoi_oracle_harness::stack_probe::{self, Outcome};
 use borzoi_print::names::{Ident, LongIdent, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AliasPat, AndBang, AsAlias, Binding, BindingHead, Expr, ImplFile, InBuilder, LetBindings,
-    ModuleBindings, ModuleDecl, ModuleDecls, Type,
+    AliasPat, AndBang, AsAlias, Binding, BindingHead, Const, Expr, ImplFile, InBuilder,
+    LetBindings, ModuleBindings, ModuleDecl, ModuleDecls, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Available, DefaultVersion};
@@ -91,7 +96,8 @@ const SHAPES: &[Shape] = &[
 
 /// The positions of `pat` that hold a pattern. The match names every
 /// variant, so a new one does not compile until its positions are here, and
-/// [`every_position_is_a_shape`] holds [`SHAPES`] to them.
+/// [`the_shapes_are_every_position_of_every_variant`] holds [`SHAPES`] to
+/// them.
 fn positions(pat: &Pat) -> &'static [Shape] {
     match pat {
         Pat::Wildcard | Pat::Name(_) | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => &[],
@@ -175,23 +181,74 @@ impl Shape {
     }
 }
 
+/// A pattern of the variant after `pat`'s, the first variant's after no
+/// pattern, and `None` after the last. The match names every variant, so a
+/// new one does not compile until it is in the chain. The chain is an
+/// inventory of the variants that [`SHAPES`] is not written from.
+fn variant_after(pat: Option<&Pat>) -> Option<Pat> {
+    let two = || Vec2::new(Pat::Wildcard, Pat::Wildcard, Vec::new());
+    let boxed = || Box::new(Pat::Wildcard);
+    let int = || Type::Name(LongIdent::single(id("int")));
+    Some(match pat {
+        None => Pat::Wildcard,
+        Some(Pat::Wildcard) => var("x"),
+        Some(Pat::Name(_)) => Pat::Ctor {
+            name: LongIdent::single(id("Some")),
+            args: Vec1::new(Pat::Wildcard, Vec::new()),
+        },
+        Some(Pat::Ctor { .. }) => Pat::Const(Const::Unit),
+        Some(Pat::Const(_)) => Pat::Null,
+        Some(Pat::Null) => Pat::Tuple(two()),
+        Some(Pat::Tuple(_)) => Pat::List(Vec::new()),
+        Some(Pat::List(_)) => Pat::Array(Vec::new()),
+        Some(Pat::Array(_)) => Pat::Cons {
+            head: boxed(),
+            tail: boxed(),
+        },
+        Some(Pat::Cons { .. }) => Pat::Typed {
+            pat: boxed(),
+            ty: int(),
+        },
+        Some(Pat::Typed { .. }) => Pat::As {
+            pat: boxed(),
+            alias: AsAlias::Var(VarName::new(id("a")).expect("a variable")),
+        },
+        Some(Pat::As { .. }) => Pat::Or(boxed(), boxed()),
+        Some(Pat::Or(..)) => Pat::Ands(two()),
+        Some(Pat::Ands(_)) => Pat::Record(Vec1::new(
+            (LongIdent::single(id("F")), Pat::Wildcard),
+            Vec::new(),
+        )),
+        Some(Pat::Record(_)) => Pat::IsInst(int()),
+        Some(Pat::IsInst(_)) => return None,
+    })
+}
+
 #[test]
-fn every_position_is_a_shape() {
-    let mut found: Vec<Shape> = Vec::new();
+fn the_shapes_are_every_position_of_every_variant() {
+    let mut inventory: Vec<Shape> = Vec::new();
+    let mut variants = Vec::new();
+    let mut pat = variant_after(None);
+    while let Some(specimen) = pat {
+        let variant = std::mem::discriminant(&specimen);
+        assert!(
+            !variants.contains(&variant),
+            "the chain repeats {specimen:?}"
+        );
+        variants.push(variant);
+        inventory.extend(positions(&specimen));
+        pat = variant_after(Some(&specimen));
+    }
+    let by_name = |shapes: &[Shape]| {
+        let mut names: Vec<String> = shapes.iter().map(|shape| format!("{shape:?}")).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(by_name(SHAPES), by_name(&inventory));
     for &shape in SHAPES {
         let around = positions(&shape.around(Pat::Wildcard, 0));
         assert!(around.contains(&shape), "{shape:?} is not among {around:?}");
-        for position in around {
-            if !found.contains(position) {
-                found.push(*position);
-            }
-        }
     }
-    assert_eq!(found.len(), SHAPES.len(), "{found:?}");
-    assert!(
-        found.iter().all(|shape| SHAPES.contains(shape)),
-        "{found:?}"
-    );
 }
 
 /// A holder whose constructor runs the binding check, and where in it the
