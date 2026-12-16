@@ -1,0 +1,942 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-cst --test all print_roundtrip::corpus:: -- --ignored
+src/Compiler/Service/ServiceConstants.fs	same
+src/Compiler/Utilities/RidHelpers.fs	same
+src/Compiler/Utilities/XmlAdapters.fs	same
+src/Compiler/Utilities/ildiag.fs	differ uses definitions binders exprs calls
+src/Compiler/Utilities/rational.fs	printing-errors FS0001
+src/Microsoft.FSharp.Compiler/Program.fs	same
+tests/EndToEndBuildTests/BasicProvider/BasicProvider.Tests/Program.fs	same
+tests/EndToEndBuildTests/ComboProvider/ComboProvider.Tests/Program.fs	same
+tests/EndToEndBuildTests/DesignTimeProviderPackaging/Host/Library.fs	same
+tests/EndToEndBuildTests/DesignTimeProviderPackaging/PlainLib/Library.fs	same
+tests/EndToEndBuildTests/DesignTimeProviderPackaging/Provider/Library.fs	same
+tests/EndToEndBuildTests/DesignTimeProviderPackaging/RedirectLib/Library.fs	same
+tests/EndToEndBuildTests/MultithreadedTasks/check.fsx	differ exprs
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/checked01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/unchecked01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/checked/unrecogarg.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/codepage/E_InvalidArgument.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/codepage/Zero.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/pathmapRequiresPortablePdb.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/determinism/pathmapValid.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/dumpAllCommandLineOptions/dummy.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/dumpAllCommandLineOptions/dummy.fsx	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/flaterrors/E_MultiLine04.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/gccerrors/gccerrors01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/nologo/dummy.fsx	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_02.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_03.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_04.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_05.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_06.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_07.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_08.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_09.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_10.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_11.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_12.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_13.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_15.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/platform/error_16.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/staticlink/E_StaticLinkingErrorDLL.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tailcalls/tailcalls01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/times/error_01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/times/error_02.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/times/error_03.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize01.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/tokenize/tokenize02.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn40.fs	same
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warn/warn_level0.fs	differ warnings(-FS3520)
+tests/FSharp.Compiler.ComponentTests/CompilerOptions/fsc/warnon/warnon01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/AttributeUsage/CLIMutableAttribute01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/ParamArrayAttrUsage.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/CompilingToALibrary01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/CompilingToAModule01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/E_oninvalidlanguageelement001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointInLastModuleInsideMultipleNamespace.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointModuleInNamespace.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointMultipleModules.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/W_NoEntryPointTypeInNamespace.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/behavior001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/entrypointandFSI02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/entrypointfunctionnotmain001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/EntryPoint/noarguments001.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/Events/Basic/Regression02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/ActiveRecognizer.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/AddMessageProperty.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/CatchWOTypecheck01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/EqualAndBoxing01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/GeneratedTypeNameNoClash01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/LegalExceptionNames.fsx	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ExceptionDefinitions/PatternMatch_SampleCodeFromSpec01.fsx	differ exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/OpenNestedModule01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ImportDeclarations/openDU.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/SanityCheck.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/parameterizedActivePattern.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/ActivePatternBindings/partialActivePattern.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/AsPat01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/AsPat02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_Literals02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/E_Literals03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/ManyLetBindings.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/Pathological02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/RecursiveBindingGroup.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/SanityCheck.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/LetBindings/Basic/W_DoBindingsNotUnit02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/MemberDefinitions/OverloadingMembers/MethodOverloadUnambiguous.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/AutoOpen01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/AutoOpen03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/DefineModule01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/E_ModuleWithSameNameInNamespace02a.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/E_ModuleWithSameNameInNamespace02b.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/FullyQualify01.fs	differ uses binders
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/LibFoo1.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/LibFoo2.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleAbbreviationWithModule01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleSuffix02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleSuffix03Lib.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleWithExpression01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/ModuleWithExpression02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Module_internal01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Production_ExceptionDefinition.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Production_ImportDeclaration.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Production_LetBindings_Binding.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Production_LetBindings_SideEff.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ModuleDefinitions/Production_ModuleAbbreviation.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01a.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/NamespaceDeclGroups/E_BeginWithNamespace01b.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/OperatorNames/AstrSymbOper01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/OperatorNames/Atat.fsx	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/OperatorNames/RefAssignment01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/ExclamationMark02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/AbbreviatedTypeSameAsValueId.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/Identity01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/PrivateTypeAbbreviation01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/TypeAbbreviations/ReorderingTypeVariables01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/ValueRestriction/TypeInferenceVariable01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressions/Assertion/Assert_false.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ApplicationExpressions/Assertion/Assert_true.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/AmbigLetBinding.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/W_TypeInferforGenericType.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/BindingExpressions/in04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/bool.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/byte.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/char.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/double.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/float.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/float32.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/int.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/int16.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/int32.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/int64.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/nativenint.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/sbyte.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/single.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/string.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/uint16.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/uint32.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/uint64.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/unativenint.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ConstantExpressions/unit.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/LiteralNull01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_Function01.fs	differ definitions
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_PatternMatchingCounterExample01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_PatternMatchingCounterExample02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/PatternMatching/W_PatternMatchingCounterExample03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/SequenceIteration/SequenceIteration01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/SequenceIteration/W_IncompleteMatchFor01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/SimpleFor/Downto01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/SimpleFor/ForWithUppercaseIdentifier01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/TryFinally/TryFinallyInSequence01.fs	differ uses definitions binders exprs calls
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/TryFinally/W-TryFinallyNotUnit.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/TryWith/TryWith01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/TryWith/TryWith02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/E_rigidtypeannotation02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/RigidTypeAnnotation_null01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ControlFlowExpressions/Type-relatedExpressions/rigidtypeannotation01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/Capacity01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MinMaxValuesInLoop01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/ComputationExpressions/MinMaxValuesInLoop02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionAsTopLevelLet01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionWithinTopLevelLet01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/FunctionsDefinedOutsideQuery01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/MatchInQuery01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/MatchInQuery02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/WhereRequiresParens01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/QueryExpressions/YieldOrSelect01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/RangeExpressions/FloatingPointRangeExp01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/RangeExpressions/W-FloatingPointRangeExp01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/CodeDisposalInMatch01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/IfThenElse04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/IfThenElse05.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/IfThenElse06.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/IfThenElse07.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/ReallyLongArray01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/W_IfThenElse01_v47.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/W_IfThenElse02_v47.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/W_IfThenElse03_v47.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/YieldInsideFlowControl.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/final_yield_bang_keyword_01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/final_yield_dash_gt_01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/final_yield_keyword_01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/tailcalls01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/SequenceExpressions/tailcalls02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/EqualityDifferentRuntimeType01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/Tuples01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/DataExpressions/TupleExpressions/Tuples02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Baselines/QuoteUtils.fs	differ binders exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/Expressions/ExpressionQuotations/Regressions/QuotationRegressions02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/Legacy/Test27.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test09.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test18.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test19.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Attributes/New/Test27.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Arrays.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Comparison01.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/EqualOnTuples01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Equality01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Exceptions.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Hashing01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Lists.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Options.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Sample_Records.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Sample_Tuples.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/GeneratedEqualityHashingComparison/Basic/Unions.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/ByrefSafetyAnalysis/Prelude.fs	differ warnings(+FS3370) exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalization/E_DynamicTypeTestOverFreeArg01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/Generalization/GenGroup01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/Module01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/AutoOpen/type_abbreviation01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/Misc/RecordInference01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnDiscriminatedUnion.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnRecord.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/NameResolution/RequireQualifiedAccess/OnUnionWithCaseOfSameName.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveValueDeclarations01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/CheckWarningsWhenVariablesInstantiatedToInt.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/CheckWarningsWhenVariablesInstantiatedToString.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/W_GenericConstrained01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/HashLight/IndentationWithComputationExpression01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/LexicalFiltering/OffsideExceptions/InfixTokenPlusOne.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/MemberDeclarations/dummy.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/ObjectOrientedTypeDefinitions/ClassTypes/ValueRestriction/TypeInferenceVariable01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/And/andPattern04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Array/TrailingSemi01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Array/arrayMatch01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Array/arrayMatch02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Array/arrayMatch03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/As/asPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/As/asPattern02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/ConsList/OutsideMatch01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/ConsList/consPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/ArrayTypeTest01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/E_DynamicTest02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/Regression02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/TwoAtOnce01.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/W_RedundantPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/dynamicTypeTest04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/DynamicTypeTest/genericType01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/E_CounterExample01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/W_whenGuards01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/patterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/patterns02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuards01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuards02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuardss01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Expression/whenGuardss02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingBindsValue.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingLocalScope.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingTuplePattern.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternInLetBindingWithGenericRhs.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternOutsideMatch02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ActivePatternUnconstrained01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/AsHighOrderFunc01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/MultiActivePatterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/NamedLiteral01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/NamedLiteral02.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/ParameterizedPartialActivePattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/PartialActivePatternInLetBinding.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/RecursiveActivePats.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns07.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/activePatterns08.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Named/discUnion02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Null/matchNull01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/recordPatterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/recordPatterns02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/structRecordPatterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Record/structRecordPatterns02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/CodeGenReg01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_constPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_namedLiberal01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/MatchFailureExn01.fs	differ uses binders
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture01.fs	printing-errors FS0001
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/W_BindCapitalIdent.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns05.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns06.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns07.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns08.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns09.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns10.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns11.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns12.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns13.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns14.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns17.fs	differ definitions
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns18.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns19.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns20.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/DiffAssembly.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/FullyQualify01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/MatchLiteral01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/MatchNaN.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/matchConst01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/matchConst02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/matchConst03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/matchConst04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_bool.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_byte.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_char.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_double.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_float32.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_int.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_int16.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_int64.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_nativenint.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_sbyte.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_string.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_uint16.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_uint32.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_uint64.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_unativenint.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/SimpleConstant/type_unit.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/SimpleTuples01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_IncompleteMatches01.fs	differ uses definitions binders exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_RedundantPattern01.fs	differ uses definitions binders exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/W_RedundantPattern02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern05.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern06.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern07.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern08.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern09.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern10.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/UpperUnionCasePattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/UpperUnionCasePattern02.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/unionPattern01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/unionPattern02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/unionPattern03.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/unionPattern04.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Wildcard/wildCardPatterns01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/TypeForwarding/NegativeCases/Cycle_Dummy.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/BigRecord01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/E_RecordsNotNull02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/E_Scoping02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/EqualAndBoxing01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/FieldBindingAfterWith01a.fs	differ binders exprs calls
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/FieldBindingAfterWith01b.fs	differ binders exprs calls
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/FullyQualify01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/ImplicitEquals01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning01.fs	differ binders exprs calls
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/RecordCloning03.fs	differ binders exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/SampleFromSpec03.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/Scoping04.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning01.fs	differ binders exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/StructRecordCloning03.fs	differ binders exprs
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/Syntax01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/TypeInference01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/TypeInference02.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/RecordTypes/UnitType01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/TypeConstraints/LogicalPropertiesOfTypes/TypeWithNullLiteral_NetRef.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/DispatchSlot_Equals01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/DispatchSlot_GetHashCode.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/EqualAndBoxing01.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Interface_IComparable.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Parenthesis01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/Parenthesis02.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/UnionCaseProduction01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/UnionCasesProduction01.fsx	same
+tests/FSharp.Compiler.ComponentTests/Conformance/Types/UnionTypes/UnionsNotNull02.fs	same
+tests/FSharp.Compiler.ComponentTests/Conformance/UnitsOfMeasure/Diagnostics/W_UnitOfMeasureCodeLessGeneric01.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest1.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest2.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest3.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest4.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest5.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/AsyncExpressionStepping/AsyncExpressionSteppingTest6.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember02a.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember03a.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/CCtorDUWithMember/CCtorDUWithMember04a.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/CompiledNameAttribute/CompiledNameAttribute01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/CompiledNameAttribute/CompiledNameAttribute03.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/ForXInArray_ToArray.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/ForXInArray_ToList.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/ForXInList_ToArray.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/ForXInList_ToList.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/ForXInSeq_ToArray.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/ForXInSeq_ToList.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/Int32RangeArrays.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/Int32RangeLists.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/UInt64RangeArrays.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ComputedCollections/UInt64RangeLists.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/DebugPointsOnStack/DebugPointInOperandPosition.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnArray01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnList01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachOnString01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepByte.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepChar.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepInt16.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepInt32.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepInt64.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepIntPtr.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepSByte.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUInt16.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUInt32.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUInt64.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForEachRangeStepUIntPtr.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForLoop01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForLoop02.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable01.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable02.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/NoIEnumerable03.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GeneratedIterators/GenIter01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GeneratedIterators/GenIter02.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GeneratedIterators/GenIter03.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GeneratedIterators/GenIter04.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare01.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare02.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare03.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare04.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare05.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare06.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare07.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare08.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare09.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare10.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Compare11.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals01.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals02.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals03.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals04.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals05.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals06.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals07.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals08.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals09.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals11.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals12.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals14.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals15.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals17.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals18.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals20.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Equals21.fsx	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash01.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash02.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash03.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash04.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash05.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash06.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash07.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash08.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash09.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash10.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash11.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/GenericComparison/Hash12.fsx	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison02.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison03.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison04.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison05.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/EmptyStringPattern.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Match01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_CapturedEnv.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/StructUnion01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping02.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping03.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping04.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping05.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping06.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/EntryPoint01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/EqualsOnUnions01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/GeneralizationOnUnions01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/IfThenElse01.fs	differ uses definitions binders exprs calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Int64.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/LetIfThenElse01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/ModuleWithExpression01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/NoBoxingOnDispose01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/Seq_for_all01.fs	differ binders exprs
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Misc/TryWith_NoFilterBlocks01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Nullness/CustomPipe.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/AssemblyNameForDll.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/AssemblyNameForExe.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/PlatformedDll.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Platform/PlatformedExe.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest02.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest03.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest04.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest05.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest06.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionStepping/SeqExpressionSteppingTest07.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionTailCalls/SeqExpressionTailCalls01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SeqExpressionTailCalls/SeqExpressionTailCalls02.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/StaticInit/LetBinding01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/StaticInit/StaticInit_Module01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/StaticOptimizations/String_SignedIntegralTypes.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch02.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch03.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch04.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch05.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch06.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch07.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch08.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/SteppingMatch/SteppingMatch09.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/FunctionArity01.fs	differ uses definitions binders exprs
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Structure/LocalTypeFunctionInIf.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction02.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction03.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction03b.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction03c.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction04.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction05.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction06.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction07.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction08.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction09.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction09b.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction09b1.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction09b2.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction09b3.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction09b4.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction10.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction11.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction12.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction13.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction14.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction15.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction16.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction17.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction18.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction21.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22b.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22c.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22d.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22e.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22f.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22g.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/TestFunction22h.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/EmittedIL/TestFunctions/Verify13043.fs	differ uses
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple01.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple02.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple03.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple04.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple05.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple06.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple07.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/Tuple08.fs	same
+tests/FSharp.Compiler.ComponentTests/EmittedIL/Tuples/TupleMonster.fs	same
+tests/FSharp.Compiler.ComponentTests/Globalization/RightToLeft.fs	same
+tests/FSharp.Compiler.ComponentTests/Globalization/Surrogates.fs	same
+tests/FSharp.Compiler.ComponentTests/Globalization/Tamil.fs	same
+tests/FSharp.Compiler.ComponentTests/Globalization/TurkishI.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/Globalization/gb18030.fs	same
+tests/FSharp.Compiler.ComponentTests/Globalization/utf16.fs	same
+tests/FSharp.Compiler.ComponentTests/Globalization/utf8.fs	same
+tests/FSharp.Compiler.ComponentTests/InteractiveSession/ErrorTestCases/E_ErrorRanges01.fs	same
+tests/FSharp.Compiler.ComponentTests/Language/Nullness/micro.fs	same
+tests/FSharp.Compiler.ComponentTests/Miscellaneous/ReallyLongList01.fs	same
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module.fsx	same
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module_in_namespace.fsx	same
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/recursive_nested_module.fsx	same
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/type_alias_primitives.fsx	same
+tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/union_with_function_type.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/flaterrors/E_MultiLine04.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/E_optimizeOMinus.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/E_optimizeOPlus.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/CompilerOptions/fsc/optimize/optimize01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/ObjectConstructors/WarningforLessGenericthanIndicated.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/DeclarationElements/P-invokeDeclarations/ComVisible01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_AnonModule01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_LastFileDllCantBeAnona.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_LastFileDllCantBeAnonb.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NamespaceAndModule02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec01a.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/E_NoNamespaceModuleDec02a.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/HashDirectives03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/LastFileExeCanBeAnona.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/LastFileExeCanBeAnonb.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningForOneCompiland.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/basic/NoWarningWithModNS01a.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/AsPrefix.fsx	printing-errors FS0039
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/ImplementationFilesAndSignatureFiles/NamespacesFragmentsAndImplementationFiles/global/InNamespaceByItself.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/DontEscapeCommentFromString01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString001.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString002.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString003.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/embeddedString004.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle001.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle002.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested001.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested002.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested003.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested004.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested005.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/star01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/star03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/ConditionalCompilation01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/ExtendedIfGrammar.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InComment01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InStringLiteral01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InStringLiteral03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/OCaml01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn01.fs	differ warnings(+FS0044)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn01.fsx	differ warnings(+FS0044)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn02.fsx	differ warnings(+FS0044)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn_many.fs	differ warnings(+FS0044)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn_one.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/E_ReservedIdentKeywords.fs	differ warnings(-FS0046)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/ValidIdentifier02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/IdentifiersAndKeywords/W_ReservedWord01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/NumericLiterals/casingBin.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/NumericLiterals/casingHex.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/NumericLiterals/casingIEEE-lf-LF01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/NumericLiterals/casingIEEE-lf-LF02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/NumericLiterals/casingOct.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/Backslash01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/Backslash02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/ByteChars01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/CharLiterals01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/CharLiterals02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/CharLiterals03.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/TripleQuote.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/TripleQuoteString01.fs	differ exprs
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/TripleQuoteStringInFSI01.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/TripleQuoteStringInFSI02.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/StringsAndCharacters/UnicodeString03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedCurly01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedCurly02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicKeywords/GreaterThanClosedCurly03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/SymbolicOperators/GreaterThanDotParen01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Whitespace/WhiteSpace01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/Basic/ByExample/BasicCheck01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/Basic/OffsideExceptions/Offside01a.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/Basic/OffsideExceptions/Offside01b.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HashLight/default_in_fsi01.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HashLight/default_in_fsi02.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalFiltering/HighPrecedenceApplication/BasicCheck02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/DisposeOnSprintfA.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsOfMeasuresGenericSignature01.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/UnitsOfMeasuresGenericSignature02.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Printing/VariantTypes01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/Signatures/SignatureConformance/Literal01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/TypesAndTypeConstraints/TypeParameterDefinitions/BasicTypeParam01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_FailwithRedundantArgs.fs	differ warnings(-FS3189) uses definitions binders
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_FailwithfRedundantArgs.fs	differ warnings(-FS3189) uses definitions binders exprs
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_InvalidOpRedundantArgs.fs	differ warnings(-FS3189)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_LowercaseLiteralIgnored.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_LowercaseLiteralNotIgnored.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_Multiline02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NoValueHasBeenCopiedWarning.fs	differ warnings(+FS0064)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/W_NullArgRedundantArgs.fs	differ warnings(-FS3189)
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/General/X-DontWarnOnImplicitModule01.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/fileModuleImpl03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/NONTERM/fileModuleImpl03b.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/IncompleteMatchInAsync01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingIgnore.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingReturnBangForLoop01.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingReturnBangForLoop02.fs	differ uses definitions binders calls
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefinesCompiled.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefinesInteractive.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/E_ErrorRanges01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/FieldName_record.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/LoadFile01.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/LoadFile02.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/LoadOrderOfExecution1.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/ReferenceFullPathGenTest.fsx	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/lib.fs	differ uses definitions binders
+tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/FileWithSameNameDiffExt.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Misc/Parsing02.fs	same
+tests/benchmarks/FSharp.Benchmarks.Common/Categories.fs	same
+tests/fsharp/core/fileorder/libfile1.fs	same
+tests/fsharp/core/fsi-reload/a1.fs	same
+tests/fsharp/core/fsi-reload/b1.fs	same
+tests/fsharp/core/large/lists/LargeList-500.fs	same
+tests/fsharp/core/lift/test.fsx	differ uses definitions binders exprs calls
+tests/fsharp/core/load-script/1.fsx	same
+tests/fsharp/core/math/numbers/test.fsx	printing-errors FS0001
+tests/fsharp/core/nested/test.fsx	differ uses definitions binders calls
+tests/fsharp/core/reflect/test.fs	same
+tests/fsharp/core/refnormalization/DependentAssembly.fs	same
+tests/fsharp/core/samename/folder1/a.fs	same
+tests/fsharp/core/samename/folder1/b.fs	same
+tests/fsharp/core/samename/folder2/a.fs	same
+tests/fsharp/core/samename/folder2/b.fs	same
+tests/fsharp/core/signedtests/test.fs	same
+tests/fsharp/core/span/common-pre.fsx	same
+tests/fsharp/core/tlr/test.fsx	differ uses definitions binders exprs calls
+tests/fsharp/core/topinit/flag_deterministic_init1.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init10.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init11.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init12.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init13.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init14.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init15.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init16.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init17.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init18.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init19.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init2.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init20.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init21.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init22.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init23.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init24.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init25.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init26.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init27.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init28.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init29.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init3.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init30.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init31.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init32.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init33.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init34.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init35.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init36.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init37.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init38.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init39.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init4.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init40.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init41.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init42.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init43.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init44.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init45.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init46.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init47.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init48.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init49.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init5.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init50.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init51.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init52.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init53.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init54.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init55.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init56.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init57.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init58.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init59.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init6.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init60.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init61.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init62.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init63.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init64.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init65.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init66.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init67.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init68.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init69.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init7.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init70.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init71.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init72.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init73.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init74.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init75.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init76.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init77.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init78.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init79.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init8.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init80.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init81.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init82.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init83.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init84.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init85.fs	same
+tests/fsharp/core/topinit/flag_deterministic_init9.fs	same
+tests/fsharp/core/topinit/generate.fsx	differ uses definitions binders exprs calls
+tests/fsharp/core/unicode/kanji-unicode-utf8-nosig-codepage-65001.fs	differ exprs
+tests/fsharp/core/unicode/kanji-unicode-utf8-withsig-codepage-65001.fs	differ exprs
+tests/fsharp/regression/literal-value-bug-1/test.fs	same
+tests/fsharp/typecheck/sigs/neg107-pre.fsx	same
+tests/fsharp/typecheck/sigs/neg42.fs	same
+tests/fsharp/typecheck/sigs/pos06.fs	same
+tests/fsharp/typecheck/sigs/pos1281.fs	same
+tests/fsharp/typecheck/sigs/pos18.fs	printing-errors FS0039
+tests/fsharp/typecheck/sigs/pos19.fs	printing-errors FS0039
+tests/fsharp/typecheck/sigs/pos25.fs	same
+tests/fsharp/typecheck/sigs/pos26.fs	same
+tests/fsharp/typecheck/sigs/pos27.fs	same
+tests/fsharp/typecheck/sigs/pos29.fs	same
+tests/fsharp/typecheck/sigs/pos3294.fs	same
+tests/fsharp/typecheck/sigs/pos33.fs	same
+tests/fsharp/typecheck/sigs/pos41.fs	differ uses definitions binders
+tests/service/data/SyntaxTree/Binding/ColonBeforeReturnTypeIsPartOfTrivia.fs	same
+tests/service/data/SyntaxTree/Binding/ConditionalDirectiveAroundInlineKeyword.fs	same
+tests/service/data/SyntaxTree/Binding/InlineKeywordInBinding.fs	same
+tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInLocalLetBinding.fs	same
+tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInLocalLetBindingTyped.fs	same
+tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInSynModuleDeclLetBinding.fs	same
+tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInSynModuleDeclLetBindingTyped.fs	same
+tests/service/data/SyntaxTree/Binding/RangeOfLetKeywordShouldBePresentInSynModuleDeclLetBinding.fs	same
+tests/service/data/SyntaxTree/Binding/TupleReturnTypeOfBindingShouldContainStars.fs	same
+tests/service/data/SyntaxTree/CodeComment/BlockCommentInSourceCode.fs	same
+tests/service/data/SyntaxTree/CodeComment/TripleSlashCommentShouldNotBeCaptured.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/DirectivesInMultilineCommentAreNotReportedAsTrivia.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/DirectivesInMultilineStringAreNotReportedAsTrivia.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/IfElifElseEndif.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/NestedIfElseEndif.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/NestedIfEndifWithComplexExpressions.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/SingleIfElseEndif.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/SingleIfEndif.fs	same
+tests/service/data/SyntaxTree/Expression/Binary 01.fs	same
+tests/service/data/SyntaxTree/Expression/Binary 02.fs	same
+tests/service/data/SyntaxTree/Expression/Do 01.fs	same
+tests/service/data/SyntaxTree/Expression/Do 02.fs	same
+tests/service/data/SyntaxTree/Expression/Do 04.fs	same
+tests/service/data/SyntaxTree/Expression/Do 05.fs	same
+tests/service/data/SyntaxTree/Expression/If 01.fs	same
+tests/service/data/SyntaxTree/Expression/If 02.fs	same
+tests/service/data/SyntaxTree/Expression/Lambda 01.fs	same
+tests/service/data/SyntaxTree/Expression/Lambda 02.fs	same
+tests/service/data/SyntaxTree/Expression/Lazy 01.fs	same
+tests/service/data/SyntaxTree/Expression/Lazy 02.fs	same
+tests/service/data/SyntaxTree/Expression/Let 01.fs	same
+tests/service/data/SyntaxTree/Expression/List - Comprehension 01.fs	same
+tests/service/data/SyntaxTree/Expression/Match - When 01.fs	same
+tests/service/data/SyntaxTree/Expression/NestedSynExprLetOrUseContainsTheRangeOfInKeyword.fs	differ uses definitions binders
+tests/service/data/SyntaxTree/Expression/SynExprForContainsTheRangeOfTheEqualsSign.fs	same
+tests/service/data/SyntaxTree/Expression/SynExprLetOrUseContainsTheRangeOfInKeyword.fs	same
+tests/service/data/SyntaxTree/Expression/SynExprLetOrUseDoesNotContainTheRangeOfInKeyword.fs	same
+tests/service/data/SyntaxTree/Expression/SynExprLetOrUseWithRecursiveBindingContainsTheRangeOfInKeyword.fs	same
+tests/service/data/SyntaxTree/Expression/Try - Finally 01.fs	same
+tests/service/data/SyntaxTree/Expression/Try - Finally 02.fs	same
+tests/service/data/SyntaxTree/Expression/Try - Finally 03.fs	same
+tests/service/data/SyntaxTree/Expression/Try - With 01.fs	same
+tests/service/data/SyntaxTree/Expression/Try - With 02.fs	same
+tests/service/data/SyntaxTree/Expression/Try - With 03.fs	same
+tests/service/data/SyntaxTree/Expression/Try with 01.fs	same
+tests/service/data/SyntaxTree/Expression/Yield 02.fs	same
+tests/service/data/SyntaxTree/Expression/Yield 03.fs	same
+tests/service/data/SyntaxTree/Expression/YieldBang 03.fs	same
+tests/service/data/SyntaxTree/Expression/YieldBang 04.fs	same
+tests/service/data/SyntaxTree/Lambda/MultilineLambdaHasArrowRange.fs	same
+tests/service/data/SyntaxTree/Lambda/SimpleLambdaHasArrowRange.fs	same
+tests/service/data/SyntaxTree/Lambda/TupleInLambdaHasArrowRange.fs	same
+tests/service/data/SyntaxTree/LeadingKeyword/AndKeyword.fs	same
+tests/service/data/SyntaxTree/LeadingKeyword/LetKeyword.fs	same
+tests/service/data/SyntaxTree/LeadingKeyword/LetRecKeyword.fs	same
+tests/service/data/SyntaxTree/ModuleMember/Let 01.fs	same
+tests/service/data/SyntaxTree/ModuleMember/Let 06.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/Anon module 01.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/Anon module 02.fsx	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/GlobalNamespaceShouldStartAtNamespaceKeyword.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/Module 02.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/Module 03.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/Namespace 01.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/NamespaceShouldContainNamespaceKeyword.fs	same
+tests/service/data/SyntaxTree/ModuleOrNamespace/Nested module 01.fs	same
+tests/service/data/SyntaxTree/NestedModule/NestedModuleWithBeginEndAndDecls.fs	same
+tests/service/data/SyntaxTree/NestedModule/RangeOfEqualSignShouldBePresent.fs	same
+tests/service/data/SyntaxTree/Nullness/RegressionListType.fs	same
+tests/service/data/SyntaxTree/Nullness/RegressionOneLinerOptionType.fs	same
+tests/service/data/SyntaxTree/Nullness/RegressionResultType.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 01.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 02.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 03.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 04.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 05.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 06.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 07.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternAnd 08.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternDefinition.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 01.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 02.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 03.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 04.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 05.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 06.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 07.fs	same
+tests/service/data/SyntaxTree/OperatorName/ActivePatternExceptionAnd 08.fs	same
+tests/service/data/SyntaxTree/OperatorName/CustomOperatorDefinition.fs	same
+tests/service/data/SyntaxTree/OperatorName/InfixOperation.fs	same
+tests/service/data/SyntaxTree/OperatorName/NameofOperator.fs	same
+tests/service/data/SyntaxTree/OperatorName/OperatorAsFunction.fs	same
+tests/service/data/SyntaxTree/OperatorName/PrefixOperation.fs	differ warnings(-FS0020,+FS0193) uses binders exprs calls
+tests/service/data/SyntaxTree/Pattern/And 01.fs	same
+tests/service/data/SyntaxTree/Pattern/And 02.fs	same
+tests/service/data/SyntaxTree/Pattern/And 03.fs	same
+tests/service/data/SyntaxTree/Pattern/And 04.fs	same
+tests/service/data/SyntaxTree/Pattern/As 01.fs	same
+tests/service/data/SyntaxTree/Pattern/As 03.fs	same
+tests/service/data/SyntaxTree/Pattern/InHeadPattern.fs	same
+tests/service/data/SyntaxTree/Pattern/OperatorInSynPatLongIdent.fs	same
+tests/service/data/SyntaxTree/String/SynConstStringWithSynStringKindRegular.fs	same
+tests/service/data/SyntaxTree/String/SynConstStringWithSynStringKindTripleQuote.fs	same
+tests/service/data/SyntaxTree/String/SynConstStringWithSynStringKindVerbatim.fs	same
+tests/service/data/SyntaxTree/SynType/Named 01.fs	same
+tests/service/data/SyntaxTree/SynType/Named 02.fs	same
+tests/service/data/SyntaxTree/SynType/Named 05.fs	same
+tests/service/data/SyntaxTree/SynType/Named 06.fs	same
+tests/service/data/SyntaxTree/SynType/Named 07.fs	same
+tests/service/data/SyntaxTree/SynType/Typed LetBang 01.fs	differ uses
+tests/service/data/SyntaxTree/SynType/Typed LetBang 02.fs	same
+tests/service/data/SyntaxTree/SynType/Typed LetBang 03.fs	same
+tests/service/data/SyntaxTree/SynType/Typed LetBang 19.fs	same
+tests/service/data/SyntaxTree/SynType/Typed LetBang 20.fs	differ uses
+tests/service/data/SyntaxTree/Type/Abbreviation 01.fs	same
+tests/service/data/SyntaxTree/Type/Module At Module Level 01.fs	same
+tests/service/data/SyntaxTree/Type/Module At Type Column 01.fs	same
+tests/service/data/SyntaxTree/Type/Module Less Indented 01.fs	same
+tests/service/data/SyntaxTree/Type/Module Same Indentation 01.fs	same
+tests/service/data/SyntaxTree/Type/Module With Semicolon Delimiter 01.fs	same
+tests/service/data/SyntaxTree/Type/One Line With Semicolons 01.fs	differ uses definitions binders
+tests/service/data/SyntaxTree/Type/Record - Mutable 05.fs	same
+tests/service/data/SyntaxTree/Type/SynTypeDefnWithUnionContainsTheRangeOfTheEqualsSign.fs	same
+tests/service/data/SyntaxTree/Type/SynTypeDefnWithXmlDocContainsTheRangeOfTheTypeKeyword.fs	same
+tests/service/data/SyntaxTree/Type/SynTypeFunHasRangeOfArrow.fs	same
+tests/service/data/SyntaxTree/Type/Type 08.fs	same
+tests/service/data/SyntaxTree/Type/Union - Field 01.fs	same
+tests/service/data/SyntaxTree/Type/Union 01.fs	same
+tests/service/data/SyntaxTree/Type/Union 02.fs	same
+tests/service/data/SyntaxTree/Type/Union 08.fs	differ uses definitions binders
+tests/service/data/SyntaxTree/UnionCase/MultipleSynUnionCasesHaveBarRange.fs	same
+tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseHasBarRange.fs	same
+tests/service/data/SyntaxTree/UnionCase/SingleSynUnionCaseWithoutBar.fs	same
+tests/service/data/SyntaxTree/UnionCase/UnionCaseFieldsCanHaveComments.fs	same
+tests/service/data/SyntaxTree/WarnScope/IndentedWarnDirective.fs	same
+tests/service/data/SyntaxTree/WarnScope/WarnScope.fs	same
+tests/service/data/SyntaxTree/WarnScope/WarnScopeInSubmodule.fs	same
+tests/service/data/samename/folder1/a.fs	same
+tests/service/data/samename/folder2/a.fs	same
+vsintegration/ProjectTemplates/ConsoleProject/Template/Program.fs	same
+vsintegration/src/FSharp.Editor/Common/Constants.fs	differ warnings(-FS3520)
+vsintegration/src/FSharp.LanguageService/LanguageServiceConstants.fs	differ warnings(-FS3520)

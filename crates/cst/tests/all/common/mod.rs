@@ -367,6 +367,20 @@ pub fn fcs_check_diagnostics_at(source: &Path, lang_text: &str) -> String {
     file_batch_pool(oracle).request_line(&request.to_string())
 }
 
+/// One check of `source` by FCS at the default language version, in the
+/// currencies that hold no position: the current oracle's `file-batch`
+/// `check-currencies` record. The file is checked as
+/// [`fcs_check_diagnostics_at`] checks it.
+pub fn fcs_check_currencies(source: &Path) -> String {
+    let request = serde_json::json!({
+        "kind": "check-currencies",
+        "path": source.display().to_string(),
+        "refs": [],
+        "langversion": LanguageVersion::DEFAULT.to_string(),
+    });
+    file_batch_pool(Oracle::Current).request_line(&request.to_string())
+}
+
 /// `oracle`'s `file-batch` pool.
 fn file_batch_pool(oracle: Oracle) -> &'static BatchPool {
     static CURRENT: OnceLock<BatchPool> = OnceLock::new();
