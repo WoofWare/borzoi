@@ -435,11 +435,24 @@ fn concurrent_writers_of_one_tree_agree() {
 }
 
 /// Mark the entry `root` last used `ago` before now.
-fn age(root: &Path, ago: Duration) {
-    File::open(root)
+/// Set `path`'s modification time to `ago` before now.
+fn backdate(path: &Path, ago: Duration) {
+    File::open(path)
         .unwrap()
         .set_modified(SystemTime::now() - ago)
         .unwrap();
+}
+
+/// Mark `path`, of `store`, last used `ago` before now, keeping the
+/// store's stamp no later than any entry's last use, as the store does: a
+/// last use is otherwise never earlier than the stamp.
+fn age(store: &FixtureStore, path: &Path, ago: Duration) {
+    backdate(path, ago);
+    let stamp = store.root().join(OLDEST_USE);
+    let used = fs::metadata(path).unwrap().modified().unwrap();
+    if fs::metadata(&stamp).unwrap().modified().unwrap() > used {
+        File::open(&stamp).unwrap().set_modified(used).unwrap();
+    }
 }
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -460,8 +473,8 @@ fn an_unshared_open_collects_what_went_unused() {
             store.tree(&[("fresh.fs", "2")]).root,
             store.file("fresh_", "fs", b"2"),
         ];
-        stale.iter().for_each(|p| age(p, 8 * DAY));
-        fresh.iter().for_each(|p| age(p, 6 * DAY));
+        stale.iter().for_each(|p| age(&store, p, 8 * DAY));
+        fresh.iter().for_each(|p| age(&store, p, 6 * DAY));
         fs::create_dir(store.root().join(format!("{STAGING}a-dead-process"))).unwrap();
         fs::write(store.root().join(format!("{STAGING}a-staged-file")), "").unwrap();
         (stale, fresh)
@@ -499,7 +512,7 @@ fn asking_for_an_entry_keeps_it() {
             store.tree(&[("kept.fs", "1")]).root,
             store.file("kept_", "fs", b"1"),
         ];
-        kept.iter().for_each(|p| age(p, 8 * DAY));
+        kept.iter().for_each(|p| age(&store, p, 8 * DAY));
         store.tree(&[("kept.fs", "1")]);
         store.file("kept_", "fs", b"1");
         kept
@@ -525,7 +538,7 @@ fn an_open_store_keeps_every_entry() {
         holder.tree(&[("held.fs", "1")]).root,
         holder.file("held_", "fs", b"1"),
     ];
-    held.iter().for_each(|p| age(p, 365 * DAY));
+    held.iter().for_each(|p| age(&holder, p, 365 * DAY));
     let second = FixtureStore::open(&root, Duration::ZERO);
     for held in &held {
         assert!(
@@ -544,6 +557,54 @@ fn an_open_store_keeps_every_entry() {
             held.display()
         );
     }
+}
+
+/// An open collects nothing while the stamp says nothing can have gone
+/// unused that long, without reading a single entry's time: an entry made
+/// to look older than the stamp survives until the cutoff passes the stamp.
+#[test]
+fn collection_waits_for_the_stamp() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    let entry = {
+        let store = FixtureStore::open(&root, 7 * DAY);
+        let entry = store.file("old_", "fs", b"1");
+        backdate(&entry, 8 * DAY);
+        entry
+    };
+    drop(FixtureStore::open(&root, 7 * DAY));
+    assert!(
+        entry.exists(),
+        "a collection ran though the stamp said none was due"
+    );
+    drop(FixtureStore::open(&root, Duration::ZERO));
+    assert!(
+        !entry.exists(),
+        "once the cutoff passed the stamp, no collection ran"
+    );
+}
+
+/// A collection stamps the earliest last use of what it kept, so a later
+/// open with a shorter period collects what that period makes stale.
+#[test]
+fn a_kept_entry_s_last_use_is_remembered() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("store");
+    let entry = {
+        let store = FixtureStore::open(&root, 7 * DAY);
+        let entry = store.file("kept_", "fs", b"1");
+        age(&store, &entry, 6 * DAY);
+        // Make the next open collect.
+        backdate(&store.root().join(OLDEST_USE), 30 * DAY);
+        entry
+    };
+    drop(FixtureStore::open(&root, 7 * DAY));
+    assert!(entry.exists(), "an entry used 6 days ago was removed");
+    drop(FixtureStore::open(&root, 5 * DAY));
+    assert!(
+        !entry.exists(),
+        "the kept entry's last use was not remembered"
+    );
 }
 
 /// A root with a file the .NET host searches for above it is refused.

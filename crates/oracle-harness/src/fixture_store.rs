@@ -41,12 +41,22 @@
 //! time). Callers never delete what they are handed: another test may be
 //! reading the same entry.
 //!
+//! Collecting reads every entry's time, so it is skipped while nothing can
+//! have gone unused that long: `<root>/.oldest-use`'s modification time is,
+//! after each collection, the earliest last use of an entry it kept (or the
+//! collection's start, if it kept none), and anything written or used since
+//! is later. A collection runs only once that time is before the cutoff. The
+//! stamp only ever skips a collection, so it can keep an entry longer than
+//! `unused_for` (a clock set back, say) but never remove one sooner: removal
+//! reads the entry's own time.
+//!
 //! **The shared store.** [`shared`] is `$HOME/.cache/borzoi/fixtures`, so
 //! that its entries outlive one `nix develop` session's `TMPDIR`. Like the
 //! temporary directory ([`crate::temp_root`]), it must have no file in or
 //! above it that the .NET host, MSBuild or NuGet would read: [`FixtureStore::open`]
 //! refuses such a root.
 
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, TryLockError};
 use std::path::{Component, Path, PathBuf};
@@ -64,6 +74,10 @@ pub const SHARED_UNUSED_FOR: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 /// The name of the lock file in a store's root.
 const LOCK: &str = ".lock";
+
+/// The name of the file, in a store's root, whose modification time is no
+/// later than any entry's last use (see the module documentation).
+const OLDEST_USE: &str = ".oldest-use";
 
 /// The prefix of a staging directory's name in a store's root.
 const STAGING: &str = ".staging-";
@@ -145,7 +159,14 @@ impl FixtureStore {
                 let cutoff = SystemTime::now()
                     .checked_sub(unused_for)
                     .unwrap_or(SystemTime::UNIX_EPOCH);
-                collect(&root, cutoff);
+                let stamp = root.join(OLDEST_USE);
+                let oldest_use = fs::metadata(&stamp).and_then(|m| m.modified());
+                if !oldest_use.is_ok_and(|oldest| oldest >= cutoff) {
+                    let oldest = collect(&root, cutoff);
+                    File::create(&stamp)
+                        .and_then(|file| file.set_modified(oldest))
+                        .unwrap_or_else(|e| panic!("stamping {}: {e}", stamp.display()));
+                }
                 lock.unlock()
                     .unwrap_or_else(|e| panic!("unlocking {}: {e}", root.join(LOCK).display()));
             }
@@ -473,13 +494,19 @@ fn check_files(files: &Path) {
 }
 
 /// Remove, from the store at `root`, every entry and file last marked used
-/// before `cutoff` and everything staged. Run only while holding the
-/// store's lock exclusively, so that no store is reading or staging one.
-fn collect(root: &Path, cutoff: SystemTime) {
+/// before `cutoff` and everything staged, and return the earliest last use
+/// of what it kept, or the time it started if it kept nothing. Run only
+/// while holding the store's lock exclusively, so that no store is reading,
+/// staging or using one.
+fn collect(root: &Path, cutoff: SystemTime) -> SystemTime {
+    let oldest = Cell::new(SystemTime::now());
     let unused = |path: &Path| {
         let used = fs::symlink_metadata(path)
             .and_then(|m| m.modified())
             .unwrap_or_else(|e| panic!("reading when {} was used: {e}", path.display()));
+        if used >= cutoff {
+            oldest.set(oldest.get().min(used));
+        }
         used < cutoff
     };
     let files = root.join(FILES);
@@ -513,6 +540,7 @@ fn collect(root: &Path, cutoff: SystemTime) {
             .unwrap_or_else(|e| panic!("removing {}: {e}", path.display()));
         }
     }
+    oldest.get()
 }
 
 /// Whether `name` is a digest as [`digest`] and [`file_digest`] spell one.
