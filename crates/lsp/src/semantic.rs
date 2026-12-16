@@ -3258,10 +3258,10 @@ fn build_assembly_env(
     // which project to build.
     let not_built: Vec<&Path> = refs.not_built().collect();
     if !not_built.is_empty() {
-        tracing::warn!(
-            project = %project.display(),
-            references = ?not_built,
-            "project references have no built output; the env's identity set is incomplete until they are built"
+        crate::log_warn!(
+            "project references have no built output; the env's identity set is incomplete until they are built",
+            project = project.display(),
+            references = format_args!("{not_built:?}"),
         );
     }
     build_env(&EnvInputs::of(refs), cache, observer)
@@ -3273,12 +3273,15 @@ fn build_assembly_env(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReferenceShortfall {
     /// Some reference could not be read: a DLL the env skipped, or a declared
-    /// project reference graded `ReferenceOutcome::Unread`. A project
-    /// reference may have no built output as well.
+    /// project reference graded `ReferenceOutcome::Unread`. Every project
+    /// reference that was located has built output.
     Unread,
     /// Nothing went unread, and some declared project reference has no built
     /// output where it is looked for (`ReferenceOutcome::NotBuilt`).
     NotBuilt,
+    /// Some reference could not be read, and some declared project reference
+    /// has no built output.
+    UnreadAndNotBuilt,
 }
 
 /// The env [`EnvInputs`] describe, why its identity set is incomplete (`Some`
@@ -3304,12 +3307,11 @@ fn build_env(
         env.mark_referenced_assemblies_incomplete();
         env.mark_extension_surface_unknowable();
     }
-    let shortfall = if unread {
-        Some(ReferenceShortfall::Unread)
-    } else if inputs.not_built {
-        Some(ReferenceShortfall::NotBuilt)
-    } else {
-        None
+    let shortfall = match (unread, inputs.not_built) {
+        (false, false) => None,
+        (true, false) => Some(ReferenceShortfall::Unread),
+        (false, true) => Some(ReferenceShortfall::NotBuilt),
+        (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
     };
     assert_eq!(
         shortfall.is_some(),
@@ -7976,14 +7978,14 @@ mod tests {
 
         // Every combination of the two grades, built: either marks the
         // identity set incomplete, and the extension gate then answers for
-        // a name nothing declares (the missing assembly may declare it); an
-        // unread reference decides the cause; and with neither the env is
+        // a name nothing declares (the missing assembly may declare it); the
+        // cause names each grade that holds; and with neither the env is
         // complete.
         for (incomplete, not_built, shortfall) in [
             (false, false, None),
             (false, true, Some(ReferenceShortfall::NotBuilt)),
             (true, false, Some(ReferenceShortfall::Unread)),
-            (true, true, Some(ReferenceShortfall::Unread)),
+            (true, true, Some(ReferenceShortfall::UnreadAndNotBuilt)),
         ] {
             let inputs = EnvInputs {
                 dlls: Vec::new(),
