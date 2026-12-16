@@ -1783,7 +1783,7 @@ mod tests {
             helper.display()
         );
         let options = crate::LoadOptions {
-            hostfxr_helper: borzoi::sdk_discovery::HostfxrHelper::At(helper),
+            hostfxr_helper: borzoi::sdk_discovery::HostfxrHelper::at(helper),
             ..crate::LoadOptions::default()
         };
         let loaded = crate::load_lsp_project_with_options(&dir.path().join("P.fsproj"), &options)

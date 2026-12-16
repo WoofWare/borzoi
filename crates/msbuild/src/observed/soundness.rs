@@ -57,7 +57,7 @@ use std::collections::BTreeSet;
 use std::ffi::OsString;
 
 use super::host_fs;
-use super::{Observation, ReadSet};
+use super::{Observation, Read, ReadSet};
 use crate::ParsedProject;
 
 /// One change to the files under the swept root.
@@ -185,9 +185,25 @@ pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
     compute: &dyn Fn() -> (T, ReadSet),
     extra: &[Perturbation],
 ) -> Tally {
+    sweep_confirming(root, compute, extra, &Read::still_holds)
+}
+
+/// [`sweep_with`], a read standing where `holds` says it does: for a read
+/// set holding reads [`Read::still_holds`] cannot ask again (a hostfxr
+/// answer, [`Observation::Hostfxr`]), which the caller that recorded them
+/// confirms.
+///
+/// Panics, naming the perturbation, on a soundness failure.
+pub fn sweep_confirming<T: PartialEq + std::fmt::Debug>(
+    root: &Path,
+    compute: &dyn Fn() -> (T, ReadSet),
+    extra: &[Perturbation],
+    holds: &dyn Fn(&Read) -> bool,
+) -> Tally {
+    let first_stale = |reads: &ReadSet| reads.reads().iter().find(|read| !holds(read)).cloned();
     let base = compute();
     assert_eq!(
-        base.1.first_stale(),
+        first_stale(&base.1),
         None,
         "a read set is stale straight after its evaluation"
     );
@@ -219,7 +235,7 @@ pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
                 .iter()
                 .map(|fifo| FifoWatch::arm(fifo, patience))
                 .collect();
-            let stale = base.1.first_stale().cloned();
+            let stale = first_stale(&base.1);
             let after = compute();
             let rescued: Vec<bool> = watches.into_iter().map(FifoWatch::disarm).collect();
             (stale, after, rescued.contains(&true))
@@ -266,7 +282,7 @@ pub fn sweep_with<T: PartialEq + std::fmt::Debug>(
             "restoring after {perturbation:?} left the tree changed"
         );
         assert_eq!(
-            base.1.first_stale(),
+            first_stale(&base.1),
             None,
             "restoring after {perturbation:?} left a read stale"
         );

@@ -228,7 +228,7 @@ fn hostfxr_helper() -> PathBuf {
 /// names `borzoi`.
 fn checked_workspace() -> Workspace {
     let mut workspace = Workspace::new();
-    workspace.ask_hostfxr_in(hostfxr_helper());
+    workspace.ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(hostfxr_helper()));
     workspace
 }
 
@@ -1103,7 +1103,9 @@ impl Client {
             .stack_size(SERVER_STACK_BYTES)
             .spawn(move || {
                 let mut state = State::new();
-                state.workspace.ask_hostfxr_in(hostfxr_helper());
+                state
+                    .workspace
+                    .ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(hostfxr_helper()));
                 state.set_client_capabilities(mode.caps());
                 state.set_workspace_roots(vec![root]);
                 run_inbox(&server_side, inbox, state, None).expect("the server loop ends cleanly");

@@ -64,7 +64,7 @@ fn canonical_name() -> impl Strategy<Value = String> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
 
-    /// Over listings of distinct canonical names, each holding its library,
+    /// Over listings of distinct canonical names,
     /// [`choose_hostfxr`] names the version hostfxr's own order puts
     /// highest: the SDK hostfxr resolves, with no `global.json`, among SDK
     /// directories of the same names. (hostfxr takes the strictly greater
@@ -98,7 +98,7 @@ proptest! {
             .collect();
         let [resolved] = resolved.try_into().unwrap();
         let highest = resolved.file_name().unwrap().to_str().unwrap().to_owned();
-        let chosen = choose_hostfxr(names.iter().map(|n| (std::ffi::OsStr::new(n), true)))
+        let chosen = choose_hostfxr(names.iter().map(std::ffi::OsStr::new))
             .unwrap()
             .to_str()
             .unwrap()

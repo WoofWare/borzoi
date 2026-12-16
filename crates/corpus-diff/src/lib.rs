@@ -3037,10 +3037,21 @@ fn compare_project_handlers(
                 .is_some_and(|owner| path_key(&owner) == this_project)
         })
         .collect();
+    // A `HostfxrAsker` stays on the thread that made it, so the server's
+    // thread is handed the helper's path and makes its own.
+    let helper_path = match &hostfxr_helper {
+        HostfxrHelper::At(asker) => Some(asker.helper().to_path_buf()),
+        HostfxrHelper::Unset => None,
+    };
     let start_server = || {
         let build_properties = build_properties.clone();
-        let hostfxr_helper = hostfxr_helper.clone();
-        lsp_client::LspClient::start(move || workspace_with(build_properties, hostfxr_helper))
+        let helper_path = helper_path.clone();
+        lsp_client::LspClient::start(move || {
+            workspace_with(
+                build_properties,
+                helper_path.map_or(HostfxrHelper::Unset, HostfxrHelper::at),
+            )
+        })
     };
     let sample_keys: Vec<String> = loaded
         .parses

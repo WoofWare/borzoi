@@ -57,7 +57,9 @@ fn serve() -> Result<(), Box<dyn Error + Send + Sync>> {
     let mut state = State::new();
     // This binary, re-run, is the helper SDK discovery's host cross-check
     // (#1455) will ask the install's hostfxr in.
-    state.workspace.ask_hostfxr_in(helper);
+    state
+        .workspace
+        .ask_hostfxr_in(borzoi::sdk_host::HostfxrAsker::new(helper));
     // Opt the running server into the on-disk assembly-projection cache (a warm
     // restart then skips the parse+project of every referenced DLL). Disabled in
     // `State::new`, so tests and library embeddings stay off-disk; governed by

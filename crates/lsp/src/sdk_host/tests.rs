@@ -540,22 +540,20 @@ fn listed_name() -> impl Strategy<Value = (String, Option<RefVersion>)> {
 
 proptest! {
     /// Over listings built from parts, [`choose_hostfxr`] names exactly the
-    /// entry the reference model picks (among the entries listed with their
-    /// library and spelling a canonical version, the highest by
-    /// [`reference_cmp`]), declines exactly where there is none, and answers
-    /// the same whatever the listing's order. Distinct canonical names spell
-    /// distinct versions, so the model's pick is one name.
+    /// entry the reference model picks (among the entries spelling a
+    /// canonical version, the highest by [`reference_cmp`]), declines exactly
+    /// where there is none, and answers the same whatever the listing's
+    /// order. Distinct canonical names spell distinct versions, so the
+    /// model's pick is one name.
     #[test]
-    fn the_hostfxr_chosen_is_the_highest_canonical_version_with_its_library(
-        listing in proptest::collection::vec((listed_name(), any::<bool>()), 0..8),
+    fn the_hostfxr_chosen_is_the_highest_canonical_version(
+        listing in proptest::collection::vec(listed_name(), 0..8),
     ) {
-        let names: Vec<(OsString, bool)> =
-            listing.iter().map(|((n, _), l)| (OsString::from(n), *l)).collect();
-        let entries = || names.iter().map(|(n, l)| (n.as_os_str(), *l));
+        let names: Vec<OsString> = listing.iter().map(|(n, _)| OsString::from(n)).collect();
+        let entries = || names.iter().map(OsString::as_os_str);
         let expected = listing
             .iter()
-            .filter(|(_, has)| *has)
-            .filter_map(|((n, v), _)| Some((n, v.as_ref()?)))
+            .filter_map(|(n, v)| Some((n, v.as_ref()?)))
             .max_by(|(_, a), (_, b)| reference_cmp(a, b))
             .map(|(n, _)| OsString::from(n));
         let chosen = choose_hostfxr(entries()).ok().map(OsStr::to_os_string);
@@ -583,7 +581,7 @@ fn a_hostile_entry_name_is_passed_over() {
     let lower = OsString::from("1.0.0");
     let higher = OsString::from(STEM);
     assert_eq!(
-        choose_hostfxr([(lower.as_os_str(), true), (higher.as_os_str(), true)]),
+        choose_hostfxr([lower.as_os_str(), higher.as_os_str()]),
         Ok(higher.as_os_str()),
         "the plain name over the stem is chosen"
     );
@@ -603,12 +601,12 @@ fn a_hostile_entry_name_is_passed_over() {
             }
             not_utf8 += usize::from(hostile.to_str().is_none());
             assert_eq!(
-                choose_hostfxr([(lower.as_os_str(), true), (hostile.as_os_str(), true)]),
+                choose_hostfxr([lower.as_os_str(), hostile.as_os_str()]),
                 Ok(lower.as_os_str()),
                 "{hostile:?}"
             );
             assert!(
-                choose_hostfxr([(hostile.as_os_str(), true)]).is_err(),
+                choose_hostfxr([hostile.as_os_str()]).is_err(),
                 "{hostile:?}"
             );
             census.reached(&BTreeSet::from([entry.dimension]), "passed over");

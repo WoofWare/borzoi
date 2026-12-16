@@ -594,7 +594,7 @@ fn main() {
         .map(|r| r.parse().expect("EVAL_COUNTS_REPS is a number"))
         .unwrap_or(5);
     let env = SdkDiscoveryEnv {
-        hostfxr_helper: HostfxrHelper::At(std::env::current_exe().expect("this binary's own path")),
+        hostfxr_helper: HostfxrHelper::at(std::env::current_exe().expect("this binary's own path")),
         ..SdkDiscoveryEnv::from_process_env()
     };
     let mut workspace = Workspace::with_env(env.clone());
@@ -649,9 +649,16 @@ fn main() {
         .filter(|read| matches!(read.observation, Observation::Text(Ok(_))))
         .map(|read| read.path.as_path())
         .collect();
+    // The file-system queries alone: a hostfxr answer is no query
+    // `answer_now` asks again, and its cost is not this phase's.
     let others: Vec<_> = reads
         .iter()
-        .filter(|read| !matches!(read.observation, Observation::Text(_)))
+        .filter(|read| {
+            !matches!(
+                read.observation,
+                Observation::Text(_) | Observation::Hostfxr { .. }
+            )
+        })
         .collect();
     let bytes: usize = texts
         .iter()
