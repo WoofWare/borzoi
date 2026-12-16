@@ -255,6 +255,48 @@ fn an_inference_answer_carries_back_what_its_caller_paired_with_it() {
     );
 }
 
+/// A served record and another it clashes with.
+pub(crate) type Clash = ((TextRange, Resolution), (TextRange, Resolution));
+
+/// The pairs of answers in `served` (records other than a deferral or
+/// `Unresolved`) that break what [`served_records`] promises of them: two
+/// answers at one range, or two of one resolution one inside the other.
+/// Every pair is compared, so this shares nothing with the check
+/// [`served_records`] makes of itself.
+pub(crate) fn clashing_answers(served: &HashSet<(TextRange, Resolution)>) -> Vec<Clash> {
+    let answers: Vec<(TextRange, Resolution)> = served
+        .iter()
+        .filter(|(_, res)| !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved))
+        .copied()
+        .collect();
+    let mut clashes = Vec::new();
+    for (i, &a) in answers.iter().enumerate() {
+        for &b in &answers[i + 1..] {
+            let one_range = a.0 == b.0;
+            let nested = a.1 == b.1 && (a.0.contains_range(b.0) || b.0.contains_range(a.0));
+            if one_range || nested {
+                clashes.push((a, b));
+            }
+        }
+    }
+    clashes
+}
+
+/// Over every snippet, in each env, with its own inference and with none:
+/// no range is served as two answers, and the ranges served as one answer
+/// never nest. The snippet gluing a static member's path to an operator is
+/// the shape that would break it: inference records the member's last name,
+/// inside the path the resolver serves as the same member.
+#[test]
+fn served_answers_are_one_per_range_and_never_nest_within_a_resolution() {
+    for (src, resolved, inferred) in &analysed() {
+        for inferred in [None, Some(inferred)] {
+            let clashes = clashing_answers(&served_records(resolved, inferred, src));
+            assert!(clashes.is_empty(), "{src:?}: {clashes:?}");
+        }
+    }
+}
+
 /// [`served_records`] is the precedence read off cursor by cursor: the set of
 /// what [`served_resolution_with_range`] answers at every byte a request's
 /// cursor can be at ([`is_cursor_offset`]). Checked over every resolved file

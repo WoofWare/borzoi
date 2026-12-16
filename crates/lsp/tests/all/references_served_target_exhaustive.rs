@@ -50,7 +50,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use borzoi::handlers::{references, served_resolution_with_range};
+use borzoi::handlers::{references, served_records, served_resolution_with_range};
 use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
 use borzoi::semantic::PrefixInference;
 use borzoi::server::State;
@@ -474,6 +474,30 @@ fn references_serve_the_served_target_at_every_cursor() {
     }
     assert!(declines > 0, "no cursor was served a decline");
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Over every file of every fixture's whole fold: no range is served as two
+/// answers, and the ranges served as one answer never nest, so the ranges
+/// served as a target, which find-references lists, are its occurrences once
+/// each.
+#[test]
+fn served_answers_are_one_per_range_and_never_nest_within_a_resolution() {
+    for fixture in FIXTURES {
+        let root = tempfile::TempDir::new().expect("a temporary directory");
+        let (mut state, uris) = runtime_project_state_in(root.path(), fixture.files);
+        let project: PathBuf = uris[0]
+            .to_file_path()
+            .expect("a file URI")
+            .parent()
+            .expect("in the project's directory")
+            .join("P.fsproj");
+        let (resolved, inferred) = whole_fold(&mut state, &project, fixture.files.len());
+        for (file, (name, text)) in fixture.files.iter().enumerate() {
+            let served = served_records(resolved.file(file), inferred.file(file), text);
+            let clashes = crate::served_precedence_table::clashing_answers(&served);
+            assert!(clashes.is_empty(), "{}: {name}: {clashes:?}", fixture.name);
+        }
+    }
 }
 
 /// What a references request reads, from a cold session: every Compile item

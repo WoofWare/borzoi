@@ -3,7 +3,8 @@
 //! (line, UTF-16 column) world.
 
 use crate::uri::UriExt as _;
-use std::collections::{BTreeSet, HashSet};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use borzoi_cst::syntax::{AstNode, Expr, ImplFile, SyntaxNode};
@@ -298,6 +299,24 @@ pub fn served_resolution_with_range(
 /// constant at each end and on each open stretch between consecutive ends,
 /// since no record starts or ends inside one, so the sweep asks once at each
 /// end and once on each stretch, where some cursor is.
+///
+/// Of its answers (records other than a deferral or
+/// [`Resolution::Unresolved`]), no two share a range and no two of one
+/// resolution nest, so a reader keeping one resolution's ranges keeps each of
+/// its occurrences once; this asserts both. The first holds of the precedence
+/// alone: each map holds a range once, at a range in both of the resolver's
+/// maps the first wins at every cursor, and inference's record is served only
+/// where the resolver's smallest record is a deferral holding it or absent,
+/// so never at a range the resolver answers at. The second holds of the
+/// records the folds make. Inference records a member at its name's token, so
+/// its records never nest. The resolver records a name at its token, or a long
+/// identifier at its whole range for what the path ends at (a value, a static
+/// member, a union case), with its segments, and any type arguments inside
+/// it, at their tokens as the deferrals, modules and types the path passes
+/// through, none of which is what it ends at. And inference stands in only
+/// over a deferral holding its record ([`inference_stands_in`]), which inside
+/// a path the resolver answers is a qualifier, never the name the path ends
+/// at.
 pub fn served_records(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -318,7 +337,42 @@ pub fn served_records(
                 .collect()
         })
         .unwrap_or_default();
-    served_by_sweep(&resolver, &members, text)
+    let served = served_by_sweep(&resolver, &members, text);
+    let clash = clashing_answers(&served);
+    assert!(
+        clash.is_none(),
+        "two answers served at one range, or one inside another served as the same: {clash:?}"
+    );
+    served
+}
+
+/// Two answers of `served` (records other than a deferral or
+/// [`Resolution::Unresolved`]) at one range, or of one resolution one inside
+/// the other, if there are any: what [`served_records`] never serves.
+fn clashing_answers(
+    served: &HashSet<(TextRange, Resolution)>,
+) -> Option<((TextRange, Resolution), (TextRange, Resolution))> {
+    let mut answers: Vec<(TextRange, Resolution)> = served
+        .iter()
+        .filter(|(_, res)| !matches!(res, Resolution::Deferred(_) | Resolution::Unresolved))
+        .copied()
+        .collect();
+    // By start, and of two starting together the longer first: a range is
+    // inside an earlier one exactly when an earlier one ends at or past it.
+    answers.sort_unstable_by_key(|(range, _)| (range.start(), Reverse(range.end())));
+    if let Some(pair) = answers.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+        return Some((pair[0], pair[1]));
+    }
+    let mut furthest: HashMap<Resolution, (TextRange, Resolution)> = HashMap::new();
+    for answer in answers {
+        match furthest.get(&answer.1) {
+            Some(&outer) if answer.0.end() <= outer.0.end() => return Some((outer, answer)),
+            _ => {
+                furthest.insert(answer.1, answer);
+            }
+        }
+    }
+    None
 }
 
 /// [`served_records`] over the resolver's records (its two maps, in that
@@ -655,6 +709,46 @@ mod tests {
                 "every served record is one of the records"
             );
             prop_assert_eq!(served, want);
+        }
+
+        /// The check [`served_records`] makes of its answers finds a clash
+        /// exactly when one is there, compared pair by pair: sets of short
+        /// ranges over three answers and a deferral, so ranges are shared,
+        /// nest, overlap and abut, within a resolution and across two.
+        #[test]
+        fn the_clash_check_is_the_pairwise_one(
+            specs in proptest::collection::vec((0u32..12, 0u32..5, 0u32..4), 0..10),
+        ) {
+            let served: HashSet<(TextRange, Resolution)> = specs
+                .into_iter()
+                .map(|(start, len, which)| {
+                    let range = TextRange::new(start.into(), (start + len).into());
+                    let res = match which {
+                        0 => Resolution::Deferred(DeferredReason::QualifiedAccess),
+                        index => Resolution::EarlierFileType { file: 0, index },
+                    };
+                    (range, res)
+                })
+                .collect();
+            let answers: Vec<&(TextRange, Resolution)> = served
+                .iter()
+                .filter(|(_, res)| !matches!(res, Resolution::Deferred(_)))
+                .collect();
+            let pairwise = answers.iter().enumerate().any(|(i, a)| {
+                answers[i + 1..].iter().any(|b| {
+                    a.0 == b.0
+                        || (a.1 == b.1 && (a.0.contains_range(b.0) || b.0.contains_range(a.0)))
+                })
+            });
+            let clash = clashing_answers(&served);
+            prop_assert_eq!(clash.is_some(), pairwise, "{:?}", clash);
+            if let Some((a, b)) = clash {
+                prop_assert!(served.contains(&a) && served.contains(&b) && a != b);
+                prop_assert!(
+                    a.0 == b.0 || (a.1 == b.1 && a.0.contains_range(b.0)),
+                    "{:?} and {:?} do not clash", a, b
+                );
+            }
         }
     }
 }
