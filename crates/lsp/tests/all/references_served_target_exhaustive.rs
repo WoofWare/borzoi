@@ -67,9 +67,9 @@ use crate::common::runtime_project_state_in;
 /// A fixture project: its Compile items in order, and how many distinct
 /// targets (by project-wide identity) of each kind its cursors must reach, so
 /// a fixture that stops reaching its subject fails.
-struct Fixture {
-    name: &'static str,
-    files: &'static [(&'static str, &'static str)],
+pub(crate) struct Fixture {
+    pub(crate) name: &'static str,
+    pub(crate) files: &'static [(&'static str, &'static str)],
     /// How many distinct targets of each [`kind`] the cursors reach, sorted
     /// by kind.
     /// A referenced-assembly member counts whether the resolver or inference
@@ -77,7 +77,7 @@ struct Fixture {
     targets: &'static [(&'static str, usize)],
 }
 
-const FIXTURES: &[Fixture] = &[
+pub(crate) const FIXTURES: &[Fixture] = &[
     // The issue's reproduction: one member, written twice, which only
     // inference resolves.
     Fixture {
