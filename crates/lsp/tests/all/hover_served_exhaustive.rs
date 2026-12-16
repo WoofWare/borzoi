@@ -46,7 +46,7 @@ use borzoi::handlers::{
 use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
 use borzoi::uri::UriExt as _;
 use borzoi_cst::syntax::TextRange;
-use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject};
+use borzoi_sema::{AssemblyEnv, DefKind, Resolution, ResolvedProject};
 use lsp_types::{
     Hover, HoverContents, HoverParams, MarkupKind, TextDocumentIdentifier,
     TextDocumentPositionParams, Uri, WorkDoneProgressParams,
@@ -138,9 +138,29 @@ fn undescribed_kind(served: Option<Resolution>) -> &'static str {
     }
 }
 
+/// The word a project binder's hover names its kind by.
+fn kind_label(kind: DefKind) -> &'static str {
+    match kind {
+        DefKind::Value { is_function: true } => "function",
+        DefKind::Value { is_function: false } => "value",
+        DefKind::Parameter => "parameter",
+        DefKind::PatternLocal => "pattern local",
+        DefKind::Type => "type",
+        DefKind::UnionCase => "union case",
+        DefKind::ExceptionCase => "exception",
+        DefKind::ActivePattern => "active pattern",
+        DefKind::ActivePatternCase => "active pattern case",
+        DefKind::EnumCase => "enum case",
+        DefKind::Member => "static member",
+        DefKind::TypeParam => "type parameter",
+    }
+}
+
 /// Whether `head` names `res`, served in file `file`: a referenced-assembly
-/// symbol by its label, a project binder by its spelling, alone or with its
-/// type (`` `x` — value ``, `` `x : int` — value ``).
+/// symbol by its label, a project binder by its signature line, its spelling
+/// alone or with its type, then its kind (`` `x` — value ``,
+/// `` `x : int` — value ``). An inferred expression's line
+/// (`` `x` — `int` ``) names no binder.
 fn names(
     resolved: &ResolvedProject,
     env: &AssemblyEnv,
@@ -148,7 +168,7 @@ fn names(
     res: Resolution,
     head: &str,
 ) -> bool {
-    let spelling = match res {
+    let def = match res {
         Resolution::Entity(handle) => return head.starts_with(&entity_hover_label(env, handle)),
         Resolution::Member { parent, idx } => {
             return head.starts_with(&member_hover_label(env, parent, idx));
@@ -156,16 +176,20 @@ fn names(
         Resolution::UnionCase { union, case } => {
             return head.starts_with(&assembly_union_case_hover_label(env, union, case));
         }
-        Resolution::Local(def) => resolved.file(file).def(def).spelling(env).into_owned(),
+        Resolution::Local(def) => resolved.file(file).def(def),
         Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
             let Some((_, def)) = resolved.item_def(res) else {
                 return false;
             };
-            def.spelling(env).into_owned()
+            def
         }
         Resolution::Deferred(_) | Resolution::Unresolved => return false,
     };
-    head.starts_with(&format!("`{spelling}` — ")) || head.starts_with(&format!("`{spelling} : "))
+    let spelling = def.spelling(env);
+    let kind = kind_label(def.kind);
+    let line = head.lines().next().unwrap_or_default();
+    line == format!("`{spelling}` — {kind}")
+        || (line.starts_with(&format!("`{spelling} : ")) && line.ends_with(&format!("` — {kind}")))
 }
 
 fn params(uri: &Uri, text: &str, byte: usize) -> HoverParams {
