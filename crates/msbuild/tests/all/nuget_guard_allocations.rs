@@ -10,12 +10,14 @@ use borzoi_msbuild::test_support::nuget_group_atom;
 use borzoi_oracle_harness::alloc_limit;
 
 /// Each atom matched or rejected, as expected, with none of the matches
-/// allocating. The rejections cover each step of the matcher's reading of
+/// allocating. There is a rejection at each step of the matcher's reading of
 /// `'$(name)' op 'value'` that can fail before the value scan, so the zero
-/// covers both outcomes.
+/// covers both outcomes. Whether the matcher reads each step right on every
+/// atom is `nuget_guard_tests`' to hold, against its reference: the outcomes
+/// here pin only these atoms.
 #[test]
 fn matching_a_guard_allocates_nothing() {
-    const ATOMS: [(&str, bool); 12] = [
+    const ATOMS: &[(&str, bool)] = &[
         // The fixed-value rows.
         ("'$(ExcludeRestorePackageImports)' != 'true'", true),
         ("'$(TargetFramework)' == ''", true),
@@ -25,13 +27,16 @@ fn matching_a_guard_allocates_nothing() {
         ("'$(Language)' == ' '", true),
         ("'$(Language)' != ' '", true),
         // No guard: a fixed row's other value, then a failure at each step
-        // of the reading in turn.
+        // of the reading in turn, each the accepted `Language` atom with
+        // that step's text changed and its length kept where it can be.
         ("'$(ExcludeRestorePackageImports)' != 'false'", false),
         ("not an atom", false),
+        ("'@(Language)' == ' '", false),
         ("'$(Configuration)' == 'Debug'", false),
         ("'$(Language)'== ' '", false),
         ("'$(Language)' <> 'F#'", false),
         ("'$(Language)' ==  ' '", false),
+        ("'$(Language)' ==\t' '", false),
         ("'$(Language)' == ' ", false),
     ];
     let mut matched = [false; ATOMS.len()];
