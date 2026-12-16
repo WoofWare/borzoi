@@ -34,8 +34,8 @@ use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
     FileUses, NormalisedProjectUse, ensure_attribute_alias_fixture_built,
     ensure_ce_extension_fixture_built, ensure_contributor_ext_fixture_built,
-    ensure_contributor_fixture_built, ensure_fsharp_core_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree, unmodelled_project_binder_failures,
+    ensure_contributor_fixture_built, ensure_fsharp_core_dll, fixture_tree,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 use borzoi_assembly::Ecma335Assembly;
@@ -1408,12 +1408,11 @@ fn grade(all: &[Cell], manifest: &str, test: &str) {
                         .iter()
                         .map(|(p, s)| (p.as_str(), s.as_str()))
                         .collect();
-                    let (root, written) = temp_fs_tree("contributor_grid", &rel);
+                    let (_, written) = fixture_tree("contributor_grid", &rel);
                     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
                     let refs: Vec<&Path> = cell.refs.iter().chain(&cell.unread).copied().collect();
                     let json = invoke_fcs_dump_project_with_refs(&paths, &refs);
                     let fcs = parse_fcs_uses_project(&json, &written);
-                    let _ = std::fs::remove_dir_all(&root);
                     *answers[i].lock().unwrap() = Some((written, fcs));
                 }
             });

@@ -14,7 +14,7 @@
 //! module/namespace, which we do not model as a def yet, so they fall in the
 //! allowed `Deferred` / unrecorded bucket.
 
-use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
@@ -50,7 +50,7 @@ fn assert_matches_fcs(project: &Project) {
     let written: Vec<(std::path::PathBuf, String)> = project
         .files
         .iter()
-        .map(|(label, src)| (temp_fs_file(label, src), (*src).to_string()))
+        .map(|(label, src)| (fixture_file(label, src), (*src).to_string()))
         .collect();
     let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
 
@@ -60,10 +60,6 @@ fn assert_matches_fcs(project: &Project) {
     // Our resolution over the same Compile-ordered sources.
     let asts: Vec<ImplFile> = written.iter().map(|(_, src)| impl_file(src)).collect();
     let proj = resolve_project(&asts, &AssemblyEnv::default());
-
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut cross_file_agreed = 0usize;
     for (i, (path, _src)) in written.iter().enumerate() {
@@ -998,7 +994,7 @@ fn literal_constant_patterns_shadow_cases_like_fcs() {
     assert_matches_fcs(&Project {
         files: vec![
             (
-                "LitA.fs",
+                "LitA",
                 "module LitA\n\
                  let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd\n\
                  type C =\n    | Red\n    | Blue\n\
@@ -1009,7 +1005,7 @@ fn literal_constant_patterns_shadow_cases_like_fcs() {
                  type D =\n    | Shadow\n    | Teal\n",
             ),
             (
-                "LitB.fs",
+                "LitB",
                 "module LitB\n\
                  open LitA\n\
                  [<Literal>]\n\

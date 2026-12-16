@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use crate::common::{
-    ensure_fsharp_core_dll, ensure_system_runtime_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_file,
+    ensure_fsharp_core_dll, ensure_system_runtime_dll, fixture_file,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -155,10 +155,9 @@ fn a_terminal_structural_abbreviation_binds_as_fcs_does() {
     for (ctx, decl) in CONTEXTS {
         for (use_label, u) in USES {
             let src = format!("module M\n\n{decl}\n{u}");
-            let path = temp_fs_file("terminal_abbrev", &src);
+            let path = fixture_file("terminal_abbrev", &src);
             let json = invoke_fcs_dump_project_with_refs(&[path.as_path()], &[fixture_dll()]);
             let files = parse_fcs_uses_project(&json, &[(path.clone(), src.clone())]);
-            let _ = std::fs::remove_file(&path);
             let file = files.into_iter().next().expect("one file");
             if !file.errors.is_empty() {
                 rejected.push(format!("{ctx}/{use_label}: {:?}", file.errors));

@@ -41,9 +41,9 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    census_oracle_binders, census_oracle_uses, full_bcl_env, invoke_fcs_dump_census,
-    invoke_fcs_dump_project_with_refs, parse_census_jsonl, parse_fcs_uses_project, temp_fs_file,
-    temp_fs_tree, unmodelled_project_binder_failures,
+    census_oracle_binders, census_oracle_uses, fixture_file, fixture_tree, full_bcl_env,
+    invoke_fcs_dump_census, invoke_fcs_dump_project_with_refs, parse_census_jsonl,
+    parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 
@@ -892,12 +892,9 @@ fn every_binding_construct_is_known_to_the_walk() {
     let cells = cells();
     let paths: Vec<PathBuf> = cells
         .iter()
-        .map(|c| temp_fs_file(&format!("binder_{}_{}", c.row.id, c.variant), &c.src))
+        .map(|c| fixture_file(&format!("binder_{}_{}", c.row.id, c.variant), &c.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), cells.len(), "one census line per cell");
 
     let mut failures: BTreeMap<&str, Vec<String>> = BTreeMap::new();
@@ -1066,12 +1063,9 @@ const SCOPE_CASES: &[(&str, &str)] = &[
 fn binder_scopes_agree_with_fcs() {
     let paths: Vec<PathBuf> = SCOPE_CASES
         .iter()
-        .map(|(id, src)| temp_fs_file(&format!("binder_scope_{id}"), src))
+        .map(|(id, src)| fixture_file(&format!("binder_scope_{id}"), src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     let mut failures = Vec::new();
     for ((id, src), file) in SCOPE_CASES.iter().zip(&census) {
         if !file.ok || file.has_check_errors {
@@ -1155,10 +1149,9 @@ const PROJECT_SCOPE_CASES: &[(&str, Files)] = &[
 fn binders_declined_in_one_file_stay_declined_in_the_next() {
     let mut failures = Vec::new();
     for (id, files) in PROJECT_SCOPE_CASES {
-        let (root, written) = temp_fs_tree(&format!("binder_project_{id}"), files);
+        let (_, written) = fixture_tree(&format!("binder_project_{id}"), files);
         let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-        let _ = std::fs::remove_dir_all(&root);
         let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
         if !errors.is_empty() {
             failures.push(format!("{id}: FCS rejects it: {errors:?}"));
@@ -1279,10 +1272,9 @@ const MUST_COMMIT_CASES: &[(&str, Files, &str)] = &[
 fn possible_cases_decline_only_what_they_can_capture() {
     let mut failures = Vec::new();
     for (id, files, name) in MUST_COMMIT_CASES {
-        let (root, written) = temp_fs_tree(&format!("binder_must_{id}"), files);
+        let (_, written) = fixture_tree(&format!("binder_must_{id}"), files);
         let paths: Vec<&std::path::Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-        let _ = std::fs::remove_dir_all(&root);
         let errors: Vec<&std::sync::Arc<str>> = fcs.iter().flat_map(|f| &f.errors).collect();
         if !errors.is_empty() {
             failures.push(format!("{id}: FCS rejects it: {errors:?}"));

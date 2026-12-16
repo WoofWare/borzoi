@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::{
-    LineIndex, NormalisedProjectUse, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
-    temp_fs_tree,
+    LineIndex, NormalisedProjectUse, fixture_tree, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::TextRange;
@@ -232,7 +232,7 @@ pub fn grade_project_with_refs(
     refs: &[&Path],
 ) -> GradedProject {
     let tree: Vec<(&str, &str)> = files.iter().map(|(n, s)| (*n, s.as_str())).collect();
-    let (root, written) = temp_fs_tree(tag, &tree);
+    let (_, written) = fixture_tree(tag, &tree);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, refs);
     let fcs = parse_fcs_uses_project(&json, &written);
@@ -268,7 +268,6 @@ pub fn grade_project_with_refs(
         .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
         .collect();
     let proj = resolve_project_files(&project, env);
-    let _ = std::fs::remove_dir_all(&root);
     let index_of = |path: &Path| {
         written
             .iter()

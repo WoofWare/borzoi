@@ -36,8 +36,8 @@ use borzoi_sema::{
 };
 
 use crate::common::{
-    FileUses, ensure_fsharp_core_dll, ensure_system_runtime_dll, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_tree,
+    FileUses, ensure_fsharp_core_dll, ensure_system_runtime_dll, fixture_tree,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use crate::resolve_signatures::source_file;
 
@@ -504,13 +504,12 @@ fn grade_cell(shape: &Shape, reader: Reader) -> CellCommits {
     }
     let use_idx = rows.iter().position(|(p, _)| *p == "Use.fs").unwrap();
     let label = format!("sig_ns_fold_{}_{reader:?}", shape.label);
-    let (root, written) = temp_fs_tree(&label, &rows);
+    let (_, written) = fixture_tree(&label, &rows);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
     let fcs: Vec<FileUses> = parse_fcs_uses_project(&json, &written);
     let rels: Vec<String> = rows.iter().map(|(p, _)| (*p).to_string()).collect();
     let proj = resolve(&written, &rels);
-    let _ = std::fs::remove_dir_all(&root);
 
     let ctx = format!("[{} / {reader:?}]", shape.label);
     let mut commits = CellCommits::default();

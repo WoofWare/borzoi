@@ -39,7 +39,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
-use borzoi_oracle_harness::{BatchChild, BoundedCommand, default_timeout};
+use borzoi_oracle_harness::{BatchChild, BoundedCommand, default_timeout, fixture_store};
 use borzoi_sema::test_support::binder_completeness::{
     OracleBinder, OracleBinderClass, OracleUse, is_unclassified_value, unmodelled_binders,
 };
@@ -2147,43 +2147,41 @@ impl Tally {
     }
 }
 
-/// Write `source` to a uniquely-named temp `.fs` file (parallel-safe) and return
-/// the path. `label` distinguishes co-existing files of one test; the pid +
-/// monotonic counter keep names distinct across processes and calls. Left on
-/// disk for the caller to clean up after the `fcs-dump` child has read it.
-pub fn temp_fs_file(label: &str, source: &str) -> PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let path =
-        std::env::temp_dir().join(format!("borzoi_sema_{label}_{}_{n}.fs", std::process::id()));
-    std::fs::write(&path, source).expect("write temp .fs");
-    path
+/// The path of a file `borzoi_sema_<label>_<digest>.fs` holding `source`,
+/// in the fixture store's one directory of files ([`fixture_store`]): the
+/// same label and source are the same path in every run and every process,
+/// so an oracle is asked the same question each time, and every such file
+/// shares one directory, whose SDK FCS resolves once. The digest keeps the
+/// stems of different sources apart, so files written under one label can
+/// stand in one project: FCS names a file's implicit module after its stem.
+/// Another test may be reading the same file, so the caller never deletes
+/// it.
+pub fn fixture_file(label: &str, source: &str) -> PathBuf {
+    fixture_store::shared().file(&format!("borzoi_sema_{label}_"), "fs", source.as_bytes())
 }
 
-/// Like [`temp_fs_file`], but materialises a whole **file tree** under a fresh
-/// unique root, with caller-controlled relative paths (file name, extension,
-/// and directory included). The signature fixtures need this: FCS's
-/// `QualifiedNameOfFile` derivation reads the real file *stem* (the
-/// filename-derived case) and *directory* (the deduplication key), so the
-/// per-call random names `temp_fs_file` generates would change the semantics
-/// under test. Returns the root (remove it with `remove_dir_all` when done)
-/// and the absolute path + source of each file, in input order.
-pub fn temp_fs_tree(label: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<(PathBuf, String)>) {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!("borzoi_sema_{label}_{}_{n}", std::process::id()));
-    let written = files
+/// Like [`fixture_file`], but a whole **file tree**, with caller-controlled
+/// relative paths (file name, extension, and directory included), under a
+/// directory `borzoi_sema_<label>` of its own. The signature fixtures need
+/// this: FCS's `QualifiedNameOfFile` derivation reads the real file *stem*
+/// (the filename-derived case) and *directory* (the deduplication key).
+/// Returns that directory and the absolute path and source of each file, in
+/// input order. Like [`fixture_file`]'s, the tree is never the caller's to
+/// delete.
+pub fn fixture_tree(label: &str, files: &[(&str, &str)]) -> (PathBuf, Vec<(PathBuf, String)>) {
+    let dir = format!("borzoi_sema_{label}");
+    let prefixed: Vec<(String, &str)> = files
         .iter()
-        .map(|(rel, src)| {
-            let path = root.join(rel);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).expect("create temp tree dir");
-            }
-            std::fs::write(&path, src).expect("write temp tree file");
-            (path, (*src).to_string())
-        })
+        .map(|(rel, src)| (format!("{dir}/{rel}"), *src))
         .collect();
-    (root, written)
+    let tree = fixture_store::shared().tree(&prefixed);
+    let written = tree
+        .files
+        .into_iter()
+        .zip(files)
+        .map(|(path, (_, src))| (path, (*src).to_string()))
+        .collect();
+    (tree.root.join(dir), written)
 }
 
 /// Build the sema assembly fixture (`tests/fixtures/assembly_env`,
@@ -4003,7 +4001,7 @@ struct RawProjectDiagnostic {
 /// reported paths by **file name** — robust against path normalisation (FCS
 /// reports `Path.GetFullPath`, which does not resolve symlinks) and not
 /// requiring the files to still exist on disk at parse time. Callers must give
-/// the files distinct names (the [`temp_fs_file`] helper does).
+/// the files distinct names (the [`fixture_file`] helper does).
 pub fn parse_fcs_uses_project(json: &str, sources: &[(PathBuf, String)]) -> Vec<FileUses> {
     let dump: ProjectUsesDump =
         serde_json::from_str(json).expect("fcs-dump uses-project JSON shape");

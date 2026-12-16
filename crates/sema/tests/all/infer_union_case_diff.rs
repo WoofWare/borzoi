@@ -14,7 +14,7 @@
 use std::path::Path;
 
 use crate::common::{
-    GradedDumps, full_bcl_env, module_value_fixture_env, module_value_fixture_refs, temp_fs_file,
+    GradedDumps, fixture_file, full_bcl_env, module_value_fixture_env, module_value_fixture_refs,
     try_invoke_fcs_dump, try_invoke_fcs_dump_with_refs,
 };
 use borzoi_cst::parser::parse;
@@ -133,7 +133,7 @@ fn check(
         env,
         &borzoi_sema::PrecedingTypes::default(),
     );
-    let path = temp_fs_file("infer_union_case", source);
+    let path = fixture_file("infer_union_case", source);
     let (types_json, binders_json) = if refs.is_empty() {
         (
             try_invoke_fcs_dump("types", &path),
@@ -145,7 +145,6 @@ fn check(
             try_invoke_fcs_dump_with_refs("binder-types", &path, refs),
         )
     };
-    let _ = std::fs::remove_file(&path);
     let (Ok(types_json), Ok(binders_json)) = (types_json, binders_json) else {
         tally.uncheckable.extend(cells.iter().map(|c| c.3.clone()));
         return;

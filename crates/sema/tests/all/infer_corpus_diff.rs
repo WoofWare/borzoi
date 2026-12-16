@@ -856,9 +856,8 @@ fn fcs_script_check_defines_exactly_these_symbols() {
             "#if {sym}\nlet v_{sym} = 1\n#else\nlet v_{sym} = \"no\"\n#endif\n"
         ));
     }
-    let path = crate::common::temp_fs_file("infer_corpus_symbols", &src);
+    let path = crate::common::fixture_file("infer_corpus_symbols", &src);
     let json = crate::common::invoke_fcs_dump("binder-types", &path);
-    let _ = std::fs::remove_file(&path);
     let binders = crate::common::parse_fcs_binder_types(&json, &src);
     let mut defined: Vec<&str> = candidates
         .iter()
@@ -884,10 +883,9 @@ fn fcs_script_check_defines_exactly_these_symbols() {
 /// binding is on line 1 on purpose — later lines' offsets never see the mark.
 #[test]
 fn a_bom_prefixed_file_compares_like_its_bomless_twin() {
-    let path = crate::common::temp_fs_file("infer_corpus_bom", "\u{feff}module M = let x = 1\n");
+    let path = crate::common::fixture_file("infer_corpus_bom", "\u{feff}module M = let x = 1\n");
     let tally = Mutex::new(Tally::default());
     compare_file(&path, "case.fs", &tally);
-    let _ = std::fs::remove_file(&path);
     let t = tally.into_inner().unwrap();
     assert!(t.divergences.is_empty(), "{:?}", t.divergences);
     assert_eq!(t.agree_exprs + t.agree_binders, 2, "`x` and `1`: {t:?}");
@@ -901,10 +899,9 @@ fn a_bom_prefixed_file_compares_like_its_bomless_twin() {
 #[test]
 fn a_line_directive_file_is_skipped_not_compared() {
     let src = "module M\n#line 100 \"generated.fs\"\nlet (|A|B|) (x: int) (y: int) = if x > y then A else B\nlet s = \"BAD DOG!\"\n";
-    let path = crate::common::temp_fs_file("infer_corpus_line", src);
+    let path = crate::common::fixture_file("infer_corpus_line", src);
     let tally = Mutex::new(Tally::default());
     compare_file(&path, "case.fs", &tally);
-    let _ = std::fs::remove_file(&path);
     let t = tally.into_inner().unwrap();
     assert_eq!((t.line_directives, t.files_compared), (1, 0), "{t:?}");
     assert!(has_line_directive("# 7 \"x.fs\"\n"));
@@ -919,10 +916,9 @@ fn a_line_directive_file_is_skipped_not_compared() {
 #[test]
 fn a_declaration_absent_from_fcs_is_ungraded() {
     let src = "module M\nlet get (array: 'T[,]) (index1:int) (index2:int) =\n    (# \"ldelem.multi 2 !0\" type ('T) array index1 index2 : 'T #)\n\nlet later (n: int) = n + 1\n";
-    let path = crate::common::temp_fs_file("infer_corpus_absent", src);
+    let path = crate::common::fixture_file("infer_corpus_absent", src);
     let tally = Mutex::new(Tally::default());
     compare_file(&path, "case.fs", &tally);
-    let _ = std::fs::remove_file(&path);
     let t = tally.into_inner().unwrap();
     assert_eq!(t.files_compared, 1, "{t:#?}");
     let later = commits_on_line(&t, 5);
@@ -944,7 +940,7 @@ const UNCONVERTED_SRC: &str = "module M\nlet a = 1\nlet g (x: int) = x + 1\nlet 
 /// Run [`compare_file_with`] over `src`, with every oracle payload passed
 /// through `doctor` first.
 fn compare_doctored(name: &str, src: &str, doctor: &dyn Fn(&mut serde_json::Value)) -> Tally {
-    let path = crate::common::temp_fs_file(name, src);
+    let path = crate::common::fixture_file(name, src);
     let tally = Mutex::new(Tally::default());
     let oracle = |op: &str, p: &Path| {
         let json = try_invoke_fcs_dump(op, p)?;
@@ -953,7 +949,6 @@ fn compare_doctored(name: &str, src: &str, doctor: &dyn Fn(&mut serde_json::Valu
         Ok(v.to_string())
     };
     compare_file_with(&path, "case.fs", &tally, &oracle);
-    let _ = std::fs::remove_file(&path);
     tally.into_inner().unwrap()
 }
 

@@ -37,8 +37,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::common::{
-    GradedDumps, full_bcl_env, invoke_fcs_dump_project, invoke_fcs_dump_types_project,
-    parse_fcs_uses_project, temp_fs_tree,
+    GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_project,
+    invoke_fcs_dump_types_project, parse_fcs_uses_project,
 };
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::TextRange;
@@ -609,13 +609,12 @@ fn grade_project(c: &Project, expect_errors: bool, g: &mut Graded) -> Result<(),
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree("preceding_type", &named);
+    let (root, written) = fixture_tree("preceding_type", &named);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let uses_json = invoke_fcs_dump_project(&paths);
     let fcs_uses = parse_fcs_uses_project(&uses_json, &written);
     let types = invoke_fcs_dump_types_project(&paths);
     let folded = fold(&root, &c.files, full_bcl_env());
-    let _ = std::fs::remove_dir_all(&root);
     let label = &c.label;
     let errors: Vec<&std::sync::Arc<str>> = fcs_uses.iter().flat_map(|f| &f.errors).collect();
     if errors.is_empty() == expect_errors {
@@ -980,12 +979,11 @@ fn earlier_files_types_against_an_assembly_auto_open_module() {
             .iter()
             .map(|(n, s)| (n.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("assembly_auto_open", &named);
+        let (root, written) = fixture_tree("assembly_auto_open", &named);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture_dll()]);
         let fcs = parse_fcs_uses_project(&json, &written);
         let folded = fold(&root, &files, env());
-        let _ = std::fs::remove_dir_all(&root);
         let src = &files[1].1;
         let at = src.find("Shadowed").expect("the use");
         let fcs_use = fcs[1]

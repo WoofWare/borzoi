@@ -30,7 +30,7 @@ use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_sema::{AssemblyEnv, resolve_project};
 
-use crate::common::{invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 
 /// `files` in Compile order; the probe is the last occurrence of `probe` in
 /// the last file, and FCS must bind it to the last occurrence of `want` in
@@ -52,7 +52,7 @@ pub(crate) fn assert_fcs_graded_bind(
     let paths: Vec<PathBuf> = files
         .iter()
         .enumerate()
-        .map(|(i, src)| temp_fs_file(&format!("{label}_{i}"), src))
+        .map(|(i, src)| fixture_file(&format!("{label}_{i}"), src))
         .collect();
     let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let sources: Vec<(PathBuf, String)> = paths

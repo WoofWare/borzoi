@@ -35,8 +35,8 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, census_resolve_uses, full_bcl_env, invoke_fcs_dump_census, parse_census_jsonl,
-    temp_fs_file,
+    CensusDecl, census_resolve_uses, fixture_file, full_bcl_env, invoke_fcs_dump_census,
+    parse_census_jsonl,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -643,12 +643,9 @@ fn a_same_file_qualifier_of_any_depth_agrees_with_fcs() {
     );
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|p| temp_fs_file("type_qualified_prefix", &p.src))
+        .map(|p| fixture_file("type_qualified_prefix", &p.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut wrong = Vec::new();
@@ -874,7 +871,7 @@ fn a_root_head_beside_an_earlier_file_agrees_with_fcs() {
                 .enumerate()
                 .map(|(i, src)| {
                     (
-                        temp_fs_file(&format!("ns_head_{label}_{i}"), src),
+                        fixture_file(&format!("ns_head_{label}_{i}"), src),
                         (*src).to_string(),
                     )
                 })
@@ -886,9 +883,6 @@ fn a_root_head_beside_an_earlier_file_agrees_with_fcs() {
                 .map(|(_, s)| ImplFile::cast(parse(s).root).expect("impl file"))
                 .collect();
             let proj = resolve_project(&asts, full_bcl_env());
-            for (p, _) in &written {
-                let _ = std::fs::remove_file(p);
-            }
             let path = format!("{qualifier}.Color.Red");
             let start = later.rfind(&path).expect("the use");
             let range = range_of(start, start + path.len());

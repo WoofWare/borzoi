@@ -41,7 +41,7 @@ use borzoi_sema::{
     qualified_names, resolve_project_files,
 };
 
-use crate::common::{invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree};
+use crate::common::{fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project};
 use crate::resolve_signatures::source_file;
 
 /// What sits next to `type Kind` in `module ForAnalyzer`.
@@ -220,7 +220,7 @@ fn companion_module_case_matrix_agrees_with_fcs() {
         files.push(("ForAnalyzer.fs", src.as_str()));
         let probe_idx = files.len() - 1;
 
-        let (root, written) = temp_fs_tree("companion_case", &files);
+        let (_, written) = fixture_tree("companion_case", &files);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
         let fcs_files = parse_fcs_uses_project(&json, &written);
@@ -271,7 +271,6 @@ fn companion_module_case_matrix_agrees_with_fcs() {
             });
 
         let ours = our_verdict(&proj, probe_idx, span);
-        let _ = std::fs::remove_dir_all(&root);
 
         match (&ours, &fcs) {
             // Certain-implies-exact: a commitment must be FCS's exact site.

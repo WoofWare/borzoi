@@ -25,7 +25,7 @@
 
 use std::collections::HashMap;
 
-use crate::common::{NormalisedUse, full_bcl_env, invoke_fcs_dump, parse_fcs_uses, temp_fs_file};
+use crate::common::{NormalisedUse, fixture_file, full_bcl_env, invoke_fcs_dump, parse_fcs_uses};
 use borzoi_assembly::op_name::operator_display_name;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -69,9 +69,8 @@ fn check(label: &str, src: String) -> Checked {
     let recovery = SyntaxRecovery::of(&parsed);
     let file = ImplFile::cast(parsed.root).expect("impl file");
     let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
-    let path = temp_fs_file(label, &src);
+    let path = fixture_file(label, &src);
     let json = invoke_fcs_dump("uses", &path);
-    let _ = std::fs::remove_file(&path);
     let uses = parse_fcs_uses(&json, &src);
     Checked {
         src,

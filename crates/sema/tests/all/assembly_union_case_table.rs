@@ -45,8 +45,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::{
     FileUses, NormalisedProjectUse, ensure_fsharp_core_dll,
-    ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_file,
+    ensure_union_case_autoopen_fixture_built, ensure_union_case_shadow_fixture_built, fixture_file,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project,
 };
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
@@ -1765,11 +1765,11 @@ fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
     let decl_paths: Vec<(&str, PathBuf, &str)> = DECLS
         .iter()
         .filter(|(label, _)| rows.iter().any(|row| row.decls.contains(label)))
-        .map(|(label, src)| (*label, temp_fs_file("uc_table_decl", src), *src))
+        .map(|(label, src)| (*label, fixture_file("uc_table_decl", src), *src))
         .collect();
     let row_paths: Vec<PathBuf> = rows
         .iter()
-        .map(|row| temp_fs_file("uc_table_row", row.src))
+        .map(|row| fixture_file("uc_table_row", row.src))
         .collect();
     let mut sources: Vec<(PathBuf, String)> = decl_paths
         .iter()
@@ -1783,9 +1783,6 @@ fn run_table(rows: &[Row], recovered: bool, fixture: &Path) {
     let paths: Vec<&Path> = sources.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
     let fcs = parse_fcs_uses_project(&json, &sources);
-    for (p, _) in &sources {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut failures: Vec<String> = Vec::new();
     let mut probes = 0;
@@ -2172,14 +2169,11 @@ fn the_shadowing_grid_agrees_with_fcs() {
     }
     let sources: Vec<(PathBuf, String)> = cells
         .iter()
-        .map(|c| (temp_fs_file("uc_grid", &c.src), c.src.clone()))
+        .map(|c| (fixture_file("uc_grid", &c.src), c.src.clone()))
         .collect();
     let paths: Vec<&Path> = sources.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &[]);
     let fcs = parse_fcs_uses_project(&json, &sources);
-    for (p, _) in &sources {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut failures = Vec::new();
     let mut shadowed_commits = 0;

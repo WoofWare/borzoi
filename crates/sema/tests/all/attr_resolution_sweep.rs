@@ -36,7 +36,7 @@ use crate::common::corpus_manifest::{
     Positions, check_manifest, corpus_relative, regenerate, regenerate_ignored,
 };
 use crate::common::{
-    env_usize_or, invoke_fcs_dump_attrs_batch, parse_fcs_attrs_batch, temp_fs_file,
+    env_usize_or, fixture_file, invoke_fcs_dump_attrs_batch, parse_fcs_attrs_batch,
 };
 
 use borzoi_cst::parser::parse;
@@ -197,7 +197,7 @@ fn generative_matrix_agrees_with_fcs() {
 
     let files: Vec<(PathBuf, &Case)> = cases
         .iter()
-        .map(|c| (temp_fs_file(&format!("attr_gen_{}", c.label), &c.src), c))
+        .map(|c| (fixture_file(&format!("attr_gen_{}", c.label), &c.src), c))
         .collect();
     let paths: Vec<PathBuf> = files.iter().map(|(p, _)| p.clone()).collect();
     let jsonl = invoke_fcs_dump_attrs_batch(&paths);
@@ -254,7 +254,6 @@ fn generative_matrix_agrees_with_fcs() {
         if entry.oracle.attrs.is_empty() {
             manifest.push(format!("{} no-attributes", case.label));
         }
-        let _ = std::fs::remove_file(&entry.path);
     }
 
     eprintln!(

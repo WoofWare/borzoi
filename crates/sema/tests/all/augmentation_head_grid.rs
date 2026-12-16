@@ -48,9 +48,8 @@ use std::path::{Path, PathBuf};
 
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::{
-    FileUses, ensure_assembly_fixture_built, ensure_fsharp_core_dll,
-    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree,
-    unmodelled_project_binder_failures,
+    FileUses, ensure_assembly_fixture_built, ensure_fsharp_core_dll, fixture_tree,
+    invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, unmodelled_project_binder_failures,
 };
 use crate::resolve_signatures::project;
 use crate::unmodelled_contributor_grid::{agrees, env_of, fcs_at, render_fcs};
@@ -578,11 +577,10 @@ fn every_augmentation_head_agrees_with_fcs() {
             .iter()
             .map(|(p, s)| (p.as_str(), s.as_str()))
             .collect();
-        let (root, written) = temp_fs_tree("augmentation_head_grid", &rel);
+        let (_, written) = fixture_tree("augmentation_head_grid", &rel);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         (written, fcs)
     };
     let next = std::sync::atomic::AtomicUsize::new(0);
@@ -752,11 +750,10 @@ fn a_rooted_head_declines_names_of_the_augmented_module() {
             u32::try_from(start).unwrap().into(),
             u32::try_from(start + "Shade.Red".len()).unwrap().into(),
         );
-        let (root, written) = temp_fs_tree("augmentation_head_module_names", &rel);
+        let (_, written) = fixture_tree("augmentation_head_module_names", &rel);
         let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
         let json = invoke_fcs_dump_project_with_refs(&paths, &[fixture]);
         let fcs = parse_fcs_uses_project(&json, &written);
-        let _ = std::fs::remove_dir_all(&root);
         let errors: Vec<_> = fcs.iter().flat_map(|f| &f.errors).collect();
         assert!(errors.is_empty(), "{head}: FCS errors {errors:?}");
         let fu = &fcs[1];

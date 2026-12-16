@@ -68,8 +68,8 @@ use crate::common::ext_scope::{Probe, check_files};
 use crate::common::{
     ensure_ext_assembly_grid_auto_built, ensure_ext_assembly_grid_auto_internal_built,
     ensure_ext_assembly_grid_built, ensure_ext_assembly_grid_internal_built,
-    ensure_fsharp_core_dll, ensure_system_runtime_dll, invoke_fcs_dump_extension_members,
-    temp_fs_tree,
+    ensure_fsharp_core_dll, ensure_system_runtime_dll, fixture_tree,
+    invoke_fcs_dump_extension_members,
 };
 use borzoi_assembly::{
     AssemblyIdentity, AssemblyProjectionSkips, Ecma335Assembly, EcmaView, Entity, FSharpResource,
@@ -1420,10 +1420,8 @@ fn every_extension_fcs_reads_in_the_assembly_is_projected() {
     let mut members = Vec::new();
     for fixture in [dll, auto_dll] {
         let whole = env_of(fixture, Vec::new());
-        let (root, written) =
-            temp_fs_tree("ext_assembly_grid", &[("Anchor.fs", "module Anchor\n")]);
+        let (_, written) = fixture_tree("ext_assembly_grid", &[("Anchor.fs", "module Anchor\n")]);
         let read = invoke_fcs_dump_extension_members(&written[0].0, fixture);
-        let _ = std::fs::remove_dir_all(&root);
         for m in &read {
             check_member(&whole, m, &mut failures);
         }

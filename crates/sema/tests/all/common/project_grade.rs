@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{GradedDumps, full_bcl_env, invoke_fcs_dump_types_project, temp_fs_tree};
+use super::{GradedDumps, fixture_tree, full_bcl_env, invoke_fcs_dump_types_project};
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
 use borzoi_sema::{
@@ -97,11 +97,10 @@ pub fn check_with(
         .iter()
         .map(|(n, s)| (n.as_str(), s.as_str()))
         .collect();
-    let (root, written) = temp_fs_tree("project_grade", &named);
+    let (root, written) = fixture_tree("project_grade", &named);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let types = invoke_fcs_dump_types_project(&paths);
     let folded = fold(&root, sources, full_bcl_env(), allow_errors);
-    let _ = std::fs::remove_dir_all(&root);
     let last = sources.len() - 1;
     let mut ours_by_name = std::collections::HashMap::new();
     let mut using_errors = Vec::new();

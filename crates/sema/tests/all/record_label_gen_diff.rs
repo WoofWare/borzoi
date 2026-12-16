@@ -68,8 +68,8 @@ use std::path::PathBuf;
 
 use crate::common::project_grade::{Cell, Tally as GradeTally, assert_clean, check};
 use crate::common::{
-    NormalisedProjectUse, fsharp_core_env, invoke_fcs_dump_project_with_refs,
-    parse_fcs_uses_project, temp_fs_file,
+    NormalisedProjectUse, fixture_file, fsharp_core_env, invoke_fcs_dump_project_with_refs,
+    parse_fcs_uses_project,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
@@ -1401,7 +1401,7 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
         .zip(FILES)
         .map(|(src, kind)| {
             (
-                temp_fs_file(&format!("record_label_{kind:?}"), src),
+                fixture_file(&format!("record_label_{kind:?}"), src),
                 src.clone(),
             )
         })
@@ -1439,9 +1439,6 @@ fn run(seed: u64, blocks_per_file: usize) -> Tally {
         .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
         .collect();
     let proj = resolve_project_files(&files, env);
-    for (p, _) in &written {
-        let _ = std::fs::remove_file(p);
-    }
 
     let mut t = Tally::default();
     for probe in &project.probes {

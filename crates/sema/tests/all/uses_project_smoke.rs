@@ -8,8 +8,8 @@
 //! fine; the harness is pure FCS, so that is exactly what it must handle.
 
 use crate::common::{
-    ensure_type_provider_fixture_built, invoke_fcs_dump_project, parse_fcs_uses_project,
-    temp_fs_file, try_invoke_fcs_dump_project_with_refs,
+    ensure_type_provider_fixture_built, fixture_file, invoke_fcs_dump_project,
+    parse_fcs_uses_project, try_invoke_fcs_dump_project_with_refs,
 };
 
 /// A two-file project where `file2` references a `let` declared in `file1`. The
@@ -20,8 +20,8 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
     // file1 declares `foo`; file2 opens file1's module and references `foo`.
     let file1_src = "module Shared\nlet foo = 1\n";
     let file2_src = "module Other\nopen Shared\nlet bar = foo\n";
-    let file1 = temp_fs_file("uses_project_1", file1_src);
-    let file2 = temp_fs_file("uses_project_2", file2_src);
+    let file1 = fixture_file("uses_project_1", file1_src);
+    let file2 = fixture_file("uses_project_2", file2_src);
 
     // Compile order is load-bearing: file1 before file2.
     let json = invoke_fcs_dump_project(&[&file1, &file2]);
@@ -31,9 +31,6 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
         (file2.clone(), file2_src.to_string()),
     ];
     let files = parse_fcs_uses_project(&json, &sources);
-
-    let _ = std::fs::remove_file(&file1);
-    let _ = std::fs::remove_file(&file2);
 
     // The cross-file fact: in file2, the use of `foo` resolves to its binder in
     // file1.
@@ -95,10 +92,9 @@ fn cross_file_use_reports_its_declaration_in_the_earlier_file() {
 #[test]
 fn a_type_provider_reference_is_refused() {
     let src = "module UsesProvider\nlet x = SemaTypeProviderFixture.value\n";
-    let file = temp_fs_file("uses_project_type_provider", src);
+    let file = fixture_file("uses_project_type_provider", src);
     let provider = ensure_type_provider_fixture_built();
     let answer = try_invoke_fcs_dump_project_with_refs(&[&file], &[provider]);
-    let _ = std::fs::remove_file(&file);
     match answer {
         Err(why) if why.contains("type provider") => {}
         other => panic!("a type provider reference must be refused: {other:?}"),

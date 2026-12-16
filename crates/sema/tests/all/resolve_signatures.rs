@@ -39,7 +39,7 @@ use borzoi_sema::{
     resolve_project_files_prefix,
 };
 
-use crate::common::{invoke_fcs_dump_project_with_refs, parse_fcs_uses_project, temp_fs_tree};
+use crate::common::{fixture_tree, invoke_fcs_dump_project_with_refs, parse_fcs_uses_project};
 
 /// Parse one Compile item under the grammar its path selects and wrap it.
 pub(crate) fn source_file(path: &str, src: &str) -> SourceFile {
@@ -748,7 +748,7 @@ pub(crate) struct SigProject {
 /// signature-aware fold, and assert certain-implies-exact plus the expected
 /// agreement count.
 pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
-    let (root, written) = temp_fs_tree(p.label, &p.files);
+    let (_, written) = fixture_tree(p.label, &p.files);
     let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
 
     let json = invoke_fcs_dump_project_with_refs(&paths, &p.refs);
@@ -773,8 +773,6 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
         reflib_env()
     };
     let proj = resolve_project_files(&input, &env);
-
-    let _ = std::fs::remove_dir_all(&root);
 
     // FCS-side hiding really fired: no use whose text matches a
     // `fcs_must_not_declare` entry may carry an in-project decl.
@@ -1177,7 +1175,7 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                         if collision { "reflib" } else { "plain" }
                     )
                     .to_lowercase();
-                    let (root, written) = temp_fs_tree(&label, &row_refs);
+                    let (_, written) = fixture_tree(&label, &row_refs);
                     let paths: Vec<&Path> =
                         written.iter().map(|(path, _)| path.as_path()).collect();
                     let refs: Vec<&Path> = if collision { vec![reflib] } else { vec![] };
@@ -1206,8 +1204,6 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                         &empty_environment
                     };
                     let proj = resolve_project_files(&input, env);
-
-                    let _ = std::fs::remove_dir_all(&root);
 
                     // The Use.fs slot is always last.
                     let use_idx = written.len() - 1;
@@ -1393,11 +1389,10 @@ fn assembly_fall_through_agrees_with_fcs() {
 
     // And the FCS side of the screen premise: `shown` declares in the .fsi
     // (in-project), `bar` in RefLib — re-assert directly for loudness.
-    let (root, written) = temp_fs_tree("sigdiff_reflib_premise", &p.files);
+    let (_, written) = fixture_tree("sigdiff_reflib_premise", &p.files);
     let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, &p.refs);
     let fcs_files = parse_fcs_uses_project(&json, &written);
-    let _ = std::fs::remove_dir_all(&root);
     let use_file = fcs_files
         .iter()
         .find(|f| f.path.file_name() == written[2].0.file_name())
@@ -1588,10 +1583,9 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
     ];
     let mut failures = Vec::new();
     for (label, files, probe, fcs_declares_in, expected) in rows {
-        let (root, written) = temp_fs_tree("rooted_sig_screen", &files);
+        let (_, written) = fixture_tree("rooted_sig_screen", &files);
         let paths: Vec<&Path> = written.iter().map(|(path, _)| path.as_path()).collect();
         let fcs = parse_fcs_uses_project(&invoke_fcs_dump_project_with_refs(&paths, &[]), &written);
-        let _ = std::fs::remove_dir_all(&root);
         let errors: Vec<_> = fcs.iter().flat_map(|f| &f.errors).collect();
         assert!(
             errors.is_empty(),

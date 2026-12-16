@@ -22,8 +22,8 @@
 use std::path::PathBuf;
 
 use crate::common::{
-    CensusDecl, FileCensus, census_oracle_binders, census_resolve_uses, invoke_fcs_dump_census,
-    parse_census_jsonl, temp_fs_file, unmodelled_binder_failures,
+    CensusDecl, FileCensus, census_oracle_binders, census_resolve_uses, fixture_file,
+    invoke_fcs_dump_census, parse_census_jsonl, unmodelled_binder_failures,
 };
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
@@ -352,12 +352,9 @@ fn object_expression_members_agree_with_fcs() {
         .collect();
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|p| temp_fs_file("object_expr", &p.src))
+        .map(|p| fixture_file("object_expr", &p.src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
 
     let mut failures = Vec::new();
@@ -490,12 +487,9 @@ fn receiver_names_never_bind_an_enclosing_value_fcs_hides() {
     }
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|src| temp_fs_file("object_receiver", src))
+        .map(|src| fixture_file("object_receiver", src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     assert_eq!(census.len(), programs.len(), "one census line per program");
     let mut failures = Vec::new();
     let mut clean_rows = 0usize;
@@ -569,12 +563,9 @@ fn an_upper_case_parameter_hides_an_enclosing_value() {
     }
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|src| temp_fs_file("upper_param", src))
+        .map(|src| fixture_file("upper_param", src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     let mut failures = Vec::new();
     for (src, file) in programs.iter().zip(&census) {
         let clean = file.ok && !file.has_check_errors;
@@ -616,12 +607,9 @@ fn a_synthesized_argument_name_hides_an_enclosing_value() {
     let programs: Vec<String> = bodies.iter().map(|b| format!("{PRELUDE}{b}")).collect();
     let paths: Vec<PathBuf> = programs
         .iter()
-        .map(|src| temp_fs_file("synth_arg", src))
+        .map(|src| fixture_file("synth_arg", src))
         .collect();
     let census = parse_census_jsonl(&invoke_fcs_dump_census(&paths));
-    for p in &paths {
-        let _ = std::fs::remove_file(p);
-    }
     let mut failures = Vec::new();
     for (src, file) in programs.iter().zip(&census) {
         let clean = file.ok && !file.has_check_errors;

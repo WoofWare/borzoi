@@ -80,7 +80,7 @@ use borzoi_sema::{
     resolve_project,
 };
 
-use crate::common::{FileUses, invoke_fcs_dump_project, parse_fcs_uses_project, temp_fs_file};
+use crate::common::{FileUses, fixture_file, invoke_fcs_dump_project, parse_fcs_uses_project};
 
 /// The name every member in the grid contributes, and every probe spells.
 const NAME: &str = "Nn";
@@ -1207,7 +1207,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
                     parsed.errors
                 ));
             }
-            let path = temp_fs_file("borzoi_sema_fb_sweep", src);
+            let path = fixture_file("borzoi_sema_fb_sweep", src);
             files.push((path.clone(), src.clone()));
             paths.push(path);
         }
@@ -1270,7 +1270,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
             let name = fu
                 .path
                 .file_name()
-                .expect("a temp file has a name")
+                .expect("a fixture file has a name")
                 .to_owned();
             assert!(
                 fcs_files.insert(name, fu).is_none(),
@@ -1286,9 +1286,6 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
         file_chunks.len(),
         fcs_start.elapsed().as_secs_f64()
     );
-    for (p, _) in &files {
-        let _ = std::fs::remove_file(p);
-    }
 
     // **FCS binding a name is not FCS accepting the program.** A cell FCS
     // rejects is graded on its error recovery, which is no specification of
@@ -1302,7 +1299,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
     let mut ill_formed: Vec<String> = Vec::new();
     for (ci, (cell, paths)) in cells.iter().zip(cell_paths.iter()).enumerate() {
         for (fi, path) in paths.iter().enumerate() {
-            let name = path.file_name().expect("a temp file has a name");
+            let name = path.file_name().expect("a fixture file has a name");
             for (line, col, number, message) in fcs_errors.get(name).into_iter().flatten() {
                 let on_probe = (fi == paths.len() - 1)
                     .then(|| {
@@ -1345,7 +1342,7 @@ fn sweep(cells: Vec<Cell>) -> SweepOutcome {
         let mut channel_entries: Vec<String> = Vec::new();
         let probe_path = paths.last().expect("a cell has a file");
         let fu = fcs_files
-            .get(probe_path.file_name().expect("a temp file has a name"))
+            .get(probe_path.file_name().expect("a fixture file has a name"))
             .unwrap_or_else(|| panic!("no FCS uses for cell {:?} ({probe_path:?})", cell.label));
         assert!(
             !fu.uses.is_empty(),
