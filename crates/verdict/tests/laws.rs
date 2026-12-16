@@ -104,6 +104,27 @@ fn the_domain_is_what_the_laws_assume() {
     every_function(&CAUSES);
     every_function(&verdicts());
     every_function(&lookups());
+    // And each table is read as the function it lists: slot 0 at `0` and
+    // `'a'`, slot 1 at `1` and `'b'`.
+    for table in tables(&verdicts()) {
+        assert_eq!([at(table, 0), at(table, 1)], table);
+        assert_eq!([at_cause(table, 'a'), at_cause(table, 'b')], table);
+    }
+    // Every word up to four letters over each alphabet the sequence sweeps
+    // draw from, each once: `n^0 + .. + n^4` distinct words of those letters.
+    fn every_word<T: Clone + Eq + std::hash::Hash + std::fmt::Debug>(alphabet: &[T]) {
+        let all = words(alphabet, 4);
+        let distinct: std::collections::HashSet<&Vec<T>> = all.iter().collect();
+        let n = alphabet.len();
+        let count = 1 + n + n.pow(2) + n.pow(3) + n.pow(4);
+        assert_eq!((all.len(), distinct.len()), (count, count));
+        assert!(
+            all.iter().flatten().all(|letter| alphabet.contains(letter)),
+            "{all:?}"
+        );
+    }
+    every_word(&verdicts());
+    every_word(&optional_verdicts());
 }
 
 // ---- Verdict --------------------------------------------------------------
@@ -215,17 +236,17 @@ fn verdict_zip_is_associative() {
     }
 }
 
-/// Every sequence of verdicts up to `max_len` long.
-fn sequences(max_len: usize) -> Vec<Vec<V>> {
+/// Every sequence over `alphabet` up to `max_len` long.
+fn words<T: Clone>(alphabet: &[T], max_len: usize) -> Vec<Vec<T>> {
     let mut all = vec![vec![]];
-    let mut frontier: Vec<Vec<V>> = vec![vec![]];
+    let mut frontier: Vec<Vec<T>> = vec![vec![]];
     for _ in 0..max_len {
         frontier = frontier
             .iter()
             .flat_map(|prefix| {
-                verdicts().into_iter().map(move |v| {
+                alphabet.iter().map(move |letter| {
                     let mut longer = prefix.clone();
-                    longer.push(v);
+                    longer.push(letter.clone());
                     longer
                 })
             })
@@ -233,6 +254,11 @@ fn sequences(max_len: usize) -> Vec<Vec<V>> {
         all.extend(frontier.iter().cloned());
     }
     all
+}
+
+/// Every sequence of verdicts up to `max_len` long.
+fn sequences(max_len: usize) -> Vec<Vec<V>> {
+    words(&verdicts(), max_len)
 }
 
 #[test]
@@ -551,6 +577,7 @@ fn verdict_collect_gives_the_leftmost_unknown_however_the_collection_reads() {
 struct Values {
     items: Vec<u8>,
     after_end: Vec<u8>,
+    hint: Hint,
     next: usize,
     asked: usize,
 }
@@ -569,18 +596,30 @@ impl Iterator for Values {
         }
     }
 
+    /// As [`Hint`] says, of the items before the end.
     fn size_hint(&self) -> (usize, Option<usize>) {
         let left = self.items.len().saturating_sub(self.next);
-        (left, Some(left))
+        match self.hint {
+            Hint::Exact => (left, Some(left)),
+            Hint::Loose => (0, Some(left + 1)),
+            Hint::Unbounded => (left, None),
+        }
     }
 }
 
 /// What a collection reading by `D` holds after `items`, an end and
-/// `after_end` are offered, and how often it asked for a value.
+/// `after_end` are offered under an exact size hint, and how often it asked
+/// for a value.
 fn drive<const D: u8>(items: &[u8], after_end: &[u8]) -> (Vec<u8>, usize) {
+    drive_hinted::<D>(items, after_end, Hint::Exact)
+}
+
+/// As [`drive`], with the size hint as `hint` says.
+fn drive_hinted<const D: u8>(items: &[u8], after_end: &[u8], hint: Hint) -> (Vec<u8>, usize) {
     let mut values = Values {
         items: items.to_vec(),
         after_end: after_end.to_vec(),
+        hint,
         next: 0,
         asked: 0,
     };
@@ -606,6 +645,15 @@ fn each_collection_reads_as_its_discipline_says() {
     );
     assert_eq!(drive::<LOWER_BOUND>(&items, &[]), (vec![1, 0, 1], 3));
     assert_eq!(drive::<LOWER_BOUND>(&[], &[]), (vec![], 0));
+    // The lower bound, whatever the upper: none, or above it.
+    assert_eq!(
+        drive_hinted::<LOWER_BOUND>(&items, &[], Hint::Unbounded),
+        (vec![1, 0, 1], 3)
+    );
+    assert_eq!(
+        drive_hinted::<LOWER_BOUND>(&items, &[], Hint::Loose),
+        (vec![], 0)
+    );
     assert_eq!(drive::<RECORDS_HINTS>(&items, &[]), (vec![1, 0, 1], 4));
     let recorded = HINTS.with(|recorded| recorded.borrow().clone());
     assert_eq!(
@@ -619,22 +667,7 @@ fn each_collection_reads_as_its_discipline_says() {
 fn verdict_collect_into_a_short_circuiting_std_collection() {
     // `Option<Vec<_>>` stops reading at its first `None`; an `Unknown` after
     // it still decides the answer.
-    let items: Vec<Verdict<Option<u8>, char>> = optional_verdicts();
-    let mut all: Vec<Vec<Verdict<Option<u8>, char>>> = vec![vec![]];
-    let mut frontier = all.clone();
-    for _ in 0..4 {
-        frontier = frontier
-            .iter()
-            .flat_map(|prefix| {
-                items.iter().map(move |&v| {
-                    let mut longer = prefix.clone();
-                    longer.push(v);
-                    longer
-                })
-            })
-            .collect();
-        all.extend(frontier.iter().cloned());
-    }
+    let all = words(&optional_verdicts(), 4);
     assert_eq!(all.len(), 1 + 5 + 25 + 125 + 625);
     for seq in all {
         let first_unknown = seq.iter().find_map(|v| match *v {
