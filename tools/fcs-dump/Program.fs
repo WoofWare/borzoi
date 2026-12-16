@@ -9279,22 +9279,31 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
 ///     abbreviated type, fields and union cases; a value, function or member
 ///     with its documentation signature (which holds the compiled parameter
 ///     list), its type, and its curried parameter groups by name and type.
-///   * `Binders`: each value the typed tree binds, by name, type and
-///     type-parameter constraints: a declaration's value and its parameters,
-///     and the values each node binds (`boundValues`).
+///   * `Binders`: each value the typed tree binds, by name, type and the
+///     kinds of constraint `typarConstraints` reads of that type's
+///     parameters: a declaration's value and its parameters, and the values
+///     each node binds (`boundValues`).
 ///   * `Exprs`: each node of the typed tree (`subExpressions`), as its kind
 ///     and type.
 ///   * `Calls`: each `Call` and `NewObject` node, as the member called (its
 ///     documentation signature and declaring type) and the number of
 ///     arguments it is given.
 ///
-/// A type is rendered as `renderTypeCanonical` renders it: alone, its type
-/// parameters numbered by first appearance in it, or written by name where
-/// that renderer writes one so (a measure parameter, a statically resolved
-/// one, an anonymous record's). So no record says which of a declaration's
-/// type parameters a type holds, and two texts that differ only in that (a
-/// generic record whose two fields exchange their types) answer alike
-/// (#1594).
+/// Of type parameters the records hold only this, and two texts that differ
+/// in anything else of them answer alike (#1594):
+///
+///   * A type is rendered as `renderTypeCanonical` renders it: alone, its
+///     type parameters numbered by first appearance in it, or written by
+///     name where that renderer writes one so (a measure parameter, a
+///     statically resolved one, an anonymous record's). So no record says
+///     which of a declaration's type parameters a type holds: a generic
+///     record whose two fields exchange their types answers as it did.
+///   * A binder's constraints are the set `typarConstraints` gives:
+///     `equality`, `comparison`, or `other` for every other kind, over all
+///     the parameters of the binder's type, one parameter read for each
+///     name. So it does not say which parameter carries a constraint, tells
+///     no two other kinds apart, and leaves out a parameter FCS names as it
+///     does another (the inferred one of `let f (x: 'a) y = y = y`).
 ///
 /// A value whose name FCS made (`isMadeName`) and a field it marks
 /// compiler-generated are reported with the position in their own name
