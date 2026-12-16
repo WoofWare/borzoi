@@ -53,7 +53,8 @@ corpus has a second manifest, `print_check_level_corpus.txt`: for each file
 the lowering keeps whole and FCS checks with no error at F# 11.0, how FCS's
 check of the printing compares with its check of the file
 (`print_roundtrip::check_level`, whose table of text pairs holds the
-comparison to FCS). It pins the differences that stand, so a printer or
+comparison to FCS). A file with a conditional-compilation directive has no
+line: the parser and the oracle are not given one set of symbols. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained.
 

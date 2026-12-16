@@ -26,7 +26,7 @@ use borzoi_print::print_impl_file;
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::corpus::lower_source;
+use super::corpus::lower_whole;
 use crate::common::{catch_unwind_silent, fcs_check_currencies, par_map};
 
 /// A currency of a check that reports no error, other than its warnings: a
@@ -508,8 +508,135 @@ let y = old
         ),
         verdict: "differ warnings(+FS0044)",
     },
-    // The names FCS generates for these hold a line each and, for the active
-    // pattern's result, a stamp that differs from one check to the next.
+    // The two that follow differ in a part of the typed tree its own list of
+    // a node's parts leaves out: a handler's filter, where a guard is read,
+    // and the parameters of an object expression's member.
+    Pair {
+        name: "a negation moved from a handler's guard to its result",
+        original: "let f (a: bool) (b: bool) = try failwith \"x\" with _ when not a -> b\n",
+        printing: Printing::Text(
+            "let f (a: bool) (b: bool) = try failwith \"x\" with _ when a -> not b\n",
+        ),
+        verdict: "differ exprs calls",
+    },
+    Pair {
+        name: "an object expression's parameter discarded",
+        original: "\
+let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x, y) = 0 }
+",
+        printing: Printing::Text(
+            "\
+let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x, _) = 0 }
+",
+        ),
+        verdict: "differ uses binders",
+    },
+    // The four that follow exchange two type parameters where a definition
+    // reads them, and use each as often as before.
+    Pair {
+        name: "a generic record's field types exchanged",
+        original: "type R<'a, 'b> = { X: 'a; Y: 'b }\n",
+        printing: Printing::Text("type R<'a, 'b> = { X: 'b; Y: 'a }\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a generic union's field types exchanged",
+        original: "type U<'a, 'b> = | A of 'a | B of 'b\n",
+        printing: Printing::Text("type U<'a, 'b> = | A of 'b | B of 'a\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a generic abbreviation's arguments exchanged",
+        original: "type M<'a, 'b> = System.Collections.Generic.Dictionary<'a, 'b>\n",
+        printing: Printing::Text(
+            "type M<'a, 'b> = System.Collections.Generic.Dictionary<'b, 'a>\n",
+        ),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a generic class's static property types exchanged",
+        original: "\
+type C<'a, 'b>() =
+    static member P : 'a = Unchecked.defaultof<'a>
+    static member Q : 'b = Unchecked.defaultof<'b>
+",
+        printing: Printing::Text(
+            "\
+type C<'a, 'b>() =
+    static member P : 'b = Unchecked.defaultof<'b>
+    static member Q : 'a = Unchecked.defaultof<'a>
+",
+        ),
+        verdict: "differ definitions",
+    },
+    // The names FCS makes for the five that follow hold a line each or, for
+    // an active pattern's result and a spread's source, a number that differs
+    // from one check to the next. The fourth writes such a name itself, one
+    // that starts with the name FCS compiles it to on line 1.
+    Pair {
+        name: "a recursive module's do bindings, laid out lower",
+        original: "\
+module rec M
+printfn \"hello\"
+let x = 1
+do printfn \"again\"
+",
+        printing: Printing::Text(
+            "\
+module rec M
+
+printfn \"hello\"
+
+let x = 1
+
+do printfn \"again\"
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
+        name: "a spread's source, checked again",
+        original: "\
+type N = { A: string; B: string }
+type O = { Nested: N; Other: N }
+let orig () = { Nested = { A = \"a\"; B = \"b\" }; Other = { A = \"c\"; B = \"d\" } }
+let actual = { ...orig (); Nested.B = \"e\" }
+",
+        printing: Printing::Text(
+            "\
+type N = { A: string; B: string }
+type O = { Nested: N; Other: N }
+let orig () = { Nested = { A = \"a\"; B = \"b\" }; Other = { A = \"c\"; B = \"d\" } }
+let actual = { ...orig (); Nested.B = \"e\" }
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
+        name: "a class's static let, laid out lower",
+        original: "\
+type C() =
+    static let a = System.DateTime.Now
+    static member A = a
+",
+        printing: Printing::Text(
+            "\
+// The same program.
+
+type C() =
+
+    static let a = System.DateTime.Now
+    static member A = a
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
+        name: "a name written as FCS writes one it makes, laid out lower",
+        original: "let ``x@12`` = 1\nlet y = ``x@12`` + 1\n",
+        printing: Printing::Text("\n\n\nlet ``x@12`` = 1\nlet y = ``x@12`` + 1\n"),
+        verdict: "same",
+    },
     Pair {
         name: "a module's pattern bindings and active patterns, laid out lower",
         original: "\
@@ -599,14 +726,8 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
         let printing = match pair.printing {
             Printing::Text(text) => text.to_owned(),
             Printing::Printer => {
-                let (tree, tally) = lower_source(pair.original)
-                    .unwrap_or_else(|why| panic!("{}: the original has no tree: {why}", pair.name));
-                assert!(
-                    tally.dropped.is_empty(),
-                    "{}: the lowering drops {:?}",
-                    pair.name,
-                    tally.dropped
-                );
+                let tree = lower_whole(pair.original)
+                    .unwrap_or_else(|| panic!("{}: the original does not lower whole", pair.name));
                 print_impl_file(&tree)
             }
         };
@@ -624,6 +745,30 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// No currency holds a line: each pair's original, written three lines
+/// lower, checks as it does where it stands.
+#[test]
+fn a_text_checks_the_same_three_lines_lower() {
+    let verdicts = par_map(PAIRS.len(), |i| {
+        let text = PAIRS[i].original;
+        let Check::Clean(original) = check(text, SourceKind::File) else {
+            panic!("{}: FCS reports an error in the original", PAIRS[i].name)
+        };
+        compare(
+            &original,
+            &check(&format!("\n\n\n{text}"), SourceKind::File),
+        )
+        .to_string()
+    });
+    let moved: Vec<String> = PAIRS
+        .iter()
+        .zip(&verdicts)
+        .filter(|(_, verdict)| *verdict != "same")
+        .map(|(pair, verdict)| format!("{}: `{verdict}`", pair.name))
+        .collect();
+    assert!(moved.is_empty(), "{}", moved.join("\n"));
 }
 
 /// A text is checked as the kind of file it is given as: a file is warned of
