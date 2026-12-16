@@ -15,13 +15,19 @@
 //! - **names**: every record some cursor is served
 //!   ([`served_records`]: what hover, go-to-definition and find-references
 //!   answer from), by its range. A record commits unless it is a deferral or
-//!   `Unresolved`. A referenced-assembly symbol is named by its assembly and
-//!   full name, a project binder by its declaration.
-//! - **types**: every type inference published, for an expression by its
-//!   range and for a binder by its declaration, in the canonical rendering
-//!   the inference differentials compare. Every record commits. The
-//!   rendering names a type by its full name and not its assembly, which
-//!   tells the fixture's two `MethodInfo`s apart by their namespaces.
+//!   `Unresolved`. A referenced-assembly symbol is named by its assembly,
+//!   its full name, and the kind, compiled name and arity of the entity it
+//!   is or belongs to (a module and a type may share a full name, as may two
+//!   types of different arity), with its position there for a member or a
+//!   union case (overloads share a name);
+//!   a project binder is named by its declaration.
+//! - **types**: every type inference published ([`Typed`]): of an
+//!   expression by its range, of a binder by its declaration, of a member
+//!   access's receiver by its dot, and of a parameter known by its
+//!   annotation, in the canonical rendering the inference differentials
+//!   compare. Every record commits. The rendering names a type by its full
+//!   name and not its assembly, which tells the fixture's two `MethodInfo`s
+//!   apart by their namespaces.
 //!
 //! The workspace is one closed fixture ([`LIB_SOURCE`], [`APP_SOURCE`]): a
 //! consumer in the namespace its sibling declares, where the sibling has a
@@ -161,10 +167,27 @@ enum Name {
     Binder(String),
     /// A symbol of a referenced assembly.
     Assembly {
+        /// `entity`, `member` or `union case`.
         kind: &'static str,
+        /// The entity it is, or the one that declares the member or case.
+        owner: Owner,
+        /// The member's or case's position in its owner; `None` for an
+        /// entity.
+        position: Option<usize>,
         full_name: String,
         assembly: String,
     },
+}
+
+/// An entity of a referenced assembly, as far as its full name leaves it
+/// open: its kind, its compiled name and how many type parameters it
+/// declares.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Owner {
+    /// `borzoi_assembly`'s `EntityKind`, as it prints.
+    kind: String,
+    compiled_name: String,
+    arity: usize,
 }
 
 impl Name {
@@ -181,9 +204,17 @@ impl Name {
             Name::Binder(what) => what.clone(),
             Name::Assembly {
                 kind,
+                owner,
+                position,
                 full_name,
                 assembly,
-            } => format!("{kind} {full_name} of {assembly}"),
+            } => {
+                let position = position.map_or(String::new(), |at| format!("#{at} in "));
+                format!(
+                    "{kind} {full_name} of {assembly} ({position}{} `{}`/{})",
+                    owner.kind, owner.compiled_name, owner.arity
+                )
+            }
         }
     }
 }
@@ -198,6 +229,21 @@ fn name(resolved: &ResolvedProject, env: &AssemblyEnv, file: usize, res: Resolut
             place(span(def.range))
         ))
     };
+    let assembly = |kind, owner: borzoi_sema::EntityHandle, position| {
+        let decl = assembly_resolution_decl(env, res);
+        let owner = env.entity(owner);
+        Name::Assembly {
+            kind,
+            owner: Owner {
+                kind: format!("{:?}", owner.kind),
+                compiled_name: owner.name.clone(),
+                arity: owner.generic_parameters.len(),
+            },
+            position,
+            full_name: decl.full_name,
+            assembly: decl.assembly,
+        }
+    };
     match res {
         Resolution::Deferred(reason) => Name::Declined(format!("deferred: {reason:?}")),
         Resolution::Unresolved => Name::Declined("unresolved".to_string()),
@@ -206,19 +252,9 @@ fn name(resolved: &ResolvedProject, env: &AssemblyEnv, file: usize, res: Resolut
             Some((declared_in, def)) => binder(declared_in, def),
             None => Name::Binder("a project item whose declaration is not found".into()),
         },
-        Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. } => {
-            let kind = match res {
-                Resolution::Entity(_) => "entity",
-                Resolution::Member { .. } => "member",
-                _ => "union case",
-            };
-            let decl = assembly_resolution_decl(env, res);
-            Name::Assembly {
-                kind,
-                full_name: decl.full_name,
-                assembly: decl.assembly,
-            }
-        }
+        Resolution::Entity(handle) => assembly("entity", handle, None),
+        Resolution::Member { parent, idx } => assembly("member", parent, Some(idx.index())),
+        Resolution::UnionCase { union, case } => assembly("union case", union, Some(case.index())),
     }
 }
 
@@ -229,6 +265,11 @@ enum Typed {
     Expression(Span),
     /// The binder declared at these bytes.
     Binder(Span),
+    /// The receiver of the member access whose dot is at these bytes.
+    Receiver(Span),
+    /// The parameter declared at these bytes, where its annotation is its
+    /// type.
+    ParameterAnnotation(Span),
 }
 
 /// What one state of the workspace answers over the consumer's source.
@@ -278,6 +319,18 @@ fn read_workspace(app: &Path) -> Reading {
                 .iter()
                 .map(|(def, ty)| (Typed::Binder(span(file.def(*def).range)), ty.render(env))),
         )
+        .chain(
+            inferred
+                .receiver_types()
+                .map(|(dot, ty)| (Typed::Receiver(span(dot)), ty.render(env))),
+        )
+        .chain(inferred.def_types().keys().filter_map(|def| {
+            let ty = inferred.parameter_annotation(*def)?;
+            Some((
+                Typed::ParameterAnnotation(span(file.def(*def).range)),
+                ty.render(env),
+            ))
+        }))
         .collect();
     Reading {
         names,
@@ -386,6 +439,8 @@ fn rows(unbuilt: &Reading, built: &Reading) -> Vec<(Verdict, String)> {
         let (what, span) = match at {
             Typed::Expression(span) => ("type of expression", *span),
             Typed::Binder(span) => ("type of binder", *span),
+            Typed::Receiver(span) => ("type of receiver before", *span),
+            Typed::ParameterAnnotation(span) => ("annotated type of parameter", *span),
         };
         let show = |ty: Option<&String>| ty.map_or("no type", String::as_str).to_string();
         (
@@ -443,17 +498,21 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
         "only the built env holds the reference's namespace"
     );
     // The fixture reaches the motivating shape: the built state commits at
-    // the head of the motivating use, to a name only the reference supplies.
+    // the head of the motivating use, to the module only the reference
+    // supplies, not to the type that shares its name.
     let head = APP_SOURCE
         .find(MOTIVATING_USE)
         .expect("the consumer holds the motivating use");
     let head = (head, head + MOTIVATING_HEAD.len());
     let built_head = built.names.get(&head);
     assert!(
-        built_head.is_some_and(|names| names.iter().any(
-            |name| matches!(name, Name::Assembly { assembly, .. } if assembly == REFERENCE_ASSEMBLY)
-        )),
-        "the built state names the head of `{MOTIVATING_USE}` in {REFERENCE_ASSEMBLY}: {built_head:?}"
+        built_head.is_some_and(|names| names.iter().all(|name| matches!(
+            name,
+            Name::Assembly { kind: "entity", owner, assembly, .. }
+                if assembly == REFERENCE_ASSEMBLY && owner.kind == "Module"
+        )) && !names.is_empty()),
+        "the built state names the head of `{MOTIVATING_USE}` as the module of \
+         {REFERENCE_ASSEMBLY}: {built_head:?}"
     );
 
     let rows = rows(&unbuilt, &built);
