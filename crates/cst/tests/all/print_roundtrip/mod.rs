@@ -23,9 +23,15 @@
 //! at every version ([`generate`]), and every corpus file, lowered with the
 //! declarations the tree does not model dropped ([`lower`]) at the version a
 //! project without `<LangVersion>` gets.
+//!
+//! That property compares parses, and FCS's checker reads some of what a
+//! parse of the printing drops (its parentheses). [`check_level`] compares
+//! what the checker says of a text and of its printing, which [`corpus`] pins
+//! for each file the lowering keeps whole.
 
 mod binds_once;
 mod check;
+mod check_level;
 mod compiled_name;
 mod corpus;
 mod duplicates;

@@ -1,8 +1,10 @@
 //! The printer over the corpus: every file lowered to a tree (dropping the
 //! declarations the tree does not model), printed, and held to the round-trip
-//! property ([`super::check_printed`]).
+//! property ([`super::check_printed`]); and every file the lowering keeps
+//! whole and FCS checks with no error, compared with its printing by what
+//! FCS's checker says of each ([`super::check_level`]).
 //!
-//! Two results:
+//! Three results:
 //!
 //! * **Hard invariant: every tree round-trips.** A file whose tree prints as
 //!   text FCS rejects or reads back differently is a printer bug (or a hole in
@@ -14,16 +16,29 @@
 //!   cannot serialise the parse of a stress test this deep). Modelling more of F# moves lines, and
 //!   the regenerated manifest shows which files gained; losing coverage moves
 //!   them back, visibly.
+//! * **The check-level manifest: how each file's printing checks against the
+//!   file.** The population is every `.fs` and `.fsx` file that lowers with
+//!   no declaration dropped and at least one kept, and that FCS checks alone,
+//!   as written, with no error at the version it is lowered at. One keyed
+//!   line per file of it: the [`Verdict`] of the two checks. A file with no
+//!   line is outside the population, so one that leaves it (a declaration no
+//!   longer lowers, the file no longer checks) moves the manifest as a
+//!   changed verdict does. The manifest pins the printer's and the lowering's
+//!   known defects with everything else; the pairs in [`super::check_level`]
+//!   hold the comparison itself.
 //!
-//! The decline census it prints (not pinned) ranks what to model next.
+//! The decline census the round trip prints (not pinned) ranks what to model
+//! next.
 
 use std::collections::BTreeMap;
 
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_print::print_impl_file;
+use borzoi_print::tree::ImplFile;
 use borzoi_print::version::DefaultVersion;
 
-use super::lower::{Decline, lower_file_lossy};
+use super::check_level::{Check, SourceKind, Verdict, check, compare};
+use super::lower::{Decline, Tally, lower_file_lossy};
 use super::{CheckFailure, check_printed, panic_message};
 use crate::common::corpus_manifest::{
     check_manifest, corpus_relative, regenerate_ignored, sort_by_corpus_key,
@@ -42,6 +57,19 @@ enum Outcome {
     Failed(String),
 }
 
+/// `src`, an implementation file's text, as a tree at the corpus's version,
+/// with what lowering it kept and dropped; or why it has no tree.
+pub fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
+    let parse = borzoi_cst::parser::parse(src);
+    if !parse.errors.is_empty() {
+        return Err("parse errors");
+    }
+    let Ok(root) = catch_unwind_silent(|| normalise_parse(&parse)) else {
+        return Err("not normalisable");
+    };
+    lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)
+}
+
 fn sweep_file(path: &std::path::Path) -> Outcome {
     let src = match read_corpus_source(path) {
         Ok(src) => src,
@@ -51,16 +79,9 @@ fn sweep_file(path: &std::path::Path) -> Outcome {
     if path.extension().and_then(|e| e.to_str()) == Some("fsi") {
         return Outcome::Skipped("signature file");
     }
-    let parse = borzoi_cst::parser::parse(&src);
-    if !parse.errors.is_empty() {
-        return Outcome::Skipped("parse errors");
-    }
-    let Ok(root) = catch_unwind_silent(|| normalise_parse(&parse)) else {
-        return Outcome::Skipped("not normalisable");
-    };
-    let (tree, tally) = match lower_file_lossy::<DefaultVersion>(&root) {
+    let (tree, tally) = match lower_source(&src) {
         Ok(lowered) => lowered,
-        Err(Decline(why)) => return Outcome::Skipped(why),
+        Err(why) => return Outcome::Skipped(why),
     };
     let printed = print_impl_file(&tree);
     match catch_unwind_silent(|| check_printed(&printed, &tree)) {
@@ -138,6 +159,68 @@ fn every_corpus_tree_round_trips() {
     let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
     check_manifest(
         "print_roundtrip_corpus",
+        &manifest,
+        &regenerate_ignored("print_roundtrip::corpus"),
+    );
+}
+
+/// The check-level verdict of the corpus file at `path`, or `None` for a file
+/// outside the population (the module docs define it).
+fn check_level_file(path: &std::path::Path) -> Option<Verdict> {
+    let extension = path.extension().and_then(|e| e.to_str())?;
+    let kind = match extension.to_ascii_lowercase().as_str() {
+        "fs" => SourceKind::File,
+        "fsx" => SourceKind::Script,
+        _ => return None,
+    };
+    let src = match read_corpus_source(path) {
+        Ok(src) => src,
+        Err(err) if err.is_non_utf8() => return None,
+        Err(err) => panic!("{err}"),
+    };
+    let (tree, tally) = lower_source(&src).ok()?;
+    if tally.kept == 0 || !tally.dropped.is_empty() {
+        return None;
+    }
+    let Check::Clean(original) = check(&src, kind) else {
+        return None;
+    };
+    Some(compare(&original, &check(&print_impl_file(&tree), kind)))
+}
+
+#[test]
+#[ignore = "full-corpus check-level differential (~1.5 min); run with --ignored under nix develop"]
+fn every_clean_whole_file_checks_as_its_printing() {
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    sort_by_corpus_key(&root, &mut files);
+
+    let verdicts = par_map(files.len(), |i| check_level_file(&files[i]));
+
+    let entries: Vec<(String, String)> = files
+        .iter()
+        .zip(verdicts)
+        .filter_map(|(path, verdict)| Some((corpus_relative(&root, path), verdict?.to_string())))
+        .collect();
+    let mut census: BTreeMap<&str, usize> = BTreeMap::new();
+    for (_, verdict) in &entries {
+        *census.entry(verdict).or_default() += 1;
+    }
+    let mut ranked: Vec<_> = census.into_iter().collect();
+    ranked.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    eprintln!(
+        "{} files | {} lower whole and check with no error",
+        files.len(),
+        entries.len()
+    );
+    for (verdict, n) in &ranked {
+        eprintln!("  {n:>6}  {verdict}");
+    }
+
+    let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
+    check_manifest(
+        "print_check_level_corpus",
         &manifest,
         &regenerate_ignored("print_roundtrip::corpus"),
     );
