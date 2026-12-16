@@ -523,25 +523,91 @@ pub fn alphabet() -> &'static Alphabet<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
+    /// The alphabet is the table, row for row, and the table has a row of
+    /// every dimension of the kind.
     #[test]
     fn the_alphabet_covers_every_value_dimension() {
-        assert_eq!(alphabet().kind(), Kind::PropertyValue);
+        let alphabet = alphabet();
+        assert_eq!(alphabet.kind(), Kind::PropertyValue);
+        let entries: Vec<_> = alphabet
+            .entries()
+            .iter()
+            .map(|e| (e.dimension, e.value, e.why))
+            .collect();
+        assert_eq!(entries, TABLE.to_vec());
+        let covered: BTreeSet<_> = entries.iter().map(|(d, _, _)| *d).collect();
+        assert_eq!(covered, Kind::PropertyValue.dimensions().collect());
     }
+
+    /// [`Value::render`], spelt another way: the template's pieces between
+    /// its `{}`s joined by the plain value; the plain value, then the unit
+    /// `n` times.
+    fn model(value: &Value, plain: &str) -> String {
+        match value.text {
+            Text::Template(template) => template.split("{}").collect::<Vec<_>>().join(plain),
+            Text::Repeat(unit, n) => format!("{plain}{}", unit.repeat(n)),
+        }
+    }
+
+    /// Plain values: none, a word, and the text of a placeholder, which a
+    /// render that substitutes again would expand.
+    const PLAINS: &[&str] = &["", "Demo", "{}", "a;b"];
 
     #[test]
     fn a_value_renders_around_the_plain_one() {
+        // Templates holding no `{}`, one at each end, and two, apart and
+        // together.
+        let templates = [
+            "", "x", "{}", "{}x", "x{}", "{}{}", "{};{}", "a{}b{}c", "{{}}",
+        ];
+        // Units of none, one and two characters, each none to three times.
+        let repeats = ["", "x", ";x"]
+            .into_iter()
+            .flat_map(|unit| (0..=3).map(move |n| Text::Repeat(unit, n)));
+        let grid = templates
+            .into_iter()
+            .map(Text::Template)
+            .chain(repeats)
+            .map(|text| Value {
+                text,
+                write: Write::Final,
+            });
+        let table = alphabet().entries().iter().map(|e| e.value);
+        for value in grid.chain(table) {
+            for plain in PLAINS {
+                assert_eq!(
+                    value.render(plain),
+                    model(&value, plain),
+                    "{value:?} around {plain:?}"
+                );
+            }
+        }
+
+        // The model's answers, pinned where it could share a mistake.
         assert_eq!(
             last("{} --out:obj/Evil.dll").render("true"),
             "true --out:obj/Evil.dll"
         );
-        let long = alphabet()
+        assert_eq!(last("{};{}").render("Demo"), "Demo;Demo");
+        assert_eq!(last("{}").render("{}"), "{}");
+        let repeat = |unit, n| Value {
+            text: Text::Repeat(unit, n),
+            write: Write::Final,
+        };
+        assert_eq!(repeat(";x", 0).render("a"), "a");
+        assert_eq!(repeat(";x", 2).render("a"), "a;x;x");
+        let long: Vec<_> = alphabet()
             .of(Dimension::LongValue)
             .map(|e| e.value.render("Demo"))
-            .collect::<Vec<_>>();
-        assert!(
-            long.iter()
-                .all(|v| v.starts_with("Demo") && v.len() > 40_000)
+            .collect();
+        assert_eq!(
+            long,
+            [
+                format!("Demo{}", "x".repeat(65_536)),
+                format!("Demo{}", ";x".repeat(20_000)),
+            ]
         );
     }
 
@@ -555,8 +621,14 @@ mod tests {
                 e.why
             );
             // No rendered value is the plain one: each is hostile in itself.
-            if e.dimension != Dimension::Blank {
-                assert_ne!(e.value.render("Demo"), "Demo", "{}", e.why);
+            let rendered = e.value.render("Demo");
+            assert_ne!(rendered, "Demo", "{}", e.why);
+            // A blank value is whitespace alone, whatever the plain one.
+            if e.dimension == Dimension::Blank {
+                for plain in PLAINS {
+                    let blank = e.value.render(plain);
+                    assert!(blank.trim().is_empty(), "{blank:?}: {}", e.why);
+                }
             }
         }
     }
