@@ -118,8 +118,8 @@ mod tests {
     use crate::panic_silence::{catch_unwind_silent, take_silenced_panic};
 
     /// Every sequence of one to three of these pieces: the suffix; counters
-    /// of each end of the ASCII digits and of two digits; a digit that is not
-    /// ASCII; a letter; a tilde; and text.
+    /// of each end of the ASCII digits and of two digits; the byte after `9`;
+    /// a digit that is not ASCII; a letter; a tilde; and text.
     fn names() -> Vec<String> {
         const PIECES: &[&str] = &[
             NIX_CASE_HACK,
@@ -127,6 +127,7 @@ mod tests {
             "1",
             "9",
             "12",
+            ":",
             "\u{661}",
             "b",
             "~",
@@ -160,7 +161,7 @@ mod tests {
     fn every_component_decodes_as_the_model_does() {
         let root = Path::new("/store/src");
         let names = names();
-        assert_eq!(names.len(), 10 + 100 + 1000);
+        assert_eq!(names.len(), 11 + 121 + 1331);
         for name in &names {
             let decoded = decode_model(name);
             assert_eq!(decode_component(name), decoded, "{name:?}");
@@ -185,6 +186,9 @@ mod tests {
             ("x~nix~case~hack~1b", "x~nix~case~hack~1b"),
             ("x~nix~case~hack~b1", "x~nix~case~hack~b1"),
             ("fsc1", "fsc1"),
+            // The bytes either side of the ASCII digits.
+            ("x~nix~case~hack~/", "x~nix~case~hack~/"),
+            ("x~nix~case~hack~:", "x~nix~case~hack~:"),
         ] {
             assert_eq!(decode_component(name), decoded, "{name:?}");
         }
@@ -352,9 +356,9 @@ mod tests {
 
     /// Every source of up to three of a letter, a line feed, a carriage
     /// return, a two-byte, a four-byte character and a byte order mark, at
-    /// every character boundary and inside a leading byte order mark. An
-    /// offset inside another character is outside the domain: no caller
-    /// takes one.
+    /// every character boundary from the start to the end and inside a
+    /// leading byte order mark. An offset inside another character or past
+    /// the end is outside the domain: callers take the bounds of tokens.
     #[test]
     fn every_position_is_the_model_s() {
         const CHARS: &[char] = &['a', '\n', '\r', '\u{e9}', '\u{1f600}', '\u{feff}'];
