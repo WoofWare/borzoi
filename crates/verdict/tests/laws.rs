@@ -584,8 +584,8 @@ fn verdict_collect_gives_the_leftmost_unknown_however_the_collection_reads() {
     assert_eq!(ran, DISCIPLINES);
 }
 
-/// Values `items`, then an end, then `after_end`, with an exact size hint
-/// before the end; counts how often it is asked for a value.
+/// Values `items`, then an end, then `after_end`, with the size hint `hint`
+/// names before the end; counts how often it is asked for a value.
 struct Values {
     items: Vec<u8>,
     after_end: Vec<u8>,
@@ -608,13 +608,22 @@ impl Iterator for Values {
         }
     }
 
-    /// As [`Hint`] says, of the items before the end.
+    /// As [`Hint`] says, of the items, before the end. After it, exactly what
+    /// is left of `after_end`.
     fn size_hint(&self) -> (usize, Option<usize>) {
-        let left = self.items.len().saturating_sub(self.next);
-        match self.hint {
-            Hint::Exact => (left, Some(left)),
-            Hint::Loose => (0, Some(left + 1)),
-            Hint::Unbounded => (left, None),
+        if self.next <= self.items.len() {
+            let left = self.items.len() - self.next;
+            match self.hint {
+                Hint::Exact => (left, Some(left)),
+                Hint::Loose => (0, Some(left + 1)),
+                Hint::Unbounded => (left, None),
+            }
+        } else {
+            let left = self
+                .after_end
+                .len()
+                .saturating_sub(self.next - self.items.len() - 1);
+            (left, Some(left))
         }
     }
 }
@@ -652,32 +661,41 @@ fn trace<I: Iterator>(iter: &mut I, steps: usize) -> Vec<(SizeHint, Option<I::It
 
 #[test]
 fn the_fixture_sources_yield_and_hint_as_they_say() {
-    // The sources the collect sweeps read: each yields its items, ends, then
-    // yields what is planted after the end, in order, and reports the size
-    // hint its `Hint` names.
+    // The sources the collect sweeps read: each yields its two items, ends,
+    // then yields the two planted after the end, in order. Before each call
+    // it reports the size hint its `Hint` names of the items before the end,
+    // and after the end exactly what is left of the planted ones: every hint
+    // honest throughout.
     let c = |x| Verdict::Certain(x);
     let u = |c| Verdict::Unknown(c);
-    let mut source = Source::new(vec![c(0), u('a')], vec![u('b'), c(1)], Hint::Exact);
-    assert_eq!(
-        trace(&mut source, 7),
-        [
-            ((2, Some(2)), Some(c(0))),
-            ((1, Some(1)), Some(u('a'))),
-            ((0, Some(0)), None),
-            ((2, Some(2)), Some(u('b'))),
-            ((1, Some(1)), Some(c(1))),
-            ((0, Some(0)), None),
-            ((0, Some(0)), None),
-        ]
-    );
-    assert_eq!((source.handed_out, source.polls), (4, 7));
-    for (hint, first) in [
-        (Hint::Exact, (2, Some(2))),
-        (Hint::Loose, (0, Some(3))),
-        (Hint::Unbounded, (2, None)),
+    let after_end: [SizeHint; 4] = [(2, Some(2)), (1, Some(1)), (0, Some(0)), (0, Some(0))];
+    for (hint, before_end) in [
+        (Hint::Exact, [(2, Some(2)), (1, Some(1)), (0, Some(0))]),
+        (Hint::Loose, [(0, Some(3)), (0, Some(2)), (0, Some(1))]),
+        (Hint::Unbounded, [(2, None), (1, None), (0, None)]),
     ] {
-        let source = Source::new(vec![c(0), c(1)], vec![], hint);
-        assert_eq!(source.size_hint(), first, "{hint:?}");
+        let hints: Vec<SizeHint> = before_end.into_iter().chain(after_end).collect();
+
+        let mut source = Source::new(vec![c(0), u('a')], vec![u('b'), c(1)], hint);
+        let traced = trace(&mut source, 7);
+        let yielded: Vec<Option<V>> = traced.iter().map(|(_, item)| *item).collect();
+        assert_eq!(
+            yielded,
+            [
+                Some(c(0)),
+                Some(u('a')),
+                None,
+                Some(u('b')),
+                Some(c(1)),
+                None,
+                None
+            ],
+            "{hint:?}"
+        );
+        let reported: Vec<SizeHint> = traced.iter().map(|(h, _)| *h).collect();
+        assert_eq!(reported, hints, "{hint:?}");
+        assert_eq!((source.handed_out, source.polls), (4, 7), "{hint:?}");
+
         let mut values = Values {
             items: vec![1, 0],
             after_end: vec![5, 6],
@@ -685,14 +703,16 @@ fn the_fixture_sources_yield_and_hint_as_they_say() {
             next: 0,
             asked: 0,
         };
-        assert_eq!(values.size_hint(), first, "{hint:?}");
-        let yielded: Vec<Option<u8>> = (0..7).map(|_| values.next()).collect();
+        let traced = trace(&mut values, 7);
+        let yielded: Vec<Option<u8>> = traced.iter().map(|(_, item)| *item).collect();
         assert_eq!(
             yielded,
             [Some(1), Some(0), None, Some(5), Some(6), None, None],
             "{hint:?}"
         );
-        assert_eq!(values.asked, 7);
+        let reported: Vec<SizeHint> = traced.iter().map(|(h, _)| *h).collect();
+        assert_eq!(reported, hints, "{hint:?}");
+        assert_eq!(values.asked, 7, "{hint:?}");
     }
 }
 
