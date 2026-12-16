@@ -272,8 +272,9 @@ mod tests {
 
     /// Every mutation of the alphabet, and of a grid over `apply`'s own
     /// boundaries (no bytes and some, none to three repeats, each line end),
-    /// against the model, on sources empty, of one line ended and not, and
-    /// spelling each line end and each pair of them.
+    /// against the model, on sources empty, of one line ended and not,
+    /// spelling each line end and each pair of them, and holding the Unicode
+    /// line separators.
     #[test]
     fn every_mutation_is_the_model_and_varies_where_it_changes_the_file() {
         let grid = [
@@ -301,7 +302,10 @@ mod tests {
             "x\r\n",
             "a\r\nb\rc\nd",
             "\r\r\n",
+            "\r\r",
             "\n\r",
+            // Line separators that are no line end to `apply`.
+            "a\u{85}b\u{2028}c\u{2029}d",
             "\n\n",
             "module M\nlet x = 1",
             "\u{feff}\u{e9}\n",
@@ -333,12 +337,63 @@ mod tests {
         assert!(!AppendRepeated(b"x", 0).varies("a\n"));
     }
 
-    /// The dimensions whose bytes are their point: a byte order mark is the
-    /// UTF-8 one, before the file; text that is not text holds, between its
-    /// entries, a byte that is not UTF-8 and a NUL, each in every file.
+    /// The rows whose text is their point say what their reasons say, read
+    /// off what they do to a file: the directives in each spelling, the long
+    /// runs at their length, the line ends of each kind, the byte order mark
+    /// before the file, and, between the not-text rows, a byte that is not
+    /// UTF-8 and a NUL, with no not-text row that leaves the file text.
     #[test]
-    fn the_byte_dimensions_put_their_bytes_in_the_file() {
+    fn each_row_is_what_its_reason_says() {
         let source = "module M\nlet x = 1\n";
+        let appended = |dimension| -> BTreeSet<Vec<u8>> {
+            alphabet()
+                .of(dimension)
+                .map(|e| e.value.apply(source)[source.len()..].to_vec())
+                .collect()
+        };
+        let directives: BTreeSet<_> = appended(Dimension::LineDirective)
+            .into_iter()
+            .map(|added| {
+                String::from_utf8(added)
+                    .unwrap()
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_owned()
+            })
+            .collect();
+        assert_eq!(
+            directives,
+            BTreeSet::from(
+                [
+                    "#line 1 \"Other.fs\"",
+                    "# 1 \"Other.fs\"",
+                    "#line 100000",
+                    "(* c *) #line 1 \"Other.fs\"",
+                ]
+                .map(String::from)
+            )
+        );
+        assert_eq!(
+            appended(Dimension::LongRun),
+            BTreeSet::from([vec![b' '; 32_768], vec![b'\n'; 100_000]])
+        );
+        let line_ends: BTreeSet<_> = alphabet()
+            .of(Dimension::LineEnds)
+            .map(|e| e.value.apply("x\ny"))
+            .collect();
+        assert!(
+            line_ends.contains(b"x\r\ny\r\n".as_slice()),
+            "{line_ends:?}"
+        );
+        assert!(line_ends.contains(b"x\ry\r".as_slice()), "{line_ends:?}");
+        assert!(
+            line_ends.iter().any(|file| {
+                let text = String::from_utf8_lossy(file);
+                text.contains('\u{2028}') && text.contains('\u{85}')
+            }),
+            "{line_ends:?}"
+        );
         for entry in alphabet().of(Dimension::ByteOrderMark) {
             assert_eq!(
                 entry.value.apply(source),
