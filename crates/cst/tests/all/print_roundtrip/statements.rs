@@ -209,15 +209,13 @@ fn use_names<G: Gate>() -> Vec<UseName<G>> {
 /// Each kind of local `let` group the types take: `binding`, then mutable,
 /// an inline function, a recursive pair, and a pattern.
 fn local_groups<V: Version>(binding: Binding<V>) -> Vec<LocalBindings<V>> {
-    let with_head = |head: BindingHead<V>, is_inline: bool| Binding {
-        attributes: Vec::new(),
-        is_inline,
-        body: name(if matches!(head, BindingHead::Pattern(_)) {
+    let with_head = |head: BindingHead<V>, is_inline: bool| {
+        let body = name(if matches!(head, BindingHead::Pattern(_)) {
             "t"
         } else {
             "v"
-        }),
-        head,
+        });
+        Binding::new(Vec::new(), is_inline, head, body)
     };
     let function = |f: &str| BindingHead::Function {
         access: None,
@@ -268,16 +266,16 @@ fn bodies<V: Version, K: Context>() -> Vec<Comp<V, K>> {
         out.push(then(CompItem::Stmt(s.clone()), r()));
         out.push(last(s));
     }
-    let x = Binding {
-        attributes: Vec::new(),
-        is_inline: false,
-        head: BindingHead::Name {
+    let x = Binding::new(
+        Vec::new(),
+        false,
+        BindingHead::Name {
             is_mutable: false,
             access: None,
             name: ValueName::Ident(ident("x")),
         },
-        body: name("v"),
-    };
+        name("v"),
+    );
     for group in local_groups(x) {
         out.push(then(CompItem::Let(group), r()));
     }
@@ -323,16 +321,16 @@ fn nestings<V: Version, K: Context>() -> Vec<Comp<V, K>> {
 /// type is generic, is not a value the checker must generalise.
 fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
     ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(Binding {
-            attributes: Vec::new(),
-            is_inline: false,
-            head: BindingHead::Function {
+        ModuleBindings::new(LetBindings::NonRec(Box::new(Binding::new(
+            Vec::new(),
+            false,
+            BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(ident("x")),
                 params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
             },
-            body: e,
-        })))
+            e,
+        ))))
         .expect("a module's group"),
     )]))
 }
@@ -559,16 +557,16 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             else_branch: Some(n()),
         },
         Expr::LetIn {
-            bindings: LocalBindings::new(LetBindings::NonRec(Box::new(Binding {
-                attributes: Vec::new(),
-                is_inline: false,
-                head: BindingHead::Name {
+            bindings: LocalBindings::new(LetBindings::NonRec(Box::new(Binding::new(
+                Vec::new(),
+                false,
+                BindingHead::Name {
                     is_mutable: false,
                     access: None,
                     name: ValueName::Ident(ident("y")),
                 },
-                body: name("a"),
-            })))
+                name("a"),
+            ))))
             .expect("a local binding"),
             body: n(),
         },

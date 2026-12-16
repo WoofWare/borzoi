@@ -223,11 +223,11 @@ impl Printer {
 
     /// A binding after its `let`/`and` keyword: ` [attrs] [inline] head = body`.
     fn binding<V: Version>(&mut self, b: &Binding<V>) {
-        self.attributes(&b.attributes);
-        if b.is_inline {
+        self.attributes(b.attributes());
+        if b.is_inline() {
             self.out.push_str(" inline");
         }
-        match &b.head {
+        match b.head() {
             BindingHead::Name {
                 is_mutable,
                 access,
@@ -262,7 +262,7 @@ impl Printer {
             }
         }
         self.out.push_str(" = ");
-        self.expr(&b.body);
+        self.expr(b.body());
     }
 
     fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>) {
@@ -1156,7 +1156,7 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
             _ => false,
         },
         Expr::LetIn { bindings, body } => match bindings.bindings() {
-            LetBindings::NonRec(b) => all(&mut [&b.body, &**body].into_iter()),
+            LetBindings::NonRec(b) => all(&mut [b.body(), &**body].into_iter()),
             LetBindings::Rec(_) => false,
         },
         Expr::Const(_)
@@ -1276,12 +1276,7 @@ mod tests {
     }
 
     fn binding(head: BindingHead, body: Expr) -> Binding {
-        Binding {
-            attributes: Vec::new(),
-            is_inline: false,
-            head,
-            body,
-        }
+        Binding::new(Vec::new(), false, head, body)
     }
 
     fn value(n: &str, body: Expr) -> Binding {

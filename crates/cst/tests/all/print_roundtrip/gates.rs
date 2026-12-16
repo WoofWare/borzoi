@@ -43,16 +43,16 @@ fn var<V: Version>(s: &str) -> Pat<V> {
 /// `let x () = e`.
 fn let_x<V: Version>(e: Expr<V>) -> ImplFile<V> {
     ImplFile::AnonModule(super::one_list(vec![ModuleDecl::Let(
-        ModuleBindings::new(LetBindings::NonRec(Box::new(Binding {
-            attributes: Vec::new(),
-            is_inline: false,
-            head: BindingHead::Function {
+        ModuleBindings::new(LetBindings::NonRec(Box::new(Binding::new(
+            Vec::new(),
+            false,
+            BindingHead::Function {
                 access: None,
                 name: ValueName::Ident(ident("x")),
                 params: parameters(Vec1::new(Pat::Const(Const::Unit), Vec::new())),
             },
-            body: e,
-        })))
+            e,
+        ))))
         .expect("a module's group"),
     )]))
 }

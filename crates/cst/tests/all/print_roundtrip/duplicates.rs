@@ -59,13 +59,16 @@ fn group<V: Version>(bindings: LetBindings<V>) -> ModuleDecl<V> {
     ModuleDecl::Let(ModuleBindings::new(bindings).expect("a module's group"))
 }
 
+fn bind<V: Version>(
+    attributes: Vec<Attribute<V>>,
+    head: BindingHead<V>,
+    body: Expr<V>,
+) -> Binding<V> {
+    Binding::new(attributes, false, head, body)
+}
+
 fn binding<V: Version>(head: BindingHead<V>) -> Binding<V> {
-    Binding {
-        attributes: Vec::new(),
-        is_inline: false,
-        head,
-        body: one(),
-    }
+    bind(Vec::new(), head, one())
 }
 
 fn let_name<V: Version>(name: ValueName, is_mutable: bool) -> ModuleDecl<V> {
@@ -76,12 +79,16 @@ fn let_name<V: Version>(name: ValueName, is_mutable: bool) -> ModuleDecl<V> {
     }))))
 }
 
-fn function<V: Version>(name: ValueName, params: usize) -> Binding<V> {
-    binding(BindingHead::Function {
+fn function_head<V: Version>(name: ValueName, params: usize) -> BindingHead<V> {
+    BindingHead::Function {
         access: None,
         name,
         params: parameters(Vec1::from_vec(vec![Pat::Wildcard; params]).expect("a parameter")),
-    })
+    }
+}
+
+fn function<V: Version>(name: ValueName, params: usize) -> Binding<V> {
+    binding(function_head(name, params))
 }
 
 fn typars(names: &[&str]) -> Vec<TyparName> {
@@ -165,14 +172,15 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
         ),
         (
             "let (x, _)",
-            group(LetBindings::NonRec(Box::new(Binding {
-                body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-                ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
+            group(LetBindings::NonRec(Box::new(bind(
+                Vec::new(),
+                BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
                     Pat::Name(LongIdent::single(ident("x"))),
                     Pat::Wildcard,
                     Vec::new(),
-                )))))
-            }))),
+                )))),
+                Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+            )))),
         ),
         (
             "let rec y _ and x",
@@ -260,21 +268,23 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
         ),
         (
             "CompiledName x",
-            group(LetBindings::NonRec(Box::new(Binding {
-                attributes: vec![string_attribute(&["CompiledName"], "x")],
-                ..function(ValueName::Ident(ident(&format!("z{i}"))), 1)
-            }))),
+            group(LetBindings::NonRec(Box::new(bind(
+                vec![string_attribute(&["CompiledName"], "x")],
+                function_head(ValueName::Ident(ident(&format!("z{i}"))), 1),
+                one(),
+            )))),
         ),
         (
             "CompiledName x value",
-            group(LetBindings::NonRec(Box::new(Binding {
-                attributes: vec![string_attribute(&["CompiledName"], "x")],
-                ..binding(BindingHead::Name {
+            group(LetBindings::NonRec(Box::new(bind(
+                vec![string_attribute(&["CompiledName"], "x")],
+                BindingHead::Name {
                     is_mutable: false,
                     access: None,
                     name: ValueName::Ident(ident(&format!("u{i}"))),
-                })
-            }))),
+                },
+                one(),
+            )))),
         ),
         (
             "union XException",
@@ -290,10 +300,11 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
         ),
         (
             "CompiledName op_Addition",
-            group(LetBindings::NonRec(Box::new(Binding {
-                attributes: vec![string_attribute(&["CompiledName"], "op_Addition")],
-                ..function(ValueName::Ident(ident(&format!("w{i}"))), 1)
-            }))),
+            group(LetBindings::NonRec(Box::new(bind(
+                vec![string_attribute(&["CompiledName"], "op_Addition")],
+                function_head(ValueName::Ident(ident(&format!("w{i}"))), 1),
+                one(),
+            )))),
         ),
         (
             "CompiledName X type",
@@ -311,31 +322,33 @@ fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
         ),
         (
             "Literal x",
-            group(LetBindings::NonRec(Box::new(Binding {
-                attributes: vec![Attribute {
+            group(LetBindings::NonRec(Box::new(bind(
+                vec![Attribute {
                     name: LongIdent::single(ident("Literal")),
                     args: AttributeArgs::Value(Expr::Const(Const::Unit)),
                 }],
-                ..binding(BindingHead::Name {
+                BindingHead::Name {
                     is_mutable: false,
                     access: None,
                     name: x(),
-                })
-            }))),
+                },
+                one(),
+            )))),
         ),
         (
             "let x = fun",
-            group(LetBindings::NonRec(Box::new(Binding {
-                body: Expr::Lambda {
-                    params: parameters(Vec1::new(Pat::Wildcard, Vec::new())),
-                    body: Box::new(one()),
-                },
-                ..binding(BindingHead::Name {
+            group(LetBindings::NonRec(Box::new(bind(
+                Vec::new(),
+                BindingHead::Name {
                     is_mutable: false,
                     access: None,
                     name: x(),
-                })
-            }))),
+                },
+                Expr::Lambda {
+                    params: parameters(Vec1::new(Pat::Wildcard, Vec::new())),
+                    body: Box::new(one()),
+                },
+            )))),
         ),
         (
             "let ``x y``",
@@ -786,15 +799,15 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
                 } else {
                     one()
                 };
-                group(LetBindings::NonRec(Box::new(Binding {
-                    attributes: attrs,
-                    body,
-                    ..binding(BindingHead::Name {
+                group(LetBindings::NonRec(Box::new(bind(
+                    attrs,
+                    BindingHead::Name {
                         is_mutable,
                         access: None,
                         name,
-                    })
-                })))
+                    },
+                    body,
+                ))))
             },),
         (value_name(), value_attributes()).prop_map(|(name, attrs)| {
             let params = if matches!(name, ValueName::Operator(_)) {
@@ -802,20 +815,22 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
             } else {
                 1
             };
-            group(LetBindings::NonRec(Box::new(Binding {
-                attributes: attrs,
-                ..function(name, params)
-            })))
+            group(LetBindings::NonRec(Box::new(bind(
+                attrs,
+                function_head(name, params),
+                one(),
+            ))))
         }),
         prop::sample::select(PATTERN_NAMES).prop_map(|n| {
-            group(LetBindings::NonRec(Box::new(Binding {
-                body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-                ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
+            group(LetBindings::NonRec(Box::new(bind(
+                Vec::new(),
+                BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
                     Pat::Name(LongIdent::single(ident(n))),
                     Pat::Wildcard,
                     Vec::new(),
-                )))))
-            })))
+                )))),
+                Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+            ))))
         }),
         (value_name(), value_name()).prop_filter_map("F# refuses the group", |(a, b)| {
             let params = |n: &ValueName| {
@@ -1052,10 +1067,11 @@ fn an_unreadable_attribute_refuses_what_it_marks() {
             vec![ident("NoInlining")],
         )))),
     };
-    let marked = group(LetBindings::NonRec(Box::new(Binding {
-        attributes: vec![flags.clone()],
-        ..function(ValueName::Ident(ident("f")), 1)
-    })));
+    let marked = group(LetBindings::NonRec(Box::new(bind(
+        vec![flags.clone()],
+        function_head(ValueName::Ident(ident("f")), 1),
+        one(),
+    ))));
     assert_eq!(
         ModuleDecls::new(vec![marked]),
         Err(DeclRefusal::UnreadableName("MethodImpl".to_owned()))
@@ -1107,14 +1123,15 @@ fn a_companion_module_claims_its_suffixed_name() {
 /// it (FS0037), and so does the tree, which reads `x` as claiming `get_x`.
 #[test]
 fn a_declaration_claims_no_name_twice() {
-    let both = group::<DefaultVersion>(LetBindings::NonRec(Box::new(Binding {
-        body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-        ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
+    let both = group::<DefaultVersion>(LetBindings::NonRec(Box::new(bind(
+        Vec::new(),
+        BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
             Pat::Name(LongIdent::single(ident("x"))),
             Pat::Name(LongIdent::single(ident("get_x"))),
             Vec::new(),
-        )))))
-    })));
+        )))),
+        Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+    ))));
     assert!(ModuleDecls::new(vec![both]).is_err());
     let source = "let (x, get_x) = (1, 1)\n";
     let errors = check_standalone_errors(source, DefaultVersion::LANGUAGE);
@@ -1132,12 +1149,11 @@ fn a_declaration_claims_no_name_twice() {
 fn a_pattern_name_may_match_a_case() {
     type V = DefaultVersion;
     let union_y: ModuleDecl<V> = types(vec![("Y", vec![], union(&["X"]))]);
-    let pattern: ModuleDecl<V> = group(LetBindings::NonRec(Box::new(Binding {
-        body: Expr::Name(LongIdent(Vec1::new(ident("Y"), vec![ident("X")]))),
-        ..binding(BindingHead::Pattern(linear_pat(Pat::Name(
-            LongIdent::single(ident("X")),
-        ))))
-    })));
+    let pattern: ModuleDecl<V> = group(LetBindings::NonRec(Box::new(bind(
+        Vec::new(),
+        BindingHead::Pattern(linear_pat(Pat::Name(LongIdent::single(ident("X"))))),
+        Expr::Name(LongIdent(Vec1::new(ident("Y"), vec![ident("X")]))),
+    ))));
     let value: ModuleDecl<V> = let_name(ValueName::Ident(ident("X")), false);
     for list in [
         vec![union_y.clone(), pattern.clone(), value.clone()],
@@ -1196,14 +1212,15 @@ fn a_named_attribute_argument_may_rename() {
     type V = DefaultVersion;
     let named = named_attribute::<V>;
     let renamed = |param: &str| {
-        group(LetBindings::NonRec(Box::new(Binding {
-            attributes: vec![named(
+        group(LetBindings::NonRec(Box::new(bind(
+            vec![named(
                 "CompiledName",
                 param,
                 Expr::Const(Const::String("X".to_owned())),
             )],
-            ..function(ValueName::Ident(ident("y")), 1)
-        })))
+            function_head(ValueName::Ident(ident("y")), 1),
+            one(),
+        ))))
     };
     let suffixed = module(
         "X",
@@ -1274,14 +1291,15 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
             ))),
         },
     ] {
-        let marked = group(LetBindings::NonRec(Box::new(Binding {
-            attributes: vec![attribute],
-            ..binding(BindingHead::Name {
+        let marked = group(LetBindings::NonRec(Box::new(bind(
+            vec![attribute],
+            BindingHead::Name {
                 is_mutable: false,
                 access: None,
                 name: ValueName::Ident(ident("z")),
-            })
-        })));
+            },
+            one(),
+        ))));
         let list = vec![marked, let_name(ValueName::Ident(ident("x")), false)];
         let source = text(&list);
         let errors = check_standalone_errors(&source, V::LANGUAGE);
@@ -1338,14 +1356,15 @@ fn a_value_name_the_tree_cannot_spell_is_declined() {
     }
     for name in ["(+)", "get_(+)", "op_Addition"] {
         let alone = let_name::<V>(ValueName::Ident(ident(name)), false);
-        let in_pattern = group(LetBindings::NonRec(Box::new(Binding {
-            body: Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
-            ..binding(BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
+        let in_pattern = group(LetBindings::NonRec(Box::new(bind(
+            Vec::new(),
+            BindingHead::Pattern(linear_pat(Pat::Tuple(Vec2::new(
                 Pat::Name(LongIdent::single(ident(name))),
                 Pat::Wildcard,
                 Vec::new(),
-            )))))
-        })));
+            )))),
+            Expr::Tuple(Vec2::new(one(), one(), Vec::new())),
+        ))));
         for decl in [alone, in_pattern] {
             assert_eq!(
                 ModuleDecls::new(vec![decl]),

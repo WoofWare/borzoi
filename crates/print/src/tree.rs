@@ -958,13 +958,46 @@ impl<V: Version> LocalBindings<V> {
     }
 }
 
-/// One binding of a `let` group.
+/// One binding of a `let` group, built by [`Binding::new`], which sees its
+/// attributes beside its head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Binding<V: Version> {
-    pub attributes: Vec<Attribute<V>>,
-    pub is_inline: bool,
-    pub head: BindingHead<V>,
-    pub body: Expr<V>,
+    attributes: Vec<Attribute<V>>,
+    is_inline: bool,
+    head: BindingHead<V>,
+    body: Expr<V>,
+}
+
+impl<V: Version> Binding<V> {
+    pub fn new(
+        attributes: Vec<Attribute<V>>,
+        is_inline: bool,
+        head: BindingHead<V>,
+        body: Expr<V>,
+    ) -> Self {
+        Binding {
+            attributes,
+            is_inline,
+            head,
+            body,
+        }
+    }
+
+    pub fn attributes(&self) -> &[Attribute<V>] {
+        &self.attributes
+    }
+
+    pub fn is_inline(&self) -> bool {
+        self.is_inline
+    }
+
+    pub fn head(&self) -> &BindingHead<V> {
+        &self.head
+    }
+
+    pub fn body(&self) -> &Expr<V> {
+        &self.body
+    }
 }
 
 /// What a binding binds.
