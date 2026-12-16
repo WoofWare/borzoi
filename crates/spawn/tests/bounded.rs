@@ -216,15 +216,24 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
 
 /// Collecting the output waits as long as the run's budget allows, not for a
 /// budget of its own: a child that exits 0.3 s into a 5 s budget, leaving a
-/// descendant holding stdout or stderr until 0.45 s, is an answer. (A pipe
+/// descendant holding stdout or stderr that writes `late` to it at 0.45 s,
+/// is an answer holding `late`. (A pipe
 /// held past the deadline is a wedge, above. Whether collection gets only
 /// what the child's exit left of the deadline needs a wall-clock window that
 /// a loaded machine can miss both ways, so it is not checked here: #1576.)
 #[test]
 fn collecting_the_output_waits_within_the_run_s_budget() {
-    for script in [
-        "sleep 0.45 2>/dev/null & sleep 0.3; exit 0",
-        "sleep 0.45 >/dev/null & sleep 0.3; exit 0",
+    for (script, stdout, stderr) in [
+        (
+            "(sleep 0.45; printf late) 2>/dev/null & sleep 0.3; exit 0",
+            "late",
+            "",
+        ),
+        (
+            "(sleep 0.45; printf late >&2) >/dev/null & sleep 0.3; exit 0",
+            "",
+            "late",
+        ),
     ] {
         let out = BoundedCommand::new(sh(script))
             .timeout(Duration::from_secs(5))
@@ -232,6 +241,8 @@ fn collecting_the_output_waits_within_the_run_s_budget() {
             .unwrap_or_else(|e| panic!("{script}: the pipe is released within the budget: {e}"));
 
         assert!(out.status.success(), "{script}: {:?}", out.status);
+        assert_eq!(String::from_utf8_lossy(&out.stdout), stdout, "{script}");
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{script}");
     }
 }
 
