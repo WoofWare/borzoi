@@ -26,8 +26,9 @@ use borzoi_print::tree::{
     BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
     Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
-    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
-    Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, PatRefusal, Range, RecDecls,
+    RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -54,12 +55,25 @@ fn decline<T>(what: &'static str) -> L<T> {
 /// What the tree refuses of a pattern site that binds a name twice (FS0038).
 pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
 
+/// What the tree refuses of a pattern site holding an or-pattern whose sides
+/// bind different names (FS0018), and no name twice.
+pub const SIDES_BIND_DIFFERENTLY: Decline =
+    Decline("an or-pattern whose sides bind different names");
+
+/// The decline for the tree's refusal of a pattern site.
+pub fn pat_refused(why: PatRefusal) -> Decline {
+    match why {
+        PatRefusal::BoundTwice => BOUND_TWICE,
+        PatRefusal::SidesBindDifferently => SIDES_BIND_DIFFERENTLY,
+    }
+}
+
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
-    LinearPat::new(pat(p)?).map_err(|_| BOUND_TWICE)
+    LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
 }
 
 fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
-    Params::new(ps).map_err(|_| BOUND_TWICE)
+    Params::new(ps).map_err(|(why, _)| pat_refused(why))
 }
 
 /// What lowering a file kept and dropped.
@@ -1172,7 +1186,7 @@ fn comp_binding<V: Version, Ctx: Context>(
                 .collect::<L<Vec<_>>>()?;
             CompItem::LetBang(
                 LetBang::new(bang::<Ctx>()?, pat(&first.pat)?, expr(&first.expr)?, ands)
-                    .map_err(|_| BOUND_TWICE)?,
+                    .map_err(|(why, _)| pat_refused(why))?,
             )
         }
         _ => return decline("comp: binding keyword"),

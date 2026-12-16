@@ -103,7 +103,7 @@ src/Compiler/Checking/AccessibilityLogic.fs	kept=44 dropped=3
 src/Compiler/Checking/AccessibilityLogic.fsi	signature file
 src/Compiler/Checking/AttributeChecking.fs	kept=69 dropped=9
 src/Compiler/Checking/AttributeChecking.fsi	signature file
-src/Compiler/Checking/AugmentWithHashCompare.fs	kept=126 dropped=0
+src/Compiler/Checking/AugmentWithHashCompare.fs	kept=124 dropped=2
 src/Compiler/Checking/AugmentWithHashCompare.fsi	signature file
 src/Compiler/Checking/CheckBasics.fs	kept=31 dropped=6
 src/Compiler/Checking/CheckBasics.fsi	signature file
@@ -2505,8 +2505,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples03.
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Tuple/tuples04.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/TypeConstraint/E_typeconstraint01.fs	parse errors
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/TypeConstraint/TypeConstraint.fs	kept=3 dropped=1
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_CapturesDiffVal01.fs	kept=2 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_NotAllCaptureSameVal01.fs	kept=2 dropped=0
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_CapturesDiffVal01.fs	kept=1 dropped=1
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_NotAllCaptureSameVal01.fs	kept=1 dropped=1
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionCapturesDiffType01.fs	kept=1 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern01.fs	kept=2 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Union/E_UnionPattern02.fs	kept=2 dropped=0

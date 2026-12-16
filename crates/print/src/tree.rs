@@ -1766,7 +1766,8 @@ pub enum UseName<G: Gate> {
 }
 
 /// `let! p = e`, and any `and! q = f`. Their patterns share one set of
-/// names, so F#'s checker refuses one name bound twice among them (FS0038).
+/// names, so F#'s checker refuses one name bound twice among them (FS0038),
+/// and an or-pattern among them whose sides bind different names (FS0018).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LetBang<V: Version, K: Context> {
     gate: K::Bang,
@@ -1776,24 +1777,25 @@ pub struct LetBang<V: Version, K: Context> {
 }
 
 impl<V: Version, K: Context> LetBang<V, K> {
-    /// `let! pat = value` and `ands`, or them back if their patterns bind a
-    /// name twice among them.
+    /// `let! pat = value` and `ands`, or why not and them back if F#'s
+    /// checker refuses their patterns.
     #[allow(clippy::type_complexity)]
     pub fn new(
         gate: K::Bang,
         pat: Pat<V>,
         value: Expr<V>,
         ands: Vec<AndBang<V>>,
-    ) -> Result<Self, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>> {
-        if bound_apart(std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat))).is_ok() {
-            Ok(LetBang {
+    ) -> Result<Self, (PatRefusal, Box<(Pat<V>, Expr<V>, Vec<AndBang<V>>)>)> {
+        match Bound::refusal(bound_apart(
+            std::iter::once(&pat).chain(ands.iter().map(|a| &a.pat)),
+        )) {
+            Ok(()) => Ok(LetBang {
                 gate,
                 pat,
                 value,
                 ands,
-            })
-        } else {
-            Err(Box::new((pat, value, ands)))
+            }),
+            Err(why) => Err((why, Box::new((pat, value, ands)))),
         }
     }
 
@@ -2198,8 +2200,44 @@ impl<V: Version> AliasPat<V> {
     }
 }
 
+/// Why the tree refuses the patterns of a site, which F#'s checker refuses.
+/// A site that has both is refused as [`PatRefusal::BoundTwice`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PatRefusal {
+    /// A name bound twice (FS0038).
+    BoundTwice,
+    /// An or-pattern whose two sides bind different names (FS0018).
+    SidesBindDifferently,
+}
+
+/// The names a pattern binds, and whether an or-pattern in it has sides
+/// binding different names ([`bound`]).
+struct Bound {
+    names: HashSet<Ident>,
+    sides_differ: bool,
+}
+
+impl Bound {
+    fn of(names: HashSet<Ident>) -> Self {
+        Bound {
+            names,
+            sides_differ: false,
+        }
+    }
+
+    /// The site's refusal for the names its patterns bind, if any.
+    fn refusal(bound: Result<Bound, Ident>) -> Result<(), PatRefusal> {
+        match bound {
+            Err(_) => Err(PatRefusal::BoundTwice),
+            Ok(b) if b.sides_differ => Err(PatRefusal::SidesBindDifferently),
+            Ok(_) => Ok(()),
+        }
+    }
+}
+
 /// The names `pat` binds whatever is in scope, or the first it binds twice,
-/// which F#'s checker refuses (FS0038).
+/// which F#'s checker refuses (FS0038), and whether an or-pattern in it has
+/// sides binding different names, which F#'s checker refuses too (FS0018).
 ///
 /// A single name binds a variable unless name resolution finds a union case,
 /// an exception, an active pattern's case or a literal of that name, and FCS's
@@ -2214,23 +2252,34 @@ impl<V: Version> AliasPat<V> {
 /// sides each start from the set before it. So the parts of a pattern bind
 /// disjoint sets ([`bound_apart`]), and an or-pattern binds the union of its
 /// sides' sets, each side's checked against the parts around the or-pattern
-/// as the union is. Two sides binding different names is FS0018 (#1446); the
-/// union counts each side's names, so neither escapes the check.
-fn bound<V: Version>(pat: &Pat<V>) -> Result<HashSet<Ident>, Ident> {
+/// as the union is. FCS reports FS0018 when the two sides leave different
+/// sets (`TcPatOr`); where no name is bound twice, neither side binds a name
+/// the set before held, so that is when the sides' own sets differ.
+///
+/// Counting the same names for FS0018 refuses what F# refuses whatever is in
+/// scope: a side's counted name binds in every scope, so sides counting
+/// different names differ in every scope (`(x | X)` binds `x` on the left and,
+/// on the right, `X` or nothing). Sides counting the same names leave the
+/// rest to name resolution: `(X | _)` differs only if nothing resolves `X`.
+/// A name with an uncertain or caseless initial is counted, which refuses
+/// `(Ā | _)` though `Ā` may be a literal F# reads as upper-case (#1457), and
+/// an active pattern's last argument is read as a pattern, which refuses
+/// `(Ap x | _)` though `Ap` may take `x` as an expression (#1449).
+fn bound<V: Version>(pat: &Pat<V>) -> Result<Bound, Ident> {
     match pat {
-        Pat::Name(path) => Ok(match path.segments() {
+        Pat::Name(path) => Ok(Bound::of(match path.segments() {
             [only] if !crate::names::leads_stably_uppercase(only.as_str()) => {
                 HashSet::from([only.clone()])
             }
             _ => HashSet::new(),
-        }),
-        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(HashSet::new()),
+        })),
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(Bound::of(HashSet::new())),
         // A union case or an exception takes one argument, and an active
         // pattern's arguments before its last are expressions, which bind
         // nothing.
         Pat::Ctor { args, .. } => match args.as_slice() {
             [.., last] => bound(last),
-            [] => Ok(HashSet::new()),
+            [] => Ok(Bound::of(HashSet::new())),
         },
         Pat::Tuple(ps) | Pat::Ands(ps) => bound_apart(ps.as_slice()),
         Pat::List(ps) | Pat::Array(ps) => bound_apart(ps),
@@ -2238,16 +2287,24 @@ fn bound<V: Version>(pat: &Pat<V>) -> Result<HashSet<Ident>, Ident> {
         Pat::Typed { pat, .. } => bound(pat),
         Pat::As { pat, alias } => {
             let alias = match alias {
-                AsAlias::Var(v) => HashSet::from([v.ident().clone()]),
+                AsAlias::Var(v) => Bound::of(HashSet::from([v.ident().clone()])),
                 AsAlias::Pat(a) => bound(a.pat())?,
             };
             disjoint_union(bound(pat)?, alias)
         }
         Pat::Or(l, r) => {
             let (l, r) = (bound(l)?, bound(r)?);
-            let (mut big, small) = if l.len() >= r.len() { (l, r) } else { (r, l) };
+            let sides_differ = l.sides_differ || r.sides_differ || l.names != r.names;
+            let (mut big, small) = if l.names.len() >= r.names.len() {
+                (l.names, r.names)
+            } else {
+                (r.names, l.names)
+            };
             big.extend(small);
-            Ok(big)
+            Ok(Bound {
+                names: big,
+                sides_differ,
+            })
         }
         Pat::Record(fields) => bound_apart(fields.as_slice().iter().map(|(_, p)| p)),
     }
@@ -2256,39 +2313,49 @@ fn bound<V: Version>(pat: &Pat<V>) -> Result<HashSet<Ident>, Ident> {
 /// The names `pats` bind, sharing one set, or the first any binds twice.
 fn bound_apart<'a, V: Version + 'a>(
     pats: impl IntoIterator<Item = &'a Pat<V>>,
-) -> Result<HashSet<Ident>, Ident> {
+) -> Result<Bound, Ident> {
     pats.into_iter()
-        .try_fold(HashSet::new(), |names, p| disjoint_union(names, bound(p)?))
+        .try_fold(Bound::of(HashSet::new()), |names, p| {
+            disjoint_union(names, bound(p)?)
+        })
 }
 
 /// `a` and `b` together, or a name both hold. The smaller goes into the
 /// larger, so a name moves into a larger set each time it moves, and a
 /// pattern of `n` names is checked in `O(n log n)`.
-fn disjoint_union(a: HashSet<Ident>, b: HashSet<Ident>) -> Result<HashSet<Ident>, Ident> {
-    let (mut big, small) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+fn disjoint_union(a: Bound, b: Bound) -> Result<Bound, Ident> {
+    let sides_differ = a.sides_differ || b.sides_differ;
+    let (mut big, small) = if a.names.len() >= b.names.len() {
+        (a.names, b.names)
+    } else {
+        (b.names, a.names)
+    };
     for name in small {
         if big.contains(&name) {
             return Err(name);
         }
         big.insert(name);
     }
-    Ok(big)
+    Ok(Bound {
+        names: big,
+        sides_differ,
+    })
 }
 
-/// A pattern that binds no name twice, which F#'s checker refuses (FS0038):
+/// A pattern that binds no name twice (FS0038) and holds no or-pattern whose
+/// sides bind different names (FS0018), both of which F#'s checker refuses:
 /// a clause's, a `for`'s or a pattern `let`'s. Only a name F# reads as a
 /// variable whatever is in scope counts: one that does not start with a
-/// capital ([`crate::names::leads_stably_uppercase`]).
+/// capital ([`crate::names::leads_stably_uppercase`]; `bound` says why).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinearPat<V: Version>(Pat<V>);
 
 impl<V: Version> LinearPat<V> {
-    /// `pat`, or `pat` back if it binds a name twice.
-    pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
-        if bound(&pat).is_ok() {
-            Ok(LinearPat(pat))
-        } else {
-            Err(Box::new(pat))
+    /// `pat`, or why not and `pat` back if F#'s checker refuses it.
+    pub fn new(pat: Pat<V>) -> Result<Self, (PatRefusal, Box<Pat<V>>)> {
+        match Bound::refusal(bound(&pat)) {
+            Ok(()) => Ok(LinearPat(pat)),
+            Err(why) => Err((why, Box::new(pat))),
         }
     }
 
@@ -2301,8 +2368,9 @@ impl<V: Version> LinearPat<V> {
     }
 }
 
-/// Whether FCS's checker finds no name bound twice among a function's or a
-/// lambda's parameters `pats` (FS0038). FCS's `TcSimplePats` binds the
+/// Why FCS's checker may refuse a function's or a lambda's parameters `pats`,
+/// if it may: a name bound twice among them (FS0038), or an or-pattern whose
+/// sides bind different names (FS0018). FCS's `TcSimplePats` binds the
 /// parameters' names into one set, as [`bound`] counts them, and reserves
 /// two more kinds of name:
 ///
@@ -2322,27 +2390,31 @@ impl<V: Version> LinearPat<V> {
 /// FCS also checks a parameter, or a tuple parameter's element, that is not a
 /// variable later, in a match with a set of names of its own, so it accepts
 /// `fun x (Some x) -> e` and `fun ((x | x), x) -> e`, which the tree refuses
-/// (#1445).
-fn params_bind_once<V: Version>(pats: &[Pat<V>]) -> bool {
+/// (#1445). Every or-pattern in a parameter is in such a match, where FCS
+/// reports FS0018 as [`bound`] says; so where the tree finds no name bound
+/// twice, it refuses as FCS does.
+fn params_refusal<V: Version>(pats: &[Pat<V>]) -> Result<(), PatRefusal> {
     let mut spelled = Vec::new();
     for p in pats {
         p.names(&mut spelled);
     }
     if spelled.iter().any(|n| is_generated_param_name(n.as_str())) {
-        return false;
+        return Err(PatRefusal::BoundTwice);
     }
     let Some((first, rest)) = pats.split_first() else {
-        return true;
+        return Ok(());
     };
-    if bound(first).is_err() {
-        return false;
-    }
+    let first = bound(first).map_err(|_| PatRefusal::BoundTwice)?;
     let mut spelled = Vec::new();
-    first.names(&mut spelled);
-    let reserved = spelled.into_iter().collect();
-    rest.iter()
-        .try_fold(reserved, |names, p| disjoint_union(names, bound(p)?))
-        .is_ok()
+    pats[0].names(&mut spelled);
+    let reserved = Bound {
+        names: spelled.into_iter().collect(),
+        sides_differ: first.sides_differ,
+    };
+    Bound::refusal(
+        rest.iter()
+            .try_fold(reserved, |names, p| disjoint_union(names, bound(p)?)),
+    )
 }
 
 /// Whether `name` is spelled as one FCS gives a parameter it names itself:
@@ -2355,22 +2427,23 @@ fn is_generated_param_name(name: &str) -> bool {
 }
 
 /// A function's or a lambda's parameters, which share one set of names, so
-/// that F#'s checker refuses one name bound twice among them (FS0038).
+/// that F#'s checker refuses one name bound twice among them (FS0038); it
+/// refuses an or-pattern among them whose sides bind different names too
+/// (FS0018).
 ///
 /// The tree's verdict is sound, not exact: it refuses whatever FCS refuses,
-/// and refuses some parameters FCS accepts (`params_bind_once` says which;
+/// and refuses some parameters FCS accepts (`params_refusal` says which;
 /// #1445).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Params<V: Version>(Vec1<Pat<V>>);
 
 impl<V: Version> Params<V> {
-    /// `pats`, or `pats` back if FCS might find a name bound twice among
-    /// them (`params_bind_once`).
-    pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, Vec1<Pat<V>>> {
-        if params_bind_once(pats.as_slice()) {
-            Ok(Params(pats))
-        } else {
-            Err(pats)
+    /// `pats`, or why not and `pats` back if FCS might refuse them
+    /// (`params_refusal`).
+    pub fn new(pats: Vec1<Pat<V>>) -> Result<Self, (PatRefusal, Vec1<Pat<V>>)> {
+        match params_refusal(pats.as_slice()) {
+            Ok(()) => Ok(Params(pats)),
+            Err(why) => Err((why, pats)),
         }
     }
 
