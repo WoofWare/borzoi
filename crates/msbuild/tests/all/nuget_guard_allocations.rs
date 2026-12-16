@@ -9,50 +9,75 @@
 use borzoi_msbuild::test_support::nuget_group_atom;
 use borzoi_oracle_harness::alloc_limit;
 
+/// Each atom matched or rejected, as expected, with none of the matches
+/// allocating. The rejections cover each step of the matcher's reading of
+/// `'$(name)' op 'value'` that can fail before the value scan, so the zero
+/// covers both outcomes.
 #[test]
 fn matching_a_guard_allocates_nothing() {
-    let atoms = [
+    const ATOMS: [(&str, bool); 12] = [
         // The fixed-value rows.
-        "'$(ExcludeRestorePackageImports)' != 'true'",
-        "'$(TargetFramework)' == ''",
+        ("'$(ExcludeRestorePackageImports)' != 'true'", true),
+        ("'$(TargetFramework)' == ''", true),
         // Each row that takes any literal, on one the value scan reads
         // without allocating.
-        "'$(TargetFramework)' == ' '",
-        "'$(Language)' == ' '",
-        "'$(Language)' != ' '",
-        // No guard.
-        "'$(ExcludeRestorePackageImports)' != 'false'",
-        "'$(Configuration)' == 'Debug'",
-        "'$(Language)' <> 'F#'",
-        "not an atom",
+        ("'$(TargetFramework)' == ' '", true),
+        ("'$(Language)' == ' '", true),
+        ("'$(Language)' != ' '", true),
+        // No guard: a fixed row's other value, then a failure at each step
+        // of the reading in turn.
+        ("'$(ExcludeRestorePackageImports)' != 'false'", false),
+        ("not an atom", false),
+        ("'$(Configuration)' == 'Debug'", false),
+        ("'$(Language)'== ' '", false),
+        ("'$(Language)' <> 'F#'", false),
+        ("'$(Language)' ==  ' '", false),
+        ("'$(Language)' == ' ", false),
     ];
+    let mut matched = [false; ATOMS.len()];
     let before = alloc_limit::thread_allocations();
-    let matched = atoms.iter().filter(|atom| nuget_group_atom(atom)).count();
+    for (slot, (atom, _)) in matched.iter_mut().zip(ATOMS) {
+        *slot = nuget_group_atom(atom);
+    }
     let allocated = alloc_limit::thread_allocations() - before;
-    assert_eq!(matched, 5);
+    for ((atom, expected), matched) in ATOMS.iter().zip(matched) {
+        assert_eq!(matched, *expected, "{atom}");
+    }
     assert_eq!(
         allocated,
         0,
         "matching {} atoms allocated {allocated} blocks",
-        atoms.len()
+        ATOMS.len()
     );
 }
 
-/// The count sees each of this thread's allocations once, by either of the
-/// allocator's routes to a new block (`alloc`, and `alloc_zeroed`, which
-/// `vec![0; n]` takes), and keeps it after the block is freed: so a zero
-/// above is the matcher's.
+/// The count sees each of this thread's allocations once, as the block is
+/// made, by either of the allocator's routes to a new block (`alloc`, and
+/// `alloc_zeroed`, which `vec![0; n]` takes), and keeps it after the block is
+/// freed: so a zero above is the matcher's.
 #[test]
 fn the_count_sees_this_thread() {
     let before = alloc_limit::thread_allocations();
-    drop(std::hint::black_box(Box::new(1u64)));
+    let boxed = std::hint::black_box(Box::new(1u64));
     assert_eq!(alloc_limit::thread_allocations() - before, 1, "alloc");
+    drop(boxed);
+    assert_eq!(
+        alloc_limit::thread_allocations() - before,
+        1,
+        "alloc, freed"
+    );
     let before = alloc_limit::thread_allocations();
-    drop(std::hint::black_box(vec![0u8; 64]));
+    let zeroed = std::hint::black_box(vec![0u8; 64]);
     assert_eq!(
         alloc_limit::thread_allocations() - before,
         1,
         "alloc_zeroed"
+    );
+    drop(zeroed);
+    assert_eq!(
+        alloc_limit::thread_allocations() - before,
+        1,
+        "alloc_zeroed, freed"
     );
 }
 
