@@ -91,16 +91,25 @@ fn pin_line(relative: &str, bytes: &[u8]) -> String {
     format!("{relative}\t{hex}\t{}\n", compiled.len())
 }
 
+/// Writes the pin of the crate at `crate_dir` as it is on disk to `pin_path`.
+fn update_pin(crate_dir: &Path, pin_path: &Path) {
+    std::fs::write(pin_path, current_pin(crate_dir)).expect("writing the pin");
+}
+
+/// Whether the `current` pin agrees with the `pinned` one: line by line, so
+/// a pin checked out with CRLF line ends reads the same.
+fn agrees_with_pin(current: &str, pinned: &str) -> bool {
+    current.lines().eq(pinned.lines())
+}
+
 #[test]
 fn every_source_file_is_exactly_as_pinned() {
     let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let current = current_pin(crate_dir);
     if std::env::var_os("BORZOI_UPDATE_MANIFESTS").is_some_and(|v| v == "1") {
-        std::fs::write(crate_dir.join("tests/src.pin"), &current).expect("writing the pin");
+        update_pin(crate_dir, &crate_dir.join("tests/src.pin"));
         return;
     }
-    // By line, so a pin checked out with CRLF line ends reads the same.
-    let pinned: Vec<&str> = PIN.lines().collect();
+    let current = current_pin(crate_dir);
     let moved: Vec<String> = current
         .lines()
         .filter(|line| !PIN.lines().any(|pinned| pinned == *line))
@@ -112,7 +121,7 @@ fn every_source_file_is_exactly_as_pinned() {
         )
         .collect();
     assert!(
-        current.lines().collect::<Vec<_>>() == pinned,
+        agrees_with_pin(&current, PIN),
         "crates/verdict no longer matches tests/src.pin:\n{}\n\
          Every change to this primitive is reviewed: check that it adds no reading of an \
          incomplete answer as a complete one (crate docs), give any new operation its laws \
@@ -122,42 +131,58 @@ fn every_source_file_is_exactly_as_pinned() {
     );
 }
 
-#[test]
-fn the_walk_pins_the_manifest_and_every_file_under_src_and_nothing_else() {
-    // A crate laid out with what the walk must find (a file beside a directory
-    // of the same stem, files nested two deep, an empty directory) and what it
-    // must not (files outside `src` other than the manifest).
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("verdict-pin-walk");
+/// The files of the fixture crate: what the walk must find (a file beside a
+/// directory of the same stem, files nested two deep, files of any name under
+/// `src`, `.rs` or not) and what it must not (files outside `src` other than
+/// the manifest).
+const FIXTURE: [(&str, &[u8]); 11] = [
+    ("Cargo.toml", b"[package]\n"),
+    ("src/lib.rs", b"mod a;\n"),
+    ("src/a.rs", b"mod b;\n"),
+    ("src/a/b.rs", b"// b\n"),
+    ("src/a/c/d.rs", b"// d\r\n"),
+    ("src/a/c/payload.txt", b"include_str! reads this\n"),
+    ("src/.hidden", b"dot file\n"),
+    ("src/NOEXT", b"no extension\n"),
+    ("src/z.rs", b"// z\n"),
+    ("tests/t.rs", b"// not compiled into the crate\n"),
+    ("README.md", b"not compiled into the crate\n"),
+];
+
+/// A fresh copy of [`FIXTURE`], with an empty directory under `src`, in a
+/// directory of its own named `name`.
+fn fixture_crate(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(name);
     if dir.exists() {
         std::fs::remove_dir_all(&dir).expect("clearing the last run's fixture");
     }
-    let files: [(&str, &[u8]); 8] = [
-        ("Cargo.toml", b"[package]\n"),
-        ("src/lib.rs", b"mod a;\n"),
-        ("src/a.rs", b"mod b;\n"),
-        ("src/a/b.rs", b"// b\n"),
-        ("src/a/c/d.rs", b"// d\r\n"),
-        ("src/z.rs", b"// z\n"),
-        ("tests/t.rs", b"// not compiled into the crate\n"),
-        ("README.md", b"not compiled into the crate\n"),
-    ];
-    for (relative, bytes) in files {
+    for (relative, bytes) in FIXTURE {
         let path = dir.join(relative);
         std::fs::create_dir_all(path.parent().expect("a parent")).expect("creating the fixture");
         std::fs::write(&path, bytes).expect("writing the fixture");
     }
     std::fs::create_dir_all(dir.join("src/empty")).expect("creating the fixture");
+    dir
+}
+
+#[test]
+fn the_walk_pins_the_manifest_and_every_file_under_src_and_nothing_else() {
+    let dir = fixture_crate("verdict-pin-walk");
     let pinned: Vec<String> = current_pin(&dir)
         .lines()
         .filter(|line| !line.starts_with('#'))
         .map(str::to_owned)
         .collect();
-    // Sorted by path: `.` sorts before `/`, so `src/a.rs` before `src/a/b.rs`.
+    // Sorted by path, bytewise: `.` sorts before `/`, so `src/a.rs` before
+    // `src/a/b.rs`, and capitals before lower case.
     let expected: Vec<String> = [
         ("Cargo.toml", &b"[package]\n"[..]),
+        ("src/.hidden", b"dot file\n"),
+        ("src/NOEXT", b"no extension\n"),
         ("src/a.rs", b"mod b;\n"),
         ("src/a/b.rs", b"// b\n"),
         ("src/a/c/d.rs", b"// d\r\n"),
+        ("src/a/c/payload.txt", b"include_str! reads this\n"),
         ("src/lib.rs", b"mod a;\n"),
         ("src/z.rs", b"// z\n"),
     ]
@@ -165,6 +190,28 @@ fn the_walk_pins_the_manifest_and_every_file_under_src_and_nothing_else() {
     .map(|(relative, bytes)| pin_line(relative, bytes).trim_end().to_owned())
     .collect();
     assert_eq!(pinned, expected);
+}
+
+#[test]
+fn regenerating_writes_the_pin_the_check_then_accepts() {
+    let dir = fixture_crate("verdict-pin-update");
+    let pin_path = dir.join("tests/src.pin");
+    std::fs::write(&pin_path, "# stale\nsrc/lib.rs\tstale\t0\n").expect("writing a stale pin");
+    update_pin(&dir, &pin_path);
+    let written = std::fs::read_to_string(&pin_path).expect("reading the pin back");
+    assert_eq!(written, current_pin(&dir));
+    assert!(agrees_with_pin(&current_pin(&dir), &written));
+    // A pin checked out with CRLF line ends agrees; any moved line does not.
+    assert!(agrees_with_pin(
+        &current_pin(&dir),
+        &written.replace('\n', "\r\n")
+    ));
+    std::fs::write(dir.join("src/a/b.rs"), b"// b, edited\n").expect("editing the fixture");
+    assert!(!agrees_with_pin(&current_pin(&dir), &written));
+    assert!(!agrees_with_pin(
+        &written,
+        "# stale\nsrc/lib.rs\tstale\t0\n"
+    ));
 }
 
 /// Each CRLF as LF, by the definition: the two-byte sequence cannot overlap
@@ -183,26 +230,28 @@ fn reference_as_compiled(bytes: &[u8]) -> Vec<u8> {
 
 #[test]
 fn line_ends_pin_as_rustc_compiles_them() {
-    // Every string over CR, LF and one other byte up to six long, the empty
-    // and single-byte ones included: each place a CR can stand (first, last,
-    // before an LF, before a CR, before another byte, alone).
-    let alphabet = [b'\r', b'\n', b'a'];
+    // Every string of up to six symbols over CR, LF, one ASCII byte and one
+    // two-byte character, the empty and single-symbol ones included: each
+    // place a CR can stand (first, last, before an LF, before a CR, before
+    // another byte, alone), and lengths in bytes that are not lengths in
+    // characters.
+    let alphabet: [&[u8]; 4] = [b"\r", b"\n", b"a", "\u{e9}".as_bytes()];
     let mut all: Vec<Vec<u8>> = vec![vec![]];
     let mut frontier: Vec<Vec<u8>> = vec![vec![]];
     for _ in 0..6 {
         frontier = frontier
             .iter()
             .flat_map(|prefix| {
-                alphabet.iter().map(move |&b| {
+                alphabet.iter().map(move |symbol| {
                     let mut longer = prefix.clone();
-                    longer.push(b);
+                    longer.extend_from_slice(symbol);
                     longer
                 })
             })
             .collect();
         all.extend(frontier.iter().cloned());
     }
-    assert_eq!(all.len(), 1 + 3 + 9 + 27 + 81 + 243 + 729);
+    assert_eq!(all.len(), 1 + 4 + 16 + 64 + 256 + 1024 + 4096);
     for bytes in &all {
         assert_eq!(
             as_compiled(bytes),
@@ -215,12 +264,17 @@ fn line_ends_pin_as_rustc_compiles_them() {
     // Two files pin alike exactly when rustc compiles the same bytes from
     // them: a pin line determines the compiled bytes, and is determined by
     // them.
+    // The length recorded is that of the compiled bytes.
     let mut compiled_by_line: BTreeMap<String, BTreeSet<Vec<u8>>> = BTreeMap::new();
     for bytes in &all {
-        compiled_by_line
-            .entry(pin_line("src/x.rs", bytes))
-            .or_default()
-            .insert(reference_as_compiled(bytes));
+        let line = pin_line("src/x.rs", bytes);
+        let compiled = reference_as_compiled(bytes);
+        assert_eq!(
+            line.trim_end().rsplit('\t').next(),
+            Some(compiled.len().to_string().as_str()),
+            "{bytes:?}"
+        );
+        compiled_by_line.entry(line).or_default().insert(compiled);
     }
     let compiled: BTreeSet<Vec<u8>> = all.iter().map(|b| reference_as_compiled(b)).collect();
     for (line, sources) in &compiled_by_line {
@@ -278,14 +332,61 @@ fn the_pin_covers_at_least_the_manifest_and_the_crate_root() {
     assert!(paths.contains("Cargo.toml"), "{PIN}");
     assert!(paths.contains("src/lib.rs"), "{PIN}");
     // `src/lib.rs` is the crate root only while the manifest names no library
-    // target of its own (`[lib]`, `lib.path`, `lib = { .. }`), and every
-    // spelling of one holds the text `lib`. With none, a crate compiled from
-    // a file outside `src` needs an edit here as well as to the pin.
+    // target of its own. With none, a crate compiled from a file outside
+    // `src` needs an edit here as well as to the pin.
     let manifest =
         std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"))
             .expect("a readable manifest");
     assert!(
-        !manifest.contains("lib"),
-        "Cargo.toml names a library target, so its root may not be src/lib.rs:\n{manifest}"
+        names_no_library_target(&manifest),
+        "Cargo.toml may name a library target, so its root may not be src/lib.rs:\n{manifest}"
     );
+}
+
+/// Whether a manifest certainly names no library target: it opens with
+/// `[package]`, so it has no top-level key (`lib.path = ..`, `lib = { .. }`),
+/// and its only tables are `[package]` and `[dev-dependencies]`, so it has no
+/// `[lib]` table, however its name is spelled. A key inside either of those
+/// tables belongs to it (`package.lib` is not a target, a dev-dependency named
+/// `lib` is not one either). TOML opens a table only at the start of a line,
+/// after spaces or tabs; any other line that starts with `[`, a multi-line
+/// string's included, is refused, as is a header with a trailing comment.
+fn names_no_library_target(manifest: &str) -> bool {
+    let mut lines = manifest
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    lines.next() == Some("[package]")
+        && lines.all(|line| {
+            !line.starts_with('[') || line == "[package]" || line == "[dev-dependencies]"
+        })
+}
+
+#[test]
+fn a_manifest_naming_a_library_target_is_refused() {
+    let shape = "[package]\nname = \"x\"\n\n[dev-dependencies]\nsha1.workspace = true\n";
+    assert!(names_no_library_target(shape));
+    assert!(names_no_library_target(&format!("# a comment\n{shape}")));
+    for lib in [
+        "[lib]\npath = \"a.rs\"\n",
+        "  [lib]\npath = \"a.rs\"\n",
+        "\t[ lib ]\npath = \"a.rs\"\n",
+        "[\"lib\"]\npath = \"a.rs\"\n",
+        "[\"l\\u0069b\"]\npath = \"a.rs\"\n",
+        "['lib']\npath = \"a.rs\"\n",
+        "[[bin]]\npath = \"a.rs\"\n",
+        "[package] # trailing comment\n",
+    ] {
+        assert!(
+            !names_no_library_target(&format!("{shape}{lib}")),
+            "{lib:?}"
+        );
+    }
+    for top in ["lib.path = \"a.rs\"\n", "lib = { path = \"a.rs\" }\n"] {
+        assert!(
+            !names_no_library_target(&format!("{top}{shape}")),
+            "{top:?}"
+        );
+    }
+    assert!(!names_no_library_target(""));
 }
