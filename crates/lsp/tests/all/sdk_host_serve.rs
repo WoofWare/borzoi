@@ -421,7 +421,7 @@ pub(crate) fn scratch() -> (tempfile::TempDir, PathBuf) {
 /// finds open past them are the server's doing: whatever this test process
 /// leaves open without close-on-exec (a build tool's jobserver, say) is
 /// marked close-on-exec before the server runs.
-fn server(library: &Path) -> Command {
+pub(crate) fn server(library: &Path) -> Command {
     use std::os::unix::process::CommandExt;
     let mut cmd = Command::new(helper());
     cmd.arg(SERVE_SUBCOMMAND)
