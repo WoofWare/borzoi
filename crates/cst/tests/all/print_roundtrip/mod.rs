@@ -266,12 +266,12 @@ pub fn one_list<V: Version>(decls: Vec<ModuleDecl<V>>) -> ModuleDecls<V> {
     ModuleDecls::new(decls).expect("a list F# admits")
 }
 
-/// A hand-written pattern at a site of one pattern, which binds no name twice.
+/// A hand-written pattern at a site of one pattern, which the tree admits.
 pub fn linear_pat<V: Version>(pat: Pat<V>) -> LinearPat<V> {
-    LinearPat::new(pat).expect("a pattern binding no name twice")
+    LinearPat::new(pat).expect("a pattern the tree admits")
 }
 
-/// Hand-written parameters, which bind no name twice among them.
+/// Hand-written parameters, which the tree admits together.
 pub fn parameters<V: Version>(pats: Vec1<Pat<V>>) -> Params<V> {
-    Params::new(pats).expect("parameters binding no name twice")
+    Params::new(pats).expect("parameters the tree admits")
 }

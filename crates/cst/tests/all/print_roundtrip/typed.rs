@@ -845,12 +845,22 @@ fn rearranged<V: Version>(p: &Pat<V>, ty: &Ty) -> BoxedStrategy<Pat<V>> {
                 .boxed()
         }
         (Pat::As { pat, alias }, _) => {
-            // A type test before `as` fixes the type the alias is bound at,
-            // so it stays.
+            // A type test before `as` fixes the type the alias is bound at
+            // ([`narrowed`]), so one stays, and a pattern that is none does
+            // not become one.
             let lhs = if matches!(**pat, Pat::IsInst(_)) {
                 Just((**pat).clone()).boxed()
             } else {
+                let original = (**pat).clone();
                 rearranged(pat, ty)
+                    .prop_map(move |q| {
+                        if matches!(q, Pat::IsInst(_)) {
+                            original.clone()
+                        } else {
+                            q
+                        }
+                    })
+                    .boxed()
             };
             let alias = match alias {
                 AsAlias::Var(_) => Just(alias.clone()).boxed(),
@@ -3398,6 +3408,31 @@ fn every_header_name_checks() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// Push each or-pattern in `p` onto `out`.
+fn ors<'a, V: Version>(p: &'a Pat<V>, out: &mut Vec<&'a Pat<V>>) {
+    let mut each = |ps: &mut dyn Iterator<Item = &'a Pat<V>>| ps.for_each(|p| ors(p, out));
+    match p {
+        Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+        Pat::Ctor { args, .. } => each(&mut args.as_slice().iter()),
+        Pat::Tuple(ps) | Pat::Ands(ps) => each(&mut ps.as_slice().iter()),
+        Pat::List(ps) | Pat::Array(ps) => each(&mut ps.iter()),
+        Pat::Cons { head, tail } => each(&mut [&**head, &**tail].into_iter()),
+        Pat::Typed { pat, .. } => ors(pat, out),
+        Pat::As { pat, alias } => {
+            ors(pat, out);
+            if let AsAlias::Pat(a) = alias {
+                ors(a.pat(), out);
+            }
+        }
+        Pat::Or(l, r) => {
+            out.push(p);
+            ors(l, out);
+            ors(r, out);
+        }
+        Pat::Record(fs) => each(&mut fs.as_slice().iter().map(|(_, p)| p)),
+    }
+}
+
 /// The or-patterns the generator draws bind names, where the tree admits
 /// them, in shapes and orders that differ between the sides, so that the
 /// checker grades what the tree admits of FS0018's rule rather than `p | p`
@@ -3407,32 +3442,6 @@ fn or_patterns_bind_names_in_shapes_and_orders_of_their_own() {
     use borzoi_print::version::DefaultVersion;
     use proptest::strategy::ValueTree;
     use proptest::test_runner::TestRunner;
-
-    /// Each or-pattern in `p`.
-    fn ors<'a>(p: &'a Pat<DefaultVersion>, out: &mut Vec<&'a Pat<DefaultVersion>>) {
-        let mut each =
-            |ps: &mut dyn Iterator<Item = &'a Pat<DefaultVersion>>| ps.for_each(|p| ors(p, out));
-        match p {
-            Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-            Pat::Ctor { args, .. } => each(&mut args.as_slice().iter()),
-            Pat::Tuple(ps) | Pat::Ands(ps) => each(&mut ps.as_slice().iter()),
-            Pat::List(ps) | Pat::Array(ps) => each(&mut ps.iter()),
-            Pat::Cons { head, tail } => each(&mut [&**head, &**tail].into_iter()),
-            Pat::Typed { pat, .. } => ors(pat, out),
-            Pat::As { pat, alias } => {
-                ors(pat, out);
-                if let AsAlias::Pat(a) = alias {
-                    ors(a.pat(), out);
-                }
-            }
-            Pat::Or(l, r) => {
-                out.push(p);
-                ors(l, out);
-                ors(r, out);
-            }
-            Pat::Record(fs) => each(&mut fs.as_slice().iter().map(|(_, p)| p)),
-        }
-    }
 
     let types = [
         Ty::Tuple(vec![Ty::Int, Ty::Int]),
@@ -3471,6 +3480,154 @@ fn or_patterns_bind_names_in_shapes_and_orders_of_their_own() {
         assert!(
             census.get(&key).copied().unwrap_or(0) > 0,
             "no or-pattern drawn {key:?}: {census:?}"
+        );
+    }
+}
+
+/// The names `p` binds matching values of `ty`, each with the type F# binds
+/// it at, read off the pattern alone: a name at the type of its place, and
+/// an alias after a type test at the type tested ([`narrowed`]). `Err` for a
+/// pattern F# refuses whatever its names resolve to: an or-pattern whose
+/// sides bind different names (FS0018) or one name at two types (FS0001), a
+/// name bound twice, or a pattern that is not one of `ty`.
+fn binds_at<V: Version>(p: &Pat<V>, ty: &Ty) -> Result<BTreeMap<String, Ty>, String> {
+    fn all<'a, V: Version>(
+        parts: impl IntoIterator<Item = (&'a Pat<V>, &'a Ty)>,
+    ) -> Result<BTreeMap<String, Ty>, String> {
+        let mut out = BTreeMap::new();
+        for (p, t) in parts {
+            for (n, t) in binds_at(p, t)? {
+                if out.insert(n.clone(), t).is_some() {
+                    return Err(format!("{n} is bound twice"));
+                }
+            }
+        }
+        Ok(out)
+    }
+    match (p, ty) {
+        (Pat::Name(path), _) => Ok(match path.segments() {
+            [only] if only.as_str() != "None" => {
+                BTreeMap::from([(only.as_str().to_owned(), ty.clone())])
+            }
+            _ => BTreeMap::new(),
+        }),
+        (Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_), _) => Ok(BTreeMap::new()),
+        (Pat::Ctor { args, .. }, Ty::Option(t)) => all(args.as_slice().iter().map(|a| (a, &**t))),
+        (Pat::Ctor { args, .. }, Ty::Exn) => all(args.as_slice().iter().map(|a| (a, &Ty::Str))),
+        (Pat::Tuple(ps), Ty::Tuple(ts)) if ps.as_slice().len() == ts.len() => {
+            all(ps.as_slice().iter().zip(ts))
+        }
+        (Pat::List(ps), Ty::List(t)) | (Pat::Array(ps), Ty::Array(t)) => {
+            all(ps.iter().map(|p| (p, &**t)))
+        }
+        (Pat::Cons { head, tail }, Ty::List(t)) => all([(&**head, &**t), (&**tail, ty)]),
+        (Pat::Typed { pat, .. }, _) => binds_at(pat, ty),
+        (Pat::As { pat, alias }, _) => {
+            let at =
+                narrowed(pat, ty).ok_or("an alias after a type test at no type of the scope")?;
+            let mut out = binds_at(pat, ty)?;
+            let alias = match alias {
+                AsAlias::Var(v) => BTreeMap::from([(v.as_str().to_owned(), at)]),
+                AsAlias::Pat(a) => binds_at(a.pat(), &at)?,
+            };
+            for (n, t) in alias {
+                if out.insert(n.clone(), t).is_some() {
+                    return Err(format!("{n} is bound twice"));
+                }
+            }
+            Ok(out)
+        }
+        (Pat::Or(l, r), _) => {
+            let (left, right) = (binds_at(l, ty)?, binds_at(r, ty)?);
+            if left == right {
+                Ok(left)
+            } else {
+                Err(format!("the sides of {p:?} bind {left:?} and {right:?}"))
+            }
+        }
+        (Pat::Ands(ps), _) => all(ps.as_slice().iter().map(|p| (p, ty))),
+        (Pat::Record(fs), Ty::Record) => all(fs.as_slice().iter().map(|(_, p)| (p, &Ty::Int))),
+        _ => Err(format!("{p:?} is no pattern of {ty:?}")),
+    }
+}
+
+/// Every pattern the generator draws that the tree admits binds what the
+/// generator says it binds, and each or-pattern in it has sides binding the
+/// same names at the same types, so that F# refuses none of them for its
+/// sides (FS0018, FS0001). The tree refuses no draw for its sides: the
+/// generator draws none whose sides bind different names.
+#[test]
+fn every_drawn_or_pattern_has_sides_binding_alike() {
+    use borzoi_print::tree::PatRefusal;
+    use borzoi_print::version::DefaultVersion;
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::TestRunner;
+
+    let types = [
+        Ty::Int,
+        Ty::Str,
+        Ty::Obj,
+        Ty::Exn,
+        Ty::Record,
+        Ty::list(Ty::Obj),
+        Ty::Array(Box::new(Ty::Int)),
+        Ty::Option(Box::new(Ty::Exn)),
+        Ty::Option(Box::new(Ty::Tuple(vec![Ty::Int, Ty::Int]))),
+        Ty::Tuple(vec![Ty::Int, Ty::Int]),
+        Ty::Tuple(vec![Ty::Obj, Ty::Exn, Ty::Obj]),
+        Ty::Tuple(vec![Ty::Int, Ty::Str, Ty::Int]),
+    ];
+    let mut runner = TestRunner::deterministic();
+    let mut failures = Vec::new();
+    // How many admitted patterns of each type hold an or-pattern that binds.
+    let mut graded: BTreeMap<String, usize> = BTreeMap::new();
+    for ty in &types {
+        let strategy = pat::<DefaultVersion>(ty, 3, true);
+        for _ in 0..2000 {
+            let (p, bound) = strategy.new_tree(&mut runner).expect("a pattern").current();
+            match LinearPat::new(p.clone()) {
+                Ok(_) => {}
+                Err((PatRefusal::BoundTwice, _)) => continue,
+                Err((PatRefusal::SidesBindDifferently, _)) => {
+                    failures.push(format!("at {ty:?}, refused for its sides: {p:?}"));
+                    continue;
+                }
+            }
+            let said: BTreeMap<String, Ty> = bound
+                .iter()
+                .map(|(n, t)| (n.as_str().to_owned(), t.clone()))
+                .collect();
+            match binds_at(&p, ty) {
+                Ok(binds) if binds == said => {
+                    let mut found = Vec::new();
+                    ors(&p, &mut found);
+                    if found.into_iter().any(|or| !binds_nothing(or)) {
+                        *graded.entry(format!("{ty:?}")).or_default() += 1;
+                    }
+                }
+                Ok(binds) => failures.push(format!(
+                    "at {ty:?}, binds {binds:?}, the generator says {said:?}: {p:?}"
+                )),
+                Err(why) => failures.push(format!("at {ty:?}, {why}: {p:?}")),
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} patterns:\n{}",
+        failures.len(),
+        failures
+            .iter()
+            .take(20)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n")
+    );
+    eprintln!("type -> admitted patterns holding an or-pattern that binds: {graded:?}");
+    for ty in &types {
+        assert!(
+            graded.get(&format!("{ty:?}")).copied().unwrap_or(0) > 0,
+            "no pattern of {ty:?} holding an or-pattern that binds: {graded:?}"
         );
     }
 }

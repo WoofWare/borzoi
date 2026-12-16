@@ -59,13 +59,13 @@
 //! them is read as at a clause. There the claim is soundness: every list
 //! of parameters the reference finds a name bound twice in, after any number
 //! of names the declaration around it has drawn, [`Params::new`] refuses as
-//! bound twice, and any other it refuses for its sides exactly when the
-//! reference finds an or-pattern's sides differ ([`params_wrong`]), on every
-//! list of up to three parameters of [`PARAMS_SIZE`] nodes in all over
-//! [`full`], [`deep`] and [`parameters_alphabet`], and the lists the
-//! generator draws. It refuses some the reference admits as bound twice
-//! (#1445, #1463), as many as the test pins. The reference must read as FCS
-//! does on parameters of the domain ([`param_in_domain`]) over
+//! bound twice; it refuses so some the reference finds none in (#1445,
+//! #1463), as many as the test pins; and a list it does not refuse so, it
+//! refuses for its sides exactly when the reference finds an or-pattern's
+//! sides differ ([`params_wrong`]), on every list of up to three parameters
+//! of [`PARAMS_SIZE`] nodes in all over [`full`], [`deep`] and
+//! [`parameters_alphabet`], and the lists the generator draws. The reference
+//! must read as FCS does on parameters of the domain ([`param_in_domain`]) over
 //! [`parameters_domain_alphabet`], of up to [`DOMAIN_PARAMS_EVERY_SITE_SIZE`]
 //! nodes in all at each of [`PARAM_SITES`] and [`DOMAIN_PARAMS_SIZE`] at a
 //! lambda: FCS reports nothing but FS0038 and FS0018, each exactly when the
@@ -89,7 +89,9 @@
 //!   ([`a_name_of_an_unsure_initial_is_counted`]);
 //! * an expression an active pattern with no result or `nameof` takes is
 //!   read as a constructor's last argument, a pattern, which refuses more
-//!   than FCS (#1449);
+//!   than FCS, `(Eq x, x)` and `(Eq x | _)` with `Eq` matching nothing after
+//!   its expression (#1449,
+//!   [`an_expression_of_an_active_pattern_with_no_result_is_counted`]);
 //! * a record or a cons where an active pattern takes an expression, which
 //!   FCS refuses (FS0723), is admitted (#1454).
 
@@ -1008,9 +1010,10 @@ fn render(p: &P) -> String {
 /// What the cells' names refer to. `O`'s case `One` has one field; `R` is
 /// the record a record pattern's fields `a` and `b` name; `Ap` and `Ap2` are
 /// active patterns taking one and two expressions and matching their
-/// result; `x` and `y` are values those expressions name. `U`'s cases `A`
-/// and `B` and the literals `Lit` and `Ā` are what names not leading with
-/// a lower-case letter resolve to.
+/// result; `Eq` is one taking one expression and matching nothing; `x` and
+/// `y` are values those expressions name. `U`'s cases `A` and `B` and the
+/// literals `Lit` and `Ā` are what names not leading with a lower-case
+/// letter resolve to.
 const PRELUDE: &str = "type O<'a> = | One of 'a
 type R<'a, 'b> = { a : 'a; b : 'b }
 type U = | A | B
@@ -1029,6 +1032,7 @@ type Bld() =
 let bld = Bld()
 let (|Ap|) (e : 'e) (v : 'v) = v
 let (|Ap2|) (e : 'e) (f : 'f) (v : 'v) = v
+let (|Eq|_|) (e : 'v) (v : 'v) = if e = v then Some () else None
 let x = 1
 let y = 1
 ";
@@ -1545,6 +1549,36 @@ fn a_name_of_an_unsure_initial_is_counted() {
         .map(|p| format!("let {{g}} () = match failwith \"\" with {} -> 0", render(p)))
         .collect();
     assert_eq!(fcs_codes(&texts), vec![vec![], vec![], vec![38], vec![18]]);
+}
+
+/// An expression an active pattern with no result takes is read as a
+/// constructor's last argument, a pattern, so the tree counts the name it
+/// spells where FCS reads a value's: FCS accepts `((Eq x), x)` and
+/// `((Eq x) | _)`, in which `Eq` takes `x` and matches nothing, and the tree
+/// refuses both (#1449).
+#[test]
+fn an_expression_of_an_active_pattern_with_no_result_is_counted() {
+    let eq = || ctor("Eq", vec![name("x")]);
+    let pats = [
+        Pat::Tuple(two(vec![eq(), name("x")])),
+        Pat::Or(Box::new(eq()), Box::new(Pat::Wildcard)),
+    ];
+    let refused: Vec<Option<PatRefusal>> = pats
+        .iter()
+        .map(|p| LinearPat::new(p.clone()).err().map(|(why, _)| why))
+        .collect();
+    assert_eq!(
+        refused,
+        vec![
+            Some(PatRefusal::BoundTwice),
+            Some(PatRefusal::SidesBindDifferently)
+        ]
+    );
+    let texts: Vec<String> = pats
+        .iter()
+        .map(|p| format!("let {{g}} () = match failwith \"\" with {} -> 0", render(p)))
+        .collect();
+    assert_eq!(fcs_codes(&texts), vec![Vec::<i64>::new(); 2]);
 }
 
 /// Which of FCS's rules for parameters [`reference_params`]
