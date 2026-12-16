@@ -1298,10 +1298,24 @@ mod tests {
         ))
     }
 
+    /// `let x = body` as a file. It must print the same after a declaration
+    /// on a line of its own, so a column counted from anywhere but the start
+    /// of its line fails every case that prints through here.
     fn let_x(body: Expr) -> String {
-        file(vec![ModuleDecl::Let(
-            ModuleBindings::new(LetBindings::NonRec(Box::new(value("x", body)))).unwrap(),
-        )])
+        let decl = || {
+            ModuleDecl::Let(
+                ModuleBindings::new(LetBindings::NonRec(Box::new(value("x", body.clone()))))
+                    .unwrap(),
+            )
+        };
+        let alone = file(vec![decl()]);
+        let after_a_line = file(vec![ModuleDecl::Expr(Expr::Const(Const::Unit)), decl()]);
+        assert_eq!(
+            after_a_line,
+            format!("()\n{alone}"),
+            "the declaration prints otherwise on a later line"
+        );
+        alone
     }
 
     #[test]
@@ -1311,6 +1325,65 @@ mod tests {
         assert_eq!(let_x(name("x'")), "let x = (x')\n");
     }
 
+    /// Every name of one to three characters from a pool holding each side of
+    /// each character class of the plain shape `[A-Za-z_][A-Za-z0-9_']*`
+    /// (`A`–`Z` between `@` and `[`, `0`–`9` between `/` and `:`, and
+    /// non-ASCII letters) prints bare exactly when it has that shape and is
+    /// not a word F# reserves; and every reserved word prints quoted.
+    #[test]
+    fn a_name_is_bare_exactly_when_it_has_the_plain_ascii_shape() {
+        const POOL: &[char] = &[
+            'A', 'Z', 'a', 'z', '_', '0', '9', '\'', '/', ':', '[', '{', '\u{7F}', 'é', '中', '😀',
+        ];
+        fn plain_shape(s: &str) -> bool {
+            let letter = |c: char| c.is_ascii_uppercase() || c.is_ascii_lowercase() || c == '_';
+            let mut chars = s.chars();
+            chars.next().is_some_and(letter)
+                && chars.all(|c| letter(c) || c.is_ascii_digit() || c == '\'')
+        }
+        let expected = |s: &str| {
+            if plain_shape(s) && !crate::names::QUOTED_WORDS.contains(&s) {
+                format!("let x = ({s})\n")
+            } else {
+                format!("let x = (``{s}``)\n")
+            }
+        };
+        let mut words: Vec<String> = vec![String::new()];
+        let (mut bare, mut quoted, mut quoted_after_a_plain_start) = (0, 0, 0);
+        for _ in 0..3 {
+            words = words
+                .iter()
+                .flat_map(|w| POOL.iter().map(move |c| format!("{w}{c}")))
+                .collect();
+            for w in &words {
+                let Ok(ident) = Ident::new(w) else { continue };
+                let printed = file(vec![ModuleDecl::Let(
+                    ModuleBindings::new(LetBindings::NonRec(Box::new(value(
+                        "x",
+                        Expr::Name(LongIdent::single(ident)),
+                    ))))
+                    .unwrap(),
+                )]);
+                assert_eq!(printed, expected(w), "{w:?}");
+                if plain_shape(w) {
+                    bare += 1;
+                } else {
+                    quoted += 1;
+                    if plain_shape(&w.chars().take(1).collect::<String>()) {
+                        quoted_after_a_plain_start += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            bare > 0 && quoted > 0 && quoted_after_a_plain_start > 0,
+            "{bare} bare, {quoted} quoted, {quoted_after_a_plain_start} quoted after a plain start"
+        );
+        for &word in crate::names::QUOTED_WORDS {
+            assert_eq!(let_x(name(word)), format!("let x = (``{word}``)\n"));
+        }
+    }
+
     #[test]
     fn a_string_is_one_escaped_line() {
         let s = Expr::Const(Const::String("a\"\\\n\u{e9}\u{1F600}".to_owned()));
@@ -1318,6 +1391,96 @@ mod tests {
             let_x(s),
             "let x = (\"a\\\"\\\\\\u000A\\u00E9\\U0001F600\")\n"
         );
+    }
+
+    /// An F# string literal's value, for the escapes the printer writes: `\"`,
+    /// `\\`, `\uXXXX` and `\UXXXXXXXX`. Panics on anything else, an
+    /// unescaped quote included.
+    fn read_string(literal: &str) -> String {
+        let body = literal
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .unwrap_or_else(|| panic!("{literal:?} is not in quotes"));
+        let mut value = String::new();
+        let mut chars = body.chars();
+        let hex = |chars: &mut std::str::Chars<'_>, digits: usize| {
+            let hex: String = chars.by_ref().take(digits).collect();
+            assert_eq!(hex.len(), digits, "{literal:?}");
+            char::from_u32(u32::from_str_radix(&hex, 16).expect("hex digits")).expect("a char")
+        };
+        while let Some(c) = chars.next() {
+            match c {
+                '"' => panic!("an unescaped quote in {literal:?}"),
+                '\\' => match chars.next() {
+                    Some('"') => value.push('"'),
+                    Some('\\') => value.push('\\'),
+                    Some('u') => value.push(hex(&mut chars, 4)),
+                    Some('U') => value.push(hex(&mut chars, 8)),
+                    other => panic!("escape {other:?} in {literal:?}"),
+                },
+                c => value.push(c),
+            }
+        }
+        value
+    }
+
+    /// For a character on each side of every boundary the escaping draws (the
+    /// printable range's ends, the quote and the backslash and their
+    /// neighbours, the last character `\u` spells and the first `\U` does,
+    /// and the ends of the scalar values), a string of it prints as one line
+    /// of printable ASCII that reads back as the string. A printable character
+    /// other than the quote and the backslash is itself; any other is the
+    /// shortest escape that holds it.
+    #[test]
+    fn a_string_of_each_boundary_character_reads_back_from_one_printable_line() {
+        let boundaries = [
+            '\0',
+            '\u{1F}',
+            ' ',
+            '!',
+            '"',
+            '#',
+            '[',
+            '\\',
+            ']',
+            '}',
+            '~',
+            '\u{7F}',
+            '\u{80}',
+            'é',
+            '\u{D7FF}',
+            '\u{E000}',
+            '\u{FFFF}',
+            '\u{10000}',
+            '😀',
+            '\u{10FFFF}',
+        ];
+        let literal_of = |s: &str| {
+            let printed = let_x(Expr::Const(Const::String(s.to_owned())));
+            printed
+                .strip_prefix("let x = (")
+                .and_then(|p| p.strip_suffix(")\n"))
+                .unwrap_or_else(|| panic!("{printed:?}"))
+                .to_owned()
+        };
+        for c in boundaries {
+            let literal = literal_of(&c.to_string());
+            assert!(
+                literal.chars().all(|p| (' '..='~').contains(&p)),
+                "{c:?} prints as {literal:?}"
+            );
+            assert_eq!(read_string(&literal), c.to_string(), "{literal:?}");
+            let spelling = &literal[1..literal.len() - 1];
+            let expected = match c {
+                '"' | '\\' => format!("\\{c}"),
+                ' '..='~' => c.to_string(),
+                _ if u32::from(c) <= 0xFFFF => format!("\\u{:04X}", u32::from(c)),
+                _ => format!("\\U{:08X}", u32::from(c)),
+            };
+            assert_eq!(spelling, expected, "{c:?}");
+        }
+        let all: String = boundaries.iter().collect();
+        assert_eq!(read_string(&literal_of(&all)), all);
     }
 
     #[test]
@@ -1382,6 +1545,35 @@ mod tests {
         );
     }
 
+    /// The `and` lines up with the `let` in UTF-16 code units, whatever the
+    /// widths of what precedes it: a character of one, two, three and four
+    /// bytes in UTF-8, the last of them two code units.
+    #[test]
+    fn an_and_counts_its_column_in_utf16_code_units() {
+        for head in ["f", "é", "中", "😀", "a😀é中"] {
+            let group = LetBindings::Rec(Vec1::new(
+                value("f", Expr::Const(Const::Int32(1))),
+                vec![value("g", Expr::Const(Const::Int32(2)))],
+            ));
+            let e = Expr::App {
+                func: Box::new(name(head)),
+                arg: Box::new(Expr::LetIn {
+                    bindings: crate::tree::LocalBindings::new(group).unwrap(),
+                    body: Box::new(name("f")),
+                }),
+            };
+            let printed = let_x(e);
+            let (first, second) = printed.split_once('\n').expect("two lines");
+            let let_at = first.find("let rec").expect("a `let rec`");
+            let column = first[..let_at].encode_utf16().count();
+            assert_eq!(
+                second,
+                format!("{}and g = (2) in (f)))\n", " ".repeat(column)),
+                "after {head:?}"
+            );
+        }
+    }
+
     #[test]
     fn a_tuple_argument_is_parenthesised_twice_and_an_argument_list_once() {
         let pair = || Expr::Tuple(Vec2::new(name("a"), name("b"), Vec::new()));
@@ -1407,6 +1599,26 @@ mod tests {
             },
         };
         assert_eq!(let_x(e), "let x = (M ((a), ``type`` = (b)))\n");
+    }
+
+    #[test]
+    fn each_named_argument_is_given_its_own_name() {
+        let named = || Vec1::new((id("type"), name("b")), vec![(id("c"), name("d"))]);
+        let call = |positional| Expr::MethodApp {
+            func: Box::new(name("M")),
+            args: Args::Named {
+                positional,
+                named: named(),
+            },
+        };
+        assert_eq!(
+            let_x(call(Vec::new())),
+            "let x = (M (``type`` = (b), c = (d)))\n"
+        );
+        assert_eq!(
+            let_x(call(vec![name("a"), name("e")])),
+            "let x = (M ((a), (e), ``type`` = (b), c = (d)))\n"
+        );
     }
 
     fn ret(s: &str) -> Comp {
@@ -1461,6 +1673,36 @@ mod tests {
         assert_eq!(
             let_x(computation(body)),
             "let x = (async { let! (x) = (a)\n                 do! (b)\n                 f (y)\n                 return (x) })\n"
+        );
+    }
+
+    #[test]
+    fn each_and_bang_starts_a_line_in_its_let_bangs_column() {
+        let and = |p: &str, e: &str| crate::tree::AndBang::<DefaultVersion> {
+            gate: Available,
+            pat: Pat::Name(LongIdent::single(id(p))),
+            value: name(e),
+        };
+        let let_bang = LetBang::new(
+            Available,
+            Pat::Name(LongIdent::single(id("x"))),
+            name("a"),
+            vec![and("y", "b"), and("z", "c")],
+        )
+        .unwrap();
+        let body = Comp {
+            init: vec![CompItem::LetBang(let_bang)],
+            last: Stmt::Return {
+                gate: Available,
+                expr: name("x"),
+            },
+        };
+        let col = " ".repeat("let x = (async { ".len());
+        assert_eq!(
+            let_x(computation(body)),
+            format!(
+                "let x = (async {{ let! (x) = (a)\n{col}and! (y) = (b)\n{col}and! (z) = (c)\n{col}return (x) }})\n"
+            )
         );
     }
 
@@ -1532,6 +1774,120 @@ mod tests {
         );
     }
 
+    /// The `else` is alone on its line exactly when its branch's first item
+    /// is an `if` statement: the branch's only statement, its first of
+    /// several, or neither (a `let` first, or another statement).
+    #[test]
+    fn an_else_is_alone_on_its_line_exactly_before_an_if() {
+        let inner_if = || Stmt::IfThenElse {
+            cond: name("d"),
+            then_branch: Box::new(ret("a")),
+            else_branch: None,
+        };
+        let with_else = |branch: Comp| {
+            let_x(computation(Comp::stmt(Stmt::IfThenElse {
+                cond: name("c"),
+                then_branch: Box::new(ret("b")),
+                else_branch: Some(Box::new(branch)),
+            })))
+        };
+        let col = " ".repeat("let x = (async { ".len());
+        let head = format!("let x = (async {{ if (c) then return (b)\n{col}else");
+        assert_eq!(
+            with_else(Comp::stmt(inner_if())),
+            format!("{head}\n{col}  if (d) then return (a) }})\n")
+        );
+        assert_eq!(
+            with_else(Comp {
+                init: vec![CompItem::Stmt(inner_if())],
+                last: Stmt::Return {
+                    gate: Available,
+                    expr: name("e"),
+                },
+            }),
+            format!("{head}\n{col}  if (d) then return (a)\n{col}  return (e) }})\n")
+        );
+        let let_y = LetBindings::NonRec(Box::new(value("y", Expr::Const(Const::Int32(1)))));
+        assert_eq!(
+            with_else(Comp {
+                init: vec![CompItem::Let(
+                    crate::tree::LocalBindings::new(let_y).unwrap()
+                )],
+                last: inner_if(),
+            }),
+            format!("{head} let y = (1)\n{col}     if (d) then return (a) }})\n")
+        );
+        assert_eq!(with_else(ret("e")), format!("{head} return (e) }})\n"));
+    }
+
+    /// Each `|` clause, `with` and `finally` starts a line in its statement's
+    /// column, for the statement first in a body and for one in an `if`'s
+    /// `then`, whose column is past the body's.
+    #[test]
+    fn each_clause_with_and_finally_starts_a_line_in_its_statements_column() {
+        let clause = |p: &str, r: &str| crate::tree::CompClause::<DefaultVersion, InBuilder> {
+            pat: LinearPat::new(Pat::Name(LongIdent::single(id(p)))).unwrap(),
+            guard: None,
+            body: ret(r),
+        };
+        let clauses = || Vec1::new(clause("p", "a"), vec![clause("q", "b")]);
+        let statements: [(Stmt, fn(&str) -> String); 4] = [
+            (
+                Stmt::Match {
+                    scrutinee: name("s"),
+                    clauses: clauses(),
+                },
+                |col| format!("match (s) with\n{col}| (p) -> return (a)\n{col}| (q) -> return (b)"),
+            ),
+            (
+                Stmt::MatchBang {
+                    gate: Available,
+                    scrutinee: name("s"),
+                    clauses: clauses(),
+                },
+                |col| {
+                    format!("match! (s) with\n{col}| (p) -> return (a)\n{col}| (q) -> return (b)")
+                },
+            ),
+            (
+                Stmt::TryWith {
+                    gate: Available,
+                    body: Box::new(ret("t")),
+                    clauses: clauses(),
+                },
+                |col| {
+                    format!(
+                        "try return (t)\n{col}with\n{col}| (p) -> return (a)\n{col}| (q) -> return (b)"
+                    )
+                },
+            ),
+            (
+                Stmt::TryFinally {
+                    body: Box::new(ret("t")),
+                    finally: name("f"),
+                },
+                |col| format!("try return (t)\n{col}finally (f)"),
+            ),
+        ];
+        for (stmt, text) in statements {
+            let first = "let x = (async { ";
+            assert_eq!(
+                let_x(computation(Comp::stmt(stmt.clone()))),
+                format!("{first}{} }})\n", text(&" ".repeat(first.len())))
+            );
+            let in_then = "let x = (async { if (c) then ";
+            let nested = Stmt::IfThenElse {
+                cond: name("c"),
+                then_branch: Box::new(Comp::stmt(stmt)),
+                else_branch: None,
+            };
+            assert_eq!(
+                let_x(computation(Comp::stmt(nested))),
+                format!("{in_then}{} }})\n", text(&" ".repeat(in_then.len())))
+            );
+        }
+    }
+
     #[test]
     fn single_line_elements_share_a_line_and_statements_take_one_each() {
         let literal = Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
@@ -1554,6 +1910,99 @@ mod tests {
             "let x = ([|for (y) in (ys) do yield (y)\n                              z done|])\n"
         );
         assert_eq!(let_x(Expr::Array(None)), "let x = ([||])\n");
+    }
+
+    /// Every list literal of one to three elements, each a name or a
+    /// two-line computation expression: two neighbours share a line, `; `
+    /// apart, exactly when both are names, and otherwise the later starts a
+    /// line in the first's column.
+    #[test]
+    fn neighbouring_elements_share_a_line_exactly_when_both_print_on_one() {
+        let two_lines = || {
+            computation(Comp {
+                init: vec![CompItem::Stmt(Stmt::DoBang {
+                    gate: Available,
+                    expr: name("a"),
+                })],
+                last: Stmt::Return {
+                    gate: Available,
+                    expr: name("b"),
+                },
+            })
+        };
+        let open = "let x = ([";
+        let col = " ".repeat(open.len());
+        let text = |multi: bool| {
+            if multi {
+                format!(
+                    "(async {{ do! (a)\n{}return (b) }})",
+                    " ".repeat(open.len() + "(async { ".len())
+                )
+            } else {
+                "(n)".to_owned()
+            }
+        };
+        let mut shapes: Vec<Vec<bool>> = vec![Vec::new()];
+        for _ in 0..3 {
+            shapes = shapes
+                .iter()
+                .flat_map(|s| {
+                    [false, true].map(|m| {
+                        let mut s = s.clone();
+                        s.push(m);
+                        s
+                    })
+                })
+                .collect();
+            for shape in &shapes {
+                let items: Vec<Expr> = shape
+                    .iter()
+                    .map(|&m| if m { two_lines() } else { name("n") })
+                    .collect();
+                let literal = Expr::List(Some(Box::new(ListBody::Elements(
+                    Vec1::from_vec(items).expect("one or more"),
+                ))));
+                let mut expected = format!("{open}{}", text(shape[0]));
+                for pair in shape.windows(2) {
+                    if pair[0] || pair[1] {
+                        expected.push('\n');
+                        expected.push_str(&col);
+                    } else {
+                        expected.push_str("; ");
+                    }
+                    expected.push_str(&text(pair[1]));
+                }
+                expected.push_str("])\n");
+                assert_eq!(let_x(literal), expected, "{shape:?}");
+            }
+        }
+    }
+
+    /// An element is taken to print on one line when the printer can tell so
+    /// from 64 nodes: a tuple of 63 names shares its line, and one of 64,
+    /// though it prints on one line too, does not.
+    #[test]
+    fn an_element_of_more_than_64_nodes_starts_a_line() {
+        for (names, shares) in [(63, true), (64, false)] {
+            let tuple = Expr::Tuple(
+                Vec2::from_vec((0..names).map(|_| name("a")).collect()).expect("two or more"),
+            );
+            let literal = Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
+                tuple,
+                vec![name("b")],
+            )))));
+            let tuple_text = format!("({})", vec!["(a)"; names].join(", "));
+            let separator = if shares {
+                "; ".to_owned()
+            } else {
+                format!("\n{}", " ".repeat("let x = ([".len()))
+            };
+            assert_eq!(
+                let_x(literal),
+                format!("let x = ([{tuple_text}{separator}(b)])\n"),
+                "{names} names"
+            );
+        }
     }
 
     /// A list literal of `n` integers.
@@ -1679,6 +2128,24 @@ mod tests {
         assert_eq!(
             file(vec![ModuleDecl::NestedModule(outer)]),
             "module M =\n  module N = begin end\n  ()\n"
+        );
+    }
+
+    #[test]
+    fn each_level_of_nested_module_indents_two_more_columns() {
+        let module = |n: &str, mut decls: Vec<ModuleDecl>| {
+            decls.push(ModuleDecl::Expr(Expr::Const(Const::Unit)));
+            ModuleDecl::NestedModule(NestedModule {
+                attributes: Vec::new(),
+                access: None,
+                name: EntityName::new(id(n)).unwrap(),
+                body: ModuleBody::NonRec(crate::tree::ModuleDecls::new(decls).expect("one list")),
+            })
+        };
+        let nested = module("A", vec![module("B", vec![module("C", Vec::new())])]);
+        assert_eq!(
+            file(vec![nested]),
+            "module A =\n  module B =\n    module C =\n      ()\n    ()\n  ()\n"
         );
     }
 }
