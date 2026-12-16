@@ -182,7 +182,7 @@ fn inference_can_name(res: Resolution) -> bool {
 /// Project-level lookup. Returns `None` when the URI isn't in any project,
 /// the project failed to evaluate, the URI isn't a Compile item, or nothing
 /// is served at the cursor — letting the handler fall through to the
-/// single-file fallback, as hover and go-to-definition do. Returns
+/// single-file fallback. Returns
 /// `Some(vec![])` for a cursor whose served resolution is
 /// [`Resolution::Deferred`] / [`Resolution::Unresolved`] (we know the project
 /// layout; we just have nothing meaningful to report).

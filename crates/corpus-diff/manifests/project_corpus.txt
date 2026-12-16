@@ -2434,12 +2434,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:24-35 "Incremental"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:36-40 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind" handlers plain definition first	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind" handlers plain hover first	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-66 "Kind" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:62-75 "Snapshot"	project-deferral qualified-access project_path_shadow@root
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:102:76-87 "At"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:103:15-23 "WoofWare"	project-deferral qualified-access qualifier
@@ -2462,8 +2456,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:106:36-40 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:106:52-56 "Kind"	project-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:106:52-60 "Var"	project-deferral qualified-access project_path_shadow@root
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:106:52-60 "Var" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:106:52-60 "Var" handlers plain hover last	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:107:15-23 "WoofWare"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:107:24-35 "Incremental"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:107:36-40 "Kind"	project-deferral qualified-access qualifier
@@ -2593,12 +2585,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:89:36-40 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:8:7-29 "RequireQualifiedAccessAttribute"	assembly-match attribute	shadowed-constructor
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind" handlers plain definition first	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind" handlers plain hover first	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-21 "Kind" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:17-33 "AtIntervals"	project-deferral qualified-access project_path_shadow@root
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:35-51 "Base"	project-deferral qualified-access member_access_on_value
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:90:53-73 "Interval"	project-deferral qualified-access member_access_on_value
@@ -2611,17 +2597,7 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:24-35 "Incremental"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:36-40 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind" handlers plain definition first	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind" handlers plain hover first	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-71 "Kind" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-80 "BindMain"	project-deferral qualified-access project_path_shadow@root
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-80 "BindMain" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-80 "BindMain" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-80 "BindMain" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:92:67-80 "BindMain" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:93:15-23 "WoofWare"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:93:24-35 "Incremental"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:93:36-40 "Kind"	project-deferral qualified-access qualifier
@@ -2637,10 +2613,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:36-40 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:58-62 "Kind"	project-deferral unbound-name qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:58-69 "Freeze"	project-deferral qualified-access project_path_shadow@root
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:58-69 "Freeze" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:58-69 "Freeze" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:58-69 "Freeze" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:95:58-69 "Freeze" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:96:15-23 "WoofWare"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:96:24-35 "Incremental"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:96:36-40 "Kind"	project-deferral qualified-access qualifier
@@ -2655,12 +2627,6 @@ Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj F
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:24-35 "Incremental"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:36-40 "Kind"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind"	project-deferral unbound-name qualifier
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind" handlers plain definition first	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind" handlers plain hover first	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-56 "Kind" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:98:52-64 "Invalid"	project-deferral qualified-access project_path_shadow@root
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:99:15-23 "WoofWare"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj ForAnalyzer.fs:99:24-35 "Incremental"	project-deferral qualified-access qualifier
@@ -11623,10 +11589,6 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1024:24-37 "Il"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-35 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided" handlers plain references last	referenced expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1035:25-51 "RuntimeProvided" handlers plain references middle	referenced expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:1038:34-51 "Name"	assembly-deferral qualified-access member_access_on_value
@@ -11755,15 +11717,7 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:231:11-21 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:231:11-34 "InternalCall"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody"	project-deferral qualified-access qualifier
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody" handlers plain definition first	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody" handlers plain hover first	described expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-21 "MethodBody" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-29 "PInvoke"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-29 "PInvoke" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-29 "PInvoke" handlers plain hover last	described expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:232:11-29 "PInvoke" handlers plain references last	referenced expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:233:11-21 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:233:11-37 "RuntimeProvided"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
@@ -11777,18 +11731,12 @@ Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsp
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:242:49-50 "f" hover-type plain	local withheld-in-file-parameter at first,middle,last
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-21 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall" handlers plain definition middle	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall" handlers plain hover last	described expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall" handlers plain hover middle	described expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall" handlers plain references last	referenced expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:11-34 "InternalCall" handlers plain references middle	referenced expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:38-48 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:243:38-61 "InternalCall"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:11-21 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:11-29 "PInvoke"	project-deferral unrecorded qualifier_arity_namesake@pre_walk
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:11-29 "PInvoke" handlers plain definition last	located expected declined-project
-Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:11-29 "PInvoke" handlers plain hover last	described expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:11-29 "PInvoke" handlers plain references last	referenced expected declined-project
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:33-43 "MethodBody"	project-deferral qualified-access qualifier
 Smaug123/WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj MethodInfo.fs:244:33-51 "PInvoke"	project-deferral unrecorded qualifier_arity_namesake@pre_walk

@@ -67,13 +67,13 @@
 //! file.
 //!
 //! The second and third are what the handlers' **single-file fallback** looks
-//! like from outside. Go-to-definition and hover fall back to resolving the
-//! cursor's file on its own when the project's resolution declines the cursor
-//! or records nothing there, and find-references when it serves nothing
-//! there (neither the resolver nor inference recorded anything); and
-//! that fallback can answer a cursor the project's resolver did not — so the
-//! comparator, which grades the project's answer, says "declined" where the
-//! user is shown a target. Those answers are graded here
+//! like from outside. Go-to-definition and hover resolve a signature item of
+//! a project on its own, since the project's folds leave one inert, and
+//! find-references resolves the cursor's file on its own wherever the folds
+//! serve nothing at the cursor (neither the resolver nor inference recorded
+//! anything); and that analysis can answer a cursor the project's resolver
+//! did not — so the comparator, which grades the project's answer, says
+//! "declined" where the user is shown a target. Those answers are graded here
 //! against FCS like any other, and they are right on the pinned corpus; but a
 //! references answer from such a cursor names the uses the *single-file*
 //! resolution found, not the project's, so it differs from the answer at
