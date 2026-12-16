@@ -41,7 +41,13 @@ transcription of FCS's rules on every pattern up to a size, and the
 transcription to the checker's FS0038 and FS0018 at every site of one
 pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
 does, at every version; and likewise, soundly, a function's or a lambda's
-parameters), and
+parameters), `CompiledName`
+on a binding of several values (`print_roundtrip::compiled_name`, which
+holds the tree's refusals to the checker's FS0755 over that domain's
+patterns and a table of attributes, each way the tree reads one beside how
+FCS does, at every place a `let` sits and every version, pinning the cells
+it refuses soundly but not exactly, among them every one below F# 8.0,
+whose oracle predates the rule), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value

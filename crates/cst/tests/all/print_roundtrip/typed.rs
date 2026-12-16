@@ -7,10 +7,11 @@
 //! checker must accept the file. The syntax around those leaves is drawn as
 //! freely as the tree allows: every binding modifier in every combination,
 //! every statement in every body, names that need quoting. Where the tree's
-//! own constructors refuse a value ([`LocalBindings::new`], [`StmtExpr::new`],
-//! [`ListComp::new`]), the draw is filtered through them, so what reaches the
-//! checker is what the types admit; a checker error is then a value F# cannot
-//! express that the types let through, or a printer bug.
+//! own constructors refuse a value ([`Binding::new`], [`LocalBindings::new`],
+//! [`StmtExpr::new`], [`ListComp::new`]), the draw is filtered through them,
+//! so what reaches the checker is what the types admit; a checker error is
+//! then a value F# cannot express that the types let through, or a printer
+//! bug.
 //!
 //! The generator does not draw what F#'s checker refuses for reasons the tree
 //! cannot see, which are name resolution's and inference's, not syntax's: it
@@ -2419,6 +2420,51 @@ fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     .boxed()
 }
 
+/// The names [`binding_attributes`]' `CompiledName` gives: one a binder may
+/// have, and one none has.
+const COMPILED_NAMES: &[&str] = &["x", "Cn"];
+
+/// A binding's attributes: [`attributes`]', with `CompiledName` among them,
+/// spelled as its attribute type's own name or qualified, and passed its
+/// name by position or by name.
+fn binding_attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
+    let spelling = prop::sample::select(vec![
+        "CompiledName",
+        "CompiledNameAttribute",
+        "Microsoft.FSharp.Core.CompiledName",
+    ]);
+    let compiled_name = (
+        spelling,
+        prop::sample::select(COMPILED_NAMES),
+        any::<bool>(),
+    )
+        .prop_map(|(spelling, name, by_name)| {
+            let arg = Expr::Const(Const::String(name.to_owned()));
+            Attribute {
+                name: path(spelling),
+                args: if by_name {
+                    AttributeArgs::List(Args::Named {
+                        positional: Vec::new(),
+                        named: Vec1::new((ident("compiledName"), arg), Vec::new()),
+                    })
+                } else {
+                    AttributeArgs::Value(arg)
+                },
+            }
+        });
+    prop_oneof![
+        3 => attributes::<V>(),
+        1 => (compiled_name, attributes::<V>(), any::<bool>()).prop_map(
+            |(compiled_name, mut others, first)| {
+                let at = if first { 0 } else { others.len() };
+                others.insert(at, compiled_name);
+                others
+            }
+        ),
+    ]
+    .boxed()
+}
+
 /// A `let` group, and what it binds. At module level (`module_level`) a
 /// binding that is not a function has its value annotated, as F# does not
 /// generalise a value whose type it leaves open there.
@@ -2554,7 +2600,7 @@ fn binding<V: Version>(
         .boxed()
     };
     let s = sc.clone();
-    (attributes::<V>(), any::<bool>())
+    (binding_attributes::<V>(), any::<bool>())
         .prop_flat_map(move |(attributes, is_inline)| {
             // An inline body may use only what is as accessible as it.
             let scope = if is_inline {
@@ -2565,9 +2611,15 @@ fn binding<V: Version>(
             } else {
                 s.clone()
             };
-            head_and_body(scope).prop_map(move |(head, body, vs)| {
-                (Binding::new(attributes.clone(), is_inline, head, body), vs)
-            })
+            let attributes = attributes.clone();
+            head_and_body(scope).prop_filter_map(
+                "CompiledName on a binding of several values",
+                move |(head, body, vs)| {
+                    Binding::new(attributes.clone(), is_inline, head, body)
+                        .ok()
+                        .map(|b| (b, vs))
+                },
+            )
         })
         .boxed()
 }
@@ -3159,7 +3211,7 @@ fn every_admitted_alias_checks() {
                 Vec::new(),
             ),
         };
-        let binding = Binding::new(
+        let binding = super::binding(
             Vec::new(),
             false,
             BindingHead::Function {
@@ -3250,7 +3302,7 @@ fn namespace_values_are_refused_exactly() {
 
     let entity = |s: &str| EntityName::new(ident(s)).expect("an entity's name");
     let value = || {
-        let binding = Binding::new(
+        let binding = super::binding(
             Vec::new(),
             false,
             BindingHead::Name {
