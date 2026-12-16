@@ -86,7 +86,7 @@ fn a_wedged_child_is_killed_and_reported_within_its_budget() {
         let waited = started.elapsed();
 
         assert!(
-            matches!(err, ChildFailure::Wedged { .. }),
+            matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(300)),
             "expected a wedge, got {err:?}"
         );
         // Bounded, and loose enough not to flake on a loaded machine: the point
@@ -115,7 +115,7 @@ fn written_pid(path: &Path) -> Option<String> {
 }
 
 /// The budget is the one asked for: a child that would exit half as long
-/// again after it is still a wedge.
+/// again after it is still a wedge, which names that budget.
 #[test]
 fn a_child_that_outlives_its_budget_is_a_wedge() {
     let err = BoundedCommand::new(sh("sleep 0.45"))
@@ -124,7 +124,7 @@ fn a_child_that_outlives_its_budget_is_a_wedge() {
         .expect_err("the child outlives its budget");
 
     assert!(
-        matches!(err, ChildFailure::Wedged { .. }),
+        matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(300)),
         "expected a wedge, got {err:?}"
     );
 }
@@ -219,7 +219,7 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
         let waited = started.elapsed();
 
         assert!(
-            matches!(err, ChildFailure::Wedged { .. }),
+            matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(500)),
             "{script}: expected a wedge, got {err:?}"
         );
         assert!(
@@ -232,12 +232,12 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
 /// The deadline for collecting the output is the run's one deadline, neither
 /// a fresh budget from the child's exit nor a budget of its own: a child that
 /// exits 0.3 s into a 0.4 s budget, leaving a descendant holding stdout or
-/// stderr until 0.55 s, is a wedge, and under a 5 s budget it is an answer.
+/// stderr until 0.45 s, is a wedge, and under a 5 s budget it is an answer.
 #[test]
 fn collecting_the_output_shares_the_run_s_deadline() {
     for script in [
-        "sleep 0.55 2>/dev/null & sleep 0.3; exit 0",
-        "sleep 0.55 >/dev/null & sleep 0.3; exit 0",
+        "sleep 0.45 2>/dev/null & sleep 0.3; exit 0",
+        "sleep 0.45 >/dev/null & sleep 0.3; exit 0",
     ] {
         let err = BoundedCommand::new(sh(script))
             .timeout(Duration::from_millis(400))
@@ -245,7 +245,7 @@ fn collecting_the_output_shares_the_run_s_deadline() {
             .expect_err("a pipe is held past the run's deadline");
 
         assert!(
-            matches!(err, ChildFailure::Wedged { .. }),
+            matches!(err, ChildFailure::Wedged { after } if after == Duration::from_millis(400)),
             "{script}: expected a wedge, got {err:?}"
         );
 
