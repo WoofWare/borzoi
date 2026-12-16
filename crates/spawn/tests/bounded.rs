@@ -223,25 +223,25 @@ fn a_descendant_holding_an_output_pipe_open_cannot_outlive_the_deadline() {
 /// until the child exits, nor for a budget of its own: a child that exits at
 /// once, leaving a descendant holding stdout or stderr that writes `late` to
 /// it once the child has been reaped (`kill -0` fails), is an answer holding
-/// `late`. The descendant gives up waiting after 5 s, the budget, so a run
-/// that never reaps the child ends too. (A pipe held past the deadline is a
-/// wedge, above. Whether collection gets only
-/// what the child's exit left of the deadline needs a wall-clock window that
-/// a loaded machine can miss both ways, so it is not checked here: #1576.)
+/// `late`. The descendant gives up waiting after 5 s, the budget, without
+/// writing, so a run that never reaps the child ends too, without `late`. (A
+/// pipe held past the deadline is a wedge, above. Whether collection gets
+/// only what the child's exit left of the deadline needs a wall-clock window
+/// that a loaded machine can miss both ways, so it is not checked here:
+/// #1576.)
 #[test]
 fn collecting_the_output_waits_within_the_run_s_budget() {
     /// Wait, in a subshell of `sh -c`, until the shell itself has been reaped,
-    /// or for 5 s at most.
-    const AFTER_REAPING: &str =
-        "i=0; while kill -0 $$ 2>/dev/null && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done";
+    /// or for 5 s at most; then go on only if it has been.
+    const AFTER_REAPING: &str = "i=0; while kill -0 $$ 2>/dev/null && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done; ! kill -0 $$ 2>/dev/null &&";
     for (script, stdout, stderr) in [
         (
-            format!("({AFTER_REAPING}; printf late) 2>/dev/null & exit 0"),
+            format!("({AFTER_REAPING} printf late) 2>/dev/null & exit 0"),
             "late",
             "",
         ),
         (
-            format!("({AFTER_REAPING}; printf late >&2) >/dev/null & exit 0"),
+            format!("({AFTER_REAPING} printf late >&2) >/dev/null & exit 0"),
             "",
             "late",
         ),
