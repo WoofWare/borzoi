@@ -2166,7 +2166,9 @@ mod tests {
             body: ret(r),
         };
         let clauses = || Vec1::new(clause("p", "a"), vec![clause("q", "b")]);
-        let statements: [(Stmt, fn(&str) -> String); 4] = [
+        /// The statement's text, given its column's indentation.
+        type Text = fn(&str) -> String;
+        let statements: [(Stmt, Text); 4] = [
             (
                 Stmt::Match {
                     scrutinee: name("s"),
