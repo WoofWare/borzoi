@@ -33,13 +33,11 @@
 //! from what it loaded until the stamp next moves (#1461); and a rewrite
 //! that moves none of the stamp's fields.
 //!
-//! It rests on one precondition, which it does not check: this process
-//! ignores neither `SIGCHLD` nor `SIGALRM`, so the server it spawns starts
-//! with both at their defaults, the server's own precondition (#1502 tracks
-//! the server establishing it). A violation costs liveness and a leaked
-//! process, never a wrong answer: a server that cannot wait for its fork
-//! ends, and a fork whose timer does not end it outlives the server that
-//! [`SERVER_ASK`] kills, while the ask falls back to the fresh helper.
+//! It rests on no signal state of this process: the server puts `SIGALRM`
+//! and `SIGCHLD` at their default dispositions, and unblocks `SIGALRM`,
+//! before it loads the library, so its forks are its own to wait for and
+//! the timer it arms around each call, in a fork or in its own process,
+//! ends that call.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
