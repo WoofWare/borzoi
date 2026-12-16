@@ -290,6 +290,7 @@ name = "borzoi-print"
 version = "0.1.0"
 dependencies = [
  "borzoi-cst",
+ "borzoi-oracle-harness",
 ]
 
 [[package]]
