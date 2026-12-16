@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license.workspace = true
 
-# Test-only: `tests/pin.rs` hashes each file under `src` to hold it to its pin.
-# The crate itself has no dependencies.
+# Test-only: `tests/pin.rs` hashes this file and each file under `src` to hold
+# them to their pin. The crate itself has no dependencies.
 [dev-dependencies]
 sha1.workspace = true
