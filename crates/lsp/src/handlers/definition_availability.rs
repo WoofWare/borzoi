@@ -10,13 +10,16 @@
 //! abstractions" — that a surface (hover today; a structured extension or
 //! `window/logMessage` later) can render without re-deriving anything.
 //!
-//! The reasons mirror sema's [`Resolution`] taxonomy one-for-one, so the
-//! classifier is a total, side-effect-free function of the resolution at the
-//! cursor. It never claims "unavailable" for a *navigable* resolution
-//! ([`Resolution::Local`] / [`Resolution::Item`] / [`Resolution::Entity`] /
-//! [`Resolution::Member`]) — those are what go-to-definition *can* answer
-//! (modulo the referenced-assembly PDB read, which is a separate downstream
-//! concern this layer intentionally does not predict).
+//! The reasons [`classify`] gives mirror sema's [`Resolution`] taxonomy
+//! one-for-one, so the classifier is a total, side-effect-free function of the
+//! resolution at the cursor. One more comes from what only the project's
+//! references know: why the env sema read was incomplete
+//! ([`DefinitionUnavailable::in_env`]). The classifier never claims
+//! "unavailable" for a *navigable* resolution ([`Resolution::Local`] /
+//! [`Resolution::Item`] / [`Resolution::Entity`] / [`Resolution::Member`]) —
+//! those are what go-to-definition *can* answer (modulo the
+//! referenced-assembly PDB read, which is a separate downstream concern this
+//! layer intentionally does not predict).
 
 use borzoi_cst::syntax::{SyntaxKind, SyntaxNode};
 use borzoi_cst::syntax::{TextRange, TextSize};
@@ -24,6 +27,7 @@ use borzoi_sema::FcsRange as _;
 use borzoi_sema::{DeferredReason, InferredFile, Resolution, ResolvedFile};
 
 use super::served_resolution_with_range;
+use crate::semantic::ReferenceShortfall;
 
 /// Why go-to-definition produced no navigable location under the cursor. Each
 /// variant is a distinct, honest reason we declined — the closed set mirrors
@@ -52,6 +56,11 @@ pub enum UnavailableReason {
     /// analyzer's view of the project is not — which is why this is worth
     /// distinguishing from an ordinary unresolved access.
     IncompleteAssemblies,
+    /// [`Self::IncompleteAssemblies`] where nothing went unread and what is
+    /// missing is the output of a project the project references
+    /// ([`ReferenceShortfall::NotBuilt`]): building it is what clears this.
+    /// [`classify`] never gives it; [`DefinitionUnavailable::in_env`] does.
+    ReferencesNotBuilt,
     /// The name resolves to nothing in any scope or import we model
     /// ([`Resolution::Unresolved`]). Sema reserves this for Phase 4 and does
     /// not produce it yet; carried so the mapping is total the day it does.
@@ -89,6 +98,21 @@ pub struct DefinitionUnavailable {
 }
 
 impl DefinitionUnavailable {
+    /// This explanation where the env the file was resolved against is short
+    /// for `shortfall`: an [`UnavailableReason::IncompleteAssemblies`] whose
+    /// env lacks only unbuilt project references says so
+    /// ([`UnavailableReason::ReferencesNotBuilt`]), and every other
+    /// explanation stands.
+    pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
+        let reason = match (self.reason, shortfall) {
+            (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
+                UnavailableReason::ReferencesNotBuilt
+            }
+            (reason, _) => reason,
+        };
+        DefinitionUnavailable { reason, ..self }
+    }
+
     /// A markdown explanation for a hover (or any client that renders markdown).
     /// A `**No definition available**` header, the reason sentence, then — for
     /// a file resolved on its own — a note saying why project context was
@@ -132,6 +156,13 @@ impl UnavailableReason {
                  resolves into a referenced assembly could be shadowed by something in the one \
                  that's missing — the analyzer declines all of them rather than guess. The \
                  server log names the DLL."
+            }
+            UnavailableReason::ReferencesNotBuilt => {
+                "A project this one references has no built output where the analyzer looks for \
+                 it (usually because it hasn't been built yet), so any name that resolves into a \
+                 referenced assembly could be shadowed by something that project declares — the \
+                 analyzer declines all of them rather than guess. Build the referenced projects; \
+                 the server log names the one that is missing."
             }
             UnavailableReason::Unresolved => {
                 "This name resolves to nothing in any scope or import the analyzer models."
@@ -492,16 +523,78 @@ mod tests {
         assert!(!body.contains("didn't evaluate"), "{body}");
     }
 
-    #[test]
-    fn every_reason_renders_a_distinct_nonempty_sentence() {
-        let reasons = [
+    /// Every reason, each once: the match fails to compile on a variant this
+    /// list lacks.
+    const REASONS: [UnavailableReason; 7] = {
+        let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
+            UnavailableReason::IncompleteAssemblies,
+            UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::Unresolved,
             UnavailableReason::UntrackedName,
         ];
-        let sentences: Vec<&str> = reasons.iter().map(|r| r.sentence()).collect();
+        match all[0] {
+            UnavailableReason::UnboundName
+            | UnavailableReason::QualifiedAccess
+            | UnavailableReason::ShadowableType
+            | UnavailableReason::IncompleteAssemblies
+            | UnavailableReason::ReferencesNotBuilt
+            | UnavailableReason::Unresolved
+            | UnavailableReason::UntrackedName => all,
+        }
+    };
+
+    /// The env's shortfall changes one explanation and no other: an
+    /// incomplete env that lacks only unbuilt project references says so.
+    #[test]
+    fn only_an_incomplete_env_short_of_a_build_is_explained_as_unbuilt() {
+        for reason in REASONS {
+            for analysis in [Analysis::Project, Analysis::SingleFile, Analysis::Signature] {
+                for shortfall in [
+                    None,
+                    Some(ReferenceShortfall::Unread),
+                    Some(ReferenceShortfall::NotBuilt),
+                ] {
+                    let want = match (reason, shortfall) {
+                        (
+                            UnavailableReason::IncompleteAssemblies,
+                            Some(ReferenceShortfall::NotBuilt),
+                        ) => UnavailableReason::ReferencesNotBuilt,
+                        _ => reason,
+                    };
+                    assert_eq!(
+                        DefinitionUnavailable { reason, analysis }.in_env(shortfall),
+                        DefinitionUnavailable {
+                            reason: want,
+                            analysis
+                        },
+                        "{reason:?} {analysis:?} {shortfall:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The unbuilt explanation names the remedy, and does not say a reference
+    /// could not be read, which is the other cause's text.
+    #[test]
+    fn the_unbuilt_explanation_says_to_build_and_not_that_a_read_failed() {
+        let unbuilt = UnavailableReason::ReferencesNotBuilt.sentence();
+        assert!(unbuilt.contains("no built output"), "{unbuilt}");
+        assert!(
+            unbuilt.contains("Build the referenced projects"),
+            "{unbuilt}"
+        );
+        assert!(!unbuilt.contains("couldn't be read"), "{unbuilt}");
+        let unread = UnavailableReason::IncompleteAssemblies.sentence();
+        assert!(unread.contains("couldn't be read"), "{unread}");
+    }
+
+    #[test]
+    fn every_reason_renders_a_distinct_nonempty_sentence() {
+        let sentences: Vec<&str> = REASONS.iter().map(|r| r.sentence()).collect();
         for (i, a) in sentences.iter().enumerate() {
             assert!(!a.is_empty());
             for b in &sentences[i + 1..] {

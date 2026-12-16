@@ -36,12 +36,16 @@
 //! the real `dotnet`, each time by a fresh [`State`](borzoi::server::State),
 //! so the built reading owes nothing to a cache the unbuilt one filled.
 //!
+//! The claim is asserted: no place is graded [`Verdict::Wrong`]. It holds
+//! because a reference with no built output leaves the consumer's env
+//! incomplete, so every name and type read out of a referenced assembly
+//! declines until the reference is built, and the hover over such a name
+//! says that building is what it waits for ([`ReferenceShortfall::NotBuilt`]).
+//!
 //! `tests/manifests/unbuilt_reference_answers.txt` pins every place either
 //! state answers at, with both answers and the verdict, so a change to what
-//! either state answers anywhere in the fixture moves a row. The claim is
-//! pinned there, not asserted: it fails at each row marked `WRONG`
-//! ([`Verdict::Wrong`]), because a reference with no built output leaves the
-//! consumer's env complete.
+//! either state answers anywhere in the fixture moves a row: the rows marked
+//! `declined` are what the unbuilt state gives up.
 //!
 //! Requires the .NET SDK on `PATH`: run under `nix develop`.
 
@@ -50,12 +54,21 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use borzoi::handlers::served_records;
+use borzoi::handlers::definition_availability::{
+    Analysis, DefinitionUnavailable, UnavailableReason,
+};
+use borzoi::handlers::{hover, served_records};
+use borzoi::semantic::ReferenceShortfall;
+use borzoi::uri::UriExt as _;
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::{Manifest, check};
 use borzoi_sema::test_support::assembly_resolution_decl;
 use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject};
 use borzoi_spawn::BoundedCommand;
+use lsp_types::{
+    HoverContents, HoverParams, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+    WorkDoneProgressParams,
+};
 
 use crate::common::host_fs::HostPath as _;
 
@@ -283,6 +296,18 @@ struct Reading {
     has_reference_namespace: bool,
     /// `AssemblyEnv::identities_incomplete`.
     identities_incomplete: bool,
+    /// Why the env's identity set is incomplete, where it is.
+    shortfall: Option<ReferenceShortfall>,
+    /// The hover's Markdown at the head of [`MOTIVATING_USE`].
+    motivating_hover: Option<String>,
+}
+
+/// Where the head of [`MOTIVATING_USE`] is in the consumer's source.
+fn motivating_head() -> Span {
+    let head = APP_SOURCE
+        .find(MOTIVATING_USE)
+        .expect("the consumer holds the motivating use");
+    (head, head + MOTIVATING_HEAD.len())
 }
 
 /// Load the workspace as it stands into a fresh server state and read what
@@ -332,11 +357,36 @@ fn read_workspace(app: &Path) -> Reading {
             ))
         }))
         .collect();
+    let has_reference_namespace = env.has_namespace(&[NAMESPACE.to_string()]);
+    let identities_incomplete = env.identities_incomplete();
+    let shortfall = fold.prefix().reference_shortfall();
+
+    // A hover answers for an open document: the consumer's source, opened
+    // with the text on disk.
+    let uri =
+        Uri::from_file_path(app.with_file_name("App.fs")).expect("the consumer's source as a URI");
+    state.docs.insert(uri.clone(), APP_SOURCE.to_string());
+    let hover = hover::handle(
+        &mut state,
+        HoverParams {
+            text_document_position_params: TextDocumentPositionParams {
+                text_document: TextDocumentIdentifier { uri },
+                position: borzoi::position::offset_to_position(APP_SOURCE, motivating_head().0),
+            },
+            work_done_progress_params: WorkDoneProgressParams::default(),
+        },
+    );
+    let motivating_hover = hover.map(|hover| match hover.contents {
+        HoverContents::Markup(markup) => markup.value,
+        other => panic!("a hover is Markdown: {other:?}"),
+    });
     Reading {
         names,
         types,
-        has_reference_namespace: env.has_namespace(&[NAMESPACE.to_string()]),
-        identities_incomplete: env.identities_incomplete(),
+        has_reference_namespace,
+        identities_incomplete,
+        shortfall,
+        motivating_hover,
     }
 }
 
@@ -453,8 +503,8 @@ fn rows(unbuilt: &Reading, built: &Reading) -> Vec<(Verdict, String)> {
 
 fn env_row(state: &str, reading: &Reading) -> String {
     format!(
-        "env {state}\tholds namespace {NAMESPACE}: {}\tidentities incomplete: {}",
-        reading.has_reference_namespace, reading.identities_incomplete
+        "env {state}\tholds namespace {NAMESPACE}: {}\tidentities incomplete: {}\tshort of: {:?}",
+        reading.has_reference_namespace, reading.identities_incomplete, reading.shortfall
     )
 }
 
@@ -500,10 +550,7 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
     // The fixture reaches the motivating shape: the built state commits at
     // the head of the motivating use, to the module only the reference
     // supplies, not to the type that shares its name.
-    let head = APP_SOURCE
-        .find(MOTIVATING_USE)
-        .expect("the consumer holds the motivating use");
-    let head = (head, head + MOTIVATING_HEAD.len());
+    let head = motivating_head();
     let built_head = built.names.get(&head);
     assert!(
         built_head.is_some_and(|names| names.iter().all(|name| matches!(
@@ -516,6 +563,42 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
     );
 
     let rows = rows(&unbuilt, &built);
+    // The claim, whatever the manifest holds.
+    let wrong: Vec<&str> = rows
+        .iter()
+        .filter(|(verdict, _)| *verdict == Verdict::Wrong)
+        .map(|(_, row)| row.as_str())
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the unbuilt state commits to {} answers the built state does not give:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    // What the user is told where the motivating name is declined: that a
+    // reference needs building, not that one could not be read.
+    assert_eq!(
+        (unbuilt.shortfall, built.shortfall),
+        (Some(ReferenceShortfall::NotBuilt), None)
+    );
+    let not_built = DefinitionUnavailable {
+        reason: UnavailableReason::ReferencesNotBuilt,
+        analysis: Analysis::Project,
+    }
+    .explain();
+    assert_eq!(
+        unbuilt.motivating_hover.as_deref(),
+        Some(not_built.as_str())
+    );
+    assert!(
+        built
+            .motivating_hover
+            .as_deref()
+            .is_some_and(|hover| !hover.starts_with("**No definition available**")),
+        "the built state answers the hover: {:?}",
+        built.motivating_hover
+    );
+
     let entries: Vec<String> = [env_row("unbuilt", &unbuilt), env_row("built", &built)]
         .into_iter()
         .chain(rows.iter().map(|(_, row)| row.clone()))

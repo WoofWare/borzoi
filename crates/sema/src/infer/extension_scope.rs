@@ -34,9 +34,7 @@ use crate::resolve::{ExtensionNames, NamesUnknowable};
 ///   the project side does not already hold. Every other `open`
 ///   ([`Self::unenumerated_open`]: an assembly module, an `open type`, a
 ///   relative or shortened reading, a module abbreviation, an unresolved or
-///   uncertain path) declines every call. While a project reference is not
-///   built ([`AssemblyEnv::references_not_built`]), a project `open` declines
-///   every call too: the unbuilt assembly may share the project's namespaces.
+///   uncertain path) declines every call.
 ///   An `open` in text the parser recovered from counts as both kinds, since
 ///   FCS may recover it to either.
 ///
@@ -52,9 +50,6 @@ pub(crate) struct ExtensionScope {
     /// Some explicit `open` in the file brings an extension surface the resolver
     /// does not enumerate ([`ResolvedFile::opens_unenumerated`]).
     unenumerated_open: bool,
-    /// Some explicit `open` in the file names a project module or namespace
-    /// ([`ResolvedFile::opens_project`]).
-    project_open: bool,
     /// The file's **in-scope namespace chain plus its explicit `open <namespace>`
     /// targets**: the always-in-scope root `[]`, each declared namespace and its
     /// ancestors, and every assembly namespace an `open` brought in (EX-2,
@@ -77,9 +72,6 @@ pub enum GateInput {
     ProjectName,
     /// An `open` the resolver does not enumerate.
     OpenNotEnumerated,
-    /// A project `open` while a project reference is not built: the
-    /// assembly it will be may share the opened namespace.
-    ProjectOpenReferencesNotBuilt,
     /// A referenced assembly's extension of the call's name is in scope, or
     /// its in-scope surface cannot be enumerated.
     AssemblyInScope,
@@ -101,7 +93,6 @@ impl ExtensionScope {
         ExtensionScope {
             project,
             unenumerated_open: resolved.opens_unenumerated(),
-            project_open: resolved.opens_project(),
             in_scope_namespaces,
         }
     }
@@ -123,9 +114,6 @@ impl ExtensionScope {
         }
         if self.project.may_have(name, is_static) {
             return Some(GateInput::ProjectName);
-        }
-        if self.project_open && assemblies.references_not_built() {
-            return Some(GateInput::ProjectOpenReferencesNotBuilt);
         }
         // An `open` the gate cannot enumerate may bring any extension the
         // assemblies declare (the project's are bounded above), so it
@@ -219,30 +207,6 @@ mod tests {
         assert_eq!(
             unenumerated.decline(synthetic.extension_view(), "NoSourceDeclaresThis", false),
             Some(GateInput::OpenNotEnumerated)
-        );
-        // A project reference with no built output is missing from the
-        // universe, so it bounds nothing: the open may reach the unbuilt
-        // project's own extensions.
-        let mut missing = AssemblyEnv::default();
-        missing.mark_references_not_built();
-        assert_eq!(
-            unenumerated.decline(missing.extension_view(), "NoSourceDeclaresThis", false),
-            Some(GateInput::OpenNotEnumerated)
-        );
-        // A project `open` declines only under an unbuilt project reference.
-        let mut unbuilt = AssemblyEnv::default();
-        unbuilt.mark_references_not_built();
-        let project_open = ExtensionScope {
-            project_open: true,
-            ..ExtensionScope::default()
-        };
-        assert_eq!(
-            project_open.decline(env.extension_view(), "Substring", false),
-            None
-        );
-        assert_eq!(
-            project_open.decline(unbuilt.extension_view(), "Substring", false),
-            Some(GateInput::ProjectOpenReferencesNotBuilt)
         );
     }
 }
