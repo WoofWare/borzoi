@@ -20,7 +20,13 @@
 //!
 //! Which SDK `dotnet restore` runs is [`common::sdk_dir`]'s choice, from
 //! `dotnet --version` and `dotnet --list-sdks`; this test requires that
-//! directory to be among those it checks, but does not check the choice.
+//! directory to be among those it checks, and that `Oracle::spawn`, the entry
+//! point the differentials use, runs it, but does not check the choice.
+//!
+//! What is checked is the `NuGet.Commands` that ran a successful restore,
+//! under each engine. Which engine ran is `resolver_diff`'s to grade, and the
+//! oracle's own refusal of a `NuGet.*` assembly loaded from another directory,
+//! and the identity it reports on a failed restore, are not exercised here.
 
 use std::path::{Path, PathBuf};
 
@@ -104,44 +110,52 @@ fn utf16z(text: &str) -> Vec<u8> {
         .collect()
 }
 
+/// The key `ProductVersion` and its NUL as UTF-16LE, spelled out byte by byte
+/// rather than through [`utf16z`], which the reader uses.
+const KEY_LE: &[u8; 30] = b"P\0r\0o\0d\0u\0c\0t\0V\0e\0r\0s\0i\0o\0n\0\0\0";
+
 /// A version-resource string entry at `offset` in a buffer of `0xAA` bytes:
 /// the key, zero padding to the 32-bit boundary, the UTF-16LE `value` units
-/// and their NUL, then four more `0xAA` bytes.
+/// and their NUL, then the unit `A` and a second NUL, which a reader that
+/// stopped at the last NUL rather than the first would take into the value.
 fn file_with_entry(offset: usize, value: &[u16]) -> Vec<u8> {
-    let key = utf16z("ProductVersion");
-    let value_start = (offset + key.len()).next_multiple_of(4);
+    let value_start = (offset + KEY_LE.len()).next_multiple_of(4);
     let value: Vec<u8> = value
         .iter()
-        .chain(&[0])
+        .chain(&[0, u16::from(b'A'), 0])
         .flat_map(|unit| unit.to_le_bytes())
         .collect();
-    let mut file = vec![0xAAu8; value_start + value.len() + 4];
-    file[offset..offset + key.len()].copy_from_slice(&key);
-    file[offset + key.len()..value_start].fill(0);
-    file[value_start..value_start + value.len()].copy_from_slice(&value);
+    let mut file = vec![0xAAu8; value_start + value.len()];
+    file[offset..offset + KEY_LE.len()].copy_from_slice(KEY_LE);
+    file[offset + KEY_LE.len()..value_start].fill(0);
+    file[value_start..].copy_from_slice(&value);
     file
 }
 
 /// The key is 30 bytes, so an entry at a 32-bit-aligned offset needs two
 /// padding bytes and one at an offset 2 past alignment needs none: both sides
 /// of the padding computation. The value holds U+0100, whose low byte is zero,
-/// so it is read as whole little-endian units up to the NUL unit.
+/// and U+1F600, a surrogate pair, so it is decoded as UTF-16LE text rather than
+/// byte by byte or unit by unit; it ends at its NUL, not at a later one. An
+/// empty value is read as empty.
 #[test]
 fn product_version_reads_the_value_after_the_padding() {
-    let value = "10.0.401-\u{100}+e34a38d2ae";
-    let units: Vec<u16> = value.encode_utf16().collect();
-    for offset in [0, 2, 4, 6] {
-        assert_eq!(
-            product_version_in(&file_with_entry(offset, &units)),
-            Ok(value.to_owned()),
-            "entry at {offset}"
-        );
+    for value in ["10.0.401-\u{100}\u{1F600}+e34a38d2ae", ""] {
+        let units: Vec<u16> = value.encode_utf16().collect();
+        for offset in [0, 2, 4, 6] {
+            assert_eq!(
+                product_version_in(&file_with_entry(offset, &units)),
+                Ok(value.to_owned()),
+                "{value:?} at {offset}"
+            );
+        }
     }
 }
 
-/// No entry, two entries, a value with no terminator and a value that is not
-/// UTF-16 are each an error naming its cause, not the first match, a truncated
-/// read or a lossy decoding.
+/// No entry, two entries (even at an odd offset), a value with no terminator
+/// (whether the file ends inside the value or before the padding) and a value
+/// that is not UTF-16 are each an error naming its cause, not the first match,
+/// a panic, a truncated read or a lossy decoding.
 #[test]
 fn product_version_refuses_all_but_one_terminated_utf16_entry() {
     let one = file_with_entry(4, &"1.0".encode_utf16().collect::<Vec<_>>());
@@ -149,15 +163,25 @@ fn product_version_refuses_all_but_one_terminated_utf16_entry() {
         product_version_in(&one[..4]),
         Err("expected one ProductVersion entry, found 0".to_owned())
     );
-    let two = [one.as_slice(), &one].concat();
-    assert_eq!(
-        product_version_in(&two),
-        Err("expected one ProductVersion entry, found 2".to_owned())
-    );
-    assert_eq!(
-        product_version_in(&one[..one.len() - 6]),
-        Err("ProductVersion value has no NUL terminator".to_owned())
-    );
+    for gap in [0, 1] {
+        let two = [one.as_slice(), &vec![0xAA; gap], &one].concat();
+        assert_eq!(
+            product_version_in(&two),
+            Err("expected one ProductVersion entry, found 2".to_owned()),
+            "second key {gap} bytes after the first entry"
+        );
+    }
+    let terminator = 4 + KEY_LE.len() + 2 + 6;
+    for (end, place) in [
+        (terminator, "inside the value"),
+        (4 + KEY_LE.len(), "at the key's end"),
+    ] {
+        assert_eq!(
+            product_version_in(&one[..end]),
+            Err("ProductVersion value has no NUL terminator".to_owned()),
+            "file ending {place}"
+        );
+    }
     let unpaired_surrogate = file_with_entry(4, &[u16::from(b'1'), 0xD800, u16::from(b'0')]);
     assert!(
         product_version_in(&unpaired_surrogate)
@@ -183,6 +207,42 @@ fn installed_sdks() -> Vec<PathBuf> {
     sdks
 }
 
+/// Restore under each engine through `oracle`, and require the
+/// `NuGet.Commands` that ran to be `sdk`'s, by path and informational version.
+/// Returns that version.
+fn assert_runs_sdk(oracle: &mut Oracle, sdk: &Path, label: &str) -> String {
+    let expected_path = sdk.join("NuGet.Commands.dll");
+    let expected_version = product_version(&expected_path);
+    for engine in ["legacy", "default"] {
+        let response = oracle.request(&restore_request(engine));
+        assert_eq!(
+            response["resolved"],
+            json!(true),
+            "{label} {engine}: {response}"
+        );
+        assert_eq!(
+            response["packages"],
+            json!([{ "id": "a", "version": "1.0.0" }]),
+            "{label} {engine}: the restore resolved the one direct reference: {response}"
+        );
+        let identity = &response["nugetCommands"];
+        let path = identity["path"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{label} {engine}: no nugetCommands.path in {response}"));
+        assert_eq!(
+            std::fs::canonicalize(path).expect("canonicalise the reported path"),
+            std::fs::canonicalize(&expected_path).expect("canonicalise the SDK's path"),
+            "{label} {engine}: the oracle ran a NuGet.Commands other than {sdk:?}'s",
+        );
+        assert_eq!(
+            identity["informationalVersion"].as_str(),
+            Some(expected_version.as_str()),
+            "{label} {engine}: reported identity differs from {expected_path:?}'s",
+        );
+    }
+    expected_version
+}
+
 #[test]
 fn restore_runs_the_given_sdks_nuget_commands() {
     let sdks = installed_sdks();
@@ -194,39 +254,14 @@ fn restore_runs_the_given_sdks_nuget_commands() {
     );
     let mut versions = Vec::new();
     for sdk in &sdks {
-        let expected_path = sdk.join("NuGet.Commands.dll");
-        let expected_version = product_version(&expected_path);
-        versions.push(expected_version.clone());
-        let mut oracle = Oracle::spawn_on(sdk, &[]);
-
-        for engine in ["legacy", "default"] {
-            let response = oracle.request(&restore_request(engine));
-            assert_eq!(
-                response["resolved"],
-                json!(true),
-                "{sdk:?} {engine}: {response}"
-            );
-            assert_eq!(
-                response["packages"],
-                json!([{ "id": "a", "version": "1.0.0" }]),
-                "{sdk:?} {engine}: the restore resolved the one direct reference: {response}"
-            );
-            let identity = &response["nugetCommands"];
-            let path = identity["path"]
-                .as_str()
-                .unwrap_or_else(|| panic!("{sdk:?} {engine}: no nugetCommands.path in {response}"));
-            assert_eq!(
-                std::fs::canonicalize(path).expect("canonicalise the reported path"),
-                std::fs::canonicalize(&expected_path).expect("canonicalise the SDK's path"),
-                "{sdk:?} {engine}: the oracle ran a NuGet.Commands other than the SDK's",
-            );
-            assert_eq!(
-                identity["informationalVersion"].as_str(),
-                Some(expected_version.as_str()),
-                "{sdk:?} {engine}: reported identity differs from {expected_path:?}'s",
-            );
-        }
+        let label = format!("Oracle::spawn_on({sdk:?})");
+        versions.push(assert_runs_sdk(
+            &mut Oracle::spawn_on(sdk, &[]),
+            sdk,
+            &label,
+        ));
     }
+    assert_runs_sdk(&mut Oracle::spawn(), sdk_dir(), "Oracle::spawn()");
     versions.sort();
     versions.dedup();
     assert_eq!(
