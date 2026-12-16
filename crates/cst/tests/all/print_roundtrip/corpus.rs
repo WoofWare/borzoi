@@ -17,21 +17,25 @@
 //!   the regenerated manifest shows which files gained; losing coverage moves
 //!   them back, visibly.
 //! * **The check-level manifest: how each file's printing checks against the
-//!   file.** The population is every `.fs` and `.fsx` file that lowers with
-//!   no declaration dropped and at least one kept, and that FCS checks alone,
-//!   as written, with no error at the version it is lowered at. One keyed
-//!   line per file of it: the [`Verdict`] of the two checks. A file with no
-//!   line is outside the population, so one that leaves it (a declaration no
-//!   longer lowers, the file no longer checks) moves the manifest as a
-//!   changed verdict does. The manifest pins the printer's and the lowering's
-//!   known defects with everything else; the pairs in [`super::check_level`]
-//!   hold the comparison itself.
+//!   file.** The population is every `.fs` and `.fsx` file that lowers whole
+//!   ([`lower_whole`]: no conditional-compilation directive, no declaration
+//!   dropped and at least one kept) and that FCS checks alone, as written,
+//!   with no error at the version it is lowered at. One keyed line per file
+//!   of it: the [`Verdict`] of the two checks. A file with no line is outside
+//!   the population, so one that leaves it (a declaration no longer lowers,
+//!   the file no longer checks) moves the manifest as a changed verdict does.
+//!   The manifest pins the printer's and the lowering's known defects with
+//!   everything else; the pairs in [`super::check_level`] hold the comparison
+//!   itself.
 //!
 //! The decline census the round trip prints (not pinned) ranks what to model
 //! next.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
+use borzoi_cst::language_version::LanguageVersion;
+use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse, parse_with_options};
+use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::ImplFile;
@@ -59,15 +63,53 @@ enum Outcome {
 
 /// `src`, an implementation file's text, as a tree at the corpus's version,
 /// with what lowering it kept and dropped; or why it has no tree.
-pub fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
-    let parse = borzoi_cst::parser::parse(src);
+fn lower_source(src: &str) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
+    lower_parse(&parse(src))
+}
+
+/// [`lower_source`] of the text `parse` is the parse of.
+fn lower_parse(parse: &Parse) -> Result<(ImplFile<DefaultVersion>, Tally), &'static str> {
     if !parse.errors.is_empty() {
         return Err("parse errors");
     }
-    let Ok(root) = catch_unwind_silent(|| normalise_parse(&parse)) else {
+    let Ok(root) = catch_unwind_silent(|| normalise_parse(parse)) else {
         return Err("not normalisable");
     };
     lower_file_lossy::<DefaultVersion>(&root).map_err(|Decline(why)| why)
+}
+
+/// Whether the text `parse` is the parse of holds a conditional-compilation
+/// directive, so that what it declares depends on the symbols defined where
+/// it is read. Every such dependence starts at an `#if`.
+fn holds_a_conditional_directive(parse: &Parse) -> bool {
+    parse
+        .root
+        .descendants_with_tokens()
+        .any(|element| element.kind() == SyntaxKind::HASH_IF)
+}
+
+/// The tree whose printing the check-level comparison checks against `src`:
+/// `src` parsed at the version the oracle checks a text at
+/// ([`super::check_level::check`]) and lowered with no declaration dropped
+/// and at least one kept. `None` for a text with no such tree, and for one
+/// that holds a conditional-compilation directive: the oracle checks every
+/// text as a script's project does, which defines symbols (`INTERACTIVE`)
+/// this parse is not given, so the tree need not be of the text checked
+/// (#1586).
+pub fn lower_whole(src: &str) -> Option<ImplFile<DefaultVersion>> {
+    let parse = parse_with_options(
+        src,
+        ParseOptions {
+            file_kind: FileKind::Impl,
+            symbols: &HashSet::new(),
+            lang: LanguageVersion::DEFAULT,
+        },
+    );
+    if holds_a_conditional_directive(&parse) {
+        return None;
+    }
+    let (tree, tally) = lower_parse(&parse).ok()?;
+    (tally.kept > 0 && tally.dropped.is_empty()).then_some(tree)
 }
 
 fn sweep_file(path: &std::path::Path) -> Outcome {
@@ -178,14 +220,37 @@ fn check_level_file(path: &std::path::Path) -> Option<Verdict> {
         Err(err) if err.is_non_utf8() => return None,
         Err(err) => panic!("{err}"),
     };
-    let (tree, tally) = lower_source(&src).ok()?;
-    if tally.kept == 0 || !tally.dropped.is_empty() {
-        return None;
-    }
+    let tree = lower_whole(&src)?;
     let Check::Clean(original) = check(&src, kind) else {
         return None;
     };
     Some(compare(&original, &check(&print_impl_file(&tree), kind)))
+}
+
+/// A file with a conditional-compilation directive is outside the population,
+/// whichever branch each reader takes; the same words in a string are no
+/// directive.
+#[test]
+fn a_file_with_a_conditional_directive_has_no_check_level_verdict() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let verdict = |name: &str, text: &str| {
+        let path = directory.path().join(name);
+        std::fs::write(&path, text).expect("write the file");
+        check_level_file(&path).map(|verdict| verdict.to_string())
+    };
+    assert_eq!(verdict("Plain.fs", "let x = 1\n").as_deref(), Some("same"));
+    assert_eq!(
+        verdict("Quoted.fs", "let x = \"\"\"\n#if INTERACTIVE\n\"\"\"\n").as_deref(),
+        Some("same")
+    );
+    for text in [
+        "#if INTERACTIVE\nlet x = 1\n#else\nlet x = \"one\"\n#endif\n",
+        "#if COMPILED\nlet x = 1\n#else\nlet x = \"one\"\n#endif\n",
+        "let x = 1\n#if UNDEFINED\nlet y = 2\n#endif\n",
+    ] {
+        assert_eq!(verdict("Conditional.fs", text), None, "{text}");
+        assert_eq!(verdict("Conditional.fsx", text), None, "{text}");
+    }
 }
 
 #[test]
