@@ -15,11 +15,11 @@ use borzoi_print::names::{
 };
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, Float32, Float64,
-    ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody, ListComp,
-    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls, NamedModule,
-    Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt,
-    StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg, Float32,
+    Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
+    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
+    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
+    Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -318,12 +318,16 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     leaf.prop_recursive(3, 16, 3, |inner| {
         let b = inner.clone().prop_map(Box::new);
         prop_oneof![
-            (long_ident(), prop::collection::vec(inner.clone(), 1..=2)).prop_map(|(name, args)| {
-                Pat::Ctor {
-                    name,
-                    args: Vec1::from_vec(args).expect("non-empty"),
+            (long_ident(), prop::collection::vec(inner.clone(), 1..=2)).prop_map(
+                |(name, mut args)| {
+                    let last = args.pop().expect("non-empty");
+                    Pat::Ctor {
+                        name,
+                        exprs: args.into_iter().map(ExprArg::new).collect(),
+                        last: Box::new(last),
+                    }
                 }
-            }),
+            ),
             prop::collection::vec(inner.clone(), 2..=3)
                 .prop_map(|ps| Pat::Tuple(Vec2::from_vec(ps).expect("two"))),
             prop::collection::vec(inner.clone(), 0..=2).prop_map(Pat::List),

@@ -889,12 +889,14 @@ impl Printer {
         match p {
             Pat::Wildcard => self.out.push('_'),
             Pat::Name(name) => self.long_ident(name),
-            Pat::Ctor { name, args } => {
+            Pat::Ctor { name, exprs, last } => {
                 self.long_ident(name);
-                for a in args.as_slice() {
+                for e in exprs {
                     self.out.push(' ');
-                    self.pat(a);
+                    self.pat(e.pat());
                 }
+                self.out.push(' ');
+                self.pat(last);
             }
             Pat::Const(c) => self.constant(c),
             Pat::Null => self.out.push_str("null"),
@@ -1334,7 +1336,8 @@ mod tests {
     fn a_pattern_binding_is_parenthesised_so_it_does_not_define_a_function() {
         let some_x = Pat::Ctor {
             name: LongIdent::single(id("Some")),
-            args: Vec1::new(Pat::Name(LongIdent::single(id("x"))), Vec::new()),
+            exprs: Vec::new(),
+            last: Box::new(Pat::Name(LongIdent::single(id("x")))),
         };
         let decl = ModuleDecl::Let(
             ModuleBindings::new(LetBindings::NonRec(Box::new(binding(

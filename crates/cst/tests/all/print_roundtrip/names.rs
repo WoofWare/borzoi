@@ -207,7 +207,8 @@ fn name_positions(id: &Ident) -> ImplFile {
                 params: parameters(Vec1::new(
                     Pat::Ctor {
                         name: path.clone(),
-                        args: Vec1::new(Pat::Name(single(id)), Vec::new()),
+                        exprs: Vec::new(),
+                        last: Box::new(Pat::Name(single(id))),
                     },
                     Vec::new(),
                 )),

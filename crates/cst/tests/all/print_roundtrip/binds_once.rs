@@ -100,7 +100,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use borzoi_print::names::{Ident, LongIdent, VarName, leads_stably_uppercase};
 use borzoi_print::tree::{
-    AliasPat, AndBang, AsAlias, Const, Expr, InBuilder, LetBang, LinearPat, Params, Pat,
+    AliasPat, AndBang, AsAlias, Const, Expr, ExprArg, InBuilder, LetBang, LinearPat, Params, Pat,
     PatRefusal, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
@@ -108,6 +108,7 @@ use borzoi_print::version::{DefaultVersion, Gate, LanguageFeature, LanguageVersi
 use proptest::prelude::*;
 
 use super::check::check_standalone_errors;
+use super::ctor_args;
 use super::generate;
 use super::lower::{Decline, lambda_params, lone_binding_pattern, lower_file_strict, pat_refused};
 use crate::common::normalised_ast::normalise_parse;
@@ -267,7 +268,7 @@ impl Walk {
             Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
             // The arguments before the last are an active pattern's
             // expressions.
-            Pat::Ctor { args, .. } => self.take(args.as_slice().last().expect("one")),
+            Pat::Ctor { last, .. } => self.take(last),
             Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| self.take(p)),
             Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| self.take(p)),
             Pat::Cons { head, tail } => {
@@ -337,10 +338,12 @@ fn name(text: &str) -> P {
     Pat::Name(LongIdent::single(id(text)))
 }
 
-fn ctor(head: &str, args: Vec<P>) -> P {
+fn ctor(head: &str, mut args: Vec<P>) -> P {
+    let last = args.pop().expect("one");
     Pat::Ctor {
         name: LongIdent::single(id(head)),
-        args: Vec1::from_vec(args).expect("one"),
+        exprs: args.into_iter().map(ExprArg::new).collect(),
+        last: Box::new(last),
     }
 }
 
@@ -562,7 +565,7 @@ fn for_each_slot_list_up_to(alphabet: &Alphabet, max: usize, f: &mut dyn FnMut(&
 fn size(p: &P) -> usize {
     1 + match p {
         Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => 0,
-        Pat::Ctor { args, .. } => args.as_slice().iter().map(size).sum(),
+        Pat::Ctor { exprs, last, .. } => ctor_args(exprs, last).map(size).sum(),
         Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().map(size).sum(),
         Pat::List(ps) | Pat::Array(ps) => ps.iter().map(size).sum(),
         Pat::Cons { head, tail } => size(head) + size(tail),
@@ -703,11 +706,11 @@ fn in_domain(p: &P) -> bool {
             [only] => VarName::new(only.clone()).is_ok(),
             _ => false,
         },
-        Pat::Ctor { name, args } => match (name.segments(), args.as_slice()) {
-            ([head], [p]) if head.as_str() == "One" => in_domain(p),
-            ([head], [e, p]) if head.as_str() == "Ap" => is_expression(e) && in_domain(p),
-            ([head], [e, f, p]) if head.as_str() == "Ap2" => {
-                is_expression(e) && is_expression(f) && in_domain(p)
+        Pat::Ctor { name, exprs, last } => match (name.segments(), exprs.as_slice()) {
+            ([head], []) if head.as_str() == "One" => in_domain(last),
+            ([head], [e]) if head.as_str() == "Ap" => is_expression(e.pat()) && in_domain(last),
+            ([head], [e, f]) if head.as_str() == "Ap2" => {
+                is_expression(e.pat()) && is_expression(f.pat()) && in_domain(last)
             }
             _ => false,
         },
@@ -866,16 +869,17 @@ impl Infer {
                 names.insert(path.segments()[0].as_str().to_owned(), ty.clone());
                 true
             }
-            Pat::Ctor { name, args } => match (name.segments()[0].as_str(), args.as_slice()) {
-                ("One", [q]) => {
-                    let a = self.fresh();
-                    self.unify(ty, &Ty::One(Box::new(a.clone()))) && self.pat(q, &a, names)
+            Pat::Ctor { name, exprs, last } => {
+                match (name.segments()[0].as_str(), exprs.as_slice()) {
+                    ("One", []) => {
+                        let a = self.fresh();
+                        self.unify(ty, &Ty::One(Box::new(a.clone()))) && self.pat(last, &a, names)
+                    }
+                    (_, es) => {
+                        es.iter().all(|e| self.expr(e.pat()).is_some()) && self.pat(last, ty, names)
+                    }
                 }
-                (_, [es @ .., q]) => {
-                    es.iter().all(|e| self.expr(e).is_some()) && self.pat(q, ty, names)
-                }
-                (_, []) => unreachable!("a constructor takes an argument"),
-            },
+            }
             Pat::Tuple(ps) => {
                 let ts: Vec<Ty> = ps.as_slice().iter().map(|_| self.fresh()).collect();
                 self.unify(ty, &Ty::Tuple(ts.clone()))
@@ -975,10 +979,13 @@ fn render(p: &P) -> String {
             .join("."),
         Pat::Const(Const::Int32(n)) => n.to_string(),
         Pat::Const(Const::Unit) => "()".to_owned(),
-        Pat::Ctor { name, args } => format!(
+        Pat::Ctor { name, exprs, last } => format!(
             "({} {})",
             render(&Pat::Name(name.clone())),
-            all(args.as_slice(), " ")
+            ctor_args(exprs, last)
+                .map(render)
+                .collect::<Vec<_>>()
+                .join(" ")
         ),
         Pat::Tuple(ps) => format!("({})", all(ps.as_slice(), ", ")),
         Pat::List(ps) => format!("[{}]", all(ps, "; ")),
@@ -1379,7 +1386,7 @@ fn the_reference_reads_as_fcs_on_the_domain() {
 fn holds_alias_pattern(p: &P) -> bool {
     match p {
         Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => false,
-        Pat::Ctor { args, .. } => args.as_slice().iter().any(holds_alias_pattern),
+        Pat::Ctor { exprs, last, .. } => ctor_args(exprs, last).any(holds_alias_pattern),
         Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().any(holds_alias_pattern),
         Pat::List(ps) | Pat::Array(ps) => ps.iter().any(holds_alias_pattern),
         Pat::Cons { head, tail } | Pat::Or(head, tail) => {
@@ -1790,11 +1797,11 @@ fn collect(p: &P, out: &mut BTreeSet<String>, rules: Rules) {
             }
         }
         Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-        Pat::Ctor { args, .. } => {
+        Pat::Ctor { exprs, last, .. } => {
             if rules.augment_reads_expressions {
-                each(&mut args.as_slice().iter());
+                each(&mut ctor_args(exprs, last));
             } else {
-                each(&mut args.as_slice().last().into_iter());
+                each(&mut [&**last].into_iter());
             }
         }
         Pat::Tuple(ps) | Pat::Ands(ps) => each(&mut ps.as_slice().iter()),

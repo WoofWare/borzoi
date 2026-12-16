@@ -24,11 +24,11 @@ use borzoi_print::names::{
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
     BindingHead, Comp, CompClause, CompItem, Const, Context, DeclRefusal, ExceptionDefn, Expr,
-    Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
-    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
-    NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, PatRefusal, Range, RecDecls,
-    RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
-    UseBinding, UseName,
+    ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat,
+    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
+    ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, PatRefusal,
+    Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField,
+    UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -1433,9 +1433,14 @@ fn pat<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
             args: NormalisedArgPats::Pats(args),
         } if typars.is_empty() => {
             let name = long_ident(head)?;
-            match Vec1::from_vec(args.iter().map(pat).collect::<L<Vec<_>>>()?) {
+            let mut args = args.iter().map(pat).collect::<L<Vec<_>>>()?;
+            match args.pop() {
                 None => Pat::Name(name),
-                Some(args) => Pat::Ctor { name, args },
+                Some(last) => Pat::Ctor {
+                    name,
+                    exprs: args.into_iter().map(ExprArg::new).collect(),
+                    last: Box::new(last),
+                },
             }
         }
         P::LongIdent { .. } => return decline("pat: named arguments or type parameters"),

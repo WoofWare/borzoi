@@ -35,11 +35,11 @@ use borzoi_print::names::{
 };
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
-    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ForDirection,
-    ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat, ListBody,
-    ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
-    NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn,
-    TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    BindingHead, Comp, CompClause, CompItem, Const, Context, ExceptionDefn, Expr, ExprArg,
+    ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
+    ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
+    ModuleDecls, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type,
+    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -462,7 +462,8 @@ fn pat_raw<V: Version>(ty: &Ty, depth: u32, binds: bool) -> BoxedStrategy<(Pat<V
                             (
                                 Pat::Ctor {
                                     name: path("Failure"),
-                                    args: Vec1::new(p, Vec::new()),
+                                    exprs: Vec::new(),
+                                    last: Box::new(p),
                                 },
                                 b,
                             )
@@ -535,7 +536,8 @@ fn pat_raw<V: Version>(ty: &Ty, depth: u32, binds: bool) -> BoxedStrategy<(Pat<V
                         (
                             Pat::Ctor {
                                 name: path("Some"),
-                                args: Vec1::new(p, Vec::new()),
+                                exprs: Vec::new(),
+                                last: Box::new(p),
                             },
                             b,
                         )
@@ -793,20 +795,21 @@ fn rearranged<V: Version>(p: &Pat<V>, ty: &Ty) -> BoxedStrategy<Pat<V>> {
                 tail: Box::new(tl),
             })
             .boxed(),
-        (Pat::Ctor { name, args }, _) => {
+        (Pat::Ctor { name, exprs, last }, _) => {
             let at = match ty {
                 Ty::Option(t) => (**t).clone(),
                 Ty::Exn => Ty::Str,
                 _ => unreachable!("a constructor at {ty:?}"),
             };
             let name = name.clone();
-            let [arg] = args.as_slice() else {
+            let [] = exprs.as_slice() else {
                 unreachable!("a union case's or an exception's one argument")
             };
-            rearranged(arg, &at)
+            rearranged(last, &at)
                 .prop_map(move |a| Pat::Ctor {
                     name: name.clone(),
-                    args: Vec1::new(a, Vec::new()),
+                    exprs: Vec::new(),
+                    last: Box::new(a),
                 })
                 .boxed()
         }
@@ -932,9 +935,10 @@ fn renamed<V: Version>(p: &Pat<V>, renaming: &HashMap<Ident, Ident>) -> Pat<V> {
             _ => p.clone(),
         },
         Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => p.clone(),
-        Pat::Ctor { name, args } => Pat::Ctor {
+        Pat::Ctor { name, exprs, last } => Pat::Ctor {
             name: name.clone(),
-            args: Vec1::from_vec(args.as_slice().iter().map(one).collect()).expect("one"),
+            exprs: exprs.iter().map(|e| ExprArg::new(one(e.pat()))).collect(),
+            last: Box::new(one(last)),
         },
         Pat::Tuple(ps) => {
             Pat::Tuple(Vec2::from_vec(ps.as_slice().iter().map(one).collect()).expect("two"))
@@ -2906,7 +2910,9 @@ fn pat_names<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
                 out.push(only.as_str().to_owned());
             }
         }
-        Pat::Ctor { args, .. } => args.as_slice().iter().for_each(|a| pat_names(a, out)),
+        Pat::Ctor { exprs, last, .. } => {
+            super::ctor_args(exprs, last).for_each(|a| pat_names(a, out))
+        }
         Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|a| pat_names(a, out)),
         Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|a| pat_names(a, out)),
         Pat::Cons { head, tail } => {
@@ -3405,7 +3411,7 @@ fn ors<'a, V: Version>(p: &'a Pat<V>, out: &mut Vec<&'a Pat<V>>) {
     let mut each = |ps: &mut dyn Iterator<Item = &'a Pat<V>>| ps.for_each(|p| ors(p, out));
     match p {
         Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-        Pat::Ctor { args, .. } => each(&mut args.as_slice().iter()),
+        Pat::Ctor { exprs, last, .. } => each(&mut super::ctor_args(exprs, last)),
         Pat::Tuple(ps) | Pat::Ands(ps) => each(&mut ps.as_slice().iter()),
         Pat::List(ps) | Pat::Array(ps) => each(&mut ps.iter()),
         Pat::Cons { head, tail } => each(&mut [&**head, &**tail].into_iter()),
@@ -3504,8 +3510,12 @@ fn binds_at<V: Version>(p: &Pat<V>, ty: &Ty) -> Result<BTreeMap<String, Ty>, Str
             _ => BTreeMap::new(),
         }),
         (Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_), _) => Ok(BTreeMap::new()),
-        (Pat::Ctor { args, .. }, Ty::Option(t)) => all(args.as_slice().iter().map(|a| (a, &**t))),
-        (Pat::Ctor { args, .. }, Ty::Exn) => all(args.as_slice().iter().map(|a| (a, &Ty::Str))),
+        (Pat::Ctor { exprs, last, .. }, Ty::Option(t)) => {
+            all(super::ctor_args(exprs, last).map(|a| (a, &**t)))
+        }
+        (Pat::Ctor { exprs, last, .. }, Ty::Exn) => {
+            all(super::ctor_args(exprs, last).map(|a| (a, &Ty::Str)))
+        }
         (Pat::Tuple(ps), Ty::Tuple(ts)) if ps.as_slice().len() == ts.len() => {
             all(ps.as_slice().iter().zip(ts))
         }
