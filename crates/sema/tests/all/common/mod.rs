@@ -2148,21 +2148,16 @@ impl Tally {
 }
 
 /// The path of a file `borzoi_sema_<label>_<digest>.fs` holding `source`,
-/// in the fixture store ([`fixture_store`]): the same label and source are
-/// the same path in every run and every process, so an oracle is asked the
-/// same question each time. The digest, of `source`, keeps the stems of
-/// different sources apart, so files written under one label can stand in
-/// one project: FCS names a file's implicit module after its stem. Another
-/// test may be reading the same file, so the caller never deletes it.
+/// in the fixture store's one directory of files ([`fixture_store`]): the
+/// same label and source are the same path in every run and every process,
+/// so an oracle is asked the same question each time, and every such file
+/// shares one directory, whose SDK FCS resolves once. The digest keeps the
+/// stems of different sources apart, so files written under one label can
+/// stand in one project: FCS names a file's implicit module after its stem.
+/// Another test may be reading the same file, so the caller never deletes
+/// it.
 pub fn fixture_file(label: &str, source: &str) -> PathBuf {
-    use sha1::{Digest, Sha1};
-    let digest: String = Sha1::digest(source.as_bytes())[..6]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let name = format!("borzoi_sema_{label}_{digest}.fs");
-    let mut tree = fixture_store::shared().tree(&[(name.as_str(), source)]);
-    tree.files.remove(0)
+    fixture_store::shared().file(&format!("borzoi_sema_{label}_"), "fs", source.as_bytes())
 }
 
 /// Like [`fixture_file`], but a whole **file tree**, with caller-controlled

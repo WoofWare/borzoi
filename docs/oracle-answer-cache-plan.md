@@ -86,9 +86,8 @@ Elsewhere, CI included, the cache is off and nothing changes.
 ## Cache layout and use
 
 - Opt-in: `BORZOI_ORACLE_CACHE=<dir>`. Unset, every path is today's.
-- `<dir>/store/<sha256 of the tree>/<relative path>`: fixtures written once
-  (temp + rename), never deleted by a test. Content-addressed, so a path names
-  its contents.
+- Fixtures are `borzoi_oracle_harness::fixture_store`'s (stage 1), which
+  are content-addressed, so a path names its contents.
 - `<dir>/answers/<key>`: one answer line, written temp + rename.
 - Key: SHA-256 over a versioned encoding of (oracle hash, toolchain
   fingerprint, OS build, environment, mode, request line, hashes of named
@@ -102,10 +101,16 @@ Elsewhere, CI included, the cache is off and nothing changes.
 
 Each is its own PR.
 
-1. **Fixture paths by content.** `temp_fs_file` and `temp_fs_tree` (sema,
-   and their twins in lsp and corpus-diff) name fixtures by content hash,
-   never delete a shared one, and live under the store root when the cache is
-   configured. Graded answers must not move: certified by unchanged manifests.
+1. **Fixture paths by content.** Sema's `temp_fs_file` and `temp_fs_tree`
+   become `fixture_file` and `fixture_tree` on
+   `borzoi_oracle_harness::fixture_store`, always, cache or no cache, under
+   `$HOME/.cache/borzoi/fixtures`. A single file is
+   `files/<prefix><sha1>.<ext>`, every one in one directory, because FCS
+   resolves a script's SDK per directory with a `dotnet` process; a tree is
+   `<sha1 of the tree>/<relative path>`. Nothing deletes a fixture but the
+   store's own collection of what went a week unused. Graded answers must not
+   move: certified by unchanged manifests. (The other crates' oracle
+   fixtures are MSBuild and NuGet projects, out of scope below.)
 2. **The sandboxed child.** `BatchChild` gains a sandboxed spawn: fixed cwd,
    private `TMPDIR`, closed environment, generated profile. fcs-dump refuses
    answers whose SDK resolution failed. Grader: a fake oracle that reads a
@@ -125,7 +130,6 @@ read set has not been traced.
   link target) of the 49 closure paths, about 8,000 files, catches any
   modification that changes ctime, as git's index does. Alternatively, trust
   that a Nix store path never changes, which is Nix-specific.
-- **What happens to fixtures outside the cache.** Stage 1 could keep today's
-  names when the cache is off, so that CI's behaviour cannot move at all.
-- **Store growth.** Bounded by distinct fixture contents (tens of MB for
-  sema). For now the only clean-up is deleting the directory.
+- **Store growth.** Bounded by the distinct fixtures the suites ask for: a
+  second full workspace run against one store added no entry. Stage 1
+  removes what went a week unused.

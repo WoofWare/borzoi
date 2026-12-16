@@ -127,17 +127,19 @@ proptest! {
         prop_assert_eq!(on_disk(&written_b.root), b_map);
     }
 
-    /// An entry changed after it was written (a file's bytes, a file added
-    /// or removed) is refused, never handed out.
+    /// An entry changed after it was written (a file's bytes, a file or an
+    /// empty directory added, a file removed) is refused, never handed out.
     #[test]
-    fn a_changed_entry_is_refused(files in tree(), change in 0..3u8) {
+    fn a_changed_entry_is_refused(files in tree(), change in 0..5u8) {
         let dir = tempfile::tempdir().unwrap();
         let store = store_in(&dir);
         let written = store.tree(&files);
         match change {
             0 => fs::write(&written.files[0], b"changed\0").unwrap(),
             1 => fs::write(written.root.join("extra-file"), b"").unwrap(),
-            _ => fs::remove_file(&written.files[0]).unwrap(),
+            2 => fs::remove_file(&written.files[0]).unwrap(),
+            3 => fs::create_dir(written.root.join("extra-dir")).unwrap(),
+            _ => fs::create_dir(written.files[0].parent().unwrap().join("extra-dir")).unwrap(),
         }
         // Changing a file's bytes to the bytes it held is no change.
         prop_assume!(change != 0 || files[0].1 != b"changed\0");
@@ -146,6 +148,173 @@ proptest! {
         });
         prop_assert!(refused, "a changed entry was handed out");
     }
+}
+
+/// A prefix as [`FixtureStore::file`] takes one, in both cases, so that
+/// two prefixes can differ only in case.
+fn prefix() -> impl Strategy<Value = String> {
+    "[A-Za-z0-9_-]{0,8}"
+}
+
+fn extension() -> impl Strategy<Value = String> {
+    "[a-zA-Z0-9]{1,4}"
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::default() })]
+
+    /// The file is `<prefix><digest>.<extension>` in the store's directory
+    /// of files, holding the bytes asked for.
+    #[test]
+    fn a_file_is_written_exactly(
+        prefix in prefix(),
+        extension in extension(),
+        contents in prop::collection::vec(any::<u8>(), 0..64),
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(&dir);
+        let path = store.file(&prefix, &extension, &contents);
+        let files = store.root().join(FILES);
+        prop_assert_eq!(path.parent(), Some(files.as_path()));
+        let name = path.file_name().unwrap().to_str().unwrap();
+        prop_assert!(is_file_name(name), "{} is not a name the store writes", name);
+        prop_assert_eq!(
+            name,
+            format!("{prefix}{}.{extension}", file_digest(&prefix, &extension, &contents))
+        );
+        prop_assert_eq!(fs::read(&path).unwrap(), contents);
+    }
+
+    /// The same request is the same file in another store at the same root;
+    /// two different requests are two files whose names differ in more than
+    /// case, each holding its own bytes.
+    #[test]
+    fn a_file_is_named_by_its_request(
+        a in (prefix(), extension(), prop::collection::vec(any::<u8>(), 0..8)),
+        b in (prefix(), extension(), prop::collection::vec(any::<u8>(), 0..8)),
+        alias in any::<bool>(),
+    ) {
+        // Half the cases ask for `a` with its prefix's case changed.
+        let b = if alias { (a.0.to_ascii_uppercase(), a.1.clone(), a.2.clone()) } else { b };
+        let dir = tempfile::tempdir().unwrap();
+        let first = store_in(&dir).file(&a.0, &a.1, &a.2);
+        let again = store_in(&dir).file(&a.0, &a.1, &a.2);
+        prop_assert_eq!(&first, &again);
+        let other = store_in(&dir).file(&b.0, &b.1, &b.2);
+        if a == b {
+            prop_assert_eq!(&first, &other);
+        } else {
+            let (x, y) = (first.to_str().unwrap(), other.to_str().unwrap());
+            prop_assert!(!x.eq_ignore_ascii_case(y), "{} and {} differ only in case", x, y);
+            prop_assert_eq!(fs::read(&first).unwrap(), a.2);
+            prop_assert_eq!(fs::read(&other).unwrap(), b.2);
+        }
+    }
+
+    /// A file whose bytes changed after it was written is refused.
+    #[test]
+    fn a_changed_file_is_refused(contents in prop::collection::vec(any::<u8>(), 0..16)) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(&dir);
+        let path = store.file("p_", "fs", &contents);
+        let mut changed = contents.clone();
+        changed.push(0);
+        fs::write(&path, &changed).unwrap();
+        let refused = panics(|| {
+            store.file("p_", "fs", &contents);
+        });
+        prop_assert!(refused, "a changed file was handed out");
+    }
+}
+
+#[test]
+fn file_requests_outside_the_rules_are_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_in(&dir);
+    for (prefix, extension) in [
+        ("a/b", "fs"),
+        ("../a", "fs"),
+        (".hidden", "fs"),
+        ("a.b", "fs"),
+        ("a b", "fs"),
+        ("é", "fs"),
+        ("a\0", "fs"),
+        ("a", ""),
+        ("a", "f.s"),
+        ("a", "fs/x"),
+    ] {
+        assert!(
+            panics(|| {
+                store.file(prefix, extension, b"");
+            }),
+            "{prefix:?} {extension:?} was accepted"
+        );
+    }
+    assert!(
+        fs::read_dir(store.root().join(FILES))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+/// A directory of files holding anything the store did not write is
+/// refused when a store opens: a tool reading a fixture's neighbours (a
+/// `global.json`, a `Directory.Build.props`) would read it.
+#[test]
+fn a_foreign_file_among_the_files_is_refused() {
+    for foreign in ["global.json", "Directory.Build.props", "x.fs", "notes"] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(store_in(&dir));
+        fs::write(dir.path().join("store").join(FILES).join(foreign), "").unwrap();
+        assert!(panics(|| drop(store_in(&dir))), "{foreign} was accepted");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_in(&dir);
+    let path = store.file("p_", "fs", b"x");
+    drop(store);
+    fs::create_dir(path.with_extension("d")).unwrap();
+    assert!(panics(|| drop(store_in(&dir))), "a directory was accepted");
+}
+
+/// Writers racing on one file all get it, whole, and leave nothing staged.
+#[test]
+fn concurrent_writers_of_one_file_agree() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_in(&dir);
+    let contents = b"let a = 1\n".repeat(1000);
+    let paths: Vec<PathBuf> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..16)
+            .map(|_| s.spawn(|| store.file("race_", "fs", &contents)))
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(paths.windows(2).all(|w| w[0] == w[1]));
+    assert_eq!(fs::read(&paths[0]).unwrap(), contents);
+    let leftovers: Vec<_> = fs::read_dir(store.root())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with(STAGING))
+        .collect();
+    assert!(leftovers.is_empty(), "staging left behind: {leftovers:?}");
+}
+
+/// The file digest is SHA-1 over the encoding [`file_digest`] documents,
+/// pinned for one request.
+#[test]
+fn the_file_digest_is_pinned() {
+    let mut expected = Sha1::new();
+    expected.update(FILE_ENCODING);
+    for part in [&b"p_"[..], b"fs", b"let x = 1\n"] {
+        expected.update((part.len() as u64).to_le_bytes());
+        expected.update(part);
+    }
+    let expected: String = expected
+        .finalize()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(file_digest("p_", "fs", b"let x = 1\n"), expected);
 }
 
 /// Moving a file between the paths of a tree changes the digest: the
@@ -272,52 +441,74 @@ fn age(root: &Path, ago: Duration) {
 
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Opening with no other store open removes the entries unused for the
-/// store's period and staging directories, and keeps the rest.
+/// Opening with no other store open removes the entries and files unused
+/// for the store's period and everything staged, and keeps the rest.
 #[test]
 fn an_unshared_open_collects_what_went_unused() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
     let (stale, fresh) = {
         let store = FixtureStore::open(&root, 7 * DAY);
-        let stale = store.tree(&[("stale.fs", "1")]).root;
-        let fresh = store.tree(&[("fresh.fs", "2")]).root;
-        age(&stale, 8 * DAY);
-        age(&fresh, 6 * DAY);
-        fs::create_dir(
-            store
-                .root()
-                .join(format!("{STAGING}left-by-a-dead-process")),
-        )
-        .unwrap();
+        let stale = [
+            store.tree(&[("stale.fs", "1")]).root,
+            store.file("stale_", "fs", b"1"),
+        ];
+        let fresh = [
+            store.tree(&[("fresh.fs", "2")]).root,
+            store.file("fresh_", "fs", b"2"),
+        ];
+        stale.iter().for_each(|p| age(p, 8 * DAY));
+        fresh.iter().for_each(|p| age(p, 6 * DAY));
+        fs::create_dir(store.root().join(format!("{STAGING}a-dead-process"))).unwrap();
+        fs::write(store.root().join(format!("{STAGING}a-staged-file")), "").unwrap();
         (stale, fresh)
     };
     let store = FixtureStore::open(&root, 7 * DAY);
-    assert!(!stale.exists(), "an entry unused for 8 days survived");
-    assert!(fresh.exists(), "an entry used 6 days ago was removed");
-    assert!(
-        !store
-            .root()
-            .join(format!("{STAGING}left-by-a-dead-process"))
-            .exists(),
-        "a staging directory survived"
-    );
+    for stale in &stale {
+        assert!(
+            !stale.exists(),
+            "{} unused for 8 days survived",
+            stale.display()
+        );
+    }
+    for fresh in &fresh {
+        assert!(
+            fresh.exists(),
+            "{} used 6 days ago was removed",
+            fresh.display()
+        );
+    }
+    for staged in ["a-dead-process", "a-staged-file"] {
+        let staged = store.root().join(format!("{STAGING}{staged}"));
+        assert!(!staged.exists(), "{} survived", staged.display());
+    }
 }
 
-/// Asking for an entry marks it used, so a later collection keeps it.
+/// Asking for an entry or a file marks it used, so a later collection
+/// keeps it.
 #[test]
 fn asking_for_an_entry_keeps_it() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
-    let entry = {
+    let kept = {
         let store = FixtureStore::open(&root, 7 * DAY);
-        let entry = store.tree(&[("kept.fs", "1")]).root;
-        age(&entry, 8 * DAY);
+        let kept = [
+            store.tree(&[("kept.fs", "1")]).root,
+            store.file("kept_", "fs", b"1"),
+        ];
+        kept.iter().for_each(|p| age(p, 8 * DAY));
         store.tree(&[("kept.fs", "1")]);
-        entry
+        store.file("kept_", "fs", b"1");
+        kept
     };
     let _store = FixtureStore::open(&root, 7 * DAY);
-    assert!(entry.exists(), "an entry asked for just now was removed");
+    for kept in &kept {
+        assert!(
+            kept.exists(),
+            "{} asked for just now was removed",
+            kept.display()
+        );
+    }
 }
 
 /// While one store is open, another opening at the same root collects
@@ -327,17 +518,29 @@ fn an_open_store_keeps_every_entry() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("store");
     let holder = FixtureStore::open(&root, 7 * DAY);
-    let entry = holder.tree(&[("held.fs", "1")]).root;
-    age(&entry, 365 * DAY);
-    let _second = FixtureStore::open(&root, Duration::ZERO);
-    assert!(
-        entry.exists(),
-        "an entry was removed while a store was open"
-    );
+    let held = [
+        holder.tree(&[("held.fs", "1")]).root,
+        holder.file("held_", "fs", b"1"),
+    ];
+    held.iter().for_each(|p| age(p, 365 * DAY));
+    let second = FixtureStore::open(&root, Duration::ZERO);
+    for held in &held {
+        assert!(
+            held.exists(),
+            "{} was removed while a store was open",
+            held.display()
+        );
+    }
     drop(holder);
-    drop(_second);
+    drop(second);
     let _third = FixtureStore::open(&root, Duration::ZERO);
-    assert!(!entry.exists(), "with no store open, an old entry survived");
+    for held in &held {
+        assert!(
+            !held.exists(),
+            "with no store open, {} survived",
+            held.display()
+        );
+    }
 }
 
 /// A root with a file the .NET host searches for above it is refused.

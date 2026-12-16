@@ -57,14 +57,16 @@ caller decides what a build inherits (the differentials pass their process's
 
 ## Fixture files
 
-`fixture_store` writes the source trees tests hand an oracle under
-`$HOME/.cache/borzoi/fixtures/<digest>/`, the digest being of the tree's
-paths and contents, so a question is asked under the same paths in every run,
-process and worktree (`docs/oracle-answer-cache-plan.md` says why that
-matters). An entry is checked against the tree it is named for every time it
-is handed out, and a mismatch panics. Entries are shared, so a test never
-deletes one; an open store holds a shared lock, and opening one while no other
-is open removes the entries no one has asked for in a week.
+`fixture_store` writes the source files tests hand an oracle under
+`$HOME/.cache/borzoi/fixtures/`, named by their contents, so a question is
+asked under the same paths in every run, process and worktree
+(`docs/oracle-answer-cache-plan.md` says why that matters). A single file is
+`files/<prefix><digest>.<ext>`, all of them in one directory, because FCS
+resolves a script's SDK once per directory by running `dotnet`; a tree has a
+directory of its own, `<digest>/`. Each is checked against its contents every
+time it is handed out, and a mismatch panics. Fixtures are shared, so a test
+never deletes one; an open store holds a shared lock, and opening one while no
+other is open removes what no one has asked for in a week.
 
 ## The temporary directory
 

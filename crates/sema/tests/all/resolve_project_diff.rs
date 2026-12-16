@@ -994,7 +994,7 @@ fn literal_constant_patterns_shadow_cases_like_fcs() {
     assert_matches_fcs(&Project {
         files: vec![
             (
-                "LitA.fs",
+                "LitA",
                 "module LitA\n\
                  let (|Even|Odd|) n = if n % 2 = 0 then Even else Odd\n\
                  type C =\n    | Red\n    | Blue\n\
@@ -1005,7 +1005,7 @@ fn literal_constant_patterns_shadow_cases_like_fcs() {
                  type D =\n    | Shadow\n    | Teal\n",
             ),
             (
-                "LitB.fs",
+                "LitB",
                 "module LitB\n\
                  open LitA\n\
                  [<Literal>]\n\
