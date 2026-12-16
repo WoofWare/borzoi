@@ -1,9 +1,17 @@
 //! What hover and go-to-definition answer in a file a project's analysis
 //! serves, held to that analysis:
 //!
-//! > At every cursor of an implementation file its project's folds serve, a
-//! > location go-to-definition gives, and a symbol a hover describes, is the
-//! > record those folds serve at that cursor.
+//! > At every cursor of an implementation file its project's folds serve,
+//! > hover and go-to-definition answer what those folds serve at that cursor,
+//! > and nothing where they serve no answer.
+//!
+//! For hover that is `hover_served_exhaustive`'s claim
+//! ([`crate::hover_served_exhaustive::judge`]): the served name, else the
+//! expression inference typed at the cursor, else no description. For
+//! go-to-definition ([`definition_stray`]): a project binder's declaration,
+//! exactly; for a referenced-assembly symbol, nothing or a place outside the
+//! project's sources (which place is its PDB's to say, and the whole-project
+//! differential's to grade); and nothing anywhere else.
 //!
 //! The folds resolve the file with the files before it and against the
 //! project's assembly env, and decline a name either could rebind. The
@@ -16,25 +24,29 @@
 //! ([`Reference`]): one with a complete env, where the folds answer, and one
 //! whose project reference cannot be read, where they decline every name an
 //! unread assembly could rebind. [`handler_answers`] asks both handlers at
-//! every byte of the source.
+//! every byte of the source, and [`verdicts`] holds each answer to the folds.
 //!
 //! Requires the .NET SDK on `PATH`: run under `nix develop`.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
 use borzoi::handlers::definition::{self, DefinitionOutcome};
 use borzoi::handlers::{hover, range_to_lsp, served_resolution_with_range};
+use borzoi::position::position_to_offset;
 use borzoi::server::State;
 use borzoi::uri::UriExt as _;
 use borzoi_sema::Resolution;
 use borzoi_spawn::BoundedCommand;
 use lsp_types::{
-    GotoDefinitionParams, HoverContents, HoverParams, PartialResultParams, Range,
-    TextDocumentIdentifier, TextDocumentPositionParams, Uri, WorkDoneProgressParams,
+    GotoDefinitionParams, GotoDefinitionResponse, HoverContents, HoverParams, Location,
+    PartialResultParams, Range, TextDocumentIdentifier, TextDocumentPositionParams, Uri,
+    WorkDoneProgressParams,
 };
+
+use crate::hover_served_exhaustive::{Case, EXPLANATION, FileFolds, judge};
 
 /// The consumer's one file. `sqrt` and `limit` are its own binders until the
 /// `open`, which rebinds `sqrt` to FSharp.Core's and could, for all an
@@ -69,9 +81,6 @@ const SIGNATURE_USE: &str = "Inner\n";
 
 /// Where [`SOURCE`] is in the project's Compile order.
 const SOURCE_INDEX: usize = 2;
-
-/// How every hover that explains a declined name starts.
-const EXPLANATION: &str = "**No definition available**";
 
 const PROJECT: &str = "<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    \
      <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n";
@@ -136,18 +145,25 @@ pub(crate) enum HoverAnswer {
     /// Nothing.
     Silent,
     /// Why go-to-definition finds nothing here.
-    Explains(String),
-    /// A symbol or a type, over this range.
+    Explains(Range, String),
+    /// A symbol or a type.
     Describes(Range, String),
+}
+
+/// What go-to-definition answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum DefinitionAnswer {
+    Nothing,
+    At(Location),
+    /// A source for the client's host to fetch, as it prints.
+    Fetch(String),
 }
 
 /// What the two handlers answer at one cursor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HandlerAnswer {
     pub(crate) hover: HoverAnswer,
-    /// The location go-to-definition gives, or the fetch it asks for, as it
-    /// prints; `None` where it gives nothing.
-    pub(crate) definition: Option<String>,
+    pub(crate) definition: DefinitionAnswer,
 }
 
 /// What hover and go-to-definition answer at every byte of `text`, the open
@@ -174,13 +190,11 @@ pub(crate) fn handler_answers(state: &mut State, uri: &Uri, text: &str) -> Vec<H
                     let HoverContents::Markup(markup) = hover.contents else {
                         panic!("a hover is Markdown: {:?}", hover.contents);
                     };
+                    let range = hover.range.expect("a hover carries its range");
                     if markup.value.starts_with(EXPLANATION) {
-                        HoverAnswer::Explains(markup.value)
+                        HoverAnswer::Explains(range, markup.value)
                     } else {
-                        HoverAnswer::Describes(
-                            hover.range.expect("a hover that describes has a range"),
-                            markup.value,
-                        )
+                        HoverAnswer::Describes(range, markup.value)
                     }
                 }
             };
@@ -193,67 +207,189 @@ pub(crate) fn handler_answers(state: &mut State, uri: &Uri, text: &str) -> Vec<H
                 },
             );
             let definition = match definition {
-                DefinitionOutcome::Ready(None) => None,
-                DefinitionOutcome::Ready(Some(location)) => Some(format!("{location:?}")),
-                DefinitionOutcome::Deferred(fetch) => Some(format!("{fetch:?}")),
+                DefinitionOutcome::Ready(None) => DefinitionAnswer::Nothing,
+                DefinitionOutcome::Ready(Some(GotoDefinitionResponse::Scalar(location))) => {
+                    DefinitionAnswer::At(location)
+                }
+                DefinitionOutcome::Ready(Some(other)) => {
+                    panic!("go-to-definition answers one location: {other:?}")
+                }
+                DefinitionOutcome::Deferred(fetch) => DefinitionAnswer::Fetch(format!("{fetch:?}")),
             };
             HandlerAnswer { hover, definition }
         })
         .collect()
 }
 
-/// What the project's folds serve over [`SOURCE`]: at each byte, the range of
-/// the record a cursor there is served where that record is an answer; and
-/// the ranges inference typed an expression over.
-struct Served {
-    answered: Vec<Option<Range>>,
-    typed: BTreeSet<(u32, u32, u32, u32)>,
-    identities_incomplete: bool,
+/// Which case of go-to-definition's claim a cursor is in: what the folds
+/// serve there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum DefinitionCase {
+    /// A binder of the project whose declaration the folds find.
+    ProjectBinder,
+    /// A referenced-assembly entity, member or union case.
+    AssemblySymbol,
+    /// A deferral, `Unresolved`, a project name whose declaration the folds
+    /// do not find, or nothing.
+    NoAnswer,
 }
 
-fn key(range: Range) -> (u32, u32, u32, u32) {
-    (
-        range.start.line,
-        range.start.character,
-        range.end.line,
-        range.end.character,
-    )
+/// How `answer`, go-to-definition's at a cursor of the file at `uri`, falls
+/// short of what `served` says it is, if it does: `served` is the folds'
+/// served record at that cursor of item `folds.file`, and `paths` and `texts`
+/// are the project's sources in Compile order.
+fn definition_stray(
+    folds: &FileFolds<'_>,
+    paths: &[PathBuf],
+    texts: &[std::sync::Arc<str>],
+    uri: &Uri,
+    served: Option<Resolution>,
+    answer: &DefinitionAnswer,
+) -> (DefinitionCase, Option<String>) {
+    let declared = match served {
+        // A binder of the cursor's own file is answered under the URI the
+        // request named it by.
+        Some(Resolution::Local(id)) => Some(Ok(Location {
+            uri: uri.clone(),
+            range: range_to_lsp(folds.text, folds.resolved.file(folds.file).def(id).range),
+        })),
+        Some(res @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => folds
+            .resolved
+            .item_def(res)
+            .map(|(other, def)| Err((&paths[other], range_to_lsp(&texts[other], def.range)))),
+        Some(Resolution::Entity(_) | Resolution::Member { .. } | Resolution::UnionCase { .. }) => {
+            let stray = match answer {
+                DefinitionAnswer::Nothing | DefinitionAnswer::Fetch(_) => None,
+                DefinitionAnswer::At(location) => location
+                    .uri
+                    .to_file_path()
+                    .ok()
+                    .filter(|path| paths.contains(path))
+                    .map(|path| {
+                        format!(
+                            "go-to-definition puts {served:?}, a referenced-assembly symbol, in \
+                             the project's {}",
+                            path.display()
+                        )
+                    }),
+            };
+            return (DefinitionCase::AssemblySymbol, stray);
+        }
+        Some(Resolution::Deferred(_) | Resolution::Unresolved) | None => None,
+    };
+    let Some(declared) = declared else {
+        let stray = (*answer != DefinitionAnswer::Nothing)
+            .then(|| format!("go-to-definition gives {answer:?} where the folds serve {served:?}"));
+        return (DefinitionCase::NoAnswer, stray);
+    };
+    let right = match (&declared, answer) {
+        (Ok(expected), DefinitionAnswer::At(location)) => location == expected,
+        (Err((path, range)), DefinitionAnswer::At(location)) => {
+            location.range == *range && location.uri.to_file_path().as_ref() == Ok(*path)
+        }
+        (_, DefinitionAnswer::Nothing | DefinitionAnswer::Fetch(_)) => false,
+    };
+    let stray = (!right).then(|| {
+        format!(
+            "go-to-definition gives {answer:?} where the folds serve {served:?}, declared at \
+             {declared:?}"
+        )
+    });
+    (DefinitionCase::ProjectBinder, stray)
 }
 
-fn served(state: &mut State, project: &Path) -> Served {
+/// The handlers' answers held to the folds.
+pub(crate) struct Verdicts {
+    /// Each answer that is not what the folds serve at its cursor.
+    pub(crate) strays: Vec<String>,
+    /// How many cursors are in each case of hover's claim.
+    pub(crate) hover: BTreeMap<Case, usize>,
+    /// How many cursors are in each case of go-to-definition's.
+    pub(crate) definition: BTreeMap<DefinitionCase, usize>,
+    /// Whether the folds' env is short of a referenced assembly.
+    pub(crate) identities_incomplete: bool,
+}
+
+/// `answers` ([`handler_answers`] over `text`, the buffer under `uri`) held
+/// to the folds of `project`, whose Compile item `index` the buffer is.
+pub(crate) fn verdicts(
+    state: &mut State,
+    project: &Path,
+    index: usize,
+    uri: &Uri,
+    text: &str,
+    answers: &[HandlerAnswer],
+) -> Verdicts {
     let fold = state
         .semantic
-        .inferred_prefix_for(project, SOURCE_INDEX, &mut state.workspace, &state.docs)
-        .expect("the consumer resolves");
-    let file = fold.prefix().resolved().file(SOURCE_INDEX);
-    let inferred = fold
-        .inference()
-        .file(SOURCE_INDEX)
-        .expect("the consumer is inferred");
-    let answered = (0..=SOURCE.len())
-        .map(|byte| {
-            let (range, res) = served_resolution_with_range(file, Some(inferred), byte)?;
-            match res {
-                Resolution::Deferred(_) | Resolution::Unresolved => None,
-                _ => Some(range_to_lsp(SOURCE, range)),
+        .inferred_prefix_for(project, index, &mut state.workspace, &state.docs)
+        .expect("the project resolves");
+    let parses = fold.prefix().parses();
+    assert_eq!(
+        &*parses.texts()[index],
+        text,
+        "the folds read the buffer the handlers answered over"
+    );
+    let tree = borzoi_cst::parser::parse(text).root;
+    let folds = FileFolds {
+        resolved: fold.prefix().resolved(),
+        env: fold.prefix().env(),
+        inferred: fold
+            .inference()
+            .file(index)
+            .expect("an implementation file is inferred"),
+        tree: &tree,
+        file: index,
+        text,
+    };
+    let bytes = |range: Range| {
+        (
+            position_to_offset(text, range.start),
+            position_to_offset(text, range.end),
+        )
+    };
+    let mut verdicts = Verdicts {
+        strays: Vec::new(),
+        hover: BTreeMap::new(),
+        definition: BTreeMap::new(),
+        identities_incomplete: folds.env.identities_incomplete(),
+    };
+    assert_eq!(answers.len(), text.len() + 1, "an answer for every cursor");
+    for (byte, answer) in answers.iter().enumerate() {
+        let hover = match &answer.hover {
+            HoverAnswer::Silent => None,
+            HoverAnswer::Explains(range, body) | HoverAnswer::Describes(range, body) => {
+                Some((body.clone(), bytes(*range)))
             }
-        })
-        .collect();
-    let typed = inferred
-        .types()
-        .keys()
-        .map(|range| key(range_to_lsp(SOURCE, *range)))
-        .collect();
-    Served {
-        answered,
-        typed,
-        identities_incomplete: fold.prefix().env().identities_incomplete(),
+        };
+        let (case, stray) = judge(&folds, byte, hover.as_ref());
+        *verdicts.hover.entry(case).or_default() += 1;
+        verdicts
+            .strays
+            .extend(stray.map(|stray| format!("byte {byte}: {stray}")));
+
+        let served =
+            served_resolution_with_range(folds.resolved.file(index), Some(folds.inferred), byte)
+                .map(|(_, res)| res);
+        let (case, stray) = definition_stray(
+            &folds,
+            parses.paths(),
+            parses.texts(),
+            uri,
+            served,
+            &answer.definition,
+        );
+        *verdicts.definition.entry(case).or_default() += 1;
+        verdicts
+            .strays
+            .extend(stray.map(|stray| format!("byte {byte}: {stray}")));
     }
+    verdicts
 }
 
 /// The handlers' answers over the consumer in a workspace with `reference`,
-/// each checked against the folds' record at its cursor.
-fn check(reference: Reference) -> Vec<HandlerAnswer> {
+/// each held to the folds' record at its cursor.
+fn check(reference: Reference) -> (Vec<HandlerAnswer>, Verdicts) {
     let root = tempfile::Builder::new()
         .prefix("project-file-answers-")
         .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
@@ -266,46 +402,70 @@ fn check(reference: Reference) -> Vec<HandlerAnswer> {
     );
     let uri = Uri::from_file_path(&source).expect("the consumer's source as a URI");
     let answers = handler_answers(&mut state, &uri, SOURCE);
-    let served = served(&mut state, &project);
+    let verdicts = verdicts(&mut state, &project, SOURCE_INDEX, &uri, SOURCE, &answers);
     assert_eq!(
-        served.identities_incomplete,
+        verdicts.identities_incomplete,
         reference == Reference::UnreadCSharp,
         "{reference:?}: the env is incomplete exactly where a reference is unread"
     );
-
-    let mut strays = Vec::new();
-    for (byte, answer) in answers.iter().enumerate() {
-        let record = served.answered[byte];
-        if let Some(location) = &answer.definition
-            && record.is_none()
-        {
-            strays.push(format!(
-                "byte {byte}: go-to-definition gives {location} where the folds serve no answer"
-            ));
-        }
-        if let HoverAnswer::Describes(range, body) = &answer.hover
-            && record != Some(*range)
-            && !served.typed.contains(&key(*range))
-        {
-            strays.push(format!(
-                "byte {byte}: hover describes {body:?} over {range:?}, which is neither the \
-                 folds' record there ({record:?}) nor an expression they typed"
-            ));
-        }
-    }
     assert!(
-        strays.is_empty(),
+        verdicts.strays.is_empty(),
         "{reference:?}: {} answers the project's folds do not serve:\n{}",
-        strays.len(),
-        strays.join("\n")
+        verdicts.strays.len(),
+        verdicts.strays.join("\n")
     );
-    answers
+    (answers, verdicts)
 }
 
 #[test]
 fn a_project_files_answers_are_its_folds_records() {
-    let complete = check(Reference::None);
-    let incomplete = check(Reference::UnreadCSharp);
+    let (complete, complete_cases) = check(Reference::None);
+    let (incomplete, incomplete_cases) = check(Reference::UnreadCSharp);
+    // The complete run reaches every case of go-to-definition's claim. In the
+    // incomplete one no assembly symbol is served, and more cursors have no
+    // answer.
+    assert_eq!(
+        complete_cases
+            .definition
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [
+            DefinitionCase::ProjectBinder,
+            DefinitionCase::AssemblySymbol,
+            DefinitionCase::NoAnswer
+        ],
+        "the cases the complete env's cursors reach: {:?}",
+        complete_cases.definition
+    );
+    assert_eq!(
+        incomplete_cases
+            .definition
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        [DefinitionCase::ProjectBinder, DefinitionCase::NoAnswer],
+        "the cases the incomplete env's cursors reach: {:?}",
+        incomplete_cases.definition
+    );
+    assert!(
+        incomplete_cases.definition[&DefinitionCase::NoAnswer]
+            > complete_cases.definition[&DefinitionCase::NoAnswer],
+        "the incomplete env declines names the complete one answers: {:?} against {:?}",
+        incomplete_cases.definition,
+        complete_cases.definition
+    );
+    // And hover's case of a declined name with no typed expression at it,
+    // where only a description the folds did not serve could be shown.
+    let declined_untyped = Case::Undescribed {
+        served: "deferral",
+        typed: false,
+    };
+    assert!(
+        incomplete_cases.hover.contains_key(&declined_untyped),
+        "the incomplete env's cursors reach {declined_untyped:?}: {:?}",
+        incomplete_cases.hover
+    );
 
     // The fixture reaches the shape the claim is about. In the complete env
     // the folds answer the rebound use, with FSharp.Core's `sqrt`.
@@ -324,8 +484,8 @@ fn a_project_files_answers_are_its_folds_records() {
     );
     // In the incomplete one they decline it, and so do the handlers.
     assert!(
-        matches!(incomplete[rebound].hover, HoverAnswer::Explains(_))
-            && incomplete[rebound].definition.is_none(),
+        matches!(incomplete[rebound].hover, HoverAnswer::Explains(..))
+            && incomplete[rebound].definition == DefinitionAnswer::Nothing,
         "the incomplete env declines the rebound use: {:?}",
         incomplete[rebound]
     );
@@ -341,7 +501,7 @@ fn a_project_files_answers_are_its_folds_records() {
     let alone = handler_answers(&mut crate::common::state(), &orphan, SOURCE);
     assert!(
         matches!(&alone[rebound].hover, HoverAnswer::Describes(_, body) if body.contains("sqrt : int"))
-            && alone[rebound].definition.is_some(),
+            && matches!(alone[rebound].definition, DefinitionAnswer::At(_)),
         "the single-file analysis answers the rebound use with the local binder: {:?}",
         alone[rebound]
     );
@@ -376,10 +536,10 @@ fn a_projects_signature_item_is_answered_single_file() {
         .expect("the signature holds the abbreviation's target");
     assert!(
         matches!(&answers[target].hover, HoverAnswer::Describes(_, body) if body.contains("Inner"))
-            && answers[target]
-                .definition
-                .as_deref()
-                .is_some_and(|location| location.contains("Sig.fsi")),
+            && matches!(
+                &answers[target].definition,
+                DefinitionAnswer::At(location) if location.uri.to_file_path().ok().as_ref() == Some(&signature)
+            ),
         "the abbreviation's target is answered in the signature: {:?}",
         answers[target]
     );
