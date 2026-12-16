@@ -17,7 +17,9 @@
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape.
+//! would pin `same` for every file that holds the shape. Four pairs are
+//! ones the comparison is known not to tell apart, pinned `same` beside the
+//! issue that owns them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -531,19 +533,22 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         ),
         verdict: "differ uses binders",
     },
-    // The four that follow exchange two type parameters where a definition
-    // reads them, and use each as often as before.
+    // FCS's checker tells the two texts of each of the four that follow
+    // apart, and no currency does: they exchange two type parameters where a
+    // definition reads them and use each as often as before, and a currency
+    // renders each type alone (#1594). Each is pinned `same`, so a currency
+    // that comes to say which parameter a type holds moves it.
     Pair {
         name: "a generic record's field types exchanged",
         original: "type R<'a, 'b> = { X: 'a; Y: 'b }\n",
         printing: Printing::Text("type R<'a, 'b> = { X: 'b; Y: 'a }\n"),
-        verdict: "differ definitions",
+        verdict: "same",
     },
     Pair {
         name: "a generic union's field types exchanged",
         original: "type U<'a, 'b> = | A of 'a | B of 'b\n",
         printing: Printing::Text("type U<'a, 'b> = | A of 'b | B of 'a\n"),
-        verdict: "differ definitions",
+        verdict: "same",
     },
     Pair {
         name: "a generic abbreviation's arguments exchanged",
@@ -551,7 +556,7 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text(
             "type M<'a, 'b> = System.Collections.Generic.Dictionary<'b, 'a>\n",
         ),
-        verdict: "differ definitions",
+        verdict: "same",
     },
     Pair {
         name: "a generic class's static property types exchanged",
@@ -567,12 +572,13 @@ type C<'a, 'b>() =
     static member Q : 'a = Unchecked.defaultof<'a>
 ",
         ),
-        verdict: "differ definitions",
+        verdict: "same",
     },
-    // The names FCS makes for the five that follow hold a line each or, for
+    // The names FCS makes for the six that follow hold a line each or, for
     // an active pattern's result and a spread's source, a number that differs
     // from one check to the next. The fourth writes such a name itself, one
-    // that starts with the name FCS compiles it to on line 1.
+    // that starts with the name FCS compiles it to on line 1, and the fifth
+    // gives a module the name FCS makes for the `do` in it.
     Pair {
         name: "a recursive module's do bindings, laid out lower",
         original: "\
@@ -635,6 +641,12 @@ type C() =
         name: "a name written as FCS writes one it makes, laid out lower",
         original: "let ``x@12`` = 1\nlet y = ``x@12`` + 1\n",
         printing: Printing::Text("\n\n\nlet ``x@12`` = 1\nlet y = ``x@12`` + 1\n"),
+        verdict: "same",
+    },
+    Pair {
+        name: "a recursive module named as FCS names its do binding, laid out lower",
+        original: "module rec ``doval@2``\ndo printfn \"hello\"\n",
+        printing: Printing::Text("module rec ``doval@2``\n\n\n\ndo printfn \"hello\"\n"),
         verdict: "same",
     },
     Pair {
