@@ -25,15 +25,17 @@
 //!   ([`converting_slots`]); and the active pattern sits under up to
 //!   [`CONTEXT_DEPTH`] of the places a pattern holds another ([`steps`]),
 //!   where the pattern around it is well typed and binds as F# requires
-//!   ([`is_context`]), and at every site of a pattern the tree has
-//!   ([`sites`]). A shape FCS converts must be well typed as an expression
-//!   over the prelude's names ([`expr_type`]); one it refuses is any at
-//!   all. FCS must report FS0723 and nothing else exactly when the
-//!   reference refuses. Each rule of the reference ([`Rules`]), changed,
-//!   misreads some cell. The cells are checked at the default version, and
-//!   those of [`EVERY_VERSION_GROUPS`] at every version the tree targets
-//!   that reads their syntax. Each shape is printed by [`render`], whose
-//!   text must lower to a pattern holding the shape ([`shape_of`]).
+//!   ([`is_context`], which leaves out only patterns FCS refuses for a
+//!   reason of their own), and at every site of a pattern the tree has
+//!   ([`sites`]). A shape FCS converts must be an expression [`expr_type`]
+//!   types over the prelude's names, which are fewer than F# types; one it
+//!   refuses is any at all. FCS must report FS0723 and nothing else exactly
+//!   when the reference refuses. Each rule of the reference ([`Rules`]),
+//!   changed, misreads some cell. The cells are checked at the default
+//!   version, and those of [`EVERY_VERSION_GROUPS`] at every version the
+//!   tree targets that reads their syntax. Each shape is printed by
+//!   [`render`], whose text must lower to a pattern holding the shape
+//!   ([`shape_of`]).
 //! * **The tree builds every shape, those the reference refuses among them**
 //!   (#1454): it takes any pattern as any argument and holds it as given
 //!   ([`build`], read back by [`shape_of`]), and lowers every cell.
@@ -42,7 +44,8 @@
 //!   on every shape of up to [`TREE_SIZE`] nodes over [`compose`]'s alphabet
 //!   and every kind of pattern under up to [`TREE_NESTING`] of the places a
 //!   pattern holds another ([`slots`]), as an active pattern's argument and
-//!   alone. No FCS is involved.
+//!   alone. Each of the two counts a shape once, and a small shape is in
+//!   both. No FCS is involved.
 //!
 //! The last argument of a constructor pattern is a pattern to the tree. FCS
 //! reads it as an expression where the constructor is an active pattern
@@ -393,13 +396,14 @@ const NAMES: [&str; 13] = [
 fn shape_of(p: &P) -> Shape {
     let all = |ps: &[P]| ps.iter().map(shape_of).collect::<Vec<_>>();
     let boxed = |p: &P| Box::new(shape_of(p));
+    // A name of the shapes' is the path of its segments, so `N.v` is two
+    // identifiers and not one holding a dot.
     let spelled = |path: &LongIdent| {
         let segments: Vec<&str> = path.segments().iter().map(Ident::as_str).collect();
-        let text = segments.join(".");
         NAMES
             .into_iter()
-            .find(|n| *n == text)
-            .unwrap_or_else(|| panic!("no shape spells {text}"))
+            .find(|n| n.split('.').eq(segments.iter().copied()))
+            .unwrap_or_else(|| panic!("no shape spells the path {segments:?}"))
     };
     match p {
         Pat::Wildcard => Shape::Wildcard,
@@ -704,18 +708,29 @@ const TREE_NESTING: usize = 3;
 /// The tree builds every shape, holding the pattern it was given in each
 /// argument ([`shape_of`] reads the shape back), and of those the reference
 /// refuses, as many as are pinned here by the kind of the first pattern the
-/// conversion refuses (`None`: a shape the reference admits).
+/// conversion refuses (`None`: a shape the reference admits). The counts are
+/// of distinct shapes: the enumeration draws each once, and the nestings draw
+/// some shapes in several ways.
 #[test]
 fn the_tree_builds_what_the_reference_refuses() {
     let fcs_rules = fcs_rules();
     // (how the shapes are drawn, the kind the conversion refuses) -> shapes.
     let mut census: BTreeMap<(&str, Option<Kind>), usize> = BTreeMap::new();
-    let mut check = |drawn: &'static str, s: &Shape| {
+    // Each way of drawing counts a shape once: `check` says whether `s` is
+    // new to its way.
+    let mut seen: BTreeSet<(&str, Shape)> = BTreeSet::new();
+    let mut check = |drawn: &'static str, s: &Shape| -> bool {
+        if !seen.insert((drawn, s.clone())) {
+            return false;
+        }
         let built = build(s);
         assert_eq!(&shape_of(&built), s, "built as {built:?}");
         *census.entry((drawn, refused(s, &fcs_rules))).or_default() += 1;
+        true
     };
-    for_each_up_to(TREE_SIZE, &mut |s| check("enumerated", s));
+    for_each_up_to(TREE_SIZE, &mut |s| {
+        assert!(check("enumerated", s), "enumerated twice: {s:?}");
+    });
     let all = slots();
     for kind in KINDS {
         for other in [Shape::Name("x"), Shape::Wildcard] {
@@ -745,14 +760,14 @@ fn the_tree_builds_what_the_reference_refuses() {
         (("enumerated", Some(Kind::Ands)), 1_024),
         (("enumerated", Some(Kind::Record)), 4_864),
         (("enumerated", Some(Kind::IsInst)), 10_112),
-        (("nested", None), 200_836),
-        (("nested", Some(Kind::Wildcard)), 41_426),
-        (("nested", Some(Kind::Cons)), 42_782),
-        (("nested", Some(Kind::As)), 52_496),
-        (("nested", Some(Kind::Or)), 42_782),
-        (("nested", Some(Kind::Ands)), 42_782),
-        (("nested", Some(Kind::Record)), 42_782),
-        (("nested", Some(Kind::IsInst)), 2_340),
+        (("nested", None), 183_513),
+        (("nested", Some(Kind::Wildcard)), 39_304),
+        (("nested", Some(Kind::Cons)), 40_647),
+        (("nested", Some(Kind::As)), 48_216),
+        (("nested", Some(Kind::Or)), 40_647),
+        (("nested", Some(Kind::Ands)), 40_647),
+        (("nested", Some(Kind::Record)), 38_964),
+        (("nested", Some(Kind::IsInst)), 2_184),
     ]);
     assert_eq!(census, pinned);
 }
@@ -892,23 +907,28 @@ fn may_be_a_list(s: &Shape) -> bool {
     }
 }
 
-/// How many variables `s` binds: its `as` aliases that are one.
+/// How many variables `s` binds: its `as` aliases that are one, but for
+/// those in a constructor pattern's arguments before the last, which F# reads
+/// as expressions and which bind nothing.
 fn variables(s: &Shape) -> usize {
-    usize::from(matches!(s, Shape::AsVar(..))) + s.parts().into_iter().map(variables).sum::<usize>()
+    let binding = match s {
+        Shape::Ctor(_, args) => vec![args.last().expect("an argument")],
+        _ => s.parts(),
+    };
+    usize::from(matches!(s, Shape::AsVar(..))) + binding.into_iter().map(variables).sum::<usize>()
 }
 
 /// Whether the context `s`, patterns around an active pattern with `_` for
 /// their other parts, is well typed and binds as F# requires: a cons's tail
 /// is a list, the one name the contexts bind is bound once, and an
-/// or-pattern's sides bind nothing.
+/// or-pattern's sides bind nothing. FCS refuses each pattern this leaves out
+/// for a reason of its own
+/// ([`a_pattern_the_contexts_leave_out_is_refused_otherwise`]).
 fn is_context(s: &Shape) -> bool {
     fn well_typed(s: &Shape) -> bool {
         let here = match s {
             Shape::Cons(_, tail) => may_be_a_list(tail),
             Shape::Or(l, r) => variables(l) + variables(r) == 0,
-            // An application is an expression of the domain's, not a
-            // context.
-            Shape::Ctor("add", _) => false,
             _ => true,
         };
         here && match s {
@@ -934,6 +954,40 @@ fn steps() -> Vec<Slot> {
         .collect()
 }
 
+/// Every pattern the contexts draw around an active pattern, by its group
+/// of cells: `Ap` taking `x` and taking `_` under each list of up to
+/// [`CONTEXT_DEPTH`] of [`steps`], and `Ap` taking each expression of the
+/// domain of up to [`CONTEXT_SIZE`] nodes under each one step, the other
+/// parts `_`. Those that are contexts ([`is_context`]) are cells.
+fn around_an_active_pattern() -> Vec<(&'static str, Shape)> {
+    let mut out = Vec::new();
+    let mut under = |group: &'static str, depth: usize, e: &Shape| {
+        for_each_nesting(
+            &steps(),
+            depth,
+            &Shape::Wildcard,
+            &ap(e.clone()),
+            &mut Vec::new(),
+            &mut |labels, pat| {
+                if !labels.is_empty() {
+                    out.push((group, pat.clone()));
+                }
+            },
+        );
+    };
+    for e in [Shape::Name("x"), Shape::Wildcard] {
+        under("in a context", CONTEXT_DEPTH, &e);
+    }
+    for e in up_to(CONTEXT_SIZE)
+        .iter()
+        .flatten()
+        .filter(|e| is_domain_expression(e))
+    {
+        under("enumerated in a context", 1, e);
+    }
+    out
+}
+
 /// Every site of a pattern the tree has, by name, with [`binds_once::HOLE`]
 /// where its pattern goes: each site of one pattern, a `let!`'s among them
 /// ([`binds_once::SITES`]); each site of parameters, with one parameter
@@ -952,14 +1006,19 @@ fn sites() -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
+/// The site `template` holding `pat`, in a declaration named `{g}`.
+fn text_at(template: &str, pat: &Shape) -> String {
+    template
+        .replace(binds_once::HOLE, &render(pat))
+        .replace(binds_once::TYPE, "int")
+}
+
 /// Every cell of the domain.
 fn cells() -> Vec<Cell> {
     let mut out: Vec<Cell> = Vec::new();
     let mut seen: BTreeMap<(&'static str, String), Shape> = BTreeMap::new();
     let mut at = |group: &'static str, site: &'static str, template: &str, pat: &Shape| {
-        let text = template
-            .replace(binds_once::HOLE, &render(pat))
-            .replace(binds_once::TYPE, "int");
+        let text = text_at(template, pat);
         // Two shapes that differ must not render alike, or the second would
         // go unchecked.
         if let Some(first) = seen.insert((site, text.clone()), pat.clone()) {
@@ -988,22 +1047,10 @@ fn cells() -> Vec<Cell> {
             },
         );
     }
-    let mut in_contexts = |group: &'static str, depth: usize, e: &Shape| {
-        for_each_nesting(
-            &steps(),
-            depth,
-            &Shape::Wildcard,
-            &ap(e.clone()),
-            &mut Vec::new(),
-            &mut |labels, pat| {
-                if !labels.is_empty() && is_context(pat) {
-                    at(group, "match", matched, pat);
-                }
-            },
-        );
-    };
-    for e in [x(), Shape::Wildcard] {
-        in_contexts("in a context", CONTEXT_DEPTH, &e);
+    for (group, pat) in around_an_active_pattern() {
+        if is_context(&pat) {
+            at(group, "match", matched, &pat);
+        }
     }
     let by_size = up_to(ENUMERATED_SIZE);
     let enumerated = |max: usize| {
@@ -1012,9 +1059,6 @@ fn cells() -> Vec<Cell> {
             .flatten()
             .filter(|e| is_domain_expression(e))
     };
-    for e in enumerated(CONTEXT_SIZE) {
-        in_contexts("enumerated in a context", 1, e);
-    }
     for e in enumerated(ENUMERATED_SIZE) {
         at("enumerated", "match", matched, &ap(e.clone()));
     }
@@ -1174,7 +1218,9 @@ fn the_reference_reads_as_fcs_on_the_domain() {
 
 /// The domain holds each kind of pattern where `Ap` takes its expression,
 /// alone and under every list of up to [`NESTING`] converting places, and
-/// `Ap` taking `x` and taking `_` under each place a pattern holds one.
+/// `Ap` taking `x`, taking `_` and taking `x as v` under each place a pattern
+/// holds one: an alias in an expression binds nothing, so the last sits
+/// under an alias `v` and in an or-pattern as the others do.
 #[test]
 fn the_domain_holds_every_kind_in_every_place() {
     let cells = cells();
@@ -1199,8 +1245,9 @@ fn the_domain_holds_every_kind_in_every_place() {
     }
     let lists = 1 + converting.len() + converting.len() * converting.len();
     assert_eq!(nestings, KINDS.len() * lists);
+    let aliased = Shape::AsVar(Box::new(Shape::Name("x")));
     for step in steps() {
-        for e in [Shape::Name("x"), Shape::Wildcard] {
+        for e in [Shape::Name("x"), Shape::Wildcard, aliased.clone()] {
             let pat = (step.wrap)(ap(e), Shape::Wildcard);
             assert!(
                 patterns.contains(&pat),
@@ -1209,6 +1256,40 @@ fn the_domain_holds_every_kind_in_every_place() {
             );
         }
     }
+}
+
+/// The contexts leave out no pattern FCS would grade: each pattern drawn
+/// around an active pattern that is no context ([`is_context`]) FCS refuses
+/// with a code that is not the conversion's, at the default version.
+#[test]
+fn a_pattern_the_contexts_leave_out_is_refused_otherwise() {
+    let left_out: Vec<Shape> = around_an_active_pattern()
+        .into_iter()
+        .map(|(_, pat)| pat)
+        .filter(|pat| !is_context(pat))
+        .collect();
+    let texts: Vec<String> = left_out
+        .iter()
+        .map(|pat| text_at(match_site(), pat))
+        .collect();
+    let mut failures = Vec::new();
+    // FCS's codes -> patterns left out.
+    let mut census: BTreeMap<Vec<i64>, usize> = BTreeMap::new();
+    for ((pat, text), codes) in left_out
+        .iter()
+        .zip(&texts)
+        .zip(fcs_codes_at(&texts, DefaultVersion::LANGUAGE))
+    {
+        if codes.iter().all(|c| *c == 723) {
+            failures.push(format!(
+                "left out, and FCS reports only {codes:?}: {text}: {pat:?}"
+            ));
+        }
+        *census.entry(codes).or_default() += 1;
+    }
+    eprintln!("FCS's codes -> patterns the contexts leave out: {census:?}");
+    assert!(failures.is_empty(), "{}", binds_once::report(&failures));
+    assert_eq!(left_out.len(), 20, "{left_out:#?}");
 }
 
 /// FCS converts an active pattern's expressions alike at every version the
