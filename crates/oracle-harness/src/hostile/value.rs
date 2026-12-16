@@ -551,9 +551,10 @@ mod tests {
         }
     }
 
-    /// Plain values: none, a word, and the text of a placeholder, which a
-    /// render that substitutes again would expand.
-    const PLAINS: &[&str] = &["", "Demo", "{}", "a;b"];
+    /// Plain values: none, a word, and ones holding the text of a
+    /// placeholder, which a render that substitutes into the plain value
+    /// would expand (`a{}b`; `{}` alone is its own expansion).
+    const PLAINS: &[&str] = &["", "Demo", "{}", "a{}b", "a;b"];
 
     #[test]
     fn a_value_renders_around_the_plain_one() {
