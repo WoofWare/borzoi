@@ -20,8 +20,8 @@
 //! A generator (`common::edit_script`, shared with the inference differential)
 //! produces a fixed set of cross-referencing files and a sequence of edits
 //! (body tweaks, added/removed declarations, attribute and `[<AutoOpen>]`
-//! toggles, new union types, header-form changes, signature and
-//! extension-member edits). Each file sits at its own
+//! toggles, new union types, header-form changes, nested-module renames,
+//! signature and extension-member edits). Each file sits at its own
 //! path, with the qualified name of file that path and its header give it, so
 //! a headerless file has the implicit module the cold fold shadows. Each edit
 //! yields a new snapshot; the harness folds

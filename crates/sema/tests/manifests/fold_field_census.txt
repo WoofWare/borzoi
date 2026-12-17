@@ -6,7 +6,7 @@ DeclaresCoreAttributeAlias	killed by infer_incremental_diff
 ExportIndices	killed by resolve_incremental_diff, infer_incremental_diff
 ExtensionNames	killed by resolve_incremental_diff
 ItemCount	killed by resolve_incremental_diff, infer_incremental_diff
-OwnModuleSimpleNames	survived
+OwnModuleSimpleNames	killed by resolve_incremental_diff, infer_incremental_diff
 OwnTypeSimpleNames	survived
 PlacedTypes	killed by resolve_incremental_diff
 SigExports	killed by resolve_incremental_diff, infer_incremental_diff

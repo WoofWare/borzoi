@@ -41,6 +41,12 @@
 //! so in the signature, or hide and expose them in the signature alone; a
 //! body may call a `string` method of one of their names
 //! ([`Body::ExtCall`]).
+//!
+//! A file may hold a plain nested module ([`Decl::Module`]), which an edit
+//! renames after another file's union type, or back. A later file may read
+//! a case through its union's name, `U{id}.A{id}`, after opening the
+//! union's file ([`Body::OpenedCase`]): a module of the head's name
+//! anywhere in an earlier file is a namesake that reading must reckon with.
 
 use std::path::{Path, PathBuf};
 
@@ -121,6 +127,28 @@ pub enum Body {
     /// `"s".{name}()`, a call of the `string` method [`EXT_NAMES`] names by
     /// index, the name an extension member ([`Decl::Extension`]) may have.
     ExtCall(u32),
+    /// `U{id}.A{id}`, a case of file `file`'s union qualified by the
+    /// union's name, which the declaration it is the body of follows
+    /// `open M{file}` with ([`Body::open_line`]). A nested module named
+    /// `U{id}` ([`Decl::Module`]) in any file before the reader is a
+    /// namesake of the head.
+    OpenedCase { file: u32, id: u32 },
+}
+
+impl Body {
+    /// The `open` a declaration with this body writes before itself.
+    fn open_line(&self) -> Option<String> {
+        match self {
+            Body::OpenedCase { file, .. } => Some(format!("open M{file}\n")),
+            Body::Lit(_)
+            | Body::Ref { .. }
+            | Body::LetIn(_)
+            | Body::Other(_)
+            | Body::Case { .. }
+            | Body::Field
+            | Body::ExtCall(_) => None,
+        }
+    }
 }
 
 /// The names an extension member ([`Decl::Extension`]) and a call of one
@@ -159,7 +187,7 @@ fn value_type(body: &Body) -> Option<&'static str> {
         Body::Lit(_) | Body::LetIn(_) | Body::Field => Some("int"),
         Body::Other(n) => Some(OTHER_TYPES[*n as usize % OTHER_TYPES.len()]),
         Body::ExtCall(_) => Some("string"),
-        Body::Ref { .. } | Body::Case { .. } => None,
+        Body::Ref { .. } | Body::Case { .. } | Body::OpenedCase { .. } => None,
     }
 }
 
@@ -220,6 +248,18 @@ pub enum Decl {
     /// ([`AbbrevTarget`]). Edits switch the target, which leaves the type's
     /// path and arity as they were.
     Abbrev { id: u32, target: AbbrevTarget },
+    /// `module {name} =` holding `let inner = 0`, a plain nested module,
+    /// named `N{id}` or, with `named_after`, `U{k}`: the name of union `k`
+    /// of another file (or of no union, once an edit removes it). Edits
+    /// rename it between those names, which in a headerless file changes
+    /// only the module names the file declares, and a later `U{k}.A{k}`
+    /// ([`Body::OpenedCase`]) reads that. The
+    /// generator keeps the names distinct but for this one collision, by
+    /// design: union ids are unique across the project ([`Names::union`]),
+    /// so `U{k}` names exactly one union type; a module never takes the name
+    /// of a union of its own file, so no scope holds both; and no two
+    /// modules of a file share a name. A signature leaves the module out.
+    Module { id: u32, named_after: Option<u32> },
 }
 
 /// The attribute type a [`Decl::Abbrev`] abbreviates, each of which tells a
@@ -258,6 +298,7 @@ impl Decl {
             Decl::Union { id, .. } => format!("U{id}"),
             Decl::Extension { id, .. } => format!("X{id}"),
             Decl::Abbrev { id, .. } => format!("T{id}"),
+            Decl::Module { id, .. } => format!("N{id}"),
         }
     }
 
@@ -293,7 +334,16 @@ impl Decl {
                 ))
             }
             Decl::Abbrev { id, target } => Some(abbrev_text(*id, *target)),
+            Decl::Module { .. } => None,
         }
+    }
+}
+
+/// The name [`Decl::Module`] is written with.
+fn module_name(id: u32, named_after: Option<u32>) -> String {
+    match named_after {
+        Some(k) => format!("U{k}"),
+        None => format!("N{id}"),
     }
 }
 
@@ -564,7 +614,8 @@ impl File {
                 Decl::Union { .. }
                 | Decl::Record { .. }
                 | Decl::Extension { .. }
-                | Decl::Abbrev { .. } => None,
+                | Decl::Abbrev { .. }
+                | Decl::Module { .. } => None,
             })
             .collect()
     }
@@ -600,12 +651,18 @@ impl File {
         for decl in &self.decls {
             match decl {
                 Decl::Val { name, attr, body } => {
+                    if let Some(open) = body.open_line() {
+                        out.push_str(&format!("{pad}{open}"));
+                    }
                     if *attr {
                         out.push_str(&format!("{pad}[<System.Obsolete>]\n"));
                     }
                     out.push_str(&format!("{pad}let {name} = {}\n", render_body(body, None)));
                 }
                 Decl::Func { name, param, body } => {
+                    if let Some(open) = body.open_line() {
+                        out.push_str(&format!("{pad}{open}"));
+                    }
                     let px = match param {
                         Some(id) => format!("(px : R{id})"),
                         None => "px".to_string(),
@@ -648,6 +705,12 @@ impl File {
                 Decl::Abbrev { id, target } => {
                     out.push_str(&format!("{pad}{}", abbrev_text(*id, *target)));
                 }
+                Decl::Module { id, named_after } => {
+                    out.push_str(&format!(
+                        "{pad}module {} =\n{pad}    let inner = 0\n",
+                        module_name(*id, *named_after)
+                    ));
+                }
             }
         }
         if self.auto_open {
@@ -667,6 +730,25 @@ impl File {
             .iter()
             .filter_map(|d| match d {
                 Decl::Union { id, .. } => Some(*id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The unions this file reads a case of through the union's name
+    /// ([`Body::OpenedCase`]), the pool a nested module's rename prefers.
+    fn opened_case_reads(&self) -> Vec<u32> {
+        self.decls
+            .iter()
+            .filter_map(|d| match d {
+                Decl::Val {
+                    body: Body::OpenedCase { id, .. },
+                    ..
+                }
+                | Decl::Func {
+                    body: Body::OpenedCase { id, .. },
+                    ..
+                } => Some(*id),
                 _ => None,
             })
             .collect()
@@ -700,6 +782,7 @@ fn render_body(body: &Body, func: Option<Option<u32>>) -> String {
             None => "0".to_string(),
         },
         Body::ExtCall(n) => format!("\"s\".{}()", ext_name(*n)),
+        Body::OpenedCase { id, .. } => format!("U{id}.A{id}"),
     }
 }
 
@@ -803,12 +886,14 @@ enum Mix {
     /// Every file is `module M{uid}` or `namespace Lib`, and edits change
     /// declarations and bodies.
     Declarations,
-    /// A file starts in any [`Header`] form; three edits in four change a
-    /// file's header, delete all its declarations, or add a value reading an
-    /// earlier file's module name, the rest are [`Mix::Declarations`]'s; and
-    /// a body may name a value no file declares, `M{file}.absent`. Projects
-    /// are smaller and scripts longer, so that those edits land on the same
-    /// file more often.
+    /// A file starts in any [`Header`] form, and may hold a nested module
+    /// ([`Decl::Module`]); three edits in four change a file's header,
+    /// delete all its declarations, add a value reading an earlier file's
+    /// module name, or rename a nested module, the rest are
+    /// [`Mix::Declarations`]'s; and a body may name a value no file
+    /// declares, `M{file}.absent`, or read a case through its union's name
+    /// past an `open` ([`Body::OpenedCase`]). Projects are smaller and
+    /// scripts longer, so that those edits land on the same file more often.
     Headers,
     /// A file starts in any [`Header`] form, and each has a signature or
     /// not; a file may declare extension members, and a body may call a
@@ -900,7 +985,10 @@ fn initial_file(t: &mut Tape, mix: Mix, names: &mut Names, uid: u32, earlier: &[
 }
 
 fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: &[Decl]) -> Decl {
-    let arms = if mix == Mix::Signatures { 6 } else { 5 };
+    let arms = match mix {
+        Mix::Declarations => 5,
+        Mix::Headers | Mix::Signatures => 6,
+    };
     match t.choice(arms) {
         0 => Decl::Val {
             name: names.value(),
@@ -925,6 +1013,10 @@ fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: 
         4 => Decl::Abbrev {
             id: names.union(),
             target: ABBREV_TARGETS[t.choice(ABBREV_TARGETS.len())],
+        },
+        5 if mix == Mix::Headers => Decl::Module {
+            id: names.union(),
+            named_after: None,
         },
         _ => gen_extension(t, names, decls).unwrap_or_else(|| Decl::Union {
             id: names.union(),
@@ -978,7 +1070,9 @@ fn gen_param(t: &mut Tape, earlier: &[Item]) -> Option<u32> {
 /// right). Under [`Mix::Headers`] a reference may also name a value no
 /// earlier file declares, `M{file}.absent`, which reads `M{file}` however
 /// that file declares it: as a project module, as the implicit module of a
-/// headerless file, or not at all. Under [`Mix::Signatures`] it may call a
+/// headerless file, or not at all; and a case is read, as often as not,
+/// through its union's name past an `open` of its file
+/// ([`Body::OpenedCase`]). Under [`Mix::Signatures`] it may call a
 /// method an extension member may be named ([`Body::ExtCall`]), or name
 /// [`SCREENED_NAME`] under an earlier file's module, `M{file}.Text`, which
 /// no file declares and which that file's signature may spell
@@ -999,7 +1093,11 @@ fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
         }
         2 if !cases.is_empty() => {
             let (file, id) = cases[t.choice(cases.len())];
-            Body::Case { file, id }
+            if mix == Mix::Headers && t.flip() {
+                Body::OpenedCase { file, id }
+            } else {
+                Body::Case { file, id }
+            }
         }
         3 => Body::Other(t.choice(OTHER_SHAPES.len()) as u32),
         4 => Body::Field,
@@ -1048,11 +1146,11 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         Item::Impl(_) => picked,
         Item::Sig(_) => picked + 1,
     };
-    // Arms 0 to 12 are every mix's; 13 to 16, [`Mix::Headers`]'s own; 17 to
-    // 25, [`Mix::Signatures`]'s.
+    // Arms 0 to 12 are every mix's; 13 to 17, [`Mix::Headers`]'s own; 18 to
+    // 26, [`Mix::Signatures`]'s.
     let arm = match mix {
-        Mix::Headers if t.choice(4) != 0 => 13 + t.choice(4),
-        Mix::Signatures if t.choice(4) != 0 => 17 + t.choice(9),
+        Mix::Headers if t.choice(4) != 0 => 13 + t.choice(5),
+        Mix::Signatures if t.choice(4) != 0 => 18 + t.choice(9),
         Mix::Declarations | Mix::Headers | Mix::Signatures => t.choice(13),
     };
     let signatures: Vec<usize> = (0..items.len())
@@ -1079,7 +1177,8 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                     Decl::Union { .. }
                     | Decl::Record { .. }
                     | Decl::Extension { .. }
-                    | Decl::Abbrev { .. } => {}
+                    | Decl::Abbrev { .. }
+                    | Decl::Module { .. } => {}
                 }
             }
         }
@@ -1211,20 +1310,86 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             f.decls.clear();
             f.auto_open = false;
         }
-        // Read an earlier file's module name: a value whose body names a
-        // value no file declares under it.
+        // Read an earlier file: a value whose body names a value no file
+        // declares under its module name, or, as the tape says when an
+        // earlier file declares a union, one of its cases through the
+        // union's name past an `open` of that file.
         16 => {
             let earlier: Vec<u32> = files_of(&items[..fi]).map(|f| f.uid).collect();
-            if !earlier.is_empty() {
-                let file = earlier[t.choice(earlier.len())];
+            let cases: Vec<(u32, u32)> = files_of(&items[..fi])
+                .flat_map(|f| f.union_ids().into_iter().map(move |id| (f.uid, id)))
+                .collect();
+            let body = if !cases.is_empty() && t.flip() {
+                let (file, id) = cases[t.choice(cases.len())];
+                Some(Body::OpenedCase { file, id })
+            } else {
+                (!earlier.is_empty()).then(|| Body::Ref {
+                    file: earlier[t.choice(earlier.len())],
+                    name: "absent".to_string(),
+                })
+            };
+            if let Some(body) = body {
                 file_at(items, fi).decls.push(Decl::Val {
                     name: names.value(),
                     attr: false,
-                    body: Body::Ref {
-                        file,
-                        name: "absent".to_string(),
-                    },
+                    body,
                 });
+            }
+        }
+        // Rename one of the project's nested modules after a union of
+        // another file, one a later file reads through its name if there is
+        // such, or back to its own name: in a headerless file, only the
+        // module names the file declares change. The new name is one no
+        // other module of the file has ([`Decl::Module`]).
+        17 => {
+            let modules: Vec<(usize, usize)> = (0..items.len())
+                .filter_map(|i| items[i].file().map(|f| (i, f)))
+                .flat_map(|(i, f)| {
+                    decl_positions(f, |d| matches!(d, Decl::Module { .. }))
+                        .into_iter()
+                        .map(move |di| (i, di))
+                })
+                .collect();
+            if !modules.is_empty() {
+                let (mi, di) = modules[t.choice(modules.len())];
+                let unions: Vec<u32> = items
+                    .iter()
+                    .enumerate()
+                    .filter(|&(i, _)| i != mi)
+                    .filter_map(|(_, item)| item.file())
+                    .flat_map(File::union_ids)
+                    .collect();
+                let read_later: Vec<u32> = files_of(&items[mi + 1..])
+                    .flat_map(File::opened_case_reads)
+                    .filter(|id| unions.contains(id))
+                    .collect();
+                let targets = if read_later.is_empty() {
+                    unions
+                } else {
+                    read_later
+                };
+                let f = file_at(items, mi);
+                let Decl::Module { id, .. } = f.decls[di] else {
+                    unreachable!("position {di} holds a module")
+                };
+                let taken: Vec<String> = f
+                    .decls
+                    .iter()
+                    .filter_map(|d| match d {
+                        Decl::Module { id, named_after } => Some(module_name(*id, *named_after)),
+                        _ => None,
+                    })
+                    .collect();
+                let others: Vec<Option<u32>> = std::iter::once(None)
+                    .chain(targets.into_iter().map(Some))
+                    .filter(|&n| !taken.contains(&module_name(id, n)))
+                    .collect();
+                if !others.is_empty() {
+                    let new_name = others[t.choice(others.len())];
+                    if let Decl::Module { named_after, .. } = &mut f.decls[di] {
+                        *named_after = new_name;
+                    }
+                }
             }
         }
         // Edit a signature alone: hide a declaration it shows or show one it
@@ -1232,7 +1397,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         // order), move what it shows (one more or fewer blank line before
         // it), pair it with its file or unpair it, or add or drop its
         // trailing `open` (the same declarations, a different screen).
-        17..=21 if !signatures.is_empty() => {
+        18..=22 if !signatures.is_empty() => {
             let si = signatures[t.choice(signatures.len())];
             let showable: Vec<String> = match &items[si + 1] {
                 Item::Impl(file) => file
@@ -1247,7 +1412,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                 unreachable!("item {si} is a signature")
             };
             match arm {
-                17 => {
+                18 => {
                     if !showable.is_empty() {
                         let key = &showable[t.choice(showable.len())];
                         match sig.hidden.iter().position(|h| h == key) {
@@ -1258,16 +1423,16 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                         }
                     }
                 }
-                18 => sig.rotate += 1,
-                19 => sig.pad = (sig.pad + 1) % 3,
-                20 => sig.paired = !sig.paired,
+                19 => sig.rotate += 1,
+                20 => sig.pad = (sig.pad + 1) % 3,
+                21 => sig.paired = !sig.paired,
                 _ => sig.trailing_open = !sig.trailing_open,
             }
         }
         // A signature edit in a project with no signature does nothing.
-        17..=21 => {}
+        18..=22 => {}
         // Add an extension member, of a name the file's others do not have.
-        22 => {
+        23 => {
             let f = file_at(items, fi);
             if let Some(extension) = gen_extension(t, names, &f.decls) {
                 f.decls.push(extension);
@@ -1275,7 +1440,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // Rename an extension member to a name the file's others do not
         // have.
-        23 => {
+        24 => {
             let f = file_at(items, fi);
             let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
             let free = free_ext_names(&f.decls);
@@ -1288,7 +1453,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             }
         }
         // Remove an extension member.
-        24 => {
+        25 => {
             let f = file_at(items, fi);
             let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
             if !extensions.is_empty() {
@@ -1298,7 +1463,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // Swap whether two extension members are static, where one is and
         // the other is not: the file's text keeps its tokens.
-        25 => {
+        26 => {
             let f = file_at(items, fi);
             let statics = decl_positions(f, |d| {
                 matches!(
