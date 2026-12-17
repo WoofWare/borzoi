@@ -31,6 +31,20 @@ type Swapped =
         with get () = r.V
         and set (_: int) = ()
 
+    /// Not renamed, with a setter and no getter.
+    member r.Sunk
+        with set (_: int) = ()
+
+    /// Not renamed: the getter `get_Mixed` of the IL property `Mixed`.
+    member r.Mixed = r.V
+
+    /// Compiled into the IL property `Mixed` beside `Mixed`'s own getter, so
+    /// that property's getter (`get_Mixed`) names it and its setter
+    /// (`set_Other`) names another.
+    [<CompiledName("Mixed")>]
+    member r.Other
+        with set (_: int) = ()
+
 /// A union with a renamed member property.
 type Coin =
     | Heads
