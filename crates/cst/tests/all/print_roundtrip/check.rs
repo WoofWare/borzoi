@@ -102,13 +102,20 @@ pub fn check_errors<V: Version>(
     files: &[ImplFile<V>],
     lang: LanguageVersion,
 ) -> Vec<Vec<(i64, String)>> {
-    let chunks: Vec<&[ImplFile<V>]> = files.chunks(CHECK_CHUNK).collect();
+    let printed: Vec<String> = files.iter().map(print_impl_file).collect();
+    check_text_errors(&printed, lang)
+}
+
+/// The errors FCS's checker reports at `lang` in each of `texts`, in order:
+/// [`check_errors`] for text that is no tree's printing. Each is an anonymous
+/// module's declarations, checked as a tree's printing is.
+pub fn check_text_errors(texts: &[String], lang: LanguageVersion) -> Vec<Vec<(i64, String)>> {
+    let chunks: Vec<&[String]> = texts.chunks(CHECK_CHUNK).collect();
     par_map(chunks.len(), |n| {
         let mut source = String::from(PRELUDE);
         let mut starts = Vec::new();
-        let mut printed = Vec::new();
-        for (i, file) in chunks[n].iter().enumerate() {
-            let text = print_impl_file(file);
+        let printed = chunks[n];
+        for (i, text) in printed.iter().enumerate() {
             starts.push(source.lines().count() + 1);
             source.push_str(&format!("module M{i} =\n"));
             for line in text.lines() {
@@ -116,7 +123,6 @@ pub fn check_errors<V: Version>(
                 source.push_str(line);
                 source.push('\n');
             }
-            printed.push(text);
         }
         let mut tmp = tempfile::Builder::new()
             .prefix("Checked")
