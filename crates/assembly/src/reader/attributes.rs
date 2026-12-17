@@ -328,7 +328,13 @@ pub(crate) fn decode_member_ref_attribute(
             .map_or_else(|| unnamed.clone(), |t| t.name.clone()),
         TypeScope::Definition(_) => unnamed.clone(),
     };
-    let decoded = decode_blob(raw.blob.bytes(), &sig.param_types, owner.clone(), &resolve, widths);
+    let decoded = decode_blob(
+        raw.blob.bytes(),
+        &sig.param_types,
+        owner.clone(),
+        &resolve,
+        widths,
+    );
     Ok(MemberRefAttribute {
         owner,
         owner_scope,
