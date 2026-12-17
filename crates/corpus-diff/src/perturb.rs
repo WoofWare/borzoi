@@ -302,6 +302,8 @@ mod tests {
         ("let l = \"\"\"%d ab\"\"\"", "let l = \"\"\"%d ab\"\"\""),
         ("let m = \"\"\"a\\b\"\"\"", "let m = \"\"\"a\\b\"\"\""),
         ("#load \"helper.fs\"", "#load \"helper.fs\""),
+        ("#load @\"helper.fs\"", "#load @\"helper.fs\""),
+        ("#load \"\"\"helper.fs\"\"\"", "#load \"\"\"helper.fs\"\"\""),
         ("/// the doc", "/// the doc"),
         ("let b = \"abc\"B", "let b = \"abc\"B"),
         ("let c = $\"ab {x} cd\"", "let c = $\"ab {x} cd\""),
@@ -334,9 +336,11 @@ mod tests {
     /// - the copy is `want`, and appending puts [`appended_module`] after it,
     ///   `appended_at` where it starts, and makes a copy whose last
     ///   declaration is that module ([`ends_in_the_appended_module`]);
-    /// - each edit replaces a run of ASCII letters, in order, without overlap;
-    /// - [`Perturbed::map`] takes every offset outside an edit to the byte
-    ///   that holds what the original held there;
+    /// - each edit replaces a whole run of ASCII letters (no letter either
+    ///   side of it), in order, without overlap;
+    /// - [`Perturbed::map`] takes every byte offset outside an edit to where
+    ///   splicing the edits into the original puts it, and that byte holds
+    ///   what the original held there;
     /// - [`Perturbed::substituted_before_on_line`] holds exactly where an edit
     ///   ends at or before the offset with no line break between its start and
     ///   the offset.
@@ -367,7 +371,40 @@ mod tests {
                 replaced
             );
             prop_assert_eq!(&edit.with, &substitute_run(edit.len));
-            previous_end = edit.at + edit.len;
+            let end = edit.at + edit.len;
+            let letter = |at: usize| src.as_bytes().get(at).is_some_and(u8::is_ascii_alphabetic);
+            prop_assert!(
+                !(edit.at > 0 && letter(edit.at - 1)) && !letter(end),
+                "{:?} is part of a longer run in {:?}",
+                edit,
+                src
+            );
+            previous_end = end;
+        }
+
+        // Splice the edits into the original, noting where each original
+        // byte offset lands: every offset outside an edit, its start and end
+        // included.
+        let mut spliced = String::new();
+        let mut lands: Vec<Option<usize>> = vec![None; src.len() + 1];
+        let mut copied = 0;
+        for edit in &p.edits {
+            for (offset, land) in lands.iter_mut().enumerate().take(edit.at + 1).skip(copied) {
+                *land = Some(spliced.len() + offset - copied);
+            }
+            spliced.push_str(&src[copied..edit.at]);
+            spliced.push_str(&edit.with);
+            copied = edit.at + edit.len;
+        }
+        for (offset, land) in lands.iter_mut().enumerate().skip(copied) {
+            *land = Some(spliced.len() + offset - copied);
+        }
+        spliced.push_str(&src[copied..]);
+        prop_assert_eq!(&spliced, want);
+        for (offset, land) in lands.iter().enumerate() {
+            if let Some(land) = *land {
+                prop_assert_eq!(p.map(offset), land, "{:?} at {}", src, offset);
+            }
         }
 
         for offset in 0..=src.len() {
@@ -378,6 +415,7 @@ mod tests {
                 .edits
                 .iter()
                 .any(|edit| edit.at < offset && offset < edit.at + edit.len);
+            prop_assert_eq!(lands[offset].is_none(), inside);
             if !inside {
                 // The original from `offset` to the next edit is in the copy
                 // from `map(offset)`, followed by that edit's replacement.
@@ -418,8 +456,8 @@ mod tests {
     /// `text`, a copy with module `index` appended at `at`, parses without
     /// error, and its suffix is that module's declaration and nothing else:
     /// one nested module, opening a line at the suffix's first non-blank
-    /// byte, ending at the copy's last, and declaring every `let` the
-    /// suffix holds.
+    /// byte, ending at the copy's last, holding no module of its own, and
+    /// declaring every `let` the suffix holds.
     fn ends_in_the_appended_module(
         text: &str,
         at: usize,
@@ -440,6 +478,11 @@ mod tests {
         let header = format!("module ``Perturbed𝔸{index}`` =");
         prop_assert!(declared.starts_with(&header), "{:?}", declared);
         prop_assert_eq!(declared.trim_end(), text[opens..].trim_end());
+        let modules = module
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::NESTED_MODULE_DECL)
+            .count();
+        prop_assert_eq!(modules, 1, "{:?}", declared);
         let lets = |s: &str| s.matches("let ").count();
         let nested_lets = module
             .descendants()
