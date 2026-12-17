@@ -4,9 +4,9 @@
 //! of every source in a generated family. They exist to skip building a handle
 //! for an element the filter rejects, so the only thing they may change is
 //! cost: each yields what its composition yields, and asks its filter about
-//! the same kinds in the same order, between the same yields, so a filter that
-//! keeps state, or reads state its caller changes between items, sees no
-//! difference either.
+//! the same kinds in the same order, none before it is first asked for an
+//! item and each between the same yields, so a filter that keeps state, or
+//! reads state its caller changes between items, sees no difference either.
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_cst::syntax::{
@@ -24,20 +24,23 @@ const FILTERS: [(&str, KindFilter); 4] = [
     ("odd kinds", |k| k as u16 % 2 == 1),
 ];
 
-/// One step of a scan, in the order it happens: its filter asked about a
-/// kind, or an item handed back to the caller.
+/// One step of a scan, in the order it happens.
 #[derive(Debug, PartialEq)]
 enum Step<T> {
+    /// The scan's iterator was made, before it was asked for an item.
+    Made,
+    /// The scan's filter was asked about a kind.
     Asked(SyntaxKind),
+    /// The scan handed an item back to its caller.
     Yielded(T),
 }
 
 /// Every step of `run`, which scans with the filter it is handed (one that
-/// applies `keep`) and hands each item to the sink it is handed as soon as
-/// the scan yields it.
+/// applies `keep`) and records each other step in the sink it is handed as
+/// soon as it happens.
 fn trace<T>(
     keep: KindFilter,
-    run: impl FnOnce(&mut dyn FnMut(SyntaxKind) -> bool, &mut dyn FnMut(T)),
+    run: impl FnOnce(&mut dyn FnMut(SyntaxKind) -> bool, &mut dyn FnMut(Step<T>)),
 ) -> Vec<Step<T>> {
     let steps = std::cell::RefCell::new(Vec::new());
     run(
@@ -45,9 +48,15 @@ fn trace<T>(
             steps.borrow_mut().push(Step::Asked(kind));
             keep(kind)
         },
-        &mut |item| steps.borrow_mut().push(Step::Yielded(item)),
+        &mut |step| steps.borrow_mut().push(step),
     );
     steps.into_inner()
+}
+
+/// Record that `items` was made, then drain it into `out`.
+fn drain<T>(items: impl Iterator<Item = T>, out: &mut dyn FnMut(Step<T>)) {
+    out(Step::Made);
+    items.for_each(|item| out(Step::Yielded(item)));
 }
 
 fn typed<T: AstNode>(node: &SyntaxNode) {
@@ -82,11 +91,11 @@ fn check_source(src: &str, file_kind: FileKind) {
         for (name, keep) in FILTERS {
             let ctx = format!("{src:?}, {node:?}, {name}");
             assert_eq!(
-                trace(keep, |keep, out| node.descendants_where(keep).for_each(out)),
-                trace(keep, |keep, out| node
-                    .descendants()
-                    .filter(|n| keep(n.kind()))
-                    .for_each(out)),
+                trace(keep, |keep, out| drain(node.descendants_where(keep), out)),
+                trace(keep, |keep, out| drain(
+                    node.descendants().filter(|n| keep(n.kind())),
+                    out
+                )),
                 "{ctx}: descendants_where"
             );
             let tokens: Vec<SyntaxToken> = node
@@ -94,30 +103,30 @@ fn check_source(src: &str, file_kind: FileKind) {
                 .filter_map(NodeOrToken::into_token)
                 .collect();
             assert_eq!(
-                trace(keep, |keep, out| node.tokens_where(keep).for_each(out)),
-                trace(keep, |keep, out| tokens
-                    .iter()
-                    .filter(|t| keep(t.kind()))
-                    .cloned()
-                    .for_each(out)),
+                trace(keep, |keep, out| drain(node.tokens_where(keep), out)),
+                trace(keep, |keep, out| drain(
+                    tokens.iter().filter(|t| keep(t.kind())).cloned(),
+                    out
+                )),
                 "{ctx}: tokens_where"
             );
             assert_eq!(
-                trace(keep, |keep, out| out(node.first_token_where(keep))),
-                trace(keep, |keep, out| out(tokens
-                    .iter()
-                    .find(|t| keep(t.kind()))
-                    .cloned())),
+                trace(keep, |keep, out| out(Step::Yielded(
+                    node.first_token_where(keep)
+                ))),
+                trace(keep, |keep, out| out(Step::Yielded(
+                    tokens.iter().find(|t| keep(t.kind())).cloned()
+                ))),
                 "{ctx}: first_token_where"
             );
             // The search from the end: the last token's kind is asked first.
             assert_eq!(
-                trace(keep, |keep, out| out(node.last_token_where(keep))),
-                trace(keep, |keep, out| out(tokens
-                    .iter()
-                    .rev()
-                    .find(|t| keep(t.kind()))
-                    .cloned())),
+                trace(keep, |keep, out| out(Step::Yielded(
+                    node.last_token_where(keep)
+                ))),
+                trace(keep, |keep, out| out(Step::Yielded(
+                    tokens.iter().rev().find(|t| keep(t.kind())).cloned()
+                ))),
                 "{ctx}: last_token_where"
             );
         }
