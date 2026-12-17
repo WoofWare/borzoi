@@ -27,7 +27,13 @@ must report no error. That generator keeps out only what the checker refuses
 for name resolution's or inference's reasons, so an error it finds is a hole
 in the types or a printer bug, and each draw is capped in filter
 rejections, so a filter that cannot pass fails naming itself rather than
-spinning. A computation expression's body takes the context it sits in (a
+spinning. Five of the spellings the printer writes bare are ones whose
+parentheses only the checker reads, so only that generator's files hold
+them to FCS (`print_roundtrip::reach`): each one's shape is held to the
+checker's two readings on a file of its own at every version, and a test
+per spelling says at which versions the default run draws a file holding
+the shape. Where it draws none, which the test pins, the ordinary suite
+does not hold the spelling to the checker. A computation expression's body takes the context it sits in (a
 builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the
 whole tree at every version, from exhaustive tables of keywords, short

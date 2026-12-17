@@ -236,7 +236,7 @@ pub fn prelude_scope() -> Scope {
 }
 
 /// Binder names: plain, quoted, primed, and the prelude's own, shadowing it.
-const BINDERS: &[&str] = &[
+pub const BINDERS: &[&str] = &[
     "x", "y", "p", "q", "x'", "a b", "val", "c", "t", "rec'", "Item", "Item2", "Data0",
 ];
 
@@ -246,7 +246,7 @@ const BINDERS: &[&str] = &[
 /// case may be named but which then shadow `[]` and `::`. None is a value's
 /// name ([`BINDERS`], [`prelude_scope`]), as a value shadows a module of its
 /// name in a dotted path, which the scope does not follow.
-const TYPE_NAMES: &[&str] = &[
+pub const TYPE_NAMES: &[&str] = &[
     "T", "U", "E", "N", "Q", "t1", "type", "Ä", "Tags", "A.B", "IsT", "IsQ",
 ];
 
@@ -3688,7 +3688,7 @@ fn every_drawn_or_pattern_has_sides_binding_alike() {
 
 /// The typed checks: each version's trees, drawn from a fixed seed, and a deep
 /// twin from a fresh one.
-mod run {
+pub mod run {
     use std::collections::BTreeSet;
 
     use borzoi_print::print_impl_file;
@@ -3824,6 +3824,19 @@ mod run {
         }
     }
 
+    /// The seed and the size of `every_typed_file_checks`, the run of each
+    /// version that the ordinary suite grades.
+    const DEFAULT_SEED: u64 = 1;
+    const DEFAULT_CASES: usize = 128;
+
+    /// The files `every_typed_file_checks` grades at `V` when no variable
+    /// overrides its seed or its size, in order.
+    pub fn default_files<V: Version>() -> Vec<ImplFile<V>> {
+        (0..DEFAULT_CASES)
+            .map(|i| tree::<V>(DEFAULT_SEED, i).current())
+            .collect()
+    }
+
     /// How many trees are drawn and checked at a time: only a batch's trees
     /// are alive at once, and a failure is drawn again to shrink.
     const BATCH: usize = 256;
@@ -3900,13 +3913,17 @@ mod run {
     }
 
     macro_rules! per_version {
-        ($($module:ident: $version:ty;)*) => {$(
+        ($($module:ident: $version:ty;)*) => {
+            /// The versions the checks run at, in order.
+            pub const LANGUAGES: &[LanguageVersion] = &[$(<$version as Version>::LANGUAGE),*];
+
+            $(
             mod $module {
                 use super::*;
 
                 #[test]
                 fn every_typed_file_checks() {
-                    let out = failures::<$version>(cases(128), seed(1));
+                    let out = failures::<$version>(cases(DEFAULT_CASES), seed(DEFAULT_SEED));
                     assert!(out.is_empty(), "{}", out.join("\n\n"));
                 }
 
@@ -3921,7 +3938,8 @@ mod run {
                     assert!(out.is_empty(), "{}", out.join("\n\n"));
                 }
             }
-        )*};
+            )*
+        };
     }
 
     per_version! {
