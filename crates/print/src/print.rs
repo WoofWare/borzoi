@@ -2335,8 +2335,9 @@ mod tests {
     }
 
     /// An element is taken to print on one line when the printer can tell so
-    /// from 64 nodes: a tuple of 63 names shares its line, and one of 64,
-    /// though it prints on one line too, does not.
+    /// from 64 nodes: a tuple of 63 names shares its line with the names on
+    /// either side of it, and one of 64, though it prints on one line too,
+    /// starts a line of its own and so does the name after it.
     #[test]
     fn an_element_of_more_than_64_nodes_starts_a_line() {
         for (names, shares) in [(63, true), (64, false)] {
@@ -2344,8 +2345,8 @@ mod tests {
                 Vec2::from_vec((0..names).map(|_| name("a")).collect()).expect("two or more"),
             );
             let literal = Expr::List(Some(Box::new(ListBody::Elements(Vec1::new(
-                tuple,
-                vec![name("b")],
+                name("b"),
+                vec![tuple, name("c")],
             )))));
             let tuple_text = format!("({})", vec!["(a)"; names].join(", "));
             let separator = if shares {
@@ -2355,7 +2356,7 @@ mod tests {
             };
             assert_eq!(
                 let_x(literal),
-                format!("let x = ([{tuple_text}{separator}(b)])\n"),
+                format!("let x = ([(b){separator}{tuple_text}{separator}(c)])\n"),
                 "{names} names"
             );
         }
