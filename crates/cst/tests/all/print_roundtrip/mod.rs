@@ -29,6 +29,7 @@ mod check;
 mod compiled_name;
 mod corpus;
 mod duplicates;
+mod expr_args;
 mod fantomas;
 mod gates;
 mod generate;

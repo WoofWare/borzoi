@@ -422,7 +422,7 @@ const DOMAIN_DEEP_SIZE: usize = 5;
 /// The most nodes a `let!`'s patterns FCS checks hold in all.
 const DOMAIN_LET_BANG_SIZE: usize = 4;
 
-fn alias_gate() -> <DefaultVersion as Version>::NonVariablePatternsToRightOfAsPatterns {
+pub(super) fn alias_gate() -> <DefaultVersion as Version>::NonVariablePatternsToRightOfAsPatterns {
     <DefaultVersion as Version>::NonVariablePatternsToRightOfAsPatterns::WITNESS
         .expect("F# 6 at the default version")
 }
@@ -1026,7 +1026,7 @@ pub(super) fn render(p: &P) -> String {
 /// `y` are values those expressions name. `U`'s cases `A` and `B` and the
 /// literals `Lit` and `Ā` are what names not leading with a lower-case
 /// letter resolve to.
-const PRELUDE: &str = "type O<'a> = | One of 'a
+pub(super) const PRELUDE: &str = "type O<'a> = | One of 'a
 type R<'a, 'b> = { a : 'a; b : 'b }
 type U = | A | B
 [<Literal>]
@@ -1056,7 +1056,7 @@ pub(super) const TYPE: &str = "⟨t⟩";
 
 /// A site holding one pattern, [`HOLE`], in a declaration named `{g}`, and
 /// the type its pattern matches, if the site fixes one.
-const SITES: &[(&str, &str, Option<Ty>)] = &[
+pub(super) const SITES: &[(&str, &str, Option<Ty>)] = &[
     (
         "module let",
         "module M{g} =\n    let (⟨h⟩) = (failwith \"\" : ⟨t⟩)",
@@ -1266,14 +1266,14 @@ fn cells() -> Vec<Cell> {
 
 /// The tree's verdict on `text`: whether the strict lowering admits it, or
 /// the decline it gives.
-fn tree_verdict(text: &str) -> Result<(), Decline> {
+pub(super) fn tree_verdict(text: &str) -> Result<(), Decline> {
     let parse = borzoi_cst::parser::parse(text);
     assert!(parse.errors.is_empty(), "{text:?}: {:?}", parse.errors);
     lower_file_strict::<DefaultVersion>(&normalise_parse(&parse)).map(|_| ())
 }
 
 /// How many cells one checked file holds.
-const CELLS_PER_FILE: usize = 300;
+pub(super) const CELLS_PER_FILE: usize = 300;
 
 /// FCS's error codes for each of `texts`, checked as one file after the
 /// prelude.
@@ -1284,7 +1284,17 @@ fn fcs_codes(texts: &[String]) -> Vec<Vec<i64>> {
 /// FCS's error codes for each of `texts`, checked at `lang` as one file
 /// after the prelude.
 fn fcs_codes_at(texts: &[String], lang: LanguageVersion) -> Vec<Vec<i64>> {
-    let mut source = format!("module M\n{PRELUDE}");
+    fcs_codes_under(PRELUDE, texts, lang)
+}
+
+/// FCS's error codes for each of `texts`, checked at `lang` as one file
+/// after `prelude`.
+pub(super) fn fcs_codes_under(
+    prelude: &str,
+    texts: &[String],
+    lang: LanguageVersion,
+) -> Vec<Vec<i64>> {
+    let mut source = format!("module M\n{prelude}");
     let mut lines = source.lines().count() as u64;
     let mut ranges = Vec::new();
     for (i, text) in texts.iter().enumerate() {
@@ -2082,7 +2092,7 @@ const DOMAIN_PARAMS_SIZE: usize = 4;
 
 /// A site holding parameters, [`HOLE`], in a declaration named `{g}`, as
 /// the first in its declaration to draw a generated name.
-const PARAM_SITES: &[(&str, &str)] = &[
+pub(super) const PARAM_SITES: &[(&str, &str)] = &[
     ("module function", "let {g} ⟨h⟩ = 0"),
     ("local function", "let {g} () =\n    let f ⟨h⟩ = 0\n    0"),
     ("lambda", "let {g} = fun ⟨h⟩ -> 0"),
