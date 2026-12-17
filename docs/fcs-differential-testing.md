@@ -118,7 +118,8 @@ check-then-open race (#1087); the "Files that are not regular" block in
 A request below F# 8.0 — the current FCS's support floor, below which it no
 longer behaves as the older compilers did because it deleted the features
 introduced there — goes to a second oracle, `tools/fcs-dump-legacy`: a frozen
-copy on FCS 43.12.204, never edited, built and spawned only when such a request
+copy on FCS 43.12.204, whose packages never move and which carries only the
+modes sent below the floor, built and spawned only when such a request
 arrives (`BORZOI_FCS_DUMP_LEGACY` names a prebuilt one). The cst harness routes
 to it (`crates/cst/tests/all/common/oracle.rs`), and so does sema's for a check
 pinned below the floor (`infer_legality_pin_diff`), on fixtures and grids, never

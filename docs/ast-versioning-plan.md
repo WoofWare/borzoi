@@ -635,7 +635,10 @@ compiler that deleted a case behaves below the floor as if the feature were
 always on, so a retired gate needs an oracle from before the deletion. The
 current FCS (`tools/fcs-dump`, 43.13.101) grades every version at or above
 the floor. A frozen `tools/fcs-dump-legacy` on FCS 43.12.204 grades every
-request below it, and is never edited: below the floor every parse reaches a
+request below it. Its packages never move, and it carries only the modes sent
+below the floor (`ast`, `ast-batch`, `tokens-lexfilter-internal-batch`, and
+`file-batch`'s `types`, `binder-types`, `parse-errors` and
+`check-diagnostics`). Below the floor every parse reaches a
 retired gate, since the retired `RelaxWhitespace`, `RelaxWhitespace2` and
 `StrictIndentation` rows decide the offside rule of every file. The cst
 harness routes a request by its version (`tests/all/common/oracle.rs`), as
