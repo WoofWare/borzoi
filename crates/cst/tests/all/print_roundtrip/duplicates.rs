@@ -717,7 +717,7 @@ fn attribute_target() -> impl Strategy<Value = &'static str> {
 }
 
 /// `[<name(param = arg)>]`
-fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribute<V> {
+pub(super) fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribute<V> {
     Attribute {
         name: LongIdent::single(ident(name)),
         args: AttributeArgs::List(Args::Named {
@@ -748,7 +748,7 @@ fn value_attributes<V: Version>() -> impl Strategy<Value = Vec<Attribute<V>>> {
     ]
 }
 
-fn module_suffix_flags<V: Version>() -> Expr<V> {
+pub(super) fn module_suffix_flags<V: Version>() -> Expr<V> {
     Expr::Name(LongIdent(Vec1::new(
         ident("CompilationRepresentationFlags"),
         vec![ident("ModuleSuffix")],

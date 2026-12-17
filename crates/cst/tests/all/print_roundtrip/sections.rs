@@ -31,8 +31,10 @@
 //! The cells ([`cells`]) are files of one, two and three sections, each
 //! section a name, whether it is recursive, and what it declares
 //! ([`Contents`]: nothing, `()`, each kind of the in-list table that a
-//! namespace takes, [`super::duplicates::kinds`], and a type beside a
-//! module of its name). Two sections take each of [`NAME_PAIRS`], every
+//! namespace takes, [`super::duplicates::kinds`], a type beside a module of
+//! its name, and the attributes that name a type or suffix a module passed
+//! their argument by name, beside one of each that does neither and that
+//! the tree cannot tell from them). Two sections take each of [`NAME_PAIRS`], every
 //! pair of recursive flags, and every pair of contents, but that a section
 //! which is in the cell for its namespace's name takes one of
 //! [`NAMESAKE_CONTENTS`]; one section takes every name; three take every
@@ -61,7 +63,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use borzoi_print::names::{EntityPath, LongIdent};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Attribute, AttributeArgs, Const, Expr, ImplFile, ModuleBody, ModuleDecl, Namespace,
+    Args, Attribute, AttributeArgs, Const, Expr, ImplFile, ModuleBody, ModuleDecl, Namespace,
     NamespaceName, RecDecls, TypeDefn, TypeRepr,
 };
 use borzoi_print::vec::Vec1;
@@ -73,8 +75,8 @@ use proptest::prelude::*;
 
 use super::check::check_standalone_errors;
 use super::duplicates::{
-    entity, exception, ident, int, kinds, list_of_a, module, module_suffix, string_attribute,
-    types, union,
+    entity, exception, ident, int, kinds, list_of_a, module, module_suffix, module_suffix_flags,
+    named_attribute, string_attribute, types, union,
 };
 use super::one_list;
 use crate::common::par_map;
@@ -194,10 +196,26 @@ enum Contents {
     CompiledNameX,
     /// A type and a module of its name, which the type suffixes.
     UnionXAndModuleX,
+    /// `CompilationRepresentation` passed `ModuleSuffix` by name.
+    NamedSuffixedModuleX,
+    /// `CompilationRepresentation` passed flags that suffix nothing.
+    UnsuffixedModuleX,
+    /// `CompiledName` passed its name by name.
+    NamedCompiledNameX,
+    /// A type that `System.Obsolete`, which renames nothing, is passed `X`.
+    ObsoleteX,
+}
+
+/// `CompilationRepresentationFlags.None`, flags that suffix no module.
+fn no_flags<V: Version>() -> Expr<V> {
+    Expr::Name(LongIdent(Vec1::new(
+        ident("CompilationRepresentationFlags"),
+        vec![ident("None")],
+    )))
 }
 
 impl Contents {
-    const ALL: [Contents; 15] = [
+    const ALL: [Contents; 19] = [
         Contents::Nothing,
         Contents::Unit,
         Contents::UnionX,
@@ -213,12 +231,22 @@ impl Contents {
         Contents::SuffixedModuleX,
         Contents::CompiledNameX,
         Contents::UnionXAndModuleX,
+        Contents::NamedSuffixedModuleX,
+        Contents::UnsuffixedModuleX,
+        Contents::NamedCompiledNameX,
+        Contents::ObsoleteX,
     ];
 
     /// The kind of [`kinds`] this is the one declaration of, if it is one.
     fn kind(self) -> Option<&'static str> {
         Some(match self {
-            Contents::Nothing | Contents::Unit | Contents::UnionXAndModuleX => return None,
+            Contents::Nothing
+            | Contents::Unit
+            | Contents::UnionXAndModuleX
+            | Contents::NamedSuffixedModuleX
+            | Contents::UnsuffixedModuleX
+            | Contents::NamedCompiledNameX
+            | Contents::ObsoleteX => return None,
             Contents::UnionX => "union X",
             Contents::AbbreviationX => "abbreviation X",
             Contents::GenericX => "type X<'a>",
@@ -238,6 +266,17 @@ impl Contents {
         let x = n.x.as_str();
         let union_x = || types(vec![(x, vec![], union(&["A", "B"]))]);
         let module_x = || module(x, Vec::new(), &n.v);
+        // A type of the section's own name that `attribute` marks.
+        let marked_z = |attribute: Attribute<V>| {
+            let z = TypeDefn::new(
+                vec![attribute],
+                None,
+                entity(&n.z),
+                Vec::new(),
+                union(&["A"]),
+            );
+            ModuleDecl::Types(Vec1::new(z.expect("a definition"), Vec::new()))
+        };
         match self {
             Contents::Nothing => Vec::new(),
             Contents::Unit => vec![ModuleDecl::Expr(Expr::Const(Const::Unit))],
@@ -264,18 +303,29 @@ impl Contents {
             }
             Contents::ModuleXModule => vec![module(&format!("{x}Module"), Vec::new(), &n.v)],
             Contents::SuffixedModuleX => vec![module(x, vec![module_suffix()], &n.v)],
-            Contents::CompiledNameX => vec![ModuleDecl::Types(Vec1::new(
-                TypeDefn::new(
-                    vec![string_attribute(&["CompiledName"], x)],
-                    None,
-                    entity(&n.z),
-                    Vec::new(),
-                    union(&["A"]),
-                )
-                .expect("a definition"),
-                Vec::new(),
-            ))],
+            Contents::CompiledNameX => vec![marked_z(string_attribute(&["CompiledName"], x))],
             Contents::UnionXAndModuleX => vec![union_x(), module_x()],
+            Contents::NamedSuffixedModuleX => {
+                let flags =
+                    named_attribute("CompilationRepresentation", "flags", module_suffix_flags());
+                vec![module(x, vec![flags], &n.v)]
+            }
+            Contents::UnsuffixedModuleX => {
+                let unsuffixed = Attribute {
+                    name: LongIdent::single(ident("CompilationRepresentation")),
+                    args: AttributeArgs::Value(no_flags()),
+                };
+                vec![module(x, vec![unsuffixed], &n.v)]
+            }
+            Contents::NamedCompiledNameX => {
+                let name = Expr::Const(Const::String(x.to_owned()));
+                vec![marked_z(named_attribute(
+                    "CompiledName",
+                    "compiledName",
+                    name,
+                ))]
+            }
+            Contents::ObsoleteX => vec![marked_z(string_attribute(&["System", "Obsolete"], x))],
         }
     }
 }
@@ -528,6 +578,16 @@ struct Rules {
     suffixing: Suffixing,
     /// `CompilationRepresentation(ModuleSuffix)` suffixes a module.
     an_attribute_suffixes: bool,
+    /// `CompilationRepresentation` suffixes a module passed `ModuleSuffix`
+    /// by name as it does by position.
+    named_flags_suffix: bool,
+    /// `CompilationRepresentation` suffixes a module whatever its flags.
+    any_flags_suffix: bool,
+    /// `CompiledName` names a type passed its name by name as it does by
+    /// position.
+    a_named_name_renames: bool,
+    /// `System.Obsolete` names a type as `CompiledName` does.
+    obsolete_renames: bool,
     a_module_abbreviation_is_a_module: bool,
     a_union_case_is_a_type: bool,
     /// `namespace A.B` is `B` in `A`, not one namespace `A.B`.
@@ -557,6 +617,10 @@ fn fcs_rules() -> Rules {
         folding_reads_an_exception_as_compiled: false,
         suffixing: Suffixing::OwnSection,
         an_attribute_suffixes: true,
+        named_flags_suffix: true,
+        any_flags_suffix: false,
+        a_named_name_renames: true,
+        obsolete_renames: false,
         a_module_abbreviation_is_a_module: false,
         a_union_case_is_a_type: false,
         a_path_nests: true,
@@ -621,6 +685,34 @@ fn ablations() -> Vec<(&'static str, Rules)> {
             "no attribute suffixes a module",
             Rules {
                 an_attribute_suffixes: false,
+                ..fcs
+            },
+        ),
+        (
+            "flags passed by name suffix no module",
+            Rules {
+                named_flags_suffix: false,
+                ..fcs
+            },
+        ),
+        (
+            "any flags suffix a module",
+            Rules {
+                any_flags_suffix: true,
+                ..fcs
+            },
+        ),
+        (
+            "a name passed by name names no type",
+            Rules {
+                a_named_name_renames: false,
+                ..fcs
+            },
+        ),
+        (
+            "Obsolete names a type",
+            Rules {
+                obsolete_renames: true,
                 ..fcs
             },
         ),
@@ -813,21 +905,55 @@ impl Entity {
     }
 }
 
-/// The name `CompiledName` gives what `attributes` mark, and whether one is
-/// `CompilationRepresentation(ModuleSuffix)`. The cells mark with those two
-/// alone, each spelled one way.
-fn read_attributes<V: Version>(attributes: &[Attribute<V>]) -> (Option<String>, bool) {
+/// The name `attributes` give what they mark, and whether one suffixes it,
+/// by `rules`. The cells mark with `CompiledName` and `System.Obsolete`
+/// passed a string, and `CompilationRepresentation` passed `ModuleSuffix` or
+/// `None`, each by position or as [`Contents`] passes it by name.
+fn read_attributes<V: Version>(
+    attributes: &[Attribute<V>],
+    rules: &Rules,
+) -> (Option<String>, bool) {
+    let string = |e: &Expr<V>| match e {
+        Expr::Const(Const::String(s)) => s.clone(),
+        _ => panic!("no cell passes {e:?} for a name"),
+    };
     let mut compiled = None;
     let mut suffixed = false;
     for a in attributes {
-        if *a == module_suffix() {
-            suffixed = true;
-        } else if a.name == LongIdent::single(ident("CompiledName"))
-            && let AttributeArgs::Value(Expr::Const(Const::String(name))) = &a.args
-        {
-            compiled = Some(name.clone());
-        } else {
-            panic!("no cell marks a declaration with {a:?}");
+        let name: Vec<&str> = a.name.segments().iter().map(|s| s.as_str()).collect();
+        // The one argument, and the name it is passed by.
+        let (by_name, arg) = match &a.args {
+            AttributeArgs::Value(arg) => (None, arg),
+            AttributeArgs::List(Args::Named { positional, named }) if positional.is_empty() => {
+                let [(by_name, arg)] = named.as_slice() else {
+                    panic!("no cell marks a declaration with {a:?}");
+                };
+                (Some(by_name.as_str()), arg)
+            }
+            AttributeArgs::List(_) => panic!("no cell marks a declaration with {a:?}"),
+        };
+        match (name.as_slice(), by_name) {
+            (["CompiledName"], None) => compiled = Some(string(arg)),
+            (["CompiledName"], Some("compiledName")) => {
+                if rules.a_named_name_renames {
+                    compiled = Some(string(arg));
+                }
+            }
+            (["System", "Obsolete"], None) => {
+                if rules.obsolete_renames {
+                    compiled = Some(string(arg));
+                }
+            }
+            (["CompilationRepresentation"], None) if *arg == module_suffix_flags() => {
+                suffixed = true;
+            }
+            (["CompilationRepresentation"], Some("flags")) if *arg == module_suffix_flags() => {
+                suffixed |= rules.named_flags_suffix;
+            }
+            (["CompilationRepresentation"], None) if *arg == no_flags() => {
+                suffixed |= rules.any_flags_suffix;
+            }
+            _ => panic!("no cell marks a declaration with {a:?}"),
         }
     }
     (compiled, suffixed)
@@ -866,7 +992,7 @@ fn entities<V: Version>(
                     } else {
                         name.to_owned()
                     };
-                    let (compiled, suffixed) = read_attributes(t.attributes());
+                    let (compiled, suffixed) = read_attributes(t.attributes(), rules);
                     assert!(!suffixed, "no cell suffixes a type");
                     out.push(Entity::Type {
                         logical,
@@ -890,7 +1016,7 @@ fn entities<V: Version>(
             }),
             ModuleDecl::NestedModule(m) => {
                 let written = m.name.as_str().to_owned();
-                let (compiled, suffixed) = read_attributes(&m.attributes);
+                let (compiled, suffixed) = read_attributes(&m.attributes, rules);
                 assert!(compiled.is_none(), "no cell renames a module");
                 let suffixed =
                     (suffixed && rules.an_attribute_suffixes) || suffixing.contains(&written);
@@ -1207,22 +1333,22 @@ fn grade<V: Version>() -> Graded {
 /// How many cells of each class there are from F# 8.0: a container, and the
 /// codes FCS reports for the cell, none for one it accepts.
 const CENSUS: &[(&str, &[i64], usize)] = &[
-    (ONE_SECTION, &[], 360),
-    (ONE_NAMESPACE, &[], 1432),
-    (ONE_NAMESPACE, &[248], 72),
+    (ONE_SECTION, &[], 456),
+    (ONE_NAMESPACE, &[], 2360),
+    (ONE_NAMESPACE, &[248], 152),
     (ONE_NAMESPACE, &[248, 249], 8),
     (ONE_NAMESPACE, &[249], 208),
-    (ONE_NAMESPACE, &[250], 80),
-    (TWO_GLOBAL, &[], 680),
-    (TWO_GLOBAL, &[37], 220),
-    (NAMED_AS_ENTITY, &[], 1056),
-    (NAMED_AS_ENTITY, &[247], 120),
+    (ONE_NAMESPACE, &[250], 160),
+    (TWO_GLOBAL, &[], 1088),
+    (TWO_GLOBAL, &[37], 356),
+    (NAMED_AS_ENTITY, &[], 1368),
+    (NAMED_AS_ENTITY, &[247], 192),
     (NAMED_AS_ENTITY, &[3889], 264),
-    (BESIDE_GLOBAL, &[], 1020),
-    (BESIDE_GLOBAL, &[37], 228),
-    (BESIDE_GLOBAL, &[247], 60),
+    (BESIDE_GLOBAL, &[], 1308),
+    (BESIDE_GLOBAL, &[37], 288),
+    (BESIDE_GLOBAL, &[247], 96),
     (BESIDE_GLOBAL, &[3889], 132),
-    (UNRELATED, &[], 2880),
+    (UNRELATED, &[], 4560),
     (THREE_SECTIONS, &[], 59),
     (THREE_SECTIONS, &[37], 28),
     (THREE_SECTIONS, &[37, 3889], 2),
@@ -1234,17 +1360,17 @@ const CENSUS: &[(&str, &[i64], usize)] = &[
 ];
 
 /// How many cells of each class FCS refuses the tree builds, from F# 8.0:
-/// every one of [`CENSUS`]'s, 1,549 cells (#1432).
+/// every one of [`CENSUS`]'s, 2,013 cells (#1432).
 const BUILT_THOUGH_REFUSED: &[(&str, &[i64], usize)] = &[
-    (ONE_NAMESPACE, &[248], 72),
+    (ONE_NAMESPACE, &[248], 152),
     (ONE_NAMESPACE, &[248, 249], 8),
     (ONE_NAMESPACE, &[249], 208),
-    (ONE_NAMESPACE, &[250], 80),
-    (TWO_GLOBAL, &[37], 220),
-    (NAMED_AS_ENTITY, &[247], 120),
+    (ONE_NAMESPACE, &[250], 160),
+    (TWO_GLOBAL, &[37], 356),
+    (NAMED_AS_ENTITY, &[247], 192),
     (NAMED_AS_ENTITY, &[3889], 264),
-    (BESIDE_GLOBAL, &[37], 228),
-    (BESIDE_GLOBAL, &[247], 60),
+    (BESIDE_GLOBAL, &[37], 288),
+    (BESIDE_GLOBAL, &[247], 96),
     (BESIDE_GLOBAL, &[3889], 132),
     (THREE_SECTIONS, &[37], 28),
     (THREE_SECTIONS, &[37, 3889], 2),
