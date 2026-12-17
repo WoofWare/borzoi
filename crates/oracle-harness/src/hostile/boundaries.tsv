@@ -15,6 +15,7 @@ crates/assembly/src/fsharp_pickle_merge.rs	pending	3
 crates/assembly/src/modifier_metamorphic.rs	pending	3
 crates/assembly/src/op_name.rs	pending	3
 crates/assembly/src/reader/attributes_tests.rs	pending	3
+crates/assembly/src/reader/cursor.rs	not-applicable	a closed grid of every 1- and 2-byte compressed integer and each 4-byte and reserved lead with trailing bytes from a set that separates the positions, at several offsets and every truncation, held to a decoder read off ECMA-335 II.23.2; the input is bytes of a signature blob, so no name, path, value or source text reaches it
 crates/assembly/src/reader/image_tests.rs	pending	3
 crates/assembly/src/reader/manifest_tests.rs	pending	3
 crates/assembly/src/reader/model_tests.rs	not-applicable	generates byte heaps and integer ranges within, reversed in and running past them for a pure function that copies the ranges' union, held to a naive reading of the heap and to its refusal of a range outside the heap; no name, path, value or source text reaches it, and the metadata whose rows name those ranges is the reader's harnesses' to grade
