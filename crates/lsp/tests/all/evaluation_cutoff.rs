@@ -33,7 +33,7 @@ use std::sync::Arc;
 
 use borzoi::project_deferral::FoldOutcome;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::semantic::ProjectId;
+use borzoi::semantic::{ProjectId, ReferenceShortfall};
 use borzoi::server::State;
 use borzoi::vfs::{Clock, RACY_WINDOW};
 use borzoi::workspace::ServedTfm;
@@ -337,14 +337,14 @@ fn state(fixture: &Fixture) -> State {
 }
 
 /// What a fresh env is built from: the reference DLLs in fold order, the
-/// completeness verdict and whether a project reference is unbuilt, under the
+/// completeness verdict and why it is incomplete where it is, under the
 /// served TFM.
 #[derive(Debug, PartialEq, Eq)]
 struct EnvValue {
     tfm: ServedTfm,
     dlls: Vec<PathBuf>,
     incomplete: bool,
-    not_built: bool,
+    shortfall: Option<ReferenceShortfall>,
 }
 
 /// What the parses read from the evaluation, through the workspace's
@@ -370,11 +370,17 @@ fn env_value(state: &mut State, project: &Path) -> EnvValue {
         state
             .semantic
             .assembly_env_for_project(project, root.as_deref(), &tfm, &state.workspace);
+    let shortfall = state.semantic.env_reference_shortfall_for_project(
+        project,
+        root.as_deref(),
+        &tfm,
+        &state.workspace,
+    );
     EnvValue {
         tfm,
         dlls,
         incomplete: env.identities_incomplete(),
-        not_built: env.references_not_built(),
+        shortfall,
     }
 }
 
@@ -616,6 +622,10 @@ fn the_env_and_the_fold_are_kept_exactly_when_what_they_read_is() {
     let covering = [
         vec![Edit::Comment(1), Edit::Define("FOO")],
         vec![Edit::Reference(Ref::CSharp), Edit::Reference(Ref::Lib)],
+        // An unbuilt reference beside an unread one, either first: the env's
+        // inputs move, so what a fresh env reports must move with them.
+        vec![Edit::Reference(Ref::CSharp), Edit::Reference(Ref::Unbuilt)],
+        vec![Edit::Reference(Ref::Unbuilt), Edit::Reference(Ref::CSharp)],
     ];
     for edits in &covering {
         run(edits, &mut census.borrow_mut()).unwrap();
@@ -653,9 +663,8 @@ fn each_consumed_value_moves_only_what_reads_it() {
         (Edit::Indent(4), false, false),
         (Edit::Description(1), false, false),
         (Edit::LibComment(1), false, false),
-        // The env reads an unbuilt project reference: the assembly it will
-        // build may declare an extension of any name, so the extension gate
-        // must see it (`AssemblyEnv::mark_references_not_built`).
+        // The env reads an unbuilt project reference: its identity set is
+        // incomplete for it (`ReferenceShortfall::NotBuilt`).
         (Edit::Reference(Ref::Unbuilt), true, true),
         (Edit::Reference(Ref::CSharp), true, true),
         (Edit::Define("FOO"), false, true),

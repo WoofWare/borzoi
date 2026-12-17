@@ -96,17 +96,6 @@ fn probe_range(source: &str, probe: &Probe) -> Option<TextRange> {
 /// project. The `calls` must be the last bindings of the last file, in order,
 /// each binding's census entry being the call's.
 pub fn check(sources: &[(&str, String)], calls: &[Call]) -> Checked {
-    check_in(ext_universe_env(), sources, calls)
-}
-
-/// [`check`] with inference reading `env`, which must hold exactly
-/// [`ext_universe_env`]'s assemblies (the oracle reads those): a copy that
-/// differs only in what the host marked on it.
-pub fn check_in(
-    env: &borzoi_sema::AssemblyEnv,
-    sources: &[(&str, String)],
-    calls: &[Call],
-) -> Checked {
     let last = sources.len() - 1;
     let probes: Vec<Probe> = calls
         .iter()
@@ -117,7 +106,7 @@ pub fn check_in(
         })
         .collect();
     check_files(
-        env,
+        ext_universe_env(),
         &[ensure_ext_universe_fixture_built()],
         sources,
         &probes,

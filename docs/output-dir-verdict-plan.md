@@ -19,7 +19,9 @@ its output —
 ```
 
 — has an empty `bin` tree, so the scan finds nothing and the reference is
-reported unbuilt. Every symbol the consumer takes from it goes unresolved.
+reported unbuilt. An unbuilt reference leaves the consumer's assembly env
+incomplete, so every name the consumer reads out of a referenced assembly, the
+framework's included, is declined, however often the producer is built.
 
 The scan is *sound*: it sweeps every configuration on disk and either finds a
 DLL under the standard layout or declines. It is only incomplete, and only for
@@ -156,8 +158,8 @@ claims are.
 ## Why this is not urgent
 
 The `bin` scan covers every producer that does not redirect, and redirecting is
-the minority shape. A redirecting one degrades to under-resolution — symbols
-taken from that reference go unresolved — which is the failure mode the whole
-env fold is built around tolerating, and the same one an unbuilt producer
-already produces. Nobody is served a wrong answer today, which is why a
-mechanism that can serve one is a bad trade for this much coverage.
+the minority shape. A redirecting one degrades to a decline — its consumer is
+answered nothing out of its referenced assemblies — which is the failure mode
+the whole env fold is built around tolerating, and the same one an unbuilt
+producer produces. Nobody is served a wrong answer, which is why a mechanism
+that can serve one is a bad trade for this much coverage.

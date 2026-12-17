@@ -33,7 +33,10 @@ use borzoi_sema::{
     AssemblyEnv, InferredFile, ProjectFile, ResolvedFile, ResolvedProject, SemanticClass,
 };
 
-use super::{InferredPrefix, PrefixInference, ProjectParses, ResolvedPrefix, SemanticState};
+use super::{
+    InferredPrefix, PrefixInference, ProjectParses, ReferenceShortfall, ResolvedPrefix,
+    SemanticState,
+};
 use crate::inbox::{Superseded, Watch};
 use crate::vfs::Vfs;
 use crate::workspace::Workspace;
@@ -91,6 +94,8 @@ impl LocatedFile {
 pub struct FileResolution {
     resolved: Arc<ResolvedProject>,
     env: Arc<AssemblyEnv>,
+    /// Why `env`'s identity set is incomplete, where it is.
+    shortfall: Option<ReferenceShortfall>,
     idx: usize,
 }
 
@@ -112,6 +117,12 @@ impl FileResolution {
     /// index into.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
+    }
+
+    /// Why [`Self::env`]'s identity set is incomplete, or `None` where it is
+    /// complete.
+    pub fn reference_shortfall(&self) -> Option<ReferenceShortfall> {
+        self.shortfall
     }
 
     /// The located item's identifier classes
@@ -245,6 +256,7 @@ impl FileResolution {
         Some(FileResolution {
             resolved: prefix.resolved,
             env: prefix.env,
+            shortfall: prefix.shortfall,
             idx: located.idx,
         })
     }

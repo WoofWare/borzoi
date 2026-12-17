@@ -10,7 +10,8 @@
 //! > Every answer the unbuilt state commits to is the built state's answer
 //! > at the same place.
 //!
-//! The answers are the records the handlers read:
+//! The answers are the records the handlers read, and what the handlers
+//! then say:
 //!
 //! - **names**: every record some cursor is served
 //!   ([`served_records`]: what hover, go-to-definition and find-references
@@ -28,20 +29,34 @@
 //!   compare. Every record commits. The rendering names a type by its full
 //!   name and not its assembly, which tells the fixture's two `MethodInfo`s
 //!   apart by their namespaces.
+//! - **handlers**: what hover and go-to-definition answer at every byte of
+//!   the consumer's source ([`handler_answers`]), each answer whole. A
+//!   description the unbuilt state's hover gives is the built state's over
+//!   the same range, but that it may leave a binder's type out
+//!   ([`hover_is_the_built_ones`]); a location its go-to-definition gives is
+//!   the built one's. In each state, besides, the symbol a hover names and
+//!   the place a definition goes to are the ones the folds serve at the
+//!   cursor ([`verdicts`]).
 //!
 //! The workspace is one closed fixture ([`LIB_SOURCE`], [`APP_SOURCE`]): a
 //! consumer in the namespace its sibling declares, where the sibling has a
-//! type and a module named as a framework type the consumer opens. It is
+//! type and a module named as a framework type the consumer opens, and where
+//! the consumer's own binder is rebound by a later `open` of an assembly's
+//! module. It is
 //! loaded through the server's own chain twice, restored and then built by
 //! the real `dotnet`, each time by a fresh [`State`](borzoi::server::State),
 //! so the built reading owes nothing to a cache the unbuilt one filled.
 //!
+//! The claim is asserted: no place is graded [`Verdict::Wrong`]. It holds
+//! because a reference with no built output leaves the consumer's env
+//! incomplete, so every name and type read out of a referenced assembly
+//! declines until the reference is built, and the hover over such a name
+//! says that building is what it waits for ([`ReferenceShortfall::NotBuilt`]).
+//!
 //! `tests/manifests/unbuilt_reference_answers.txt` pins every place either
 //! state answers at, with both answers and the verdict, so a change to what
-//! either state answers anywhere in the fixture moves a row. The claim is
-//! pinned there, not asserted: it fails at each row marked `WRONG`
-//! ([`Verdict::Wrong`]), because a reference with no built output leaves the
-//! consumer's env complete.
+//! either state answers anywhere in the fixture moves a row: the rows marked
+//! `declined` are what the unbuilt state gives up.
 //!
 //! Requires the .NET SDK on `PATH`: run under `nix develop`.
 
@@ -50,14 +65,23 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use borzoi::handlers::definition_availability::{
+    Analysis, DefinitionUnavailable, UnavailableReason,
+};
 use borzoi::handlers::served_records;
+use borzoi::semantic::ReferenceShortfall;
+use borzoi::uri::UriExt as _;
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::{Manifest, check};
 use borzoi_sema::test_support::assembly_resolution_decl;
 use borzoi_sema::{AssemblyEnv, Resolution, ResolvedProject};
 use borzoi_spawn::BoundedCommand;
+use lsp_types::Uri;
 
 use crate::common::host_fs::HostPath as _;
+use crate::project_file_answers::{
+    DefinitionAnswer, HandlerAnswer, HoverAnswer, handler_answers, verdicts,
+};
 
 /// The namespace both projects declare.
 const NAMESPACE: &str = "Shared";
@@ -80,7 +104,9 @@ module MethodInfo =
 
 /// The consumer's one file. `MethodInfo.name` is the motivating shape: its
 /// head is the sibling's module once that is built, and until then the only
-/// `MethodInfo` in sight is the framework's type.
+/// `MethodInfo` in sight is the framework's type. `sqrt 4.0` is the shape a
+/// handler could answer past a decline: the `open` rebinds the consumer's own
+/// `sqrt` to FSharp.Core's, so a reader of this file alone names the binder.
 const APP_SOURCE: &str = "\
 namespace Shared
 
@@ -93,11 +119,17 @@ module App =
     let length (s : String) : int = s.Length
     let limit = 2
     let twice (n : int) : int = n * limit
+    let sqrt = 1
+    open Microsoft.FSharp.Core.Operators
+    let root = sqrt 4.0
 ";
 
 /// The use whose answer building the reference changes, and its head.
 const MOTIVATING_USE: &str = "MethodInfo.name";
 const MOTIVATING_HEAD: &str = "MethodInfo";
+
+/// The use an `open` rebinds from the consumer's own binder.
+const REBOUND_USE: &str = "sqrt 4.0";
 
 /// The simple name of the assembly the reference builds.
 const REFERENCE_ASSEMBLY: &str = "Lib";
@@ -283,6 +315,18 @@ struct Reading {
     has_reference_namespace: bool,
     /// `AssemblyEnv::identities_incomplete`.
     identities_incomplete: bool,
+    /// Why the env's identity set is incomplete, where it is.
+    shortfall: Option<ReferenceShortfall>,
+    /// What hover and go-to-definition answer at each byte.
+    handlers: Vec<HandlerAnswer>,
+}
+
+/// Where the head of [`MOTIVATING_USE`] is in the consumer's source.
+fn motivating_head() -> Span {
+    let head = APP_SOURCE
+        .find(MOTIVATING_USE)
+        .expect("the consumer holds the motivating use");
+    (head, head + MOTIVATING_HEAD.len())
 }
 
 /// Load the workspace as it stands into a fresh server state and read what
@@ -332,11 +376,29 @@ fn read_workspace(app: &Path) -> Reading {
             ))
         }))
         .collect();
+    let has_reference_namespace = env.has_namespace(&[NAMESPACE.to_string()]);
+    let identities_incomplete = env.identities_incomplete();
+    let shortfall = fold.prefix().reference_shortfall();
+
+    // The handlers answer for an open document: the consumer's source,
+    // opened with the text on disk.
+    let uri =
+        Uri::from_file_path(app.with_file_name("App.fs")).expect("the consumer's source as a URI");
+    let handlers = handler_answers(&mut state, &uri, APP_SOURCE);
+    let strays = verdicts(&mut state, app, 0, &uri, APP_SOURCE, &handlers).strays;
+    assert!(
+        strays.is_empty(),
+        "{} answers the consumer's folds do not serve:\n{}",
+        strays.len(),
+        strays.join("\n")
+    );
     Reading {
         names,
         types,
-        has_reference_namespace: env.has_namespace(&[NAMESPACE.to_string()]),
-        identities_incomplete: env.identities_incomplete(),
+        has_reference_namespace,
+        identities_incomplete,
+        shortfall,
+        handlers,
     }
 }
 
@@ -448,13 +510,140 @@ fn rows(unbuilt: &Reading, built: &Reading) -> Vec<(Verdict, String)> {
             row(what, span, verdict, &show(ours), &show(theirs)),
         )
     });
-    names.chain(types).collect()
+    names
+        .chain(types)
+        .chain(handler_rows(
+            "definition",
+            &unbuilt.handlers,
+            &built.handlers,
+            // Where a location is depends on what the source cache holds, so
+            // the row says only that there is one.
+            |answer| match &answer.definition {
+                DefinitionAnswer::Nothing => Said::Nothing,
+                DefinitionAnswer::At(_) | DefinitionAnswer::Fetch(_) => {
+                    Said::Committed("a location".to_string())
+                }
+            },
+            |ours, theirs| ours.definition == theirs.definition,
+        ))
+        .chain(handler_rows(
+            "hover",
+            &unbuilt.handlers,
+            &built.handlers,
+            // An explanation of why there is no definition commits to none.
+            |answer| match &answer.hover {
+                HoverAnswer::Silent | HoverAnswer::Explains(..) => Said::Nothing,
+                HoverAnswer::Describes(_, text) => Said::Committed(text.escape_debug().to_string()),
+            },
+            |ours, theirs| hover_is_the_built_ones(&ours.hover, &theirs.hover),
+        ))
+        .collect()
+}
+
+/// A hover's description in two parts: the type its first code span gives a
+/// binder, where it gives one (`` `name : type` — kind ``), and the
+/// description without that type.
+fn description_parts(text: &str) -> (String, Option<&str>) {
+    let typed = text.strip_prefix('`').and_then(|rest| {
+        let (code, after) = rest.split_once('`')?;
+        let (name, ty) = code.split_once(" : ")?;
+        Some((format!("`{name}`{after}"), ty))
+    });
+    match typed {
+        Some((rest, ty)) => (rest, Some(ty)),
+        None => (text.to_string(), None),
+    }
+}
+
+/// Whether what the unbuilt state's hover describes (`ours`) is what the
+/// built state's does (`theirs`): a description over the same range, the
+/// same text but for a binder's type, and the same type wherever the unbuilt
+/// state gives one. An unbuilt state that leaves the type out has declined
+/// it; one that gives a type the built state does not has answered wrongly.
+fn hover_is_the_built_ones(ours: &HoverAnswer, theirs: &HoverAnswer) -> bool {
+    let (HoverAnswer::Describes(our_range, ours), HoverAnswer::Describes(their_range, theirs)) =
+        (ours, theirs)
+    else {
+        return false;
+    };
+    let (our_rest, our_type) = description_parts(ours);
+    let (their_rest, their_type) = description_parts(theirs);
+    our_range == their_range
+        && our_rest == their_rest
+        && our_type.is_none_or(|ty| Some(ty) == their_type)
+}
+
+/// What a handler said at a cursor, as a row shows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Said {
+    Nothing,
+    Committed(String),
+}
+
+impl Said {
+    fn show(&self) -> &str {
+        match self {
+            Said::Nothing => "nothing",
+            Said::Committed(what) => what,
+        }
+    }
+}
+
+/// One handler's rows: a row for each run of bytes over which both states
+/// say the same pair of things, where the unbuilt state commits. Whether the
+/// unbuilt state's committed answer is the built one's is `same`'s to say of
+/// the whole answers, not of what a row shows of them (`said`). Where
+/// the unbuilt state says nothing there is no row: what the built state
+/// gives up to a referenced assembly's source depends on what symbols and
+/// sources the machine holds, and the names' rows already show the decline.
+fn handler_rows<'a>(
+    what: &'a str,
+    unbuilt: &'a [HandlerAnswer],
+    built: &'a [HandlerAnswer],
+    said: impl Fn(&HandlerAnswer) -> Said + 'a,
+    same: impl Fn(&HandlerAnswer, &HandlerAnswer) -> bool + 'a,
+) -> impl Iterator<Item = (Verdict, String)> + 'a {
+    assert_eq!(unbuilt.len(), built.len(), "both states read one source");
+    let cells: Vec<(Verdict, Said, Said)> = unbuilt
+        .iter()
+        .zip(built)
+        .map(|(ours, theirs)| {
+            let (ours_said, theirs_said) = (said(ours), said(theirs));
+            let verdict =
+                Verdict::of(matches!(ours_said, Said::Committed(_)).then(|| same(ours, theirs)));
+            (verdict, ours_said, theirs_said)
+        })
+        .collect();
+    let mut rows = Vec::new();
+    let mut start = 0;
+    while start < cells.len() {
+        let end = (start..cells.len())
+            .find(|&byte| cells[byte] != cells[start])
+            .unwrap_or(cells.len());
+        let (verdict, ours, theirs) = &cells[start];
+        if *ours != Said::Nothing {
+            // A cursor at the end of the source is past its last byte.
+            let last = (end - 1).min(APP_SOURCE.len() - 1);
+            rows.push((
+                *verdict,
+                row(
+                    what,
+                    (start.min(last), last + 1),
+                    *verdict,
+                    ours.show(),
+                    theirs.show(),
+                ),
+            ));
+        }
+        start = end;
+    }
+    rows.into_iter()
 }
 
 fn env_row(state: &str, reading: &Reading) -> String {
     format!(
-        "env {state}\tholds namespace {NAMESPACE}: {}\tidentities incomplete: {}",
-        reading.has_reference_namespace, reading.identities_incomplete
+        "env {state}\tholds namespace {NAMESPACE}: {}\tidentities incomplete: {}\tshort of: {:?}",
+        reading.has_reference_namespace, reading.identities_incomplete, reading.shortfall
     )
 }
 
@@ -500,10 +689,7 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
     // The fixture reaches the motivating shape: the built state commits at
     // the head of the motivating use, to the module only the reference
     // supplies, not to the type that shares its name.
-    let head = APP_SOURCE
-        .find(MOTIVATING_USE)
-        .expect("the consumer holds the motivating use");
-    let head = (head, head + MOTIVATING_HEAD.len());
+    let head = motivating_head();
     let built_head = built.names.get(&head);
     assert!(
         built_head.is_some_and(|names| names.iter().all(|name| matches!(
@@ -516,6 +702,60 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
     );
 
     let rows = rows(&unbuilt, &built);
+    // The claim, whatever the manifest holds.
+    let wrong: Vec<&str> = rows
+        .iter()
+        .filter(|(verdict, _)| *verdict == Verdict::Wrong)
+        .map(|(_, row)| row.as_str())
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "the unbuilt state commits to {} answers the built state does not give:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    // What the user is told where the motivating name is declined: that a
+    // reference needs building, not that one could not be read.
+    assert_eq!(
+        (unbuilt.shortfall, built.shortfall),
+        (Some(ReferenceShortfall::NotBuilt), None)
+    );
+    let not_built = DefinitionUnavailable {
+        reason: UnavailableReason::ReferencesNotBuilt,
+        analysis: Analysis::Project,
+    }
+    .explain();
+    assert!(
+        matches!(&unbuilt.handlers[head.0].hover, HoverAnswer::Explains(_, text) if *text == not_built),
+        "the unbuilt state says a reference needs building: {:?}",
+        unbuilt.handlers[head.0].hover
+    );
+    assert!(
+        matches!(built.handlers[head.0].hover, HoverAnswer::Describes(..)),
+        "the built state answers the hover: {:?}",
+        built.handlers[head.0].hover
+    );
+    // The fixture reaches the shape a handler could answer past a decline:
+    // the built state names FSharp.Core's `sqrt` at the rebound use, and the
+    // unbuilt one, whose folds decline it, says nothing of the consumer's own.
+    let rebound = APP_SOURCE
+        .find(REBOUND_USE)
+        .expect("the consumer holds the rebound use");
+    assert!(
+        matches!(
+            &built.handlers[rebound].hover,
+            HoverAnswer::Describes(_, body) if body.contains("Microsoft.FSharp.Core.Operators")
+        ),
+        "the built state answers the rebound use with FSharp.Core's: {:?}",
+        built.handlers[rebound]
+    );
+    assert!(
+        matches!(unbuilt.handlers[rebound].hover, HoverAnswer::Explains(..))
+            && unbuilt.handlers[rebound].definition == DefinitionAnswer::Nothing,
+        "the unbuilt state declines the rebound use: {:?}",
+        unbuilt.handlers[rebound]
+    );
+
     let entries: Vec<String> = [env_row("unbuilt", &unbuilt), env_row("built", &built)]
         .into_iter()
         .chain(rows.iter().map(|(_, row)| row.clone()))
@@ -527,4 +767,70 @@ fn an_answer_committed_before_the_reference_is_built_is_the_built_answer() {
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all \
          unbuilt_reference_answers::",
     );
+}
+
+/// [`hover_is_the_built_ones`] over each way two descriptions can stand to
+/// one another.
+#[test]
+fn a_hover_is_the_built_ones_only_where_it_says_no_more() {
+    let range = |start: u32| lsp_types::Range {
+        start: lsp_types::Position::new(0, start),
+        end: lsp_types::Position::new(0, start + 1),
+    };
+    let describes = |start: u32, text: &str| HoverAnswer::Describes(range(start), text.to_string());
+    let explains = HoverAnswer::Explains(range(0), "**No definition available**".to_string());
+    let typed = "`n : int` \u{2014} parameter";
+    let untyped = "`n` \u{2014} parameter";
+    // (the unbuilt state's hover, the built state's, whether it is the built one's)
+    let table = [
+        (describes(0, typed), describes(0, typed), true),
+        // The type declined.
+        (describes(0, untyped), describes(0, typed), true),
+        (describes(0, untyped), describes(0, untyped), true),
+        // A type the built state does not give.
+        (
+            describes(0, "`n : string` \u{2014} parameter"),
+            describes(0, typed),
+            false,
+        ),
+        (describes(0, typed), describes(0, untyped), false),
+        // Another binder, another kind, another range, more text.
+        (
+            describes(0, "`m` \u{2014} parameter"),
+            describes(0, typed),
+            false,
+        ),
+        (
+            describes(0, "`n` \u{2014} value"),
+            describes(0, typed),
+            false,
+        ),
+        (describes(1, untyped), describes(0, typed), false),
+        (
+            describes(0, "`n` \u{2014} parameter\n\ndocs"),
+            describes(0, typed),
+            false,
+        ),
+        // An expression's line holds its type outside the first code span.
+        (
+            describes(0, "`2` \u{2014} `int` literal"),
+            describes(0, "`2` \u{2014} `int` literal"),
+            true,
+        ),
+        (
+            describes(0, "`2` \u{2014} `string` literal"),
+            describes(0, "`2` \u{2014} `int` literal"),
+            false,
+        ),
+        // The built state describes nothing.
+        (describes(0, untyped), explains.clone(), false),
+        (describes(0, untyped), HoverAnswer::Silent, false),
+    ];
+    for (ours, theirs, expected) in table {
+        assert_eq!(
+            hover_is_the_built_ones(&ours, &theirs),
+            expected,
+            "unbuilt {ours:?} against built {theirs:?}"
+        );
+    }
 }
