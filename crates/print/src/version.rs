@@ -164,15 +164,78 @@ pub type DefaultVersion = V11_0;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::{HashMap, HashSet};
 
+    /// Each of [`Version`]'s gates, as its feature and whether `V`'s
+    /// associated type has a witness. The list is written out here; a gate
+    /// the trait gains and this list lacks shows up as a row of
+    /// [`Version::GATES`] with no witness to match.
+    fn witnesses<V: Version>() -> [(LanguageFeature, bool); 7] {
+        [
+            (
+                LanguageFeature::AccessorFunctionShorthand,
+                V::AccessorFunctionShorthand::WITNESS.is_some(),
+            ),
+            (LanguageFeature::AndBang, V::AndBang::WITNESS.is_some()),
+            (LanguageFeature::WhileBang, V::WhileBang::WITNESS.is_some()),
+            (
+                LanguageFeature::ImplicitYield,
+                V::ImplicitYield::WITNESS.is_some(),
+            ),
+            (
+                LanguageFeature::TryWithInSeqExpression,
+                V::TryWithInSeqExpression::WITNESS.is_some(),
+            ),
+            (
+                LanguageFeature::UseBangBindingValueDiscard,
+                V::UseBangBindingValueDiscard::WITNESS.is_some(),
+            ),
+            (
+                LanguageFeature::NonVariablePatternsToRightOfAsPatterns,
+                V::NonVariablePatternsToRightOfAsPatterns::WITNESS.is_some(),
+            ),
+        ]
+    }
+
+    /// `V`'s gates, as its associated types have them, agree with
+    /// [`LanguageVersion::supports`], and [`Version::GATES`] lists each of
+    /// them exactly once with the same availability.
     fn gates_match_the_feature_table<V: Version>() {
-        assert!(!V::GATES.is_empty(), "{:?} lists no gates", V::LANGUAGE);
-        for &(feature, available) in V::GATES {
+        let at = V::LANGUAGE;
+        let witnesses = witnesses::<V>();
+        let by_feature: HashMap<LanguageFeature, bool> = witnesses.into_iter().collect();
+        assert_eq!(
+            by_feature.len(),
+            witnesses.len(),
+            "the witness list repeats a feature"
+        );
+        for (feature, available) in witnesses {
             assert_eq!(
                 available,
-                V::LANGUAGE.supports(feature),
-                "{feature:?} at {:?}",
-                V::LANGUAGE
+                at.supports(feature),
+                "{feature:?}'s witness at {at:?}"
+            );
+        }
+        let listed: HashSet<LanguageFeature> = V::GATES.iter().map(|&(f, _)| f).collect();
+        assert_eq!(
+            listed.len(),
+            V::GATES.len(),
+            "{at:?}'s GATES repeats a feature: {:?}",
+            V::GATES
+        );
+        assert_eq!(
+            listed.len(),
+            witnesses.len(),
+            "{at:?}'s GATES has {} features, the trait {}: {:?}",
+            listed.len(),
+            witnesses.len(),
+            V::GATES
+        );
+        for &(feature, available) in V::GATES {
+            assert_eq!(
+                Some(&available),
+                by_feature.get(&feature),
+                "{feature:?} in {at:?}'s GATES"
             );
         }
     }
@@ -216,5 +279,18 @@ mod tests {
             Some(Available)
         );
         assert_eq!(<V7_0 as Version>::AccessorFunctionShorthand::WITNESS, None);
+    }
+
+    /// A match with no arms covers [`Unavailable`] only while it has no values,
+    /// so this compiles only while a construct carrying it cannot be built.
+    #[test]
+    fn an_unavailable_gate_has_no_values() {
+        fn absurd(gate: Unavailable) -> std::convert::Infallible {
+            match gate {}
+        }
+        let below_its_version: fn(
+            <V7_0 as Version>::AccessorFunctionShorthand,
+        ) -> std::convert::Infallible = absurd;
+        let _ = below_its_version;
     }
 }
