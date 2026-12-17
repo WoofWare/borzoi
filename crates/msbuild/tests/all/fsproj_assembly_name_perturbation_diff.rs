@@ -2733,7 +2733,10 @@ fn copy_tree(from: &Path, to: &Path) {
 /// A merged .NET install can keep `sdk-manifests` in another tree than its
 /// SDKs. Its manifests are still the install's, not user-local ones: the
 /// plain project commits under an install whose `sdk-manifests` is a copy
-/// and whose every other entry links into the devshell's.
+/// and whose every other entry links into the devshell's. Its `sdk/` is a
+/// directory of the root's own, each SDK in it a link, as in a Nix-merged
+/// install: a linked `sdk/` moves the root the .NET host derives, which the
+/// resolver declines (#1295).
 #[cfg(unix)]
 #[test]
 fn a_split_install_s_manifests_are_its_own() {
@@ -2746,6 +2749,13 @@ fn a_split_install_s_manifests_are_its_own() {
         let entry = entry.unwrap();
         if entry.file_name() == "sdk-manifests" {
             copy_tree(&entry.path(), &split.join("sdk-manifests"));
+        } else if entry.file_name() == "sdk" {
+            std::fs::create_dir(split.join("sdk")).unwrap();
+            for sdk in host_fs::read_dir(entry.path()).unwrap() {
+                let sdk = sdk.unwrap();
+                std::os::unix::fs::symlink(sdk.path(), split.join("sdk").join(sdk.file_name()))
+                    .unwrap();
+            }
         } else {
             std::os::unix::fs::symlink(entry.path(), split.join(entry.file_name())).unwrap();
         }

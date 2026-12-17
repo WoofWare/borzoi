@@ -578,7 +578,7 @@ fn base() -> Layout {
 
 /// Layouts each of whose picks discovery must commit to: one per way the
 /// generated layouts name the SDK hostfxr resolves (the highest entry, a
-/// pin, a roll forward, a linked entry, a linked `sdk`, a linked project
+/// pin, a roll forward, a linked entry, a linked project
 /// directory, `sdk.paths` with an SDK in the host and with none (so the
 /// pick is the listed `alt` root's), a higher `host/fxr` version). Each `global.json`
 /// lies where the walk up from the project's spelling (`p`) and the walk
@@ -603,7 +603,6 @@ fn must_commit() -> Vec<Layout> {
             l.global_json[0] = GlobalJson::Feature100;
         }),
         with(&|l| l.entries[4] = Entry::LinkOut),
-        with(&|l| l.sdk_linked = true),
         with(&|l| {
             l.entries[0] = Entry::WithDll;
             l.project_elsewhere = true;
@@ -620,12 +619,22 @@ fn must_commit() -> Vec<Layout> {
 /// Layouts discovery must decline, each with its verdict: no `host/fxr`
 /// version at all, and a highest version with no library (the library L
 /// is that version's, whether or not it is there, as the muxer's own
-/// choice is; with none, hostfxr is not asked).
+/// choice is; with none, hostfxr is not asked), and a linked `sdk`, which
+/// leaves the install for a directory with no runtime, so the host would run
+/// the build on another root's frameworks (#1295) and the model declines
+/// before hostfxr is asked.
 fn must_decline() -> Vec<(Layout, &'static str)> {
     let with = |fxr| Layout { fxr, ..base() };
     vec![
         (with(Fxr::None), "declined: no hostfxr"),
         (with(Fxr::HigherWithout), "declined: no answer"),
+        (
+            Layout {
+                sdk_linked: true,
+                ..base()
+            },
+            "declined by the model",
+        ),
     ]
 }
 
