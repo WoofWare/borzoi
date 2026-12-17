@@ -206,6 +206,7 @@ crates/msbuild/src/sdk_resolver/global_json/tests.rs	pending	2
 crates/msbuild/src/sdk_resolver/tests.rs	pending	2
 crates/msbuild/src/sdk_resolver/version_spec/tests.rs	pending	2
 crates/msbuild/src/sdk_resolver/workloads/architecture.rs	pending	2
+crates/msbuild/src/sdk_resolver/workloads/manifest_version.rs	not-applicable	two hand-built grids over a pure parser and comparison, held to a reference written from the module's documentation: every ordered pair of names built from each comparison branch's boundaries, and names whose core runs and endings cross each boundary of the certified subset, the strange spellings (a sign, a space, a non-ASCII digit or letter, an empty run or identifier) among them; the subset is the dimension, and workload_locator_diff grades what the resolver makes of a name outside it
 crates/msbuild/src/target_frameworks.rs	pending	2
 crates/msbuild/src/tests.rs	pending	2
 crates/msbuild/src/with_imports_tests.rs	pending	2

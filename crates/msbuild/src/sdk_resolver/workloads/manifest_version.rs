@@ -157,4 +157,208 @@ mod tests {
             assert!(ManifestVersion::parse(name).is_none(), "{name}");
         }
     }
+
+    /// One prerelease identifier as `CompareIdentifiers` orders it, by the
+    /// derived order: every all-digit identifier below every other; two
+    /// all-digit ones by length, then digit by digit; two others by byte,
+    /// which on the certified ASCII alphabet is `string.CompareOrdinal`.
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Identifier<'a> {
+        Numeric { length: usize, digits: &'a [u8] },
+        Other(&'a [u8]),
+    }
+
+    /// What follows a core, by the derived order: any prerelease below none,
+    /// and two prereleases as their identifier lists compare as `Vec`s, the
+    /// first identifier that differs deciding and a longer list above its
+    /// prefix.
+    #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
+    enum Tail<'a> {
+        Prerelease(Vec<Identifier<'a>>),
+        Release,
+    }
+
+    fn identifier(text: &str) -> Identifier<'_> {
+        if text.bytes().all(|b| b.is_ascii_digit()) {
+            Identifier::Numeric {
+                length: text.len(),
+                digits: text.as_bytes(),
+            }
+        } else {
+            Identifier::Other(text.as_bytes())
+        }
+    }
+
+    /// The reference's sort key of a certified `name`: `System.Version`'s
+    /// four fields (a missing one -1), then the [`Tail`] from the first `-`.
+    fn key(name: &str) -> ([i64; 4], Tail<'_>) {
+        let (core, tail) = match name.find('-') {
+            Some(dash) => (
+                &name[..dash],
+                Tail::Prerelease(name[dash..].split('.').map(identifier).collect()),
+            ),
+            None => (name, Tail::Release),
+        };
+        let mut fields = [-1; 4];
+        for (field, run) in fields.iter_mut().zip(core.split('.')) {
+            *field = run.parse().unwrap();
+        }
+        (fields, tail)
+    }
+
+    /// `VersionCompare` as the module documents it, as a key comparison:
+    /// `Equal` for one name, otherwise the keys' order.
+    fn reference(a: &str, b: &str) -> Ordering {
+        if a == b {
+            Ordering::Equal
+        } else {
+            key(a).cmp(&key(b))
+        }
+    }
+
+    /// The certified subset as the module documents it: up to the first `-`,
+    /// two to four dot-separated runs of one to nine ASCII digits; from it,
+    /// the `-` included, dot-separated identifiers of ASCII letters, digits
+    /// and `-`, none empty.
+    fn certified(name: &str) -> bool {
+        let (core, prerelease) = match name.split_once('-') {
+            Some((core, rest)) => (core, Some(format!("-{rest}"))),
+            None => (name, None),
+        };
+        let runs: Vec<&str> = core.split('.').collect();
+        (2..=4).contains(&runs.len())
+            && runs.iter().all(|run| {
+                !run.is_empty() && run.len() <= 9 && run.chars().all(|c| c.is_ascii_digit())
+            })
+            && prerelease.is_none_or(|prerelease| {
+                prerelease.split('.').all(|id| {
+                    !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+                })
+            })
+    }
+
+    /// Cores at each boundary of `System.Version`'s comparison: two, three
+    /// and four components; each field the one that differs, and two fields
+    /// that differ in opposite directions; a leading zero; the widest
+    /// certified component; a missing field against a zero one.
+    const CORES: &[&str] = &[
+        "1.0",
+        "1.0.0",
+        "01.0.0",
+        "1.0.0.0",
+        "1.0.1",
+        "1.1.0",
+        "2.0.0",
+        "1.9.0",
+        "1.0.999999999",
+        "1.0.0.1",
+        "0.0.0.1",
+        "9.0.0",
+        "10.0.0",
+    ];
+
+    /// Prereleases at each boundary of `CompareIdentifiers`: none; a lone
+    /// `-`, and `-` inside and as a whole identifier; a first identifier
+    /// that is all digits but for its `-`; all-digit identifiers of one
+    /// length differing first and last (`10`, `11`, `19`), of different
+    /// lengths, and with a leading zero; letters that are hexadecimal digits
+    /// and that are not, in either case; lists that are prefixes of each
+    /// other, and lists whose first difference and length disagree.
+    const PRERELEASES: &[&str] = &[
+        "", "-", "--", "--1", "-1", "-9", "-10", "-a", "-rc", "-rc-1", "-rc-2", "-rc.1", "-rc.01",
+        "-rc.2", "-rc.10", "-rc.11", "-rc.19", "-rc.a", "-rc.A", "-rc.f", "-rc.g", "-rc.-",
+        "-rc.1.2", "-rc.1.a", "-rc.10.a", "-a.2.0", "-b.1",
+    ];
+
+    /// Every ordered pair of [`CORES`] × [`PRERELEASES`], the same name
+    /// twice included, compares as the [`reference`] orders it. Every name
+    /// of the grid lies in the certified subset, so a parse that refuses one
+    /// fails here too.
+    #[test]
+    fn every_pair_of_the_boundary_grid_orders_as_the_reference() {
+        let names: Vec<String> = CORES
+            .iter()
+            .flat_map(|core| PRERELEASES.iter().map(move |pre| format!("{core}{pre}")))
+            .collect();
+        let parsed: Vec<ManifestVersion<'_>> = names
+            .iter()
+            .map(|name| {
+                assert!(certified(name), "{name} is outside the certified subset");
+                ManifestVersion::parse(name)
+                    .unwrap_or_else(|| panic!("{name} is certified and refused"))
+            })
+            .collect();
+        for (a, parsed_a) in names.iter().zip(&parsed) {
+            for (b, parsed_b) in names.iter().zip(&parsed) {
+                assert_eq!(
+                    parsed_a.compare(parsed_b),
+                    reference(a, b),
+                    "{a} against {b}"
+                );
+            }
+        }
+    }
+
+    /// Core components at each boundary of the certified subset: in it (a
+    /// leading zero, nine digits) and out of it (empty, ten digits, a sign
+    /// the integer parser takes, a space either side, a letter, a non-ASCII
+    /// digit).
+    const CORE_RUNS: &[&str] = &[
+        "1",
+        "01",
+        "999999999",
+        "",
+        "1000000000",
+        "+1",
+        " 1",
+        "1 ",
+        "a",
+        "\u{0661}",
+    ];
+
+    /// Endings at each boundary of the prerelease's grammar: none, a lone
+    /// `-`, identifiers with and without an inner `-`; an empty identifier
+    /// first, between and last; a character outside the alphabet (`_`, `+`,
+    /// a space, a non-ASCII letter); and a `+` or `.` with no `-`, which
+    /// lands in the core.
+    const ENDINGS: &[&str] = &[
+        "", "-", "-rc", "-rc.1", "-rc-1", "-rc.", "-.rc", "-rc..1", "-rc_1", "-rc+x", "-rc 1",
+        "-rc.é", "+x", ".",
+    ];
+
+    /// For each count of one to five core components, each position and each
+    /// of [`CORE_RUNS`] there (every other component `1`), and each of
+    /// [`ENDINGS`]: the name parses exactly when it lies in the [`certified`]
+    /// subset, and a name it parses holds the core and prerelease
+    /// [`key`] reads from it.
+    #[test]
+    fn a_name_parses_exactly_when_it_is_certified() {
+        let (mut accepted, mut refused) = (0, 0);
+        for count in 1..=5 {
+            for position in 0..count {
+                for run in CORE_RUNS {
+                    let mut runs = vec!["1"; count];
+                    runs[position] = *run;
+                    let core = runs.join(".");
+                    for ending in ENDINGS {
+                        let name = format!("{core}{ending}");
+                        let parsed = ManifestVersion::parse(&name);
+                        assert_eq!(parsed.is_some(), certified(&name), "{name:?}");
+                        let Some(parsed) = parsed else {
+                            refused += 1;
+                            continue;
+                        };
+                        accepted += 1;
+                        assert_eq!(parsed.core, key(&name).0, "{name:?}");
+                        assert_eq!(
+                            parsed.prerelease,
+                            name.find('-').map(|dash| &name[dash..]),
+                            "{name:?}"
+                        );
+                    }
+                }
+            }
+        }
+        assert!(accepted > 0 && refused > 0, "{accepted} {refused}");
+    }
 }
