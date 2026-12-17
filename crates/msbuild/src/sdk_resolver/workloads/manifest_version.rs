@@ -318,10 +318,11 @@ mod tests {
     ];
 
     /// Endings at each boundary of the prerelease's grammar: none, a lone
-    /// `-`, identifiers with and without an inner `-`; an empty identifier
-    /// first, between and last; a character outside the alphabet (`_`, `+`,
-    /// a space, a non-ASCII letter); and a `+` or `.` with no `-`, which
-    /// lands in the core.
+    /// `-`, identifiers with and without an inner `-` (`-.rc` is the
+    /// identifier `-` then `rc`: the first identifier holds the `-`, so it
+    /// is never empty); an empty identifier between and last; a character
+    /// outside the alphabet (`_`, `+`, a space, a non-ASCII letter); and a
+    /// `+` or `.` with no `-`, which lands in the core.
     const ENDINGS: &[&str] = &[
         "", "-", "-rc", "-rc.1", "-rc-1", "-rc.", "-.rc", "-rc..1", "-rc_1", "-rc+x", "-rc 1",
         "-rc.é", "+x", ".",
