@@ -794,6 +794,20 @@ mod tests {
             parse_canonical(env(), "System.Int32[,,]"),
             Some(Ty::array(env(), int(), 3))
         );
+        // The ranks, read from the types themselves.
+        for (text, want) in [
+            ("System.Int32[]", 1),
+            ("System.Int32[,]", 2),
+            ("System.Int32[,,]", 3),
+        ] {
+            let read = parse_canonical(env(), text).expect("reads back");
+            match read.kind(env()) {
+                borzoi_sema::TyKind::Array { elem, rank } => {
+                    assert_eq!((*elem, *rank), (int(), want), "{text:?}");
+                }
+                _ => panic!("{text:?} is not an array"),
+            }
+        }
     }
 
     #[test]
@@ -813,7 +827,7 @@ mod tests {
             // argument list; an unclosed argument list, an empty segment of a
             // dotted name at its start, middle and end, an unclosed array
             // suffix and an unopened one, an unclosed and an unopened
-            // parenthesis, and a bare apostrophe.
+            // parenthesis, one straight after a name, and a bare apostrophe.
             "System.Int32 * ",
             "System.Int32 -> ",
             "Zoo.Box<System.Int32, >",
@@ -826,6 +840,7 @@ mod tests {
             "System.Int32]",
             "(System.Int32",
             "System.Int32)",
+            "System.Int32(",
             "'",
         ] {
             assert_eq!(parse_canonical(env(), text), None, "{text:?}");
@@ -841,8 +856,10 @@ mod tests {
         assert_eq!(alpha_normalise("'t26 -> 'T1 -> 't26"), "'a -> 'b -> 'a");
         // A name may end in an apostrophe, which makes it another name.
         assert_eq!(alpha_normalise("'T' -> 'T"), "'a -> 'b");
-        // An apostrophe inside a name or a quoted name is not a parameter.
+        // An apostrophe inside a name or a quoted name is not a parameter,
+        // whatever identifier character it follows.
         assert_eq!(alpha_normalise("x' -> ``a'b``"), "x' -> ``a'b``");
+        assert_eq!(alpha_normalise("T_'X -> T1'Y -> 'U"), "T_'X -> T1'Y -> 'a");
         assert_eq!(alpha_normalise("``'T`` -> 'U"), "``'T`` -> 'a");
     }
 
@@ -851,12 +868,12 @@ mod tests {
     #[test]
     fn the_twenty_seventh_parameter_has_its_own_name() {
         // Twenty-seven names in an order unlike the one they are numbered
-        // in, then the first again.
+        // in, then the first and the last again.
         let names: Vec<String> = (0..27).rev().map(|i| format!("'p{i}")).collect();
-        let text = format!("{} -> {}", names.join(" -> "), names[0]);
+        let text = format!("{} -> {} -> {}", names.join(" -> "), names[0], names[26]);
         let mut want: Vec<String> = ('a'..='z').map(|c| format!("'{c}")).collect();
         want.push("'t26".to_string());
-        let want = format!("{} -> 'a", want.join(" -> "));
+        let want = format!("{} -> 'a -> 't26", want.join(" -> "));
         assert_eq!(alpha_normalise(&text), want);
         let read = parse_canonical(env(), &text).expect("reads back");
         assert_eq!(read.render(env()), want);
@@ -899,28 +916,51 @@ mod tests {
             assembly_withheld(&format!("{before}Types not shown: for a new reason.")),
             Some(Withheld::AssemblyOther)
         );
+        // A later paragraph that repeats the marker does not displace the
+        // first.
+        let (measures, _) = WITHHELD_PARAGRAPHS[0];
+        assert_eq!(
+            assembly_withheld(&format!(
+                "{before}{measures}\n\n⚠ Obsolete: Types not shown: see the guide."
+            )),
+            Some(Withheld::Measures)
+        );
         assert_eq!(assembly_withheld("`member D: int`\n\nin `M`"), None);
     }
 
-    /// Each paragraph [`the_withheld_paragraphs_say_why`] reads is a string
-    /// `handlers/hover.rs` holds, its string continuations joined, so a
-    /// rewording there fails here rather than turning every withheld hover
-    /// into [`Withheld::AssemblyOther`]. Which reason the hover writes each
+    /// Each paragraph [`the_withheld_paragraphs_say_why`] reads is the value
+    /// of a `&str` constant `handlers/hover.rs` declares outside a comment,
+    /// its string continuations joined, so a rewording there fails here
+    /// rather than turning every withheld hover into
+    /// [`Withheld::AssemblyOther`]. Which reason the hover writes each
     /// paragraph for is not checked here.
     #[test]
     fn the_withheld_paragraphs_are_the_hovers_own() {
         let source = include_str!("../../../lsp/src/handlers/hover.rs");
-        let mut joined = String::with_capacity(source.len());
-        let mut rest = source;
+        let code: Vec<&str> = source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        let code = code.join("\n");
+        let mut joined = String::with_capacity(code.len());
+        let mut rest = code.as_str();
         while let Some(at) = rest.find("\\\n") {
             joined.push_str(&rest[..at]);
             rest = rest[at + 2..].trim_start_matches([' ', '\t', '\n']);
         }
         joined.push_str(rest);
+        let mut constants = Vec::new();
+        let mut rest = joined.as_str();
+        while let Some(at) = rest.find(": &str = \"") {
+            rest = &rest[at + ": &str = \"".len()..];
+            let end = rest.find("\";").expect("a constant's literal ends");
+            constants.push(&rest[..end]);
+            rest = &rest[end..];
+        }
         for (paragraph, _) in WITHHELD_PARAGRAPHS {
             assert!(
-                joined.contains(&format!("\"{paragraph}\"")),
-                "handlers/hover.rs does not write {paragraph:?}"
+                constants.contains(&paragraph),
+                "handlers/hover.rs declares no constant {paragraph:?}"
             );
         }
     }
@@ -969,6 +1009,7 @@ mod tests {
                 "Microsoft.FSharp.Core.Unit",
                 "A.B/C",
                 "Point",
+                "Zoo.Étage",
             ])
             .prop_map(Shape::Named),
             // `'a` to `'d`, `'z`, and the first parameters past the alphabet,
