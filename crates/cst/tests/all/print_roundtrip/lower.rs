@@ -28,8 +28,8 @@ use borzoi_print::tree::{
     ExprArg, Float32, Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat,
     ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
     ModuleDecls, NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, PatRefusal,
-    Range, RecDecls, RecordField, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField,
-    UseBang, UseBinding, UseName,
+    Range, RecDecls, RecordField, Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase,
+    UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -223,9 +223,10 @@ fn file<V: Version>(root: &NormalisedRoot, tally: &mut Tally) -> L<ImplFile<V>> 
                 namespaces
                     .push(Namespace::new(name, module_body(m.is_rec, decls)?).map_err(refused)?);
             }
-            Vec1::from_vec(namespaces)
+            let sections = Vec1::from_vec(namespaces).ok_or(Decline("file shape"))?;
+            Sections::new(sections)
                 .map(ImplFile::Namespaces)
-                .ok_or(Decline("file shape"))
+                .map_err(refused)
         }
     }
 }
@@ -522,6 +523,8 @@ fn refused(r: DeclRefusal) -> Decline {
             "module: a type, exception or module that may claim another's name"
         }
         DeclRefusal::RenamesSeveralValues => RENAMES_SEVERAL_VALUES.0,
+        DeclRefusal::SectionsClash(_) => "namespace: sections that clash",
+        DeclRefusal::SectionsMayClash(_) => "namespace: sections that may clash",
     })
 }
 

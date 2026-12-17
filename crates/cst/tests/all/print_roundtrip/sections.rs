@@ -1,7 +1,7 @@
 //! A file's namespace sections that clash with each other: how FCS's checker
 //! combines them, transcribed ([`reference`]) and held to FCS cell by cell at
-//! every version, and how many of the files FCS refuses the tree builds
-//! ([`BUILT_THOUGH_REFUSED`], #1432).
+//! every version, and the tree's refusals ([`Sections::new`]) held to FCS's
+//! beside it (#1432).
 //!
 //! FCS checks each section's declarations as a list of their own, and then
 //! folds the section into what the file has declared so far
@@ -54,17 +54,21 @@
 //! same reason only a cell of up to two sections must draw exactly the
 //! reference's codes: one of three must draw some of them and no other.
 //!
-//! The tree's side is pinned at what it does today: it builds every cell,
-//! so [`BUILT_THOUGH_REFUSED`] is every class of [`CENSUS`] that FCS
-//! refuses.
+//! The tree builds no cell FCS refuses, and refuses as certain none FCS
+//! accepts. It cannot resolve an attribute's name, so it reads each one as
+//! every attribute it may be, and refuses as possible clashes some cells FCS
+//! accepts: [`OVER_REFUSED`] counts them, each of which holds a declaration
+//! an attribute marks ([`Contents::marks`]). Beyond the cells, files of up
+//! to five sections drawn from the cells' alphabets are held to the
+//! reference the same way ([`a_drawn_file_is_built_where_the_reference_accepts`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use borzoi_print::names::{EntityPath, LongIdent};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    Args, Attribute, AttributeArgs, Const, Expr, ImplFile, ModuleBody, ModuleDecl, Namespace,
-    NamespaceName, RecDecls, TypeDefn, TypeRepr,
+    Args, Attribute, AttributeArgs, Const, DeclRefusal, Expr, ImplFile, ModuleBody, ModuleDecl,
+    ModuleDecls, Namespace, NamespaceName, RecDecls, Sections, TypeDefn, TypeRepr,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::{
@@ -206,6 +210,11 @@ enum Contents {
     ObsoleteX,
 }
 
+/// What an attribute may do to the declaration it marks, by the tree's
+/// reading, which resolves no attribute's name.
+const MAY_SUFFIX: &str = "a module an attribute may suffix";
+const MAY_NAME: &str = "a type an attribute may name";
+
 /// `CompilationRepresentationFlags.None`, flags that suffix no module.
 fn no_flags<V: Version>() -> Expr<V> {
     Expr::Name(LongIdent(Vec1::new(
@@ -328,6 +337,20 @@ impl Contents {
             Contents::ObsoleteX => vec![marked_z(string_attribute(&["System", "Obsolete"], x))],
         }
     }
+
+    /// What the tree reads an attribute of the contents as possibly doing,
+    /// if one marks a declaration of theirs.
+    fn marks(self) -> Option<&'static str> {
+        match self {
+            Contents::SuffixedModuleX
+            | Contents::NamedSuffixedModuleX
+            | Contents::UnsuffixedModuleX => Some(MAY_SUFFIX),
+            Contents::CompiledNameX | Contents::NamedCompiledNameX | Contents::ObsoleteX => {
+                Some(MAY_NAME)
+            }
+            _ => None,
+        }
+    }
 }
 
 /// One `namespace` section of a cell.
@@ -343,13 +366,19 @@ impl Section {
     /// Each is one FCS accepts alone, which the cells of one section hold.
     fn build<V: Version>(self, cell: usize, slot: usize) -> Namespace<V> {
         let n = Names::of(cell, slot);
-        let list = one_list(self.contents.declares(&n));
+        self.build_of(self.contents.declares(&n), &n)
+    }
+
+    /// The section as the tree holds it, declaring `decls` in place of its
+    /// contents, over the names `n`.
+    fn build_of<V: Version>(self, decls: Vec<ModuleDecl<V>>, n: &Names) -> Namespace<V> {
+        let list = one_list(decls);
         let body = if self.is_rec {
             ModuleBody::Rec(RecDecls::new(list).expect("a recursive group F# admits"))
         } else {
             ModuleBody::NonRec(list)
         };
-        let name = match self.name.path(&n) {
+        let name = match self.name.path(n) {
             None => NamespaceName::Global,
             Some(path) => {
                 let segments = path.iter().map(|s| entity(s)).collect();
@@ -469,6 +498,14 @@ impl Cell {
     }
 }
 
+/// What the tree reads the attributes of `sections` as possibly doing, each
+/// once, in order.
+fn marks(sections: &[Section]) -> Vec<&'static str> {
+    let marks: BTreeSet<&'static str> =
+        sections.iter().filter_map(|s| s.contents.marks()).collect();
+    marks.into_iter().collect()
+}
+
 /// Every cell.
 fn cells() -> Vec<Cell> {
     let mut out: Vec<Cell> = Vec::new();
@@ -526,19 +563,32 @@ fn cells() -> Vec<Cell> {
 /// The text FCS grades for `sections`: each printed as a file of its own, so
 /// that a file the tree does not build has one too.
 fn text<V: Version>(sections: &[Namespace<V>]) -> String {
-    let alone = |s: &Namespace<V>| ImplFile::Namespaces(Vec1::new(s.clone(), Vec::new()));
+    let alone = |s: &Namespace<V>| ImplFile::Namespaces(Sections::one(s.clone()));
     sections
         .iter()
         .map(|s| print_impl_file(&alone(s)))
         .collect()
 }
 
-/// The file the tree builds of `sections`, if it builds one. It builds
-/// every one (#1432).
-fn tree_file<V: Version>(sections: Vec<Namespace<V>>) -> Option<ImplFile<V>> {
-    Some(ImplFile::Namespaces(
-        Vec1::from_vec(sections).expect("a section"),
-    ))
+/// What the tree makes of a file of sections.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    Builds,
+    /// The sections clash.
+    Refuses,
+    /// The sections may clash, by what an attribute may be.
+    MayRefuse,
+}
+
+/// The tree's verdict on a file of `sections`, and the file if it builds
+/// one.
+fn tree_file<V: Version>(sections: Vec<Namespace<V>>) -> (Verdict, Option<ImplFile<V>>) {
+    match Sections::new(Vec1::from_vec(sections).expect("a section")) {
+        Ok(sections) => (Verdict::Builds, Some(ImplFile::Namespaces(sections))),
+        Err(DeclRefusal::SectionsClash(_)) => (Verdict::Refuses, None),
+        Err(DeclRefusal::SectionsMayClash(_)) => (Verdict::MayRefuse, None),
+        Err(why) => panic!("the tree refuses sections for no clash of theirs: {why:?}"),
+    }
 }
 
 /// Which of a type's or module's names a module suffixes itself beside.
@@ -1254,35 +1304,41 @@ fn files(cells: &[Cell], expects: &[Vec<i64>], lang: LanguageVersion) -> Vec<Vec
 /// A cell's container, and the codes FCS reports for it, each once.
 type Class = (&'static str, Vec<i64>);
 
+/// A cell's container, and what the tree reads its attributes as possibly
+/// doing ([`marks`]).
+type Marked = (&'static str, Vec<&'static str>);
+
 /// What grading the cells at one version found.
 struct Graded {
-    /// Each cell where FCS's reading is not the reference's.
+    /// Each cell where FCS's reading is not the reference's, or the tree's
+    /// verdict is not one FCS's reading allows.
     failures: Vec<String>,
     /// How many cells of each class FCS graded.
     census: BTreeMap<Class, usize>,
-    /// How many of them, of each class FCS refuses, the tree builds.
-    built_though_refused: BTreeMap<Class, usize>,
+    /// How many cells FCS accepts the tree refuses as possible clashes.
+    over_refused: BTreeMap<Marked, usize>,
 }
 
 /// Grades every cell at `V`: FCS's codes for each, in each file it is
-/// checked in ([`files`]), against the reference's.
+/// checked in ([`files`]), against the reference's, and the tree's verdict
+/// against whether FCS reports any.
 fn grade<V: Version>() -> Graded {
     let lang = V::LANGUAGE;
     let rules = fcs_rules();
     let cells = cells();
     let mut texts = Vec::new();
     let mut expects = Vec::new();
-    let mut builds = Vec::new();
+    let mut verdicts = Vec::new();
     for cell in &cells {
         let sections = cell.build::<V>();
         let printed = text(&sections);
         expects.push(set(&reference(&sections, lang, &rules)));
         // What FCS grades is what the printer writes for the file.
-        let file = tree_file(sections);
+        let (verdict, file) = tree_file(sections);
         if let Some(file) = &file {
             assert_eq!(print_impl_file(file), printed, "{cell:?}");
         }
-        builds.push(file.is_some());
+        verdicts.push(verdict);
         texts.push(printed);
     }
     let files = files(&cells, &expects, lang);
@@ -1298,7 +1354,7 @@ fn grade<V: Version>() -> Graded {
         }
     }
     let mut census: BTreeMap<Class, usize> = BTreeMap::new();
-    let mut built_though_refused: BTreeMap<Class, usize> = BTreeMap::new();
+    let mut over_refused: BTreeMap<Marked, usize> = BTreeMap::new();
     for (i, cell) in cells.iter().enumerate() {
         let expected = &expects[i];
         assert!(!readings[i].is_empty(), "no file grades {cell:?}");
@@ -1318,15 +1374,35 @@ fn grade<V: Version>() -> Graded {
             ));
         }
         let class = (cell.container, readings[i][0].clone());
-        *census.entry(class.clone()).or_default() += 1;
-        if !class.1.is_empty() && builds[i] {
-            *built_though_refused.entry(class).or_default() += 1;
+        *census.entry(class).or_default() += 1;
+        // The tree builds a file only if FCS accepts it, and refuses one as
+        // certain only if FCS refuses it. One it refuses as possible FCS
+        // may accept, if an attribute marks a declaration of the file's.
+        let fcs_refuses = readings[i].iter().any(|codes| !codes.is_empty());
+        let marks = marks(&cell.sections);
+        let wrong = match (verdicts[i], fcs_refuses) {
+            (Verdict::Builds, false) | (Verdict::Refuses | Verdict::MayRefuse, true) => None,
+            (Verdict::Builds, true) => Some("the tree builds a file FCS refuses"),
+            (Verdict::Refuses, false) => Some("the tree refuses as certain a file FCS accepts"),
+            (Verdict::MayRefuse, false) if marks.is_empty() => {
+                Some("the tree refuses a file FCS accepts that no attribute marks")
+            }
+            (Verdict::MayRefuse, false) => {
+                *over_refused.entry((cell.container, marks)).or_default() += 1;
+                None
+            }
+        };
+        if let Some(wrong) = wrong {
+            failures.push(format!(
+                "{} at {lang:?}: {wrong} ({:?})\n{}",
+                cell.container, readings[i], texts[i]
+            ));
         }
     }
     Graded {
         failures,
         census,
-        built_though_refused,
+        over_refused,
     }
 }
 
@@ -1359,26 +1435,17 @@ const CENSUS: &[(&str, &[i64], usize)] = &[
     (THREE_SECTIONS, &[3889], 38),
 ];
 
-/// How many cells of each class FCS refuses the tree builds, from F# 8.0:
-/// every one of [`CENSUS`]'s, 2,013 cells (#1432).
-const BUILT_THOUGH_REFUSED: &[(&str, &[i64], usize)] = &[
-    (ONE_NAMESPACE, &[248], 152),
-    (ONE_NAMESPACE, &[248, 249], 8),
-    (ONE_NAMESPACE, &[249], 208),
-    (ONE_NAMESPACE, &[250], 160),
-    (TWO_GLOBAL, &[37], 356),
-    (NAMED_AS_ENTITY, &[247], 192),
-    (NAMED_AS_ENTITY, &[3889], 264),
-    (BESIDE_GLOBAL, &[37], 288),
-    (BESIDE_GLOBAL, &[247], 96),
-    (BESIDE_GLOBAL, &[3889], 132),
-    (THREE_SECTIONS, &[37], 28),
-    (THREE_SECTIONS, &[37, 3889], 2),
-    (THREE_SECTIONS, &[247], 25),
-    (THREE_SECTIONS, &[248], 12),
-    (THREE_SECTIONS, &[249], 28),
-    (THREE_SECTIONS, &[250], 24),
-    (THREE_SECTIONS, &[3889], 38),
+/// How many cells FCS accepts that the tree refuses as possible clashes, at
+/// every version, by container and by what the tree reads the cell's
+/// attributes as possibly doing. Each is a loss (#1434).
+const OVER_REFUSED: &[(&str, &[&str], usize)] = &[
+    (ONE_NAMESPACE, &[MAY_SUFFIX], 208),
+    (TWO_GLOBAL, &[MAY_SUFFIX], 72),
+    (TWO_GLOBAL, &[MAY_SUFFIX, MAY_NAME], 64),
+    (TWO_GLOBAL, &[MAY_NAME], 132),
+    (NAMED_AS_ENTITY, &[MAY_SUFFIX], 120),
+    (BESIDE_GLOBAL, &[MAY_SUFFIX], 72),
+    (BESIDE_GLOBAL, &[MAY_NAME], 72),
 ];
 
 /// `pinned` as FCS grades the cells at `lang`: below 8.0 it reports FS0247
@@ -1405,13 +1472,14 @@ fn pinned_at(
 /// FCS reads every cell as the reference does at `V`, the cells are of the
 /// classes pinned, FCS accepts some cell of every container and refuses
 /// some of every one but the controls ([`MUST_ACCEPT`]), and the tree builds
-/// as many of those FCS refuses as pinned.
-fn the_reference_reads_as_fcs<V: Version>() {
+/// exactly the cells FCS accepts but those pinned ([`OVER_REFUSED`]), which
+/// it refuses as possible clashes.
+fn the_cells_read_as_fcs<V: Version>() {
     let lang = V::LANGUAGE;
     let graded = grade::<V>();
     eprintln!(
-        "{lang:?}: (container, FCS's codes) -> cells: {:#?}",
-        graded.census
+        "{lang:?}: (container, FCS's codes) -> cells: {:#?}\nover-refused: {:#?}",
+        graded.census, graded.over_refused
     );
     assert!(
         graded.failures.is_empty(),
@@ -1438,10 +1506,13 @@ fn the_reference_reads_as_fcs<V: Version>() {
             "the cells FCS refuses of {container} at {lang:?}"
         );
     }
+    let pinned: BTreeMap<Marked, usize> = OVER_REFUSED
+        .iter()
+        .map(|&(container, marks, count)| ((container, marks.to_vec()), count))
+        .collect();
     assert_eq!(
-        graded.built_though_refused,
-        pinned_at(BUILT_THOUGH_REFUSED, lang),
-        "the cells FCS refuses that the tree builds, at {lang:?}"
+        graded.over_refused, pinned,
+        "the cells FCS accepts that the tree refuses, at {lang:?}"
     );
 }
 
@@ -1451,8 +1522,8 @@ macro_rules! per_version {
             use super::*;
 
             #[test]
-            fn the_reference_reads_as_fcs() {
-                super::the_reference_reads_as_fcs::<$version>();
+            fn the_cells_read_as_fcs() {
+                super::the_cells_read_as_fcs::<$version>();
             }
         }
     )*};
@@ -1591,6 +1662,202 @@ fn a_clash_below_a_root_namespace_hides_behind_another_error() {
     }
 }
 
+/// What FCS reports of an attribute passed an argument that is not of its
+/// parameter's type: FS0001 for the type, and FS0267 for an argument it
+/// cannot read as a constant.
+const NOT_THE_PARAMETERS_TYPE: [i64; 2] = [1, 267];
+
+/// The tree reads an attribute's argument wherever `CompiledName` or
+/// `CompilationRepresentation` takes one, by position or by either's name,
+/// whatever the attribute's own name. The cells spell each attribute by its
+/// own name and argument. Passed by the other's name (a type passed a string
+/// by the name `flags`, a module passed flags by the name `compiledName`),
+/// an argument is not of its parameter's type, which FCS refuses the file
+/// for whatever its sections declare ([`NOT_THE_PARAMETERS_TYPE`]), so no
+/// cell holds one. Here each is held to FCS beside every contents in either
+/// order, at each of [`ALONE`]:
+///
+/// - FCS reports those codes, and the attribute does nothing: beside them
+///   it reports the clash of the file with the attribute left off, in
+///   `namespace global`, and nothing below a root namespace, where a clash
+///   hides behind the error
+///   ([`a_clash_below_a_root_namespace_hides_behind_another_error`]);
+/// - the tree builds no file whose sections clash with the attribute left
+///   off;
+/// - the tree's verdict is the one it gives the cells' spelling.
+#[test]
+fn an_argument_passed_by_the_other_name_draws_an_error_of_its_own() {
+    type V = DefaultVersion;
+    /// A declaration marked by an attribute passed its argument by the other
+    /// attribute's name, or the declaration with the attribute left off.
+    type Declares = fn(&Names, bool) -> Vec<ModuleDecl<V>>;
+    let string_by_flags: Declares = |n, marked| {
+        let name = Expr::Const(Const::String(n.x.clone()));
+        let attribute = named_attribute("CompilationRepresentation", "flags", name);
+        let z = TypeDefn::new(
+            if marked { vec![attribute] } else { Vec::new() },
+            None,
+            entity(&n.z),
+            Vec::new(),
+            union(&["A"]),
+        );
+        vec![ModuleDecl::Types(Vec1::new(
+            z.expect("a definition"),
+            Vec::new(),
+        ))]
+    };
+    let flags_by_compiled_name: Declares = |n, marked| {
+        let attribute = named_attribute("CompiledName", "compiledName", module_suffix_flags());
+        let attributes = if marked { vec![attribute] } else { Vec::new() };
+        vec![module(&n.x, attributes, &n.v)]
+    };
+    // The cells' spelling the tree reads each as, and the spelling.
+    let spellings: [(Contents, Declares); 2] = [
+        (Contents::CompiledNameX, string_by_flags),
+        (Contents::SuffixedModuleX, flags_by_compiled_name),
+    ];
+    let mut cases = Vec::new();
+    for (as_cells, other) in spellings {
+        for name in [Name::Global, Name::P] {
+            for beside in Contents::ALL {
+                for marked_first in [false, true] {
+                    cases.push((as_cells, other, name, beside, marked_first));
+                }
+            }
+        }
+    }
+    // The file of a case: its two sections, the marked one declaring `decls`
+    // or, with none, the cells' spelling.
+    let file = |case: usize, decls: Option<Vec<ModuleDecl<V>>>| {
+        let (as_cells, _, name, beside, marked_first) = cases[case];
+        let section = |contents| Section {
+            name,
+            is_rec: false,
+            contents,
+        };
+        let slot = usize::from(!marked_first);
+        let marked = match decls {
+            Some(decls) => section(as_cells).build_of(decls, &Names::of(0, slot)),
+            None => section(as_cells).build(0, slot),
+        };
+        let beside = section(beside).build(0, 1 - slot);
+        if marked_first {
+            vec![marked, beside]
+        } else {
+            vec![beside, marked]
+        }
+    };
+    let spelt = |case: usize, marked: bool| {
+        let (_, other, _, _, marked_first) = cases[case];
+        let n = Names::of(0, usize::from(!marked_first));
+        file(case, Some(other(&n, marked)))
+    };
+    let found = par_map(cases.len() * ALONE.len(), |i| {
+        let (case, lang) = (i / ALONE.len(), ALONE[i % ALONE.len()]);
+        fcs_codes(&[&text(&spelt(case, true))], lang).remove(0)
+    });
+    let (mut shown, mut hidden, mut refused) = (0, 0, 0);
+    for (i, found) in found.iter().enumerate() {
+        let (case, lang) = (i / ALONE.len(), ALONE[i % ALONE.len()]);
+        let (as_cells, _, name, beside, marked_first) = cases[case];
+        let case_is = format!(
+            "{as_cells:?} {} {beside:?} in {name:?} at {lang:?}",
+            if marked_first { "before" } else { "after" }
+        );
+        let clash = reference(&spelt(case, false), lang, &fcs_rules());
+        let mut expected = NOT_THE_PARAMETERS_TYPE.to_vec();
+        if name == Name::Global {
+            expected.extend(&clash);
+            shown += usize::from(!clash.is_empty());
+        } else {
+            hidden += usize::from(!clash.is_empty());
+        }
+        assert_eq!(*found, set(&expected), "FCS's codes: {case_is}");
+        let (verdict, _) = tree_file(spelt(case, true));
+        assert!(
+            clash.is_empty() || verdict != Verdict::Builds,
+            "the tree builds a file whose sections clash: {case_is}"
+        );
+        let (as_the_cells, _) = tree_file(file(case, None));
+        assert_eq!(verdict, as_the_cells, "the tree's verdict: {case_is}");
+        refused += usize::from(verdict != Verdict::Builds);
+    }
+    assert!(
+        shown > 0 && hidden > 0 && refused > 0,
+        "{shown} clashes shown, {hidden} hidden, {refused} files refused"
+    );
+}
+
+/// Two `namespace global` sections that declare no module are refused as
+/// their declarations are in one list ([`ModuleDecls`]): the check across
+/// sections reads an entity's names as a list's does, and differs from it
+/// only in which types suffix a module.
+#[test]
+fn two_global_sections_of_no_module_are_refused_as_one_list() {
+    type V = DefaultVersion;
+    let is_module = |d: &ModuleDecl<V>| matches!(d, ModuleDecl::NestedModule(_));
+    let (mut built, mut refused) = (0, 0);
+    for a in Contents::ALL {
+        for b in Contents::ALL {
+            let declares = |c: Contents, slot| c.declares::<V>(&Names::of(0, slot));
+            let (first, second) = (declares(a, 0), declares(b, 1));
+            if first.iter().chain(&second).any(is_module) {
+                continue;
+            }
+            let global = |contents| Section {
+                name: Name::Global,
+                is_rec: false,
+                contents,
+            };
+            let sections = vec![global(a).build::<V>(0, 0), global(b).build(0, 1)];
+            let (verdict, _) = tree_file(sections);
+            let list = ModuleDecls::new(first.into_iter().chain(second).collect());
+            let as_one_list = match list {
+                Ok(_) => Verdict::Builds,
+                Err(DeclRefusal::DuplicateEntity(_)) => Verdict::Refuses,
+                Err(DeclRefusal::MayDuplicateEntity(_)) => Verdict::MayRefuse,
+                Err(why) => panic!("{a:?} and {b:?}: {why:?}"),
+            };
+            assert_eq!(verdict, as_one_list, "{a:?} then {b:?}");
+            match verdict {
+                Verdict::Builds => built += 1,
+                Verdict::Refuses | Verdict::MayRefuse => refused += 1,
+            }
+        }
+    }
+    assert!(built > 0 && refused > 0, "{built} built, {refused} refused");
+}
+
+/// How many lists of sections the round trip's generator is asked for here.
+const DRAWS: usize = 500;
+
+/// The round trip's generator still draws files of two sections: of the
+/// lists of sections it draws, enough hold two, and the check across them
+/// refuses few of those. Each list is drawn on a runner of its own, seeded
+/// by its index, so that the cap on filter rejections bounds one draw.
+#[test]
+fn the_generator_draws_files_of_two_sections() {
+    use proptest::strategy::ValueTree;
+    use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
+
+    let strategy = super::generate::namespace_sections::<DefaultVersion>();
+    let (mut two, mut refused) = (0, 0);
+    for i in 0..DRAWS {
+        let mut seed = [0u8; 32];
+        seed[..8].copy_from_slice(&(i as u64).to_le_bytes());
+        let rng = TestRng::from_seed(RngAlgorithm::ChaCha, &seed);
+        let mut runner = TestRunner::new_with_rng(Config::default(), rng);
+        let sections = strategy.new_tree(&mut runner).expect("sections").current();
+        if sections.as_slice().len() == 2 {
+            two += 1;
+            refused += usize::from(Sections::new(sections).is_err());
+        }
+    }
+    eprintln!("of {DRAWS} drawn lists of sections, {two} hold two, {refused} of them refused");
+    assert!(two * 3 >= DRAWS, "{two} of {DRAWS} hold two sections");
+    assert!(refused * 10 <= two, "{refused} of {two} are refused");
+}
+
 fn section() -> impl Strategy<Value = Section> {
     (
         prop::sample::select(Name::ALL.to_vec()),
@@ -1636,5 +1903,31 @@ proptest! {
             }
         }
         prop_assert_eq!(whole, some_pair, "{:?}", sections);
+    }
+
+    /// The tree holds a file of up to five sections to the reference as it
+    /// holds the cells to FCS: it builds one only if the reference accepts
+    /// it, refuses one as certain only if the reference refuses it, and
+    /// refuses as possible one the reference accepts only if an attribute
+    /// marks a declaration of the file's.
+    #[test]
+    fn a_drawn_file_is_built_where_the_reference_accepts(
+        sections in prop::collection::vec(section(), 2..=5),
+        before_8 in any::<bool>(),
+    ) {
+        let lang = if before_8 { LanguageVersion::V7_0 } else { LanguageVersion::DEFAULT };
+        let built: Vec<Namespace<DefaultVersion>> = sections
+            .iter()
+            .enumerate()
+            .map(|(slot, s)| s.build(0, slot))
+            .collect();
+        let refused = !reference(&built, lang, &fcs_rules()).is_empty();
+        let (verdict, _) = tree_file(built);
+        let agrees = match verdict {
+            Verdict::Builds => !refused,
+            Verdict::Refuses => refused,
+            Verdict::MayRefuse => refused || !marks(&sections).is_empty(),
+        };
+        prop_assert!(agrees, "{:?}: the tree {:?}, the reference refuses: {}", sections, verdict, refused);
     }
 }
