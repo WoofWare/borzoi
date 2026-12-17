@@ -194,8 +194,8 @@ fn file_version_sweep() {
         "too few in-domain strings: {must_commit}"
     );
     census.finish(
-        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test \
-         msbuild_version_parse_diff",
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+         msbuild_version_parse_diff::",
     );
 }
 
