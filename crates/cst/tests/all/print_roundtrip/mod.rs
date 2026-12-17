@@ -42,6 +42,7 @@ mod generate;
 mod lower;
 mod names;
 mod reach;
+mod sections;
 mod statements;
 mod typed;
 
