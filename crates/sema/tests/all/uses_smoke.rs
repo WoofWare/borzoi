@@ -52,9 +52,12 @@ fn with_declarations_in(json: &str, name: &str, file: &str) -> String {
     dump.to_string()
 }
 
-/// Each use of `x`, sorted: its span, whether it is the defining one, and its
-/// in-file declaration.
-fn x_spans(uses: &[NormalisedUse]) -> Vec<(usize, usize, bool, Option<(usize, usize)>)> {
+/// One use's span, whether it is the defining one, and its in-file
+/// declaration.
+type Span = (usize, usize, bool, Option<(usize, usize)>);
+
+/// Each use of `x`, sorted, as a [`Span`].
+fn x_spans(uses: &[NormalisedUse]) -> Vec<Span> {
     let mut spans: Vec<_> = uses
         .iter()
         .filter(|u| u.name == "x")
