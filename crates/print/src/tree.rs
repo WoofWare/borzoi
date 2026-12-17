@@ -448,24 +448,35 @@ impl Claims {
             .map(|s| s.min(sure))
     }
 
-    /// The names `e` claims, each with how surely, given type names
-    /// `type_names`.
-    fn entity_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
+    /// The names F# keys `e` by among the entities of its module or
+    /// namespace, each with how surely, given type names `type_names`: a
+    /// type's and an exception's own, and a module's as suffixed.
+    fn logical_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
         match e {
-            EntityClaims::Type {
-                logical, renamed, ..
-            } => std::iter::once((logical.clone(), Sure::Certain))
-                .chain(renamed.iter().map(|n| (n.clone(), Sure::May)))
-                .collect(),
-            EntityClaims::Exception(name) => vec![
-                (name.clone(), Sure::Certain),
-                (format!("{name}Exception"), Sure::Certain),
-            ],
+            EntityClaims::Type { logical, .. } => vec![(logical.clone(), Sure::Certain)],
+            EntityClaims::Exception(name) => vec![(name.clone(), Sure::Certain)],
             EntityClaims::Module {
                 name,
                 maybe_suffixed,
             } => module_names(name, *maybe_suffixed, type_names),
         }
+    }
+
+    /// The names `e` claims, each with how surely, given type names
+    /// `type_names`: the ones F# keys it by ([`Claims::logical_names_of`]),
+    /// and the ones it compiles a type or an exception to.
+    fn entity_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
+        let mut names = Claims::logical_names_of(e, type_names);
+        match e {
+            EntityClaims::Type { renamed, .. } => {
+                names.extend(renamed.iter().map(|n| (n.clone(), Sure::May)));
+            }
+            EntityClaims::Exception(name) => {
+                names.push((format!("{name}Exception"), Sure::Certain));
+            }
+            EntityClaims::Module { .. } => {}
+        }
+        names
     }
 
     fn add_entity(&mut self, e: &EntityClaims) {
