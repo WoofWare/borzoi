@@ -3,7 +3,9 @@
 //! against the compositions of the general walks they stand for, on every node
 //! of every source in a generated family. They exist to skip building a handle
 //! for an element the filter rejects, so the only thing they may change is
-//! cost.
+//! cost: each returns what its composition returns, and asks its filter about
+//! the same kinds in the same order, so a filter that keeps state sees no
+//! difference either.
 
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_cst::syntax::{
@@ -20,6 +22,20 @@ const FILTERS: [(&str, KindFilter); 4] = [
     ("trivia", SyntaxKind::is_trivia),
     ("odd kinds", |k| k as u16 % 2 == 1),
 ];
+
+/// What `scan` returns when handed `keep`, and every kind it asked `keep`
+/// about, in order.
+fn asking<R>(
+    keep: KindFilter,
+    scan: impl FnOnce(&mut dyn FnMut(SyntaxKind) -> bool) -> R,
+) -> (R, Vec<SyntaxKind>) {
+    let mut asked = Vec::new();
+    let result = scan(&mut |kind| {
+        asked.push(kind);
+        keep(kind)
+    });
+    (result, asked)
+}
 
 fn typed<T: AstNode>(node: &SyntaxNode) {
     let fast: Vec<SyntaxNode> = node
@@ -52,30 +68,42 @@ fn check_source(src: &str, file_kind: FileKind) {
     for node in parse.root.descendants() {
         for (name, keep) in FILTERS {
             let ctx = format!("{src:?}, {node:?}, {name}");
-            let nodes: Vec<SyntaxNode> = node.descendants().filter(|n| keep(n.kind())).collect();
             assert_eq!(
-                node.descendants_where(keep).collect::<Vec<_>>(),
-                nodes,
+                asking(keep, |keep| node
+                    .descendants_where(keep)
+                    .collect::<Vec<_>>()),
+                asking(keep, |keep| node
+                    .descendants()
+                    .filter(|n| keep(n.kind()))
+                    .collect::<Vec<_>>()),
                 "{ctx}: descendants_where"
             );
             let tokens: Vec<SyntaxToken> = node
                 .descendants_with_tokens()
                 .filter_map(NodeOrToken::into_token)
-                .filter(|t| keep(t.kind()))
                 .collect();
             assert_eq!(
-                node.tokens_where(keep).collect::<Vec<_>>(),
-                tokens,
+                asking(keep, |keep| node.tokens_where(keep).collect::<Vec<_>>()),
+                asking(keep, |keep| tokens
+                    .iter()
+                    .filter(|t| keep(t.kind()))
+                    .cloned()
+                    .collect::<Vec<_>>()),
                 "{ctx}: tokens_where"
             );
             assert_eq!(
-                node.first_token_where(keep).as_ref(),
-                tokens.first(),
+                asking(keep, |keep| node.first_token_where(keep)),
+                asking(keep, |keep| tokens.iter().find(|t| keep(t.kind())).cloned()),
                 "{ctx}: first_token_where"
             );
+            // The search from the end: the last token's kind is asked first.
             assert_eq!(
-                node.last_token_where(keep).as_ref(),
-                tokens.last(),
+                asking(keep, |keep| node.last_token_where(keep)),
+                asking(keep, |keep| tokens
+                    .iter()
+                    .rev()
+                    .find(|t| keep(t.kind()))
+                    .cloned()),
                 "{ctx}: last_token_where"
             );
         }
