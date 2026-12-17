@@ -809,15 +809,21 @@ mod tests {
             "Zoo.Odd Type",
             "System.Int32 *",
             "",
-            // An unclosed argument list, an empty segment of a dotted name at
-            // its start, middle and end, an unclosed array suffix, an
-            // unclosed and an unopened parenthesis, and a bare apostrophe.
+            // A separator with nothing after it, of a tuple, a function and an
+            // argument list; an unclosed argument list, an empty segment of a
+            // dotted name at its start, middle and end, an unclosed array
+            // suffix and an unopened one, an unclosed and an unopened
+            // parenthesis, and a bare apostrophe.
+            "System.Int32 * ",
+            "System.Int32 -> ",
+            "Zoo.Box<System.Int32, >",
             "Zoo.Box<System.Int32",
             "Zoo.Box<System.Int32, System.String",
             "Zoo..Point",
             ".Point",
             "Point.",
             "System.Int32[,",
+            "System.Int32]",
             "(System.Int32",
             "System.Int32)",
             "'",
@@ -833,13 +839,31 @@ mod tests {
         // A name may start with an underscore and hold digits.
         assert_eq!(alpha_normalise("'_T -> '_U -> '_T"), "'a -> 'b -> 'a");
         assert_eq!(alpha_normalise("'t26 -> 'T1 -> 't26"), "'a -> 'b -> 'a");
+        // A name may end in an apostrophe, which makes it another name.
+        assert_eq!(alpha_normalise("'T' -> 'T"), "'a -> 'b");
         // An apostrophe inside a name or a quoted name is not a parameter.
         assert_eq!(alpha_normalise("x' -> ``a'b``"), "x' -> ``a'b``");
         assert_eq!(alpha_normalise("``'T`` -> 'U"), "``'T`` -> 'a");
     }
 
+    /// Past twenty-six parameters, numbering goes on (`'t26`) rather than
+    /// wrapping round to `'a`, in renaming and in reading back alike.
+    #[test]
+    fn the_twenty_seventh_parameter_has_its_own_name() {
+        // Twenty-seven names in an order unlike the one they are numbered
+        // in, then the first again.
+        let names: Vec<String> = (0..27).rev().map(|i| format!("'p{i}")).collect();
+        let text = format!("{} -> {}", names.join(" -> "), names[0]);
+        let mut want: Vec<String> = ('a'..='z').map(|c| format!("'{c}")).collect();
+        want.push("'t26".to_string());
+        let want = format!("{} -> 'a", want.join(" -> "));
+        assert_eq!(alpha_normalise(&text), want);
+        let read = parse_canonical(env(), &text).expect("reads back");
+        assert_eq!(read.render(env()), want);
+    }
+
     /// The paragraphs `handlers/hover.rs` writes in place of a member's types,
-    /// each with the reason it gives.
+    /// each with the reason [`assembly_withheld`] must read from it.
     const WITHHELD_PARAGRAPHS: [(&str, Withheld); 3] = [
         (
             "Types not shown: they are read from the compiled signature, which drops units \
@@ -860,22 +884,29 @@ mod tests {
 
     #[test]
     fn the_withheld_paragraphs_say_why() {
+        // The head and context hold every reason's phrase, so a reason read
+        // from anywhere but the paragraph is read wrong.
+        let before = "`member D`\n\nin `M drops units of measure group into curried arguments \
+                      type parameters are its own`\n\n";
         for (paragraph, why) in WITHHELD_PARAGRAPHS {
             assert_eq!(
-                assembly_withheld(&format!("`member D`\n\nin `M`\n\n{paragraph}")),
+                assembly_withheld(&format!("{before}{paragraph}")),
                 Some(why),
                 "{paragraph:?}"
             );
         }
         assert_eq!(
-            assembly_withheld("`member D`\n\nin `M`\n\nTypes not shown: for a new reason."),
+            assembly_withheld(&format!("{before}Types not shown: for a new reason.")),
             Some(Withheld::AssemblyOther)
         );
         assert_eq!(assembly_withheld("`member D: int`\n\nin `M`"), None);
     }
 
-    /// The paragraphs [`the_withheld_paragraphs_say_why`] reads are the ones
-    /// `handlers/hover.rs` writes, its string continuations joined.
+    /// Each paragraph [`the_withheld_paragraphs_say_why`] reads is a string
+    /// `handlers/hover.rs` holds, its string continuations joined, so a
+    /// rewording there fails here rather than turning every withheld hover
+    /// into [`Withheld::AssemblyOther`]. Which reason the hover writes each
+    /// paragraph for is not checked here.
     #[test]
     fn the_withheld_paragraphs_are_the_hovers_own() {
         let source = include_str!("../../../lsp/src/handlers/hover.rs");
@@ -951,7 +982,7 @@ mod tests {
                         "Microsoft.FSharp.Collections.FSharpList",
                         "System.Collections.Generic.Dictionary",
                     ]),
-                    prop::collection::vec(inner.clone(), 1..3)
+                    prop::collection::vec(inner.clone(), 1..4)
                 )
                     .prop_map(|(path, args)| Shape::App(path, args)),
                 (inner.clone(), 1u32..4)
