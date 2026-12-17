@@ -1080,7 +1080,7 @@ fn gate_bit_derivation_from_the_verdicts() {
 #[test]
 fn an_assembly_abbreviation_of_an_attribute_may_be_its_target() {
     let read = |p: &std::path::Path| std::fs::read(p).unwrap_or_else(|e| panic!("read {p:?}: {e}"));
-    let fixture = read(crate::resolve_fsharp_abbrev::ensure_fixture_built());
+    let fixture = read(crate::common::ensure_abbrev_fixture_built());
     let bcl = read(&crate::common::ensure_system_runtime_dll());
     let core = read(&crate::common::ensure_fsharp_core_dll());
     let views = [

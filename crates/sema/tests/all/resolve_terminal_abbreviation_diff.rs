@@ -27,7 +27,6 @@ use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_oracle_harness::BoundedCommand;
 use borzoi_sema::{AssemblyEnv, ProjectItems, Resolution, SyntaxRecovery, resolve_file};
 
 pub(crate) fn fixture_dll() -> &'static Path {
@@ -35,12 +34,8 @@ pub(crate) fn fixture_dll() -> &'static Path {
     BUILT.get_or_init(|| {
         let project =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/abbrev_structural_env");
-        let mut cmd = std::process::Command::new("dotnet");
-        cmd.args(["build", "-c", "Release", "--nologo"])
-            .arg(&project);
-        BoundedCommand::new(cmd)
-            .timeout(std::time::Duration::from_secs(1800))
-            .run_ok("dotnet build structural-abbreviation fixture");
+        crate::common::lock_fixture_builds()
+            .dotnet_build(&project, "dotnet build structural-abbreviation fixture");
         project.join("bin/Release/net10.0/SemaAbbrevStructuralFixture.dll")
     })
 }

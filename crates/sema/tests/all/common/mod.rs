@@ -30,7 +30,7 @@ pub mod scope_gen;
 pub mod tier_corpus;
 pub mod use_grade;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -67,7 +67,23 @@ use serde::Deserialize;
 /// run. The `BORZOI_ASSEMBLY_FIXTURE_DLL` / `BORZOI_FCS_DUMP`
 /// env-var bypasses below close that gap — CI and any caller running
 /// parallel cargo invocations should pre-build and set them.
-static BUILD_LOCK: Mutex<()> = Mutex::new(());
+///
+/// It guards the projects this binary has built, so [`FixtureBuilds`], the
+/// only way to run a build, can refuse a project's second build: two
+/// `ensure_*_built` helpers each building one project under their own
+/// `OnceLock` would compile into one `obj/` at once, and a caller can read
+/// the other build's half-written DLL.
+static BUILD_LOCK: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// Holding [`BUILD_LOCK`]: the right to run a fixture `dotnet build`.
+pub struct FixtureBuilds(MutexGuard<'static, BTreeSet<PathBuf>>);
+
+/// Take [`BUILD_LOCK`], blocking until no other thread of this binary builds.
+/// Hold the guard across everything the build reads, generated sources
+/// included.
+pub fn lock_fixture_builds() -> FixtureBuilds {
+    FixtureBuilds(BUILD_LOCK.lock().expect("BUILD_LOCK poisoned"))
+}
 
 // ============================================================================
 // Workspace pathing
@@ -2203,8 +2219,8 @@ pub fn ensure_assembly_fixture_built() -> &'static Path {
             }
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/assembly_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build assembly fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build assembly fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2224,8 +2240,8 @@ pub fn ensure_type_provider_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/type_provider_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build type-provider fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build type-provider fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2250,8 +2266,8 @@ pub fn ensure_autoopen_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/autoopen_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build autoopen fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build autoopen fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2273,8 +2289,8 @@ pub fn ensure_abbrev_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fsharp_abbrev_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build abbrev fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build abbrev fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2293,8 +2309,8 @@ pub fn ensure_existence_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/existence_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build existence fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build existence fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2338,8 +2354,8 @@ pub fn ensure_case_pattern_dup_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/case_pattern_dup_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(
                 &project,
                 "dotnet build case-pattern duplicate-identity fixture",
             );
@@ -2364,8 +2380,8 @@ pub fn ensure_case_pattern_autoopen_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/case_pattern_autoopen_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build case-pattern auto-open fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build case-pattern auto-open fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2387,8 +2403,8 @@ pub fn ensure_qualifier_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/qualifier_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build qualifier fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build qualifier fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2409,8 +2425,8 @@ pub fn ensure_global_root_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/global_root_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build global-root fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build global-root fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2432,8 +2448,8 @@ pub fn ensure_contributor_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/contributor_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build contributor fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build contributor fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2454,8 +2470,8 @@ pub fn ensure_ce_extension_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ce_extension_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(
                 &project,
                 "dotnet build computation-expression extension fixture",
             );
@@ -2480,8 +2496,8 @@ pub fn ensure_contributor_ext_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/contributor_ext_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build contributor extension fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build contributor extension fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2503,8 +2519,8 @@ pub fn ensure_rqa_union_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rqa_union_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(
                 &project,
                 "dotnet build union RequireQualifiedAccess fixture",
             );
@@ -2529,8 +2545,8 @@ pub fn ensure_rqa_double_suffix_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/rqa_double_suffix_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build double-suffix impersonator fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build double-suffix impersonator fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2551,8 +2567,8 @@ pub fn ensure_rqa_collision_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/rqa_collision_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build case-path collision fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build case-path collision fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2574,8 +2590,8 @@ pub fn ensure_attribute_alias_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/attribute_alias_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build attribute alias fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build attribute alias fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2596,8 +2612,8 @@ pub fn ensure_active_pattern_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/active_pattern_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build active-pattern fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build active-pattern fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2619,8 +2635,8 @@ pub fn ensure_union_case_shadow_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/union_case_shadow_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build union-case shadow fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build union-case shadow fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2643,8 +2659,8 @@ pub fn ensure_union_case_autoopen_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/union_case_autoopen_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build union-case auto-open fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build union-case auto-open fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2678,9 +2694,9 @@ pub fn ensure_overload_corpus_built(csharp: &str) -> &'static Path {
             }
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/overload_corpus");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(project.join("Generated.cs"), csharp).expect("write Generated.cs");
-            dotnet_build(&project, "dotnet build overload corpus fixture");
+            builds.dotnet_build(&project, "dotnet build overload corpus fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2701,9 +2717,9 @@ pub fn ensure_case_attr_fixture_built(fsharp: &str) -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/case_attr_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(project.join("Generated.fs"), fsharp).expect("write Generated.fs");
-            dotnet_build(&project, "dotnet build error-level attribute fixture");
+            builds.dotnet_build(&project, "dotnet build error-level attribute fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2728,9 +2744,9 @@ pub fn ensure_member_hiding_corpus_built(csharp: &str) -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/member_hiding");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(project.join("Generated.cs"), csharp).expect("write Generated.cs");
-            dotnet_build(&project, "dotnet build member-hiding fixture");
+            builds.dotnet_build(&project, "dotnet build member-hiding fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2758,13 +2774,13 @@ pub fn ensure_fsharp_member_corpus_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fsharp_member_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(
                 project.join("Generated.fs"),
                 fsharp_member_corpus::fixture_source(),
             )
             .expect("write fsharp-member Generated.fs");
-            dotnet_build(&project, "dotnet build fsharp-member fixture");
+            builds.dotnet_build(&project, "dotnet build fsharp-member fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2785,13 +2801,13 @@ pub fn ensure_measure_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/measure_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(
                 project.join("Generated.fs"),
                 measure_corpus::fixture_source(),
             )
             .expect("write measure Generated.fs");
-            dotnet_build(&project, "dotnet build measure fixture");
+            builds.dotnet_build(&project, "dotnet build measure fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2813,13 +2829,13 @@ pub fn ensure_measure_fn_fixture_built() -> (&'static Path, &'static Path) {
     let (fixture, base) = BUILT.get_or_init(|| {
         let project =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/measure_fn_env");
-        let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+        let mut builds = lock_fixture_builds();
         std::fs::write(
             project.join("Generated.fs"),
             measure_fn_corpus::fixture_source(),
         )
         .expect("write measure-fn Generated.fs");
-        dotnet_build(&project, "dotnet build measure-fn fixture");
+        builds.dotnet_build(&project, "dotnet build measure-fn fixture");
         let out = project.join("bin").join("Release").join("net10.0");
         (
             out.join(format!("{}.dll", measure_fn_corpus::FIXTURE_ASM)),
@@ -2838,13 +2854,13 @@ pub fn ensure_module_value_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/module_value_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(
                 project.join("Generated.fs"),
                 module_value_corpus::fixture_source(),
             )
             .expect("write module-value Generated.fs");
-            dotnet_build(&project, "dotnet build module-value fixture");
+            builds.dotnet_build(&project, "dotnet build module-value fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2865,10 +2881,10 @@ pub fn ensure_container_precedence_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/container_precedence_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(project.join("Generated.fs"), fixture_source())
                 .expect("write container-precedence Generated.fs");
-            dotnet_build(&project, "dotnet build container-precedence fixture");
+            builds.dotnet_build(&project, "dotnet build container-precedence fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -2888,10 +2904,10 @@ pub fn ensure_container_precedence_il_only_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/container_precedence_il_only_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(project.join("Generated.fs"), fixture_source())
                 .expect("write container-precedence IL-only Generated.fs");
-            dotnet_build(
+            builds.dotnet_build(
                 &project,
                 "dotnet build container-precedence IL-only fixture",
             );
@@ -2950,8 +2966,8 @@ pub fn ensure_module_value_twin_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/module_value_twin_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build module-value twin");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build module-value twin");
             project
                 .join("bin")
                 .join("Release")
@@ -3035,8 +3051,8 @@ pub fn ensure_constrained_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/constrained_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build constrained fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build constrained fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -3056,8 +3072,8 @@ pub fn ensure_ext_universe_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ext_universe_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-            dotnet_build(&project, "dotnet build extension-universe fixture");
+            let mut builds = lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build extension-universe fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -3077,9 +3093,9 @@ pub fn ensure_ext_assembly_grid_built(source: impl FnOnce() -> Vec<String>) -> &
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/ext_assembly_grid_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             write_generated_files(&project, source());
-            dotnet_build(&project, "dotnet build extension-assembly grid fixture");
+            builds.dotnet_build(&project, "dotnet build extension-assembly grid fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -3095,9 +3111,9 @@ fn build_generated_fixture(dir: &str, dll: &str, source: Vec<String>) -> PathBuf
     let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(dir);
-    let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+    let mut builds = lock_fixture_builds();
     write_generated_files(&project, source);
-    dotnet_build(&project, &format!("dotnet build {dir}"));
+    builds.dotnet_build(&project, &format!("dotnet build {dir}"));
     project
         .join("bin")
         .join("Release")
@@ -3167,9 +3183,9 @@ pub fn ensure_ext_assembly_grid_internal_built(
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/ext_assembly_grid_internal_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             write_generated_files(&project, source());
-            dotnet_build(
+            builds.dotnet_build(
                 &project,
                 "dotnet build internal extension-assembly grid fixture",
             );
@@ -3235,13 +3251,13 @@ pub fn ensure_companion_corpus_built() -> &'static Path {
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/companion_env");
-            let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+            let mut builds = lock_fixture_builds();
             std::fs::write(
                 project.join("Generated.fs"),
                 companion_corpus::fixture_source(&companion_corpus::corpus()),
             )
             .expect("write companion Generated.fs");
-            dotnet_build(&project, "dotnet build companion fixture");
+            builds.dotnet_build(&project, "dotnet build companion fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -3270,7 +3286,7 @@ pub fn ensure_tier_corpus_built() -> (&'static Path, &'static Path) {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
         let contributor = root.join("tests/fixtures/tier_env");
         let decoy = root.join("tests/fixtures/tier_decoy_env");
-        let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
+        let mut builds = lock_fixture_builds();
         std::fs::write(
             contributor.join("Generated.fs"),
             tier_corpus::contributor_source(&plants),
@@ -3281,8 +3297,8 @@ pub fn ensure_tier_corpus_built() -> (&'static Path, &'static Path) {
             tier_corpus::decoy_source(&plants),
         )
         .expect("write tier decoy Generated.fs");
-        dotnet_build(&contributor, "dotnet build tier contributor fixture");
-        dotnet_build(&decoy, "dotnet build tier decoy fixture");
+        builds.dotnet_build(&contributor, "dotnet build tier contributor fixture");
+        builds.dotnet_build(&decoy, "dotnet build tier decoy fixture");
         let dll = |project: &Path, name: &str| {
             project
                 .join("bin")
@@ -3317,8 +3333,8 @@ fn ensure_built(oracle: Oracle) -> &'static Path {
     };
     cell.get_or_init(|| {
         let project = workspace_root().join("tools").join(tool);
-        let _guard = BUILD_LOCK.lock().expect("BUILD_LOCK poisoned");
-        dotnet_build(&project, &format!("dotnet build {tool}"));
+        let mut builds = lock_fixture_builds();
+        builds.dotnet_build(&project, &format!("dotnet build {tool}"));
         project
             .join("bin")
             .join("Release")
@@ -3328,22 +3344,36 @@ fn ensure_built(oracle: Oracle) -> &'static Path {
     .as_path()
 }
 
-/// Run a `dotnet build` of `project` under a deadline, failing loudly (with the
-/// build's own output) if it errors or never finishes. `what` names it in the
-/// panic.
-///
-/// A cold build — restoring packages, compiling — is legitimately minutes, so the
-/// budget sits far above the harness's per-request default; it is there to stop a
-/// build that has *stalled* (blocked on a NuGet lock held by a concurrent run in a
-/// sibling worktree, say) from hanging the suite forever, not to police a slow one.
-fn dotnet_build(project: &Path, what: &str) {
-    let mut cmd = Command::new("dotnet");
-    cmd.args(["build", "-c", "Release", "--nologo"])
-        .arg(project);
-    BoundedCommand::new(cmd).timeout(BUILD_TIMEOUT).run_ok(what);
+impl FixtureBuilds {
+    /// Run a `dotnet build` of `project` under a deadline, failing loudly (with
+    /// the build's own output) if it errors or never finishes. `what` names it
+    /// in the panic.
+    ///
+    /// A cold build — restoring packages, compiling — is legitimately minutes,
+    /// so the budget sits far above the harness's per-request default; it is
+    /// there to stop a build that has *stalled* (blocked on a NuGet lock held by
+    /// a concurrent run in a sibling worktree, say) from hanging the suite
+    /// forever, not to police a slow one.
+    ///
+    /// Panics, before building, on a project this binary has already built: a
+    /// second build of it means two helpers own one fixture, and they must
+    /// share one instead (see [`BUILD_LOCK`]).
+    pub fn dotnet_build(&mut self, project: &Path, what: &str) {
+        assert!(
+            !self.0.contains(project),
+            "{} is built twice in this test binary ({what}): \
+             share the helper that already builds it",
+            project.display()
+        );
+        let mut cmd = Command::new("dotnet");
+        cmd.args(["build", "-c", "Release", "--nologo"])
+            .arg(project);
+        BoundedCommand::new(cmd).timeout(BUILD_TIMEOUT).run_ok(what);
+        self.0.insert(project.to_path_buf());
+    }
 }
 
-/// Budget for one `dotnet build`. See [`dotnet_build`].
+/// Budget for one `dotnet build`. See [`FixtureBuilds::dotnet_build`].
 const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
 
 /// Path to a real `FSharp.Core.dll` that is *always present* in the checkout.
