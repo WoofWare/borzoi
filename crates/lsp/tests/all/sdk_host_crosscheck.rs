@@ -257,6 +257,22 @@ impl Change {
         }
     }
 
+    /// Whether `self` rewrites the contents of an installed SDK version in
+    /// place: an entry that is a version directory both before and after,
+    /// holding other contents. Those contents are immutable at their path
+    /// (`docs/incremental-lsp-plan.md`, D3), so the workspace confirms them
+    /// after a watch event only, which a client watching its files sends.
+    fn rewrites_an_installed_version(self, layout: &Layout) -> bool {
+        let version = |entry: Entry| {
+            matches!(
+                entry,
+                Entry::WithDll | Entry::WithoutDll | Entry::DllDirectory
+            )
+        };
+        matches!(self, Change::Entry(index, value)
+            if value != layout.entries[index] && version(value) && version(layout.entries[index]))
+    }
+
     /// The change that puts `layout`'s value back in the slot `self`
     /// changes.
     fn undo(self, layout: &Layout) -> Change {
@@ -307,8 +323,11 @@ fn layout() -> impl Strategy<Value = Layout> {
         )
 }
 
+/// The kinds of slot a [`Change`] changes, [`Change::Nothing`]'s included.
+const SLOT_KINDS: usize = 7;
+
 /// A change to one slot of `layout` (any value, its current one included),
-/// of the slot kind `kind` picks. Half the changes to a `global.json` are
+/// of the slot kind `kind` picks (modulo [`SLOT_KINDS`]). Half the changes to a `global.json` are
 /// to the one the walk finds first (where there is one), and half the
 /// changes to an entry are to the highest version that hostfxr counts, so
 /// the changes that can move the answer are drawn often; the rest are to
@@ -330,7 +349,7 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
         Some(highest) => prop_oneof![Just(highest), 0..NAMES.len()].boxed(),
         None => (0..NAMES.len()).boxed(),
     };
-    match kind % 7 {
+    match kind % SLOT_KINDS {
         0 => Just(Change::Nothing).boxed(),
         1 => (
             prop_oneof![Just(found), 0..LEVELS],
@@ -1180,29 +1199,49 @@ fn fresh_pick(env: &SdkDiscoveryEnv, project: &Path) -> Option<PathBuf> {
     served_pick(&mut fresh, project)
 }
 
-/// A step of a perturbation sequence: a change drawn for the layout, or the
-/// undoing of an earlier step's change, which puts a slot back as it was.
-fn sequence(runner: &mut TestRunner, start: &Layout, steps: usize) -> Vec<Change> {
+/// A step of a perturbation sequence.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// A change drawn for the layout the steps before it left.
+    Drawn(Change),
+    /// The undoing of an earlier step's change, which puts its slot back as
+    /// it was before that step.
+    Undo(Change),
+}
+
+impl Step {
+    fn change(self) -> Change {
+        match self {
+            Step::Drawn(change) | Step::Undo(change) => change,
+        }
+    }
+}
+
+/// `passes` passes over the [`SLOT_KINDS`], each slot's change drawn
+/// ([`change`]) for the layout the steps before it left, and after each
+/// drawn step, one time in three, the undoing of an earlier step inserted
+/// beside it (an ABA). An undo is a step of its own, so every pass draws
+/// every slot.
+fn sequence(runner: &mut TestRunner, start: &Layout, passes: usize) -> Vec<Step> {
     let mut layout = start.clone();
     let mut done: Vec<(Change, Layout)> = Vec::new();
-    let mut changes = Vec::new();
-    for step in 0..steps {
-        let mut draw = |below: usize| (0..below).new_tree(runner).unwrap().current();
-        let undo = !done.is_empty() && draw(3) == 0;
-        let next = if undo {
-            let (earlier, before) = &done[draw(done.len())];
-            earlier.undo(before)
-        } else {
-            change(step + 1, &layout)
-                .new_tree(runner)
-                .unwrap()
-                .current()
-        };
-        done.push((next, layout.clone()));
-        layout = apply_to(&layout, next);
-        changes.push(next);
+    let mut steps = Vec::new();
+    let mut take = |step: Step, layout: &mut Layout, done: &mut Vec<(Change, Layout)>| {
+        done.push((step.change(), layout.clone()));
+        *layout = apply_to(layout, step.change());
+        steps.push(step);
+    };
+    for kind in (0..passes).flat_map(|_| 1..=SLOT_KINDS) {
+        let drawn = change(kind, &layout).new_tree(runner).unwrap().current();
+        take(Step::Drawn(drawn), &mut layout, &mut done);
+        if (0..3usize).new_tree(runner).unwrap().current() == 0 {
+            let which = (0..done.len()).new_tree(runner).unwrap().current();
+            let (earlier, before) = &done[which];
+            let undo = earlier.undo(before);
+            take(Step::Undo(undo), &mut layout, &mut done);
+        }
     }
-    changes
+    steps
 }
 
 /// The layout `change` leaves `layout` as, without a tree.
@@ -1226,14 +1265,20 @@ fn apply_to(layout: &Layout, change: Change) -> Layout {
 /// workspace serves after each step, in a generation, the pick a fresh
 /// workspace serves over the same disk. The census counts the steps whose
 /// pick moved, so the sequences are not held vacuously by a pick that never
-/// does. A sequence is two passes over the seven slot kinds ([`change`]), so
-/// each slot is drawn twice from every start, once from the state the other
-/// slots' changes left.
+/// does (the launcher's moves are held by
+/// [`a_launcher_swapped_between_generations_moves_the_served_pick`]). A
+/// sequence is two passes over the [`SLOT_KINDS`] ([`sequence`]), and each
+/// start asserts that every slot was drawn twice, the second time from the
+/// state the other slots' changes left. A step that rewrites an
+/// installed version's contents in place is followed by a structural watch
+/// event, as a watching client sends one
+/// ([`Change::rewrites_an_installed_version`]); every other step has none.
 #[test]
 fn incremental_equals_fresh_over_generated_perturbations() {
     let asker = HostfxrAsker::new(helper().to_path_buf());
     let mut runner = TestRunner::deterministic();
     let mut moved = BTreeMap::<&str, (usize, usize)>::new();
+    let mut events = 0;
     for start in must_commit_own().iter().chain(&drawn_layouts(16)) {
         let tree = Tree::build(start);
         let env = env(&tree.root(), &asker);
@@ -1241,8 +1286,24 @@ fn incremental_equals_fresh_over_generated_perturbations() {
         let mut layout = start.clone();
         let mut served = in_a_generation(&mut long_lived, &tree.project());
         assert_eq!(served, fresh_pick(&env, &tree.project()), "{start:?}");
-        for change in sequence(&mut runner, start, 14) {
+        let steps = sequence(&mut runner, start, 2);
+        let mut drawn = BTreeMap::<&str, usize>::new();
+        for step in &steps {
+            if let Step::Drawn(change) = step {
+                *drawn.entry(change.slot()).or_default() += 1;
+            }
+        }
+        assert!(
+            drawn.len() == SLOT_KINDS && drawn.values().all(|count| *count == 2),
+            "{start:?}: a sequence draws every slot twice, not {drawn:?}"
+        );
+        for change in steps.into_iter().map(Step::change) {
+            let rewrites = change.rewrites_an_installed_version(&layout);
             layout = tree.apply(&layout, change);
+            if rewrites {
+                long_lived.note_structural_event();
+                events += 1;
+            }
             let now = in_a_generation(&mut long_lived, &tree.project());
             let fresh = fresh_pick(&env, &tree.project());
             assert_eq!(
@@ -1256,14 +1317,20 @@ fn incremental_equals_fresh_over_generated_perturbations() {
             served = now;
         }
     }
-    eprintln!("steps per slot, and those whose pick moved: {moved:?}");
+    eprintln!(
+        "steps per slot, and those whose pick moved: {moved:?}; steps followed by a watch \
+         event: {events}"
+    );
+    // A launcher is drawn after most other slots in a pass, so it seldom
+    // finds a layout that still commits; that a launcher swap moves the pick
+    // is held from every committing layout by
+    // `a_launcher_swapped_between_generations_moves_the_served_pick`.
     for slot in [
         "global.json",
         "sdk entry",
         "sdk link",
         "host/fxr",
         "project link",
-        "launcher",
     ] {
         assert!(
             moved.get(slot).is_some_and(|(_, moved)| *moved > 0),

@@ -59,6 +59,12 @@
 //! file does. Where the launcher runs from another install, discovery does
 //! not ask that install: it declines.
 //!
+//! The check is of the host root's launcher only. A pick from another root
+//! a `global.json`'s `sdk.paths` lists is outside it: the LSP's builds for
+//! such a pick start that root's `dotnet` (or the `PATH` one), which this
+//! check does not read and which may run another install's SDKs. That is
+//! #1622's.
+//!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
 //! ([`borzoi_msbuild::observed::hostfxr`]), and every generation that
@@ -944,7 +950,9 @@ impl SdkDiscovery {
         };
         // A build is started with `R/dotnet`, which asks the hostfxr of its
         // own install: hostfxr's answer about R is the build's only where that
-        // launcher runs from R (#1620).
+        // launcher runs from R (#1620). A pick from another `sdk.paths` root
+        // is built with that root's launcher, which this does not check
+        // (#1622).
         if let Some(root) = self.host_root.as_deref()
             && let Err(why) = launcher_runs_from(root, observer)
         {
