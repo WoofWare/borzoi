@@ -879,8 +879,10 @@ mod tests {
         assert_eq!(read.render(env()), want);
     }
 
-    /// The paragraphs `handlers/hover.rs` writes in place of a member's types,
-    /// each with the reason [`assembly_withheld`] must read from it.
+    /// Copies of the paragraphs `handlers/hover.rs` writes in place of a
+    /// member's types, each with the reason [`assembly_withheld`] must read
+    /// from it. Nothing checks the copies against the hover's constants,
+    /// which are private to `borzoi` (#1645).
     const WITHHELD_PARAGRAPHS: [(&str, Withheld); 3] = [
         (
             "Types not shown: they are read from the compiled signature, which drops units \
@@ -916,8 +918,10 @@ mod tests {
             assembly_withheld(&format!("{before}Types not shown: for a new reason.")),
             Some(Withheld::AssemblyOther)
         );
-        // A later paragraph that repeats the marker does not displace the
-        // first.
+        // The reason is read from the first marker on: a later paragraph
+        // that repeats the marker does not move where reading starts. Where
+        // it ends is not checked here: the reading runs to the end of the
+        // body (#1644).
         let (measures, _) = WITHHELD_PARAGRAPHS[0];
         assert_eq!(
             assembly_withheld(&format!(
@@ -926,43 +930,6 @@ mod tests {
             Some(Withheld::Measures)
         );
         assert_eq!(assembly_withheld("`member D: int`\n\nin `M`"), None);
-    }
-
-    /// Each paragraph [`the_withheld_paragraphs_say_why`] reads is the value
-    /// of a `&str` constant `handlers/hover.rs` declares outside a comment,
-    /// its string continuations joined, so a rewording there fails here
-    /// rather than turning every withheld hover into
-    /// [`Withheld::AssemblyOther`]. Which reason the hover writes each
-    /// paragraph for is not checked here.
-    #[test]
-    fn the_withheld_paragraphs_are_the_hovers_own() {
-        let source = include_str!("../../../lsp/src/handlers/hover.rs");
-        let code: Vec<&str> = source
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect();
-        let code = code.join("\n");
-        let mut joined = String::with_capacity(code.len());
-        let mut rest = code.as_str();
-        while let Some(at) = rest.find("\\\n") {
-            joined.push_str(&rest[..at]);
-            rest = rest[at + 2..].trim_start_matches([' ', '\t', '\n']);
-        }
-        joined.push_str(rest);
-        let mut constants = Vec::new();
-        let mut rest = joined.as_str();
-        while let Some(at) = rest.find(": &str = \"") {
-            rest = &rest[at + ": &str = \"".len()..];
-            let end = rest.find("\";").expect("a constant's literal ends");
-            constants.push(&rest[..end]);
-            rest = &rest[end..];
-        }
-        for (paragraph, _) in WITHHELD_PARAGRAPHS {
-            assert!(
-                constants.contains(&paragraph),
-                "handlers/hover.rs declares no constant {paragraph:?}"
-            );
-        }
     }
 
     /// A type as data, so the test knows its structure apart from what the
