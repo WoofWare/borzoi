@@ -35,6 +35,7 @@ mod gates;
 mod generate;
 mod lower;
 mod names;
+mod sections;
 mod statements;
 mod typed;
 

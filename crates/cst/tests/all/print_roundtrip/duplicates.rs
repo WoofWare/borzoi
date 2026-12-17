@@ -43,11 +43,11 @@ use super::check::check_standalone_errors;
 use super::{linear_pat, parameters, round_trips};
 use crate::common::par_map;
 
-fn ident(s: &str) -> Ident {
+pub(super) fn ident(s: &str) -> Ident {
     Ident::new(s).expect("an identifier")
 }
 
-fn entity(s: &str) -> EntityName {
+pub(super) fn entity(s: &str) -> EntityName {
     EntityName::new(ident(s)).expect("an entity's name")
 }
 
@@ -98,7 +98,7 @@ fn typars(names: &[&str]) -> Vec<TyparName> {
         .collect()
 }
 
-fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
+pub(super) fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
     let defs = defs
         .into_iter()
         .map(|(name, vars, repr)| {
@@ -109,7 +109,7 @@ fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
     ModuleDecl::Types(Vec1::from_vec(defs).expect("a definition"))
 }
 
-fn union(cases: &[&str]) -> TypeRepr {
+pub(super) fn union(cases: &[&str]) -> TypeRepr {
     let cases = cases
         .iter()
         .map(|c| {
@@ -120,11 +120,11 @@ fn union(cases: &[&str]) -> TypeRepr {
     TypeRepr::Union(Vec1::from_vec(cases).expect("a case"))
 }
 
-fn int() -> Type {
+pub(super) fn int() -> Type {
     Type::Name(LongIdent::single(ident("int")))
 }
 
-fn list_of_a() -> TypeRepr {
+pub(super) fn list_of_a() -> TypeRepr {
     TypeRepr::Abbrev(Type::App {
         head: LongIdent::single(ident("list")),
         args: Vec1::new(
@@ -134,7 +134,7 @@ fn list_of_a() -> TypeRepr {
     })
 }
 
-fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
+pub(super) fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
     ModuleDecl::Exception(
         ExceptionDefn::new(
             ExceptionName::new(ident(name)).expect("an exception's name"),
@@ -144,7 +144,11 @@ fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
     )
 }
 
-fn module<V: Version>(name: &str, attributes: Vec<Attribute<V>>, value: &str) -> ModuleDecl<V> {
+pub(super) fn module<V: Version>(
+    name: &str,
+    attributes: Vec<Attribute<V>>,
+    value: &str,
+) -> ModuleDecl<V> {
     ModuleDecl::NestedModule(NestedModule {
         attributes,
         access: None,
@@ -158,7 +162,7 @@ fn module<V: Version>(name: &str, attributes: Vec<Attribute<V>>, value: &str) ->
 
 /// Every kind of declaration, each declaring the name `x` or `X` (and, at
 /// index `i`, auxiliary names of its own, so two of one kind share only it).
-fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
+pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
     let x = || ValueName::Ident(ident("x"));
     let big = || ValueName::Ident(ident("X"));
     let op = || ValueName::Operator(Operator::new("+").expect("an operator"));
@@ -720,7 +724,7 @@ fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribu
     }
 }
 
-fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
+pub(super) fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
     let segments: Vec<Ident> = name.iter().map(|s| ident(s)).collect();
     Attribute {
         name: LongIdent(Vec1::from_vec(segments).expect("a name")),
@@ -748,7 +752,7 @@ fn module_suffix_flags<V: Version>() -> Expr<V> {
     )))
 }
 
-fn module_suffix<V: Version>() -> Attribute<V> {
+pub(super) fn module_suffix<V: Version>() -> Attribute<V> {
     Attribute {
         name: LongIdent::single(ident("CompilationRepresentation")),
         args: AttributeArgs::Value(module_suffix_flags()),
