@@ -1828,26 +1828,33 @@ fn an_install_state_declines_where_the_muxer_does_not_say() {
     }
 }
 
-/// Only a workload locator reads the muxer.
+/// Only a workload locator reads the muxer's bytes (its header). Every pick
+/// reads where the muxer runs from, its real path and what it is (the
+/// launcher check, #1620), and nothing more of it.
 #[test]
 fn only_a_workload_locator_reads_the_muxer() {
+    use borzoi_msbuild::observed::Observation;
     let tmp = TempDir::new().unwrap();
     let (_, _, muxer, disc) = install_state_world(tmp.path(), ARM64_MUXER, false);
     install_sdk(&tmp.path().join("dotnet"), "10.0.300", "Microsoft.NET.Sdk");
     let observer = Observer::new();
     disc.resolve("Microsoft.NET.Sdk", &observer).unwrap();
     let (reads, _) = observer.finish();
+    let of_the_muxer: Vec<_> = reads
+        .reads()
+        .iter()
+        .filter(|read| read.path == muxer)
+        .collect();
     assert!(
-        reads.reads().iter().all(|read| read.path != muxer),
+        of_the_muxer.iter().all(|read| matches!(
+            read.observation,
+            Observation::Canonical(_) | Observation::Kind(_)
+        )) && !of_the_muxer.is_empty(),
         "{reads:#?}"
     );
-    assert!(
-        resolve_locator(&disc)
-            .1
-            .reads()
-            .iter()
-            .any(|read| read.path == muxer)
-    );
+    assert!(resolve_locator(&disc).1.reads().iter().any(|read| {
+        read.path == muxer && matches!(read.observation, Observation::Prefix { .. })
+    }));
 }
 
 #[test]
