@@ -197,8 +197,9 @@ impl std::error::Error for SdkResolveError {}
 ///   NuGet folder NuGet would consult is a relative path, the host's
 ///   `sdk/` holds an SDK directory whose name is outside the version
 ///   spellings modelled (`host_sdk_versions`), or the selected host SDK's
-///   build reads another directory's files or does not start, its
-///   `dotnet.dll` being no regular file (`runs_its_own_files`), or runs on
+///   build reads another directory's files or does not start, an entry
+///   assembly (`dotnet.dll`, `MSBuild.dll`) being no regular file of its own
+///   (`runs_its_own_files`), or runs on
 ///   another root's runtime, `{dotnet_root}/sdk` leading out of
 ///   `dotnet_root` (`runs_on_its_own_root`).
 ///
@@ -950,73 +951,91 @@ pub fn running_sdk_dir(
     runs_its_own_files(&candidates.swap_remove(index).1, observer)
 }
 
+/// The two assemblies a build of an SDK starts from. The host runs
+/// `dotnet.dll`, which runs MSBuild in its own process; where the CLI builds
+/// out of process (`DOTNET_CLI_RUN_MSBUILD_OUTOFPROC`, which nothing here
+/// reads), it starts `MSBuild.dll` in a process of its own (#1654).
+const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
+
 /// `version_dir`, the `{dotnet_root}/sdk/{version}` entry hostfxr selected,
 /// where a build starts from it and reads that entry's files;
 /// `UnsupportedLayout` otherwise.
 ///
-/// hostfxr selects the entry by its name but runs the entry's `dotnet.dll`
-/// from its real path, and MSBuild takes its toolset (`MSBuildBinPath`,
-/// `MSBuildSDKsPath`, …) and the SDKs it serves from that file's directory.
-/// So the entry is the build's only where its `dotnet.dll`, resolved
-/// canonically, is the file of that name in the entry's own directory,
-/// resolved canonically: a link to another SDK's `dotnet.dll` runs that SDK's
-/// files, and one to a file of another name in the same directory runs no
-/// build. A link anywhere above the file (the dotnet root, or the entry
-/// itself, as Nix's wrapped .NET links each entry) moves both sides alike.
+/// A build starts from one of exactly two entry assemblies
+/// ([`ENTRY_ASSEMBLIES`]): `dotnet.dll` in process, `MSBuild.dll` out of
+/// process. The runtime runs an app from its entry assembly's real path, and
+/// MSBuild takes its toolset (`MSBuildBinPath`, `MSBuildSDKsPath`, …) and
+/// the SDKs it serves from that file's directory. So the entry is the build's
+/// only where each entry assembly, resolved canonically, is the file of that
+/// name in the entry's own directory, resolved canonically: a link to another
+/// SDK's runs that SDK's files, and one to a file of another name in the same
+/// directory runs no build out of process (the runtime looks for the app's
+/// files under the target's name). A link anywhere above the file (the
+/// dotnet root, or the entry itself, as Nix's wrapped .NET links each entry)
+/// moves both sides alike. Both assemblies are held to this whichever mode
+/// the build runs in, so the verdict does not depend on which runs. Where the
+/// user's environment starts MSBuild from somewhere else (`MSBUILD_EXE_PATH`,
+/// a host setting that redirects the app), nothing is claimed: the
+/// environment is trusted as the `dotnet` the user runs (#1304, #1436).
 ///
 /// And the build starts only where that file is a regular file. hostfxr
 /// selects an entry whose `dotnet.dll` `access(F_OK)` finds, whatever its
 /// kind, but no build runs from a directory, a FIFO or a socket (#1297). So
-/// the entry is the build's only where `stat` of its `dotnet.dll`, which
+/// the entry is the build's only where `stat` of each entry assembly, which
 /// follows links, reads a regular file. Where it reads another kind, the
-/// entry is provably no build's; where it fails (`EACCES`, say), whether it
-/// is one cannot be told. Both decline. It is the read [`host_sdk_versions`]
-/// counted the entry by, through the same observer, so a change of kind
-/// fails the evaluation's read set; that read succeeded, so the failure is
-/// reached only where the file changed between the two `stat`s of an
-/// observer that asks every time.
+/// entry is provably no build's; where it fails (`EACCES`, or an absent
+/// `MSBuild.dll`), whether it is one cannot be told. Both decline.
+/// `dotnet.dll`'s is the read [`host_sdk_versions`] counted the entry by,
+/// through the same observer, so a change of kind fails the evaluation's
+/// read set.
 ///
 /// `sdk_directory_probe_diff`'s
-/// `the_build_runs_from_the_selected_sdk_s_own_directory` holds this to
-/// `dotnet msbuild` over the placements of links on the way and the kinds of
-/// file at their end.
+/// `the_build_runs_from_the_selected_sdk_s_own_directory` and
+/// `the_build_runs_from_the_entry_assemblies_own_directory` hold this to
+/// `dotnet msbuild`, in process and out, over the placements of links on the
+/// way, the shapes of each entry assembly and the kinds of file at their end.
 fn runs_its_own_files(version_dir: &Path, observer: &Observer) -> Result<PathBuf, SdkResolveError> {
-    let dll_path = version_dir.join("dotnet.dll");
-    let dll = observed::canonicalize(observer, &dll_path);
-    let own = observed::canonicalize(observer, version_dir).map(|dir| dir.join("dotnet.dll"));
-    let reason = match (dll, own) {
-        (Ok(dll), Ok(own)) if dll == own => match observed::kind(observer, &dll_path) {
-            Ok(EntryKind::File) => return Ok(version_dir.to_path_buf()),
-            Ok(kind @ (EntryKind::Dir | EntryKind::Symlink | EntryKind::Other)) => format!(
-                "the SDK {}'s dotnet.dll, which the .NET host runs the build from, is {}, \
-                 not a regular file, so no build runs from it",
+    let own_dir = observed::canonicalize(observer, version_dir);
+    for name in ENTRY_ASSEMBLIES {
+        let path = version_dir.join(name);
+        let real = observed::canonicalize(observer, &path);
+        let own = own_dir.as_ref().map(|dir| dir.join(name));
+        let reason = match (real, own) {
+            (Ok(real), Ok(own)) if real == own => match observed::kind(observer, &path) {
+                Ok(EntryKind::File) => continue,
+                Ok(kind @ (EntryKind::Dir | EntryKind::Symlink | EntryKind::Other)) => format!(
+                    "the SDK {}'s {name}, which a build starts from, is {}, not a regular file, \
+                     so no build runs from it",
+                    version_dir.display(),
+                    match kind {
+                        EntryKind::Dir => "a directory",
+                        // `stat` follows links, so it never reads one.
+                        EntryKind::Symlink => "a symbolic link",
+                        _ => "a FIFO, a socket or a device",
+                    }
+                ),
+                Err(failure) => format!(
+                    "whether the SDK {}'s {name}, which a build starts from, is a regular file \
+                     cannot be read: {failure}",
+                    version_dir.display()
+                ),
+            },
+            (Ok(real), _) => format!(
+                "a build of the SDK {} starts from its {name}'s real path {}, which is not that \
+                 directory's own {name}, so the build reads other files than the directory's, \
+                 or none",
                 version_dir.display(),
-                match kind {
-                    EntryKind::Dir => "a directory",
-                    // `stat` follows links, so it never reads one.
-                    EntryKind::Symlink => "a symbolic link",
-                    _ => "a FIFO, a socket or a device",
-                }
+                real.display()
             ),
-            Err(failure) => format!(
-                "whether the SDK {}'s dotnet.dll, which the .NET host runs the build from, is \
-                 a regular file cannot be read: {failure}",
+            (Err(failure), _) => format!(
+                "the real path of the SDK {}'s {name}, which a build starts from, cannot be \
+                 resolved: {failure}",
                 version_dir.display()
             ),
-        },
-        (Ok(dll), _) => format!(
-            "the .NET host runs the SDK {} from its dotnet.dll's real path {}, which is not that \
-             directory's own dotnet.dll, so the build reads other files than the directory's",
-            version_dir.display(),
-            dll.display()
-        ),
-        (Err(failure), _) => format!(
-            "the real path of the SDK {}'s dotnet.dll, which the .NET host runs the build from, \
-             cannot be resolved: {failure}",
-            version_dir.display()
-        ),
-    };
-    Err(SdkResolveError::UnsupportedLayout { reason })
+        };
+        return Err(SdkResolveError::UnsupportedLayout { reason });
+    }
+    Ok(version_dir.to_path_buf())
 }
 
 /// `Ok` where the dotnet root the .NET host runs a selected SDK's build on is

@@ -70,9 +70,7 @@ fn write_root(real: &Path, at: &Path, what: Root, label: &str) {
     match what {
         Root::Empty => return,
         Root::BelowThePin => {
-            let dir = at.join("sdk").join("1.0.100");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+            borzoi_msbuild::test_support::install_host_sdk_dir(&at.join("sdk").join("1.0.100"));
             return;
         }
         Root::WithName | Root::WithoutName => {}
@@ -89,7 +87,7 @@ fn write_root(real: &Path, at: &Path, what: Root, label: &str) {
     for entry in host_fs::read_dir(real.join("sdk").join(&version)).unwrap() {
         let entry = entry.unwrap();
         let name = entry.file_name();
-        if name == "dotnet.dll" {
+        if name == "dotnet.dll" || name == "MSBuild.dll" {
             std::fs::copy(entry.path(), ours.join(&name)).unwrap();
         } else if name != "Sdks" {
             symlink(entry.path(), ours.join(&name)).unwrap();

@@ -42,13 +42,14 @@ fn remove(path: &Path) {
 }
 
 /// An SDK directory named `version` under `sdk`: its `dotnet.dll`, which
-/// hostfxr requires, and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
+/// hostfxr requires, and `MSBuild.dll`, the entry assemblies a build starts
+/// from, and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
 /// the props naming the directory's real path in `SdkDir`.
 fn sdk_dir(sdk: &Path, version: &str) {
     let dir = sdk.join(version);
     let props = dir.join("Sdks/Microsoft.NET.Sdk/Sdk");
     std::fs::create_dir_all(&props).unwrap();
-    std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+    borzoi_msbuild::test_support::install_host_sdk_dir(&dir);
     std::fs::write(props.join("Sdk.props"), "<Project />").unwrap();
     std::fs::write(props.join("Sdk.targets"), "<Project />").unwrap();
 }

@@ -81,10 +81,15 @@ fn writes(name: &str, value: &str) -> String {
 fn sdk_files(root: &Path, version: &str) -> Vec<(PathBuf, String)> {
     let sdk = root.join(format!("dotnet/sdk/{version}/Sdks/Fake.Sdk/Sdk"));
     vec![
-        // The `dotnet.dll` the .NET host requires before it counts the version
+        // The entry assemblies the .NET host requires before it counts the
+        // version and a build starts from
         // (`crate::test_support::install_host_sdk_dir`).
         (
             root.join(format!("dotnet/sdk/{version}/dotnet.dll")),
+            String::new(),
+        ),
+        (
+            root.join(format!("dotnet/sdk/{version}/MSBuild.dll")),
             String::new(),
         ),
         (

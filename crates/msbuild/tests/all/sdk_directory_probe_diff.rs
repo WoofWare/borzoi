@@ -41,12 +41,13 @@ use std::time::Duration;
 
 use borzoi_msbuild::observed::host_fs::HostPath as _;
 use borzoi_msbuild::observed::{Observer, host_fs};
+use borzoi_msbuild::test_support::install_host_sdk_dir;
 use borzoi_msbuild::{PropertyRead, SdkResolveError, SdkVersion, locate_dotnet_sdk};
 use borzoi_oracle_harness::BoundedCommand;
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::sdk_layout::{
-    EntryDll, NotRegular, Placement, SDK, SdkDir, TARGETS, complete, copy_dotnet_root,
-    lay_out_placement, picked_in, placements, props,
+    EntryDll, MsbuildDll, NotRegular, Placement, SDK, SdkDir, TARGETS, complete, copy_dotnet_root,
+    entry_assembly_placements, lay_out_placement, picked_in, placements, props,
 };
 
 /// What the real build did: the `Picked` its imported `Sdk.props` set, or
@@ -847,6 +848,9 @@ fn hostfxr_runs_the_highest_sdk_holding_a_dotnet_dll() {
                 .join("Sdk"),
             "high",
         );
+        // The stray's `MSBuild.dll` is its own, so that only its `dotnet.dll`
+        // varies.
+        std::fs::write(stray.join("MSBuild.dll"), "").unwrap();
         let dll = stray.join("dotnet.dll");
         match shape {
             StrayDll::Absent => {}
@@ -940,9 +944,7 @@ fn bare_dotnet_root(real: &Path, fake: &Path) {
         }
     }
     for version in ORDINARY {
-        let dir = fake.join("sdk").join(version);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+        install_host_sdk_dir(&fake.join("sdk").join(version));
     }
 }
 
@@ -1026,7 +1028,7 @@ fn grade_directory_names(bases: &[&str], pins: &[&'static str]) {
                             let dir = fake.join("sdk").join(stray);
                             std::fs::create_dir_all(&dir).unwrap();
                             if *dll {
-                                std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+                                install_host_sdk_dir(&dir);
                             }
                             std::fs::write(project.join("global.json"), pin).unwrap();
                             let theirs = hostfxr_resolved_sdk(&fake, &project, &trace)
@@ -1290,26 +1292,63 @@ fn walk_toolset_seeds(
 /// The ordinary test runs every `dotnet.dll` shape under three placements of
 /// the directories above it: none linked, the devshell's (a linked root and
 /// entry), and `sdk/` alone linked into a directory with no runtime.
-/// [`every_placement_of_links_is_graded`] runs all hundred and forty-four,
+/// [`every_placement_of_links_is_graded`] runs all hundred and fifty-six,
 /// from the crate's CI sweep.
 #[test]
 fn the_build_runs_from_the_selected_sdk_s_own_directory() {
-    grade_placements(|p| {
-        (p.root == p.entry && p.sdk == SdkDir::Own)
-            || (!p.root && !p.entry && p.sdk == SdkDir::IntoBare)
-    });
+    grade_placements(
+        placements()
+            .into_iter()
+            .filter(|p| {
+                (p.root == p.entry && p.sdk == SdkDir::Own)
+                    || (!p.root && !p.entry && p.sdk == SdkDir::IntoBare)
+            })
+            .collect(),
+    );
+}
+
+/// A build starts from one of exactly two entry assemblies: `dotnet.dll`,
+/// which runs MSBuild in the CLI's own process, or, where the CLI builds out
+/// of process (`DOTNET_CLI_RUN_MSBUILD_OUTOFPROC`), `MSBuild.dll` in a
+/// process of its own. The runtime takes the app's base directory from the
+/// entry assembly's real path, so the build reads the toolset beside
+/// whichever runs (#1654). Over each entry assembly's shapes (a copy, a hard
+/// link, a link to another SDK's, a link to the same version's elsewhere, a
+/// link to a file of another name within the entry), the other a copy, in
+/// process and out, the grading of
+/// [`the_build_runs_from_the_selected_sdk_s_own_directory`] holds, and two
+/// pins besides: a copy or a hard link of both, in an entry in place or
+/// reached through a link (an installed SDK's own files), must commit; every
+/// other shape must decline, in either mode, as the resolutions do not read
+/// which mode runs. A link within the entry is pinned as a decline from the
+/// real build: out of process, the runtime looks for the app's files under
+/// the link target's name, and the build does not start. The ordinary test
+/// runs the entry in place; [`every_placement_of_links_is_graded`] runs it
+/// reached through a link as well.
+#[test]
+fn the_build_runs_from_the_entry_assemblies_own_directory() {
+    grade_placements(
+        entry_assembly_placements()
+            .into_iter()
+            .filter(|p| !p.entry)
+            .collect(),
+    );
 }
 
 /// [`the_build_runs_from_the_selected_sdk_s_own_directory`] over every
-/// [`Placement`]: two hundred and forty `dotnet msbuild` launches, so ignored
-/// by `cargo test` and run by `tools/ci/corpus-sweeps.sh msbuild-corpus`.
+/// [`Placement`] and [`the_build_runs_from_the_entry_assemblies_own_directory`]
+/// over every entry assembly placement: three hundred and eighty-four
+/// `dotnet msbuild` launches, so ignored by `cargo test` and run by
+/// `tools/ci/corpus-sweeps.sh msbuild-corpus`.
 #[test]
-#[ignore = "launches dotnet msbuild 240 times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
+#[ignore = "launches dotnet msbuild 384 times; tools/ci/corpus-sweeps.sh msbuild-corpus runs it"]
 fn every_placement_of_links_is_graded() {
-    grade_placements(|_| true);
+    let mut all = placements();
+    all.extend(entry_assembly_placements());
+    grade_placements(all);
 }
 
-fn grade_placements(selected: impl Fn(&Placement) -> bool) {
+fn grade_placements(placements: Vec<Placement>) {
     let real = PathBuf::from(
         std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
     );
@@ -1324,7 +1363,6 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
     let scratch = tempfile::TempDir::new().unwrap();
     let mut failures = Vec::new();
     let mut declines = Vec::new();
-    let placements: Vec<Placement> = placements().into_iter().filter(selected).collect();
     for (index, placement) in placements.into_iter().enumerate() {
         let case_dir = scratch.path().join(format!("case{index}"));
         let dotnet_root = lay_out_placement(&real, &high, &low, &case_dir, placement);
@@ -1337,6 +1375,13 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
             "DOTNET_ROOT".to_owned(),
             dotnet_root.to_string_lossy().into_owned(),
         );
+        env.remove("DOTNET_CLI_RUN_MSBUILD_OUTOFPROC");
+        if placement.out_of_proc {
+            env.insert(
+                "DOTNET_CLI_RUN_MSBUILD_OUTOFPROC".to_owned(),
+                "1".to_owned(),
+            );
+        }
         // A FIFO is never handed to the build: the host opens the selected
         // `dotnet.dll`, and that open blocks until a writer comes. So our side
         // alone is held to a decline, as against a build that evaluates
@@ -1509,10 +1554,31 @@ fn grade_placements(selected: impl Fn(&Placement) -> bool) {
         // entry are reached. That is the entry's own where it is a regular
         // file, and the lower SDK's where a dangling link passes the entry
         // over.
+        // And the build's `MSBuild.dll` is a regular file in that entry too,
+        // which it starts from out of process (#1654).
         let must_commit = placement.sdk == SdkDir::Own
             && (placement.dll == EntryDll::Regular
+                || placement.dll == EntryDll::HardLink
                 || placement.dll == EntryDll::Dangling
-                || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry));
+                || (placement.dll == EntryDll::RelativeOtherVersion && placement.entry))
+            && matches!(placement.msbuild, MsbuildDll::Copy | MsbuildDll::HardLink);
+        // Pinned: an entry assembly that is not the entry's own regular file
+        // declines, in process and out (#1654).
+        let foreign_entry_assembly =
+            matches!(
+                placement.dll,
+                EntryDll::OtherVersion | EntryDll::SameVersionElsewhere | EntryDll::Sibling
+            ) || !matches!(placement.msbuild, MsbuildDll::Copy | MsbuildDll::HardLink);
+        if foreign_entry_assembly
+            && !(matches!(running, Err(SdkResolveError::UnsupportedLayout { .. }))
+                && matches!(located, Err(SdkResolveError::UnsupportedLayout { .. })))
+        {
+            failures.push(format!(
+                "{at}: an entry assembly is not the entry's own, yet running {running:?}, \
+                 located {:?}",
+                located.as_ref().map(|paths| &paths.root)
+            ));
+        }
         if must_commit {
             // Every seed: the comparison above holds each to MSBuild's value.
             let committed_seeds = matches!(
