@@ -24,15 +24,12 @@
 //! assert certain-implies-exact plus non-vacuous agreement counts).
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
-use std::time::Duration;
 
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::{parse, parse_sig};
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile, SigFile};
-use borzoi_oracle_harness::BoundedCommand;
 use borzoi_sema::{
     AssemblyEnv, ProjectFile, Resolution, ResolvedProject, SourceFile, SyntaxRecovery,
     qualified_names, resolve_project_files, resolve_project_files_incremental,
@@ -387,22 +384,14 @@ fn impl_only_auto_open_is_not_published() {
 // possibly-exposed ones (the built RefLib fixture; FCS-probed 2026-07-18).
 // ---------------------------------------------------------------------------
 
-/// Budget for one fixture `dotnet build` — see `resolve_fsharp_abbrev.rs`'s
-/// identically-motivated bound.
-const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
-
 pub(crate) fn ensure_reflib_built() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
         .get_or_init(|| {
             let project =
                 PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/signature_reflib");
-            let mut cmd = Command::new("dotnet");
-            cmd.args(["build", "-c", "Release", "--nologo"])
-                .arg(&project);
-            BoundedCommand::new(cmd)
-                .timeout(BUILD_TIMEOUT)
-                .run_ok("dotnet build signature RefLib fixture");
+            crate::common::lock_fixture_builds()
+                .dotnet_build(&project, "dotnet build signature RefLib fixture");
             project
                 .join("bin")
                 .join("Release")
