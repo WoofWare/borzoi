@@ -21,7 +21,9 @@
 //!   ([`lower_whole`]: no conditional-compilation directive, no declaration
 //!   dropped and at least one kept) and that FCS checks alone, as written,
 //!   with no error at the version it is lowered at. One keyed line per file
-//!   of it: the [`Verdict`] of the two checks. A file with no line is outside
+//!   of it: the [`Verdict`] of the two checks, which is one-sided (a
+//!   difference is one FCS sees; `same` says only that no record the
+//!   comparison holds differs). A file with no line is outside
 //!   the population, so one that leaves it (a declaration no longer lowers,
 //!   the file no longer checks) moves the manifest as a changed verdict does.
 //!   The manifest pins the printer's and the lowering's known defects with
@@ -255,7 +257,7 @@ fn a_file_with_a_conditional_directive_has_no_check_level_verdict() {
 
 #[test]
 #[ignore = "full-corpus check-level differential (~1.5 min); run with --ignored under nix develop"]
-fn every_clean_whole_file_checks_as_its_printing() {
+fn every_clean_whole_file_keeps_its_check_level_verdict() {
     let root = corpus_root();
     let mut files = collect_fsharp_corpus_files(&root)
         .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));

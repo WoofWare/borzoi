@@ -11,13 +11,19 @@
 //! currency of that record ([`compare`]): multisets that hold no source
 //! position, so layout alone cannot move them.
 //!
+//! The comparison is one-sided. A [`Verdict`] that names a difference is a
+//! difference between FCS's two checks. `same` says that no record of any
+//! currency differs, and the records hold part of a check, their fields
+//! picked by hand: it does not say that the two checks agree in what no
+//! record holds (#1609, and #1594 for type parameters).
+//!
 //! The corpus sweep pins a [`Verdict`] per file ([`super::corpus`]). The table
 //! here ([`PAIRS`]) holds the comparison itself to FCS: pairs of texts FCS's
 //! checker tells apart, each with the exact verdict the two checks must
 //! compare to, and pairs that must compare `same` (a program and its
 //! printing, a program and itself laid out differently). A comparison too
 //! weak to tell a pair apart fails there by the pair's name, where the sweep
-//! would pin `same` for every file that holds the shape. Five pairs are
+//! would pin `same` for every file that holds the shape. Seven pairs are
 //! ones the comparison is known not to tell apart, pinned `same` beside the
 //! issue that owns them.
 
@@ -207,7 +213,8 @@ pub enum Verdict {
     /// The printing has errors, with these codes. Nothing else is compared:
     /// what FCS's recovery makes of such a text is not its meaning.
     PrintingRejected(BTreeSet<i64>),
-    /// The printing has none. All three empty is `same`.
+    /// The printing has none. All three empty is `same`: no record of any
+    /// currency differs, which is less than that the two checks agree.
     Compared {
         /// The codes of the warnings the printing has fewer of.
         lost: BTreeSet<i64>,
@@ -539,14 +546,47 @@ let o = { new System.Collections.Generic.IComparer<int> with member _.Compare(x,
         printing: Printing::Text("let f<'a when 'a : comparison> (x: 'a) = ()\n"),
         verdict: "differ binders",
     },
-    // FCS's checker tells the two texts of each of the five that follow
-    // apart, and no currency does (#1594). The first four exchange two type
-    // parameters where a definition reads them and use each as often as
-    // before, and a currency renders each type alone. The fifth exchanges
-    // two functions' bodies and with them the constraints of a parameter FCS
+    // FCS's checker tells the two texts of each of the seven that follow
+    // apart, and no currency does: each is pinned `same`, so a currency that
+    // comes to hold what it shows moves it. The first two differ in what no
+    // record's fields hold (#1609): a field's mutability, and which of
+    // two members an object expression overrides and which a `nameof` reads.
+    Pair {
+        name: "a record field's mutable removed",
+        original: "type R = { mutable F: int; G: int }\n",
+        printing: Printing::Text("type R = { F: int; G: int }\n"),
+        verdict: "same",
+    },
+    Pair {
+        name: "an override and a name exchanged between two members",
+        original: "\
+type C() =
+    abstract A : unit -> int
+    default _.A() = 1
+    abstract B : unit -> int
+    default _.B() = 2
+let x = { new C() with member _.A() = 3 }
+let n = nameof x.B
+",
+        printing: Printing::Text(
+            "\
+type C() =
+    abstract A : unit -> int
+    default _.A() = 1
+    abstract B : unit -> int
+    default _.B() = 2
+let x = { new C() with member _.B() = 3 }
+let n = nameof x.A
+",
+        ),
+        verdict: "same",
+    },
+    // The other five differ in type parameters (#1594). Four exchange two
+    // type parameters where a definition reads them and use each as often as
+    // before, and a currency renders each type alone. The last exchanges two
+    // functions' bodies and with them the constraints of a parameter FCS
     // names as it does the one written beside it, and a binder's constraints
-    // are read once per parameter name. Each is pinned `same`, so a currency
-    // that comes to hold what it shows moves it.
+    // are read once per parameter name.
     Pair {
         name: "a generic record's field types exchanged",
         original: "type R<'a, 'b> = { X: 'a; Y: 'b }\n",
