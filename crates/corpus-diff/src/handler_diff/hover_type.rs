@@ -785,6 +785,29 @@ mod tests {
             parse_canonical(env(), "Zoo.Outer/Inner"),
             Some(named("Zoo.Outer/Inner", vec![]))
         );
+        // A name with no namespace, and an array of rank three.
+        assert_eq!(
+            parse_canonical(env(), "Point"),
+            Some(named("Point", vec![]))
+        );
+        assert_eq!(
+            parse_canonical(env(), "System.Int32[,,]"),
+            Some(Ty::array(env(), int(), 3))
+        );
+        // The ranks, read from the types themselves.
+        for (text, want) in [
+            ("System.Int32[]", 1),
+            ("System.Int32[,]", 2),
+            ("System.Int32[,,]", 3),
+        ] {
+            let read = parse_canonical(env(), text).expect("reads back");
+            match read.kind(env()) {
+                borzoi_sema::TyKind::Array { elem, rank } => {
+                    assert_eq!((*elem, *rank), (int(), want), "{text:?}");
+                }
+                _ => panic!("{text:?} is not an array"),
+            }
+        }
     }
 
     #[test]
@@ -800,6 +823,25 @@ mod tests {
             "Zoo.Odd Type",
             "System.Int32 *",
             "",
+            // A separator with nothing after it, of a tuple, a function and an
+            // argument list; an unclosed argument list, an empty segment of a
+            // dotted name at its start, middle and end, an unclosed array
+            // suffix and an unopened one, an unclosed and an unopened
+            // parenthesis, one straight after a name, and a bare apostrophe.
+            "System.Int32 * ",
+            "System.Int32 -> ",
+            "Zoo.Box<System.Int32, >",
+            "Zoo.Box<System.Int32",
+            "Zoo.Box<System.Int32, System.String",
+            "Zoo..Point",
+            ".Point",
+            "Point.",
+            "System.Int32[,",
+            "System.Int32]",
+            "(System.Int32",
+            "System.Int32)",
+            "System.Int32(",
+            "'",
         ] {
             assert_eq!(parse_canonical(env(), text), None, "{text:?}");
         }
@@ -809,23 +851,123 @@ mod tests {
     fn parameters_compare_up_to_renaming() {
         assert_eq!(alpha_normalise("'b -> 'a -> 'b"), "'a -> 'b -> 'a");
         assert_eq!(alpha_normalise("'T list -> 'U"), "'a list -> 'b");
-        // An apostrophe inside a name or a quoted name is not a parameter.
+        // A name may start with an underscore and hold digits.
+        assert_eq!(alpha_normalise("'_T -> '_U -> '_T"), "'a -> 'b -> 'a");
+        assert_eq!(alpha_normalise("'t26 -> 'T1 -> 't26"), "'a -> 'b -> 'a");
+        // A name may end in an apostrophe, which makes it another name.
+        assert_eq!(alpha_normalise("'T' -> 'T"), "'a -> 'b");
+        // An apostrophe inside a name or a quoted name is not a parameter,
+        // whatever identifier character it follows.
         assert_eq!(alpha_normalise("x' -> ``a'b``"), "x' -> ``a'b``");
+        assert_eq!(alpha_normalise("T_'X -> T1'Y -> 'U"), "T_'X -> T1'Y -> 'a");
+        assert_eq!(alpha_normalise("``'T`` -> 'U"), "``'T`` -> 'a");
     }
+
+    /// Past twenty-six parameters, numbering goes on (`'t26`) rather than
+    /// wrapping round to `'a`, in renaming and in reading back alike.
+    #[test]
+    fn the_twenty_seventh_parameter_has_its_own_name() {
+        // Twenty-seven names in an order unlike the one they are numbered
+        // in, then the first and the last again.
+        let names: Vec<String> = (0..27).rev().map(|i| format!("'p{i}")).collect();
+        let text = format!("{} -> {} -> {}", names.join(" -> "), names[0], names[26]);
+        let mut want: Vec<String> = ('a'..='z').map(|c| format!("'{c}")).collect();
+        want.push("'t26".to_string());
+        let want = format!("{} -> 'a -> 't26", want.join(" -> "));
+        assert_eq!(alpha_normalise(&text), want);
+        let read = parse_canonical(env(), &text).expect("reads back");
+        assert_eq!(read.render(env()), want);
+    }
+
+    /// Copies of the paragraphs `handlers/hover.rs` writes in place of a
+    /// member's types, each with the reason [`assembly_withheld`] must read
+    /// from it. Nothing checks the copies against the hover's constants,
+    /// which are private to `borzoi` (#1645).
+    const WITHHELD_PARAGRAPHS: [(&str, Withheld); 3] = [
+        (
+            "Types not shown: they are read from the compiled signature, which drops units \
+             of measure, and this member's F# type may carry one.",
+            Withheld::Measures,
+        ),
+        (
+            "Types not shown: the compiled signature does not say how this F# member's \
+             parameters group into curried arguments.",
+            Withheld::ArgGroups,
+        ),
+        (
+            "Types not shown: the compiled signature does not say which of this extension \
+             member's type parameters are its own and which are those of the type it extends.",
+            Withheld::TargetTypars,
+        ),
+    ];
 
     #[test]
     fn the_withheld_paragraphs_say_why() {
+        // The head and context hold every reason's phrase, so a reason read
+        // from anywhere but the paragraph is read wrong.
+        let before = "`member D`\n\nin `M drops units of measure group into curried arguments \
+                      type parameters are its own`\n\n";
+        for (paragraph, why) in WITHHELD_PARAGRAPHS {
+            assert_eq!(
+                assembly_withheld(&format!("{before}{paragraph}")),
+                Some(why),
+                "{paragraph:?}"
+            );
+        }
         assert_eq!(
-            assembly_withheld(
-                "`member D`\n\nin `M`\n\nTypes not shown: they are read from the compiled \
-                 signature, which drops units of measure, and this member's F# type may carry one."
-            ),
+            assembly_withheld(&format!("{before}Types not shown: for a new reason.")),
+            Some(Withheld::AssemblyOther)
+        );
+        // The reason is read from the first marker on: a later paragraph
+        // that repeats the marker does not move where reading starts. Where
+        // it ends is not checked here: the reading runs to the end of the
+        // body (#1644).
+        let (measures, _) = WITHHELD_PARAGRAPHS[0];
+        assert_eq!(
+            assembly_withheld(&format!(
+                "{before}{measures}\n\n⚠ Obsolete: Types not shown: see the guide."
+            )),
             Some(Withheld::Measures)
         );
         assert_eq!(assembly_withheld("`member D: int`\n\nin `M`"), None);
     }
 
-    fn arb_ty() -> impl Strategy<Value = Ty> {
+    /// A type as data, so the test knows its structure apart from what the
+    /// renderer makes of it.
+    #[derive(Debug, Clone)]
+    enum Shape {
+        Named(&'static str),
+        Param(u32),
+        App(&'static str, Vec<Shape>),
+        Array(Box<Shape>, u32),
+        Tuple(Vec<Shape>),
+        Fun(Box<Shape>, Box<Shape>),
+    }
+
+    impl Shape {
+        /// The type, with each parameter numbered by `number`.
+        fn ty(&self, number: &mut impl FnMut(u32) -> u32) -> Ty {
+            match self {
+                Shape::Named(path) => Ty::named(env(), path),
+                Shape::Param(i) => Ty::param(env(), number(*i)),
+                Shape::App(path, args) => {
+                    let args = args.iter().map(|arg| arg.ty(number)).collect();
+                    named(path, args)
+                }
+                Shape::Array(elem, rank) => Ty::array(env(), elem.ty(number), *rank),
+                Shape::Tuple(elems) => {
+                    let elems = elems.iter().map(|elem| elem.ty(number)).collect();
+                    Ty::tuple(env(), elems)
+                }
+                Shape::Fun(arg, ret) => {
+                    let arg = arg.ty(number);
+                    Ty::fun(env(), arg, ret.ty(number))
+                }
+            }
+        }
+    }
+
+    fn arb_shape() -> impl Strategy<Value = Shape> {
         let leaf = prop_oneof![
             prop::sample::select(vec![
                 "System.Int32",
@@ -833,9 +975,13 @@ mod tests {
                 "Zoo.Point",
                 "Microsoft.FSharp.Core.Unit",
                 "A.B/C",
+                "Point",
+                "Zoo.Étage",
             ])
-            .prop_map(|p| Ty::named(env(), p)),
-            (0u32..4).prop_map(|i| Ty::param(env(), i)),
+            .prop_map(Shape::Named),
+            // `'a` to `'d`, `'z`, and the first parameters past the alphabet,
+            // which render with digits (`'t26`).
+            prop::sample::select(vec![0u32, 1, 2, 3, 25, 26, 27]).prop_map(Shape::Param),
         ];
         leaf.prop_recursive(4, 24, 3, |inner| {
             prop_oneof![
@@ -844,13 +990,14 @@ mod tests {
                         "Microsoft.FSharp.Collections.FSharpList",
                         "System.Collections.Generic.Dictionary",
                     ]),
-                    prop::collection::vec(inner.clone(), 1..3)
+                    prop::collection::vec(inner.clone(), 1..4)
                 )
-                    .prop_map(|(path, args)| named(path, args)),
-                (inner.clone(), 1u32..3).prop_map(|(elem, rank)| Ty::array(env(), elem, rank)),
-                prop::collection::vec(inner.clone(), 2..4)
-                    .prop_map(|elems| Ty::tuple(env(), elems)),
-                (inner.clone(), inner).prop_map(|(arg, ret)| Ty::fun(env(), arg, ret)),
+                    .prop_map(|(path, args)| Shape::App(path, args)),
+                (inner.clone(), 1u32..4)
+                    .prop_map(|(elem, rank)| Shape::Array(Box::new(elem), rank)),
+                prop::collection::vec(inner.clone(), 2..4).prop_map(Shape::Tuple),
+                (inner.clone(), inner)
+                    .prop_map(|(arg, ret)| Shape::Fun(Box::new(arg), Box::new(ret))),
             ]
         })
     }
@@ -858,16 +1005,24 @@ mod tests {
     proptest! {
         /// The reader inverts the canonical renderer the oracle and
         /// [`Ty::render`] share: whatever the renderer writes reads back as
-        /// the type it was, up to the numbering of its parameters, and so
-        /// displays as that type does.
+        /// the type it was, its parameters numbered by first appearance, and
+        /// so displays as that type does.
         #[test]
-        fn a_rendered_type_reads_back(ty in arb_ty()) {
+        fn a_rendered_type_reads_back(shape in arb_shape()) {
+            let ty = shape.ty(&mut |i| i);
+            let mut seen = Vec::new();
+            let renumbered = shape.ty(&mut |i| {
+                let at = seen.iter().position(|&s| s == i).unwrap_or_else(|| {
+                    seen.push(i);
+                    seen.len() - 1
+                });
+                u32::try_from(at).expect("few parameters")
+            });
             let read = parse_canonical(env(), &ty.render(env()));
-            prop_assert!(read.is_some(), "{:?} did not read back", ty.render(env()));
-            let read = read.expect("checked");
-            prop_assert_eq!(read.render(env()), alpha_normalise(&ty.render(env())));
+            prop_assert_eq!(read, Some(renumbered), "{:?} did not read back", ty.render(env()));
+            prop_assert_eq!(renumbered.render(env()), alpha_normalise(&ty.render(env())));
             prop_assert_eq!(
-                alpha_normalise(&read.render_fsharp(env())),
+                alpha_normalise(&renumbered.render_fsharp(env())),
                 alpha_normalise(&ty.render_fsharp(env()))
             );
         }
