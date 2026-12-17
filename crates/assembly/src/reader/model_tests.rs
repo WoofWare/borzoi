@@ -1,4 +1,5 @@
-//! [`BlobUnion`] against a naive reading of the heap.
+//! [`BlobUnion`] against a naive reading of the heap, and its refusal of a
+//! range that does not lie within the heap.
 
 use std::ops::Range;
 
@@ -26,8 +27,44 @@ fn heap_ranges_and_query() -> impl Strategy<Value = (Vec<u8>, Vec<Range<usize>>,
     })
 }
 
+/// A range whose ends are each anywhere from the heap's start to two bytes past
+/// its end, in either order: reversed, empty, within the heap, and running
+/// past it.
+fn range_near(len: usize) -> impl Strategy<Value = Range<usize>> {
+    (0..=len + 2, 0..=len + 2).prop_map(|(start, end)| start..end)
+}
+
+/// A heap and ranges of it, mostly within it and some not, so that a bad
+/// range sits among good ones that it can sort before, after, inside or
+/// against, as well as alone.
+fn heap_and_ranges_near() -> impl Strategy<Value = (Vec<u8>, Vec<Range<usize>>)> {
+    prop::collection::vec(any::<u8>(), 0..16).prop_flat_map(|heap| {
+        let len = heap.len();
+        let range = prop_oneof![3 => range_within(len), 1 => range_near(len)];
+        (Just(heap), prop::collection::vec(range, 0..6))
+    })
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(4096))]
+
+    /// `fill` refuses exactly the sets of ranges with one that does not lie
+    /// within the heap (reversed, or ending past the heap's end), wherever it
+    /// sorts among the others, and takes every other set.
+    #[test]
+    fn fill_refuses_exactly_a_range_outside_the_heap((heap, ranges) in heap_and_ranges_near()) {
+        let outside = ranges.iter().any(|r| r.start > r.end || r.end > heap.len());
+        let filled = catch_unwind_silent(|| {
+            BlobUnion::fill(&heap, ranges.clone());
+        });
+        prop_assert_eq!(
+            filled.is_err(),
+            outside,
+            "{:?} over a heap of {} bytes",
+            ranges,
+            heap.len()
+        );
+    }
 
     /// The union hands back each range's bytes of the heap; its buffer holds
     /// each heap position some range covers exactly once, and nothing else,
