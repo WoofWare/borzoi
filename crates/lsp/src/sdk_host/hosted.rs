@@ -106,8 +106,18 @@ pub(crate) fn real_hostfxr() -> PathBuf {
 
 /// Give the install at `root` the devshell's hostfxr, where it has none
 /// yet: a link to it at `root/host/fxr/<its version>/`, the library the
-/// cross-check chooses.
+/// cross-check chooses; and, where `root/dotnet` is nothing yet, a copy of
+/// the devshell's `dotnet` launcher there, which runs from `root`, as the
+/// cross-check requires.
 pub(crate) fn host(root: &Path) {
+    let launcher = root.join("dotnet");
+    if host_fs::symlink_metadata(&launcher).is_err() {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(root).unwrap();
+        std::fs::copy(real_launcher(), &launcher).unwrap();
+        // Writable, as the store's is not, so a test can replace it.
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
     let real = real_hostfxr();
     let version = real.parent().unwrap().file_name().unwrap();
     let dir = root.join("host").join("fxr").join(version);
@@ -117,6 +127,14 @@ pub(crate) fn host(root: &Path) {
     }
     std::fs::create_dir_all(&dir).unwrap();
     std::os::unix::fs::symlink(&real, library).unwrap();
+}
+
+/// The devshell's `dotnet` launcher, by its real path.
+fn real_launcher() -> PathBuf {
+    let root = PathBuf::from(
+        std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
+    );
+    host_fs::canonicalize(root.join("dotnet")).unwrap()
 }
 
 /// `borzoi_msbuild::test_support::install_host_sdk_dir` in a [`host`]ed

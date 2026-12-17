@@ -27,7 +27,13 @@ install), which is trusted as the `dotnet` the user runs, even where that
 entry is one the user's shell would not run (a `dotnet` that is not
 executable, or one past a shim discovery skips). The user ruled this in
 under #1304, so a review finding that asks for an opt-in or a trusted-root
-guard there is out of domain. Depends on
+guard there is out of domain. What is checked is that the root's own
+`dotnet` runs from the root (its real path a regular file named `dotnet` in
+the root's real directory): the muxer finds its install from its own real
+path, so discovery declines every pick of a root whose launcher links to
+another install's (#1620). Only the host root's launcher is checked: a
+pick from another `sdk.paths` root is built with that root's `dotnet`, which
+nothing checks (#1622). Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`
 for `.fsproj` evaluation *at runtime* — every per-file lookup evaluates

@@ -46,6 +46,25 @@
 //! failure, no answer (L no regular file among them), no host root named,
 //! or no canonical version in `R/host/fxr`.
 //!
+//! hostfxr is asked as the launcher `R/dotnet` asks it, and that is the
+//! launcher a build is started with (the LSP's own on-demand restore and C#
+//! sidecar start it). But the muxer finds its install from its own real
+//! path, not from R: a `R/dotnet` that links to another install's launcher
+//! runs that install's hostfxr and SDKs (#1620). So before asking, the
+//! cross-check declines unless `R/dotnet`'s real path is a regular file named
+//! `dotnet` whose directory is R's real path (a copy or a hard link placed in
+//! R runs from R, and so does R itself reached through a link); a launcher
+//! whose real path cannot be read declines too. These are reads like any
+//! other, so a launcher replaced by a link moves an evaluation as a changed
+//! file does. Where the launcher runs from another install, discovery does
+//! not ask that install: it declines.
+//!
+//! The check is of the host root's launcher only. A pick from another root
+//! a `global.json`'s `sdk.paths` lists is outside it: the LSP's builds for
+//! such a pick start that root's `dotnet` (or the `PATH` one), which this
+//! check does not read and which may run another install's SDKs. That is
+//! #1622's.
+//!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
 //! ([`borzoi_msbuild::observed::hostfxr`]), and every generation that
@@ -737,8 +756,9 @@ impl SdkDiscovery {
     /// admits none of, in which case it is `VersionNotSatisfied` with the
     /// dedup-sorted union of their versions.
     ///
-    /// The root's pick is committed only where the host's hostfxr resolves
-    /// it (`Self::confirm`, the module's host cross-check); otherwise the name
+    /// The root's pick is committed only where the host's launcher runs from
+    /// the host root and the host's hostfxr resolves the pick
+    /// (`Self::confirm`, the module's host cross-check); otherwise the name
     /// declines. Under [`HostfxrHelper::Unset`] a pick panics there.
     ///
     /// Every file-system query goes through `observer`, the evaluation's
@@ -901,10 +921,12 @@ impl SdkDiscovery {
 
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
     /// discovery picked in `root`, for the project's directory: `Ok` where
-    /// its answer is a success naming exactly `realpath(root/sdk)/<picked's
-    /// name>`, once; otherwise `UnsupportedLayout`, logged with the reason.
-    /// The answer is asked through `observer`, which records it with the
-    /// question, as are the reads that choose the question.
+    /// the host root's launcher runs from it ([`launcher_runs_from`]) and
+    /// hostfxr's answer is a success naming exactly
+    /// `realpath(root/sdk)/<picked's name>`, once; otherwise
+    /// `UnsupportedLayout`, logged with the reason. The answer is asked
+    /// through `observer`, which records it with the question, as are the
+    /// reads that choose the question and those of the launcher.
     ///
     /// # Panics
     ///
@@ -926,6 +948,27 @@ impl SdkDiscovery {
                 picked.display()
             );
         };
+        // A build is started with `R/dotnet`, which asks the hostfxr of its
+        // own install: hostfxr's answer about R is the build's only where that
+        // launcher runs from R (#1620). A pick from another `sdk.paths` root
+        // is built with that root's launcher, which this does not check
+        // (#1622).
+        if let Some(root) = self.host_root.as_deref()
+            && let Err(why) = launcher_runs_from(root, observer)
+        {
+            crate::log_warn!(
+                "SDK discovery declines its pick: a build started with the install's `dotnet` would not run it",
+                picked = picked.display(),
+                reason = why
+            );
+            return Err(SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "a build started with the .NET install's `dotnet` would not run the SDK \
+                     {}: {why}",
+                    picked.display()
+                ),
+            });
+        }
         let decline = |why: String| {
             crate::log_warn!(
                 "SDK discovery declines its pick: the install's hostfxr was not seen to resolve it",
@@ -1179,6 +1222,64 @@ fn resolve_dotnet_root(env: &SdkDiscoveryEnv, observer: &Observer) -> Option<Pat
         let parent = resolved.parent()?;
         observed::is_dir(observer, &parent.join("sdk")).then(|| parent.to_path_buf())
     })
+}
+
+/// `Ok` where the launcher the host root `root` names, `root/dotnet`, runs
+/// from `root`; otherwise why it does not, or why that cannot be said.
+///
+/// The muxer finds its install from its own real path, not from the path it
+/// was started by: it loads the hostfxr of that directory, which resolves
+/// that directory's SDKs, and it refuses to run where that path does not
+/// name it `dotnet`. So the launcher runs from `root` exactly where its real
+/// path is a regular file named `dotnet` whose directory is `root`'s real
+/// path: a copy or a hard link placed in `root` does, and a link to another
+/// install's launcher does not. Anything else, a path that does not resolve
+/// included, is no launcher running from `root`.
+///
+/// Every query goes through `observer`: the launcher's real path, what it
+/// is, and `root`'s real path.
+fn launcher_runs_from(root: &Path, observer: &Observer) -> Result<(), String> {
+    use borzoi_msbuild::observed::{self, EntryKind};
+    let launcher = root.join(DOTNET_BIN);
+    let real = observed::canonicalize(observer, &launcher).map_err(|failure| {
+        format!(
+            "the launcher {} does not run from it: its real path cannot be read: {failure}",
+            launcher.display()
+        )
+    })?;
+    match observed::kind(observer, &launcher) {
+        Ok(EntryKind::File) => {}
+        other => {
+            return Err(format!(
+                "the launcher {} does not run from it: it is no regular file ({other:?})",
+                launcher.display()
+            ));
+        }
+    }
+    let real_root = observed::canonicalize(observer, root).map_err(|failure| {
+        format!(
+            "the launcher {} does not run from it: the install's real path cannot be read: \
+             {failure}",
+            launcher.display()
+        )
+    })?;
+    if real.parent() != Some(real_root.as_path()) {
+        return Err(format!(
+            "the launcher {} does not run from it: it resolves to {}, outside {}",
+            launcher.display(),
+            real.display(),
+            real_root.display()
+        ));
+    }
+    if real.file_name() != Some(std::ffi::OsStr::new(DOTNET_BIN)) {
+        return Err(format!(
+            "the launcher {} does not run from it: it resolves to {}, which the muxer refuses to \
+             run under another name than {DOTNET_BIN}",
+            launcher.display(),
+            real.display()
+        ));
+    }
+    Ok(())
 }
 
 /// Lexical normalisation: drop `.`, pop on `..`, preserve everything
