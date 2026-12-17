@@ -14,8 +14,8 @@
 //! `parse_fcs_uses` keeps a declaration only where it names the use's own
 //! file, whole path compared. The test moves each declaration of `x` to
 //! another file in the checked file's directory, and to a file of the same
-//! name in another directory, and sees every declaration dropped and every
-//! use otherwise unchanged.
+//! name in another directory, and sees every declaration of `x` dropped and
+//! every use, field for field, otherwise unchanged.
 
 use std::path::Path;
 
@@ -129,9 +129,16 @@ fn uses_round_trips_a_let_binding_and_its_reference() {
         [(4, 5, true, Some((4, 5))), (10, 11, false, Some((4, 5)))]
     );
 
-    // The same answer with each declaration of `x` in another file: every use
-    // of `x` keeps its span and its definition flag, and loses its
-    // declaration.
+    // The same answer with each declaration of `x` in another file: every
+    // use, of `x` or not, reads back field for field as it did, but that each
+    // use of `x` loses its declaration.
+    let expected: Vec<NormalisedUse> = uses
+        .iter()
+        .map(|u| NormalisedUse {
+            decl: if u.name == "x" { None } else { u.decl },
+            ..u.clone()
+        })
+        .collect();
     let checked_path = Path::new(&checked);
     let other_name = checked_path.with_file_name("Other.fs");
     let other_dir = Path::new("/borzoi-uses-smoke").join(
@@ -147,6 +154,10 @@ fn uses_round_trips_a_let_binding_and_its_reference() {
             x_spans(&moved),
             [(4, 5, true, None), (10, 11, false, None)],
             "declarations of x moved to {elsewhere} are not read as in {checked}"
+        );
+        assert_eq!(
+            moved, expected,
+            "moving the declarations of x to {elsewhere} changes nothing else"
         );
     }
 }
