@@ -9253,12 +9253,18 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
         addExprCurrencies into body
     | FSharpImplementationFileDeclaration.InitAction e -> addExprCurrencies into e
 
-/// What one check said of a text, in currencies that hold no source
+/// Part of what one check said of a text, in currencies that hold no source
 /// position, for a reader that compares two texts' answers as multisets:
-/// laying a program out differently moves none of them. A currency is the
-/// records listed for it below and nothing else of the check: two texts that
-/// differ only in what no record holds (a constant's value, which field a
-/// node reads) answer alike.
+/// laying a program out differently moves none of them.
+///
+/// The answer is one-sided. Where two texts' answers differ, FCS checked the
+/// two differently, in the records that differ. Where they agree, the two
+/// checks agree in the records below and that is all that is said: a
+/// currency is the records listed for it, each with the fields listed, and
+/// nothing else of the check. The fields were picked by hand, and the check
+/// holds much that none of them does (#1609): a constant's value, which
+/// field a node reads, whether a field is mutable, whether a use implements
+/// a dispatch slot. Two texts that differ only in such a thing answer alike.
 ///
 /// The diagnostics are the check's, as `check-diagnostics` reports them.
 ///
@@ -9271,23 +9277,28 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
 /// it sits or for who wrote it (the compiler's own names and nodes are in):
 ///
 ///   * `Warnings`: the code of each diagnostic, whatever its severity.
-///   * `Uses`: each use FCS's name resolution reports, as the symbol (kind,
-///     full name, logical name, its type if it is a value or a field) and how
-///     the use occurs.
+///   * `Uses`: each use FCS's name resolution reports, as the symbol (its
+///     kind, full name, logical name and generic arity, whether it is a
+///     constructor and whether compiler-generated, and its type if it is a
+///     value or a field) and six things of how the use occurs: whether it is
+///     a definition, and whether it is in a pattern, a type, an attribute, a
+///     computation expression or an open statement.
 ///   * `Definitions`: each declaration of the implementation file. A type or
 ///     module with its kind, documentation signature, type-parameter count,
-///     abbreviated type, fields and union cases; a value, function or member
-///     with its documentation signature (which holds the compiled parameter
-///     list), its type, and its curried parameter groups by name and type.
-///   * `Binders`: each value the typed tree binds, by name, type and the
+///     abbreviated type, and its fields and its union cases' fields, each by
+///     name and type; a value, function or member with its documentation
+///     signature (which holds the compiled parameter list), its type, and
+///     its curried parameter groups by name and type.
+///   * `Binders`: each value the typed tree binds, by name and type, the
 ///     kinds of constraint `typarConstraints` reads of that type's
-///     parameters: a declaration's value and its parameters, and the values
-///     each node binds (`boundValues`).
+///     parameters, and whether it is mutable and whether compiler-generated:
+///     a declaration's value and its parameters, and the values each node
+///     binds (`boundValues`).
 ///   * `Exprs`: each node of the typed tree (`subExpressions`), as its kind
 ///     and type.
-///   * `Calls`: each `Call` and `NewObject` node, as the member called (its
-///     documentation signature and declaring type) and the number of
-///     arguments it is given.
+///   * `Calls`: each `Call` and `NewObject` node, as its kind, the member
+///     called (its name, documentation signature and declaring type) and the
+///     number of arguments it is given.
 ///
 /// Of type parameters the records hold only this, and two texts that differ
 /// in anything else of them answer alike (#1594):
