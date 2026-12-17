@@ -1019,6 +1019,131 @@ mod tests {
         assert!(stamp_mismatch(&ident, SyntaxKind::HIGH_PRECEDENCE_BRACK_APP_TOK).is_some());
     }
 
+    /// Every virtual, each once: [`virtual_position`] matches them with no
+    /// wildcard, so a new virtual is a compile error there until it is
+    /// listed here too.
+    const VIRTUALS: [Virtual; 23] = [
+        Virtual::Let,
+        Virtual::Binder,
+        Virtual::AndBang,
+        Virtual::BlockBegin,
+        Virtual::BlockEnd,
+        Virtual::DeclEnd,
+        Virtual::BlockSep,
+        Virtual::Do,
+        Virtual::DoBang,
+        Virtual::Then,
+        Virtual::Else,
+        Virtual::Fun,
+        Virtual::Function,
+        Virtual::Lazy,
+        Virtual::Assert,
+        Virtual::End,
+        Virtual::With,
+        Virtual::JoinIn,
+        Virtual::InterfaceMember,
+        Virtual::RightBlockEnd,
+        Virtual::HighPrecedenceParenApp,
+        Virtual::HighPrecedenceBrackApp,
+        Virtual::HighPrecedenceTyApp,
+    ];
+
+    /// Where `v` sits in [`VIRTUALS`].
+    fn virtual_position(v: Virtual) -> usize {
+        match v {
+            Virtual::Let => 0,
+            Virtual::Binder => 1,
+            Virtual::AndBang => 2,
+            Virtual::BlockBegin => 3,
+            Virtual::BlockEnd => 4,
+            Virtual::DeclEnd => 5,
+            Virtual::BlockSep => 6,
+            Virtual::Do => 7,
+            Virtual::DoBang => 8,
+            Virtual::Then => 9,
+            Virtual::Else => 10,
+            Virtual::Fun => 11,
+            Virtual::Function => 12,
+            Virtual::Lazy => 13,
+            Virtual::Assert => 14,
+            Virtual::End => 15,
+            Virtual::With => 16,
+            Virtual::JoinIn => 17,
+            Virtual::InterfaceMember => 18,
+            Virtual::RightBlockEnd => 19,
+            Virtual::HighPrecedenceParenApp => 20,
+            Virtual::HighPrecedenceBrackApp => 21,
+            Virtual::HighPrecedenceTyApp => 22,
+        }
+    }
+
+    #[test]
+    fn every_virtual_is_listed_once() {
+        for (i, v) in VIRTUALS.into_iter().enumerate() {
+            assert_eq!(virtual_position(v), i, "{v:?}");
+        }
+    }
+
+    /// Every kind a tree can hold.
+    fn every_kind() -> impl Iterator<Item = SyntaxKind> {
+        (0..SyntaxKind::__LAST as u16).map(|raw| SyntaxKind::from_raw(raw).expect("below __LAST"))
+    }
+
+    /// The two marker kinds, each with the virtual it marks.
+    const MARKERS: [(Virtual, SyntaxKind); 2] = [
+        (
+            Virtual::HighPrecedenceParenApp,
+            SyntaxKind::HIGH_PRECEDENCE_PAREN_APP_TOK,
+        ),
+        (
+            Virtual::HighPrecedenceBrackApp,
+            SyntaxKind::HIGH_PRECEDENCE_BRACK_APP_TOK,
+        ),
+    ];
+
+    /// Every virtual against every kind: it takes `ERROR`, and a marker kind
+    /// only when it is the high-precedence application that kind marks.
+    #[test]
+    fn every_virtual_takes_only_error_or_its_own_marker_kind() {
+        for v in VIRTUALS {
+            let entry = Ok(FilteredToken::Virtual(v));
+            for kind in every_kind() {
+                let takes = kind == SyntaxKind::ERROR || MARKERS.contains(&(v, kind));
+                assert_eq!(
+                    stamp_mismatch(&entry, kind).is_none(),
+                    takes,
+                    "{v:?} stamped {kind:?}"
+                );
+            }
+        }
+    }
+
+    /// A real token takes every kind but the two marker kinds, and a lex error
+    /// takes every kind.
+    #[test]
+    fn a_real_token_takes_every_kind_but_a_marker_and_a_lex_error_every_kind() {
+        let markers = MARKERS.map(|(_, kind)| kind);
+        for token in [Token::Ident("a"), Token::Int("1")] {
+            let entry = Ok(FilteredToken::Raw(token));
+            for kind in every_kind() {
+                assert_eq!(
+                    stamp_mismatch(&entry, kind).is_none(),
+                    !markers.contains(&kind),
+                    "{entry:?} stamped {kind:?}"
+                );
+            }
+        }
+        for error in [
+            LexError::UnterminatedString,
+            LexError::UnterminatedComment,
+            LexError::Unknown,
+        ] {
+            for kind in every_kind() {
+                assert_eq!(stamp_mismatch(&Err(error), kind), None, "{error:?}");
+            }
+        }
+    }
+
     /// `a` with an offside block opening at it: the filtered cursor starts on
     /// the zero-width `OBLOCKBEGIN` while the raw cursor already sees the `a`,
     /// which is the misalignment the stamp guard exists for.
