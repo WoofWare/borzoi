@@ -9021,6 +9021,344 @@ let private errorRecords (diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnos
     |> Array.map (fun d -> {| Line = d.StartLine; Code = d.ErrorNumber; Message = d.Message |})
 
 // ============================================================================
+// One check, in currencies that hold no position (`check-currencies` batch kind)
+// ============================================================================
+
+/// The parts of a name FCS makes that are no part of what the text means:
+///
+///   * what its name generator writes after the name (`NiceNameGenerator`,
+///     `CompilerGlobalState.fs`): the line the name was made on and which of
+///     its kind it is (`patternInput@9-1`), a position;
+///   * the stamp in an active pattern's result (`activePatternResult429`,
+///     `PatternMatchCompilation.fs`) and the number of a spread's source
+///     (`bind@-3`, `CheckRecordSyntaxHelpers.fs`): each the next number of a
+///     counter the process keeps, so one text checked twice is given two.
+///
+/// A number the text alone decides (`_arg1`, `unitVar0`, `clo1`) is not
+/// matched.
+let private generatedNamePosition =
+    System.Text.RegularExpressions.Regex "@-?[0-9]+(-[0-9]+)?|(?<=^activePatternResult)[0-9]+"
+
+/// `name`, a name FCS made, without its position (`generatedNamePosition`).
+let private positionFree (name: string) : string = generatedNamePosition.Replace(name, "")
+
+/// The name FCS gives the value of a `do` in a recursive scope
+/// (`CheckExpressions.fs`).
+let private dovalName = System.Text.RegularExpressions.Regex "^doval@[0-9]+(-[0-9]+)?$"
+
+/// Whether FCS made the name of the value whose logical name is
+/// `logicalName` and which it marks compiler-generated or not (`marked`): the
+/// value is one it marks, or is a `do`'s (`dovalName`), which it names and
+/// does not mark. It also marks a value whose name the text writes with an
+/// `@` in it (``x@12``, `CheckPatterns.fs`), which is therefore read as one
+/// it made.
+let private isMadeName (marked: bool) (logicalName: string) : bool =
+    marked || dovalName.IsMatch logicalName
+
+/// The logical name of `v`, `positionFree` if FCS made it.
+let private logicalNameOf (v: FSharpMemberOrFunctionOrValue) : string =
+    if isMadeName v.IsCompilerGenerated v.LogicalName then positionFree v.LogicalName else v.LogicalName
+
+/// Whether `name` is what stands at `at` in `text`.
+let private standsAt (at: int) (name: string) (text: string) : bool =
+    at >= 0
+    && at + name.Length <= text.Length
+    && String.CompareOrdinal(text, at, name, 0, name.Length) = 0
+
+/// `text` with `name`, which stands at `at` in it, `positionFree`. Nothing
+/// else of `text` is changed, whatever it holds.
+let private positionFreeAt (at: int) (name: string) (text: string) : string =
+    text.Substring(0, at) + positionFree name + text.Substring(at + name.Length)
+
+/// The documentation signature of `v`, with `v`'s own name `positionFree` if
+/// FCS made it and it holds a position.
+///
+/// FCS writes a value's signature as a kind, the path of the entity that
+/// declares it, a dot and the value's name, and then its parameters
+/// (`XmlDocSigOfVal`), and the entity's own signature as a kind and that
+/// path. So the name starts where that path and the dot end, and what stands
+/// there is all that is changed: the same characters in the name of what
+/// encloses the value stand. The name there is the compiled one, which is
+/// the logical one and, for a value of a module, a line after it
+/// (`activePatternResult8916@12`); the longer is looked for first, as one
+/// may start with the other.
+///
+/// Fails if the signature is not written so, or holds neither name there.
+let private signatureOf (v: FSharpMemberOrFunctionOrValue) : string =
+    let signature = v.XmlDocSig
+    let positioned =
+        if isMadeName v.IsCompilerGenerated v.LogicalName then
+            [ v.CompiledName; v.LogicalName ]
+            |> List.filter (fun name -> positionFree name <> name)
+            |> List.sortByDescending String.length
+        else
+            []
+    // A value with no signature is one no entity declares: a local.
+    if signature = "" || List.isEmpty positioned then
+        signature
+    else
+        let at =
+            match v.DeclaringEntity with
+            | Some e when e.XmlDocSig.Length > 2 && standsAt 2 (e.XmlDocSig.Substring 2 + ".") signature ->
+                e.XmlDocSig.Length + 1
+            | _ -> -1
+        match positioned |> List.tryFind (fun name -> standsAt at name signature) with
+        | Some name -> positionFreeAt at name signature
+        | None ->
+            failwithf
+                "check-currencies: the signature `%s` does not hold the name `%s` after its declaring entity's"
+                signature
+                v.LogicalName
+
+/// A `Uses` record of `checkCurrencies`.
+let private currencyUse (u: FSharpSymbolUse) =
+    let p = projectSymbolUse u
+    // The logical name of a value FCS made that holds a position.
+    let positioned : string option =
+        match p.LogicalName with
+        | :? string as own when isMadeName p.IsCompilerGenerated own && positionFree own <> own -> Some own
+        | _ -> None
+    // FCS writes the full name of a value, method or property as the path of
+    // what declares it, a dot and the name it displays the symbol by
+    // (`FullNameOfItem`), or as that name alone: so that name is where the
+    // full name ends, and it alone is changed. Fails if the full name does
+    // not end so.
+    let fullName : objnull =
+        match positioned, p.FullName with
+        | Some _, (:? string as full) ->
+            let shown = p.SymbolName
+            let at = full.Length - shown.Length
+            if shown <> "" && standsAt at shown full && (at = 0 || full.[at - 1] = '.') then
+                box (positionFreeAt at shown full)
+            else
+                failwithf "check-currencies: the full name `%s` does not end in the name `%s`" full shown
+        | _ -> p.FullName
+    {| SymbolKind = p.SymbolKind
+       FullName = fullName
+       LogicalName = (match positioned with Some own -> box (positionFree own) | None -> p.LogicalName)
+       Value = p.Value
+       GenericArity = p.GenericArity
+       IsConstructor = p.IsConstructor
+       IsCompilerGenerated = p.IsCompilerGenerated
+       IsFromDefinition = u.IsFromDefinition
+       IsFromPattern = u.IsFromPattern
+       IsFromType = u.IsFromType
+       IsFromAttribute = u.IsFromAttribute
+       IsFromComputationExpression = u.IsFromComputationExpression
+       IsFromOpenStatement = u.IsFromOpenStatement |}
+
+/// A field of a record, a union case or a class, in a `Definitions` record.
+/// A field the compiler adds to a class is named for a line (`init@4`),
+/// which is removed.
+let private currencyField (f: FSharpField) =
+    {| Name = (if f.IsCompilerGenerated then positionFree f.Name else f.Name)
+       Type = renderTypeCanonical f.FieldType |}
+
+/// The `Definitions` record of a type, module or namespace.
+let private currencyEntity (e: FSharpEntity) : objnull =
+    let fields (fs: seq<FSharpField>) = fs |> Seq.map currencyField |> Seq.toArray
+    box
+        {| Entity = (if e.IsNamespace then "Namespace" else entityKindString e)
+           Signature = e.XmlDocSig
+           TypeParameters = e.GenericParameters.Count
+           Abbreviates = (if e.IsFSharpAbbreviation then renderTypeCanonical e.AbbreviatedType else "")
+           Fields = fields e.FSharpFields
+           Cases = e.UnionCases |> Seq.map (fun c -> {| Name = c.Name; Fields = fields c.Fields |}) |> Seq.toArray |}
+
+/// The `Definitions` record of a value, function or member.
+let private currencyValue (v: FSharpMemberOrFunctionOrValue) : objnull =
+    let parameter (p: FSharpParameter) =
+        {| Name = Option.defaultValue "" p.Name; Type = renderTypeCanonical p.Type |}
+    box
+        {| Signature = signatureOf v
+           Type = renderTypeCanonical v.FullType
+           Parameters =
+            v.CurriedParameterGroups
+            |> Seq.map (fun group -> group |> Seq.map parameter |> Seq.toArray)
+            |> Seq.toArray |}
+
+/// A `Binders` record of `checkCurrencies`.
+let private currencyBinder (v: FSharpMemberOrFunctionOrValue) : objnull =
+    box
+        {| Name = logicalNameOf v
+           Type = renderTypeCanonical v.FullType
+           TyparConstraints = typarConstraints v.FullType
+           IsCompilerGenerated = v.IsCompilerGenerated
+           IsMutable = v.IsMutable |}
+
+/// The `Calls` record of the node `e`, which calls `m` with `arguments`.
+let private currencyCall (e: FSharpExpr) (m: FSharpMemberOrFunctionOrValue) (arguments: int) : objnull =
+    box
+        {| Kind = classifyExpr e
+           Signature = signatureOf m
+           Name = logicalNameOf m
+           DeclaringType = declaringTypeName m
+           Arguments = arguments |}
+
+/// The records of a typed tree, as `checkCurrencies` reports them.
+type private TreeCurrencies =
+    { Definitions: ResizeArray<objnull>
+      Binders: ResizeArray<objnull>
+      Exprs: ResizeArray<objnull>
+      Calls: ResizeArray<objnull> }
+
+/// The values the node `e` binds: every value a case of FCS's expression
+/// tree (`E`, `Exprs.fs`) holds that is not one the node reads, calls or
+/// sets, and the parameters of an object expression's members
+/// (`FSharpObjectExprOverride`), which that tree holds beside it.
+let private boundValues (e: FSharpExpr) : FSharpMemberOrFunctionOrValue list =
+    let parameters (members: FSharpObjectExprOverride list) =
+        members |> List.collect (fun m -> List.concat m.CurriedParameterGroups)
+    match e with
+    | Let((v, _, _), _) -> [ v ]
+    | LetRec(bindings, _) -> bindings |> List.map (fun (v, _, _) -> v)
+    | Lambda(v, _) -> [ v ]
+    | DecisionTree(_, targets) -> targets |> List.collect fst
+    | TryWith(_, filterVariable, _, catchVariable, _, _, _) -> [ filterVariable; catchVariable ]
+    | ObjectExpr(_, _, overrides, interfaces) -> parameters overrides @ (interfaces |> List.collect (snd >> parameters))
+    | _ -> []
+
+/// The nodes directly under the node `e`. `ImmediateSubExpressions` is each
+/// expression its case of `E` holds (`Exprs.fs`) but one, a `TryWith`'s
+/// filter, where a handler's guard is read.
+let private subExpressions (e: FSharpExpr) : FSharpExpr list =
+    match e with
+    | TryWith(_, _, filter, _, _, _, _) -> filter :: e.ImmediateSubExpressions
+    | _ -> e.ImmediateSubExpressions
+
+/// Add the node `e` and every node under it to `into`.
+let rec private addExprCurrencies (into: TreeCurrencies) (e: FSharpExpr) : unit =
+    into.Exprs.Add(box {| Kind = classifyExpr e; Type = renderTypeCanonical e.Type |})
+    match e with
+    | Call(_, m, _, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
+    | NewObject(m, _, arguments) -> into.Calls.Add(currencyCall e m arguments.Length)
+    | _ -> ()
+    for v in boundValues e do
+        into.Binders.Add(currencyBinder v)
+    for sub in subExpressions e do
+        addExprCurrencies into sub
+
+/// Add the declaration `d` and everything under it to `into`.
+let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplementationFileDeclaration) : unit =
+    match d with
+    | FSharpImplementationFileDeclaration.Entity(e, sub) ->
+        into.Definitions.Add(currencyEntity e)
+        List.iter (addDeclarationCurrencies into) sub
+    | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, parameters, body) ->
+        into.Definitions.Add(currencyValue v)
+        into.Binders.Add(currencyBinder v)
+        for group in parameters do
+            for parameter in group do
+                into.Binders.Add(currencyBinder parameter)
+        addExprCurrencies into body
+    | FSharpImplementationFileDeclaration.InitAction e -> addExprCurrencies into e
+
+/// Part of what one check said of a text, in currencies that hold no source
+/// position, for a reader that compares two texts' answers as multisets:
+/// laying a program out differently moves none of them.
+///
+/// The answer is one-sided. Where two texts' answers differ, FCS checked the
+/// two differently, in the records that differ. Where they agree, the two
+/// checks agree in the records below and that is all that is said: a
+/// currency is the records listed for it, each with the fields listed, and
+/// nothing else of the check. The fields were picked by hand, and the check
+/// holds much that none of them does (#1609): a constant's value, which
+/// field a node reads, whether a field is mutable, whether a use implements
+/// a dispatch slot. Two texts that differ only in such a thing answer alike.
+///
+/// The diagnostics are the check's, as `check-diagnostics` reports them.
+///
+/// A text with an error answers `{ Errors }` alone: the code of each error.
+/// What FCS's recovery makes of such a text is not the text's meaning, so no
+/// other currency is reported for it.
+///
+/// A text with no error answers the six others, each a list in no order that
+/// means anything, with nothing de-duplicated and nothing left out for where
+/// it sits or for who wrote it (the compiler's own names and nodes are in):
+///
+///   * `Warnings`: the code of each diagnostic, whatever its severity.
+///   * `Uses`: each use FCS's name resolution reports, as the symbol (its
+///     kind, full name, logical name and generic arity, whether it is a
+///     constructor and whether compiler-generated, and its type if it is a
+///     value or a field) and six things of how the use occurs: whether it is
+///     a definition, and whether it is in a pattern, a type, an attribute, a
+///     computation expression or an open statement.
+///   * `Definitions`: each declaration of the implementation file. A type or
+///     module with its kind, documentation signature, type-parameter count,
+///     abbreviated type, and its fields and its union cases' fields, each by
+///     name and type; a value, function or member with its documentation
+///     signature (which holds the compiled parameter list), its type, and
+///     its curried parameter groups by name and type.
+///   * `Binders`: each value the typed tree binds, by name and type, the
+///     kinds of constraint `typarConstraints` reads of that type's
+///     parameters, and whether it is mutable and whether compiler-generated:
+///     a declaration's value and its parameters, and the values each node
+///     binds (`boundValues`).
+///   * `Exprs`: each node of the typed tree (`subExpressions`), as its kind
+///     and type.
+///   * `Calls`: each `Call` and `NewObject` node, as its kind, the member
+///     called (its name, documentation signature and declaring type) and the
+///     number of arguments it is given.
+///
+/// Of type parameters the records hold only this, and two texts that differ
+/// in anything else of them answer alike (#1594):
+///
+///   * A type is rendered as `renderTypeCanonical` renders it: alone, its
+///     type parameters numbered by first appearance in it, or written by
+///     name where that renderer writes one so (a measure parameter, a
+///     statically resolved one, an anonymous record's). So no record says
+///     which of a declaration's type parameters a type holds: a generic
+///     record whose two fields exchange their types answers as it did.
+///   * A binder's constraints are the set `typarConstraints` gives:
+///     `equality`, `comparison`, or `other` for every other kind, over all
+///     the parameters of the binder's type, one parameter read for each
+///     name. So it does not say which parameter carries a constraint, tells
+///     no two other kinds apart, and leaves out a parameter FCS names as it
+///     does another (the inferred one of `let f (x: 'a) y = y = y`).
+///
+/// A value whose name FCS made (`isMadeName`) and a field it marks
+/// compiler-generated are reported with the position in their own name
+/// removed (`generatedNamePosition`), where that name stands as the symbol's
+/// own: a value's name in `Uses`, `Binders` and `Calls`, the end of its full
+/// name in `Uses`, its place in its documentation signature (`signatureOf`)
+/// in `Calls` and `Definitions`, and a field's name in `Definitions`. Every
+/// other name is reported as it stands, the name of what encloses such a
+/// value included.
+///
+/// Fails, as every `file-batch` kind does, when the check itself cannot be
+/// read: no implementation file, a typed tree FCS cannot convert, or a name
+/// FCS made that does not stand where its signature or full name is taken to
+/// hold it. For one
+/// text it gives no answer at all: FCS's conversion of the equality and
+/// comparison it generates for a union with a null case
+/// (`UseNullAsTrueValue`) has not been seen to end, so the caller's wait for
+/// the answer is what fails (#1589).
+let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSharpCheckFileResults) : string =
+    let errors, others =
+        checkResults.Diagnostics
+        |> Array.partition (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
+    let codes (ds: FSharp.Compiler.Diagnostics.FSharpDiagnostic[]) = ds |> Array.map (fun d -> d.ErrorNumber)
+    match checkResults.ImplementationFile with
+    | _ when not (Array.isEmpty errors) -> JsonSerializer.Serialize({| Errors = codes errors |}, options)
+    | None -> failwith "check-currencies: no implementation file for a text with no error"
+    | Some impl ->
+        let tree =
+            { Definitions = ResizeArray()
+              Binders = ResizeArray()
+              Exprs = ResizeArray()
+              Calls = ResizeArray() }
+        List.iter (addDeclarationCurrencies tree) impl.Declarations
+        JsonSerializer.Serialize(
+            {| Warnings = codes others
+               Uses = checkResults.GetAllUsesOfAllSymbolsInFile() |> Seq.map currencyUse |> Seq.toArray
+               Definitions = tree.Definitions.ToArray()
+               Binders = tree.Binders.ToArray()
+               Exprs = tree.Exprs.ToArray()
+               Calls = tree.Calls.ToArray() |},
+            options
+        )
+
+// ============================================================================
 // Assembly entity census (`assembly-entities` batch kind)
 // ============================================================================
 
@@ -9937,6 +10275,9 @@ let private fileBatchCore () =
                     // The check's diagnostics with their ranges, for the language
                     // features FCS checks only in the type checker. Batch-only.
                     JsonSerializer.Serialize({| Diagnostics = rangedRecords checkResults.Diagnostics |}, compact)
+                | "check-currencies" ->
+                    // See `checkCurrencies`. Batch-only.
+                    checkCurrencies compact checkResults
                 | "overloads" ->
                     let calls = collectOverloads (implFile ())
                     JsonSerializer.Serialize({| File = absolute; Calls = calls; Errors = errorLines () |}, compact)
