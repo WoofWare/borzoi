@@ -20,6 +20,17 @@ type Swapped =
     /// Not renamed.
     member r.Plain = r.V + 1
 
+    /// Compiled as the IL property `Drain`, with accessor `set_Sink` and no
+    /// getter: only the setter names it otherwise.
+    [<CompiledName("Drain")>]
+    member r.Sink
+        with set (_: int) = ()
+
+    /// Not renamed, with a getter and a setter that both name it.
+    member r.Both
+        with get () = r.V
+        and set (_: int) = ()
+
 /// A union with a renamed member property.
 type Coin =
     | Heads
