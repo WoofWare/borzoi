@@ -225,8 +225,19 @@ mod tests {
         perturb(src, &parse.root, None)
     }
 
-    /// What a run of 1 to 5 letters becomes, written out.
-    const RUNS: [&str; 5] = ["é", "𝔸", "𝔸中", "𝔸中é", "𝔸中éé"];
+    /// What a run of 1 to 8 letters becomes, written out: the cycle of
+    /// astral, three-byte and two-byte characters twice over, and the
+    /// two-byte character where a pair is due but one letter is left.
+    const RUNS: [&str; 8] = [
+        "é",
+        "𝔸",
+        "𝔸中",
+        "𝔸中é",
+        "𝔸中éé",
+        "𝔸中é𝔸",
+        "𝔸中é𝔸中",
+        "𝔸中é𝔸中é",
+    ];
 
     #[test]
     fn a_substituted_run_keeps_its_utf16_width() {
@@ -276,11 +287,20 @@ mod tests {
             "let d = 1 (* é (* 𝔸 *) 𝔸中 *)",
         ),
         ("let e = \"abcde\"", "let e = \"𝔸中éé\""),
-        // Left alone: a format string, an escaping string, a directive's
-        // argument, a doc comment, a byte string, an interpolated string, and
-        // a quoted identifier.
+        // Bodies whose letters abut their delimiters, digits, an underscore
+        // and non-ASCII text, none of which is substituted.
+        ("let g = \"Ab1cd_e\" //two", "let g = \"𝔸1𝔸_é\" //𝔸中"),
+        ("let h = 1 (*ab*)", "let h = 1 (*𝔸*)"),
+        ("let k = @\"éab\" // ü ab", "let k = @\"é𝔸\" // ü 𝔸"),
+        // Left alone: a format string and an escaping string of each quoting,
+        // a directive's argument, a doc comment, a byte string, an
+        // interpolated string, and a quoted identifier.
         ("let z = sprintf \"%d\" 1", "let z = sprintf \"%d\" 1"),
         ("let w = \"a\\nb\"", "let w = \"a\\nb\""),
+        ("let i = @\"%d ab\"", "let i = @\"%d ab\""),
+        ("let j = @\"a\\b\"", "let j = @\"a\\b\""),
+        ("let l = \"\"\"%d ab\"\"\"", "let l = \"\"\"%d ab\"\"\""),
+        ("let m = \"\"\"a\\b\"\"\"", "let m = \"\"\"a\\b\"\"\""),
         ("#load \"helper.fs\"", "#load \"helper.fs\""),
         ("/// the doc", "/// the doc"),
         ("let b = \"abc\"B", "let b = \"abc\"B"),
@@ -311,8 +331,9 @@ mod tests {
     /// text it must become, implies:
     ///
     /// - `src` parses without error, so its tokens are the ones F# reads;
-    /// - the copy is `want`, and appending puts [`appended_module`] after it
-    ///   and `appended_at` where it starts;
+    /// - the copy is `want`, and appending puts [`appended_module`] after it,
+    ///   `appended_at` where it starts, and makes a copy whose last
+    ///   declaration is that module ([`ends_in_the_appended_module`]);
     /// - each edit replaces a run of ASCII letters, in order, without overlap;
     /// - [`Perturbed::map`] takes every offset outside an edit to the byte
     ///   that holds what the original held there;
@@ -328,7 +349,8 @@ mod tests {
         let appended = perturb(src, &parse.root, Some(7));
         prop_assert_eq!(&appended.edits, &p.edits);
         prop_assert_eq!(appended.appended_at, Some(want.len()));
-        prop_assert_eq!(appended.text, format!("{want}{}", appended_module(7)));
+        prop_assert_eq!(&appended.text, &format!("{want}{}", appended_module(7)));
+        ends_in_the_appended_module(&appended.text, want.len(), 7)?;
 
         let mut previous_end = 0;
         for edit in &p.edits {
@@ -370,8 +392,13 @@ mod tests {
                     offset,
                     at
                 );
-                if let Some(edit) = next {
-                    prop_assert!(copied[until - offset..].starts_with(&edit.with));
+                match next {
+                    Some(edit) => {
+                        prop_assert!(copied[until - offset..].starts_with(&edit.with));
+                    }
+                    // After the last edit, the rest of the copy is the rest
+                    // of the original.
+                    None => prop_assert_eq!(copied, &src[offset..]),
                 }
             }
             let want_before = p.edits.iter().any(|edit| {
@@ -385,6 +412,40 @@ mod tests {
                 offset
             );
         }
+        Ok(())
+    }
+
+    /// `text`, a copy with module `index` appended at `at`, parses without
+    /// error, and its suffix is that module's declaration and nothing else:
+    /// one nested module, opening a line at the suffix's first non-blank
+    /// byte, ending at the copy's last, and declaring every `let` the
+    /// suffix holds.
+    fn ends_in_the_appended_module(
+        text: &str,
+        at: usize,
+        index: usize,
+    ) -> Result<(), TestCaseError> {
+        let parse = borzoi_cst::parser::parse(text);
+        prop_assert!(parse.errors.is_empty(), "{:?}: {:?}", text, parse.errors);
+        let suffix = &text[at..];
+        let opens = at + suffix.len() - suffix.trim_start().len();
+        prop_assert!(opens > 0 && matches!(text.as_bytes()[opens - 1], b'\n' | b'\r'));
+        let module = parse.root.descendants().find(|node| {
+            node.kind() == SyntaxKind::NESTED_MODULE_DECL
+                && usize::from(node.text_range().start()) == opens
+        });
+        prop_assert!(module.is_some(), "no module opens at {}: {:?}", opens, text);
+        let module = module.expect("checked");
+        let declared = module.text().to_string();
+        let header = format!("module ``Perturbed𝔸{index}`` =");
+        prop_assert!(declared.starts_with(&header), "{:?}", declared);
+        prop_assert_eq!(declared.trim_end(), text[opens..].trim_end());
+        let lets = |s: &str| s.matches("let ").count();
+        let nested_lets = module
+            .descendants()
+            .filter(|node| node.kind() == SyntaxKind::LET_DECL)
+            .count();
+        prop_assert_eq!(nested_lets, lets(suffix));
         Ok(())
     }
 
@@ -456,22 +517,14 @@ mod tests {
         let at = p.appended_at.unwrap();
         assert_eq!(&p.text[..at], src);
         assert!(p.text[at..].contains("``Perturbed𝔸3``"));
-        // The suffix is a module declaration, opening at its first non-blank
-        // byte, and the copy parses without error.
-        let parse = borzoi_cst::parser::parse(&p.text);
-        assert_eq!(parse.errors.len(), 0, "{:?}", parse.errors);
-        let opens = at + p.text[at..].len() - p.text[at..].trim_start().len();
-        let module = parse
-            .root
-            .descendants()
-            .find(|node| node.kind() == SyntaxKind::NESTED_MODULE_DECL)
-            .expect("a nested module");
-        assert_eq!(usize::from(module.text_range().start()), opens);
-        assert!(
-            module
-                .text()
-                .to_string()
-                .starts_with("module ``Perturbed𝔸3`` =")
-        );
+        ends_in_the_appended_module(&p.text, at, 3).unwrap();
+        // And after a substitution, and with no line break ending the
+        // original.
+        let src = "module M\nlet a = 1 // note";
+        let parse = borzoi_cst::parser::parse(src);
+        let p = perturb(src, &parse.root, Some(3));
+        let at = p.appended_at.unwrap();
+        assert_eq!(&p.text[..at], "module M\nlet a = 1 // 𝔸中é");
+        ends_in_the_appended_module(&p.text, at, 3).unwrap();
     }
 }
