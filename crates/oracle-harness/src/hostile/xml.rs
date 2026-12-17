@@ -376,6 +376,31 @@ mod tests {
         }
     }
 
+    /// Each entry's dimension is the one its spelling's own syntax shows,
+    /// read off what it writes for a text with a tab in it: a CDATA
+    /// section, comments, references in place of every character, or the
+    /// tab written raw.
+    #[test]
+    fn each_entry_is_in_the_dimension_its_syntax_shows() {
+        for entry in alphabet().entries() {
+            let xml = spell("a\tb", entry.value, Place::Element)
+                .unwrap_or_else(|| panic!("{:?} wrote nothing", entry.value))
+                .xml;
+            let shown = if xml.contains("<![CDATA[") {
+                Dimension::Cdata
+            } else if xml.contains("<!---->") {
+                Dimension::CommentSplit
+            } else if xml.contains("&#") && !xml.contains(['a', 'b']) {
+                Dimension::CharRef
+            } else if xml.contains('\t') {
+                Dimension::LiteralWhitespace
+            } else {
+                panic!("{:?} wrote {xml:?}, which shows no dimension", entry.value);
+            };
+            assert_eq!(entry.dimension, shown, "{:?} wrote {xml:?}", entry.value);
+        }
+    }
+
     /// `representable` is XML 1.0's `Char` production at each side of each
     /// bound, and agrees there with a conforming reader: a character XML
     /// holds reads back from its reference, and one it does not is refused.
@@ -537,6 +562,17 @@ mod tests {
                     }
                     _ => {}
                 }
+                // Written raw, whitespace is the reader's to normalise, so
+                // the source holds it as it is, in a text XML cannot hold as
+                // in one it can.
+                if matches!(how, How::LiteralWhitespace | How::Cdata) {
+                    prop_assert_eq!(
+                        raw_whitespace(&spelt.xml),
+                        raw_whitespace(&text),
+                        "{:?}",
+                        how
+                    );
+                }
                 prop_assert_eq!(spelt.well_formed, forbidden.is_none(), "{:?} of {:?}", how, text);
                 let read = read_back(&spelt.xml, place);
                 if forbidden.is_some() {
@@ -548,22 +584,14 @@ mod tests {
                 }
                 let read = read.unwrap_or_else(|e| panic!("{how:?} of {text:?}: {e:?}"));
                 match how {
-                    // Written raw, whitespace is the reader's to normalise,
-                    // so the source holds it as it is; nothing else may move.
-                    How::LiteralWhitespace | How::Cdata => {
-                        prop_assert_eq!(
-                            raw_whitespace(&spelt.xml),
-                            raw_whitespace(&text),
-                            "{:?}",
-                            how
-                        );
-                        prop_assert_eq!(
-                            whitespace_folded(&read),
-                            whitespace_folded(&text),
-                            "{:?}",
-                            how
-                        );
-                    }
+                    // The reader normalises raw whitespace its own way;
+                    // nothing else may move.
+                    How::LiteralWhitespace | How::Cdata => prop_assert_eq!(
+                        whitespace_folded(&read),
+                        whitespace_folded(&text),
+                        "{:?}",
+                        how
+                    ),
                     _ => prop_assert_eq!(read, text.clone(), "{:?}", how),
                 }
             }
