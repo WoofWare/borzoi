@@ -1,8 +1,7 @@
-//! End-to-end smoke test for the `uses` oracle harness: one request for the
-//! `uses` projection of fcs-dump's `file-batch` op, which `invoke_fcs_dump`
-//! drives, read through `parse_fcs_uses`. (fcs-dump's one-shot `uses` command
-//! is not this harness, and this test does not run it; nor does it check
-//! that the pool's child stays up across requests.)
+//! End-to-end smoke test for the `uses` oracle harness: the `uses` projection
+//! as `invoke_fcs_dump` fetches it, read through `parse_fcs_uses`. Which of
+//! fcs-dump's transports carries the request, and whether its child stays up
+//! across requests, are the harness's business and not checked here.
 //!
 //! Proves the harness round-trips a known case before the Stage C name
 //! resolver relies on it: for `let x = 1` followed by a bare `x` in an
@@ -11,15 +10,20 @@
 //! with declaration range pointing back at the binder, in the checked file.
 //! (FCS also reports the implicit module symbol derived from the file name;
 //! that is noise for this test, so we filter to the symbol under test.)
+//!
 //! `parse_fcs_uses` keeps a declaration only where it names the use's own
-//! file, and the test moves each declaration to another file to see it
-//! dropped.
+//! file, whole path compared. The test moves each declaration of `x` to
+//! another file in the checked file's directory, and to a file of the same
+//! name in another directory, and sees every declaration dropped and every
+//! use otherwise unchanged.
+
+use std::path::Path;
 
 use crate::common::{NormalisedUse, fixture_file, invoke_fcs_dump, parse_fcs_uses};
 
 /// The files the raw `uses` records of `name` give for their range and for
-/// their declaration range.
-fn raw_files(json: &str, name: &str) -> Vec<(String, Option<String>)> {
+/// their declaration range; fails if a record has no declaration.
+fn raw_files(json: &str, name: &str) -> Vec<(String, String)> {
     let dump: serde_json::Value = serde_json::from_str(json).expect("fcs-dump uses JSON");
     let file = |range: &serde_json::Value| {
         range["File"]
@@ -32,11 +36,32 @@ fn raw_files(json: &str, name: &str) -> Vec<(String, Option<String>)> {
         .expect("a Uses array")
         .iter()
         .filter(|u| u["SymbolName"] == name)
-        .map(|u| {
-            let decl = &u["DeclRange"];
-            (file(&u["Range"]), (!decl.is_null()).then(|| file(decl)))
-        })
+        .map(|u| (file(&u["Range"]), file(&u["DeclRange"])))
         .collect()
+}
+
+/// `json` with the declaration file of every record of `name` set to
+/// `file`.
+fn with_declarations_in(json: &str, name: &str, file: &str) -> String {
+    let mut dump: serde_json::Value = serde_json::from_str(json).expect("fcs-dump uses JSON");
+    for u in dump["Uses"].as_array_mut().expect("a Uses array") {
+        if u["SymbolName"] == name {
+            u["DeclRange"]["File"] = serde_json::Value::from(file);
+        }
+    }
+    dump.to_string()
+}
+
+/// Each use of `x`, sorted: its span, whether it is the defining one, and its
+/// in-file declaration.
+fn x_spans(uses: &[NormalisedUse]) -> Vec<(usize, usize, bool, Option<(usize, usize)>)> {
+    let mut spans: Vec<_> = uses
+        .iter()
+        .filter(|u| u.name == "x")
+        .map(|u| (u.start, u.end, u.is_from_definition, u.decl))
+        .collect();
+    spans.sort_unstable();
+    spans
 }
 
 #[test]
@@ -57,7 +82,7 @@ fn uses_round_trips_a_let_binding_and_its_reference() {
     let checked = path.display().to_string();
     assert_eq!(
         raw_files(&json, "x"),
-        vec![(checked.clone(), Some(checked.clone())); 2],
+        vec![(checked.clone(), checked.clone()); 2],
         "range and declaration files of the uses of x"
     );
 
@@ -96,29 +121,29 @@ fn uses_round_trips_a_let_binding_and_its_reference() {
     assert_eq!((r.start, r.end), (10, 11));
     assert_eq!(r.decl, Some((4, 5)));
 
-    // The same answer with each declaration of `x` moved to another file:
-    // every use of `x` keeps its range and loses its declaration.
-    let mut moved: serde_json::Value = serde_json::from_str(&json).expect("fcs-dump uses JSON");
-    for u in moved["Uses"].as_array_mut().expect("a Uses array") {
-        if u["SymbolName"] == "x" {
-            u["DeclRange"]["File"] = serde_json::Value::from("/borzoi-uses-smoke/Other.fs");
-        }
-    }
-    let moved = parse_fcs_uses(&moved.to_string(), source);
-    let spans = |uses: &[NormalisedUse]| -> Vec<(usize, usize, Option<(usize, usize)>)> {
-        uses.iter()
-            .filter(|u| u.name == "x")
-            .map(|u| (u.start, u.end, u.decl))
-            .collect()
-    };
-    let mut kept = spans(&uses);
-    kept.sort_unstable();
-    let mut dropped = spans(&moved);
-    dropped.sort_unstable();
-    assert_eq!(kept, [(4, 5, Some((4, 5))), (10, 11, Some((4, 5)))]);
     assert_eq!(
-        dropped,
-        [(4, 5, None), (10, 11, None)],
-        "a declaration in another file is not read as in the checked one"
+        x_spans(&uses),
+        [(4, 5, true, Some((4, 5))), (10, 11, false, Some((4, 5)))]
     );
+
+    // The same answer with each declaration of `x` in another file: every use
+    // of `x` keeps its span and its definition flag, and loses its
+    // declaration.
+    let checked_path = Path::new(&checked);
+    let other_name = checked_path.with_file_name("Other.fs");
+    let other_dir = Path::new("/borzoi-uses-smoke").join(
+        checked_path
+            .file_name()
+            .expect("the fixture has a file name"),
+    );
+    for elsewhere in [other_name, other_dir] {
+        let elsewhere = elsewhere.display().to_string();
+        assert_ne!(elsewhere, checked);
+        let moved = parse_fcs_uses(&with_declarations_in(&json, "x", &elsewhere), source);
+        assert_eq!(
+            x_spans(&moved),
+            [(4, 5, true, None), (10, 11, false, None)],
+            "declarations of x moved to {elsewhere} are not read as in {checked}"
+        );
+    }
 }
