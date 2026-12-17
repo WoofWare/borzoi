@@ -25,9 +25,9 @@
 //! pack, workload manifest or package version are not confirmed: an installer
 //! never changes a version in place. A watch event is a hint
 //! ([`Workspace::hint`]): it names paths to ask again whatever their stamps
-//! say, and a structural one ([`Workspace::note_structural_event`]) makes the
-//! next confirmation of every evaluation cover the installed contents it
-//! trusts too. NuGet's settings, which choose the packages folder versioned
+//! say, and makes the next confirmation of every evaluation cover the
+//! installed contents it trusts too ([`Workspace::note_watch_event`]),
+//! whatever the class of the file it names. NuGet's settings, which choose the packages folder versioned
 //! SDKs resolve from, are read through the discovery's observer
 //! ([`SdkDiscovery::for_project`]) and confirmed like the rest.
 //!
@@ -487,13 +487,12 @@ struct CachedEvaluation {
     /// less the immutable contents (`Evaluation::checks_and_exempt`).
     checks: Vec<Check>,
     /// The reads of immutable contents it trusts rather than confirms (D3's
-    /// axiom), confirmed only after a structural watch event
-    /// ([`Self::event_since`]): an event is what covers an in-place change
-    /// to an installed version.
+    /// axiom), confirmed only after a watch event ([`Self::event_since`]):
+    /// an event is what covers an in-place change to an installed version.
     exempt: Vec<Check>,
-    /// A structural watch event has arrived since the entry was last
-    /// confirmed ([`Workspace::note_structural_event`]), so its next
-    /// confirmation covers `exempt` too.
+    /// A watch event, of any class, has arrived since the entry was last
+    /// confirmed ([`Workspace::note_watch_event`]), so its next confirmation
+    /// covers `exempt` too.
     event_since: bool,
     /// Where the immutable contents its reads may include live, which an env
     /// built from this project's references exempts too
@@ -1361,13 +1360,97 @@ impl Workspace {
     /// spelling the client reports, as an env's confirmation does after any
     /// event ([`Self::confirm_env`]'s `after_event`).
     pub fn note_structural_event(&mut self) {
+        self.note_watch_event();
+        self.projects_generation.0 += 1;
+    }
+
+    /// Whether a watch event naming `paths` names an input of a cached
+    /// evaluation: a path its read set holds, the installed contents
+    /// included, or a directory above one (a directory moved into place
+    /// moves everything below it). Such a path is an evaluation input
+    /// whatever its name (a toolset's `Microsoft.Build.dll`, a response
+    /// file, an SDK's version directory), so its event is structural
+    /// (`State::apply_watched_changes`).
+    ///
+    /// Paths are matched by spelling, lexically normalized and compared as
+    /// the host compares them ([`crate::paths::path_dedup_key`]), against
+    /// the spelling each read used. An event naming a read only through
+    /// another spelling (through a symlink) is not matched here; the hint
+    /// still matches it by identity ([`Self::hint`]) and the event still
+    /// makes every evaluation confirm its installed contents
+    /// ([`Self::note_watch_event`]), so the next lookup sees the change,
+    /// but the client is not told to ask again.
+    ///
+    /// Declined in the same way: an event naming a created or deleted entry
+    /// of a directory whose listing an evaluation read (an SDK installed
+    /// beside the one picked). The hint distrusts the listing through the
+    /// directory holding the entry, so the next lookup evaluates again, but
+    /// the client is not told. Matching every entry of a listed directory
+    /// would also escalate a content-only save of a glob-listed source
+    /// (#1289).
+    ///
+    /// A path matches whatever its read observed, so an event naming a path
+    /// read only for what it is (a source an `Exists` condition tests) is
+    /// structural though a content-only save moves nothing that read saw:
+    /// sound, at the cost of a republish no answer needed (#1291).
+    pub fn names_an_evaluation_input<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) -> bool {
+        let key = |path: &Path| crate::paths::path_dedup_key(&lexically_normalize(path));
+        let named: HashSet<PathBuf> = paths
+            .into_iter()
+            .map(|path| key(path).as_path().to_path_buf())
+            .collect();
+        !named.is_empty()
+            && self.projects.values().any(|cached| {
+                cached.reads.reads().iter().any(|read| {
+                    key(&read.path)
+                        .as_path()
+                        .ancestors()
+                        .any(|at| named.contains(at))
+                })
+            })
+    }
+
+    /// Note that a watch event arrived, of any class: the next confirmation
+    /// of every cached evaluation, and of every buffer's diagnostics, covers
+    /// the installed contents they trust until an event as well as what they
+    /// always confirm. An evaluation may have read the changed file whatever
+    /// its name (a toolset's `Microsoft.Build.dll`, an SDK's `.props`), so
+    /// every event is one. Nothing is dropped here: one whose installed
+    /// contents moved is dropped where it is confirmed ([`Self::validate`],
+    /// [`Self::moved_buffer_diagnostics`]).
+    pub fn note_watch_event(&mut self) {
         for cached in self.projects.values_mut() {
             cached.event_since = true;
         }
         for buffer in self.buffers.values_mut() {
             buffer.event_since = true;
         }
-        self.projects_generation.0 += 1;
+    }
+
+    /// Whether every cached evaluation owes a confirmation of its installed
+    /// contents ([`Self::note_watch_event`]), and none of them does
+    /// otherwise: `None` with nothing cached.
+    #[cfg(test)]
+    pub(crate) fn caches_owe_installed_confirmation(&self) -> Option<bool> {
+        let owed: Vec<bool> = self.projects.values().map(|c| c.event_since).collect();
+        match owed.as_slice() {
+            [] => None,
+            _ if owed.iter().all(|&o| o) => Some(true),
+            _ if owed.iter().all(|&o| !o) => Some(false),
+            _ => panic!("some cached evaluations owe a confirmation and some do not"),
+        }
+    }
+
+    /// Each cached evaluation's identity, with every read its read set
+    /// holds, the installed contents included.
+    #[cfg(test)]
+    pub(crate) fn cached_evaluation_reads(
+        &self,
+    ) -> Vec<(EvaluationId, Vec<borzoi_msbuild::observed::Read>)> {
+        self.projects
+            .values()
+            .map(|cached| (cached.id, cached.reads.reads().to_vec()))
+            .collect()
     }
 
     /// What diagnostics just computed for a `.fsproj` buffer read (`reads`),
@@ -3783,12 +3866,15 @@ fn parse_with_optional_sdk(
     match disc {
         Some(d) => {
             let resolver: &SdkResolver<'_> = &|name, observer| d.resolve(name, observer);
+            let toolset_resolver: &borzoi_msbuild::ToolsetResolver<'_> =
+                &|dir, observer| d.toolset_msbuild_version(dir, observer);
             parse_fsproj_with_imports_reusing(
                 project,
                 extras,
                 environment,
                 Some(resolver),
                 Some(glob_resolver),
+                Some(toolset_resolver),
                 documents,
             )
             .ok()
@@ -3799,6 +3885,7 @@ fn parse_with_optional_sdk(
             environment,
             None,
             Some(glob_resolver),
+            None,
             documents,
         )
         .ok(),

@@ -873,6 +873,7 @@ fn reads(
             &common::oracle_environment(),
             Some(&resolver),
             Some(&glob_resolver::resolve as &borzoi_msbuild::GlobResolver<'_>),
+            None,
             start,
             probe,
         )

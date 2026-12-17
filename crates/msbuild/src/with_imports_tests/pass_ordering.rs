@@ -154,6 +154,7 @@ fn glob_include_expands_property_defined_later_in_document() {
         &HashMap::new(),
         None,
         Some(&resolver),
+        None,
     )
     .expect("well-formed XML parses");
     assert_eq!(requests.into_inner(), vec!["src/**/*.fs".to_string()]);

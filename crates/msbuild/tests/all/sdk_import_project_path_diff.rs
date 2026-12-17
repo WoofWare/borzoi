@@ -1116,6 +1116,7 @@ fn a_rooted_sdk_import_keeping_a_backslash_declines_with_a_start() {
         &child_environment(&layout),
         Some(&resolver),
         None,
+        None,
         Some(&start),
         &borzoi_msbuild::test_support::ReadProbe::default(),
     )

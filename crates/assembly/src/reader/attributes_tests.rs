@@ -635,3 +635,183 @@ fn decodes_enum_attribute_in_corpus_with_supplied_width() {
         other => panic!("expected an int32-backed enum first arg, got {other:?}"),
     }
 }
+
+// ============================================================================
+// `assembly_file_version`'s declines, on a real image patched in place
+// ============================================================================
+
+/// `crate::assembly_file_version` over the newest installed SDK's
+/// `Microsoft.Build.dll`, with one table cell rewritten: the two forms the
+/// reader cannot establish as the runtime's own attribute, each made from the
+/// image that does read.
+mod file_version_declines {
+    use std::path::PathBuf;
+
+    use crate::reader::attributes::{
+        EnumWidths, NoMemberRefAttribute, decode_member_ref_attribute,
+    };
+    use crate::reader::ids::{AssemblyRefId, MemberRefId, TypeRefId};
+    use crate::reader::metadata::MetadataFile;
+    use crate::reader::model::{MemberHandle, MemberRefParent, RefScope};
+    use crate::reader::tables::{Tables, table};
+    use crate::reader::typedefs::{AssemblyScope, read_assembly_scope};
+
+    const FILE_VERSION: &str = "AssemblyFileVersionAttribute";
+
+    /// The newest installed SDK's `Microsoft.Build.dll`, which reads.
+    fn microsoft_build() -> Vec<u8> {
+        let root = std::env::var_os("DOTNET_ROOT")
+            .map(PathBuf::from)
+            .expect("DOTNET_ROOT unset — run under `nix develop`");
+        let mut dlls: Vec<PathBuf> = std::fs::read_dir(root.join("sdk"))
+            .expect("DOTNET_ROOT has an sdk/ directory")
+            .map(|entry| entry.expect("list sdk/").path().join("Microsoft.Build.dll"))
+            .filter(|dll| dll.is_file())
+            .collect();
+        dlls.sort();
+        let dll = dlls.last().expect("an SDK under DOTNET_ROOT");
+        let bytes = std::fs::read(dll).unwrap_or_else(|e| panic!("read {dll:?}: {e}"));
+        assert!(
+            matches!(crate::assembly_file_version(&bytes), Ok(Some(_))),
+            "{dll:?}: the unpatched assembly reads"
+        );
+        bytes
+    }
+
+    /// Where in `image` column `col` of row `row` (0-based) of `table` lies:
+    /// its offset, and its width.
+    fn cell(image: &[u8], table: usize, row: u32, col: usize) -> (usize, usize) {
+        let md = MetadataFile::read(image).expect("the image reads");
+        let tables = Tables::new(&md).expect("its tables read");
+        let bytes = tables.row(table, row).expect("the row").column_bytes(col);
+        let at = (bytes.as_ptr() as usize)
+            .checked_sub(image.as_ptr() as usize)
+            .filter(|at| at + bytes.len() <= image.len())
+            .expect("the tables are a slice of the image");
+        (at, bytes.len())
+    }
+
+    fn read_cell(image: &[u8], (at, width): (usize, usize)) -> u32 {
+        let mut value = [0u8; 4];
+        value[..width].copy_from_slice(&image[at..at + width]);
+        u32::from_le_bytes(value)
+    }
+
+    fn write_cell(image: &mut [u8], (at, width): (usize, usize), value: u32) {
+        assert!(width == 4 || value >> (8 * width) == 0, "{value} fits");
+        image[at..at + width].copy_from_slice(&value.to_le_bytes()[..width]);
+    }
+
+    /// The file-version attribute's constructor `MemberRef` and the
+    /// `AssemblyRef` its type is scoped to.
+    fn file_version_attribute(scope: &AssemblyScope) -> (MemberRefId, AssemblyRefId) {
+        let widths = EnumWidths::new();
+        let found: Vec<(MemberRefId, AssemblyRefId)> = scope
+            .assembly_attributes
+            .iter()
+            .filter_map(|raw| {
+                let attribute =
+                    decode_member_ref_attribute(raw, &scope.type_refs, &scope.member_refs, &widths)
+                        .ok()?;
+                let MemberHandle::MemberRef(ctor) = raw.ctor else {
+                    return None;
+                };
+                match attribute.owner_scope {
+                    Some(RefScope::AssemblyRef(reference))
+                        if attribute.owner.name == FILE_VERSION =>
+                    {
+                        Some((ctor, reference))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        let [found] = found.as_slice() else {
+            panic!("{} file-version attributes", found.len());
+        };
+        *found
+    }
+
+    /// A core-library reference with a flag that may change what it binds to
+    /// (`Retargetable`) is not established as the core library: the
+    /// attribute whose type it scopes reads none.
+    #[test]
+    fn a_retargetable_core_library_reference_establishes_none() {
+        let bytes = microsoft_build();
+        let scope = read_assembly_scope(&bytes).expect("the scope reads");
+        let (_, AssemblyRefId(reference)) = file_version_attribute(&scope);
+        // `AssemblyRef` columns: Major, Minor, Build, Revision, Flags, ….
+        let flags = cell(&bytes, table::ASSEMBLY_REF, reference, 4);
+        let mut patched = bytes.clone();
+        write_cell(&mut patched, flags, read_cell(&bytes, flags) | 0x0100);
+        let patched_scope = read_assembly_scope(&patched).expect("the patched scope reads");
+        assert!(
+            patched_scope.references[reference as usize].flagged,
+            "precondition: the reference is flagged"
+        );
+        assert!(
+            matches!(crate::assembly_file_version(&patched), Ok(None)),
+            "{:?}",
+            crate::assembly_file_version(&patched)
+        );
+    }
+
+    /// An assembly attribute whose constructor is a `MemberRef` of a
+    /// `TypeSpec` may instantiate the runtime's attribute type, which is not
+    /// read: with another assembly attribute's constructor reparented to a
+    /// `TypeSpec`, the image reads none, though its file-version attribute
+    /// is untouched.
+    #[test]
+    fn an_attribute_of_a_type_spec_establishes_none() {
+        let bytes = microsoft_build();
+        let scope = read_assembly_scope(&bytes).expect("the scope reads");
+        let (file_version_ctor, _) = file_version_attribute(&scope);
+        let MemberRefId(other) = scope
+            .assembly_attributes
+            .iter()
+            .find_map(|raw| match raw.ctor {
+                MemberHandle::MemberRef(ctor) if ctor != file_version_ctor => {
+                    match scope.member_refs[ctor.0 as usize].parent {
+                        MemberRefParent::TypeRef(TypeRefId(r))
+                            if scope.type_refs[r as usize].name.name != FILE_VERSION =>
+                        {
+                            Some(ctor)
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .expect("another assembly attribute of a referenced type");
+        let type_specs =
+            MetadataFile::read(&bytes).expect("the image reads").rows[table::TYPE_SPEC];
+        assert!(type_specs >= 1, "a TypeSpec row to name");
+        // `MemberRef` columns: Class (a `MemberRefParent` coded index, whose
+        // three-bit tag 4 is `TypeSpec`), Name, Signature.
+        let class = cell(&bytes, table::MEMBER_REF, other, 0);
+        let mut patched = bytes.clone();
+        write_cell(&mut patched, class, (1 << 3) | 4);
+        let patched_scope = read_assembly_scope(&patched).expect("the patched scope reads");
+        assert_eq!(
+            patched_scope.member_refs[other as usize].parent,
+            MemberRefParent::Other,
+            "precondition: the constructor's parent is a TypeSpec"
+        );
+        assert!(
+            patched_scope.assembly_attributes.iter().any(|raw| {
+                decode_member_ref_attribute(
+                    raw,
+                    &patched_scope.type_refs,
+                    &patched_scope.member_refs,
+                    &EnumWidths::new(),
+                ) == Err(NoMemberRefAttribute::Unread)
+            }),
+            "precondition: an attribute's constructor type is not read"
+        );
+        assert!(
+            matches!(crate::assembly_file_version(&patched), Ok(None)),
+            "{:?}",
+            crate::assembly_file_version(&patched)
+        );
+    }
+}

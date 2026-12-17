@@ -81,7 +81,7 @@ use super::properties::{self, Issue, PropertyMap, Provenanced};
 use super::{
     FrameworkReference, GlobRequest, GlobResolver, GlobalPackageReference, ItemKind,
     ItemMetadataValue, PackageRefOp, PackageReference, PackageVersion, ParsedProject, ResolvedItem,
-    SdkPaths, SdkResolution, SdkResolveError, SdkResolver,
+    SdkPaths, SdkResolution, SdkResolveError, SdkResolver, ToolsetResolver,
 };
 
 mod directory_build;
@@ -178,6 +178,7 @@ fn pure_walk<'r>(
         None,
         None,
         None,
+        None,
         observer,
     );
     state.second_walk = second_walk;
@@ -242,10 +243,27 @@ pub fn walk_with_imports<'r>(
     detected_packages_props: Option<&Path>,
     sdk_resolver: Option<&'r SdkResolver<'r>>,
     glob_resolver: Option<&'r GlobResolver<'r>>,
+    toolset_resolver: Option<&'r ToolsetResolver<'r>>,
     startup_directory: Option<&Path>,
     observer: &'r Observer,
     #[cfg(any(test, feature = "test-support"))] probe: Option<&ReadProbe>,
 ) -> Walked {
+    // The toolset reader is asked once per evaluation, whichever walks it
+    // makes: its answer, a decline included, for the directory asked.
+    let toolset_answer: std::cell::RefCell<Option<(PathBuf, Option<super::MsbuildVersion>)>> =
+        std::cell::RefCell::new(None);
+    let toolset_once = |dir: &Path, observer: &Observer| {
+        if let Some((asked, answer)) = &*toolset_answer.borrow()
+            && asked == dir
+        {
+            return *answer;
+        }
+        let answer = toolset_resolver.and_then(|read| read(dir, observer));
+        *toolset_answer.borrow_mut() = Some((dir.to_path_buf(), answer));
+        answer
+    };
+    let toolset_once: Option<&ToolsetResolver<'_>> =
+        toolset_resolver.map(|_| &toolset_once as &ToolsetResolver<'_>);
     let first = |second_walk: bool| {
         walk_imported(
             doc,
@@ -257,6 +275,7 @@ pub fn walk_with_imports<'r>(
             detected_packages_props,
             sdk_resolver,
             glob_resolver,
+            toolset_once,
             startup_directory,
             observer,
             second_walk,
@@ -306,6 +325,7 @@ fn walk_imported<'r>(
     detected_packages_props: Option<&Path>,
     sdk_resolver: Option<&'r SdkResolver<'r>>,
     glob_resolver: Option<&'r GlobResolver<'r>>,
+    toolset_resolver: Option<&'r ToolsetResolver<'r>>,
     startup_directory: Option<&Path>,
     observer: &'r Observer,
     second_walk: bool,
@@ -320,6 +340,7 @@ fn walk_imported<'r>(
         true,
         sdk_resolver,
         glob_resolver,
+        toolset_resolver,
         startup_directory,
         observer,
     );
@@ -1143,6 +1164,11 @@ struct State<'r> {
     /// `None` means the caller declined to do SDK resolution; any
     /// `Sdk` attribute then becomes a [`DiagnosticKind::SdkResolverAbsent`].
     sdk_resolver: Option<&'r SdkResolver<'r>>,
+    /// Caller-supplied reader of the toolset's MSBuild version, if any
+    /// ([`ToolsetResolver`]). Asked once, for the first canonical toolset
+    /// ([`State::seed_toolset_properties`]); `None` leaves `MSBuildVersion`
+    /// undefined.
+    toolset_resolver: Option<&'r ToolsetResolver<'r>>,
     /// Caller-supplied glob resolver, if any. Consulted by the item
     /// walk for a `<Compile>` / `<ProjectReference>` whose `Include`
     /// contains an MSBuild wildcard, or that carries an `Exclude`.
@@ -1672,6 +1698,7 @@ impl<'r> State<'r> {
         follow_imports: bool,
         sdk_resolver: Option<&'r SdkResolver<'r>>,
         glob_resolver: Option<&'r GlobResolver<'r>>,
+        toolset_resolver: Option<&'r ToolsetResolver<'r>>,
         startup_directory: Option<&Path>,
         observer: &'r Observer,
     ) -> Self {
@@ -1941,6 +1968,7 @@ impl<'r> State<'r> {
             }),
             import_site_span: None,
             sdk_resolver,
+            toolset_resolver,
             glob_resolver,
             observer,
             hoisted_sdk_imports: HashSet::new(),
@@ -2171,7 +2199,9 @@ impl<'r> State<'r> {
     /// version where that is probed ([`toolset_assembly_version`]).
     /// Writability was probed the same way:
     /// `MSBuildToolsPath`, `MSBuildBinPath`, `MSBuildToolsVersion`,
-    /// `MSBuildRuntimeType` and `MSBuildAssemblyVersion` are reserved (a
+    /// `MSBuildRuntimeType`, `MSBuildAssemblyVersion` and `MSBuildVersion`
+    /// (from the caller's [`ToolsetResolver`], where it reads one) are
+    /// reserved (a
     /// project write is MSB4004;
     /// this walker's model for protected names is to drop the write),
     /// while `MSBuildExtensionsPath`, `MSBuildExtensionsPath32` and
@@ -2205,6 +2235,15 @@ impl<'r> State<'r> {
         // (`is_toolset_initial_property_name`).
         if first_toolset && let Some(value) = toolset_assembly_version(&version_dir) {
             reserved.push(("MSBuildAssemblyVersion", value.to_string()));
+        }
+        // `MSBuildVersion` is the caller's to read, from the toolset's
+        // `Microsoft.Build.dll` ([`ToolsetResolver`]); with no reader, or none
+        // read, it stays undefined like any name we do not know.
+        if first_toolset
+            && let Some(read) = self.toolset_resolver
+            && let Some(version) = read(&version_dir, self.observer)
+        {
+            reserved.push(("MSBuildVersion", version.to_string()));
         }
         for (name, value) in reserved {
             let lower = name.to_ascii_lowercase();
@@ -2429,6 +2468,7 @@ impl<'r> State<'r> {
             parse_configuration_named: _,
             import_site_span: _,
             sdk_resolver: _,
+            toolset_resolver: _,
             glob_resolver: _,
             observer: _,
             hoisted_sdk_imports: _,

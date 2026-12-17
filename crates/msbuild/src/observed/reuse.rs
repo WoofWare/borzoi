@@ -45,6 +45,13 @@ pub fn same_as_reference(reference: ParsedProject, reused: ParsedProject) -> Par
 }
 
 /// The counts of an evaluation that asked each query in `reads` once.
+///
+/// A [`Observation::Stamp`] counts as a `stat`, which is how [`super::stamp`]
+/// takes one. [`super::read_stamped`] records the same observation for an
+/// open, so an evaluation that reads a file that way is not one this oracle
+/// can hold: the with-imports tests' stand-in toolset reader reads by
+/// [`super::read_prefix`] instead, though the LSP's reads `Microsoft.Build.dll`
+/// with [`super::read_stamped`].
 pub fn one_query_per_read(reads: &ReadSet) -> ReadCounts {
     let mut counts = ReadCounts::default();
     for read in reads.reads() {

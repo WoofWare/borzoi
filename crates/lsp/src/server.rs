@@ -471,11 +471,18 @@ impl State {
     /// [`Workspace::hint`]), and an env that read the stamp of a DLL it
     /// names is dropped, since a stamp cannot be asked again
     /// ([`crate::semantic::SemanticState::hint_assembly_paths`]). What is left
-    /// here is what the event owes the client, and the inputs nothing records:
+    /// here is what the event owes the client, and the inputs nothing records.
+    /// Every event, of any class, makes the next confirmation of every
+    /// evaluation cover the installed contents it trusts
+    /// ([`Workspace::note_watch_event`]): an evaluation may have read the
+    /// changed file whatever its name, a toolset's `Microsoft.Build.dll`
+    /// among them.
     ///
     /// - A `Structural` change (a `.fsproj` / `Directory.Build.*` /
-    ///   `global.json` / `project.assets.json`) makes the next confirmation
-    ///   of every evaluation cover the installed contents it trusts
+    ///   `global.json` / `project.assets.json`, or any path a cached
+    ///   evaluation read, whatever its name, such as a toolset's
+    ///   `Microsoft.Build.dll`: [`Workspace::names_an_evaluation_input`])
+    ///   ends the projects generation
     ///   ([`Workspace::note_structural_event`]), drops each env whose reads
     ///   are not all recorded, and requests a republish of every open buffer
     ///   and both refreshes — its `DefineConstants` may have moved.
@@ -505,6 +512,20 @@ impl State {
         self.docs.hint(hinted.iter().map(PathBuf::as_path));
         self.workspace.hint(hinted.iter().map(PathBuf::as_path));
         self.semantic.hint_assembly_paths(&hinted);
+        // An evaluation may have read the changed file whatever its class
+        // (a toolset's `Microsoft.Build.dll` among its installed contents),
+        // so every event owes the installed contents a confirmation.
+        if !changes.is_empty() {
+            self.workspace.note_watch_event();
+        }
+        // A path a cached evaluation read is an input of it whatever its
+        // name, so its change is structural as a project file's is.
+        if self
+            .workspace
+            .names_an_evaluation_input(hinted.iter().map(PathBuf::as_path))
+        {
+            structural = true;
+        }
         for change in changes {
             match classify_change(&change.uri, change.typ) {
                 ChangeClass::Structural => structural = true,
@@ -4310,6 +4331,369 @@ mod tests {
             vec![open],
             "a csproj existence change can fix/break an open fsproj's \
              reference diagnostics, so it must republish"
+        );
+    }
+
+    /// A watched change to any file an evaluation may have read makes every
+    /// cached evaluation confirm its installed contents (the reads it trusts
+    /// until a watch event, `partition_reads`) at its next validation,
+    /// whatever the file's class: an evaluation reads `.props` and
+    /// `.targets`, a toolset's `Microsoft.Build.dll` (its `MSBuildVersion`),
+    /// sources (by glob), and files of names no class covers. For each class
+    /// of path, one watched change leaves the primed evaluation owing that
+    /// confirmation.
+    #[test]
+    fn every_watched_change_owes_the_installed_contents_a_confirmation() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("App.fsproj");
+        let file = tmp.path().join("Lib.fs");
+        fs::write(&proj, fsproj_define_compile("ALPHA", "Lib.fs")).unwrap();
+        fs::write(&file, "let x = 1\n").unwrap();
+        let sdk = tmp.path().join("dotnet").join("sdk").join("10.0.100");
+        let cases = [
+            (
+                "a project file",
+                changed(Uri::from_file_path(&proj).unwrap()),
+            ),
+            (
+                "an SDK import",
+                changed(Uri::from_file_path(sdk.join("Sdk.props")).unwrap()),
+            ),
+            (
+                "a toolset assembly",
+                changed(Uri::from_file_path(sdk.join("Microsoft.Build.dll")).unwrap()),
+            ),
+            (
+                "a source's content",
+                changed(Uri::from_file_path(&file).unwrap()),
+            ),
+            (
+                "a C# project's content",
+                changed(Uri::from_file_path(tmp.path().join("Lib.csproj")).unwrap()),
+            ),
+            (
+                "a file of no class",
+                changed(Uri::from_file_path(sdk.join("KnownWorkloadManifests.txt")).unwrap()),
+            ),
+        ];
+        for (what, event) in cases {
+            let mut state = State::default();
+            state.begin_generation();
+            assert!(state.workspace.symbols_for(&file).contains("ALPHA"));
+            state.end_generation();
+            assert_eq!(
+                state.workspace.caches_owe_installed_confirmation(),
+                Some(false),
+                "{what}: precondition, a primed evaluation owes nothing"
+            );
+            state.apply_watched_changes(&[event]);
+            assert_eq!(
+                state.workspace.caches_owe_installed_confirmation(),
+                Some(true),
+                "{what}: a watched change left the evaluation trusting its installed contents"
+            );
+        }
+    }
+
+    /// Under `tmp`, a dotnet root whose one SDK, `10.0.100`, is the one the
+    /// host runs: `Test.Sdk`'s `Sdk.props` defines `FROM_SDK`, and the
+    /// toolset's `Microsoft.Build.dll` is the evaluation's to read for
+    /// `MSBuildVersion`. Beside it, a project of that SDK compiling `Lib.fs`.
+    /// Returns a state over that root with `Lib.fs` open and the project's
+    /// evaluation cached, and `Lib.fs`'s URI.
+    fn primed_sdk_project(tmp: &Path) -> (State, Uri) {
+        let sdk = tmp.join("dotnet").join("sdk").join("10.0.100");
+        let sdk_root = sdk.join("Sdks").join("Test.Sdk").join("Sdk");
+        fs::create_dir_all(&sdk_root).unwrap();
+        crate::sdk_host::hosted::install_sdk_of(&sdk_root);
+        fs::write(
+            sdk_root.join("Sdk.props"),
+            "<Project><PropertyGroup><DefineConstants>FROM_SDK</DefineConstants></PropertyGroup></Project>",
+        )
+        .unwrap();
+        fs::write(sdk_root.join("Sdk.targets"), "<Project/>").unwrap();
+        fs::write(sdk.join("Microsoft.Build.dll"), "MZ: a toolset assembly").unwrap();
+        let project_dir = tmp.join("proj");
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::write(
+            project_dir.join("App.fsproj"),
+            r#"<Project Sdk="Test.Sdk"><ItemGroup><Compile Include="Lib.fs" /></ItemGroup></Project>"#,
+        )
+        .unwrap();
+        let file = project_dir.join("Lib.fs");
+        fs::write(&file, "let x = 1\n").unwrap();
+        let mut state = State {
+            workspace: Workspace::with_env(crate::sdk_host::hosted::checked(
+                crate::sdk_discovery::SdkDiscoveryEnv {
+                    dotnet_root: Some(tmp.join("dotnet")),
+                    ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+                },
+            ))
+            .with_ownership_ceiling(tmp),
+            ..State::default()
+        };
+        let uri = Uri::from_file_path(&file).unwrap();
+        state.docs.insert(uri.clone(), "let x = 1\n".to_string());
+        state.begin_generation();
+        assert!(
+            state.workspace.symbols_for(&file).contains("FROM_SDK"),
+            "the project evaluates through its SDK"
+        );
+        state.end_generation();
+        (state, uri)
+    }
+
+    /// The one cached evaluation's identity and the reads its read set holds.
+    fn the_cached_evaluation(
+        state: &State,
+    ) -> (
+        crate::workspace::EvaluationId,
+        Vec<borzoi_msbuild::observed::Read>,
+    ) {
+        let mut cached = state.workspace.cached_evaluation_reads();
+        assert_eq!(cached.len(), 1, "one evaluation is cached");
+        cached.pop().unwrap()
+    }
+
+    /// Where a read's path lies, as its spelling names it: below the tree
+    /// as the tree was named, below the tree's canonical path, or outside
+    /// the tree (the walks above it, for `Directory.Build.props`,
+    /// `global.json` and the response files).
+    #[derive(Debug)]
+    enum Located {
+        Named(PathBuf),
+        Canonical(PathBuf),
+        Outside(PathBuf),
+    }
+
+    /// Every path a cached evaluation read is an input of it, whatever its
+    /// name: a watch event naming one owes the client what a project file's
+    /// change does. Over every path of the evaluation's read set (the
+    /// toolset's `Microsoft.Build.dll`, which `MSBuildVersion` is read from,
+    /// among them), spelled as the read spells it, a rewrite of the path
+    /// under the watch event a watcher reports for it republishes the open
+    /// buffer (push), requests a diagnostic refresh (pull), and, where the
+    /// rewrite moves what the
+    /// evaluation read there (`answer_now`), makes the next lookup evaluate
+    /// the project again. A directory's rewrite is a new entry, whose event
+    /// names the directory only as its parent: where the evaluation listed
+    /// it, the next lookup evaluates again, and the client is told nothing
+    /// (the decline #1289 records, pinned here). A path outside the tree is
+    /// named by an event but
+    /// never written.
+    #[test]
+    fn every_read_of_a_cached_evaluation_is_an_evaluation_input() {
+        use crate::observed::host_fs;
+        use borzoi_msbuild::observed::answer_now;
+        let template = TempDir::new().unwrap();
+        let (state, _) = primed_sdk_project(template.path());
+        let (_, reads) = the_cached_evaluation(&state);
+        let locate = |root: &Path, path: &Path| {
+            let canonical_root = host_fs::canonicalize(root).unwrap();
+            if let Ok(relative) = path.strip_prefix(root) {
+                Located::Named(relative.to_path_buf())
+            } else if let Ok(relative) = path.strip_prefix(&canonical_root) {
+                Located::Canonical(relative.to_path_buf())
+            } else {
+                Located::Outside(path.to_path_buf())
+            }
+        };
+        let mut located: Vec<Located> = reads
+            .iter()
+            .map(|read| locate(template.path(), &read.path))
+            .collect();
+        located.sort_by_key(|at| format!("{at:?}"));
+        located.dedup_by_key(|at| format!("{at:?}"));
+        assert!(
+            located.iter().any(|at| matches!(at,
+                Located::Named(path) | Located::Canonical(path)
+                    if path.ends_with("dotnet/sdk/10.0.100/Microsoft.Build.dll"))),
+            "the toolset assembly is in the read set: {located:?}"
+        );
+        let mut failures = Vec::new();
+        let mut listings_moved = 0;
+        for at in located {
+            let tmp = TempDir::new().unwrap();
+            let (mut state, open) = primed_sdk_project(tmp.path());
+            let (before, reads) = the_cached_evaluation(&state);
+            let (target, inside) = match &at {
+                Located::Named(relative) => (tmp.path().join(relative), true),
+                Located::Canonical(relative) => (
+                    host_fs::canonicalize(tmp.path()).unwrap().join(relative),
+                    true,
+                ),
+                Located::Outside(path) => (path.clone(), false),
+            };
+            let recorded: Vec<_> = reads.iter().filter(|read| read.path == target).collect();
+            assert!(!recorded.is_empty(), "{at:?}: read again in its own tree");
+            // The rewrite, and the event a watcher reports for it: a file
+            // gains a byte (a change to it; a link to a file, such as the
+            // hosted install's hostfxr, becomes a file of its target's bytes
+            // and one more), an absent path becomes a file (its creation),
+            // and a directory gains an entry (the entry's creation, which
+            // names the directory only as its parent).
+            let mut event = changed(Uri::from_file_path(&target).unwrap());
+            let mut entry_of_directory = false;
+            if inside {
+                match host_fs::metadata(&target) {
+                    Ok(meta) if meta.is_file() => {
+                        let mut bytes = host_fs::read(&target).unwrap();
+                        bytes.push(b'\n');
+                        if host_fs::read_link(&target).is_ok() {
+                            fs::remove_file(&target).unwrap();
+                        }
+                        fs::write(&target, bytes).unwrap();
+                    }
+                    Ok(meta) if meta.is_dir() => {
+                        let entry = target.join("borzoi-new-entry");
+                        fs::write(&entry, "").unwrap();
+                        entry_of_directory = true;
+                        event = super::tests::event(
+                            Uri::from_file_path(&entry).unwrap(),
+                            FileChangeType::CREATED,
+                        );
+                    }
+                    Ok(_) => {}
+                    Err(_) => {
+                        if target.parent().is_some_and(|parent| {
+                            host_fs::metadata(parent).is_ok_and(|m| m.is_dir())
+                        }) {
+                            fs::write(&target, "").unwrap();
+                            event.typ = FileChangeType::CREATED;
+                        }
+                    }
+                }
+            }
+            // A hostfxr answer no file-system call gives (`answer_now` is
+            // `None`) is not counted as moved.
+            let moves = recorded.iter().any(|read| {
+                answer_now(&read.path, &read.observation)
+                    .is_some_and(|now| now != read.observation)
+            });
+            let path = target.display();
+            state.begin_generation();
+            let effect = state.apply_watched_changes(&[event]);
+            // A new entry of a directory owes the client nothing: where the
+            // evaluation listed the directory, the listing moved, and that is
+            // the declined case (#1289): the next lookup evaluates again
+            // (below), but the client is not told. Pinned, so that a change
+            // to it is seen.
+            listings_moved += usize::from(entry_of_directory && moves);
+            let told = effect.republish.contains(&open) || state.wants_diagnostic_refresh;
+            if entry_of_directory {
+                if told {
+                    failures.push(format!(
+                        "{path}: a new entry owes the client something, which #1289 declines"
+                    ));
+                }
+            } else {
+                if !effect.republish.contains(&open) {
+                    failures.push(format!("{path}: the open buffer is not republished"));
+                }
+                if !state.wants_diagnostic_refresh {
+                    failures.push(format!("{path}: no diagnostic refresh is requested"));
+                }
+            }
+            let _ = state.workspace.symbols_for(&open.to_file_path().unwrap());
+            state.end_generation();
+            let (after, _) = the_cached_evaluation(&state);
+            if moves && after == before {
+                failures.push(format!("{path}: the project is not evaluated again"));
+            }
+        }
+        assert!(
+            listings_moved > 0,
+            "no listed directory gained an entry: the SDK root's listing is read"
+        );
+        // A directory moved into place moves every read below it, so an
+        // event naming the tree's root, which no read names itself, is one
+        // too.
+        let tmp = TempDir::new().unwrap();
+        let (mut state, open) = primed_sdk_project(tmp.path());
+        let (_, reads) = the_cached_evaluation(&state);
+        assert!(reads.iter().all(|read| read.path != tmp.path()));
+        let effect =
+            state.apply_watched_changes(&[changed(Uri::from_file_path(tmp.path()).unwrap())]);
+        if !effect.republish.contains(&open) || !state.wants_diagnostic_refresh {
+            failures.push("the tree's root: the open buffer is not republished".to_string());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
+    /// A content-only save of a source a glob listed moves neither the
+    /// listing (its names and entry kinds) nor anything else the evaluation
+    /// read, so it is no evaluation input: it owes a refresh, as any
+    /// source's content change does, and no republish.
+    #[test]
+    fn a_content_save_of_a_glob_listed_source_is_not_structural() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("App.fsproj");
+        let file = tmp.path().join("Lib.fs");
+        fs::write(&proj, fsproj_define_compile("ALPHA", "*.fs")).unwrap();
+        fs::write(&file, "let x = 1\n").unwrap();
+        let mut state = State::default().with_ownership_ceiling(tmp.path());
+        let open = Uri::from_file_path(&file).unwrap();
+        state.docs.insert(open.clone(), "let x = 1\n".to_string());
+        state.begin_generation();
+        assert!(state.workspace.symbols_for(&file).contains("ALPHA"));
+        state.end_generation();
+        let (_, reads) = the_cached_evaluation(&state);
+        assert!(
+            reads.iter().any(|read| read.path == tmp.path()
+                && matches!(
+                    read.observation,
+                    borzoi_msbuild::observed::Observation::Listing(_)
+                )),
+            "the glob lists the source's directory: {reads:?}"
+        );
+        fs::write(&file, "let x = 2\n").unwrap();
+        let effect = state.apply_watched_changes(&[changed(open)]);
+        assert!(
+            effect.republish.is_empty() && !effect.structural,
+            "a content save is not structural"
+        );
+        assert!(state.wants_diagnostic_refresh);
+    }
+
+    /// A source an `Exists` condition tests is read for what it is, which a
+    /// content-only save does not move, yet its path is in the read set, so
+    /// the save is classed structural: sound, at the cost of a republish no
+    /// answer needed. Pinned as the over-invalidation #1291 records.
+    #[test]
+    fn a_content_save_of_an_exists_tested_source_is_structural() {
+        let tmp = TempDir::new().unwrap();
+        let proj = tmp.path().join("App.fsproj");
+        let file = tmp.path().join("Lib.fs");
+        fs::write(
+            &proj,
+            r#"<Project>
+              <PropertyGroup><DefineConstants>ALPHA</DefineConstants></PropertyGroup>
+              <ItemGroup><Compile Include="Lib.fs" Condition="Exists('Lib.fs')" /></ItemGroup>
+            </Project>"#,
+        )
+        .unwrap();
+        fs::write(&file, "let x = 1\n").unwrap();
+        let mut state = State::default().with_ownership_ceiling(tmp.path());
+        let open = Uri::from_file_path(&file).unwrap();
+        state.docs.insert(open.clone(), "let x = 1\n".to_string());
+        state.begin_generation();
+        assert!(state.workspace.symbols_for(&file).contains("ALPHA"));
+        state.end_generation();
+        let (_, reads) = the_cached_evaluation(&state);
+        assert!(
+            reads.iter().any(|read| read.path == file
+                && matches!(
+                    read.observation,
+                    borzoi_msbuild::observed::Observation::Kind(_)
+                        | borzoi_msbuild::observed::Observation::LinkKind(_)
+                )),
+            "the condition reads what the source is: {reads:?}"
+        );
+        fs::write(&file, "let x = 2\n").unwrap();
+        let effect = state.apply_watched_changes(&[changed(open.clone())]);
+        assert!(
+            effect.structural && effect.republish.contains(&open),
+            "pinned (#1291): the save is classed structural"
         );
     }
 

@@ -124,6 +124,7 @@ fn check(oracle: &mut Oracle, files: &[(&str, String)], tally: &mut Tally) {
         None,
         None,
         None,
+        None,
         &probe,
     )
     .unwrap();

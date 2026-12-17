@@ -112,6 +112,30 @@ impl Through<'_> {
         sdk_resolver: Option<&SdkResolver<'_>>,
         glob_resolver: Option<&GlobResolver<'_>>,
     ) -> Result<ParsedProject, ParseError> {
+        self.evaluate_toolset(
+            source,
+            project_path,
+            extra_properties,
+            environment,
+            sdk_resolver,
+            glob_resolver,
+            None,
+        )
+    }
+
+    /// [`Self::evaluate`], with `toolset_resolver` reading the toolset's
+    /// MSBuild version.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_toolset(
+        self,
+        source: &str,
+        project_path: &Path,
+        extra_properties: &HashMap<String, String>,
+        environment: &HashMap<String, String>,
+        sdk_resolver: Option<&SdkResolver<'_>>,
+        glob_resolver: Option<&GlobResolver<'_>>,
+        toolset_resolver: Option<&crate::ToolsetResolver<'_>>,
+    ) -> Result<ParsedProject, ParseError> {
         match self {
             Through::Reference => parse_fsproj_with_imports_asking_every_time(
                 &crate::ProjectFile::buffer(project_path, source)
@@ -120,6 +144,7 @@ impl Through<'_> {
                 environment,
                 sdk_resolver,
                 glob_resolver,
+                toolset_resolver,
             ),
             Through::Reusing(documents) => parse_fsproj_with_imports_reusing(
                 &crate::ProjectFile::buffer(project_path, source)
@@ -128,6 +153,7 @@ impl Through<'_> {
                 environment,
                 sdk_resolver,
                 glob_resolver,
+                toolset_resolver,
                 &mut documents.borrow_mut(),
             ),
         }

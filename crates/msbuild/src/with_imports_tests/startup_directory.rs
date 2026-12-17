@@ -28,6 +28,7 @@ fn started_in(
         environment,
         None,
         None,
+        None,
         startup_directory,
         None,
     )

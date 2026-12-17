@@ -836,6 +836,7 @@ fn a_package_update_that_may_strand_declines_only_its_list() {
         None,
         None,
         None,
+        None,
         Some(&probe),
     )
     .unwrap();
@@ -5255,6 +5256,7 @@ fn untrusted_import_gate_marks_the_reference_list_uncertain() {
                 .expect("a project path spelt as its full path"),
             &HashMap::new(),
             &HashMap::new(),
+            None,
             None,
             None,
         )
@@ -11708,6 +11710,7 @@ fn a_backslash_written_in_an_exists_argument_is_a_slash_before_expansion() {
         &HashMap::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     assert!(
@@ -11730,6 +11733,7 @@ fn a_missing_import_spelled_with_written_backslashes_is_a_certain_rejection() {
         &crate::ProjectFile::buffer(&root.join("Demo.fsproj"), source).unwrap(),
         &HashMap::new(),
         &HashMap::new(),
+        None,
         None,
         None,
     )
@@ -11792,6 +11796,7 @@ fn an_exists_guard_written_with_a_backslash_is_its_imports_own() {
             &HashMap::new(),
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(p.rejection.is_none(), "{separator}: {:#?}", p.rejection);
@@ -11828,6 +11833,7 @@ fn an_exists_guard_spelled_apart_from_its_import_list_does_not_discharge_it() {
             &HashMap::new(),
             None,
             None,
+            None,
         )
         .unwrap();
         assert!(p.rejection.is_some(), "{guard}: {:#?}", p.diagnostics);
@@ -11858,6 +11864,7 @@ fn an_exists_guard_over_an_expanded_list_does_not_discharge_its_import() {
         &crate::ProjectFile::buffer(&root.join("Demo.fsproj"), &source).unwrap(),
         &HashMap::new(),
         &HashMap::new(),
+        None,
         None,
         None,
     )
@@ -11894,6 +11901,7 @@ fn an_exists_guard_over_an_import_list_asks_about_each_entry() {
             &crate::ProjectFile::buffer(&root.join("Demo.fsproj"), &source).unwrap(),
             &HashMap::new(),
             &HashMap::new(),
+            None,
             None,
             None,
         )

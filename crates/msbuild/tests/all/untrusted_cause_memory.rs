@@ -59,6 +59,7 @@ fn evaluate(source: &str) -> (ParsedProject, usize) {
         &HashMap::new(),
         None,
         None,
+        None,
     )
     .unwrap();
     let held = alloc_limit::peak_bytes().saturating_sub(base);

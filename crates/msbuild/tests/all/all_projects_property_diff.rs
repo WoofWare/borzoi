@@ -146,6 +146,7 @@ fn all_projects_after_the_property_pass_is_exact_or_declined() {
                 None,
                 None,
                 None,
+                None,
                 &probe,
             )
             .expect("well-formed XML parses");

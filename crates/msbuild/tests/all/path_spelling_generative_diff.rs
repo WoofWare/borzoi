@@ -516,6 +516,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
         Some(&resolver),
         None,
         None,
+        None,
         &probe,
     )
     .expect("well-formed XML parses");

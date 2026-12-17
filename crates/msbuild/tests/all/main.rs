@@ -14,7 +14,8 @@
 //! memory runs its case in a child copy of this binary
 //! (`borzoi_oracle_harness::stack_probe`).
 
-// `nuget_guard_allocations` counts its thread's allocations, and
+// `nuget_guard_allocations` and `msbuild_version_parse_diff` count their
+// thread's allocations, and
 // `read_stamped_reservation` and `untrusted_cause_memory` bound and measure
 // what their child copies hold, through the counting allocator, which must be
 // this binary's.
@@ -68,6 +69,7 @@ mod global_json_host_field_diff;
 mod global_json_lookup_diff;
 mod item_expression_separator_grid;
 mod metadata_property_value_diff;
+mod msbuild_version_parse_diff;
 mod nuget_guard_allocations;
 mod path_fixup_baseline;
 mod path_fixup_diff;

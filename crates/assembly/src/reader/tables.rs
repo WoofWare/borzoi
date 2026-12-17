@@ -491,6 +491,14 @@ impl<'a> Row<'_, 'a> {
     pub(crate) fn blob(&self, col: usize) -> Result<&'a [u8], Error> {
         self.tables.md.blob_at(self.uint(col))
     }
+
+    /// Column `col`'s own bytes, within the image the tables were read from:
+    /// where a test that patches an image in place writes.
+    #[cfg(test)]
+    pub(crate) fn column_bytes(&self, col: usize) -> &'a [u8] {
+        let (off, width) = self.tables.col_span(self.table, col);
+        &self.bytes[off..off + width]
+    }
 }
 
 #[cfg(test)]

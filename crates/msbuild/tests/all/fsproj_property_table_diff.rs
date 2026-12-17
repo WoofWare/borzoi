@@ -1814,6 +1814,7 @@ fn check_cdata_document(oracle: &mut Oracle, body: &str, condition: &str, tally:
         None,
         None,
         None,
+        None,
         &probe,
     )
     .expect("the generated document parses");
