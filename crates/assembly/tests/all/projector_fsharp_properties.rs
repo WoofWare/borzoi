@@ -49,15 +49,21 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
         .enumerate_type_defs()
         .expect("enumerate RenamedMembers");
 
-    // `First` and `Second` trade IL names through their getters; `Drain` (the
-    // F# `Sink`) is named otherwise by its setter, its only accessor; and
-    // `Mixed` has a getter that names it and a setter (`set_Other`) that
-    // names another. All four are refused. `Plain` (a getter), `Sunk` (a
+    // Every way an accessor can name a property otherwise, each refused:
+    // `First` and `Second` trade IL names through their getters, their only
+    // accessors; `Drain` (the F# `Sink`) is named otherwise by its setter, its
+    // only accessor; `Mixed` has a getter that names it and a setter
+    // (`set_Other`) that does not; `Flipped` has a setter that names it and a
+    // getter (`get_Flop`) that does not; and both of `Moved`'s accessors
+    // (`get_Stay`, `set_Stay`) name another. `Plain` (a getter), `Sunk` (a
     // setter) and `Both` (a getter and a setter) name themselves, and the
     // pickle vouches for each through the accessor it has, so they are kept.
     let swapped = entity(&types, "Swapped");
     assert_eq!(property_names(swapped), vec!["Both", "Plain", "Sunk"]);
-    assert_eq!(skipped_names(swapped), vec!["Drain", "First", "Mixed", "Second"]);
+    assert_eq!(
+        skipped_names(swapped),
+        vec!["Drain", "First", "Flipped", "Mixed", "Moved", "Second"]
+    );
 
     let coin = entity(&types, "Coin");
     assert!(

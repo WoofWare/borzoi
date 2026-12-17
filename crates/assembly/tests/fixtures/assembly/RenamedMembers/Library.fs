@@ -45,6 +45,23 @@ type Swapped =
     member r.Other
         with set (_: int) = ()
 
+    /// Compiled into the IL property `Flipped` beside `Flipped`'s own setter,
+    /// so that property's setter (`set_Flipped`) names it and its getter
+    /// (`get_Flop`) names another.
+    [<CompiledName("Flipped")>]
+    member r.Flop = r.V
+
+    /// Not renamed: the setter `set_Flipped` of the IL property `Flipped`.
+    member r.Flipped
+        with set (_: int) = ()
+
+    /// Compiled as the IL property `Moved`, with accessors `get_Stay` and
+    /// `set_Stay`: both name another.
+    [<CompiledName("Moved")>]
+    member r.Stay
+        with get () = r.V
+        and set (_: int) = ()
+
 /// A union with a renamed member property.
 type Coin =
     | Heads
