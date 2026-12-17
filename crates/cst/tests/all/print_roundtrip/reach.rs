@@ -12,24 +12,34 @@
 //! expression's statement, which [`super::statements`] grades exhaustively.
 //!
 //! FCS's checker itself grades a site only where a typed tree holds it, and
-//! only in a shape whose two spellings differ in what type-checks:
-//! `ignore (Meth.H (()))` checks, as `H` has an overload taking an `obj`.
-//! [`sites`] reads those shapes off a file. `spellings` holds each shape to
-//! FCS, at every version, on a file of its own: the checker accepts the file
-//! as printed, and of the file with the site in parentheses it reports the
-//! shape's own error where the site applies, and none of a shape [`sites`]
-//! does not count. `default_run` then says, per site and version, whether
-//! [`typed`](super::typed)'s default run draws a file holding the shape, so
-//! that the checker grades the site in the ordinary suite; a site and
-//! version it does not is pinned in [`UNREACHED`].
+//! only where its two spellings differ in what type-checks: `ignore (Meth.H
+//! (()))` checks, as `H` has an overload taking an `obj`. Whether they differ
+//! is the checker's to say, by the types around the site. [`sites`] reads a
+//! closed list of shapes in which the site's own text says it, so what it
+//! counts is a lower bound: a file it counts is one the checker rejects once
+//! the site is in parentheses, and a file it does not count may be one too
+//! (#1626).
+//!
+//! `spellings` holds each shape to FCS, at every version, on a file of its
+//! own: the checker accepts the file as printed, and of the file with the
+//! site in parentheses it reports the shape's own error where the site
+//! applies. It pins the shapes [`sites`] leaves out as well, each as one the
+//! checker reads alike in both spellings or as one it tells apart for the
+//! types around it. `default_run` then says, per site and version, whether
+//! [`typed`](super::typed)'s default run draws a file holding a counted
+//! shape, which shows the checker grading the site in the ordinary suite. A
+//! site and version with no such file is pinned in [`UNREACHED`], which says
+//! that no counted shape is drawn there and no more.
 //!
 //! Only `spellings`' files are held to FCS in both spellings. That the
 //! checker rejects every other file holding a counted shape, once the site is
 //! in parentheses, rests on what the errors are: each is one the site's own
 //! text draws wherever it stands, a rule of syntax (FS3350, FS3521) or the
 //! arity, the overloads or the type of the prelude's `B` and `Meth` and of
-//! F#'s `ignore` and `ToString`, which no name the generator binds hides
-//! (`no_drawn_name_hides_a_shape`).
+//! F#'s `ToString`, which no name the generator binds hides
+//! (`no_drawn_name_hides_a_shape`), or an annotation's of a name at a type
+//! it does not have, or a constant's at the type a type test is matched at,
+//! which is never the constant's own: F# tests no value of a sealed type.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -38,9 +48,9 @@ use borzoi_print::names::{EntityName, Ident, LongIdent, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, Context, Expr, ForSource, ImplFile, LetBindings, ListBody, LocalBindings,
-    MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NestedModule, Pat, Range, RecDecls, Stmt,
-    Type,
+    CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
+    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NestedModule, Pat, Range,
+    RecDecls, Stmt, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -50,7 +60,7 @@ use borzoi_print::version::{
 use super::check::{check_errors, check_text_errors};
 use super::typed::run::{LANGUAGES, default_files};
 use super::typed::{BINDERS, TYPE_NAMES};
-use super::{binding, linear_pat, one_list};
+use super::{binding, linear_pat, one_list, parameters};
 use crate::common::par_map;
 
 /// A spelling the printer writes bare because F#'s checker reads its
@@ -66,8 +76,11 @@ pub enum Site {
     /// name. `(Meth.F) (…)` makes the method a function value first, which
     /// has no optional or named parameter (FS0001).
     Callee,
-    /// `:? t as x -> ignore (x : t); …`: a type test's alias, used first at
-    /// the type tested. `(:? t) as x` binds `x` at the type matched.
+    /// `:? t as x` in a clause whose guard or result holds `(x : t)`, the
+    /// alias annotated with the type tested, outside every construct that
+    /// binds names; and `:? t as c`, the alias a constant. `(:? t) as x`
+    /// matches the alias at the type matched, which the annotation refuses,
+    /// as a constant of another type does (FS0001).
     TypeTestAlias,
     /// `p as x`. Below F# 6, `p as (x)` is a pattern after `as`, which only
     /// F# 6 admits (FS3350); from F# 6 it is the same alias.
@@ -485,28 +498,81 @@ fn alias_name<V: Version>(alias: &AsAlias<V>) -> Option<&Ident> {
     }
 }
 
-/// Whether `c` is `… :? t as x … -> ignore (x : t); …`.
-fn uses_a_type_tests_alias<V: Version>(c: &MatchClause<V>) -> bool {
-    let Expr::Sequential(first, _) = &c.result else {
-        return false;
-    };
-    let Expr::App { func, arg } = &**first else {
-        return false;
-    };
-    let Expr::Typed { expr, ty } = &**arg else {
-        return false;
-    };
-    let Expr::Name(used) = &**expr else {
-        return false;
-    };
-    if !names(func, "ignore") {
-        return false;
+/// Whether `e` holds `(name : ty)` outside every construct that binds names
+/// of its own, so that `name` there is the one the caller means.
+fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
+    let at = |e: &Expr<V>| annotates(e, name, ty);
+    match e {
+        Expr::Typed {
+            expr,
+            ty: annotation,
+        } => {
+            let named = matches!(
+                &**expr,
+                Expr::Name(n) if n.segments() == std::slice::from_ref(name)
+            );
+            (named && annotation == ty) || at(expr)
+        }
+        Expr::Const(_) | Expr::Null | Expr::Name(_) | Expr::OpValue(_) | Expr::DotLambda { .. } => {
+            false
+        }
+        Expr::App { func, arg } => at(func) || at(arg),
+        Expr::MethodApp { func, args } => {
+            at(func)
+                || match args {
+                    Args::Positional(items) => items.as_slice().iter().any(at),
+                    Args::Named { positional, named } => {
+                        positional.iter().any(at) || named.as_slice().iter().any(|(_, e)| at(e))
+                    }
+                }
+        }
+        Expr::Infix { lhs, rhs, .. } => at(lhs) || at(rhs),
+        Expr::Tuple(items) => items.as_slice().iter().any(at),
+        Expr::List(body) | Expr::Array(body) => match body.as_deref() {
+            None | Some(ListBody::Comp(_)) => false,
+            Some(ListBody::Elements(items)) => items.as_slice().iter().any(at),
+            Some(ListBody::Range(r)) => at(&r.from) || r.step.as_ref().is_some_and(at) || at(&r.to),
+        },
+        Expr::Record { copy, fields } => {
+            copy.as_deref().is_some_and(at) || fields.as_slice().iter().any(|(_, e)| at(e))
+        }
+        Expr::FieldGet { expr, .. }
+        | Expr::TypeTest { expr, .. }
+        | Expr::Upcast { expr, .. }
+        | Expr::Downcast { expr, .. } => at(expr),
+        Expr::Set { value, .. } => at(value),
+        Expr::IfThenElse {
+            cond,
+            then_branch,
+            else_branch,
+        } => at(cond) || at(then_branch) || else_branch.as_deref().is_some_and(at),
+        Expr::Sequential(a, b) => at(a) || at(b),
+        Expr::Cons { head, tail } => at(head) || at(tail),
+        Expr::TryFinally { body, finally } => at(body) || at(finally),
+        Expr::While { cond, body } => at(cond) || at(body),
+        Expr::Lazy(e) | Expr::Assert(e) | Expr::Do(e) => at(e),
+        // Each binds names of its own.
+        Expr::Lambda { .. }
+        | Expr::Function(_)
+        | Expr::Match { .. }
+        | Expr::LetIn { .. }
+        | Expr::TryWith { .. }
+        | Expr::For { .. }
+        | Expr::ForEach { .. }
+        | Expr::Computation { .. } => false,
     }
+}
+
+/// Whether `c` is `… :? t as x … -> …` with `(x : t)` in its guard or its
+/// result ([`annotates`]).
+fn annotates_a_type_tests_alias<V: Version>(c: &MatchClause<V>) -> bool {
     let mut found = false;
     pat_nodes(c.pat.pat(), &mut |node| {
         if let Node::Pat(Pat::As { pat, alias }) = node
-            && matches!(&**pat, Pat::IsInst(tested) if tested == ty)
-            && alias_name(alias).is_some_and(|n| used.segments() == std::slice::from_ref(n))
+            && let Pat::IsInst(tested) = &**pat
+            && let Some(name) = alias_name(alias)
+            && (c.guard.as_ref().is_some_and(|g| annotates(g, name, tested))
+                || annotates(&c.result, name, tested))
         {
             found = true;
         }
@@ -515,9 +581,9 @@ fn uses_a_type_tests_alias<V: Version>(c: &MatchClause<V>) -> bool {
 }
 
 /// The sites `file` holds, each in a shape of its own ([`Site`]). The shapes
-/// are read as [`typed`](super::typed) draws them: `B`, `Meth` and `ignore`
-/// are the prelude's and F#'s, and a type test's subject is of another type
-/// than the one tested.
+/// are read as [`typed`](super::typed) draws them: `B` and `Meth` are the
+/// prelude's, and a type test's subject is of another type than the one
+/// tested.
 pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
     each_node(file, &mut |node| match node {
@@ -542,12 +608,16 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
             }
         }
         Node::Expr(_) => {}
-        Node::Pat(Pat::As {
-            alias: AsAlias::Var(_),
-            ..
-        }) => {
-            out.insert(Site::VariableAlias);
-        }
+        Node::Pat(Pat::As { pat, alias }) => match alias {
+            AsAlias::Var(_) => {
+                out.insert(Site::VariableAlias);
+            }
+            AsAlias::Pat(a) => {
+                if matches!(**pat, Pat::IsInst(_)) && matches!(a.pat(), Pat::Const(_)) {
+                    out.insert(Site::TypeTestAlias);
+                }
+            }
+        },
         Node::Pat(_) => {}
         Node::Let(group, in_rec_module) => {
             let wildcard = group.as_slice().iter().any(
@@ -558,7 +628,7 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
             }
         }
         Node::Clause(c) => {
-            if uses_a_type_tests_alias(c) {
+            if annotates_a_type_tests_alias(c) {
                 out.insert(Site::TypeTestAlias);
             }
         }
@@ -566,14 +636,24 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     out
 }
 
+/// What FCS's checker makes of a row's parenthesised spelling where the site
+/// applies, and whether [`sites`] counts the row's shape.
+enum Reading {
+    /// Rejected, with these errors (each code once, in order), whatever
+    /// stands around the site: [`sites`] counts the shape.
+    Counted(&'static [i64]),
+    /// Rejected with these errors for the types around the site, which
+    /// [`sites`] does not read: it leaves the shape out (#1626).
+    LeftOut(&'static [i64]),
+    /// Accepted, as the bare spelling is.
+    Alike,
+}
+
 /// A file holding one site, bare as the printer writes it, and the same
 /// text with the site in parentheses.
 struct Row<V: Version> {
     site: Site,
-    /// The errors FCS's checker reports of the parenthesised spelling where
-    /// the site applies, each code once and in order. [`sites`] counts the
-    /// file's shape of the site unless there is none.
-    errors: &'static [i64],
+    reading: Reading,
     file: ImplFile<V>,
     /// The site's text in the file's printing, and in parentheses.
     bare: &'static str,
@@ -609,16 +689,20 @@ fn expr_file<V: Version>(e: Expr<V>) -> ImplFile<V> {
     ImplFile::AnonModule(one_list(vec![ModuleDecl::Expr(e)]))
 }
 
-/// `match e with | pat -> result | _ -> ()`, over the prelude's `e : obj`.
-fn match_file<V: Version>(pat: Pat<V>, result: Expr<V>) -> ImplFile<V> {
-    let clause = |pat, result| MatchClause {
+/// `match e with | pat when guard -> result | _ -> ()`, over the prelude's
+/// `e : obj`.
+fn match_file<V: Version>(pat: Pat<V>, guard: Option<Expr<V>>, result: Expr<V>) -> ImplFile<V> {
+    let clause = |pat, guard, result| MatchClause {
         pat: linear_pat(pat),
-        guard: None,
+        guard,
         result,
     };
     expr_file(Expr::Match {
         scrutinee: Box::new(name("e")),
-        clauses: Vec1::new(clause(pat, result), vec![clause(Pat::Wildcard, unit())]),
+        clauses: Vec1::new(
+            clause(pat, guard, result),
+            vec![clause(Pat::Wildcard, None, unit())],
+        ),
     })
 }
 
@@ -671,10 +755,10 @@ fn recursive_module<V: Version>(decl: ModuleDecl<V>) -> ModuleDecl<V> {
     )
 }
 
-/// `(x : int)`.
-fn typed_int<V: Version>(x: &str) -> Expr<V> {
+/// `(e : int)`.
+fn typed_int<V: Version>(e: Expr<V>) -> Expr<V> {
     Expr::Typed {
-        expr: Box::new(name(x)),
+        expr: Box::new(e),
         ty: named("int"),
     }
 }
@@ -691,9 +775,10 @@ fn var<V: Version>(x: &str) -> AsAlias<V> {
     AsAlias::Var(VarName::new(ident(x)).expect("a variable's name"))
 }
 
-/// One row for each shape [`sites`] counts, and for each shape of a site
+/// One row for each shape [`sites`] counts, and rows for shapes of each site
 /// that it does not count.
 fn rows<V: Version>() -> Vec<Row<V>> {
+    use Reading::{Alike, Counted, LeftOut};
     let meth_f = |args| {
         expr_file(ignore(Expr::MethodApp {
             func: Box::new(name("Meth.F")),
@@ -709,56 +794,105 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             unit(),
         )))
     };
-    let used = |x: &str| Expr::Sequential(Box::new(ignore(typed_int(x))), Box::new(unit()));
-    let row = |site, errors, file, bare, parenthesised| Row {
+    let meth_h = || apply(name("Meth.H"), unit());
+    let counted_down_from = |from| {
+        expr_file(Expr::For {
+            var: ident("t"),
+            from: Box::new(from),
+            direction: ForDirection::Downto,
+            to: Box::new(Expr::Const(Const::Int32(0))),
+            body: Box::new(unit()),
+        })
+    };
+    let row = |site, reading, file, bare, parenthesised| Row {
         site,
-        errors,
+        reading,
         file,
         bare,
         parenthesised,
     };
+    let type_test_row = |reading, alias, guard, result| {
+        row(
+            Site::TypeTestAlias,
+            reading,
+            match_file(type_test(alias), guard, result),
+            ":? (int) as x",
+            "(:? (int)) as x",
+        )
+    };
     let mut rows = vec![
         row(
             Site::UnitArgument,
-            &[501],
+            Counted(&[501]),
             expr_file(ignore(apply(name("B"), unit()))),
             "B ()",
             "B (())",
         ),
         row(
             Site::UnitArgument,
-            &[41],
+            Counted(&[41]),
             to_string("a"),
             "ToString ()",
             "ToString (())",
         ),
         row(
             Site::UnitArgument,
-            &[501],
+            Counted(&[501]),
             to_string("e"),
             "ToString ()",
             "ToString (())",
         ),
-        // `Meth.H (())` is `H`'s overload taking an `obj`.
+        // `Meth.H (())` is `H`'s overload taking an `obj`, which returns a
+        // `string`: the spellings differ only where an `int` is wanted, as a
+        // loop's bound is.
         row(
             Site::UnitArgument,
-            &[],
-            expr_file(ignore(apply(name("Meth.H"), unit()))),
+            Alike,
+            expr_file(ignore(meth_h())),
             "Meth.H ()",
             "Meth.H (())",
+        ),
+        row(
+            Site::UnitArgument,
+            LeftOut(&[1]),
+            counted_down_from(meth_h()),
+            "Meth.H ()",
+            "Meth.H (())",
+        ),
+        // Likewise `(Meth.H) ()`, which returns a `string` too.
+        row(
+            Site::Callee,
+            Alike,
+            expr_file(ignore(meth_h())),
+            "Meth.H",
+            "(Meth.H)",
+        ),
+        row(
+            Site::Callee,
+            LeftOut(&[1]),
+            counted_down_from(meth_h()),
+            "Meth.H",
+            "(Meth.H)",
         ),
         // Whether `(x.ToString) ()` checks is by the overloads of `x`'s type:
         // an `obj` has the one.
         row(
             Site::Callee,
-            &[],
+            Alike,
             to_string("e"),
             "(e).ToString",
             "((e).ToString)",
         ),
         row(
             Site::Callee,
-            &[1],
+            LeftOut(&[41]),
+            to_string("a"),
+            "(a).ToString",
+            "((a).ToString)",
+        ),
+        row(
+            Site::Callee,
+            Counted(&[1]),
             meth_f(Args::Positional(Vec2::new(
                 name("a"),
                 name("b"),
@@ -769,7 +903,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         ),
         row(
             Site::Callee,
-            &[1],
+            Counted(&[1]),
             meth_f(Args::Named {
                 positional: vec![name("a")],
                 named: Vec1::new((ident("b"), name("b")), Vec::new()),
@@ -780,7 +914,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         // The function value `(Meth.F)` takes the two required arguments.
         row(
             Site::Callee,
-            &[],
+            Alike,
             meth_f(Args::Positional(Vec2::new(
                 name("a"),
                 name("b"),
@@ -789,37 +923,70 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             "Meth.F",
             "(Meth.F)",
         ),
-        row(
-            Site::TypeTestAlias,
-            &[1],
-            match_file(type_test(var("x")), used("x")),
-            ":? (int) as x",
-            "(:? (int)) as x",
+        type_test_row(Counted(&[1]), var("x"), None, ignore(typed_int(name("x")))),
+        // In the guard.
+        type_test_row(
+            Counted(&[1]),
+            var("x"),
+            Some(apply(
+                Expr::FieldGet {
+                    expr: Box::new(typed_int(name("x"))),
+                    field: ident("Equals"),
+                },
+                name("a"),
+            )),
+            unit(),
         ),
         // Unused, `x` may have either type.
-        row(
-            Site::TypeTestAlias,
-            &[],
-            match_file(type_test(var("x")), unit()),
-            ":? (int) as x",
-            "(:? (int)) as x",
+        type_test_row(Alike, var("x"), None, unit()),
+        // The value annotated is the prelude's `a`, an `int` under either
+        // alias.
+        type_test_row(Alike, var("x"), None, ignore(typed_int(name("a")))),
+        // The annotation names no type.
+        type_test_row(
+            Alike,
+            var("x"),
+            None,
+            ignore(Expr::Typed {
+                expr: Box::new(name("x")),
+                ty: Type::Anon,
+            }),
         ),
-        // The value used is the prelude's `a`, an `int` under either alias.
-        row(
-            Site::TypeTestAlias,
-            &[],
-            match_file(type_test(var("x")), used("a")),
-            ":? (int) as x",
-            "(:? (int)) as x",
+        // The `x` annotated is the lambda's.
+        type_test_row(
+            Alike,
+            var("x"),
+            None,
+            apply(
+                Expr::Lambda {
+                    params: parameters(Vec1::new(
+                        Pat::Typed {
+                            pat: Box::new(Pat::Name(path("x"))),
+                            ty: named("int"),
+                        },
+                        Vec::new(),
+                    )),
+                    body: Box::new(ignore(typed_int(name("x")))),
+                },
+                name("a"),
+            ),
+        ),
+        // Used at its type with no annotation: what `Meth.G` takes says so.
+        type_test_row(
+            LeftOut(&[1]),
+            var("x"),
+            None,
+            ignore(apply(name("Meth.G"), name("x"))),
         ),
         row(
             Site::VariableAlias,
-            &[3350],
+            Counted(&[3350]),
             match_file(
                 Pat::As {
                     pat: Box::new(Pat::Wildcard),
                     alias: var("x"),
                 },
+                None,
                 unit(),
             ),
             "as x",
@@ -827,14 +994,14 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         ),
         row(
             Site::RecursiveWildcard,
-            &[3521],
+            Counted(&[3521]),
             let_file(true),
             "rec _",
             "rec (_)",
         ),
         row(
             Site::RecursiveWildcard,
-            &[3521],
+            Counted(&[3521]),
             ImplFile::AnonModule(one_list(vec![recursive_module(module_let())])),
             "let _",
             "let (_)",
@@ -842,7 +1009,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         // A module in a recursive one is recursive.
         row(
             Site::RecursiveWildcard,
-            &[3521],
+            Counted(&[3521]),
             ImplFile::AnonModule(one_list(vec![recursive_module(module(
                 "N",
                 ModuleBody::NonRec(one_list(vec![module_let()])),
@@ -852,7 +1019,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         ),
         row(
             Site::RecursiveWildcard,
-            &[],
+            Alike,
             ImplFile::AnonModule(one_list(vec![module(
                 "M",
                 ModuleBody::NonRec(one_list(vec![module_let()])),
@@ -862,7 +1029,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         ),
         row(
             Site::RecursiveWildcard,
-            &[],
+            Alike,
             let_file(false),
             "let _",
             "let (_)",
@@ -873,10 +1040,55 @@ fn rows<V: Version>() -> Vec<Row<V>> {
         let alias = AliasPat::new(gate, Pat::Name(path("Item"))).expect("no variable");
         rows.push(row(
             Site::TypeTestAlias,
-            &[1],
-            match_file(type_test(AsAlias::Pat(alias)), used("Item")),
+            Counted(&[1]),
+            match_file(
+                type_test(AsAlias::Pat(alias)),
+                None,
+                ignore(typed_int(name("Item"))),
+            ),
             ":? (int) as (Item)",
             "(:? (int)) as (Item)",
+        ));
+        let constant = |c| AsAlias::Pat(AliasPat::new(gate, c).expect("no variable"));
+        rows.push(row(
+            Site::TypeTestAlias,
+            Counted(&[1]),
+            match_file(
+                type_test(constant(Pat::Const(Const::Int32(0)))),
+                None,
+                unit(),
+            ),
+            ":? (int) as (0)",
+            "(:? (int)) as (0)",
+        ));
+        rows.push(row(
+            Site::TypeTestAlias,
+            Counted(&[1]),
+            match_file(
+                Pat::As {
+                    pat: Box::new(Pat::IsInst(named("string"))),
+                    alias: constant(Pat::Const(Const::String("s".into()))),
+                },
+                None,
+                unit(),
+            ),
+            ":? (string) as (\"s\")",
+            "(:? (string)) as (\"s\")",
+        ));
+        // `null` is of the type matched as well as of the type tested.
+        rows.push(row(
+            Site::TypeTestAlias,
+            Alike,
+            match_file(
+                Pat::As {
+                    pat: Box::new(Pat::IsInst(named("string"))),
+                    alias: constant(Pat::Null),
+                },
+                None,
+                unit(),
+            ),
+            ":? (string) as (null)",
+            "(:? (string)) as (null)",
         ));
     }
     rows
@@ -885,7 +1097,7 @@ fn rows<V: Version>() -> Vec<Row<V>> {
 /// Where the rows of `V` do not hold: [`sites`] counts each row's shape as
 /// the row says, FCS's checker accepts each file as printed, and of the file
 /// with the site in parentheses it reports the row's errors where the site
-/// applies at `V`, and none where it does not.
+/// applies at `V`, and none where it does not or the row has none.
 fn spelling_failures<V: Version>() -> Vec<String> {
     let rows = rows::<V>();
     let files: Vec<ImplFile<V>> = rows.iter().map(|r| r.file.clone()).collect();
@@ -895,11 +1107,8 @@ fn spelling_failures<V: Version>() -> Vec<String> {
     for (row, printed) in rows.iter().zip(&printed) {
         let label = format!("{} {:?}, `{}`", V::LANGUAGE, row.site, printed.trim_end());
         let counted = sites(&row.file).contains(&row.site);
-        if counted == row.errors.is_empty() {
-            failures.push(format!(
-                "{label}: counted is {counted}, of {:?}",
-                row.errors
-            ));
+        if counted != matches!(row.reading, Reading::Counted(_)) {
+            failures.push(format!("{label}: counted is {counted}"));
         }
         if printed.matches(row.bare).count() != 1 {
             failures.push(format!("{label}: `{}` is not there once", row.bare));
@@ -918,10 +1127,12 @@ fn spelling_failures<V: Version>() -> Vec<String> {
         if !bare.is_empty() {
             failures.push(format!("{label}: `{}`: {bare:?}", printed.trim_end()));
         }
-        let expected: &[i64] = if row.site.applies::<V>() {
-            row.errors
-        } else {
-            &[]
+        let expected: &[i64] = match row.reading {
+            Reading::Counted(errors) | Reading::LeftOut(errors) if row.site.applies::<V>() => {
+                assert!(!errors.is_empty(), "{label}: a rejection with no error");
+                errors
+            }
+            Reading::Counted(_) | Reading::LeftOut(_) | Reading::Alike => &[],
         };
         let codes: BTreeSet<i64> = parenthesised.iter().map(|(code, _)| *code).collect();
         if !codes.iter().eq(expected) {
@@ -987,8 +1198,9 @@ static DEFAULT_RUN: LazyLock<Vec<Reach>> = LazyLock::new(|| {
     reached
 });
 
-/// The sites the default run does not reach at a version where they apply.
-/// The checker grades none of them in the ordinary suite there (#1564).
+/// The sites and versions at which the default run draws no file holding a
+/// counted shape, where the site applies: nothing here shows the checker
+/// grading the site there in the ordinary suite (#1564).
 const UNREACHED: &[(Site, LanguageVersion)] = &[
     (Site::TypeTestAlias, LanguageVersion::V4_6),
     (Site::TypeTestAlias, LanguageVersion::V4_7),
@@ -1003,8 +1215,8 @@ const UNREACHED: &[(Site, LanguageVersion)] = &[
 ];
 
 /// At each version where `site` applies, the default run holds a file with
-/// it unless [`UNREACHED`] says it holds none, and holds none where it says
-/// so.
+/// a counted shape of it unless [`UNREACHED`] says it holds none, and holds
+/// none where it says so.
 fn assert_reach(site: Site) {
     let mut wrong = Vec::new();
     let mut census = Vec::new();
@@ -1031,7 +1243,7 @@ fn assert_reach(site: Site) {
         }
     }
     eprintln!(
-        "{site:?}, version: files of the default run: {}",
+        "{site:?}: files of the default run holding a counted shape, by version: {}",
         census.join(", ")
     );
     assert!(!census.is_empty(), "{site:?} applies at no version");
@@ -1073,7 +1285,7 @@ mod default_run {
 /// value's or in the type namespace.
 #[test]
 fn no_drawn_name_hides_a_shape() {
-    for name in ["B", "Meth", "ignore", "ToString"] {
+    for name in ["B", "Meth", "ToString"] {
         assert!(!BINDERS.contains(&name), "{name} is a binder");
         assert!(!TYPE_NAMES.contains(&name), "{name} is a type's name");
     }
