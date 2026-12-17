@@ -1,7 +1,8 @@
-//! End-to-end smoke test for the `uses` oracle harness: the `uses` projection
-//! of fcs-dump's resident `file-batch` child, which `invoke_fcs_dump` drives,
-//! read through `parse_fcs_uses`. (fcs-dump's one-shot `uses` command is not
-//! this harness, and this test does not run it.)
+//! End-to-end smoke test for the `uses` oracle harness: one request for the
+//! `uses` projection of fcs-dump's `file-batch` op, which `invoke_fcs_dump`
+//! drives, read through `parse_fcs_uses`. (fcs-dump's one-shot `uses` command
+//! is not this harness, and this test does not run it; nor does it check
+//! that the pool's child stays up across requests.)
 //!
 //! Proves the harness round-trips a known case before the Stage C name
 //! resolver relies on it: for `let x = 1` followed by a bare `x` in an
@@ -10,11 +11,14 @@
 //! with declaration range pointing back at the binder, in the checked file.
 //! (FCS also reports the implicit module symbol derived from the file name;
 //! that is noise for this test, so we filter to the symbol under test.)
+//! `parse_fcs_uses` keeps a declaration only where it names the use's own
+//! file, and the test moves each declaration to another file to see it
+//! dropped.
 
 use crate::common::{NormalisedUse, fixture_file, invoke_fcs_dump, parse_fcs_uses};
 
 /// The files the raw `uses` records of `name` give for their range and for
-/// their declaration range, in the oracle's order.
+/// their declaration range.
 fn raw_files(json: &str, name: &str) -> Vec<(String, Option<String>)> {
     let dump: serde_json::Value = serde_json::from_str(json).expect("fcs-dump uses JSON");
     let file = |range: &serde_json::Value| {
@@ -91,4 +95,30 @@ fn uses_round_trips_a_let_binding_and_its_reference() {
     let r = refs[0];
     assert_eq!((r.start, r.end), (10, 11));
     assert_eq!(r.decl, Some((4, 5)));
+
+    // The same answer with each declaration of `x` moved to another file:
+    // every use of `x` keeps its range and loses its declaration.
+    let mut moved: serde_json::Value = serde_json::from_str(&json).expect("fcs-dump uses JSON");
+    for u in moved["Uses"].as_array_mut().expect("a Uses array") {
+        if u["SymbolName"] == "x" {
+            u["DeclRange"]["File"] = serde_json::Value::from("/borzoi-uses-smoke/Other.fs");
+        }
+    }
+    let moved = parse_fcs_uses(&moved.to_string(), source);
+    let spans = |uses: &[NormalisedUse]| -> Vec<(usize, usize, Option<(usize, usize)>)> {
+        uses.iter()
+            .filter(|u| u.name == "x")
+            .map(|u| (u.start, u.end, u.decl))
+            .collect()
+    };
+    let mut kept = spans(&uses);
+    kept.sort_unstable();
+    let mut dropped = spans(&moved);
+    dropped.sort_unstable();
+    assert_eq!(kept, [(4, 5, Some((4, 5))), (10, 11, Some((4, 5)))]);
+    assert_eq!(
+        dropped,
+        [(4, 5, None), (10, 11, None)],
+        "a declaration in another file is not read as in the checked one"
+    );
 }
