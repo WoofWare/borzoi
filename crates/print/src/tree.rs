@@ -992,18 +992,29 @@ pub struct Binding<V: Version> {
 }
 
 impl<V: Version> Binding<V> {
-    /// The binding, or why F#'s checker refuses it.
+    /// The binding, or why not and its parts back if F#'s checker refuses
+    /// it.
+    #[allow(clippy::type_complexity)]
     pub fn new(
         attributes: Vec<Attribute<V>>,
         is_inline: bool,
         head: BindingHead<V>,
         body: Expr<V>,
-    ) -> Result<Self, DeclRefusal> {
+    ) -> Result<
+        Self,
+        (
+            DeclRefusal,
+            Box<(Vec<Attribute<V>>, bool, BindingHead<V>, Expr<V>)>,
+        ),
+    > {
         if let BindingHead::Pattern(p) = &head
             && may_bind_several(p.pat())
             && may_be_compiled_name(&attributes)
         {
-            return Err(DeclRefusal::RenamesSeveralValues);
+            return Err((
+                DeclRefusal::RenamesSeveralValues,
+                Box::new((attributes, is_inline, head, body)),
+            ));
         }
         Ok(Binding {
             attributes,

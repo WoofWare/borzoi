@@ -629,7 +629,7 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
         head,
         expr(&b.expr)?,
     )
-    .map_err(refused)
+    .map_err(|(why, _)| refused(why))
 }
 
 fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {
