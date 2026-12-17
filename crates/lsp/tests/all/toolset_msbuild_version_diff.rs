@@ -25,6 +25,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv, read_toolset_msbuild_version};
+use borzoi_msbuild::SdkResolveError;
 use borzoi_msbuild::observed::{Observation, Observer};
 use borzoi_spawn::BoundedCommand;
 
@@ -461,7 +462,8 @@ fn an_sdk_running_another_directory_s_dotnet_dll_commits_no_msbuild_version() {
 /// install's, so the build it starts runs SDK 11's MSBuild. Certain implies
 /// exact: the SDK discovery resolves `Microsoft.NET.Sdk` from must be the one
 /// MSBuild runs from (`MSBuildBinPath`), and the `MSBuildVersion` the reader
-/// commits must be the one MSBuild defines.
+/// commits must be the one MSBuild defines. Discovery declines the pick
+/// (#1620), and the reader with it.
 #[test]
 fn a_root_whose_launcher_links_to_another_install_s_commits_only_what_that_install_runs() {
     let (sdk_8_root, real_8, _) = real_sdk_8();
@@ -469,12 +471,14 @@ fn a_root_whose_launcher_links_to_another_install_s_commits_only_what_that_insta
     let tmp = tempfile::TempDir::new().unwrap();
     let tmp_path = host_fs::canonicalize(tmp.path()).expect("canonicalise");
     let root = tmp_path.join("dotnet");
-    host(&root);
     std::fs::create_dir_all(root.join("sdk")).unwrap();
+    // The launcher first: `host` gives the root a launcher of its own only
+    // where it has none.
+    std::os::unix::fs::symlink(other_root.join("dotnet"), root.join("dotnet")).unwrap();
+    host(&root);
     std::os::unix::fs::symlink(&real_8, root.join("sdk").join(real_8.file_name().unwrap()))
         .unwrap();
     std::os::unix::fs::symlink(sdk_8_root.join("shared"), root.join("shared")).unwrap();
-    std::os::unix::fs::symlink(other_root.join("dotnet"), root.join("dotnet")).unwrap();
     let project_dir = tmp_path.join("project");
     std::fs::create_dir_all(&project_dir).unwrap();
     let project = project_dir.join("Demo.fsproj");
@@ -509,4 +513,12 @@ fn a_root_whose_launcher_links_to_another_install_s_commits_only_what_that_insta
         wrong.push(format!("the reader commits {read:?}; MSBuild says {says}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    // Discovery commits no pick for a root whose launcher runs from
+    // elsewhere (#1620), so neither does the reader: pinned, so that a
+    // commit here is seen.
+    assert!(
+        matches!(resolved, Err(SdkResolveError::UnsupportedLayout { .. })),
+        "discovery declines the root's pick: {resolved:?}"
+    );
+    assert_eq!(read, None, "the reader declines with discovery");
 }
