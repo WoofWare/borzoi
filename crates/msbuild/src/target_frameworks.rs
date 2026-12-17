@@ -256,7 +256,7 @@ mod tests {
         /// sidecar for?" onto an MSBuild project's declarations.
         #[test]
         fn join_then_parse_round_trips(
-            tfms in proptest::collection::vec(tfm_strategy(), 1..=6),
+            tfms in proptest::collection::vec(tfm_strategy(), 0..=6),
         ) {
             let joined = tfms.join(";");
             let source = format!(
@@ -381,5 +381,141 @@ mod tests {
             target_frameworks(&p),
             vec!["net10.0".to_string(), "net8.0".to_string()],
         );
+    }
+
+    /// A fragment of a property body: its text as written in the project,
+    /// and the text it decodes to.
+    type Fragment = (&'static str, &'static str);
+
+    /// The pieces a `<TargetFrameworks>` list is cut from, at each boundary
+    /// of the split-decode-trim-filter rule: a bare framework; one padded with
+    /// literal spaces; one padded with escaped space and tab, which survive
+    /// the split and are trimmed only after decoding; an empty segment; and
+    /// segments that are only literal or escaped whitespace, so empty once
+    /// decoded and trimmed.
+    const SEGMENTS: &[Fragment] = &[
+        ("net8.0", "net8.0"),
+        (" net10.0 ", " net10.0 "),
+        ("%20net472%09", " net472\t"),
+        ("", ""),
+        ("%20", " "),
+        (" ", " "),
+    ];
+
+    /// The `<TargetFramework>` bodies, at each boundary of the singular
+    /// fallback: a bare framework; one padded with escaped whitespace; only
+    /// escaped whitespace, and empty, both of which fall through to nothing;
+    /// and a body holding a `;`, which the fallback does not split.
+    const SINGULARS: &[Fragment] = &[
+        ("net9.0", "net9.0"),
+        ("%20net6.0%09", " net6.0\t"),
+        ("%20", " "),
+        ("", ""),
+        ("net5.0;net7.0", "net5.0;net7.0"),
+    ];
+
+    /// The spellings each property name is written in, taken in turn.
+    const PLURAL_NAMES: &[&str] = &["TargetFrameworks", "targetframeworks", "TARGETFRAMEWORKS"];
+    const SINGULAR_NAMES: &[&str] = &["TargetFramework", "TARGETFRAMEWORK", "targetFramework"];
+
+    /// The module's rule, from the decoded bodies: the plural list split on
+    /// `;`, each entry trimmed and the empty ones dropped, when any is left;
+    /// otherwise the trimmed singular when it is not empty; otherwise
+    /// nothing.
+    fn reference(plural: Option<&[Fragment]>, singular: Option<Fragment>) -> Vec<String> {
+        let plural: Vec<String> = plural
+            .into_iter()
+            .flatten()
+            .map(|(_, decoded)| decoded.trim().to_string())
+            .filter(|entry| !entry.is_empty())
+            .collect();
+        if !plural.is_empty() {
+            return plural;
+        }
+        singular
+            .map(|(_, decoded)| decoded.trim())
+            .filter(|singular| !singular.is_empty())
+            .map(|singular| vec![singular.to_string()])
+            .unwrap_or_default()
+    }
+
+    /// Every plural declaration of no to three [`SEGMENTS`] (and none at
+    /// all), with every [`SINGULARS`] body (and none), the plural written
+    /// before the singular and after it, each name in a spelling taken in
+    /// turn: [`target_frameworks`] answers as the [`reference`] does.
+    #[test]
+    fn every_declaration_of_the_boundary_grid_answers_as_the_reference() {
+        let mut plurals: Vec<Option<Vec<Fragment>>> = vec![None, Some(Vec::new())];
+        let mut frontier: Vec<Vec<Fragment>> = vec![Vec::new()];
+        for _ in 0..3 {
+            frontier = frontier
+                .iter()
+                .flat_map(|list| {
+                    SEGMENTS.iter().map(move |segment| {
+                        let mut list = list.clone();
+                        list.push(*segment);
+                        list
+                    })
+                })
+                .collect();
+            plurals.extend(frontier.iter().cloned().map(Some));
+        }
+        let singulars: Vec<Option<Fragment>> = std::iter::once(None)
+            .chain(SINGULARS.iter().copied().map(Some))
+            .collect();
+        let mut case = 0;
+        for plural in &plurals {
+            for singular in &singulars {
+                for plural_first in [true, false] {
+                    let plural_name = PLURAL_NAMES[case % PLURAL_NAMES.len()];
+                    let singular_name = SINGULAR_NAMES[case % SINGULAR_NAMES.len()];
+                    case += 1;
+                    let plural_element = plural.as_ref().map(|segments| {
+                        let body: Vec<&str> = segments.iter().map(|(text, _)| *text).collect();
+                        format!("<{plural_name}>{}</{plural_name}>", body.join(";"))
+                    });
+                    let singular_element = singular
+                        .map(|(text, _)| format!("<{singular_name}>{text}</{singular_name}>"));
+                    let elements: Vec<String> = if plural_first {
+                        [plural_element, singular_element]
+                    } else {
+                        [singular_element, plural_element]
+                    }
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                    let source = format!(
+                        "<Project><PropertyGroup>{}</PropertyGroup></Project>",
+                        elements.concat()
+                    );
+                    assert_eq!(
+                        target_frameworks(&parse(&source)),
+                        reference(plural.as_deref(), *singular),
+                        "{source}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// The name match is ASCII-case-insensitive and no wider: a name whose
+    /// `K` is the Kelvin sign (U+212A), which Unicode lowercases to `k`, is
+    /// not `TargetFramework`. (MSBuild refuses the name, and the walk records
+    /// that rejection, but the property table still holds the write.)
+    #[test]
+    fn a_name_equal_only_under_unicode_case_folding_is_not_recognised() {
+        let p = parse(
+            "<Project><PropertyGroup>\
+             <TargetFramewor\u{212a}>net8.0</TargetFramewor\u{212a}>\
+             </PropertyGroup></Project>",
+        );
+        assert_eq!(
+            p.properties
+                .get("TargetFramewor\u{212a}")
+                .map(String::as_str),
+            Some("net8.0"),
+            "the write reaches the property table"
+        );
+        assert!(target_frameworks(&p).is_empty());
     }
 }
