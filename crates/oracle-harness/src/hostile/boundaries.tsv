@@ -286,6 +286,7 @@ crates/nuget/tests/all/version_diff.rs	not-applicable	its inputs are version str
 crates/nuget/tests/all/version_properties.rs	not-applicable	its inputs are version strings, a grammar no hostile kind describes
 crates/oracle-harness/src/fcs_position.rs	pending	3
 crates/oracle-harness/src/fixture_store/tests.rs	not-applicable	generates trees of fixture paths and contents for the store that names in-repo tests' source fixtures; its callers are the test suites' own literal labels, an in-repo harness run only under our developer and CI environments (AGENTS.md, in-repo tooling), so no hostile name or file-system state is in its domain
+crates/oracle-harness/src/hostile/source.rs	not-applicable	its grids are the source alphabet itself and the boundaries of `Mutation::apply` (no bytes and some, repeat counts, each line end and pair of them), held to a model; the subject splices fixed bytes into a file the harness already has, and the alphabet it tests is the source kind
 crates/oracle-harness/src/manifest.rs	pending	3
 crates/oracle-harness/src/module_tree.rs	pending	3
 crates/oracle-harness/src/msbuild_oracle.rs	not-applicable	its grid holds BuildEnvironment::inherited to keeping each listed name's value verbatim, an in-repo harness's constructor run only under our developer and CI environments, so no hostile environment is in its domain (AGENTS.md, in-repo tooling)
