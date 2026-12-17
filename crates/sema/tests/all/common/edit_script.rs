@@ -32,8 +32,10 @@
 //! the Compile item right before it, rendered from the implementation's
 //! declarations so that the two agree. Its edits hide or expose a
 //! declaration, rotate the order of what it shows, add or remove blank
-//! lines before what it shows, and switch its header between the
-//! implementation's module and another one. A file may extend
+//! lines before what it shows, switch its header between the
+//! implementation's module and another one, and add or drop a trailing
+//! `open`, which changes the names the signature may expose and nothing it
+//! declares ([`Signature::trailing_open`]). A file may extend
 //! `System.String` ([`Decl::Extension`]), and edits add, remove and rename
 //! those members, or swap which of two is static, in the implementation and
 //! so in the signature, or hide and expose them in the signature alone; a
@@ -408,7 +410,19 @@ pub struct Signature {
     /// Whether its header names the implementation's module, `M{uid}`; if
     /// not it is `module S{uid}`, and pairs with nothing.
     pub paired: bool,
+    /// Whether it ends with `open System.Text`, which declares and exposes
+    /// nothing but puts [`SCREENED_NAME`] among the names the signature's
+    /// screen says it may expose: toggling it changes the screen and nothing
+    /// else the signature contributes, which a later file's
+    /// `M{uid}.`[`SCREENED_NAME`] reads ([`gen_body`]).
+    pub trailing_open: bool,
 }
+
+/// The name a signature's trailing `open System.Text`
+/// ([`Signature::trailing_open`]) spells and no generated declaration has:
+/// a later file's `M{uid}.Text` is withheld from every project and assembly
+/// candidate while the signature may expose it.
+pub const SCREENED_NAME: &str = "Text";
 
 impl Signature {
     /// The keys of the declarations of `file` it shows, in the order it
@@ -511,12 +525,18 @@ impl Signature {
             out.push_str(&auto_open(""));
             out
         };
-        match self.header(file) {
+        let mut out = match self.header(file) {
             Header::Module => at_top(format!("module {module}\n")),
             Header::Namespace => in_namespace("Lib"),
             Header::GlobalNamespace => in_namespace("global"),
             Header::Headerless => at_top(String::new()),
+        };
+        // Last, so that no position the signature's declarations record
+        // moves with it.
+        if self.trailing_open {
+            out.push_str(&format!("open System.{SCREENED_NAME}\n"));
         }
+        out
     }
 }
 
@@ -793,9 +813,9 @@ enum Mix {
     /// A file starts in any [`Header`] form, and each has a signature or
     /// not; a file may declare extension members, and a body may call a
     /// method of their names. Three edits in four change what a signature
-    /// shows, the order or position of what it shows, or whether it pairs,
-    /// or add, rename or remove an extension member, or swap which of two is
-    /// static; the rest are
+    /// shows, the order or position of what it shows, whether it pairs or
+    /// whether it ends with an `open`, or add, rename or remove an extension
+    /// member, or swap which of two is static; the rest are
     /// [`Mix::Declarations`]'s. Projects are smaller and scripts longer, as
     /// for [`Mix::Headers`].
     Signatures,
@@ -828,6 +848,7 @@ pub fn generate(nums: Vec<u32>) -> Scenario {
                 rotate: 0,
                 pad: 0,
                 paired: true,
+                trailing_open: false,
             }));
         }
         items.push(Item::Impl(file));
@@ -958,7 +979,10 @@ fn gen_param(t: &mut Tape, earlier: &[Item]) -> Option<u32> {
 /// earlier file declares, `M{file}.absent`, which reads `M{file}` however
 /// that file declares it: as a project module, as the implicit module of a
 /// headerless file, or not at all. Under [`Mix::Signatures`] it may call a
-/// method an extension member may be named ([`Body::ExtCall`]).
+/// method an extension member may be named ([`Body::ExtCall`]), or name
+/// [`SCREENED_NAME`] under an earlier file's module, `M{file}.Text`, which
+/// no file declares and which that file's signature may spell
+/// ([`Signature::trailing_open`]).
 fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
     let targets: Vec<(u32, String)> = files_of(earlier)
         .flat_map(|f| f.value_names().into_iter().map(move |n| (f.uid, n)))
@@ -982,6 +1006,10 @@ fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
         5 if mix == Mix::Headers && !earlier_uids.is_empty() => Body::Ref {
             file: earlier_uids[t.choice(earlier_uids.len())],
             name: "absent".to_string(),
+        },
+        5 if mix == Mix::Signatures && !earlier_uids.is_empty() => Body::Ref {
+            file: earlier_uids[t.choice(earlier_uids.len())],
+            name: SCREENED_NAME.to_string(),
         },
         6 => Body::ExtCall(t.choice(EXT_NAMES.len()) as u32),
         _ => Body::Lit(t.choice(4) as u32),
@@ -1021,10 +1049,10 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         Item::Sig(_) => picked + 1,
     };
     // Arms 0 to 12 are every mix's; 13 to 16, [`Mix::Headers`]'s own; 17 to
-    // 24, [`Mix::Signatures`]'s.
+    // 25, [`Mix::Signatures`]'s.
     let arm = match mix {
         Mix::Headers if t.choice(4) != 0 => 13 + t.choice(4),
-        Mix::Signatures if t.choice(4) != 0 => 17 + t.choice(8),
+        Mix::Signatures if t.choice(4) != 0 => 17 + t.choice(9),
         Mix::Declarations | Mix::Headers | Mix::Signatures => t.choice(13),
     };
     let signatures: Vec<usize> = (0..items.len())
@@ -1202,8 +1230,9 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         // Edit a signature alone: hide a declaration it shows or show one it
         // hides, rotate what it shows (the same declarations in another
         // order), move what it shows (one more or fewer blank line before
-        // it), or pair it with its file or unpair it.
-        17..=20 if !signatures.is_empty() => {
+        // it), pair it with its file or unpair it, or add or drop its
+        // trailing `open` (the same declarations, a different screen).
+        17..=21 if !signatures.is_empty() => {
             let si = signatures[t.choice(signatures.len())];
             let showable: Vec<String> = match &items[si + 1] {
                 Item::Impl(file) => file
@@ -1231,13 +1260,14 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                 }
                 18 => sig.rotate += 1,
                 19 => sig.pad = (sig.pad + 1) % 3,
-                _ => sig.paired = !sig.paired,
+                20 => sig.paired = !sig.paired,
+                _ => sig.trailing_open = !sig.trailing_open,
             }
         }
         // A signature edit in a project with no signature does nothing.
-        17..=20 => {}
+        17..=21 => {}
         // Add an extension member, of a name the file's others do not have.
-        21 => {
+        22 => {
             let f = file_at(items, fi);
             if let Some(extension) = gen_extension(t, names, &f.decls) {
                 f.decls.push(extension);
@@ -1245,7 +1275,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // Rename an extension member to a name the file's others do not
         // have.
-        22 => {
+        23 => {
             let f = file_at(items, fi);
             let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
             let free = free_ext_names(&f.decls);
@@ -1258,7 +1288,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             }
         }
         // Remove an extension member.
-        23 => {
+        24 => {
             let f = file_at(items, fi);
             let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
             if !extensions.is_empty() {
@@ -1268,7 +1298,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // Swap whether two extension members are static, where one is and
         // the other is not: the file's text keeps its tokens.
-        24 => {
+        25 => {
             let f = file_at(items, fi);
             let statics = decl_positions(f, |d| {
                 matches!(

@@ -10,6 +10,6 @@ OwnModuleSimpleNames	survived
 OwnTypeSimpleNames	survived
 PlacedTypes	killed by resolve_incremental_diff
 SigExports	killed by resolve_incremental_diff, infer_incremental_diff
-SigScreen	survived
+SigScreen	killed by resolve_incremental_diff
 UnplacedTypePlaces	survived
 UnplacedTypes	survived
