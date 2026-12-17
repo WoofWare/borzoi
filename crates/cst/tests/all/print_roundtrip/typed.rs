@@ -3299,7 +3299,7 @@ fn every_admitted_alias_checks() {
 fn namespace_values_are_refused_exactly() {
     use borzoi_print::names::EntityPath;
     use borzoi_print::print_impl_file;
-    use borzoi_print::tree::{Namespace, NamespaceName};
+    use borzoi_print::tree::{Namespace, NamespaceName, Sections};
     use borzoi_print::version::DefaultVersion;
     type D = ModuleDecl<DefaultVersion>;
 
@@ -3392,7 +3392,7 @@ fn namespace_values_are_refused_exactly() {
             let shown =
                 Namespace::<DefaultVersion>::new(name, ModuleBody::NonRec(ModuleDecls::default()))
                     .expect("an empty one");
-            let mut printed = print_impl_file(&ImplFile::Namespaces(Vec1::new(shown, Vec::new())));
+            let mut printed = print_impl_file(&ImplFile::Namespaces(Sections::one(shown)));
             if is_rec {
                 printed = printed.replacen("namespace", "namespace rec", 1);
             }
@@ -3420,7 +3420,7 @@ fn namespace_values_are_refused_exactly() {
 fn every_header_name_checks() {
     use borzoi_print::names::EntityPath;
     use borzoi_print::print_impl_file;
-    use borzoi_print::tree::{NamedModule, Namespace, NamespaceName};
+    use borzoi_print::tree::{NamedModule, Namespace, NamespaceName, Sections};
     use borzoi_print::version::DefaultVersion;
 
     let candidates = TYPE_NAMES
@@ -3442,13 +3442,12 @@ fn every_header_name_checks() {
                     name: path.clone(),
                     body: ModuleBody::NonRec(ModuleDecls::default()),
                 }),
-                ImplFile::Namespaces(Vec1::new(
+                ImplFile::Namespaces(Sections::one(
                     Namespace::new(
                         NamespaceName::Named(path),
                         ModuleBody::NonRec(ModuleDecls::default()),
                     )
                     .expect("a namespace"),
-                    Vec::new(),
                 )),
             ]
         })
