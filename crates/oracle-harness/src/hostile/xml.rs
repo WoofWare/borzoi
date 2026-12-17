@@ -280,12 +280,13 @@ mod tests {
     /// element the spelling must have written text (CDATA included) and
     /// empty comments only: another element or a processing instruction is
     /// an error, not something to read the text out of.
-    fn read_back(spelt: &str, place: Place) -> Result<String, String> {
+    fn read_back(spelt: &str, place: Place) -> Result<String, Unread> {
         let document = match place {
             Place::Element => format!("<p>{spelt}</p>"),
             Place::Attribute => format!("<p a=\"{spelt}\"/>"),
         };
-        let parsed = roxmltree::Document::parse(&document).map_err(|e| e.to_string())?;
+        let parsed =
+            roxmltree::Document::parse(&document).map_err(|e| Unread::Malformed(e.to_string()))?;
         let root = parsed.root_element();
         match place {
             Place::Element => {
@@ -296,13 +297,51 @@ mod tests {
                             text.push_str(node.text().unwrap_or_default());
                         }
                         roxmltree::NodeType::Comment if node.text() == Some("") => {}
-                        other => return Err(format!("a {other:?} node in {spelt:?}")),
+                        other => return Err(Unread::NotText(format!("{other:?}"))),
                     }
                 }
                 Ok(text)
             }
             Place::Attribute => Ok(root.attribute("a").unwrap_or_default().to_owned()),
         }
+    }
+
+    /// Why [`read_back`] read no text.
+    #[derive(Debug, PartialEq)]
+    enum Unread {
+        /// The reader refused the document, with its reason.
+        Malformed(String),
+        /// The document parsed, but the element held a node of this kind
+        /// besides text and empty comments.
+        NotText(String),
+    }
+
+    /// The text a run of CDATA sections holds, or `None` if `xml` is not
+    /// one or more sections and nothing else.
+    fn cdata_payload(xml: &str) -> Option<String> {
+        const OPEN: &str = "<![CDATA[";
+        const CLOSE: &str = "]]>";
+        let mut rest = xml;
+        let mut payload = String::new();
+        loop {
+            let section = rest.strip_prefix(OPEN)?;
+            let end = section.find(CLOSE)?;
+            payload.push_str(&section[..end]);
+            rest = &section[end + CLOSE.len()..];
+            if rest.is_empty() {
+                return Some(payload);
+            }
+        }
+    }
+
+    /// `plain` with its tab and line-break references written as the
+    /// characters: what literal whitespace writes. The plain spelling
+    /// writes `&` as `&amp;`, so these are its only references.
+    fn whitespace_refs_raw(plain: &str) -> String {
+        plain
+            .replace("&#9;", "\t")
+            .replace("&#10;", "\n")
+            .replace("&#13;", "\r")
     }
 
     /// `text` with its line ends and tabs made spaces: what is left to
@@ -407,6 +446,18 @@ mod tests {
                 .as_deref(),
             Some("j\t&quot;")
         );
+        assert_eq!(
+            spell("\t a\r\n", How::LiteralWhitespace, Place::Attribute)
+                .map(|s| s.xml)
+                .as_deref(),
+            Some("\t a\r\n")
+        );
+        assert_eq!(
+            spell("", How::Cdata, Place::Element)
+                .map(|s| s.xml)
+                .as_deref(),
+            Some("<![CDATA[]]>")
+        );
         for how in [How::Cdata, How::CommentSplit] {
             assert_eq!(spell("ab", how, Place::Attribute), None, "{how:?}");
         }
@@ -469,13 +520,33 @@ mod tests {
                 if let Ok(plain) = &plain {
                     prop_assert_ne!(&spelt.xml, plain);
                 }
+                // The raw spellings' sources, exactly: CDATA sections whose
+                // payloads are the text, and the plain spelling with only its
+                // whitespace references written raw.
+                match how {
+                    How::Cdata => prop_assert_eq!(
+                        cdata_payload(&spelt.xml),
+                        Some(text.clone()),
+                        "{:?}",
+                        spelt.xml
+                    ),
+                    How::LiteralWhitespace => {
+                        if let Ok(plain) = &plain {
+                            prop_assert_eq!(&spelt.xml, &whitespace_refs_raw(plain));
+                        }
+                    }
+                    _ => {}
+                }
                 prop_assert_eq!(spelt.well_formed, forbidden.is_none(), "{:?} of {:?}", how, text);
                 let read = read_back(&spelt.xml, place);
                 if forbidden.is_some() {
-                    prop_assert!(read.is_err(), "{:?} of {:?} read as {:?}", how, text, read);
+                    prop_assert!(
+                        matches!(read, Err(Unread::Malformed(_))),
+                        "{:?} of {:?} read as {:?}", how, text, read
+                    );
                     continue;
                 }
-                let read = read.unwrap_or_else(|e| panic!("{how:?} of {text:?}: {e}"));
+                let read = read.unwrap_or_else(|e| panic!("{how:?} of {text:?}: {e:?}"));
                 match how {
                     // Written raw, whitespace is the reader's to normalise,
                     // so the source holds it as it is; nothing else may move.
@@ -514,9 +585,10 @@ mod tests {
             }
             let spelt = spelt.unwrap_or_else(|| panic!("{how:?} wrote nothing"));
             assert!(!spelt.well_formed, "{how:?}");
+            let read = read_back(&spelt.xml, Place::Element);
             assert!(
-                read_back(&spelt.xml, Place::Element).is_err(),
-                "{how:?} wrote a forbidden character a conforming reader accepts"
+                matches!(read, Err(Unread::Malformed(_))),
+                "{how:?} wrote a forbidden character a conforming reader accepts: {read:?}"
             );
         }
     }
