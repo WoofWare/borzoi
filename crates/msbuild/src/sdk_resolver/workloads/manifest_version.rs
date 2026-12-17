@@ -262,12 +262,13 @@ mod tests {
     /// that is all digits but for its `-`; all-digit identifiers of one
     /// length differing first and last (`10`, `11`, `19`), of different
     /// lengths, and with a leading zero; letters that are hexadecimal digits
-    /// and that are not, in either case; lists that are prefixes of each
-    /// other, and lists whose first difference and length disagree.
+    /// and that are not, in either case; identifiers of digits and letters
+    /// that start with either; lists that are prefixes of each other, and
+    /// lists whose first difference and length disagree.
     const PRERELEASES: &[&str] = &[
         "", "-", "--", "--1", "-1", "-9", "-10", "-a", "-rc", "-rc-1", "-rc-2", "-rc.1", "-rc.01",
-        "-rc.2", "-rc.10", "-rc.11", "-rc.19", "-rc.a", "-rc.A", "-rc.f", "-rc.g", "-rc.-",
-        "-rc.1.2", "-rc.1.a", "-rc.10.a", "-a.2.0", "-b.1",
+        "-rc.2", "-rc.10", "-rc.11", "-rc.19", "-rc.a", "-rc.A", "-rc.f", "-rc.g", "-rc.G",
+        "-rc.0a", "-rc.a1", "-rc.-", "-rc.1.2", "-rc.1.a", "-rc.10.a", "-a.2.0", "-b.1",
     ];
 
     /// Every ordered pair of [`CORES`] × [`PRERELEASES`], the same name
