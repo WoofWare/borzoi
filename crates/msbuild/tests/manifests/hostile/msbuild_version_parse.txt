@@ -1,0 +1,22 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test msbuild_version_parse_diff
+plain	owed
+value.blank	owed
+value.boolean-spelling	owed
+value.case-folding	owed
+value.item-expression	owed
+value.item-separator	owed
+value.long-value	owed
+value.number-spelling	owed
+value.option	owed
+value.option-after-line-break	owed
+value.overwritten-later	excluded: the sweep reads one string, which no later write puts back
+value.padded	owed
+value.padded-option	owed
+value.path-separator	owed
+value.quoted-argument	owed
+value.reads-the-build	excluded: each value holds a `$(…)`, which the oracle's property body expands and the reader takes as text, so the two sides would grade different inputs (#1227)
+value.response-file	owed
+value.self-set-property	excluded: each value holds a `$(…)`, which the oracle's property body expands and the reader takes as text, so the two sides would grade different inputs (#1227)
+value.version-spelling	owed

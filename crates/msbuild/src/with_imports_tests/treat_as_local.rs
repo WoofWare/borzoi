@@ -156,6 +156,7 @@ fn imported_treat_as_local_unprotects_empty_gate_global_and_imports() {
         &HashMap::new(),
         Some(&resolver),
         None,
+        None,
     )
     .expect("well-formed XML parses");
     assert_eq!(

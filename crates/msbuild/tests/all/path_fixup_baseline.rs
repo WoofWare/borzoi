@@ -161,7 +161,8 @@ fn record_baseline() {
         let file = borzoi_msbuild::ProjectFile::buffer(&project_path, &xml)
             .expect("a project path spelt as its full path");
         let with_imports = common::parse_fsproj_with_imports(&file, &extra, &env, None, globs).ok();
-        let served_reads = parse_fsproj_reads(&file, &extra, &env, None, globs, None, &probe).ok();
+        let served_reads =
+            parse_fsproj_reads(&file, &extra, &env, None, globs, None, None, &probe).ok();
         let pure = borzoi_msbuild::parse_fsproj(&file, &extra, &env).ok();
         // Every generated input, hashed as the sweep's `point_fingerprint`.
         let fingerprint = fnv1a(&format!("{text}\n--\n{meta}\n--\n{env_text}\n--\n{layout}"));
@@ -183,7 +184,7 @@ fn record_baseline() {
         for label in &starts_of[&project] {
             let dir = root.join(label);
             let supplied =
-                parse_fsproj_reads(&file, &extra, &env, None, globs, Some(&dir), &probe).ok();
+                parse_fsproj_reads(&file, &extra, &env, None, globs, None, Some(&dir), &probe).ok();
             push(
                 &format!("s:{label}"),
                 supplied

@@ -454,6 +454,9 @@ fn compare_project(project: &Path, host: &DotnetHost) -> ProjectReport {
         |name: &str, observer: &borzoi_msbuild::observed::Observer| sdk.resolve(name, observer);
     let mut extra_properties = HashMap::new();
     extra_properties.insert("DISABLE_ARCADE".to_string(), "true".to_string());
+    // No toolset reader: `MSBuildVersion` stays undefined here, though the
+    // LSP seeds it, so a value gated on it declines in this comparison where
+    // the LSP commits it. Declined (#1299).
     let (parsed, costs) = borzoi_msbuild::test_support::with_refusal_census(|| {
         parse_fsproj_with_imports_costed(
             &borzoi_msbuild::ProjectFile::buffer(&fsproj, &source)

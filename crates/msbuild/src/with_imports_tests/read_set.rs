@@ -539,6 +539,7 @@ fn sweep_symlinked_exists(target_exists: bool) {
             &HashMap::new(),
             None,
             None,
+            None,
         )
         .expect("well-formed XML parses")
     };
@@ -826,6 +827,7 @@ fn the_sweep_writes_only_under_its_root() {
             &HashMap::new(),
             None,
             None,
+            None,
         )
         .expect("well-formed XML parses")
     };
@@ -889,6 +891,7 @@ fn the_sweep_keeps_permissions() {
                 .expect("a project path spelt as its full path"),
             &HashMap::new(),
             &HashMap::new(),
+            None,
             None,
             None,
         )

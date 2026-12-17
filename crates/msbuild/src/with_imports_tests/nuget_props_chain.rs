@@ -677,6 +677,7 @@ fn global_toolset_property_is_not_clobbered_by_seeding() {
         &HashMap::new(),
         Some(&resolver),
         None,
+        None,
     )
     .expect("well-formed XML parses");
     assert_eq!(

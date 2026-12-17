@@ -1303,6 +1303,7 @@ fn end_to_end_resolver_splices_sdk_imports() {
         &HashMap::new(),
         Some(&resolver),
         None,
+        None,
     )
     .unwrap();
 
@@ -1363,6 +1364,7 @@ fn end_to_end_resolver_splices_variant_sdk() {
         &HashMap::new(),
         Some(&resolver),
         None,
+        None,
     )
     .unwrap();
 
@@ -1409,6 +1411,7 @@ fn end_to_end_resolver_missing_sdk_yields_sdk_not_found() {
         &HashMap::new(),
         &HashMap::new(),
         Some(&resolver),
+        None,
         None,
     )
     .unwrap();
@@ -1543,6 +1546,7 @@ fn end_to_end_resolver_version_not_satisfied_surfaces_in_diagnostic() {
         &HashMap::new(),
         &HashMap::new(),
         Some(&resolver),
+        None,
         None,
     )
     .unwrap();
@@ -2157,6 +2161,7 @@ fn end_to_end_per_import_pin_resolves_from_nuget() {
         &HashMap::new(),
         &HashMap::new(),
         Some(&resolver),
+        None,
         None,
     )
     .unwrap();

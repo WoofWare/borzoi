@@ -118,6 +118,7 @@ fn a_pre_body_target_framework_read_is_trusted_whatever_the_body_writes() {
                 &HashMap::new(),
                 Some(&resolver),
                 None,
+                None,
             )
             .expect("well-formed XML parses");
             let context = format!(
@@ -180,6 +181,7 @@ fn a_pre_body_target_framework_read_after_hidden_content_is_not_trusted() {
         &HashMap::new(),
         &HashMap::new(),
         Some(&resolver),
+        None,
         None,
     )
     .expect("well-formed XML parses");
