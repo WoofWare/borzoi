@@ -1153,6 +1153,65 @@ mod tests {
         parser_parked_on_a_virtual().bump_into(SyntaxKind::IDENT_TOK);
     }
 
+    /// A parser over `a` whose filtered cursor is on `entry`, followed by the
+    /// real `a`.
+    #[cfg(debug_assertions)]
+    fn parser_parked_on(entry: Result<FilteredToken<'static>, LexError>) -> Parser<'static> {
+        let mut parser = Parser::new(
+            "a",
+            lex_full_trivia("a", &HashSet::new()).tokens,
+            FilteredTokens::from_items(
+                "a",
+                [
+                    (entry, 0..1),
+                    (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
+                ],
+            ),
+        );
+        parser.builder.start_node(SyntaxKind::IMPL_FILE);
+        parser
+    }
+
+    /// The message `bump_into` panics with, stamping `kind` onto `entry`.
+    #[cfg(debug_assertions)]
+    fn bump_panic(entry: Result<FilteredToken<'static>, LexError>, kind: SyntaxKind) -> String {
+        let panic = borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+            parser_parked_on(entry).bump_into(kind)
+        })
+        .expect_err("bump_into panics");
+        *panic
+            .downcast::<String>()
+            .expect("a formatted panic message")
+    }
+
+    /// Through `bump_into`, a real kind stamped onto any virtual panics, the
+    /// high-precedence application markers and the relabelled keywords as
+    /// much as the layout virtuals.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn stamping_a_real_kind_onto_any_virtual_panics_in_a_debug_build() {
+        for &v in VIRTUALS {
+            let message = bump_panic(Ok(FilteredToken::Virtual(v)), SyntaxKind::IDENT_TOK);
+            let expected =
+                format!("bump_into stamped IDENT_TOK onto the layout virtual {v:?}, from ");
+            assert!(message.starts_with(&expected), "{v:?}: {message}");
+        }
+    }
+
+    /// Through `bump_into`, either marker kind stamped onto a real token
+    /// panics.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn stamping_a_marker_kind_onto_a_real_token_panics_in_a_debug_build() {
+        for (_, marker) in MARKERS {
+            let message = bump_panic(Ok(FilteredToken::Raw(Token::Ident("a"))), marker);
+            let expected = format!(
+                "bump_into stamped the marker kind {marker:?} onto the real token Ident(\"a\"), from "
+            );
+            assert!(message.starts_with(&expected), "{marker:?}: {message}");
+        }
+    }
+
     #[test]
     #[cfg(not(debug_assertions))]
     fn stamping_a_real_kind_onto_a_virtual_is_an_error_in_a_release_build() {
