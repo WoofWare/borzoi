@@ -1,6 +1,6 @@
-//! Which arguments a constructor pattern takes before its last F# does not
-//! read as an expression (FS0723, "Invalid argument to parameterized pattern
-//! label"), and how many of them the tree builds ([`ExprArg`]).
+//! The tree's refusal of an argument a constructor pattern takes before its
+//! last that F# does not read as an expression (FS0723, "Invalid argument to
+//! parameterized pattern label"; [`ExprArg`]), held by two properties.
 //!
 //! FCS parses each argument of a constructor pattern as a pattern. Where the
 //! constructor is an active pattern, it reads each argument but the last as
@@ -9,49 +9,51 @@
 //! and the conversion refuses a pattern with no reading as an expression. A
 //! constructor pattern of two arguments or more is an active pattern's
 //! wherever FCS accepts it ([`only_an_active_pattern_takes_two_arguments`],
-//! which pins two arguments and three), so FCS refuses such an argument
-//! whatever is in scope.
+//! which pins two arguments and three over a table of what the name
+//! resolves to), so FCS refuses such an argument whichever of those is in
+//! scope.
 //!
 //! The cells are [`Shape`]s: a model of the tree's patterns that holds any
 //! pattern as any argument, whatever the tree's constructors take.
 //!
-//! * **The reference reads as FCS does, on the domain [`cells`].**
-//!   [`unconverted`] transcribes the conversion, and [`refused`] says where
-//!   FCS applies it: to each argument but the last of a constructor pattern,
-//!   wherever the pattern sits in a pattern. In the domain an active pattern
-//!   of the prelude, `Ap` or `Ap2`, takes its expressions from: every shape
-//!   of up to [`ENUMERATED_SIZE`] nodes; every kind of pattern ([`sample`])
-//!   under up to [`NESTING`] of the places a converted pattern holds another
-//!   ([`converting_slots`]); and the active pattern sits under up to
-//!   [`CONTEXT_DEPTH`] of the places a pattern holds another ([`steps`]),
-//!   where the pattern around it is well typed and binds as F# requires
-//!   ([`is_context`], which leaves out only patterns FCS refuses for a
-//!   reason of their own), and at every site of a pattern the tree has
-//!   ([`sites`]). A shape FCS converts must be an expression [`expr_type`]
-//!   types over the prelude's names, which are fewer than F# types; one it
-//!   refuses is any at all. FCS must report FS0723 and nothing else exactly
-//!   when the reference refuses. Each rule of the reference ([`Rules`]),
-//!   changed, misreads some cell. The cells are checked at the default
-//!   version, and those of [`EVERY_VERSION_GROUPS`] at every version the
-//!   tree targets that reads their syntax. Each shape is printed by
+//! * **The tree refuses what the reference refuses.** [`unconverted`]
+//!   transcribes the conversion, and [`refused`] says where FCS applies it:
+//!   to each argument but the last of a constructor pattern, wherever the
+//!   pattern sits in a pattern. Building a shape through the tree's
+//!   constructors ([`build`]) must fail exactly when the reference refuses
+//!   it, and otherwise hold the shape as given ([`shape_of`]), on every
+//!   shape of up to [`TREE_SIZE`] nodes over [`compose`]'s alphabet, every
+//!   kind of pattern under up to [`TREE_NESTING`] of the places a pattern
+//!   holds another ([`slots`]), as an active pattern's argument and alone,
+//!   each counted once and pinned by the kind the conversion refuses, and
+//!   generated shapes ([`shape`]). No FCS is involved.
+//! * **The reference reads as FCS does, on the domain [`cells`].** There an
+//!   active pattern of the prelude, `Ap` or `Ap2`, takes its expressions
+//!   from: every shape of up to [`ENUMERATED_SIZE`] nodes; every kind of
+//!   pattern ([`sample`]) under up to [`NESTING`] of the places a converted
+//!   pattern holds another ([`converting_slots`]); and the active pattern
+//!   sits under up to [`CONTEXT_DEPTH`] of the places a pattern holds
+//!   another ([`steps`]), where the pattern around it is well typed and
+//!   binds as F# requires ([`is_context`], which leaves out only patterns
+//!   FCS refuses for a reason of their own), and at every site of a pattern
+//!   the tree has ([`sites`]). A shape FCS converts must be an expression
+//!   [`expr_type`] types over the prelude's names, which are fewer than F#
+//!   types; one it refuses is any at all. FCS must report FS0723 and nothing
+//!   else exactly when the reference refuses, and the tree must decline the
+//!   cell as
+//!   [`NOT_AN_EXPRESSION`] exactly then. Each rule of the reference
+//!   ([`Rules`]), changed, misreads some cell. The cells are checked at the
+//!   default version, and those of [`EVERY_VERSION_GROUPS`] at every version
+//!   the tree targets that reads their syntax. Each shape is printed by
 //!   [`render`], whose text must lower to a pattern holding the shape
-//!   ([`shape_of`]).
-//! * **The tree builds every shape, those the reference refuses among them**
-//!   (#1454): it takes any pattern as any argument and holds it as given
-//!   ([`build`], read back by [`shape_of`]), and lowers every cell.
-//!   [`the_tree_builds_what_the_reference_refuses`] pins how many shapes the
-//!   reference refuses, by the kind of the pattern the conversion refuses,
-//!   on every shape of up to [`TREE_SIZE`] nodes over [`compose`]'s alphabet
-//!   and every kind of pattern under up to [`TREE_NESTING`] of the places a
-//!   pattern holds another ([`slots`]), as an active pattern's argument and
-//!   alone. Each of the two counts a shape once, and a small shape is in
-//!   both. No FCS is involved.
+//!   ([`shape_of`]) where the tree builds it, and decline so where it does
+//!   not.
 //!
 //! The last argument of a constructor pattern is a pattern to the tree. FCS
 //! reads it as an expression where the constructor is an active pattern
 //! that matches nothing after its expressions, or `nameof`, which is name
-//! resolution's business (#1449): FCS refuses `Eq { a = x; b = y }` of such
-//! an `Eq` and accepts it of a union case
+//! resolution's business (#1449): the tree admits `Eq { a = x; b = y }`,
+//! which FCS refuses of such an `Eq` and accepts of a union case
 //! ([`an_only_argument_is_a_pattern_unless_the_name_says_otherwise`]).
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,9 +62,10 @@ use borzoi_print::names::{Ident, LongIdent, VarName};
 use borzoi_print::tree::{AliasPat, AsAlias, Const, ExprArg, Pat, Type};
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{DefaultVersion, LanguageFeature, LanguageVersion, Version};
+use proptest::prelude::*;
 
 use super::binds_once;
-use super::lower::{Decline, lone_binding_pattern};
+use super::lower::{Decline, NOT_AN_EXPRESSION, lone_binding_pattern};
 use crate::common::normalised_ast::normalise_parse;
 use crate::common::par_map;
 
@@ -335,53 +338,68 @@ fn path(text: &str) -> LongIdent {
     LongIdent(Vec1::from_vec(text.split('.').map(id).collect()).expect("a segment"))
 }
 
-/// `s` built through the tree's constructors.
-fn build(s: &Shape) -> P {
-    let all = |ps: &[Shape]| ps.iter().map(build).collect::<Vec<P>>();
-    let boxed = |p: &Shape| Box::new(build(p));
-    match s {
+/// `s` built through the tree's constructors, or the argument
+/// [`ExprArg::new`] refuses.
+fn build(s: &Shape) -> Result<P, Box<P>> {
+    let all = |ps: &[Shape]| ps.iter().map(build).collect::<Result<Vec<P>, _>>();
+    let boxed = |p: &Shape| build(p).map(Box::new);
+    Ok(match s {
         Shape::Wildcard => Pat::Wildcard,
         Shape::Name(n) => Pat::Name(path(n)),
         Shape::Ctor(head, args) => {
             let (last, exprs) = args.split_last().expect("an argument");
+            let exprs = exprs
+                .iter()
+                .map(|e| {
+                    let e = build(e)?;
+                    ExprArg::new(e.clone()).inspect_err(|back| {
+                        assert_eq!(**back, e, "the tree hands back another pattern");
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
             Pat::Ctor {
                 name: path(head),
-                exprs: exprs.iter().map(|e| ExprArg::new(build(e))).collect(),
-                last: boxed(last),
+                exprs,
+                last: boxed(last)?,
             }
         }
         Shape::Const => Pat::Const(Const::Int32(1)),
         Shape::Null => Pat::Null,
-        Shape::Tuple(ps) => Pat::Tuple(Vec2::from_vec(all(ps)).expect("two")),
-        Shape::List(ps) => Pat::List(all(ps)),
-        Shape::Array(ps) => Pat::Array(all(ps)),
+        Shape::Tuple(ps) => Pat::Tuple(Vec2::from_vec(all(ps)?).expect("two")),
+        Shape::List(ps) => Pat::List(all(ps)?),
+        Shape::Array(ps) => Pat::Array(all(ps)?),
         Shape::Cons(head, tail) => Pat::Cons {
-            head: boxed(head),
-            tail: boxed(tail),
+            head: boxed(head)?,
+            tail: boxed(tail)?,
         },
         Shape::Typed(p) => Pat::Typed {
-            pat: boxed(p),
+            pat: boxed(p)?,
             ty: Type::Anon,
         },
         Shape::AsVar(p) => Pat::As {
-            pat: boxed(p),
+            pat: boxed(p)?,
             alias: AsAlias::Var(VarName::new(id("v")).expect("a variable")),
         },
         Shape::AsPat(p, q) => Pat::As {
-            pat: boxed(p),
+            pat: boxed(p)?,
             alias: AsAlias::Pat(
-                AliasPat::new(binds_once::alias_gate(), build(q))
+                AliasPat::new(binds_once::alias_gate(), build(q)?)
                     .expect("an alias the tree admits"),
             ),
         },
-        Shape::Or(l, r) => Pat::Or(boxed(l), boxed(r)),
-        Shape::Ands(ps) => Pat::Ands(Vec2::from_vec(all(ps)).expect("two")),
+        Shape::Or(l, r) => Pat::Or(boxed(l)?, boxed(r)?),
+        Shape::Ands(ps) => Pat::Ands(Vec2::from_vec(all(ps)?).expect("two")),
         Shape::Record(fields) => Pat::Record(
-            Vec1::from_vec(fields.iter().map(|(f, p)| (path(f), build(p))).collect())
-                .expect("a field"),
+            Vec1::from_vec(
+                fields
+                    .iter()
+                    .map(|(f, p)| Ok((path(f), build(p)?)))
+                    .collect::<Result<Vec<_>, Box<P>>>()?,
+            )
+            .expect("a field"),
         ),
         Shape::IsInst => Pat::IsInst(Type::Name(path("int"))),
-    }
+    })
 }
 
 /// Every name a shape spells: a pattern's, a constructor's and a record
@@ -699,23 +717,40 @@ fn for_each_nesting(
     }
 }
 
-/// The largest shape the tree's side is counted on.
+/// The largest shape the tree is held to the reference on.
 const TREE_SIZE: usize = 5;
-/// The most places nested around each kind of pattern the tree's side is
-/// counted on.
+/// The most places nested around each kind of pattern the tree is held to
+/// the reference on.
 const TREE_NESTING: usize = 3;
 
-/// The tree builds every shape, holding the pattern it was given in each
-/// argument ([`shape_of`] reads the shape back), and of those the reference
-/// refuses, as many as are pinned here by the kind of the first pattern the
-/// conversion refuses (`None`: a shape the reference admits). The counts are
-/// of distinct shapes: the enumeration draws each once, and the nestings draw
-/// some shapes in several ways.
+/// Whether the tree builds `s`, checked against `expected`, the kind of
+/// pattern the reference refuses in it; a failure's description otherwise.
+fn tree_agrees(s: &Shape, expected: Option<Kind>) -> Result<bool, String> {
+    match (build(s), expected) {
+        (Ok(p), Some(kind)) => Err(format!(
+            "built, the reference refuses a pattern of kind {kind:?}: {p:?}"
+        )),
+        (Err(e), None) => Err(format!("refuses {e:?}, the reference admits: {s:?}")),
+        (Ok(p), None) if shape_of(&p) != *s => Err(format!("{s:?} built as {p:?}")),
+        (Ok(_), None) => Ok(true),
+        (Err(_), Some(_)) => Ok(false),
+    }
+}
+
+/// The tree builds a shape exactly when the reference admits it, holding the
+/// pattern it was given in each argument ([`shape_of`] reads the shape back).
+/// The shapes are pinned by the kind of the first pattern the conversion
+/// refuses (`None`: a shape the reference admits) and by whether the tree
+/// builds them: it builds every shape the reference admits and none it
+/// refuses. The counts are of distinct shapes: the enumeration draws each
+/// once, and the nestings draw some shapes in several ways.
 #[test]
-fn the_tree_builds_what_the_reference_refuses() {
+fn the_tree_refuses_what_the_reference_refuses() {
     let fcs_rules = fcs_rules();
-    // (how the shapes are drawn, the kind the conversion refuses) -> shapes.
-    let mut census: BTreeMap<(&str, Option<Kind>), usize> = BTreeMap::new();
+    let mut failures = Vec::new();
+    // (how the shapes are drawn, the kind the conversion refuses, whether
+    // the tree builds it) -> shapes.
+    let mut census: BTreeMap<(&str, Option<Kind>, bool), usize> = BTreeMap::new();
     // Each way of drawing counts a shape once: `check` says whether `s` is
     // new to its way.
     let mut seen: BTreeSet<(&str, Shape)> = BTreeSet::new();
@@ -723,9 +758,11 @@ fn the_tree_builds_what_the_reference_refuses() {
         if !seen.insert((drawn, s.clone())) {
             return false;
         }
-        let built = build(s);
-        assert_eq!(&shape_of(&built), s, "built as {built:?}");
-        *census.entry((drawn, refused(s, &fcs_rules))).or_default() += 1;
+        let kind = refused(s, &fcs_rules);
+        match tree_agrees(s, kind) {
+            Ok(built) => *census.entry((drawn, kind, built)).or_default() += 1,
+            Err(why) => failures.push(why),
+        }
         true
     };
     for_each_up_to(TREE_SIZE, &mut |s| {
@@ -750,26 +787,78 @@ fn the_tree_builds_what_the_reference_refuses() {
             );
         }
     }
-    eprintln!("(drawn, the kind the conversion refuses) -> shapes the tree builds: {census:#?}");
-    let pinned: BTreeMap<(&str, Option<Kind>), usize> = BTreeMap::from([
-        (("enumerated", None), 255_064),
-        (("enumerated", Some(Kind::Wildcard)), 10_112),
-        (("enumerated", Some(Kind::Cons)), 1_024),
-        (("enumerated", Some(Kind::As)), 4_736),
-        (("enumerated", Some(Kind::Or)), 1_024),
-        (("enumerated", Some(Kind::Ands)), 1_024),
-        (("enumerated", Some(Kind::Record)), 4_864),
-        (("enumerated", Some(Kind::IsInst)), 10_112),
-        (("nested", None), 183_513),
-        (("nested", Some(Kind::Wildcard)), 39_304),
-        (("nested", Some(Kind::Cons)), 40_647),
-        (("nested", Some(Kind::As)), 48_216),
-        (("nested", Some(Kind::Or)), 40_647),
-        (("nested", Some(Kind::Ands)), 40_647),
-        (("nested", Some(Kind::Record)), 38_964),
-        (("nested", Some(Kind::IsInst)), 2_184),
+    assert!(failures.is_empty(), "{}", binds_once::report(&failures));
+    eprintln!(
+        "(drawn, the kind the conversion refuses, the tree builds it) -> shapes: {census:#?}"
+    );
+    let pinned: BTreeMap<(&str, Option<Kind>, bool), usize> = BTreeMap::from([
+        (("enumerated", None, true), 255_064),
+        (("enumerated", Some(Kind::Wildcard), false), 10_112),
+        (("enumerated", Some(Kind::Cons), false), 1_024),
+        (("enumerated", Some(Kind::As), false), 4_736),
+        (("enumerated", Some(Kind::Or), false), 1_024),
+        (("enumerated", Some(Kind::Ands), false), 1_024),
+        (("enumerated", Some(Kind::Record), false), 4_864),
+        (("enumerated", Some(Kind::IsInst), false), 10_112),
+        (("nested", None, true), 183_513),
+        (("nested", Some(Kind::Wildcard), false), 39_304),
+        (("nested", Some(Kind::Cons), false), 40_647),
+        (("nested", Some(Kind::As), false), 48_216),
+        (("nested", Some(Kind::Or), false), 40_647),
+        (("nested", Some(Kind::Ands), false), 40_647),
+        (("nested", Some(Kind::Record), false), 38_964),
+        (("nested", Some(Kind::IsInst), false), 2_184),
     ]);
     assert_eq!(census, pinned);
+}
+
+/// A shape: any of the tree's kinds of pattern over any, to a depth.
+fn shape() -> BoxedStrategy<Shape> {
+    let leaf = prop::sample::select(leaves());
+    leaf.prop_recursive(5, 48, 3, |inner| {
+        let b = inner.clone().prop_map(Box::new);
+        let some = |n| prop::collection::vec(inner.clone(), n);
+        prop_oneof![
+            (
+                prop::sample::select(vec!["One", "Ap", "Ap2", "add"]),
+                some(1..=3)
+            )
+                .prop_map(|(head, args)| Shape::Ctor(head, args)),
+            some(2..=3).prop_map(Shape::Tuple),
+            some(0..=2).prop_map(Shape::List),
+            some(0..=2).prop_map(Shape::Array),
+            (b.clone(), b.clone()).prop_map(|(h, t)| Shape::Cons(h, t)),
+            b.clone().prop_map(Shape::Typed),
+            b.clone().prop_map(Shape::AsVar),
+            (b.clone(), b.clone())
+                .prop_filter("an alias that is a variable", |(_, q)| is_alias(q))
+                .prop_map(|(p, q)| Shape::AsPat(p, q)),
+            (b.clone(), b.clone()).prop_map(|(l, r)| Shape::Or(l, r)),
+            some(2..=3).prop_map(Shape::Ands),
+            (inner.clone(), prop::option::of(inner.clone())).prop_map(|(p, q)| {
+                Shape::Record(
+                    std::iter::once(("a", p))
+                        .chain(q.map(|q| ("b", q)))
+                        .collect(),
+                )
+            }),
+        ]
+    })
+    .boxed()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 4096,
+        ..ProptestConfig::default()
+    })]
+
+    #[test]
+    fn generated_shapes_are_refused_as_the_reference_refuses(s in shape()) {
+        if let Err(why) = tree_agrees(&s, refused(&s, &fcs_rules())) {
+            prop_assert!(false, "{}", why);
+        }
+    }
 }
 
 /// A type of the domain's expressions.
@@ -1112,15 +1201,19 @@ fn lowered(s: &Shape) -> Result<P, Decline> {
 const LOWERED_SIZE: usize = 4;
 
 /// [`render`]'s text for a shape lowers to a pattern holding that shape
-/// ([`shape_of`]), so a cell's text is its shape's.
+/// ([`shape_of`]), so a cell's text is its shape's, where the tree builds
+/// the shape; where it refuses it, the text declines as
+/// [`NOT_AN_EXPRESSION`].
 #[test]
 fn every_shape_lowers_to_itself() {
     let mut failures = Vec::new();
-    let mut shapes = 0usize;
+    // Whether the tree builds it -> shapes.
+    let mut census: BTreeMap<bool, usize> = BTreeMap::new();
     let mut check = |s: &Shape| {
-        shapes += 1;
         let lowered = lowered(s);
-        if lowered.as_ref().map(shape_of) != Ok(s.clone()) {
+        let expected = build(s).map(|_| s.clone()).map_err(|_| NOT_AN_EXPRESSION);
+        *census.entry(expected.is_ok()).or_default() += 1;
+        if lowered.as_ref().map(shape_of).map_err(|d| *d) != expected {
             failures.push(format!("{}: lowers to {lowered:?}", render(s)));
         }
     };
@@ -1129,7 +1222,12 @@ fn every_shape_lowers_to_itself() {
         check(&cell.pat);
     }
     assert!(failures.is_empty(), "{}", binds_once::report(&failures));
-    assert!(shapes > 0, "no shape");
+    for built in [true, false] {
+        assert!(
+            census.get(&built).copied().unwrap_or(0) > 0,
+            "no shape the tree builds: {built}: {census:?}"
+        );
+    }
 }
 
 #[test]
@@ -1161,16 +1259,16 @@ fn the_reference_reads_as_fcs_on_the_domain() {
             let fcs = !codes.is_empty();
             *census.entry((cell.group, cell.site, fcs)).or_default() += 1;
             let reference = refused(&cell.pat, &fcs_rules).is_some();
+            let verdict = binds_once::tree_verdict(&text).err();
+            let expected = reference.then_some(NOT_AN_EXPRESSION);
             if reference != fcs {
                 failures.push(format!(
                     "{}, {}: the reference refuses: {reference}, FCS reports {codes:?}: {text}",
                     cell.group, cell.site
                 ));
-            } else if let Err(decline) = binds_once::tree_verdict(&text) {
-                // The tree lowers every cell, those FCS refuses among them
-                // (#1454).
+            } else if verdict != expected {
                 failures.push(format!(
-                    "{}, {}: declines as {decline:?}: {text}",
+                    "{}, {}: declines as {verdict:?}, not {expected:?}: {text}",
                     cell.group, cell.site
                 ));
             }
@@ -1352,44 +1450,89 @@ fn the_reference_reads_as_fcs_at_every_version() {
 }
 
 /// A constructor pattern of two arguments or of three is an active
-/// pattern's wherever FCS accepts it: FCS refuses one whose name resolves to
-/// a union case, an exception, a literal, an active pattern of several
-/// cases, a type or nothing, for a reason of its own. With `_` before the
-/// last argument FCS refuses every one, and one it otherwise accepts for
-/// that alone (FS0723). So an argument before the last is an active
-/// pattern's expression whatever is in scope.
+/// pattern's wherever FCS accepts it, and an active pattern is one wherever
+/// it is bound: in a module, as a parameter (which takes as many expressions
+/// as it is given) or by a `let` in a body. FCS refuses one whose name
+/// resolves to a union case, an exception, a literal of F#'s or a .NET
+/// field that is one (an enumeration's among them), a static field that is
+/// none, a value by its path in a module, an active pattern of several
+/// cases, a type or nothing (no name of a pattern is a record's field, a
+/// value in scope, a static property, a method or `nameof`), for a reason
+/// of its own. With `_` before the last argument FCS refuses every one, and
+/// one it otherwise accepts for that alone (FS0723). So an argument before
+/// the last is an active pattern's expression whichever of these its name
+/// resolves to, and the tree, which builds each of them with names for
+/// arguments, builds none with `_` before the last.
 #[test]
 fn only_an_active_pattern_takes_two_arguments() {
-    // A name, and FCS's codes for it applied to `x _` and to `x y _`.
-    let heads: [(&str, &[i64], &[i64]); 14] = [
-        ("Ap", &[], &[3868]),
-        ("Ap2", &[], &[]),
-        ("Part", &[], &[3868]),
-        ("Eq", &[], &[3868]),
-        ("One", &[726], &[726]),
-        ("Two", &[727], &[727]),
-        ("A", &[725], &[725]),
-        ("Ex", &[726], &[726]),
-        ("Ex2", &[727], &[727]),
-        ("Lit", &[3191], &[3191]),
-        ("Even", &[3868], &[3868]),
-        ("System.String", &[730], &[730]),
-        ("z", &[39], &[39]),
-        ("Zed", &[39], &[39]),
+    /// Where a head's name is bound: in the preludes, as a parameter of the
+    /// cell's function, or by a `let` in its body.
+    #[derive(Clone, Copy)]
+    enum Bound {
+        Prelude,
+        Parameter,
+        Local,
+    }
+    use Bound::{Local, Parameter, Prelude};
+    // A name, where it is bound, and FCS's codes for it applied to `x _` and
+    // to `x y _`.
+    let heads: [(&str, Bound, &[i64], &[i64]); 25] = [
+        ("Ap", Prelude, &[], &[3868]),
+        ("Ap2", Prelude, &[], &[]),
+        ("Part", Prelude, &[], &[3868]),
+        ("Eq", Prelude, &[], &[3868]),
+        ("P", Parameter, &[], &[]),
+        ("L", Local, &[], &[3868]),
+        ("One", Prelude, &[726], &[726]),
+        ("Two", Prelude, &[727], &[727]),
+        ("A", Prelude, &[725], &[725]),
+        ("Ex", Prelude, &[726], &[726]),
+        ("Ex2", Prelude, &[727], &[727]),
+        ("Lit", Prelude, &[3191], &[3191]),
+        ("System.Int32.MaxValue", Prelude, &[3191], &[3191]),
+        ("System.String.Empty", Prelude, &[729], &[729]),
+        ("a", Prelude, &[39], &[39]),
+        ("y", Prelude, &[39], &[39]),
+        ("N.v", Prelude, &[689], &[689]),
+        ("System.Environment.NewLine", Prelude, &[39], &[39]),
+        ("System.Console.WriteLine", Prelude, &[39], &[39]),
+        ("System.DayOfWeek.Monday", Prelude, &[3191], &[3191]),
+        ("nameof", Prelude, &[39], &[39]),
+        ("Even", Prelude, &[3868], &[3868]),
+        ("System.String", Prelude, &[730], &[730]),
+        ("z", Prelude, &[39], &[39]),
+        ("Zed", Prelude, &[39], &[39]),
     ];
+    // Whether the tree builds `head` applied to `args`, each `_` or a name.
+    let tree_takes = |head: &'static str, args: &str| {
+        let args = args.split(' ').map(|a| match a {
+            "_" => Shape::Wildcard,
+            "x" => Shape::Name("x"),
+            "y" => Shape::Name("y"),
+            other => unreachable!("an argument {other}"),
+        });
+        build(&Shape::Ctor(head, args.collect())).is_ok()
+    };
     // Arguments that are names, and the same with `_` before the last.
     let arguments: [(&str, &[&str]); 2] = [("x _", &["_ _"]), ("x y _", &["_ y _", "x _ _"])];
     let per_head: usize = arguments.iter().map(|(_, ws)| 1 + ws.len()).sum();
-    let text = |head: &str, args: &str| {
-        format!("let {{g}} () = match failwith \"\" with ({head} {args}) -> 0")
+    let text = |head: &str, bound: Bound, args: &str| {
+        let matched = format!("match failwith \"\" with ({head} {args}) -> 0");
+        match bound {
+            Prelude => format!("let {{g}} () = {matched}"),
+            Parameter => format!("let {{g}} (|{head}|) = {matched}"),
+            Local => {
+                format!("let {{g}} () =\n    let (|{head}|) (e : 'e) (v : 'v) = v\n    {matched}")
+            }
+        }
     };
     let texts: Vec<String> = heads
         .iter()
-        .flat_map(|(head, ..)| {
+        .flat_map(|(head, bound, ..)| {
             arguments
                 .iter()
                 .flat_map(|(names, wildcards)| std::iter::once(names).chain(*wildcards))
-                .map(|args| text(head, args))
+                .map(|args| text(head, *bound, args))
         })
         .collect();
     let versions = LanguageVersion::NUMBERED
@@ -1399,14 +1542,16 @@ fn only_an_active_pattern_takes_two_arguments() {
     for v in versions {
         let codes = fcs_codes_at(&texts, v);
         assert_eq!(codes.len(), heads.len() * per_head);
-        for ((head, two, three), codes) in heads.iter().zip(codes.chunks(per_head)) {
+        for ((head, _, two, three), codes) in heads.iter().zip(codes.chunks(per_head)) {
             let mut codes = codes.iter();
             for ((names, wildcards), expected) in arguments.iter().zip([two, three]) {
                 let taking_names = codes.next().expect("a cell");
                 if taking_names != expected {
                     failures.push(format!("{v}: {head} {names}: {taking_names:?}"));
                 }
+                assert!(tree_takes(head, names), "{head} {names}");
                 for args in *wildcards {
+                    assert!(!tree_takes(head, args), "{head} {args}");
                     let taking_wildcard = codes.next().expect("a cell");
                     let refused = if expected.is_empty() {
                         taking_wildcard == &[723]
@@ -1428,7 +1573,7 @@ fn only_an_active_pattern_takes_two_arguments() {
 /// nothing after its expressions, or `nameof`: FCS refuses `Eq { a = x; b =
 /// y }`, `Part _` and `nameof _` (FS0723), and accepts `One { a = x; b = y
 /// }` and `One _`, a union case's; the reference refuses none of them, and
-/// the tree builds them all (#1449).
+/// the tree builds them all (#1615).
 #[test]
 fn an_only_argument_is_a_pattern_unless_the_name_says_otherwise() {
     let record = || Shape::Record(vec![("a", Shape::Name("x")), ("b", Shape::Name("y"))]);
@@ -1448,7 +1593,8 @@ fn an_only_argument_is_a_pattern_unless_the_name_says_otherwise() {
     for ((s, expected), codes) in cases.iter().zip(codes) {
         assert_eq!(&codes, expected, "{}", render(s));
         assert_eq!(refused(s, &fcs_rules()), None, "{s:?}");
-        assert_eq!(shape_of(&build(s)), *s);
+        let built = build(s).expect("a last argument is any pattern");
+        assert_eq!(shape_of(&built), *s);
         assert_eq!(lowered(s).as_ref().map(shape_of), Ok(s.clone()));
     }
 }
