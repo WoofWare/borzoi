@@ -15,40 +15,49 @@ fn every_raw_kind() -> impl Iterator<Item = RawKind> {
         .chain(RawKind::NOT_LEXED.iter().copied())
 }
 
-/// Where `kind` sits in [`RawKind::NOT_LEXED`], or `None` for a lexed kind.
-/// The match has no wildcard, so a new [`RawKind`] variant does not compile
-/// here until it is given the next place, [`NOT_LEXED_COUNT`], and the count
-/// is raised past it.
-fn not_lexed_position(kind: RawKind) -> Option<usize> {
-    match kind {
-        RawKind::Lexed(_) => None,
-        RawKind::HashLine => Some(0),
-        RawKind::WarnDirective => Some(1),
-        RawKind::HashIf => Some(2),
-        RawKind::HashElse => Some(3),
-        RawKind::HashElif => Some(4),
-        RawKind::HashEndif => Some(5),
-        RawKind::InactiveCode => Some(6),
-        RawKind::UnterminatedString => Some(7),
-        RawKind::UnterminatedComment => Some(8),
-        RawKind::UnknownToken => Some(9),
-    }
+/// Declares [`NOT_LEXED_VARIANTS`] and [`every_variant_is_listed`] from one
+/// list of variant names, so the slice holds exactly the variants the match
+/// names.
+macro_rules! not_lexed_variants {
+    ($($variant:ident),* $(,)?) => {
+        /// Every [`RawKind`] variant but [`RawKind::Lexed`].
+        const NOT_LEXED_VARIANTS: &[RawKind] = &[$(RawKind::$variant),*];
+
+        /// Compiles only while the list names every variant but
+        /// [`RawKind::Lexed`]: the match has no wildcard.
+        fn every_variant_is_listed(kind: RawKind) {
+            match kind {
+                RawKind::Lexed(_) => {}
+                $(RawKind::$variant => {})*
+            }
+        }
+    };
 }
 
-/// How many [`RawKind`] variants are not [`RawKind::Lexed`]: one past the last
-/// place [`not_lexed_position`] gives.
-const NOT_LEXED_COUNT: usize = 10;
+not_lexed_variants!(
+    HashLine,
+    WarnDirective,
+    HashIf,
+    HashElse,
+    HashElif,
+    HashEndif,
+    InactiveCode,
+    UnterminatedString,
+    UnterminatedComment,
+    UnknownToken,
+);
 
 #[test]
 fn not_lexed_lists_every_variant_once() {
+    let _ = every_variant_is_listed;
+    let listed: std::collections::BTreeSet<_> = RawKind::NOT_LEXED.iter().collect();
     assert_eq!(
-        not_lexed_position(RawKind::UnknownToken),
-        Some(NOT_LEXED_COUNT - 1)
+        listed.len(),
+        RawKind::NOT_LEXED.len(),
+        "a variant listed twice"
     );
-    assert_eq!(RawKind::NOT_LEXED.len(), NOT_LEXED_COUNT);
-    for (i, &kind) in RawKind::NOT_LEXED.iter().enumerate() {
-        assert_eq!(not_lexed_position(kind), Some(i), "{kind:?}");
-    }
+    let expected: std::collections::BTreeSet<_> = NOT_LEXED_VARIANTS.iter().collect();
+    assert_eq!(listed, expected);
 }
 
 /// The text every kind is rebuilt from. The classification never reads a
@@ -58,19 +67,24 @@ fn not_lexed_lists_every_variant_once() {
 const REBUILD_TEXT: &str = "$$";
 
 #[test]
-fn rebuild_text_gives_the_extended_kinds_the_least_lexed_count() {
+fn rebuild_text_gives_the_extended_kinds_two_dollars() {
     use crate::lexer::InterpKind;
-    for kind in [
-        TokenKind::InterpExtendedBeginEnd,
-        TokenKind::InterpExtendedBegin,
+    for (kind, expected) in [
+        (
+            TokenKind::InterpExtendedBeginEnd,
+            InterpKind::ExtendedBeginEnd { n: 2 },
+        ),
+        (
+            TokenKind::InterpExtendedBegin,
+            InterpKind::ExtendedBegin { n: 2 },
+        ),
     ] {
-        let n = match RawKind::Lexed(kind).rebuild(REBUILD_TEXT) {
-            Ok(TriviaToken::Lexed(Token::InterpString(
-                InterpKind::ExtendedBeginEnd { n } | InterpKind::ExtendedBegin { n },
-            ))) => n,
+        match RawKind::Lexed(kind).rebuild(REBUILD_TEXT) {
+            Ok(TriviaToken::Lexed(Token::InterpString(got))) => {
+                assert_eq!(got, expected, "{kind:?}")
+            }
             other => panic!("{kind:?} rebuilt as {other:?}"),
-        };
-        assert_eq!(n, 2, "{kind:?}");
+        }
     }
 }
 
