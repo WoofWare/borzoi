@@ -1,9 +1,10 @@
 //! `[System.Reflection.DefaultMemberAttribute]` decoding against the real
 //! `MiniLib.dll`, read through the public byte entry point
-//! `Ecma335Assembly::parse`. Covers the three shapes a real compiler emits:
-//! the auto-emitted `"Item"` marker on an indexer-declaring type, an
-//! explicitly hand-applied non-`"Item"` name, and the absence path on a
-//! plain type.
+//! `Ecma335Assembly::parse`. Covers the shapes a real compiler emits: the
+//! auto-emitted `"Item"` marker on an indexer-declaring type, an explicitly
+//! hand-applied non-`"Item"` name on a type whose first property is another,
+//! an explicit empty name, and the absence path on a plain type and on a type
+//! carrying a same-named attribute from another namespace.
 //!
 //! These are absolute value pins on `Entity::default_member`. The
 //! `assembly_diff` differential test cross-checks the same fixtures for
@@ -53,7 +54,9 @@ fn indexer_host_decodes_default_member_item() {
 fn explicit_default_member_attribute_decodes_string_arg() {
     // `[System.Reflection.DefaultMember("CustomThing")]` written by hand —
     // the same decode path as the implicit `"Item"`, just with an
-    // arbitrary positional string that is not an indexer name.
+    // arbitrary positional string that is not an indexer name. The type
+    // declares `Before` ahead of `CustomThing`, so the name can only have
+    // come from the attribute.
     let entities = load();
     assert_eq!(
         entity(&entities, "ExplicitDefaultMember").default_member,
@@ -68,4 +71,27 @@ fn entity_without_default_member_attribute_projects_none() {
     // `Some` would mean the decoder is picking up an unrelated attribute.
     let entities = load();
     assert_eq!(entity(&entities, "Counter").default_member, None);
+}
+
+#[test]
+fn explicit_empty_default_member_name_projects_named_empty() {
+    // `[System.Reflection.DefaultMember("")]`: an empty string is a present,
+    // non-null name, so it projects as one rather than as absence.
+    let entities = load();
+    assert_eq!(
+        entity(&entities, "EmptyDefaultMember").default_member,
+        Some(DefaultMember::Named(String::new())),
+    );
+}
+
+#[test]
+fn same_named_attribute_from_another_namespace_projects_none() {
+    // `ForeignDefaultMember` carries `[MiniLib.Decoys.DefaultMember("Decoy")]`
+    // and no `System.Reflection` one: the decoder matches the attribute by
+    // namespace as well as name, so it projects `None`.
+    let entities = load();
+    assert_eq!(
+        entity(&entities, "ForeignDefaultMember").default_member,
+        None
+    );
 }
