@@ -203,6 +203,52 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// Every `How`, once. [`listed`] fails to compile when a variant is
+    /// added and not handled, which is the prompt to list it here too.
+    const EVERY_HOW: [How; 6] = [
+        How::DecimalRefs,
+        How::HexRefs,
+        How::PaddedHexRefs,
+        How::Cdata,
+        How::CommentSplit,
+        How::LiteralWhitespace,
+    ];
+
+    /// Where in [`EVERY_HOW`] each variant sits; exhaustive, so a new
+    /// variant does not compile until it is placed.
+    fn listed(how: How) -> usize {
+        match how {
+            How::DecimalRefs => 0,
+            How::HexRefs => 1,
+            How::PaddedHexRefs => 2,
+            How::Cdata => 3,
+            How::CommentSplit => 4,
+            How::LiteralWhitespace => 5,
+        }
+    }
+
+    /// The characters each side of every bound of XML 1.0's `Char`
+    /// production, with whether XML holds them.
+    const CHAR_BOUNDS: &[(char, bool)] = &[
+        ('\0', false),
+        ('\u{8}', false),
+        ('\t', true),
+        ('\n', true),
+        ('\u{b}', false),
+        ('\u{c}', false),
+        ('\r', true),
+        ('\u{e}', false),
+        ('\u{1f}', false),
+        ('\u{20}', true),
+        ('\u{d7ff}', true),
+        ('\u{e000}', true),
+        ('\u{fffd}', true),
+        ('\u{fffe}', false),
+        ('\u{ffff}', false),
+        ('\u{10000}', true),
+        ('\u{10ffff}', true),
+    ];
+
     /// A spelling that puts none of its syntax into the text is no spelling
     /// of it, for a text XML cannot hold as for one it can: a comment split
     /// of one character has no comment, and literal whitespace in a text
@@ -214,24 +260,49 @@ mod tests {
                 assert_eq!(spell(text, how, Place::Element), None, "{text:?} {how:?}");
             }
         }
-        let split = spell("\0\0", How::CommentSplit, Place::Element).expect("two characters split");
-        assert!(split.xml.contains("<!---->") && !split.well_formed);
-        let literal = spell("\0\n", How::LiteralWhitespace, Place::Element).expect("a line feed");
-        assert!(literal.xml.contains('\n') && !literal.well_formed);
+        assert_eq!(
+            spell("\0\0", How::CommentSplit, Place::Element),
+            Some(Spelt {
+                xml: "\0<!---->\0".to_owned(),
+                well_formed: false
+            })
+        );
+        assert_eq!(
+            spell("\0\n", How::LiteralWhitespace, Place::Element),
+            Some(Spelt {
+                xml: "\0\n".to_owned(),
+                well_formed: false
+            })
+        );
     }
 
-    /// What `roxmltree` reads back from `spelt`, written in `place`.
-    fn read_back(spelt: &str, place: Place) -> Result<String, roxmltree::Error> {
+    /// What `roxmltree` reads back from `spelt`, written in `place`. In an
+    /// element the spelling must have written text (CDATA included) and
+    /// empty comments only: another element or a processing instruction is
+    /// an error, not something to read the text out of.
+    fn read_back(spelt: &str, place: Place) -> Result<String, String> {
         let document = match place {
             Place::Element => format!("<p>{spelt}</p>"),
             Place::Attribute => format!("<p a=\"{spelt}\"/>"),
         };
-        let parsed = roxmltree::Document::parse(&document)?;
+        let parsed = roxmltree::Document::parse(&document).map_err(|e| e.to_string())?;
         let root = parsed.root_element();
-        Ok(match place {
-            Place::Element => root.children().filter_map(|n| n.text()).collect::<String>(),
-            Place::Attribute => root.attribute("a").unwrap_or_default().to_owned(),
-        })
+        match place {
+            Place::Element => {
+                let mut text = String::new();
+                for node in root.children() {
+                    match node.node_type() {
+                        roxmltree::NodeType::Text => {
+                            text.push_str(node.text().unwrap_or_default());
+                        }
+                        roxmltree::NodeType::Comment if node.text() == Some("") => {}
+                        other => return Err(format!("a {other:?} node in {spelt:?}")),
+                    }
+                }
+                Ok(text)
+            }
+            Place::Attribute => Ok(root.attribute("a").unwrap_or_default().to_owned()),
+        }
     }
 
     /// `text` with its line ends and tabs made spaces: what is left to
@@ -241,26 +312,147 @@ mod tests {
         text.replace("\r\n", " ").replace(['\r', '\n', '\t'], " ")
     }
 
+    /// The tabs and line breaks of `text`, in order.
+    fn raw_whitespace(text: &str) -> String {
+        text.chars()
+            .filter(|c| matches!(c, '\t' | '\r' | '\n'))
+            .collect()
+    }
+
     #[test]
     fn the_alphabet_covers_every_spelling_dimension() {
         assert_eq!(alphabet().kind(), Kind::XmlSpelling);
     }
 
+    /// The alphabet draws every way of writing a text, each once.
+    #[test]
+    fn the_alphabet_holds_every_spelling_once() {
+        let mut seen = [0usize; EVERY_HOW.len()];
+        for entry in alphabet().entries() {
+            seen[listed(entry.value)] += 1;
+        }
+        assert_eq!(seen, [1; EVERY_HOW.len()], "{EVERY_HOW:?}");
+        for (i, how) in EVERY_HOW.into_iter().enumerate() {
+            assert_eq!(listed(how), i, "{how:?}");
+        }
+    }
+
+    /// `representable` is XML 1.0's `Char` production at each side of each
+    /// bound, and agrees there with a conforming reader: a character XML
+    /// holds reads back from its reference, and one it does not is refused.
+    #[test]
+    fn representable_is_the_char_production_at_every_bound() {
+        for &(c, held) in CHAR_BOUNDS {
+            assert_eq!(representable(c), held, "{c:?}");
+            let reference = format!("&#{};", c as u32);
+            assert_eq!(
+                read_back(&reference, Place::Element).ok(),
+                held.then(|| c.to_string()),
+                "{c:?}"
+            );
+        }
+    }
+
+    /// Each spelling of one text, written out: the references' digits,
+    /// case and padding, each place's escapes, and a CDATA section split
+    /// at every terminator in the text.
+    #[test]
+    fn each_spelling_writes_what_it_says() {
+        let text = "j\t<\"é";
+        for (how, xml) in [
+            (How::DecimalRefs, "&#106;&#9;&#60;&#34;&#233;"),
+            (How::HexRefs, "&#x6a;&#x9;&#x3c;&#x22;&#xe9;"),
+            (
+                How::PaddedHexRefs,
+                "&#x00006A;&#x000009;&#x00003C;&#x000022;&#x0000E9;",
+            ),
+            (How::Cdata, "<![CDATA[j\t<\"é]]>"),
+            (
+                How::CommentSplit,
+                "j<!---->&#9;<!---->&lt;<!---->\"<!---->é",
+            ),
+            (How::LiteralWhitespace, "j\t&lt;\"é"),
+        ] {
+            assert_eq!(
+                spell(text, how, Place::Element).map(|s| s.xml).as_deref(),
+                Some(xml),
+                "{how:?}"
+            );
+        }
+        assert_eq!(
+            spell("a]]>b]]>c", How::Cdata, Place::Element)
+                .map(|s| s.xml)
+                .as_deref(),
+            Some("<![CDATA[a]]]]><![CDATA[>b]]]]><![CDATA[>c]]>")
+        );
+        assert_eq!(
+            read_back(
+                "<![CDATA[a]]]]><![CDATA[>b]]]]><![CDATA[>c]]>",
+                Place::Element
+            )
+            .as_deref(),
+            Ok("a]]>b]]>c")
+        );
+        assert_eq!(
+            escape("j\t<>&\"é", Place::Element).as_deref(),
+            Ok("j&#9;&lt;&gt;&amp;\"é")
+        );
+        assert_eq!(
+            escape("j\t<>&\"é", Place::Attribute).as_deref(),
+            Ok("j&#9;&lt;&gt;&amp;&quot;é")
+        );
+        assert_eq!(
+            spell("j\t\"", How::LiteralWhitespace, Place::Attribute)
+                .map(|s| s.xml)
+                .as_deref(),
+            Some("j\t&quot;")
+        );
+        for how in [How::Cdata, How::CommentSplit] {
+            assert_eq!(spell("ab", how, Place::Attribute), None, "{how:?}");
+        }
+    }
+
+    /// The text's pieces: markup, whitespace, a CDATA terminator, multi-byte
+    /// characters, and each side of each bound of the `Char` production.
+    fn text() -> impl Strategy<Value = String> {
+        let mut pieces: Vec<String> = [
+            "a", "b", "<", ">", "&", "\"", "'", " ", "\t", "\r", "\n", "\r\n", ";", "%", "]]>",
+            "]", "!", "-", "é", "🦀",
+        ]
+        .iter()
+        .map(|s| (*s).to_owned())
+        .collect();
+        pieces.extend(CHAR_BOUNDS.iter().map(|(c, _)| c.to_string()));
+        proptest::collection::vec(proptest::sample::select(pieces), 0..12)
+            .prop_map(|pieces| pieces.concat())
+    }
+
     proptest! {
-        /// The plain spelling reads back as the text; each hostile spelling
-        /// of a representable text is well-formed and reads back as the text
-        /// (but for the normalisation XML applies to literal whitespace).
+        /// The plain spelling reads back as the text, or is refused with
+        /// the first character XML cannot hold. Each hostile spelling is
+        /// written exactly when it has syntax of its own to write, and is
+        /// well-formed exactly when XML holds every character of the text;
+        /// a well-formed one reads back as the text (but for the
+        /// normalisation XML applies to literal whitespace, which the source
+        /// itself keeps raw), and a malformed one is refused.
         #[test]
         fn every_spelling_reads_back(
-            text in "[a-c<>&\"' \t\r\n;%$()\\]\\[!-]{0,12}",
+            text in text(),
             place in prop_oneof![Just(Place::Element), Just(Place::Attribute)],
         ) {
-            let plain = escape(&text, place).expect("representable");
-            prop_assert_eq!(read_back(&plain, place).unwrap(), text.clone());
-            for entry in alphabet().entries() {
+            let forbidden = text.chars().find(|c| CHAR_BOUNDS.contains(&(*c, false)));
+            let plain = escape(&text, place);
+            match &plain {
+                Ok(plain) => {
+                    prop_assert_eq!(forbidden, None);
+                    prop_assert_eq!(read_back(plain, place), Ok(text.clone()));
+                }
+                Err(c) => prop_assert_eq!(Some(*c), forbidden),
+            }
+            for how in EVERY_HOW {
                 // What each spelling needs of a text to write anything the
                 // plain spelling does not.
-                let realised = match entry.value {
+                let realised = match how {
                     // The plain spelling writes a tab or a line break as a
                     // decimal reference already.
                     How::DecimalRefs => text.chars().any(|c| !matches!(c, '\t' | '\r' | '\n')),
@@ -269,25 +461,39 @@ mod tests {
                     How::CommentSplit => place == Place::Element && text.chars().count() > 1,
                     How::LiteralWhitespace => text.contains(['\t', '\r', '\n']),
                 };
-                let Some(spelt) = spell(&text, entry.value, place) else {
-                    prop_assert!(!realised, "{:?} of {text:?} was not spelt", entry.value);
+                let Some(spelt) = spell(&text, how, place) else {
+                    prop_assert!(!realised, "{:?} of {text:?} was not spelt", how);
                     continue;
                 };
-                prop_assert!(realised, "{:?} of {text:?} is the plain spelling", entry.value);
-                prop_assert_ne!(&spelt.xml, &plain);
-                prop_assert!(spelt.well_formed);
-                let read = read_back(&spelt.xml, place)
-                    .unwrap_or_else(|e| panic!("{:?} of {text:?}: {e}", entry.value));
-                match entry.value {
-                    // Written raw, whitespace is the reader's to normalise;
-                    // nothing else may move.
-                    How::LiteralWhitespace | How::Cdata => prop_assert_eq!(
-                        whitespace_folded(&read),
-                        whitespace_folded(&text),
-                        "{:?}",
-                        entry.value
-                    ),
-                    _ => prop_assert_eq!(read, text.clone(), "{:?}", entry.value),
+                prop_assert!(realised, "{:?} of {text:?} is the plain spelling", how);
+                if let Ok(plain) = &plain {
+                    prop_assert_ne!(&spelt.xml, plain);
+                }
+                prop_assert_eq!(spelt.well_formed, forbidden.is_none(), "{:?} of {:?}", how, text);
+                let read = read_back(&spelt.xml, place);
+                if forbidden.is_some() {
+                    prop_assert!(read.is_err(), "{:?} of {:?} read as {:?}", how, text, read);
+                    continue;
+                }
+                let read = read.unwrap_or_else(|e| panic!("{how:?} of {text:?}: {e}"));
+                match how {
+                    // Written raw, whitespace is the reader's to normalise,
+                    // so the source holds it as it is; nothing else may move.
+                    How::LiteralWhitespace | How::Cdata => {
+                        prop_assert_eq!(
+                            raw_whitespace(&spelt.xml),
+                            raw_whitespace(&text),
+                            "{:?}",
+                            how
+                        );
+                        prop_assert_eq!(
+                            whitespace_folded(&read),
+                            whitespace_folded(&text),
+                            "{:?}",
+                            how
+                        );
+                    }
+                    _ => prop_assert_eq!(read, text.clone(), "{:?}", how),
                 }
             }
         }
@@ -297,15 +503,21 @@ mod tests {
     fn a_character_xml_cannot_hold_is_refused_plainly_and_flagged_when_spelt() {
         assert_eq!(escape("a\u{1}b", Place::Element), Err('\u{1}'));
         assert_eq!(escape("a\0b", Place::Attribute), Err('\0'));
-        for entry in alphabet().entries() {
-            if let Some(spelt) = spell("a\u{1}b", entry.value, Place::Element) {
-                assert!(!spelt.well_formed);
-                assert!(
-                    read_back(&spelt.xml, Place::Element).is_err(),
-                    "{:?} wrote a forbidden character a conforming reader accepts",
-                    entry.value
-                );
+        // The first of two, whichever order they come in.
+        assert_eq!(escape("a\u{1}\0b", Place::Element), Err('\u{1}'));
+        assert_eq!(escape("a\0\u{1}b", Place::Element), Err('\0'));
+        for how in EVERY_HOW {
+            let spelt = spell("a\u{1}b", how, Place::Element);
+            if how == How::LiteralWhitespace {
+                assert_eq!(spelt, None, "no whitespace to write raw");
+                continue;
             }
+            let spelt = spelt.unwrap_or_else(|| panic!("{how:?} wrote nothing"));
+            assert!(!spelt.well_formed, "{how:?}");
+            assert!(
+                read_back(&spelt.xml, Place::Element).is_err(),
+                "{how:?} wrote a forbidden character a conforming reader accepts"
+            );
         }
     }
 }
