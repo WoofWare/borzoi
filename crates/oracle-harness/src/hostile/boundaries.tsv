@@ -285,6 +285,7 @@ crates/nuget/tests/all/settings_diff.rs	draws	settings=name+fs+xml+env
 crates/nuget/tests/all/soak.rs	not-applicable	its inputs are version, range and framework strings, grammars no hostile kind describes
 crates/nuget/tests/all/version_diff.rs	not-applicable	its inputs are version strings, a grammar no hostile kind describes
 crates/nuget/tests/all/version_properties.rs	not-applicable	its inputs are version strings, a grammar no hostile kind describes
+crates/oracle-harness/src/corpus_key.rs	not-applicable	its grids enumerate the key functions' own boundaries (the case-hack suffix and the bytes about its counter, each line end, multi-byte characters, a byte order mark) against models of them; the subject is an in-repo harness's spelling of paths in the repo's own pinned corpus and of token positions in it, which no hostile name, path or source reaches (AGENTS.md, in-repo tooling)
 crates/oracle-harness/src/fcs_position.rs	pending	3
 crates/oracle-harness/src/fixture_store/tests.rs	not-applicable	generates trees of fixture paths and contents for the store that names in-repo tests' source fixtures; its callers are the test suites' own literal labels, an in-repo harness run only under our developer and CI environments (AGENTS.md, in-repo tooling), so no hostile name or file-system state is in its domain
 crates/oracle-harness/src/manifest.rs	pending	3
