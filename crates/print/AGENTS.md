@@ -42,11 +42,11 @@ transcription to the checker's FS0038 and FS0018 at every site of one
 pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
 does, at every version; and likewise, soundly, a function's or a lambda's
 parameters), constructor patterns with an argument before the last that F#
-does not read as an expression (`print_roundtrip::expr_args`, which holds a
-transcription of FCS's conversion of a pattern to an expression to the
+does not read as an expression (`print_roundtrip::expr_args`, which holds
+the tree's refusals to a transcription of FCS's conversion of a pattern to
+an expression on every shape up to a size, and the transcription to the
 checker's FS0723 on a domain of well-typed arguments of an active pattern,
-at every version, and pins how many shapes the transcription refuses that
-the tree builds, #1454), `CompiledName`
+at every version), `CompiledName`
 on a binding of several values (`print_roundtrip::compiled_name`, which
 holds the tree's refusals to the checker's FS0755 over that domain's
 patterns and a table of attributes, each way the tree reads one beside how
