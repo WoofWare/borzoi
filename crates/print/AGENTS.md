@@ -86,8 +86,11 @@ lowering change that moves a file's line shows there: a line that becomes
 
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
-pattern binds (`LinearPat`, `Params`, `LetBang`) must take, on one stack, every position of a pattern nested in itself one level deeper than the
-printer survives there. The check, and the reading of a parameter's names
+pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a
+pattern's names for `CompiledName`) must take, on one stack, every position of
+a pattern nested in itself one level deeper than the printer survives there.
+A holder that refuses hands its parts back, so that a deep pattern is dropped
+where its caller chooses. The check, and the reading of a parameter's names
 beside it, keep their own stacks of what is left to do, so the stack a holder
 needs does not grow with the pattern's depth. A walk's frames and the
 printer's shrink differently under optimisation, so after a change to a walk
