@@ -3577,6 +3577,10 @@ fn normalise_type_app(t: &TypeAppExpr, counter: &mut u32) -> NormalisedExpr {
 /// `mkSynInfix`) lives under [`SyntaxKind::INFIX_APP_EXPR`], so `is_infix`
 /// reads back via [`AppExpr::is_infix`] — which inspects the node's kind
 /// rather than carrying a separate flag.
+///
+/// A prefix operator's application (`-p`, FCS's `mkSynPrefix`) is the
+/// whitespace-separated form over an operator token ([`operator_token`]), and
+/// projects to [`NormalisedExpr::PrefixApp`].
 fn normalise_app(a: &AppExpr, counter: &mut u32) -> NormalisedExpr {
     let func = a.func().expect("APP_EXPR must have a func child");
     // An infix operator with no right operand (`a +` before a token that
@@ -3584,15 +3588,56 @@ fn normalise_app(a: &AppExpr, counter: &mut u32) -> NormalisedExpr {
     // arm, whose operand is `ArbitraryAfterError`; so is an argument a
     // misplaced spread left out.
     let arg = a.arg();
+    let (is_atomic, is_infix) = (a.is_atomic(), a.is_infix());
+    if !is_atomic
+        && !is_infix
+        && let Some(op) = operator_token(&func)
+    {
+        return NormalisedExpr::PrefixApp {
+            op,
+            arg: Box::new(arg.map_or(NormalisedExpr::Error, |arg| normalise_expr(&arg, counter))),
+        };
+    }
     // Struct fields evaluate in source order, so `func` consumes the shared
     // lambda counter before `arg` — matching FCS's left-to-right reduction.
     NormalisedExpr::App {
-        is_atomic: a.is_atomic(),
-        is_infix: a.is_infix(),
+        is_atomic,
+        is_infix,
         bracket_indexer: a.is_bracket_indexer(),
         func: Box::new(normalise_expr(&func, counter)),
         arg: Box::new(arg.map_or(NormalisedExpr::Error, |arg| normalise_expr(&arg, counter))),
     }
+}
+
+/// The characters of an F# operator: `op_char` in FCS's `lex.fsl`.
+const OPERATOR_CHARS: &str = "!$%&*+-./<=>?@^|~:";
+
+/// The operator `func` is, if it is an operator token standing as a path of
+/// its own: a `LONG_IDENT_EXPR` whose `LONG_IDENT` holds one token and
+/// nothing else, spelled in [`OPERATOR_CHARS`]. That is how the parser writes
+/// the operator of a prefix application (FCS's `mkSynOperator`).
+///
+/// The operator's function value, `(-)`, is not one: its parentheses are
+/// tokens of the `LONG_IDENT` too. Nor is a name, whose token no operator
+/// character can start.
+fn operator_token(func: &Expr) -> Option<String> {
+    let Expr::LongIdent(path) = func else {
+        return None;
+    };
+    let long_ident = path.long_ident()?;
+    let mut children = long_ident
+        .syntax()
+        .children_with_tokens()
+        .filter(|el| !el.kind().is_trivia());
+    let only = children.next()?;
+    if children.next().is_some() {
+        return None;
+    }
+    let token = only.as_token()?;
+    (token.kind() == SyntaxKind::IDENT_TOK
+        && !token.text().is_empty()
+        && token.text().chars().all(|c| OPERATOR_CHARS.contains(c)))
+    .then(|| token.text().to_string())
 }
 
 /// Project our `CONS_EXPR` (`a :: b`) to FCS's lowered shape. FCS's

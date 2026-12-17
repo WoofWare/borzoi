@@ -77,6 +77,7 @@ crates/cst/tests/all/parser_diff_module_recover_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_offside_utf16_grid.rs	pending	3
 crates/cst/tests/all/parser_diff_operandless_yield_grid.rs	not-applicable	a closed table of the positions, expression contexts and file frames around a `yield` or `return` with no operand, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_operator_matrix.rs	pending	3
+crates/cst/tests/all/parser_diff_prefix_operator_grid.rs	not-applicable	a closed table of the operator spellings FCS's grammar takes before an operand and the forms an operator is written in, each cell held to FCS at every language version; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_prefix_typars.rs	pending	3
 crates/cst/tests/all/parser_diff_prefix_yield_grid.rs	not-applicable	a closed table of the prefix operators, keywords, operands and contexts around a `yield` or `return`, each cell held to FCS; the token sequences are the dimension, so no value is drawn from a hostile alphabet, and hostile source text is the parser's corpus and recovery sweeps' to grade
 crates/cst/tests/all/parser_diff_raw_keyword_grid.rs	pending	3
@@ -98,6 +99,7 @@ crates/cst/tests/all/print_roundtrip/expr_args.rs	not-applicable	its inputs are 
 crates/cst/tests/all/print_roundtrip/generate.rs	pending	3
 crates/cst/tests/all/print_roundtrip/mod.rs	pending	3
 crates/cst/tests/all/print_roundtrip/names.rs	pending	3
+crates/cst/tests/all/print_roundtrip/prefix_operators.rs	not-applicable	its cells are a closed table: each of a closed list of prefix operators defined and applied in one fixed F# text, which the tree lowers and FCS parses and checks at each language version, so a mutated cell would grade the parser that reads it, whose source mutations are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/reach.rs	not-applicable	its FCS cells are a closed table of typed borzoi-print trees, each printed and checked as written and with one site's text put in parentheses, and its census reads the typed generator's own draws as trees, with no text; a mutated cell would grade no printing, and the source mutations of the parser that reads such text are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/sections.rs	not-applicable	its FCS cells are typed borzoi-print trees, a closed table of namespace sections by name, recursion and contents, and the text graded is what the printer writes for them, so a mutated file would grade no printing; its property draws sections of that table and reads them with a reference that takes no text; the source mutations of the parser that reads such text are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/statements.rs	pending	3

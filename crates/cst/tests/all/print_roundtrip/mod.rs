@@ -41,6 +41,7 @@ mod gates;
 mod generate;
 mod lower;
 mod names;
+mod prefix_operators;
 mod reach;
 mod sections;
 mod statements;
