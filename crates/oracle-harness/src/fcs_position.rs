@@ -194,6 +194,8 @@ mod tests {
         // text on the last.
         assert_eq!(idx.offset(1, 9), 3);
         assert_eq!(idx.offset(2, 9), text.len());
+        assert_eq!(idx.offset(1, u32::MAX), 3);
+        assert_eq!(idx.offset(2, u32::MAX), text.len());
         // Inside the surrogate pair of `🦀`: the boundary before it, at the
         // start of the line and past it.
         assert_eq!(LineIndex::new("🦀x").offset(1, 1), 0);
