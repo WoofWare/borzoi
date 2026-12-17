@@ -91,9 +91,12 @@
 //!   read as a constructor's last argument, a pattern, which refuses more
 //!   than FCS, `(Eq x, x)` and `(Eq x | _)` with `Eq` matching nothing after
 //!   its expression (#1449,
-//!   [`an_expression_of_an_active_pattern_with_no_result_is_counted`]);
-//! * a record or a cons where an active pattern takes an expression, which
-//!   FCS refuses (FS0723), is admitted (#1454).
+//!   [`an_expression_of_an_active_pattern_with_no_result_is_counted`]).
+//!
+//! The alphabets apply `Ap` and `Ap2` to every pattern, and hold each
+//! application the tree builds: one with an argument before its last that F#
+//! does not read as an expression is no pattern of the tree's
+//! ([`ExprArg::new`], which [`super::expr_args`] holds to FCS).
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -343,13 +346,18 @@ fn name(text: &str) -> P {
     Pat::Name(LongIdent::single(id(text)))
 }
 
-fn ctor(head: &str, mut args: Vec<P>) -> P {
+/// `head` applied to `args`, if the tree reads each of them before the last
+/// as an expression.
+fn ctor(head: &str, mut args: Vec<P>) -> Option<P> {
     let last = args.pop().expect("one");
-    Pat::Ctor {
+    Some(Pat::Ctor {
         name: LongIdent::single(id(head)),
-        exprs: args.into_iter().map(ExprArg::new).collect(),
+        exprs: args
+            .into_iter()
+            .map(|e| ExprArg::new(e).ok())
+            .collect::<Option<_>>()?,
         last: Box::new(last),
-    }
+    })
 }
 
 fn two(ps: Vec<P>) -> Vec2<P> {
@@ -440,7 +448,7 @@ fn compose(alphabet: &Alphabet, n: usize, smaller: &[Vec<P>], out: &mut dyn FnMu
                 pat: boxed(p),
                 ty: Type::Anon,
             });
-            out(ctor("One", vec![p.clone()]));
+            out(ctor("One", vec![p.clone()]).expect("no argument before the last"));
             out(Pat::List(vec![p.clone()]));
             out(Pat::Array(vec![p.clone()]));
             out(Pat::Record(
@@ -473,7 +481,9 @@ fn compose(alphabet: &Alphabet, n: usize, smaller: &[Vec<P>], out: &mut dyn FnMu
                 if alphabet.arrays {
                     out(Pat::Array(vec![p.clone(), q.clone()]));
                 }
-                out(ctor("Ap", vec![p.clone(), q.clone()]));
+                ctor("Ap", vec![p.clone(), q.clone()])
+                    .into_iter()
+                    .for_each(&mut *out);
                 if let Ok(alias) = AliasPat::new(alias_gate(), q.clone()) {
                     out(Pat::As {
                         pat: boxed(p),
@@ -503,7 +513,7 @@ fn compose(alphabet: &Alphabet, n: usize, smaller: &[Vec<P>], out: &mut dyn FnMu
                             out(Pat::Tuple(two(ps())));
                             out(Pat::Ands(two(ps())));
                             out(Pat::List(ps()));
-                            out(ctor("Ap2", ps()));
+                            ctor("Ap2", ps()).into_iter().for_each(&mut *out);
                         }
                     }
                 }
@@ -1580,7 +1590,7 @@ fn a_name_of_an_unsure_initial_is_counted() {
 /// refuses both (#1449).
 #[test]
 fn an_expression_of_an_active_pattern_with_no_result_is_counted() {
-    let eq = || ctor("Eq", vec![name("x")]);
+    let eq = || ctor("Eq", vec![name("x")]).expect("no argument before the last");
     let pats = [
         Pat::Tuple(two(vec![eq(), name("x")])),
         Pat::Or(Box::new(eq()), Box::new(Pat::Wildcard)),
@@ -1972,7 +1982,7 @@ fn every_spelled_draw_is_reached() {
 /// the last parameter binds again, where after none `()` takes `unitVar1`.
 #[test]
 fn a_draw_past_every_spelled_name_is_tried() {
-    let one = ctor("One", vec![name("_arg1")]);
+    let one = ctor("One", vec![name("_arg1")]).expect("no argument before the last");
     let unit_var = name("unitVar2");
     let params = [&one, &Pat::Const(Const::Unit), &unit_var];
     assert!(
@@ -2016,32 +2026,32 @@ fn params_refuse_what_the_reference_refuses() {
     // below, and this from above, so a refusal it gains or loses shows.
     use PatRefusal::{BoundTwice, SidesBindDifferently};
     let pinned: BTreeMap<(usize, Reading, Option<PatRefusal>), usize> = BTreeMap::from([
-        ((1, read_as(false, false), None), 556_165),
-        ((1, read_as(false, false), Some(BoundTwice)), 157_332),
-        ((1, read_as(false, true), Some(BoundTwice)), 34_496),
+        ((1, read_as(false, false), None), 520_241),
+        ((1, read_as(false, false), Some(BoundTwice)), 149_230),
+        ((1, read_as(false, true), Some(BoundTwice)), 34_292),
         (
             (1, read_as(false, true), Some(SidesBindDifferently)),
-            41_136,
+            40_704,
         ),
-        ((1, read_as(true, false), Some(BoundTwice)), 41_813),
+        ((1, read_as(true, false), Some(BoundTwice)), 41_527),
         ((1, read_as(true, true), Some(BoundTwice)), 3_012),
-        ((2, read_as(false, false), None), 734_821),
-        ((2, read_as(false, false), Some(BoundTwice)), 223_867),
+        ((2, read_as(false, false), None), 711_015),
+        ((2, read_as(false, false), Some(BoundTwice)), 220_265),
         ((2, read_as(false, true), Some(BoundTwice)), 27_222),
         (
             (2, read_as(false, true), Some(SidesBindDifferently)),
             29_756,
         ),
-        ((2, read_as(true, false), Some(BoundTwice)), 156_325),
+        ((2, read_as(true, false), Some(BoundTwice)), 154_191),
         ((2, read_as(true, true), Some(BoundTwice)), 13_282),
-        ((3, read_as(false, false), None), 620_239),
-        ((3, read_as(false, false), Some(BoundTwice)), 221_662),
+        ((3, read_as(false, false), None), 611_914),
+        ((3, read_as(false, false), Some(BoundTwice)), 219_965),
         ((3, read_as(false, true), Some(BoundTwice)), 18_436),
         (
             (3, read_as(false, true), Some(SidesBindDifferently)),
             18_474,
         ),
-        ((3, read_as(true, false), Some(BoundTwice)), 269_357),
+        ((3, read_as(true, false), Some(BoundTwice)), 267_319),
         ((3, read_as(true, true), Some(BoundTwice)), 18_428),
     ]);
     assert_eq!(census, pinned);

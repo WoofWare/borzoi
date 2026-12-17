@@ -290,6 +290,35 @@ fn as_alias<V: Version>(pat: BoxedStrategy<Pat<V>>) -> BoxedStrategy<AsAlias<V>>
     }
 }
 
+/// An argument before a constructor pattern's last: a pattern F# reads as an
+/// expression, of each form it reads so. The tree must take every one.
+fn expr_arg<V: Version>() -> BoxedStrategy<ExprArg<V>> {
+    let expr = |p: Pat<V>| ExprArg::new(p).expect("a pattern F# reads as an expression");
+    let leaf = prop_oneof![
+        4 => long_ident().prop_map(Pat::Name),
+        2 => constant().prop_map(Pat::Const),
+        1 => Just(Pat::Null),
+    ];
+    leaf.prop_recursive(2, 8, 3, move |inner| {
+        let b = inner.clone().prop_map(Box::new);
+        prop_oneof![
+            (
+                long_ident(),
+                prop::collection::vec(inner.clone().prop_map(expr), 0..=1),
+                b.clone()
+            )
+                .prop_map(|(name, exprs, last)| Pat::Ctor { name, exprs, last }),
+            prop::collection::vec(inner.clone(), 2..=3)
+                .prop_map(|ps| Pat::Tuple(Vec2::from_vec(ps).expect("two"))),
+            prop::collection::vec(inner.clone(), 0..=2).prop_map(Pat::List),
+            prop::collection::vec(inner, 0..=2).prop_map(Pat::Array),
+            (b, ty()).prop_map(|(pat, ty)| Pat::Typed { pat, ty }),
+        ]
+    })
+    .prop_map(expr)
+    .boxed()
+}
+
 /// A pattern the tree admits at a site of one pattern: one binding no name
 /// twice, whose or-patterns' sides bind the same names.
 fn linear_pat<V: Version>() -> BoxedStrategy<LinearPat<V>> {
@@ -318,16 +347,12 @@ pub fn pat<V: Version>() -> BoxedStrategy<Pat<V>> {
     leaf.prop_recursive(3, 16, 3, |inner| {
         let b = inner.clone().prop_map(Box::new);
         prop_oneof![
-            (long_ident(), prop::collection::vec(inner.clone(), 1..=2)).prop_map(
-                |(name, mut args)| {
-                    let last = args.pop().expect("non-empty");
-                    Pat::Ctor {
-                        name,
-                        exprs: args.into_iter().map(ExprArg::new).collect(),
-                        last: Box::new(last),
-                    }
-                }
-            ),
+            (
+                long_ident(),
+                prop::collection::vec(expr_arg(), 0..=1),
+                b.clone()
+            )
+                .prop_map(|(name, exprs, last)| Pat::Ctor { name, exprs, last }),
             prop::collection::vec(inner.clone(), 2..=3)
                 .prop_map(|ps| Pat::Tuple(Vec2::from_vec(ps).expect("two"))),
             prop::collection::vec(inner.clone(), 0..=2).prop_map(Pat::List),
