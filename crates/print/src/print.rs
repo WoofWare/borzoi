@@ -2072,11 +2072,18 @@ mod tests {
         items
     }
 
-    /// Each kind of statement, alone in a body, prints with its own keywords.
-    #[test]
-    fn each_statement_kind_prints_its_own_keywords() {
-        let col = " ".repeat("let x = (async { ".len());
-        let expected = [
+    /// The text of each of [`one_of_each_binding`]'s items, in order.
+    const BINDING_TEXTS: [&str; 4] = [
+        "let y = (e)",
+        "use y = (e)",
+        "let! (y) = (e)",
+        "use! y = (e)",
+    ];
+
+    /// The text of each of [`one_of_each_statement`]'s statements, in order,
+    /// when it starts at the column `col` indents to.
+    fn statement_texts(col: &str) -> [String; 15] {
+        [
             "e".to_owned(),
             "do! (e)".to_owned(),
             "return (e)".to_owned(),
@@ -2092,8 +2099,17 @@ mod tests {
             "for (i) in (e) do return (a) done".to_owned(),
             format!("try return (a)\n{col}with\n{col}| (p) -> return (a)"),
             format!("try return (a)\n{col}finally (e)"),
-        ];
-        for (s, text) in one_of_each_statement().into_iter().zip(expected) {
+        ]
+    }
+
+    /// Each kind of statement, alone in a body, prints with its own keywords.
+    #[test]
+    fn each_statement_kind_prints_its_own_keywords() {
+        let col = " ".repeat("let x = (async { ".len());
+        for (s, text) in one_of_each_statement()
+            .into_iter()
+            .zip(statement_texts(&col))
+        {
             assert_eq!(
                 let_x(computation(Comp::stmt(s))),
                 format!("let x = (async {{ {text} }})\n")
@@ -2103,13 +2119,13 @@ mod tests {
 
     /// For each kind of item first in an `else` branch, the branch's only
     /// statement or the first of two: the `else` ends its line exactly when
-    /// that item is an `if` statement, and is otherwise followed by a space
-    /// and the item.
+    /// that item is an `if` statement, which starts the next line two columns
+    /// in, and is otherwise followed by a space and the item's first line.
     #[test]
     fn an_else_ends_its_line_before_an_if_and_no_other_first_item() {
         let col = " ".repeat("let x = (async { ".len());
         let else_line = format!("\n{col}else");
-        let check = |branch: Comp, is_if: bool| {
+        let check = |branch: Comp, is_if: bool, first: &str| {
             let printed = let_x(computation(Comp::stmt(Stmt::IfThenElse {
                 cond: name("c"),
                 then_branch: Box::new(ret("b")),
@@ -2117,18 +2133,19 @@ mod tests {
             })));
             let at = printed.find(&else_line).expect("an `else`") + else_line.len();
             let after = &printed[at..];
-            if is_if {
-                assert!(after.starts_with(&format!("\n{col}  if ")), "{printed:?}");
+            let expected = if is_if {
+                format!("\n{col}  {first}")
             } else {
-                assert!(
-                    after.starts_with(' ') && !after.starts_with(" if "),
-                    "{printed:?}"
-                );
-            }
+                format!(" {first}")
+            };
+            assert!(after.starts_with(&expected), "{expected:?} in {printed:?}");
         };
-        for s in one_of_each_statement() {
+        // A statement's first line does not depend on its column.
+        let texts = statement_texts("");
+        for (s, text) in one_of_each_statement().into_iter().zip(&texts) {
             let is_if = matches!(s, Stmt::IfThenElse { .. });
-            check(Comp::stmt(s.clone()), is_if);
+            let first = text.lines().next().expect("a line");
+            check(Comp::stmt(s.clone()), is_if, first);
             check(
                 Comp {
                     init: vec![CompItem::Stmt(s)],
@@ -2138,9 +2155,10 @@ mod tests {
                     },
                 },
                 is_if,
+                first,
             );
         }
-        for item in one_of_each_binding() {
+        for (item, text) in one_of_each_binding().into_iter().zip(BINDING_TEXTS) {
             check(
                 Comp {
                     init: vec![item],
@@ -2151,6 +2169,7 @@ mod tests {
                     },
                 },
                 false,
+                text,
             );
         }
     }
