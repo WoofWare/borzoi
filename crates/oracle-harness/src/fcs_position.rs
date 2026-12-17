@@ -231,6 +231,7 @@ mod tests {
 
         /// Every character boundary maps back to the position that names it,
         /// and the start of a marked text, before its mark, is line 1, column 0.
+        /// Bytes 1 and 2 of a leading mark panic (#1652), so are not checked.
         #[test]
         fn every_byte_names_its_position(text in text()) {
             let idx = LineIndex::new(&text);
@@ -249,7 +250,8 @@ mod tests {
         ) {
             let marked = format!("{MARK}{text}");
             let (plain, marked) = (LineIndex::new(&text), LineIndex::new(&marked));
-            let lines = u32::try_from(text.matches('\n').count()).unwrap() + 2;
+            // Two lines past the last.
+            let lines = u32::try_from(text.matches('\n').count()).unwrap() + 3;
             for col in 0..=widest_line(&text) + 2 {
                 prop_assert_eq!(plain.offset(0, col), 0);
                 prop_assert_eq!(marked.offset(0, col), 0);
