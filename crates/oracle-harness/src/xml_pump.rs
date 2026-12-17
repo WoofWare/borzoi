@@ -159,6 +159,47 @@ mod tests {
                 pump.path
             );
         }
+        // The same document as a tree, so each pump's text is held to the
+        // tree model's too.
+        let element = |name, attribute, content: Vec<Content>| Element {
+            name,
+            attribute,
+            short: true,
+            content,
+        };
+        let doc = Document {
+            lead: "<?xml version=\"1.0\"?>\n<!-- lead -->\n",
+            root: element(
+                "P",
+                " xmlns=\"urn:x\"",
+                vec![
+                    Content::Element(element(
+                        "A",
+                        " k=\"v\"",
+                        vec![
+                            Content::Element(element(
+                                "B",
+                                "",
+                                vec![
+                                    Content::Other("t"),
+                                    Content::Element(element("C", "", vec![])),
+                                    Content::Other("<![CDATA[<D>]]>"),
+                                ],
+                            )),
+                            Content::Element(element("B2", "", vec![])),
+                        ],
+                    )),
+                    Content::Element(element("E", "", vec![Content::Other("x")])),
+                ],
+            ),
+            tail: "",
+        };
+        assert_eq!(write_document(doc.lead, &doc.root, doc.tail), source);
+        let got: Vec<(String, usize, String)> = pumps
+            .into_iter()
+            .map(|p| (p.path, p.repeats, p.text))
+            .collect();
+        assert_eq!(got, model(&doc, 3, 100, 1 << 20));
     }
 
     /// The repeats are the most whole units that fit the byte budget, and a
@@ -392,16 +433,24 @@ mod tests {
     }
 
     fn element() -> impl Strategy<Value = Element> {
-        let name = proptest::sample::select(vec!["a", "b", "c"]);
-        let attribute =
-            proptest::sample::select(vec!["", " k=\"v\"", " xmlns=\"urn:x\"", " k='&gt;/'"]);
+        // Multi-byte characters in names, attributes and text, so a unit
+        // counted in anything but bytes is seen.
+        let name = proptest::sample::select(vec!["a", "b", "é"]);
+        let attribute = proptest::sample::select(vec![
+            "",
+            " k=\"v\"",
+            " xmlns=\"urn:x\"",
+            " k='&gt;/'",
+            " k=\"中\"",
+        ]);
         let other = proptest::sample::select(vec![
             "t",
             " ",
             "&amp;",
+            "🦀",
             "<![CDATA[<a>]]>",
             "<!--<b>-->",
-            "<?pi <c>?>",
+            "<?pi <é>?>",
         ]);
         let leaf = (name.clone(), attribute.clone(), any::<bool>()).prop_map(
             |(name, attribute, short)| Element {
@@ -474,8 +523,8 @@ mod tests {
         #[test]
         fn the_pumps_are_the_tree_models(
             doc in document(),
-            max_span in 0usize..=4,
-            levels in 0usize..=12,
+            max_span in 0usize..=7,
+            levels in 0usize..=14,
             byte_budget in prop_oneof![1 => 0usize..=300, 2 => 300usize..=4000],
         ) {
             let source = write_document(doc.lead, &doc.root, doc.tail);
@@ -484,6 +533,49 @@ mod tests {
                 .map(|p| (p.path, p.repeats, p.text))
                 .collect();
             prop_assert_eq!(got, model(&doc, max_span, levels, byte_budget), "{}", source);
+        }
+    }
+
+    /// At a chain of seven elements, the longest span is pumped when
+    /// `max_span` reaches it and not one below, and a `max_span` past it
+    /// adds nothing.
+    #[test]
+    fn the_span_bound_holds_at_the_longest_chain() {
+        let mut spine = Element {
+            name: "v",
+            attribute: "",
+            short: true,
+            content: Vec::new(),
+        };
+        for name in ["u", "t", "s", "r", "q", "p"] {
+            spine = Element {
+                name,
+                attribute: "",
+                short: false,
+                content: vec![Content::Other("x"), Content::Element(spine)],
+            };
+        }
+        let doc = Document {
+            lead: "",
+            root: spine,
+            tail: "",
+        };
+        let source = write_document(doc.lead, &doc.root, doc.tail);
+        for (max_span, longest) in [(5, false), (6, true), (7, true)] {
+            let got: Vec<(String, usize, String)> = pumps(&source, max_span, 12, 1 << 20)
+                .into_iter()
+                .map(|p| (p.path, p.repeats, p.text))
+                .collect();
+            assert_eq!(
+                got.iter().any(|(path, ..)| path == "p/q/r/s/t/u/v"),
+                longest,
+                "max_span {max_span}"
+            );
+            assert_eq!(
+                got,
+                model(&doc, max_span, 12, 1 << 20),
+                "max_span {max_span}"
+            );
         }
     }
 
@@ -550,37 +642,81 @@ mod tests {
         assert_eq!(caught.downcast_ref::<Payload>(), Some(&Payload(37)));
     }
 
-    const LABEL_VAR: &str = "BORZOI_XML_PUMP_LABEL_TEST";
+    const CHILD_VAR: &str = "BORZOI_XML_PUMP_CHILD";
 
-    /// Child entry for [`the_label_is_printed_before_the_callback_runs`].
+    /// Child entry for the cases that need a process of their own: `label`
+    /// prints from a callback, and `stacks` writes `stacks <pump> <default>`,
+    /// the stacks a pump thread and a default thread get.
     #[test]
-    #[ignore = "child-process entry for the pump label test"]
-    fn label_child() {
-        if crate::stack_probe::requested_case(LABEL_VAR).is_none() {
-            return;
+    #[ignore = "child-process entry for the pump label and stack tests"]
+    fn child() {
+        match crate::stack_probe::requested_case(CHILD_VAR).as_deref() {
+            None => {}
+            Some("label") => on_pump_stack("the label", || eprintln!("the callback ran")),
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Some("stacks") => {
+                let pump = on_pump_stack("stacks", this_threads_stack_bytes);
+                let default = std::thread::spawn(this_threads_stack_bytes)
+                    .join()
+                    .expect("measure a default thread");
+                eprintln!("stacks {pump} {default}");
+            }
+            Some(other) => panic!("no child case {other:?}"),
         }
-        on_pump_stack("the label", || eprintln!("the callback ran"));
-        crate::stack_probe::report("done");
+    }
+
+    /// What [`child`] wrote to stderr for case `case`, run in a child copy of
+    /// this test binary with `env` added to its environment.
+    fn run_child(case: &str, env: &[(&str, &str)]) -> String {
+        let mut cmd =
+            std::process::Command::new(std::env::current_exe().expect("this test binary"));
+        cmd.args([
+            "--exact",
+            "xml_pump::tests::child",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD_VAR, case)
+        .envs(env.iter().copied());
+        let out = borzoi_spawn::BoundedCommand::new(cmd)
+            .timeout(std::time::Duration::from_secs(900))
+            .run_ok(format!("the pump child {case}"));
+        String::from_utf8_lossy(&out.stderr).into_owned()
+    }
+
+    /// A pump thread's stack is the one `on_pump_stack` asks for, not
+    /// whatever a default thread gets: under `RUST_MIN_STACK`, which moves
+    /// the default, it stays what it is here.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn the_pump_stack_does_not_follow_the_default() {
+        let here = on_pump_stack("stacks", this_threads_stack_bytes);
+        let moved = (PUMP_STACK_BYTES * 2).to_string();
+        let stderr = run_child("stacks", &[("RUST_MIN_STACK", &moved)]);
+        let facts = stderr
+            .lines()
+            .find_map(|l| l.strip_prefix("stacks "))
+            .unwrap_or_else(|| panic!("no stacks line:\n{stderr}"));
+        let [pump, default] = facts
+            .split(' ')
+            .map(|n| n.parse::<usize>().expect("a stack size"))
+            .collect::<Vec<_>>()[..]
+        else {
+            panic!("two stack sizes: {facts:?}");
+        };
+        assert_ne!(
+            default, here,
+            "RUST_MIN_STACK did not move the child's default stack, so this shows nothing"
+        );
+        assert_eq!(pump, here, "the pump thread's stack moved with the default");
     }
 
     /// The case's label reaches stderr, as a line of its own, before the
     /// callback runs, so an abort in the callback follows it.
     #[test]
     fn the_label_is_printed_before_the_callback_runs() {
-        let mut cmd =
-            std::process::Command::new(std::env::current_exe().expect("this test binary"));
-        cmd.args([
-            "--exact",
-            "xml_pump::tests::label_child",
-            "--ignored",
-            "--nocapture",
-            "--test-threads=1",
-        ])
-        .env(LABEL_VAR, "1");
-        let out = borzoi_spawn::BoundedCommand::new(cmd)
-            .timeout(std::time::Duration::from_secs(900))
-            .run_ok("the pump label child");
-        let stderr = String::from_utf8_lossy(&out.stderr);
+        let stderr = run_child("label", &[]);
         let lines: Vec<&str> = stderr.lines().collect();
         let label = lines.iter().position(|l| *l == "pump: the label");
         let ran = lines.iter().position(|l| *l == "the callback ran");
