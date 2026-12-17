@@ -992,18 +992,29 @@ pub struct Binding<V: Version> {
 }
 
 impl<V: Version> Binding<V> {
-    /// The binding, or why F#'s checker refuses it.
+    /// The binding, or why not and its parts back if F#'s checker refuses
+    /// it.
+    #[allow(clippy::type_complexity)]
     pub fn new(
         attributes: Vec<Attribute<V>>,
         is_inline: bool,
         head: BindingHead<V>,
         body: Expr<V>,
-    ) -> Result<Self, DeclRefusal> {
+    ) -> Result<
+        Self,
+        (
+            DeclRefusal,
+            Box<(Vec<Attribute<V>>, bool, BindingHead<V>, Expr<V>)>,
+        ),
+    > {
         if let BindingHead::Pattern(p) = &head
             && may_bind_several(p.pat())
             && may_be_compiled_name(&attributes)
         {
-            return Err(DeclRefusal::RenamesSeveralValues);
+            return Err((
+                DeclRefusal::RenamesSeveralValues,
+                Box::new((attributes, is_inline, head, body)),
+            ));
         }
         Ok(Binding {
             attributes,
@@ -2113,37 +2124,54 @@ impl<V: Version> Pat<V> {
     /// Adds every single name in `self` to `out`: each binds a variable unless
     /// it resolves to a union case, an active pattern or a literal, which
     /// only name resolution can tell.
+    ///
+    /// The walk keeps its own stack of what is left to read, as
+    /// [`bound_apart`] does, so the stack it needs does not grow with the
+    /// pattern's depth.
     fn names(&self, out: &mut Vec<Ident>) {
-        match self {
-            Pat::Name(path) => {
-                if let [only] = path.segments() {
-                    out.push(only.clone());
+        /// What is left to read, the next on top.
+        enum Left<'a, V: Version> {
+            Pat(&'a Pat<V>),
+            Alias(&'a VarName),
+        }
+        let mut left = vec![Left::Pat(self)];
+        while let Some(next) = left.pop() {
+            let pat = match next {
+                Left::Pat(pat) => pat,
+                Left::Alias(alias) => {
+                    out.push(alias.ident().clone());
+                    continue;
+                }
+            };
+            match pat {
+                Pat::Name(path) => {
+                    if let [only] = path.segments() {
+                        out.push(only.clone());
+                    }
+                }
+                Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+                Pat::Ctor { exprs, last, .. } => {
+                    left.push(Left::Pat(last));
+                    left.extend(exprs.iter().rev().map(|e| Left::Pat(e.pat())));
+                }
+                Pat::Tuple(ps) | Pat::Ands(ps) => {
+                    left.extend(ps.as_slice().iter().rev().map(Left::Pat));
+                }
+                Pat::List(ps) | Pat::Array(ps) => left.extend(ps.iter().rev().map(Left::Pat)),
+                Pat::Cons { head, tail } => left.extend([Left::Pat(tail), Left::Pat(head)]),
+                Pat::Typed { pat, .. } => left.push(Left::Pat(pat)),
+                Pat::As { pat, alias } => {
+                    left.push(match alias {
+                        AsAlias::Var(v) => Left::Alias(v),
+                        AsAlias::Pat(a) => Left::Pat(a.pat()),
+                    });
+                    left.push(Left::Pat(pat));
+                }
+                Pat::Or(l, r) => left.extend([Left::Pat(r), Left::Pat(l)]),
+                Pat::Record(fields) => {
+                    left.extend(fields.as_slice().iter().rev().map(|(_, p)| Left::Pat(p)));
                 }
             }
-            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-            Pat::Ctor { exprs, last, .. } => {
-                exprs.iter().for_each(|e| e.pat().names(out));
-                last.names(out);
-            }
-            Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| p.names(out)),
-            Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| p.names(out)),
-            Pat::Cons { head, tail } => {
-                head.names(out);
-                tail.names(out);
-            }
-            Pat::Typed { pat, .. } => pat.names(out),
-            Pat::As { pat, alias } => {
-                pat.names(out);
-                match alias {
-                    AsAlias::Var(v) => out.push(v.ident().clone()),
-                    AsAlias::Pat(a) => a.pat().names(out),
-                }
-            }
-            Pat::Or(l, r) => {
-                l.names(out);
-                r.names(out);
-            }
-            Pat::Record(fields) => fields.as_slice().iter().for_each(|(_, p)| p.names(out)),
         }
     }
 
@@ -2370,61 +2398,121 @@ enum Counted {
 /// an active pattern's last argument is read as a pattern, which refuses
 /// `(Ap x | _)` though `Ap` may take `x` as an expression (#1449).
 fn bound<V: Version>(pat: &Pat<V>, counted: Counted) -> Result<Bound, Ident> {
-    let bound = |p: &Pat<V>| bound(p, counted);
-    match pat {
-        Pat::Name(path) => Ok(Bound::of(match path.segments() {
-            [only] => match counted {
-                Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
-                    HashSet::new()
-                }
-                Counted::Bound | Counted::MayBeBound => HashSet::from([only.clone()]),
-            },
-            _ => HashSet::new(),
-        })),
-        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(Bound::of(HashSet::new())),
-        // A union case or an exception takes one argument, and an active
-        // pattern's arguments before its last are expressions, which bind
-        // nothing.
-        Pat::Ctor { last, .. } => bound(last),
-        Pat::Tuple(ps) | Pat::Ands(ps) => bound_apart(ps.as_slice(), counted),
-        Pat::List(ps) | Pat::Array(ps) => bound_apart(ps, counted),
-        Pat::Cons { head, tail } => bound_apart([&**head, &**tail], counted),
-        Pat::Typed { pat, .. } => bound(pat),
-        Pat::As { pat, alias } => {
-            let alias = match alias {
-                AsAlias::Var(v) => Bound::of(HashSet::from([v.ident().clone()])),
-                AsAlias::Pat(a) => bound(a.pat())?,
-            };
-            disjoint_union(bound(pat)?, alias)
-        }
-        Pat::Or(l, r) => {
-            let (l, r) = (bound(l)?, bound(r)?);
-            let sides_differ = l.sides_differ || r.sides_differ || l.names != r.names;
-            let (mut big, small) = if l.names.len() >= r.names.len() {
-                (l.names, r.names)
-            } else {
-                (r.names, l.names)
-            };
-            big.extend(small);
-            Ok(Bound {
-                names: big,
-                sides_differ,
-            })
-        }
-        Pat::Record(fields) => bound_apart(fields.as_slice().iter().map(|(_, p)| p), counted),
+    bound_apart([pat], counted)
+}
+
+/// A step of [`bound_apart`]'s walk.
+enum BoundStep<'a, V: Version> {
+    /// Push what this pattern binds.
+    Bound(&'a Pat<V>),
+    /// Replace the two sets on top with their union, which must be disjoint.
+    Apart,
+    /// Replace the two sets on top with their union, noting whether they
+    /// differ: an or-pattern's sides, the left beneath the right.
+    Either,
+}
+
+/// Queues, to run in order, each of `pats` and its set's joining the one
+/// beneath it.
+fn queue_apart<'a, V: Version + 'a>(
+    steps: &mut Vec<BoundStep<'a, V>>,
+    pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
+) {
+    for pat in pats.into_iter().rev() {
+        steps.extend([BoundStep::Apart, BoundStep::Bound(pat)]);
     }
 }
 
 /// The names `pats` bind as `counted` reads them, sharing one set, or the
 /// first any binds twice.
+///
+/// The walk keeps its own stack of steps and of the sets they have made, so
+/// the stack it needs does not grow with a pattern's depth: a holder that
+/// runs it takes a pattern too deep for the printer's recursion, in a debug
+/// build and an optimised one (`tests/all/stack_bound.rs`).
 fn bound_apart<'a, V: Version + 'a>(
-    pats: impl IntoIterator<Item = &'a Pat<V>>,
+    pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
     counted: Counted,
 ) -> Result<Bound, Ident> {
-    pats.into_iter()
-        .try_fold(Bound::of(HashSet::new()), |names, p| {
-            disjoint_union(names, bound(p, counted)?)
-        })
+    let none = || Bound::of(HashSet::new());
+    let mut sets = vec![none()];
+    let mut steps = Vec::new();
+    queue_apart(&mut steps, pats);
+    while let Some(step) = steps.pop() {
+        let pat = match step {
+            BoundStep::Bound(pat) => pat,
+            BoundStep::Apart | BoundStep::Either => {
+                let (Some(b), Some(a)) = (sets.pop(), sets.pop()) else {
+                    unreachable!("a joining step follows the two sets it joins")
+                };
+                sets.push(if matches!(step, BoundStep::Apart) {
+                    disjoint_union(a, b)?
+                } else {
+                    let sides_differ = a.sides_differ || b.sides_differ || a.names != b.names;
+                    let (mut big, small) = if a.names.len() >= b.names.len() {
+                        (a.names, b.names)
+                    } else {
+                        (b.names, a.names)
+                    };
+                    big.extend(small);
+                    Bound {
+                        names: big,
+                        sides_differ,
+                    }
+                });
+                continue;
+            }
+        };
+        // Each arm leaves one more set on `sets` once the steps it queues
+        // have run.
+        match pat {
+            Pat::Name(path) => sets.push(Bound::of(match path.segments() {
+                [only] => match counted {
+                    Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
+                        HashSet::new()
+                    }
+                    Counted::Bound | Counted::MayBeBound => HashSet::from([only.clone()]),
+                },
+                _ => HashSet::new(),
+            })),
+            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => sets.push(none()),
+            // A union case or an exception takes one argument, and an active
+            // pattern's arguments before its last are expressions, which bind
+            // nothing.
+            Pat::Ctor { last, .. } => steps.push(BoundStep::Bound(last)),
+            Pat::Typed { pat, .. } => steps.push(BoundStep::Bound(pat)),
+            Pat::Tuple(ps) | Pat::Ands(ps) => {
+                sets.push(none());
+                queue_apart(&mut steps, ps.as_slice());
+            }
+            Pat::List(ps) | Pat::Array(ps) => {
+                sets.push(none());
+                queue_apart(&mut steps, ps);
+            }
+            Pat::Cons { head, tail } => {
+                sets.push(none());
+                queue_apart(&mut steps, [&**head, &**tail]);
+            }
+            Pat::Record(fields) => {
+                sets.push(none());
+                queue_apart(&mut steps, fields.as_slice().iter().map(|(_, p)| p));
+            }
+            Pat::As { pat, alias } => {
+                steps.push(BoundStep::Apart);
+                steps.push(BoundStep::Bound(pat));
+                match alias {
+                    AsAlias::Var(v) => sets.push(Bound::of(HashSet::from([v.ident().clone()]))),
+                    AsAlias::Pat(a) => steps.push(BoundStep::Bound(a.pat())),
+                }
+            }
+            Pat::Or(l, r) => {
+                steps.extend([BoundStep::Either, BoundStep::Bound(r), BoundStep::Bound(l)]);
+            }
+        }
+    }
+    let [bound] = <[_; 1]>::try_from(sets)
+        .unwrap_or_else(|sets| unreachable!("{} sets are left of the walk", sets.len()));
+    Ok(bound)
 }
 
 /// Whether `pat` may bind several values, whatever is in scope: two or more
