@@ -1,27 +1,61 @@
-//! End-to-end smoke test for the `fcs-dump uses` oracle harness.
+//! End-to-end smoke test for the `uses` oracle harness: the `uses` projection
+//! of fcs-dump's resident `file-batch` child, which `invoke_fcs_dump` drives,
+//! read through `parse_fcs_uses`. (fcs-dump's one-shot `uses` command is not
+//! this harness, and this test does not run it.)
 //!
 //! Proves the harness round-trips a known case before the Stage C name
-//! resolver relies on it: for `let x = 1` followed by a bare `x`, FCS must
-//! report exactly two uses of `x` — the defining occurrence at the binder and
-//! a non-defining reference — both with declaration range pointing back at the
-//! binder. (FCS also reports the implicit module symbol derived from the file
-//! name; that is noise for this test, so we filter to the symbol under test.)
+//! resolver relies on it: for `let x = 1` followed by a bare `x` in an
+//! implementation (`.fs`) file, FCS must report exactly two uses of `x` — the
+//! defining occurrence at the binder and a non-defining reference — both
+//! with declaration range pointing back at the binder, in the checked file.
+//! (FCS also reports the implicit module symbol derived from the file name;
+//! that is noise for this test, so we filter to the symbol under test.)
 
-use crate::common::{NormalisedUse, invoke_fcs_dump, parse_fcs_uses};
+use crate::common::{NormalisedUse, fixture_file, invoke_fcs_dump, parse_fcs_uses};
 
-/// Write `source` to a uniquely-named temp `.fs` file so parallel test
-/// binaries don't collide, returning the path. The file is intentionally left
-/// on disk for the duration of the `fcs-dump` child process.
-fn fixture_file(source: &str) -> std::path::PathBuf {
-    crate::common::fixture_file("uses_smoke", source)
+/// The files the raw `uses` records of `name` give for their range and for
+/// their declaration range, in the oracle's order.
+fn raw_files(json: &str, name: &str) -> Vec<(String, Option<String>)> {
+    let dump: serde_json::Value = serde_json::from_str(json).expect("fcs-dump uses JSON");
+    let file = |range: &serde_json::Value| {
+        range["File"]
+            .as_str()
+            .expect("a range names its file")
+            .to_owned()
+    };
+    dump["Uses"]
+        .as_array()
+        .expect("a Uses array")
+        .iter()
+        .filter(|u| u["SymbolName"] == name)
+        .map(|u| {
+            let decl = &u["DeclRange"];
+            (file(&u["Range"]), (!decl.is_null()).then(|| file(decl)))
+        })
+        .collect()
 }
 
 #[test]
 fn uses_round_trips_a_let_binding_and_its_reference() {
     let source = "let x = 1\nx\n";
-    let path = fixture_file(source);
+    let path = fixture_file("uses_smoke", source);
+    assert_eq!(
+        path.extension().and_then(|e| e.to_str()),
+        Some("fs"),
+        "the fixture is an implementation file, not a script: {path:?}"
+    );
 
     let json = invoke_fcs_dump("uses", &path);
+
+    // Both records of `x` are of the checked file, and so is each one's
+    // declaration: `parse_fcs_uses` reads a declaration as in-file by
+    // comparing these two names, so a blank or shared name would pass it.
+    let checked = path.display().to_string();
+    assert_eq!(
+        raw_files(&json, "x"),
+        vec![(checked.clone(), Some(checked.clone())); 2],
+        "range and declaration files of the uses of x"
+    );
 
     let uses = parse_fcs_uses(&json, source);
 
