@@ -17,30 +17,47 @@
 //!
 //! Each channel's refusal is pinned word for word, so neither a different
 //! failure (an absolute path refused, a relative one carried on to FCS and
-//! failing there) nor a refusal of another entry passes for it.
+//! failing there) nor a refusal of another entry passes for it. The relative
+//! path is placed alone, first, between two absolute paths, and last.
+//!
+//! Each channel is driven through the harness function named above, so a
+//! reference list reaches fcs-dump as that function spells it. For the
+//! environment variable that is the paths joined by `;`: the other spellings
+//! fcs-dump accepts there (newline separators, blanks around a path, empty
+//! entries) are no caller's in this crate, and this test does not try them.
 
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
 
+use borzoi_oracle_harness::panic_silence::silence_panics_here;
+
 use crate::common::{
-    fixture_file, invoke_fcs_dump_census_with_refs, try_invoke_fcs_dump_project_with_refs,
-    try_invoke_fcs_dump_with_refs,
+    fixture_file, invoke_fcs_dump_census_with_refs, invoke_fcs_dump_project_with_refs,
+    invoke_fcs_dump_with_refs,
 };
 
 /// The relative path every case hands fcs-dump.
 const RELATIVE: &str = "relative/does_not_exist.dll";
 
-/// An absolute path (on every platform this repository runs on) to place
-/// before [`RELATIVE`]. No file is there: each channel checks every entry for
-/// absoluteness before it reads any, so only [`RELATIVE`]'s refusal can come
-/// back.
-const ABSOLUTE: &str = "/borzoi-fcs-dump-refs-absolute/first.dll";
+/// Absolute paths (on every platform this repository runs on) to place
+/// around [`RELATIVE`]. No file is at either: each channel checks every entry
+/// for absoluteness before it reads any, so only [`RELATIVE`]'s refusal can
+/// come back.
+const ABSOLUTE: [&str; 2] = [
+    "/borzoi-fcs-dump-refs/before.dll",
+    "/borzoi-fcs-dump-refs/after.dll",
+];
 
-/// The reference lists each channel is given: the relative path alone, and
-/// after an absolute one.
-fn ref_lists() -> [Vec<&'static Path>; 2] {
+/// The reference lists each channel is given: [`RELATIVE`] alone, first,
+/// between two absolute paths, and last.
+fn ref_lists() -> [Vec<&'static Path>; 4] {
+    let [before, after] = ABSOLUTE.map(Path::new);
+    let relative = Path::new(RELATIVE);
     [
-        vec![Path::new(RELATIVE)],
-        vec![Path::new(ABSOLUTE), Path::new(RELATIVE)],
+        vec![relative],
+        vec![relative, after],
+        vec![before, relative, after],
+        vec![before, relative],
     ]
 }
 
@@ -49,14 +66,36 @@ fn refs_field_refusal() -> String {
     format!("the field refs names {RELATIVE}, which is not an absolute path")
 }
 
+/// The message `call` panics with; fails the test if it returns.
+fn panic_message<T>(call: impl FnOnce() -> T, what: &str) -> String {
+    let result = {
+        // The panic is the expected outcome, not a test failure: don't let it
+        // print to stderr.
+        let _silence = silence_panics_here();
+        catch_unwind(AssertUnwindSafe(call))
+    };
+    let Err(payload) = result else {
+        panic!("{what} returned instead of refusing")
+    };
+    payload
+        .downcast_ref::<String>()
+        .cloned()
+        .or_else(|| payload.downcast_ref::<&str>().map(|s| (*s).to_owned()))
+        .unwrap_or_else(|| panic!("{what} panicked with a payload that is not a string"))
+}
+
 #[test]
 fn a_relative_ref_in_a_file_batch_request_is_refused() {
     let path = fixture_file("fcs_dump_refs_file", "let x = 1\n");
     for refs in ref_lists() {
+        let what = format!("file-batch request with refs {refs:?}");
         assert_eq!(
-            try_invoke_fcs_dump_with_refs("uses", &path, &refs),
-            Err(refs_field_refusal()),
-            "file-batch request with refs {refs:?}"
+            panic_message(|| invoke_fcs_dump_with_refs("uses", &path, &refs), &what),
+            format!(
+                "fcs-dump resident batch (uses) failed: {}",
+                refs_field_refusal()
+            ),
+            "{what}"
         );
     }
 }
@@ -65,10 +104,14 @@ fn a_relative_ref_in_a_file_batch_request_is_refused() {
 fn a_relative_ref_in_a_project_batch_request_is_refused() {
     let path = fixture_file("fcs_dump_refs_project", "module M\nlet x = 1\n");
     for refs in ref_lists() {
+        let what = format!("uses-project-batch request with refs {refs:?}");
         assert_eq!(
-            try_invoke_fcs_dump_project_with_refs(&[&path], &refs),
-            Err(refs_field_refusal()),
-            "uses-project-batch request with refs {refs:?}"
+            panic_message(|| invoke_fcs_dump_project_with_refs(&[&path], &refs), &what),
+            format!(
+                "fcs-dump resident batch (uses-project) failed: {}",
+                refs_field_refusal()
+            ),
+            "{what}"
         );
     }
 }
