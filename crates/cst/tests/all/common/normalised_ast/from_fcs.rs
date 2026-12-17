@@ -2471,6 +2471,18 @@ fn fcs_expr(v: &Value) -> NormalisedExpr {
             let is_infix = f[1]
                 .as_bool()
                 .expect("SynExpr.App field 1 (isInfix) must be a JSON bool");
+            // `mkSynPrefix`'s application. The function-value application
+            // `(-) p` has the same shape around a different identifier.
+            if !is_infix && let Some(op) = fcs_operator_token(&f[2]) {
+                assert!(
+                    !is_atomic,
+                    "an atomic application of the operator token {op:?}, which mkSynPrefix never builds"
+                );
+                return NormalisedExpr::PrefixApp {
+                    op,
+                    arg: Box::new(fcs_expr(&f[3])),
+                };
+            }
             // The atomic arm of the checker's `isAdjacentListExpr`: an atomic
             // application to a list (not an array) is an indexer.
             let bracket_indexer = is_atomic
@@ -4205,6 +4217,46 @@ fn fcs_field_num(v: &Value) -> i32 {
             .unwrap_or_else(|| panic!("expected an integer field number, got {v}")),
     )
     .expect("field number fits in i32")
+}
+
+/// The operator `expr` is, if it is one as FCS's `mkSynOperator` writes it
+/// for an operator applied infix or prefix: a `SynExpr.LongIdent` of one
+/// identifier whose text is an operator's compiled name (`op_…`) and whose
+/// trivia is `OriginalNotation`, the operator as the source spells it.
+///
+/// The operator's function value, `(+)`, is not one: its trivia is
+/// `OriginalNotationWithParen`. Nor is `global`, the other identifier the
+/// grammar gives an `OriginalNotation`, whose text is `` `global` ``.
+fn fcs_operator_token(expr: &Value) -> Option<String> {
+    if case_name(expr) != "LongIdent" {
+        return None;
+    }
+    let long_ident = fields(&fields(expr)[1]);
+    let [ident] = long_ident[0]
+        .as_array()
+        .expect("SynLongIdent ident list must be array")
+        .as_slice()
+    else {
+        return None;
+    };
+    let [trivia] = long_ident[2]
+        .as_array()
+        .expect("SynLongIdent trivia list must be array")
+        .as_slice()
+    else {
+        return None;
+    };
+    let notation = fcs_opt(trivia).filter(|t| case_name(t) == "OriginalNotation")?;
+    let compiled = ident
+        .get("idText")
+        .and_then(Value::as_str)
+        .expect("Ident record has idText");
+    compiled.starts_with("op_").then(|| {
+        fields(notation)[0]
+            .as_str()
+            .expect("OriginalNotation holds the source text")
+            .to_string()
+    })
 }
 
 /// Read the source spelling out of an `IdentTrivia option` JSON value,

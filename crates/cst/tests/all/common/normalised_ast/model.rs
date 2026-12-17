@@ -1199,6 +1199,28 @@ pub enum NormalisedExpr {
         func: Box<NormalisedExpr>,
         arg: Box<NormalisedExpr>,
     },
+    /// A prefix operator applied to its operand (`-p`, `!r`, `%q`): the
+    /// `SynExpr.App` FCS's `mkSynPrefix` builds, a `NonAtomic` application
+    /// that is not infix, whose function is the operator as `mkSynOperator`
+    /// writes it: one identifier with the trivia `OriginalNotation`. `op` is
+    /// that notation, the operator as the source spells it (`-`, where the
+    /// identifier's own text is `op_UnaryNegation`, the compiled name of the
+    /// `~-` the grammar renames a prefix `-` to).
+    ///
+    /// FCS's tree tells this from the application of the operator's function
+    /// value, `(-) p`, only inside the identifier: by its trivia
+    /// (`OriginalNotationWithParen`) and, for an operator the grammar
+    /// renames, by its compiled name (`op_Subtraction`). An [`App`](Self::App)
+    /// whose function is a [`LongIdent`](Self::LongIdent) holding an operator
+    /// is that application of the function value, which for a renamed
+    /// operator is a different program (`(-) p` subtracts from `p`).
+    ///
+    /// `&p` and `&&p` are [`AddressOf`](Self::AddressOf) and `^p` is
+    /// [`IndexFromEnd`](Self::IndexFromEnd), as they are in FCS's tree.
+    PrefixApp {
+        op: String,
+        arg: Box<NormalisedExpr>,
+    },
     /// `SynExpr.DotGet` — postfix member access `expr.Member` (phase
     /// 10.16a). Mirrors FCS's `DotGet of expr * rangeOfDot * longDotId:
     /// SynLongIdent * range`. `expr` is the boxed LHS; `long_dot_id` is the

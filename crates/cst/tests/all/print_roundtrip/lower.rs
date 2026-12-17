@@ -8,9 +8,10 @@
 //!
 //! Lowering a *source* file need not preserve its meaning, only produce some
 //! tree: the property under test is about the printer, which round-trips the
-//! tree it is given. So it may read `(-) x` as the prefix `-x` the currency
-//! spells the same way; the printer then writes that tree as what it means,
-//! and the round trip is checked on that.
+//! tree it is given. So it reads the prefix `-x`, which the tree cannot hold,
+//! as `(-) x`, which it can; the printer then writes that tree as what it
+//! means, and the round trip is checked on that. That reading changes what
+//! the file means (#1561).
 //!
 //! Parentheses are dropped everywhere but one place: the tree has none, and
 //! the printer adds its own. The exception is an argument, where F#'s checker
@@ -721,12 +722,14 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
                     rhs: b(arg)?,
                 }
             }
-            _ if let N::ComputationExpr(body) = &**arg => Expr::Computation {
-                builder: b(func)?,
-                body: Box::new(comp(body)?),
-            },
-            _ => application(func, arg)?,
+            _ => juxtaposition(func, arg)?,
         },
+        // The tree has no prefix application, so one is read as the
+        // application of the operator's function value. For an operator the
+        // grammar renames in prefix position that is a different program:
+        // `-p` prints as `(( - )) (p)`, a subtraction from `p` (#1561, whose
+        // cost `prefix_operators` pins).
+        N::PrefixApp { op, arg } => juxtaposition(&N::LongIdent(vec![op.clone()]), arg)?,
         N::App {
             is_infix: true,
             bracket_indexer: false,
@@ -912,6 +915,18 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         }
         other => return decline(expr_kind(other)),
     })
+}
+
+/// `func` written before `arg`: a computation expression when `arg` is its
+/// braces, and otherwise an [`application`].
+fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Expr<V>> {
+    match arg {
+        NormalisedExpr::ComputationExpr(body) => Ok(Expr::Computation {
+            builder: Box::new(expr(func)?),
+            body: Box::new(comp(body)?),
+        }),
+        _ => application(func, arg),
+    }
 }
 
 /// `func` applied to `arg`, read as F#'s checker reads an argument: in
