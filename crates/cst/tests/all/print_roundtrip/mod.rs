@@ -33,6 +33,7 @@ mod binds_once;
 mod check;
 mod check_level;
 mod compiled_name;
+mod compiled_name_wildcard;
 mod corpus;
 mod duplicates;
 mod expr_args;

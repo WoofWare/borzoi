@@ -349,7 +349,7 @@ impl Cell {
 
 /// The tree's verdict on a cell's text at `V`: the text it prints for it,
 /// or why it declines it.
-fn tree_verdict<V: Version>(text: &str) -> Result<String, Decline> {
+pub fn tree_verdict<V: Version>(text: &str) -> Result<String, Decline> {
     let parse = borzoi_cst::parser::parse(text);
     assert!(parse.errors.is_empty(), "{text:?}: {:?}", parse.errors);
     lower_file_strict::<V>(&normalise_parse(&parse)).map(|f| print_impl_file(&f))
