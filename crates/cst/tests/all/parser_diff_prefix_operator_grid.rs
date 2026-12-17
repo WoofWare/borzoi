@@ -30,15 +30,18 @@
 //! # What is held
 //!
 //! * **The currency loses nothing FCS's tree holds.** At each version, two
-//!   cells whose FCS trees differ anywhere but in a range have different
-//!   normalised trees. FCS's tree of a prefix application and of the function
-//!   value's application always differ, so this is the claim; it is stated
-//!   over every pair of cells, so it also holds the neighbours apart (a
-//!   negative literal, the infix use, the operator named in backticks).
-//! * **Each side reads the two forms as what they are.** Where FCS accepts
-//!   `op p` its normalised tree is a prefix application (or the address-of or
-//!   from-the-end index FCS builds instead), and where it accepts `(op) p` it
-//!   is an application of the path `op`.
+//!   cells whose right-hand sides differ in FCS's tree have different
+//!   normalised trees. (A range is no difference, nor is the name of the
+//!   grammar production an error was recovered in.) FCS's tree of a prefix
+//!   application and of the function value's application always differ, so
+//!   this is the claim; it is stated over every pair of cells, so it also
+//!   holds the neighbours apart (a negative literal, the infix use, the
+//!   operator named in backticks).
+//! * **FCS's tree reads each form as what it is.** FCS accepts both forms of
+//!   every prefix operator F# has. Where it accepts `op p` its normalised
+//!   tree is a prefix application (or the address-of or from-the-end index
+//!   FCS builds instead), and where it accepts `(op) p` it is an application
+//!   of the path `op`.
 //! * **Our parser agrees with FCS.** No cell both accept has differing trees.
 //!   The manifest pins every cell's verdict on each side, and FCS's tree where
 //!   ours is compared with it, at every version; so the cells where the two
@@ -46,8 +49,10 @@
 //!   parser does not model, or one it reports that FCS's parser leaves to its
 //!   checker:
 //!     * FS1208, an operator the grammar takes before an operand that is not a
-//!       valid prefix operator (`~-p`, `++p`), or a `~` name that defines none
-//!       (`(~++)`): we accept, with FCS's tree (#1639);
+//!       valid prefix operator (`~-p`), or a `~` name that defines none
+//!       (`(~++)`): we accept, with FCS's tree (#1639). Where our parser
+//!       rejects such an operator too (`++p`), for a reason of its own, the
+//!       trees are not compared;
 //!     * FS1141, a `!` glued to the identifier before it (`a!p`): #1059;
 //!     * `( & )`, which is no operator name: we accept it (#1640);
 //!     * `^p` outside an index, which FCS's parser accepts and its checker
@@ -199,7 +204,7 @@ fn versions() -> Vec<LanguageVersion> {
 /// record with a `Start` and an `End`), and the `debugStr` of a
 /// `SynExpr.ArbitraryAfterError`, which names the grammar production that
 /// recovered.
-fn without_ranges(v: &Value) -> Value {
+fn syntax_of(v: &Value) -> Value {
     match v {
         Value::Object(map) if map.contains_key("Start") && map.contains_key("End") => Value::Null,
         Value::Object(map)
@@ -207,12 +212,10 @@ fn without_ranges(v: &Value) -> Value {
         {
             Value::String("ArbitraryAfterError".to_string())
         }
-        Value::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), without_ranges(v)))
-                .collect(),
-        ),
-        Value::Array(items) => Value::Array(items.iter().map(without_ranges).collect()),
+        Value::Object(map) => {
+            Value::Object(map.iter().map(|(k, v)| (k.clone(), syntax_of(v))).collect())
+        }
+        Value::Array(items) => Value::Array(items.iter().map(syntax_of).collect()),
         other => other.clone(),
     }
 }
@@ -265,7 +268,7 @@ struct Graded {
     fcs_tree: String,
     /// The right-hand side of FCS's normalised tree.
     fcs_rhs: Option<NormalisedExpr>,
-    /// The right-hand side of FCS's own tree, ranges removed.
+    /// The right-hand side of FCS's own tree, as [`syntax_of`] keeps it.
     fcs_raw: String,
     /// Both normalised trees, for a failure's message.
     both: String,
@@ -324,7 +327,7 @@ fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
         "FCS's verdict on {source:?} at {lang} is not its errors: {json}"
     );
     let fcs_raw = first_binding(&record["ParseTree"])
-        .map(|binding| without_ranges(&binding["Fields"][SYN_BINDING_EXPR]).to_string())
+        .map(|binding| syntax_of(&binding["Fields"][SYN_BINDING_EXPR]).to_string())
         .unwrap_or_else(|| panic!("FCS's tree of {source:?} at {lang} has no binding"));
     let fcs = normalise_fcs_dump(&json);
 
@@ -349,7 +352,7 @@ fn grade(rhs: &str, lang: LanguageVersion) -> Graded {
 }
 
 /// The currency loses nothing: two cells whose normalised FCS trees are equal
-/// have equal FCS trees, ranges aside.
+/// have equal right-hand sides in FCS's own tree ([`syntax_of`]).
 fn assert_currency_keeps_fcs_trees_apart(lang: LanguageVersion, cells: &[String], at: &[Graded]) {
     let mut by_normalised: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
     for (i, graded) in at.iter().enumerate() {

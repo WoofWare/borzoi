@@ -13,13 +13,23 @@
 //! a file that defines an operator at `int`, in prefix form and, where the
 //! infix form is another operator, in that form too, and applies it prefix
 //! where an `int` is needed. The checker accepts every cell as written, at
-//! every version. What it reports of each cell's printing is pinned by
-//! [`Operator::printing`].
+//! every version. Three things are pinned of each cell's printing:
 //!
-//! The checker's verdict alone would not say what was printed (`need (-)`
-//! draws the same error as `need ((-) p)`), so FCS's parse of each text is
-//! pinned beside it ([`Reading`]): the cell applies the operator prefix, and
-//! its printing applies the function value of that operator to that operand.
+//! * **What it is**, at every version ([`Reading`]): FCS's parse of the cell
+//!   applies the operator prefix, and its parse of the printing applies the
+//!   function value of that operator to that operand. The checker's verdict
+//!   alone would not say so: `need (-)` draws the same error as
+//!   `need ((-) p)`.
+//! * **Whether FCS's checker accepts it**, at every version
+//!   ([`Operator::accepted`]). A printing it rejects, of a cell it accepts,
+//!   is a different program.
+//! * **How its check compares with the cell's**, at the default version
+//!   ([`Operator::check_level`], [`super::check_level`]'s comparison): what
+//!   each name resolves to, what is defined, and what the typed tree holds
+//!   and calls. A printing the checker accepts need not mean what the cell
+//!   means (one whose operator resolved to `FSharp.Core`'s, the cell's own
+//!   definition printed as something else, draws no error), and this is
+//!   what says it does, as far as that comparison sees.
 //!
 //! `?+` and `?-` are wrong twice over. The tree's operator names hold no `?`,
 //! so the lowering reads one that does as a name, which prints in double
@@ -32,10 +42,12 @@ use std::io::Write as _;
 use borzoi_cst::parser::{FileKind, ParseOptions, parse_with_options};
 use borzoi_print::print_impl_file;
 use borzoi_print::version::{
-    LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
+    DefaultVersion, LanguageVersion, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0,
+    V11_0, Version,
 };
 
 use super::check::check_standalone_errors;
+use super::check_level::{Check, SourceKind, check, compare};
 use super::lower::lower_file_strict;
 use crate::common::normalised_ast::{
     NormalisedDecl, NormalisedExpr, NormalisedRoot, normalise_fcs_dump, normalise_parse,
@@ -45,15 +57,15 @@ use crate::common::{fcs_ast_batch_at, fcs_parse_had_errors};
 /// FS0001, a type mismatch.
 const TYPE_MISMATCH: i64 = 1;
 
-/// What FCS's checker makes of a cell's printing.
+/// Whether FCS's checker reports an error of a cell's printing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Printing {
-    /// It accepts the printing, which applies the operator the cell applies.
-    SameProgram,
+enum Accepted {
+    /// It reports none.
+    Yes,
     /// It reports FS0001, once or more, and nothing else: the printing
     /// applies to one argument what takes two, a function where the cell
     /// needs an `int`.
-    PartialApplication,
+    TypeMismatch,
 }
 
 /// What the lowering writes for the operator of a prefix application.
@@ -154,13 +166,22 @@ impl Operator {
         }
     }
 
-    /// What FCS's checker makes of the cell's printing: the known wrong
-    /// answer, for an operator the grammar renames.
-    fn printing(&self) -> Printing {
+    /// Whether FCS's checker accepts the cell's printing. It does not, for
+    /// an operator the grammar renames: the known wrong answer.
+    fn accepted(&self) -> Accepted {
         if self.is_renamed() {
-            Printing::PartialApplication
+            Accepted::TypeMismatch
         } else {
-            Printing::SameProgram
+            Accepted::Yes
+        }
+    }
+
+    /// How the check of the cell's printing compares with the check of the
+    /// cell, as [`super::check_level`] writes a verdict.
+    fn check_level(&self) -> &'static str {
+        match self.accepted() {
+            Accepted::Yes => "same",
+            Accepted::TypeMismatch => "printing-errors FS0001",
         }
     }
 }
@@ -253,10 +274,24 @@ fn fcs_tree(source: &str, lang: LanguageVersion) -> NormalisedRoot {
     normalise_fcs_dump(&json)
 }
 
+/// `cell` as our parser reads it at `lang`, without error.
+fn our_tree(cell: &str, lang: LanguageVersion) -> NormalisedRoot {
+    let parse = parse_with_options(
+        cell,
+        ParseOptions {
+            file_kind: FileKind::Impl,
+            symbols: &HashSet::new(),
+            lang,
+        },
+    );
+    assert!(parse.errors.is_empty(), "{cell:?}: {:?}", parse.errors);
+    normalise_parse(&parse)
+}
+
 /// Every cell at `V`: FCS's checker accepts it as written, FCS and our
 /// parser read it as the operator applied prefix, it lowers, FCS reads its
-/// printing as [`Operator::printed_reading`] pins, and FCS's checker makes of
-/// that printing what [`Operator::printing`] pins.
+/// printing as [`Operator::printed_reading`] pins, and FCS's checker accepts
+/// that printing or not as [`Operator::accepted`] pins.
 fn printings_at<V: Version>() {
     let lang = V::LANGUAGE;
     for operator in OPERATORS {
@@ -266,16 +301,7 @@ fn printings_at<V: Version>() {
             Vec::new(),
             "FCS's checker rejects the cell as written at {lang}:\n{cell}"
         );
-        let parse = parse_with_options(
-            &cell,
-            ParseOptions {
-                file_kind: FileKind::Impl,
-                symbols: &HashSet::new(),
-                lang,
-            },
-        );
-        assert!(parse.errors.is_empty(), "{cell:?}: {:?}", parse.errors);
-        let root = normalise_parse(&parse);
+        let root = our_tree(&cell, lang);
         assert_eq!(root, fcs_tree(&cell, lang), "at {lang}:\n{cell}");
         assert_eq!(
             reading(&root),
@@ -295,19 +321,43 @@ fn printings_at<V: Version>() {
             .into_iter()
             .map(|(_, code, _)| code)
             .collect();
-        let made = match codes.as_slice() {
-            [] => Printing::SameProgram,
+        let accepted = match codes.as_slice() {
+            [] => Accepted::Yes,
             mismatches if mismatches.iter().all(|&code| code == TYPE_MISMATCH) => {
-                Printing::PartialApplication
+                Accepted::TypeMismatch
             }
             other => panic!(
                 "FCS's checker reports {other:?} of the printing at {lang}:\n{printed}--- of ---\n{cell}"
             ),
         };
         assert_eq!(
-            made,
-            operator.printing(),
+            accepted,
+            operator.accepted(),
             "the printing of `{}p` at {lang}:\n{printed}--- of ---\n{cell}",
+            operator.spelling,
+        );
+    }
+}
+
+/// Every cell's printing against the cell, in every currency of
+/// [`super::check_level`]'s comparison, at the version that comparison
+/// checks at: `same` for an operator with one name, and an error for one the
+/// grammar renames.
+#[test]
+fn a_prefix_operators_printing_compares_as_pinned() {
+    let lang = DefaultVersion::LANGUAGE;
+    for operator in OPERATORS {
+        let cell = operator.cell();
+        let Check::Clean(original) = check(&cell, SourceKind::File) else {
+            panic!("FCS's checker rejects the cell as written:\n{cell}")
+        };
+        let tree = lower_file_strict::<DefaultVersion>(&our_tree(&cell, lang))
+            .unwrap_or_else(|why| panic!("the cell does not lower: {why:?}\n{cell}"));
+        let printed = print_impl_file(&tree);
+        assert_eq!(
+            compare(&original, &check(&printed, SourceKind::File)).to_string(),
+            operator.check_level(),
+            "the printing of `{}p`:\n{printed}--- of ---\n{cell}",
             operator.spelling,
         );
     }
@@ -319,7 +369,7 @@ macro_rules! per_version {
             use super::*;
 
             #[test]
-            fn a_prefix_operator_prints_as_its_function_value() {
+            fn a_prefix_operators_printing_reads_as_pinned() {
                 printings_at::<$version>();
             }
         }
