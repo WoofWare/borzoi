@@ -216,6 +216,8 @@ pub fn perturb(text: &str, root: &SyntaxNode, append: Option<usize>) -> Perturbe
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn perturbed(src: &str) -> Perturbed {
@@ -223,16 +225,192 @@ mod tests {
         perturb(src, &parse.root, None)
     }
 
+    /// What a run of 1 to 5 letters becomes, written out.
+    const RUNS: [&str; 5] = ["é", "𝔸", "𝔸中", "𝔸中é", "𝔸中éé"];
+
     #[test]
     fn a_substituted_run_keeps_its_utf16_width() {
+        assert_eq!(substitute_run(0), "");
         for letters in 1..12 {
             let run = substitute_run(letters);
             assert_eq!(run.encode_utf16().count(), letters, "{run:?}");
             assert!(!run.is_ascii());
         }
+        for (letters, want) in (1..).zip(RUNS) {
+            assert_eq!(substitute_run(letters), want);
+        }
         assert!(substitute_run(5).contains('𝔸'));
         assert!(substitute_run(5).contains('中'));
         assert!(substitute_run(5).contains('é'));
+    }
+
+    /// Lines of source, each with the line it must become: one per kind of
+    /// token [`substitutable_body`] substitutes in, one per kind it leaves
+    /// alone, and code. Every token closes on its own line, as F# reads lines,
+    /// so a text made of these lines becomes the same lines' expectations,
+    /// whatever breaks join them.
+    ///
+    /// F# ends a line only at LF or CRLF; a bare CR is content to it, but a
+    /// line break to the LSP. So bare CRs appear inside a comment and a
+    /// string, where they split what the LSP calls a line.
+    const LINES: &[(&str, &str)] = &[
+        // Substituted: a plain, verbatim and triple-quoted string, a line
+        // comment, a `////` comment, a block comment and a nested one, and a
+        // block comment and a string holding bare CRs.
+        (
+            "let x = \"ab cd\" // see here",
+            "let x = \"𝔸 𝔸\" // 𝔸中 𝔸中é",
+        ),
+        ("let f = (* note\r*) x", "let f = (* 𝔸中é\r*) x"),
+        (
+            "let s = (\"ab\rcd\", x) (* ok\r *)",
+            "let s = (\"𝔸\r𝔸\", x) (* 𝔸\r *)",
+        ),
+        ("let y = (* note *) x", "let y = (* 𝔸中é *) x"),
+        ("let v = @\"ab cd\"", "let v = @\"𝔸 𝔸\""),
+        ("let t = \"\"\"ab cd\"\"\"", "let t = \"\"\"𝔸 𝔸\"\"\""),
+        ("let a = 1 //// four", "let a = 1 //// 𝔸中é"),
+        ("// two", "// 𝔸中"),
+        (
+            "let d = 1 (* a (* bc *) def *)",
+            "let d = 1 (* é (* 𝔸 *) 𝔸中 *)",
+        ),
+        ("let e = \"abcde\"", "let e = \"𝔸中éé\""),
+        // Left alone: a format string, an escaping string, a directive's
+        // argument, a doc comment, a byte string, an interpolated string, and
+        // a quoted identifier.
+        ("let z = sprintf \"%d\" 1", "let z = sprintf \"%d\" 1"),
+        ("let w = \"a\\nb\"", "let w = \"a\\nb\""),
+        ("#load \"helper.fs\"", "#load \"helper.fs\""),
+        ("/// the doc", "/// the doc"),
+        ("let b = \"abc\"B", "let b = \"abc\"B"),
+        ("let c = $\"ab {x} cd\"", "let c = $\"ab {x} cd\""),
+        ("let ``ab cd`` = 1", "let ``ab cd`` = 1"),
+        ("", ""),
+    ];
+
+    /// The line breaks F# and the LSP agree on.
+    const BREAKS: [&str; 2] = ["\n", "\r\n"];
+
+    /// The source and the text it must become, from lines of [`LINES`] each
+    /// ended by a break of [`BREAKS`].
+    fn assemble(lines: &[(usize, usize)]) -> (String, String) {
+        let mut src = String::new();
+        let mut want = String::new();
+        for &(line, brk) in lines {
+            let (from, to) = LINES[line];
+            src.push_str(from);
+            src.push_str(BREAKS[brk]);
+            want.push_str(to);
+            want.push_str(BREAKS[brk]);
+        }
+        (src, want)
+    }
+
+    /// Everything [`Perturbed`] says about `src`, against what `want`, the
+    /// text it must become, implies:
+    ///
+    /// - `src` parses without error, so its tokens are the ones F# reads;
+    /// - the copy is `want`, and appending puts [`appended_module`] after it
+    ///   and `appended_at` where it starts;
+    /// - each edit replaces a run of ASCII letters, in order, without overlap;
+    /// - [`Perturbed::map`] takes every offset outside an edit to the byte
+    ///   that holds what the original held there;
+    /// - [`Perturbed::substituted_before_on_line`] holds exactly where an edit
+    ///   ends at or before the offset with no line break between its start and
+    ///   the offset.
+    fn check(src: &str, want: &str) -> Result<(), TestCaseError> {
+        let parse = borzoi_cst::parser::parse(src);
+        prop_assert!(parse.errors.is_empty(), "{:?}: {:?}", src, parse.errors);
+        let p = perturb(src, &parse.root, None);
+        prop_assert_eq!(&p.text, want, "{:?}", src);
+        prop_assert_eq!(p.appended_at, None);
+        let appended = perturb(src, &parse.root, Some(7));
+        prop_assert_eq!(&appended.edits, &p.edits);
+        prop_assert_eq!(appended.appended_at, Some(want.len()));
+        prop_assert_eq!(appended.text, format!("{want}{}", appended_module(7)));
+
+        let mut previous_end = 0;
+        for edit in &p.edits {
+            prop_assert!(
+                edit.at >= previous_end,
+                "{:?} overlaps or is out of order",
+                edit
+            );
+            prop_assert!(edit.len > 0);
+            let replaced = &src[edit.at..edit.at + edit.len];
+            prop_assert!(
+                replaced.bytes().all(|b| b.is_ascii_alphabetic()),
+                "{:?}",
+                replaced
+            );
+            prop_assert_eq!(&edit.with, &substitute_run(edit.len));
+            previous_end = edit.at + edit.len;
+        }
+
+        for offset in 0..=src.len() {
+            if !src.is_char_boundary(offset) {
+                continue;
+            }
+            let inside = p
+                .edits
+                .iter()
+                .any(|edit| edit.at < offset && offset < edit.at + edit.len);
+            if !inside {
+                // The original from `offset` to the next edit is in the copy
+                // from `map(offset)`, followed by that edit's replacement.
+                let next = p.edits.iter().find(|edit| edit.at >= offset);
+                let until = next.map_or(src.len(), |edit| edit.at);
+                let at = p.map(offset);
+                let copied = &p.text[at..];
+                prop_assert!(
+                    copied.starts_with(&src[offset..until]),
+                    "{:?}: offset {} maps to {}",
+                    src,
+                    offset,
+                    at
+                );
+                if let Some(edit) = next {
+                    prop_assert!(copied[until - offset..].starts_with(&edit.with));
+                }
+            }
+            let want_before = p.edits.iter().any(|edit| {
+                edit.at + edit.len <= offset && !src[edit.at..offset].contains(['\n', '\r'])
+            });
+            prop_assert_eq!(
+                p.substituted_before_on_line(src, offset),
+                want_before,
+                "{:?} at {}",
+                src,
+                offset
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn each_line_kind_becomes_its_expectation() {
+        for (line, _) in LINES.iter().enumerate() {
+            for brk in 0..BREAKS.len() {
+                let (src, want) = assemble(&[(line, brk)]);
+                check(&src, &want).unwrap();
+            }
+            // And with no break after it.
+            let (src, want) = LINES[line];
+            check(src, want).unwrap();
+        }
+    }
+
+    proptest! {
+        /// Any text made of [`LINES`] joined by any of [`BREAKS`] becomes its
+        /// lines' expectations, and [`check`]'s properties hold of its edits.
+        #[test]
+        fn a_text_of_known_lines_perturbs_as_its_lines_do(
+            lines in prop::collection::vec((0..LINES.len(), 0..BREAKS.len()), 0..10),
+        ) {
+            let (src, want) = assemble(&lines);
+            check(&src, &want)?;
+        }
     }
 
     #[test]
@@ -278,5 +456,22 @@ mod tests {
         let at = p.appended_at.unwrap();
         assert_eq!(&p.text[..at], src);
         assert!(p.text[at..].contains("``Perturbed𝔸3``"));
+        // The suffix is a module declaration, opening at its first non-blank
+        // byte, and the copy parses without error.
+        let parse = borzoi_cst::parser::parse(&p.text);
+        assert_eq!(parse.errors.len(), 0, "{:?}", parse.errors);
+        let opens = at + p.text[at..].len() - p.text[at..].trim_start().len();
+        let module = parse
+            .root
+            .descendants()
+            .find(|node| node.kind() == SyntaxKind::NESTED_MODULE_DECL)
+            .expect("a nested module");
+        assert_eq!(usize::from(module.text_range().start()), opens);
+        assert!(
+            module
+                .text()
+                .to_string()
+                .starts_with("module ``Perturbed𝔸3`` =")
+        );
     }
 }
