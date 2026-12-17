@@ -141,7 +141,7 @@ fn strings() -> Vec<(String, BTreeSet<Dimension>)> {
 fn file_version_sweep() {
     let mut oracle = Oracle::spawn();
     let census = coverage::open(
-        "crates/msbuild/tests/msbuild_version_parse_diff.rs",
+        "crates/msbuild/tests/all/msbuild_version_parse_diff.rs",
         "msbuild_version_parse",
         EXCLUDED,
     );

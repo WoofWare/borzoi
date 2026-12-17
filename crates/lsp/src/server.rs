@@ -4567,8 +4567,7 @@ mod tests {
             // A hostfxr answer no file-system call gives (`answer_now` is
             // `None`) is not counted as moved.
             let moves = recorded.iter().any(|read| {
-                answer_now(&read.path, &read.observation)
-                    .is_some_and(|now| now != read.observation)
+                answer_now(&read.path, &read.observation).is_some_and(|now| now != read.observation)
             });
             let path = target.display();
             state.begin_generation();
