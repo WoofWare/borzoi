@@ -1019,70 +1019,53 @@ mod tests {
         assert!(stamp_mismatch(&ident, SyntaxKind::HIGH_PRECEDENCE_BRACK_APP_TOK).is_some());
     }
 
-    /// Every virtual, each once: [`virtual_position`] matches them with no
-    /// wildcard, so a new virtual is a compile error there until it is
-    /// listed here too.
-    const VIRTUALS: [Virtual; 23] = [
-        Virtual::Let,
-        Virtual::Binder,
-        Virtual::AndBang,
-        Virtual::BlockBegin,
-        Virtual::BlockEnd,
-        Virtual::DeclEnd,
-        Virtual::BlockSep,
-        Virtual::Do,
-        Virtual::DoBang,
-        Virtual::Then,
-        Virtual::Else,
-        Virtual::Fun,
-        Virtual::Function,
-        Virtual::Lazy,
-        Virtual::Assert,
-        Virtual::End,
-        Virtual::With,
-        Virtual::JoinIn,
-        Virtual::InterfaceMember,
-        Virtual::RightBlockEnd,
-        Virtual::HighPrecedenceParenApp,
-        Virtual::HighPrecedenceBrackApp,
-        Virtual::HighPrecedenceTyApp,
-    ];
+    /// Declares [`VIRTUALS`] and the test that it lists every virtual once,
+    /// from one list of names.
+    macro_rules! virtuals {
+        ($($name:ident),* $(,)?) => {
+            /// Every virtual.
+            const VIRTUALS: &[Virtual] = &[$(Virtual::$name),*];
 
-    /// Where `v` sits in [`VIRTUALS`].
-    fn virtual_position(v: Virtual) -> usize {
-        match v {
-            Virtual::Let => 0,
-            Virtual::Binder => 1,
-            Virtual::AndBang => 2,
-            Virtual::BlockBegin => 3,
-            Virtual::BlockEnd => 4,
-            Virtual::DeclEnd => 5,
-            Virtual::BlockSep => 6,
-            Virtual::Do => 7,
-            Virtual::DoBang => 8,
-            Virtual::Then => 9,
-            Virtual::Else => 10,
-            Virtual::Fun => 11,
-            Virtual::Function => 12,
-            Virtual::Lazy => 13,
-            Virtual::Assert => 14,
-            Virtual::End => 15,
-            Virtual::With => 16,
-            Virtual::JoinIn => 17,
-            Virtual::InterfaceMember => 18,
-            Virtual::RightBlockEnd => 19,
-            Virtual::HighPrecedenceParenApp => 20,
-            Virtual::HighPrecedenceBrackApp => 21,
-            Virtual::HighPrecedenceTyApp => 22,
-        }
+            /// [`VIRTUALS`] lists every virtual once: the match its list makes
+            /// has no wildcard, so a virtual it misses does not compile, and
+            /// one it names twice leaves an arm unreachable, which is denied.
+            #[test]
+            #[deny(unreachable_patterns)]
+            fn every_virtual_is_listed_once() {
+                for &v in VIRTUALS {
+                    match v {
+                        $(Virtual::$name => {})*
+                    }
+                }
+            }
+        };
     }
 
-    #[test]
-    fn every_virtual_is_listed_once() {
-        for (i, v) in VIRTUALS.into_iter().enumerate() {
-            assert_eq!(virtual_position(v), i, "{v:?}");
-        }
-    }
+    virtuals!(
+        Let,
+        Binder,
+        AndBang,
+        BlockBegin,
+        BlockEnd,
+        DeclEnd,
+        BlockSep,
+        Do,
+        DoBang,
+        Then,
+        Else,
+        Fun,
+        Function,
+        Lazy,
+        Assert,
+        End,
+        With,
+        JoinIn,
+        InterfaceMember,
+        RightBlockEnd,
+        HighPrecedenceParenApp,
+        HighPrecedenceBrackApp,
+        HighPrecedenceTyApp,
+    );
 
     /// Every kind a tree can hold.
     fn every_kind() -> impl Iterator<Item = SyntaxKind> {
@@ -1105,7 +1088,7 @@ mod tests {
     /// only when it is the high-precedence application that kind marks.
     #[test]
     fn every_virtual_takes_only_error_or_its_own_marker_kind() {
-        for v in VIRTUALS {
+        for &v in VIRTUALS {
             let entry = Ok(FilteredToken::Virtual(v));
             for kind in every_kind() {
                 let takes = kind == SyntaxKind::ERROR || MARKERS.contains(&(v, kind));
