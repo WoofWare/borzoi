@@ -266,23 +266,24 @@ mod tests {
             prop_assert_eq!(target_frameworks(&p), tfms);
         }
 
-        /// Adding arbitrary amounts of whitespace around each semicolon
-        /// must not change the parsed output. MSBuild's own outer-build
-        /// machinery trims; we have to mirror that or a project authored
-        /// with stylistic spacing would parse to different TFMs than
-        /// MSBuild sees.
+        /// Adding up to three literal spaces, tabs and line feeds on either
+        /// side of each semicolon must not change the parsed output.
+        /// MSBuild's own outer-build machinery trims; we have to mirror that
+        /// or a project authored with stylistic spacing would parse to
+        /// different TFMs than MSBuild sees.
         #[test]
         fn whitespace_around_semicolons_is_invariant(
             tfms in proptest::collection::vec(tfm_strategy(), 1..=6),
-            pad_left in proptest::collection::vec(" *", 1..=6),
-            pad_right in proptest::collection::vec(" *", 1..=6),
+            // One padding per separator: a list of six has five.
+            pad_left in proptest::collection::vec("[ \t\n]{0,3}", 5),
+            pad_right in proptest::collection::vec("[ \t\n]{0,3}", 5),
         ) {
             // Build a joined string with random padding around each separator.
             let mut joined = String::new();
             for (i, tfm) in tfms.iter().enumerate() {
                 if i > 0 {
-                    let pl = pad_left.get(i).map(String::as_str).unwrap_or("");
-                    let pr = pad_right.get(i).map(String::as_str).unwrap_or("");
+                    let pl = pad_left[i - 1].as_str();
+                    let pr = pad_right[i - 1].as_str();
                     joined.push_str(pl);
                     joined.push(';');
                     joined.push_str(pr);
@@ -389,26 +390,28 @@ mod tests {
 
     /// The pieces a `<TargetFrameworks>` list is cut from, at each boundary
     /// of the split-decode-trim-filter rule: a bare framework; one padded with
-    /// literal spaces; one padded with escaped space and tab, which survive
-    /// the split and are trimmed only after decoding; an empty segment; and
-    /// segments that are only literal or escaped whitespace, so empty once
-    /// decoded and trimmed.
+    /// literal spaces; one padded with escaped space, tab and no-break space
+    /// (U+00A0, whitespace to `str::trim` and not to `trim_ascii`), which
+    /// survive the split and are trimmed only after decoding; an empty
+    /// segment; and segments that are only literal or escaped whitespace, so
+    /// empty once decoded and trimmed.
     const SEGMENTS: &[Fragment] = &[
         ("net8.0", "net8.0"),
         (" net10.0 ", " net10.0 "),
-        ("%20net472%09", " net472\t"),
+        ("%20net472%09%A0", " net472\t\u{a0}"),
         ("", ""),
         ("%20", " "),
         (" ", " "),
     ];
 
     /// The `<TargetFramework>` bodies, at each boundary of the singular
-    /// fallback: a bare framework; one padded with escaped whitespace; only
-    /// escaped whitespace, and empty, both of which fall through to nothing;
-    /// and a body holding a `;`, which the fallback does not split.
+    /// fallback: a bare framework; one padded with escaped space, tab and
+    /// no-break space; only escaped whitespace, and empty, both of which
+    /// fall through to nothing; and a body holding a `;`, which the fallback
+    /// does not split.
     const SINGULARS: &[Fragment] = &[
         ("net9.0", "net9.0"),
-        ("%20net6.0%09", " net6.0\t"),
+        ("%20net6.0%09%A0", " net6.0\t\u{a0}"),
         ("%20", " "),
         ("", ""),
         ("net5.0;net7.0", "net5.0;net7.0"),
