@@ -264,21 +264,32 @@ mod tests {
         }
     }
 
-    /// A malformed input is refused loudly, not answered with no pumps.
+    /// A malformed input is refused loudly, not answered with no pumps, under
+    /// bounds that would pump it and under each bound that would leave a
+    /// well-formed input none.
     #[test]
     fn a_malformed_input_panics() {
         for source in ["<a>", "", "<a></b>"] {
-            let caught =
-                crate::panic_silence::catch_unwind_silent(|| pumps(source, 3, 100, 1 << 20));
-            assert!(caught.is_err(), "{source:?} was pumped");
-            let panic = crate::panic_silence::take_silenced_panic().expect("captured");
-            assert!(
-                panic
-                    .message
-                    .starts_with("a pump input must be well-formed XML: "),
-                "{source:?}: {:?}",
-                panic.message
-            );
+            for (max_span, levels, byte_budget) in [
+                (3, 100, 1 << 20),
+                (0, 100, 1 << 20),
+                (3, 0, 1 << 20),
+                (3, 100, 0),
+            ] {
+                let caught = crate::panic_silence::catch_unwind_silent(|| {
+                    pumps(source, max_span, levels, byte_budget)
+                });
+                let bounds = (max_span, levels, byte_budget);
+                assert!(caught.is_err(), "{source:?} was pumped under {bounds:?}");
+                let panic = crate::panic_silence::take_silenced_panic().expect("captured");
+                assert!(
+                    panic
+                        .message
+                        .starts_with("a pump input must be well-formed XML: "),
+                    "{source:?} under {bounds:?}: {:?}",
+                    panic.message
+                );
+            }
         }
     }
 
@@ -506,11 +517,13 @@ mod tests {
         (
             proptest::sample::select(vec![
                 "",
+                " ",
+                "\n\t",
                 "<?xml version=\"1.0\"?>\n",
                 "<?xml version=\"1.0\"?>\n<!-- <a> -->\n",
             ]),
             element(),
-            proptest::sample::select(vec!["", "\n<!-- </a> -->"]),
+            proptest::sample::select(vec!["", "\n ", "\n<!-- </a> -->"]),
         )
             .prop_map(|(lead, root, tail)| Document { lead, root, tail })
     }
