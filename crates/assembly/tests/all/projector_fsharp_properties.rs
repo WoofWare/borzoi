@@ -8,7 +8,8 @@
 //! property. fsc renames the IL property but not its accessors, so two renamed
 //! properties can trade IL names, and the pickle — which publishes accessor
 //! names — would vouch for each under the other's name and type. The projection
-//! refuses such a property and records the refusal.
+//! refuses such a property, whichever of its accessors names it otherwise, and
+//! records the refusal.
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView, Entity, Member};
 
@@ -48,9 +49,21 @@ fn renamed_record_and_union_properties_are_refused_not_swapped() {
         .enumerate_type_defs()
         .expect("enumerate RenamedMembers");
 
+    // Every way an accessor can name a property otherwise, each refused:
+    // `First` and `Second` trade IL names through their getters, their only
+    // accessors; `Drain` (the F# `Sink`) is named otherwise by its setter, its
+    // only accessor; `Mixed` has a getter that names it and a setter
+    // (`set_Other`) that does not; `Flipped` has a setter that names it and a
+    // getter (`get_Flop`) that does not; and both of `Moved`'s accessors
+    // (`get_Stay`, `set_Stay`) name another. `Plain` (a getter), `Sunk` (a
+    // setter) and `Both` (a getter and a setter) name themselves, and the
+    // pickle vouches for each through the accessor it has, so they are kept.
     let swapped = entity(&types, "Swapped");
-    assert_eq!(property_names(swapped), vec!["Plain"]);
-    assert_eq!(skipped_names(swapped), vec!["First", "Second"]);
+    assert_eq!(property_names(swapped), vec!["Both", "Plain", "Sunk"]);
+    assert_eq!(
+        skipped_names(swapped),
+        vec!["Drain", "First", "Flipped", "Mixed", "Moved", "Second"]
+    );
 
     let coin = entity(&types, "Coin");
     assert!(
