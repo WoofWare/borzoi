@@ -817,6 +817,34 @@ fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
         .map(|dir| host_fs::canonicalize(dir).unwrap()))
 }
 
+/// What the other install's launcher resolves for the project of `layout`, by
+/// the layout alone: `other/sdk/11.0.100`, its one SDK, unless the
+/// `global.json` the host finds first from the project's real directory pins
+/// a version that admits no 11.0 SDK (the project in `w2`, pinning 9.0.100,
+/// or a 10.0 pin or roll forward), when it resolves none. An `sdk.paths`
+/// file lists `$host$` first, which is the other install for its launcher.
+/// For the closed set the link-out pins hold to it: a `global.json` of any
+/// other kind panics.
+fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
+    let found = if layout.project_elsewhere {
+        GlobalJson::Pin100
+    } else {
+        layout
+            .global_json
+            .iter()
+            .copied()
+            .find(|value| *value != GlobalJson::Absent)
+            .unwrap_or(GlobalJson::Absent)
+    };
+    match found {
+        GlobalJson::Pin100 | GlobalJson::Pin101 | GlobalJson::Feature100 => None,
+        GlobalJson::Absent | GlobalJson::Empty | GlobalJson::Paths => {
+            Some(host_fs::canonicalize(tree.other().join("sdk/11.0.100")).unwrap())
+        }
+        other => panic!("{layout:?}: no expectation for a global.json that is {other:?}"),
+    }
+}
+
 /// Certain implies exact at the commit site: over drawn layouts, the
 /// [`must_commit`] ones and the [`must_decline`] ones, every SDK discovery
 /// commits to is the directory hostfxr, asked afresh about the project
@@ -827,9 +855,10 @@ fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
 /// every [`must_decline`] one declines with its pinned verdict, so the
 /// property is held neither vacuously by declines nor by commits alone; the
 /// drawn layouts' verdicts are printed. Where a declined layout's launcher
-/// links to the other install, the launcher is pinned to resolve another
-/// directory than the install's own launcher commits to there, so the
-/// decline is of a pick the launcher would not run; where it links to a
+/// links to the other install, the launcher's trace is pinned to say exactly
+/// what the other install resolves there ([`other_install_runs`]), and that is
+/// not the directory the install's own launcher commits to, so the decline is
+/// of a pick the launcher would not run; where it links to a
 /// launcher of another name, the launcher is pinned to refuse to run.
 #[test]
 fn a_committed_pick_is_the_directory_hostfxr_resolves() {
@@ -847,6 +876,11 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
         match layout.launcher {
             Launcher::LinkOut => {
                 let runs = the_launcher_resolves(&tree);
+                assert_eq!(
+                    runs,
+                    Ok(other_install_runs(&tree, layout)),
+                    "{layout:?}: the linked launcher does not run the other install"
+                );
                 tree.place_launcher(Launcher::Own);
                 let own = resolve(&tree.project(), &env(&tree.root(), &asker)).unwrap_or_else(
                     |failure| panic!("{layout:?} under its own launcher: {failure:?}"),
@@ -1235,6 +1269,51 @@ fn incremental_equals_fresh_over_generated_perturbations() {
             moved.get(slot).is_some_and(|(_, moved)| *moved > 0),
             "no change to the {slot} moved the pick: {moved:?}"
         );
+    }
+}
+
+/// Incremental equals fresh across every launcher swap: from each
+/// [`must_commit_own`] layout, a long-lived workspace serves its pick, then,
+/// with the launcher swapped for each other [`Launcher`] in turn and back
+/// (`Own → X → Own`), serves after each step the pick a fresh workspace
+/// does: the pick itself under a launcher that runs from the install, and
+/// none under one that does not. So a cached evaluation sees a launcher that
+/// starts or stops running from the install, a link to the other install's
+/// among them, and the swap back.
+#[test]
+fn a_launcher_swapped_between_generations_moves_the_served_pick() {
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    for start in must_commit_own() {
+        let tree = Tree::build(&start);
+        let env = env(&tree.root(), &asker);
+        let mut long_lived = crate::common::workspace(env.clone());
+        let own = in_a_generation(&mut long_lived, &tree.project());
+        assert!(own.is_some(), "{start:?} commits under its own launcher");
+        for launcher in LAUNCHERS
+            .into_iter()
+            .filter(|launcher| *launcher != Launcher::Own)
+        {
+            for (step, expected) in [
+                (
+                    launcher,
+                    launcher
+                        .runs_from_the_install()
+                        .then(|| own.clone())
+                        .flatten(),
+                ),
+                (Launcher::Own, own.clone()),
+            ] {
+                tree.place_launcher(step);
+                let now = in_a_generation(&mut long_lived, &tree.project());
+                let fresh = fresh_pick(&env, &tree.project());
+                assert_eq!(
+                    (&now, &fresh),
+                    (&expected, &expected),
+                    "{start:?}, the launcher swapped to {step:?} on the way through {launcher:?}: \
+                     the long-lived workspace serves {now:?}, a fresh one {fresh:?}"
+                );
+            }
+        }
     }
 }
 
