@@ -49,6 +49,7 @@ crates/cst/src/language_version.rs	pending	3
 crates/cst/src/lexer/numeric.rs	not-applicable	holds the numeric scanner to its own set-based reference over strings of the characters the numeric rules of lex.fsl are spelled in, after a literal of each shape; both read one string and nothing else, so no hostile name, path, file state, environment or wire value reaches them, and what FCS reads of those strings is lexer_numeric_glued_grid's to grade
 crates/cst/src/lexfilter/position_tests.rs	pending	3
 crates/cst/src/lexfilter/undentation_tests.rs	pending	3
+crates/cst/src/parser/escapes.rs	not-applicable	holds the escape scanners of single-quote literal bodies to the sum of what each piece of a body owes, over every body of up to two pieces from a closed table of literal characters and escapes at each boundary value the scanners draw, and the byte-char classifier over every trigraph, `\x` and `\u` value and the boundary values of the plain and `\U` forms; both read one string and nothing else, so no hostile name, path, file state, environment or wire value reaches them, and what FCS reports for those literals is the parser differentials' to grade
 crates/cst/src/parser/tests/expressions.rs	pending	3
 crates/cst/src/parser/tests/tabs.rs	pending	3
 crates/cst/src/parser/tree_builder.rs	pending	3
