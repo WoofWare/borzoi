@@ -93,11 +93,15 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// The mark, spelt here rather than read from [`BOM`], so the models
+    /// below do not share the subject's constant.
+    const MARK: char = '\u{feff}';
+
     /// Every character boundary of `text` with the FCS position that names it,
     /// computed the slow way: strip the mark, split the lines FCS splits, and
     /// count each line's prefix in UTF-16.
     fn positions(text: &str) -> Vec<(u32, u32, usize)> {
-        let skipped = if text.starts_with(BOM) { 3 } else { 0 };
+        let skipped = if text.starts_with(MARK) { 3 } else { 0 };
         let body = &text[skipped..];
         let mut out = Vec::new();
         let mut line_start = 0;
@@ -115,6 +119,41 @@ mod tests {
         out
     }
 
+    /// The byte FCS position `(line, col)` names in `text` by the clamping
+    /// rules, computed the slow way: line 0 is the start, a line past the
+    /// last is the end, and otherwise the answer is the last character
+    /// boundary between the line's start and the next line's start (or the
+    /// end of the text) whose prefix of the line is at most `col` UTF-16
+    /// units long.
+    fn clamped(text: &str, line: u32, col: u32) -> usize {
+        if line == 0 {
+            return 0;
+        }
+        let skipped = if text.starts_with(MARK) { 3 } else { 0 };
+        let mut starts = vec![skipped];
+        starts.extend(
+            text.char_indices()
+                .filter(|&(_, c)| c == '\n')
+                .map(|(i, _)| i + 1),
+        );
+        let line = usize::try_from(line).unwrap() - 1;
+        let Some(&start) = starts.get(line) else {
+            return text.len();
+        };
+        let end = starts.get(line + 1).copied().unwrap_or(text.len());
+        (start..=end)
+            .filter(|&b| text.is_char_boundary(b))
+            .filter(|&b| text[start..b].encode_utf16().count() <= usize::try_from(col).unwrap())
+            .max()
+            .expect("the line's start is a boundary with an empty prefix")
+    }
+
+    /// The longest line of `text`, in UTF-16 units.
+    fn widest_line(text: &str) -> u32 {
+        let widest = text.split('\n').map(|l| l.encode_utf16().count()).max();
+        u32::try_from(widest.unwrap_or(0)).unwrap()
+    }
+
     fn text() -> impl Strategy<Value = String> {
         (
             any::<bool>(),
@@ -127,7 +166,7 @@ mod tests {
         )
             .prop_map(|(bom, pieces)| {
                 let body: String = pieces.concat();
-                if bom { format!("{BOM}{body}") } else { body }
+                if bom { format!("{MARK}{body}") } else { body }
             })
     }
 
@@ -139,6 +178,7 @@ mod tests {
         assert_eq!(idx.offset(2, 4), 16);
         // Only a leading mark is stripped.
         let idx = LineIndex::new("a\n\u{feff}b");
+        assert_eq!(idx.offset(1, 0), 0);
         assert_eq!(idx.offset(2, 1), 5);
     }
 
@@ -147,10 +187,17 @@ mod tests {
         let text = "ab\ncd";
         let idx = LineIndex::new(text);
         assert_eq!(idx.offset(3, 0), text.len());
+        assert_eq!(idx.offset(4, 0), text.len());
+        assert_eq!(idx.offset(u32::MAX, 0), text.len());
         assert_eq!(idx.offset(0, 5), 0);
+        // Past a line's end: the start of the next line, or the end of the
+        // text on the last.
+        assert_eq!(idx.offset(1, 9), 3);
         assert_eq!(idx.offset(2, 9), text.len());
-        // Inside the surrogate pair of `🦀`.
+        // Inside the surrogate pair of `🦀`: the boundary before it, at the
+        // start of the line and past it.
         assert_eq!(LineIndex::new("🦀x").offset(1, 1), 0);
+        assert_eq!(LineIndex::new("a🦀x").offset(1, 2), 1);
     }
 
     proptest! {
@@ -164,26 +211,49 @@ mod tests {
             }
         }
 
-        /// Every character boundary maps back to the position that names it.
+        /// The index agrees with the clamping model at every position, in
+        /// range or not: lines from 0 to two past the last, and columns from
+        /// 0 to two past the widest line.
+        #[test]
+        fn every_position_clamps_as_documented(text in text()) {
+            let idx = LineIndex::new(&text);
+            let lines = u32::try_from(text.matches('\n').count()).unwrap() + 3;
+            for line in 0..=lines {
+                for col in 0..=widest_line(&text) + 2 {
+                    prop_assert_eq!(
+                        idx.offset(line, col),
+                        clamped(&text, line, col),
+                        "{:?} at {}:{}", text, line, col
+                    );
+                }
+            }
+        }
+
+        /// Every character boundary maps back to the position that names it,
+        /// and the start of a marked text, before its mark, is line 1, column 0.
         #[test]
         fn every_byte_names_its_position(text in text()) {
             let idx = LineIndex::new(&text);
             for (line, col, byte) in positions(&text) {
                 prop_assert_eq!(idx.position(byte), (line, col), "{:?} at byte {}", text, byte);
             }
+            prop_assert_eq!(idx.position(0), (1, 0), "{:?} at byte 0", text);
         }
 
-        /// A leading byte-order mark moves every position three bytes and
-        /// changes nothing else, out-of-range positions included.
+        /// A leading byte-order mark moves the byte of every position on a
+        /// line from 1 on three bytes and changes nothing else, out-of-range
+        /// lines and columns included; line 0 is the text's start in both.
         #[test]
         fn a_byte_order_mark_moves_every_position_three_bytes(
-            text in text().prop_filter("no leading mark", |t| !t.starts_with(BOM)),
+            text in text().prop_filter("no leading mark", |t| !t.starts_with(MARK)),
         ) {
-            let marked = format!("{BOM}{text}");
+            let marked = format!("{MARK}{text}");
             let (plain, marked) = (LineIndex::new(&text), LineIndex::new(&marked));
             let lines = u32::try_from(text.matches('\n').count()).unwrap() + 2;
-            for line in 1..=lines {
-                for col in 0..30 {
+            for col in 0..=widest_line(&text) + 2 {
+                prop_assert_eq!(plain.offset(0, col), 0);
+                prop_assert_eq!(marked.offset(0, col), 0);
+                for line in 1..=lines {
                     prop_assert_eq!(marked.offset(line, col), plain.offset(line, col) + 3);
                 }
             }
