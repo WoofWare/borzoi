@@ -15,14 +15,15 @@ fn range_within(len: usize) -> impl Strategy<Value = Range<usize>> {
 
 /// A heap, ranges within it, and a range to look up: few enough positions
 /// that ranges overlap, nest, touch, repeat and are empty often, and that the
-/// lookup is often held and often not.
+/// lookup is often held and often not. The lookup may also end one byte past
+/// the heap, where no range can reach.
 fn heap_ranges_and_query() -> impl Strategy<Value = (Vec<u8>, Vec<Range<usize>>, Range<usize>)> {
     prop::collection::vec(any::<u8>(), 0..48).prop_flat_map(|heap| {
         let len = heap.len();
         (
             Just(heap),
             prop::collection::vec(range_within(len), 0..12),
-            range_within(len),
+            range_within(len + 1),
         )
     })
 }
@@ -69,7 +70,8 @@ proptest! {
     /// The union hands back each range's bytes of the heap; its buffer holds
     /// each heap position some range covers exactly once, and nothing else,
     /// with no spare capacity; and a non-empty range it was not given is held
-    /// exactly when every position of it is covered, and refused otherwise.
+    /// exactly when every position of it is covered, and refused otherwise,
+    /// a range running past the heap included.
     #[test]
     fn union_holds_the_ranges_once((heap, ranges, query) in heap_ranges_and_query()) {
         let union = BlobUnion::fill(&heap, ranges.clone());
@@ -86,7 +88,10 @@ proptest! {
         // buffer holds no slack from growing as it was filled.
         prop_assert_eq!(union.buffer().capacity(), size);
         if !query.is_empty() {
-            let held = covered[query.clone()].iter().all(|&c| c);
+            // A position past the heap is one no range covers.
+            let held = covered
+                .get(query.clone())
+                .is_some_and(|positions| positions.iter().all(|&c| c));
             match catch_unwind_silent(|| union.get(&query).to_vec()) {
                 Ok(bytes) => {
                     prop_assert!(held, "{:?} is not covered, yet was read", query);
