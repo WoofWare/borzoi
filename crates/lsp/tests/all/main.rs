@@ -69,6 +69,7 @@ mod sdk_host_serve;
 mod sdk_host_signals;
 mod sdk_host_verified;
 mod sdk_language_diff;
+mod sdk_paths_restore_launcher_e2e;
 mod sdk_paths_root_choice_e2e;
 mod sdk_project_fold_e2e;
 mod sdk_resolution_exactness_diff;

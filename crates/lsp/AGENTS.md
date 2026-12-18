@@ -31,9 +31,11 @@ guard there is out of domain. What is checked is that the root's own
 `dotnet` runs from the root (its real path a regular file named `dotnet` in
 the root's real directory): the muxer finds its install from its own real
 path, so discovery declines every pick of a root whose launcher links to
-another install's (#1620). Only the host root's launcher is checked: a
-pick from another `sdk.paths` root is built with that root's `dotnet`, which
-nothing checks (#1622). Depends on
+another install's (#1620). The LSP's builds start the launcher of the root
+the pick lies in, so discovery also declines every pick outside the host
+root: one from another `sdk.paths` root would be built with that root's
+`dotnet` or the `PATH` one, which the cross-check did not ask (#1622).
+Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`
 for `.fsproj` evaluation *at runtime* — every per-file lookup evaluates
