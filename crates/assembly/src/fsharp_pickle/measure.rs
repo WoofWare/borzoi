@@ -271,6 +271,8 @@ mod tests {
         contexts: Vec<&'static str>,
         first_error: Option<(usize, ImportError)>,
         must_link: Vec<bool>,
+        /// How many measures enclose the one being written.
+        depth: u32,
     }
 
     impl Enc {
@@ -280,6 +282,7 @@ mod tests {
                 contexts: Vec::new(),
                 first_error: None,
                 must_link: vec![false; SLOTS as usize],
+                depth: 0,
             }
         }
 
@@ -368,8 +371,21 @@ mod tests {
 
         /// Writes `w`, and returns the measure it decodes to when nothing
         /// in it is refused. Every part is written even after a refusal;
-        /// only the first refusal is the reader's answer.
+        /// only the first refusal is the reader's answer. A measure with
+        /// 1,024 measures around it is refused before its tag is read, as
+        /// the depth guard refuses a 1,025th nested read.
         fn write(&mut self, w: &Wire) -> Option<Measure> {
+            let too_deep = self.depth >= 1024;
+            if too_deep {
+                self.refuse::<()>(LIMIT_EXCEEDED);
+            }
+            self.depth += 1;
+            let measure = self.write_body(w);
+            self.depth -= 1;
+            if too_deep { None } else { measure }
+        }
+
+        fn write_body(&mut self, w: &Wire) -> Option<Measure> {
             match w {
                 Wire::Const(tcref) => {
                     self.byte(0, "u_measure_expr tag");
@@ -446,12 +462,33 @@ mod tests {
         s
     }
 
+    /// Asserts the reader's depth guard is back where a fresh reader's is:
+    /// 1,024 levels can be entered, and not one more.
+    fn assert_unwound(s: &mut PhaseOneState<'_>, what: &dyn std::fmt::Debug) {
+        for level in 0..1024 {
+            assert_eq!(
+                s.reader.enter_recursion("probe"),
+                Ok(()),
+                "{what:?}: level {level}"
+            );
+        }
+        assert_eq!(
+            s.reader.enter_recursion("probe"),
+            Err(ImportError::PickleRecursionLimitExceeded {
+                context: "probe",
+                limit: 1024,
+            }),
+            "{what:?}"
+        );
+    }
+
     /// Holds `read_measure_expr` to the model on `w`'s bytes followed by
     /// one more byte: the result, where the read stops (after the whole
     /// measure, or after the item it refuses), and which entity slots it
     /// marks as needing a link. Then on every proper prefix of those
     /// bytes that ends before the refusal: the end of the stream, reported
-    /// in the context of the read that runs into it.
+    /// in the context of the read that runs into it. After each read,
+    /// success or refusal, the depth guard is back where it started.
     fn check(w: &Wire) {
         let mut enc = Enc::new();
         let measure = enc.write(w);
@@ -462,6 +499,7 @@ mod tests {
         assert_eq!(read_measure_expr(&mut s), expected, "{w:?}");
         assert_eq!(s.reader.pos(), stop, "{w:?}");
         assert_eq!(s.tycon_must_link, enc.must_link, "{w:?}");
+        assert_unwound(&mut s, w);
         for k in 0..stop {
             let mut s = model_state(&enc.bytes[..k]);
             assert_eq!(
@@ -471,6 +509,7 @@ mod tests {
                 }),
                 "{w:?} cut to {k} bytes"
             );
+            assert_unwound(&mut s, &(w, k));
         }
     }
 
@@ -609,8 +648,8 @@ mod tests {
 
     /// Each recursive position goes through the depth guard: a chain of
     /// 1,023 constructors around `One` (1,024 nested reads) decodes, and one
-    /// more is refused at the limit. A success leaves the guard where it
-    /// found it: a second 1,023-chain from the same reader decodes too.
+    /// more is refused at the limit, with the `One` unread; each is held to
+    /// the model as [`check`] holds every measure, every cut included.
     #[test]
     fn every_recursive_position_is_depth_guarded() {
         let wraps: [(&str, fn(Wire) -> Wire); 4] = [
@@ -628,59 +667,19 @@ mod tests {
         on_walk_stack(|| {
             for (name, wrap) in wraps {
                 let mut ok = Enc::new();
-                let expected = ok.write(&chain(1023, wrap, Wire::One)).expect("valid");
-                let twice = [ok.bytes.clone(), ok.bytes.clone()].concat();
-                let mut s = model_state(&twice);
-                for _ in 0..2 {
-                    assert_eq!(read_measure_expr(&mut s).as_ref(), Ok(&expected), "{name}");
-                }
-                assert!(s.reader.is_eof(), "{name}");
+                let measure = ok.write(&chain(1023, wrap, Wire::One));
+                assert!(ok.expected(measure).1.is_ok(), "{name}");
+                check(&chain(1023, wrap, Wire::One));
+                // The model refuses the 1,025th read before its tag, so the
+                // chain's `One` is left unread.
                 let mut deep = Enc::new();
-                deep.write(&chain(1024, wrap, Wire::One));
-                let mut s = model_state(&deep.bytes);
-                assert_eq!(read_measure_expr(&mut s), Err(LIMIT_EXCEEDED), "{name}");
-            }
-        });
-    }
-
-    /// A refusal leaves the guard where it found it too. After each refused
-    /// leaf, alone and under three `Inv`s, and after the 1,024-`Inv` chain
-    /// (refused with its `One` unread, which is then read), the same reader
-    /// reads a whole 1,023-chain.
-    #[test]
-    fn the_depth_guard_unwinds_after_every_refusal() {
-        on_walk_stack(|| {
-            let mut ok = Enc::new();
-            let expected = ok.write(&chain(1023, inv, Wire::One)).expect("valid");
-            // Each refusal, where the read stops, and how many `One`s it
-            // leaves unread before the chain.
-            let mut refused: Vec<(Wire, ImportError, usize, usize)> = Vec::new();
-            for leaf in leaves() {
-                for depth in [0, 3] {
-                    let w = chain(depth, inv, leaf.clone());
-                    let mut enc = Enc::new();
-                    let measure = enc.write(&w);
-                    if let (stop, Err(error)) = enc.expected(measure) {
-                        assert_eq!(stop, enc.bytes.len(), "{w:?}");
-                        refused.push((w, error, stop, 0));
-                    }
-                }
-            }
-            // Every refused leaf at both depths.
-            assert_eq!(refused.len(), 2 * 28);
-            refused.push((chain(1024, inv, Wire::One), LIMIT_EXCEEDED, 1024, 1));
-            for (w, error, stop, ones) in refused {
-                let mut enc = Enc::new();
-                enc.write(&w);
-                let bytes = [&enc.bytes[..], &ok.bytes[..]].concat();
-                let mut s = model_state(&bytes);
-                assert_eq!(read_measure_expr(&mut s), Err(error), "{w:?}");
-                assert_eq!(s.reader.pos(), stop, "{w:?}");
-                for _ in 0..ones {
-                    assert_eq!(read_measure_expr(&mut s), Ok(Measure::One), "{w:?}");
-                }
-                assert_eq!(read_measure_expr(&mut s).as_ref(), Ok(&expected), "{w:?}");
-                assert!(s.reader.is_eof(), "{w:?}");
+                let measure = deep.write(&chain(1024, wrap, Wire::One));
+                assert_eq!(deep.expected(measure).1, Err(LIMIT_EXCEEDED), "{name}");
+                assert_eq!(
+                    deep.contexts[deep.first_error.as_ref().unwrap().0],
+                    "u_measure_expr tag"
+                );
+                check(&chain(1024, wrap, Wire::One));
             }
         });
     }
