@@ -14,6 +14,7 @@
 pub mod assembly_entities;
 pub mod companion_corpus;
 pub mod corpus_manifest;
+pub mod directed_script;
 pub mod edit_script;
 pub mod ext_scope;
 pub mod fold_matrix;
