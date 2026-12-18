@@ -32,10 +32,12 @@ parentheses only the checker reads, so only that generator's files hold
 them to FCS (`print_roundtrip::reach`): a closed list of shapes of each, in
 which the spelling's own text makes the checker tell the two apart, is held
 to the checker's two readings on a file of its own at every version, and a
-test per spelling says at which versions the default run draws a file
-holding one. The list is a lower bound on what the checker tells apart
-(#1626), so a version pinned as drawing none is one where nothing shows the
-ordinary suite holding the spelling to the checker. A computation expression's body takes the context it sits in (a
+test per spelling holds the default run to drawing a file holding one at
+every version where the checker tells the two apart. The list is a lower
+bound on what the checker tells apart (#1626). What it makes of a type
+test's alias is by the type of the test's subject, which a tree does not
+say, so each file of the default run holding one is held to the checker
+with the test in parentheses as well. A computation expression's body takes the context it sits in (a
 builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the
 whole tree at every version, from exhaustive tables of keywords, short
