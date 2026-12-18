@@ -7,7 +7,8 @@
 //! contributed before. Its contract is one equation, checked after every step
 //! of generated edit scripts over generated multi-file projects (the
 //! `common::edit_script` scenarios, which `resolve_incremental_diff.rs` folds
-//! too), and over a sample of the corpus's real Compile lists:
+//! too, and the hand-written `common::directed_script` ones), and over a
+//! sample of the corpus's real Compile lists:
 //!
 //! ```text
 //! infer_project_reusing(files, resolve_incremental(files, ..), env, prev)
@@ -44,6 +45,7 @@ use borzoi_sema::{
 };
 use proptest::prelude::*;
 
+use crate::common::directed_script::DIRECTED;
 use crate::common::edit_script::{
     Body, Decl, File, Item, generate, item_paths, render_all, seeded_tape, source_paths,
 };
@@ -234,19 +236,19 @@ fn horizon(cuts: &[u8], k: usize, n: usize) -> usize {
 /// ([`seeded_tape`]), which `fold_field_census.rs` folds too.
 pub(crate) const SEEDS: std::ops::Range<u64> = 0..1500;
 
-/// Fold the script `nums` generates, each step's horizon read off `cuts`
-/// ([`horizon`]), holding every step to a cold fold ([`fold_step`], which
-/// `skipped` is passed to).
+/// Fold `snapshots`, each a project at `paths`, each step's horizon read off
+/// `cuts` ([`horizon`]), holding every step to a cold fold ([`fold_step`],
+/// which `skipped` is passed to).
 pub(crate) fn check(
-    nums: Vec<u32>,
+    paths: &[PathBuf],
+    snapshots: &[Vec<String>],
     cuts: &[u8],
     skipped: Option<FoldField>,
 ) -> Result<Tally, TestCaseError> {
     let env = full_bcl_env();
-    let scenario = generate(nums);
-    let mut fold = cold_fold(&scenario.paths, scenario.snapshots[0].clone(), env);
+    let mut fold = cold_fold(paths, snapshots[0].clone(), env);
     let mut tally = Tally::default();
-    for (k, sources) in scenario.snapshots.iter().enumerate().skip(1) {
+    for (k, sources) in snapshots.iter().enumerate().skip(1) {
         let h = horizon(cuts, k, sources.len());
         let (next, reuse) =
             fold_step(&fold, sources.clone(), h, env, skipped).map_err(TestCaseError::fail)?;
@@ -254,6 +256,17 @@ pub(crate) fn check(
         fold = next;
     }
     Ok(tally)
+}
+
+/// Incremental inference equals cold inference after every step of each
+/// hand-written script (`common::directed_script`), every field compared and
+/// every step over the whole Compile list.
+#[test]
+fn incremental_equals_batch_over_directed_scripts() {
+    for script in DIRECTED {
+        check(&script.paths(), &script.snapshots(), &[], None)
+            .unwrap_or_else(|e| panic!("{}: {e}", script.name));
+    }
 }
 
 // ============================================================================
@@ -354,7 +367,8 @@ proptest! {
         nums in prop::collection::vec(any::<u32>(), 0..96),
         cuts in prop::collection::vec(any::<u8>(), 0..8),
     ) {
-        check(nums, &cuts, None)?;
+        let scenario = generate(nums);
+        check(&scenario.paths, &scenario.snapshots, &cuts, None)?;
     }
 
     /// An edit that leaves a file's contribution as it was infers that file
@@ -378,8 +392,9 @@ proptest! {
 fn generator_exercises_the_cutoff() {
     let mut total = Tally::default();
     for seed in SEEDS {
-        let t =
-            check(seeded_tape(seed), &[], None).expect("incremental == batch over seeded scripts");
+        let scenario = generate(seeded_tape(seed));
+        let t = check(&scenario.paths, &scenario.snapshots, &[], None)
+            .expect("incremental == batch over seeded scripts");
         total.steps += t.steps;
         total.steps_with_suffix_reuse += t.steps_with_suffix_reuse;
         total.withheld_and_changed += t.withheld_and_changed;

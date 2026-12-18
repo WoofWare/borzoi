@@ -29,7 +29,8 @@
 //! handle clone, preserving *identity*, exactly as the LSP's stage-1 parse cache
 //! does) whenever its source text is unchanged — and asserts the incremental
 //! result equals a cold fold at every step. Feeding each step's incremental
-//! result forward as the next `prev` also exercises multi-edit drift.
+//! result forward as the next `prev` also exercises multi-edit drift. The
+//! hand-written scripts of `common::directed_script` are folded the same way.
 //!
 //! No FCS: the cold fold is the oracle. Structural add/remove-file cases (which
 //! the generator holds the file set fixed to avoid) are pinned by the explicit
@@ -50,9 +51,8 @@ use borzoi_sema::{
 };
 use proptest::prelude::*;
 
-use crate::common::edit_script::{
-    HEADERS, Header, Scenario, generate, impl_file, parse_item, seeded_tape,
-};
+use crate::common::directed_script::DIRECTED;
+use crate::common::edit_script::{HEADERS, Header, generate, impl_file, parse_item, seeded_tape};
 
 // ============================================================================
 // The differential
@@ -122,8 +122,8 @@ fn compile_list(
 /// ([`seeded_tape`]), which `fold_field_census.rs` folds too.
 pub(crate) const SEEDS: std::ops::Range<u64> = 0..3000;
 
-/// Fold `scenario`'s snapshots incrementally and assert each step equals a cold
-/// fold. Files whose source text is unchanged between snapshots are reused as
+/// Fold `snapshots`, each a project at `paths`, incrementally and assert each
+/// step equals a cold fold. Files whose source text is unchanged between snapshots are reused as
 /// the *same* parse-tree instance (a clone), so the incremental fold's identity
 /// check ([`resolve_project_incremental`]'s `same_tree`) actually fires — the
 /// reuse it is built to exploit. Any other construction (re-parsing every file)
@@ -135,14 +135,13 @@ pub(crate) const SEEDS: std::ops::Range<u64> = 0..3000;
 /// `skipped`, the fold that leaves that [`FoldField`] out of its reuse
 /// comparison, as `fold_field_census.rs` runs it.
 pub(crate) fn check(
-    scenario: &Scenario,
+    paths: &[PathBuf],
+    snaps: &[Vec<String>],
     skipped: Option<FoldField>,
 ) -> Result<Tally, TestCaseError> {
     let env = AssemblyEnv::default();
-    let snaps = &scenario.snapshots;
 
     let mut prev_sources = snaps[0].clone();
-    let paths = &scenario.paths;
     let mut prev_files = compile_list(paths, &prev_sources, None);
     let mut prev = resolve_project_files(&prev_files, &env);
     let mut tally = Tally::default();
@@ -282,7 +281,8 @@ proptest! {
     /// forward as the next `prev`.
     #[test]
     fn incremental_equals_batch(nums in prop::collection::vec(any::<u32>(), 0..96)) {
-        check(&generate(nums), None)?;
+        let scenario = generate(nums);
+        check(&scenario.paths, &scenario.snapshots, None)?;
     }
 
     /// A **prefix fold is a prefix of the full fold**: resolving `files[..m]`
@@ -342,7 +342,8 @@ fn generator_exercises_suffix_reuse() {
     let mut total = Tally::default();
     for seed in SEEDS {
         let scenario = generate(seeded_tape(seed));
-        let t = check(&scenario, None).expect("incremental == batch over the seeded scenarios");
+        let t = check(&scenario.paths, &scenario.snapshots, None)
+            .expect("incremental == batch over the seeded scenarios");
         total.add(t);
     }
     assert!(total.steps > 0, "no edit steps were folded");
@@ -361,6 +362,16 @@ fn generator_exercises_suffix_reuse() {
         total.suffix_reused_earlier_types > 0,
         "no file naming an earlier file's type was reused after a recomputed one: {total:?}"
     );
+}
+
+/// The incremental fold equals a cold one after every step of each
+/// hand-written script (`common::directed_script`), every field compared.
+#[test]
+fn incremental_equals_batch_over_directed_scripts() {
+    for script in DIRECTED {
+        check(&script.paths(), &script.snapshots(), None)
+            .unwrap_or_else(|e| panic!("{}: {e}", script.name));
+    }
 }
 
 /// One header edit the generator made, as [`generator_changes_every_header_form`]
