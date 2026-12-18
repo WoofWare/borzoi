@@ -1315,6 +1315,17 @@ let private errorRecords (diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnos
     |> Array.filter (fun d -> d.Severity = FSharp.Compiler.Diagnostics.FSharpDiagnosticSeverity.Error)
     |> Array.map (fun d -> {| Line = d.StartLine; Code = d.ErrorNumber; Message = d.Message |})
 
+/// Script resolution of `sourceText` as though it were the file `path`, with
+/// the SDK's references: the one place this oracle asks FCS to resolve a
+/// script, and so to pick the .NET SDK its directory selects. A rule about
+/// which resolutions the oracle may answer from is written once, here;
+/// `fcs_dump_script_resolution_site` in `borzoi-sema`'s tests holds the source
+/// to that.
+let private scriptOptions (checker: FSharpChecker) (path: string) (sourceText: ISourceText) =
+    checker.GetProjectOptionsFromScript(
+        path, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
+    |> Async.RunSynchronously
+
 /// Resident, multi-projection single-file oracle: the checks the `cst` and
 /// `sema` harnesses pin below the current oracle's support floor. Driven as a
 /// [`BatchChild`]-style resident child, its .NET + FCS cold start is paid once
@@ -1368,10 +1379,7 @@ let private fileBatchCore () =
             // Script-mode options (SDK refs, no .fsproj) plus this request's
             // fixture refs, fail hard on a
             // *reference-resolution* error, then parse-and-check.
-            let opts0, scriptDiags =
-                checker.GetProjectOptionsFromScript(
-                    absolute, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
-                |> Async.RunSynchronously
+            let opts0, scriptDiags = scriptOptions checker absolute sourceText
             let langVersionArgs = pinnedLangVersionArgs (requestLangVersion root)
             let scriptSwitches =
                 if Array.isEmpty langVersionArgs then opts0.OtherOptions
