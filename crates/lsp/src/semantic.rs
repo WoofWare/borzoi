@@ -6876,12 +6876,22 @@ mod tests {
         write(&proj, &fsproj(&["A.fs"]));
         write(&root.join("app/A.fs"), "module A\nlet x = 1\n");
 
-        let mut ws = Workspace::with_env(crate::sdk_host::hosted::checked(
-            crate::sdk_discovery::SdkDiscoveryEnv {
-                dotnet_root: Some(first.clone()),
-                ..crate::sdk_discovery::SdkDiscoveryEnv::default()
-            },
-        ));
+        let env = crate::sdk_host::hosted::checked(crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(first.clone()),
+            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+        });
+        // The `None` below is this decline's, not any other's.
+        let resolved =
+            crate::sdk_discovery::SdkDiscovery::for_project(&proj, &env, &Observer::new())
+                .expect("discovery")
+                .resolve("Microsoft.NET.Sdk", &Observer::new());
+        assert!(
+            matches!(&resolved, Err(borzoi_msbuild::SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains("outside the .NET host's install")
+                    && reason.contains("second")),
+            "{resolved:?}"
+        );
+        let mut ws = Workspace::with_env(env);
         let mut sema = SemanticState::new();
         let docs = Vfs::new();
         let old = crate::vfs::Nanos(i128::MAX / 2);

@@ -7,9 +7,9 @@
 //! root the evaluation resolved its SDK from
 //! (`Workspace::dotnet_root_for_project`), or with the `dotnet` on `PATH`
 //! where that root has none. A pick in another root A would start `A/dotnet`
-//! or the `PATH` one, neither of which the cross-check asked about, so
-//! discovery commits only the host root's picks: every restore it lets run is
-//! started with R's launcher.
+//! or the `PATH` one, neither of which the cross-check can confirm runs it,
+//! so discovery commits only the host root's picks: every restore it lets run
+//! is started with R's launcher.
 //!
 //! Each install is a runnable copy of the devshell's: its launcher copied
 //! (or linked, or absent), each SDK version's entry assemblies copied, and

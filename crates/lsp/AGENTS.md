@@ -34,7 +34,8 @@ path, so discovery declines every pick of a root whose launcher links to
 another install's (#1620). The LSP's builds start the launcher of the root
 the pick lies in, so discovery also declines every pick outside the host
 root: one from another `sdk.paths` root would be built with that root's
-`dotnet` or the `PATH` one, which the cross-check did not ask (#1622).
+`dotnet` or the `PATH` one, which the cross-check cannot confirm runs it
+(#1622).
 Depends on
 `borzoi-cst` for tokens/parse trees and `borzoi-sema` for name
 resolution. Consumes `borzoi-msbuild`

@@ -956,10 +956,11 @@ impl SdkDiscovery {
         };
         // A build of the pick is started with the launcher of the root it lies
         // in, or the `PATH` one where that root has none: hostfxr's answer
-        // about R is the build's only where that root is R (#1622). With no
-        // host root, `ask_hostfxr` declines. This also declines a pick that
-        // build would run (a root listed before `$host$`, or one whose own
-        // launcher reads `$host$` as itself), which is #1664's.
+        // about R is known to be the build's only where that root is R
+        // (#1622). With no host root, `ask_hostfxr` declines. This also
+        // declines a pick that build would run (a root listed before
+        // `$host$`, one whose own launcher reads `$host$` as itself, or one
+        // with no launcher where the `PATH` one is R's), which is #1664's.
         if let Some(host) = self.host_root.as_deref()
             && let Err(why) = is_the_host_root(root, host, observer)
         {
@@ -971,7 +972,9 @@ impl SdkDiscovery {
             return Err(SdkResolveError::UnsupportedLayout {
                 reason: format!(
                     "the SDK {} lies outside the .NET host's install, whose hostfxr is \
-                     asked about it, so a build of it would start another launcher: {why}",
+                     the one asked about it; a build of it starts that root's own `dotnet`, \
+                     or the `PATH` one, and discovery cannot confirm that launcher runs this \
+                     SDK: {why}",
                     picked.display()
                 ),
             });
