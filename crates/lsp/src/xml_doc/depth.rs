@@ -140,18 +140,26 @@ mod tests {
 
     /// A generated well-formed XML element tree, printed with the lexical
     /// constructs that could fool a depth scanner: attribute values holding
-    /// `>` and `/>`, comments and CDATA holding tag-like text, processing
-    /// instructions, and self-closing elements.
+    /// `>` and `/>` in either quote, comments, CDATA and processing
+    /// instructions holding tag-like text and each legal prefix of their own
+    /// terminator, and self-closing elements.
     #[derive(Debug, Clone)]
     enum Node {
         Element {
-            attr: Option<String>,
+            attr: Option<(String, Quote)>,
             children: Vec<Node>,
         },
         Text(String),
         Comment(String),
         Cdata(String),
         Pi(String),
+    }
+
+    /// Which quote an attribute value is printed in.
+    #[derive(Debug, Clone, Copy)]
+    enum Quote {
+        Double,
+        Single,
     }
 
     fn tricky_text() -> impl Strategy<Value = String> {
@@ -162,6 +170,7 @@ mod tests {
                 Just("<a/>"),
                 Just("/>"),
                 Just(">"),
+                Just("-"),
                 Just("--"),
                 Just("]]"),
                 Just("?"),
@@ -174,35 +183,57 @@ mod tests {
         .prop_map(|parts| parts.concat())
     }
 
+    fn attr() -> impl Strategy<Value = Option<(String, Quote)>> {
+        proptest::option::of((
+            tricky_text(),
+            prop_oneof![Just(Quote::Double), Just(Quote::Single)],
+        ))
+    }
+
     fn node() -> impl Strategy<Value = Node> {
         let leaf = prop_oneof![
             "[a-z ]{0,4}".prop_map(Node::Text),
             tricky_text().prop_map(Node::Comment),
             tricky_text().prop_map(Node::Cdata),
             tricky_text().prop_map(Node::Pi),
-            proptest::option::of(tricky_text()).prop_map(|attr| Node::Element {
+            attr().prop_map(|attr| Node::Element {
                 attr,
                 children: Vec::new(),
             }),
         ];
         leaf.prop_recursive(12, 64, 4, |inner| {
-            (
-                proptest::option::of(tricky_text()),
-                proptest::collection::vec(inner, 0..4),
-            )
+            (attr(), proptest::collection::vec(inner, 0..4))
                 .prop_map(|(attr, children)| Node::Element { attr, children })
         })
+    }
+
+    /// `text` with every occurrence of `illegal` broken by replacing its
+    /// last byte with `_`, so whatever prefix of it the text holds stays.
+    fn without(text: &str, illegal: &str) -> String {
+        let broken = format!("{}_", &illegal[..illegal.len() - 1]);
+        let mut out = text.to_owned();
+        while out.contains(illegal) {
+            out = out.replace(illegal, &broken);
+        }
+        out
     }
 
     fn print(node: &Node, out: &mut String) {
         match node {
             Node::Element { attr, children } => {
                 out.push_str("<e");
-                if let Some(value) = attr {
-                    // Attribute values may not contain `<` or the quote; `&lt;`
-                    // stands in for the former.
-                    let value = value.replace('<', "&lt;").replace('"', "&quot;");
-                    out.push_str(&format!(" v=\"{value}\""));
+                if let Some((value, quote)) = attr {
+                    // Attribute values may not contain `<` or their own
+                    // quote; an entity stands in for each.
+                    let value = value.replace('<', "&lt;");
+                    match quote {
+                        Quote::Double => {
+                            out.push_str(&format!(" v=\"{}\"", value.replace('"', "&quot;")));
+                        }
+                        Quote::Single => {
+                            out.push_str(&format!(" v='{}'", value.replace('\'', "&apos;")));
+                        }
+                    }
                 }
                 if children.is_empty() {
                     out.push_str("/>");
@@ -216,11 +247,16 @@ mod tests {
             }
             Node::Text(t) => out.push_str(t),
             Node::Comment(t) => {
-                // A comment may not contain `--` or end in `-`.
-                out.push_str(&format!("<!--{}-->", t.replace('-', "_")));
+                // A comment may not contain `--` or end in `-`; a lone `-`
+                // stays.
+                let mut body = without(t, "--");
+                if body.ends_with('-') {
+                    body.push('_');
+                }
+                out.push_str(&format!("<!--{body}-->"));
             }
-            Node::Cdata(t) => out.push_str(&format!("<![CDATA[{}]]>", t.replace("]]", "]_"))),
-            Node::Pi(t) => out.push_str(&format!("<?pi {}?>", t.replace('?', "_"))),
+            Node::Cdata(t) => out.push_str(&format!("<![CDATA[{}]]>", without(t, "]]>"))),
+            Node::Pi(t) => out.push_str(&format!("<?pi {}?>", without(t, "?>"))),
         }
     }
 
@@ -248,10 +284,11 @@ mod tests {
             prop_assert_eq!(max_nesting(&text), 1 + true_depth(doc.root_element()), "{}", text);
         }
 
-        /// Lexical noise spliced in anywhere: whenever `roxmltree` still accepts
-        /// the result, the scan still matches it exactly. (Where it rejects the
-        /// text, it stops at the first error, having opened no more elements
-        /// than the start tags the scan has already counted by then.)
+        /// Lexical noise spliced in anywhere: whenever `roxmltree` still
+        /// accepts the result, the scan still matches it exactly. The scan
+        /// runs on every result, the ones `roxmltree` rejects included;
+        /// what it owes those is graded by the pinned cases of
+        /// `rejected_text_scans_at_least_as_deep_as_roxmltree_reaches`.
         #[test]
         fn the_scan_tracks_roxmltree_through_lexical_noise(
             children in proptest::collection::vec(node(), 0..4),
@@ -271,25 +308,77 @@ mod tests {
                 let at = at.index(text.len() + 1);
                 text.insert_str(at, noise);
             }
+            let scanned = max_nesting(&text);
             if let Ok(doc) = roxmltree::Document::parse(&text) {
-                prop_assert_eq!(max_nesting(&text), 1 + true_depth(doc.root_element()), "{}", text);
+                prop_assert_eq!(scanned, 1 + true_depth(doc.root_element()), "{}", text);
             }
         }
     }
 
+    /// Each construct the scan skips, holding the first legal prefix of its
+    /// own terminator before tag-like text: the scan must not end it early
+    /// and count what follows.
     #[test]
-    fn a_deep_document_is_refused_before_roxmltree_sees_it() {
-        let depth = 1_000_000;
-        let text = format!("{}{}", "<i>".repeat(depth), "</i>".repeat(depth));
+    fn a_terminators_prefix_does_not_end_its_construct() {
+        for (text, depth) in [
+            ("<r><!-- -<a><a> --></r>", 1),
+            ("<r><![CDATA[ ]]<a><a> ]]></r>", 1),
+            ("<r><![CDATA[ ]<a> ]]></r>", 1),
+            ("<r><?pi ?<a><a> ?></r>", 1),
+            ("<r><e v='/>'><e/></e></r>", 3),
+            ("<r><e v=\"/>\"><e/></e></r>", 3),
+            ("<r><e v='\"/>'><e/></e></r>", 3),
+            ("<r><e v=\"'/>\"><e/></e></r>", 3),
+        ] {
+            let doc = roxmltree::Document::parse(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+            assert_eq!(1 + true_depth(doc.root_element()), depth, "{text}");
+            assert_eq!(max_nesting(text), depth, "{text}");
+        }
+    }
+
+    /// Text `roxmltree` rejects, at each place the scan meets malformed
+    /// input (a close with nothing open, a construct or tag left
+    /// unterminated, a `<` inside a tag): the scan never reports less than
+    /// the nesting `roxmltree` opened before its error, given beside each.
+    #[test]
+    fn rejected_text_scans_at_least_as_deep_as_roxmltree_reaches() {
+        for (text, reached) in [
+            ("</e><e/>", 0),
+            ("<e><e></e></e></e><e/>", 2),
+            ("<e></e></e><e><e><e/>", 1),
+            ("<e><e/><!--</e>", 2),
+            ("<e><e/><![CDATA[</e>", 2),
+            ("<e><e/><?pi </e>", 2),
+            ("<e><e/></e", 2),
+            ("<e><!DOCTYPE x><e/>", 1),
+            ("<e><e v='x", 1),
+            ("<e><e v='x<e/>", 1),
+            ("<e><e <e/>", 1),
+        ] {
+            assert!(roxmltree::Document::parse(text).is_err(), "{text} parsed");
+            assert!(
+                max_nesting(text) >= reached,
+                "{text}: {}",
+                max_nesting(text)
+            );
+        }
+    }
+
+    /// A deep document is refused as too deep, and the bound is inclusive:
+    /// [`MAX_FILE_DEPTH`] levels parse, one more is refused. (That the scan
+    /// runs before `roxmltree` is not observed here: both orders give the
+    /// same result.)
+    #[test]
+    fn a_deep_document_is_refused_and_the_bound_is_inclusive() {
+        let nested = |depth: usize| format!("{}{}", "<i>".repeat(depth), "</i>".repeat(depth));
         assert!(matches!(
-            parse_bounded(&text),
+            parse_bounded(&nested(1_000_000)),
             Err(BoundedParseError::TooDeep)
         ));
-        let ok = format!(
-            "{}{}",
-            "<i>".repeat(MAX_FILE_DEPTH),
-            "</i>".repeat(MAX_FILE_DEPTH)
-        );
-        assert!(parse_bounded(&ok).is_ok());
+        assert!(parse_bounded(&nested(MAX_FILE_DEPTH)).is_ok());
+        assert!(matches!(
+            parse_bounded(&nested(MAX_FILE_DEPTH + 1)),
+            Err(BoundedParseError::TooDeep)
+        ));
     }
 }
