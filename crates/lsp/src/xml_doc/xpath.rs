@@ -343,6 +343,23 @@ mod tests {
         assert_eq!(select("/node()[@name='b']"), ["<param>pb"]);
         assert_eq!(select("/node()[not(self::param)]"), ["\"t\"", "\"u\""]);
         assert_eq!(select("/*"), ["<param>pb"]);
+        // One step from the document node selects the entry itself, whole.
+        assert_eq!(
+            authored_path("*").unwrap().select(&root).unwrap(),
+            [DocNode::Element(root.clone())]
+        );
+        // A namespace anywhere in the tree, on an element or an attribute,
+        // declines the selection.
+        for xml in [
+            r#"<member><summary xmlns="urn:x">s</summary></member>"#,
+            r#"<member><summary xml:lang="en">s</summary></member>"#,
+        ] {
+            assert_eq!(
+                default_path(&["member"]).unwrap().select(&tree(xml)),
+                None,
+                "{xml}"
+            );
+        }
     }
 
     /// Each boundary of the parser from its refusing side, each beside an
@@ -381,6 +398,18 @@ mod tests {
             "/*/node()[not(self::overloads)",
             "/*/node()[not(self::overloads]",
             "/*/param[@name='a']]",
+            // a predicate cut short at each token
+            "/*/param[",
+            "/*/param[@",
+            "/*/param[@name",
+            "/*/param[@name=",
+            "/*/param[@name'a']",
+            "/*/node()[not(",
+            "/*/node()[not(self::",
+            // a step that does not follow a `/`
+            "/*/summary*",
+            "/*/summary[@name='a']param",
+            "/*/node()node()",
             // names outside the ASCII NCName subset
             "/*/1summary",
             "/*/-summary",
@@ -407,23 +436,38 @@ mod tests {
             "/*/_summary",
             "/*/s-u.m_1",
             "/*/param[@name='a'][not(self::x)][@cref='b']",
+            "/*/summary/*",
+            "/*/param[@name='é]/[x']",
         ] {
             assert!(parse(text).is_ok(), "{text:?} refused");
         }
     }
 
-    /// The term bound from both sides: `MAX_TERMS` steps and predicates
-    /// together parse, and one more of either is refused.
+    /// The term bound from both sides, however the terms split between
+    /// steps and predicates: every path of `MAX_TERMS` terms parses and
+    /// every path of one more is refused, from one step holding all but one
+    /// as predicates to steps alone, with the predicates on the first step
+    /// or on the last.
     #[test]
     fn the_term_bound_is_inclusive() {
-        let predicates = |n: usize| "[not(self::x)]".repeat(n);
-        let at = format!("/*{}", predicates(MAX_TERMS - 1));
-        assert!(parse(&at).is_ok());
-        assert!(parse(&format!("{at}[not(self::x)]")).is_err());
-        assert!(parse(&format!("{at}/*")).is_err());
-        let steps = |n: usize| vec!["*"; n].join("/");
-        assert!(parse(&steps(MAX_TERMS)).is_ok());
-        assert!(parse(&steps(MAX_TERMS + 1)).is_err());
+        for terms in [MAX_TERMS, MAX_TERMS + 1] {
+            for steps in 1..=terms {
+                for holder in [0, steps - 1] {
+                    let text = (0..steps)
+                        .map(|i| {
+                            let predicates = if i == holder { terms - steps } else { 0 };
+                            format!("*{}", "[not(self::x)]".repeat(predicates))
+                        })
+                        .collect::<Vec<_>>()
+                        .join("/");
+                    assert_eq!(
+                        parse(&format!("/{text}")).is_ok(),
+                        terms <= MAX_TERMS,
+                        "{terms} terms: {steps} steps, the predicates on step {holder}"
+                    );
+                }
+            }
+        }
     }
 
     /// Element names spanning the case and the NCName characters the subset
@@ -439,21 +483,36 @@ mod tests {
         "a-b.c1",
     ];
     const ATTRIBUTES: &[&str] = &["name", "cref"];
-    const VALUES: &[&str] = &["a", "b", "", "it's", "say \"x\""];
+    /// Attribute values: a case variant (`A`), the empty value, each quote,
+    /// and a multibyte character beside the subset's own punctuation.
+    const VALUES: &[&str] = &["a", "A", "b", "", "it's", "say \"x\"", "é]/[x"];
+
+    /// A name of [`NAMES`], half the time from its two case pairs.
+    fn name() -> impl Strategy<Value = &'static str> + Clone {
+        prop_oneof![
+            prop::sample::select(&NAMES[..4]),
+            prop::sample::select(NAMES)
+        ]
+    }
+
+    /// A value of [`VALUES`], half the time `a` or `A`.
+    fn value() -> impl Strategy<Value = &'static str> + Clone {
+        prop_oneof![
+            prop::sample::select(&VALUES[..2]),
+            prop::sample::select(VALUES)
+        ]
+    }
 
     fn step() -> impl Strategy<Value = Step> {
         let test = prop_oneof![
-            1 => prop::sample::select(NAMES).prop_map(|n| Test::Name(n.to_owned())),
+            2 => name().prop_map(|n| Test::Name(n.to_owned())),
             3 => Just(Test::AnyElement),
             3 => Just(Test::AnyNode),
         ];
         let predicate = prop_oneof![
-            1 => (
-                prop::sample::select(ATTRIBUTES),
-                prop::sample::select(VALUES)
-            )
+            2 => (prop::sample::select(ATTRIBUTES), value())
                 .prop_map(|(a, v)| Predicate::AttributeEquals(a.to_owned(), v.to_owned())),
-            3 => prop::sample::select(NAMES).prop_map(|n| Predicate::NotSelf(n.to_owned())),
+            3 => name().prop_map(|n| Predicate::NotSelf(n.to_owned())),
         ];
         (test, prop::collection::vec(predicate, 0..3))
             .prop_map(|(test, predicates)| Step { test, predicates })
@@ -464,7 +523,7 @@ mod tests {
     }
 
     /// A path to select with: mostly rooted at the entry by a bare `*`, as
-    /// every path Roslyn builds is, then one to three more steps, so that a
+    /// every path Roslyn builds is, then up to three more steps, so that a
     /// selection is often non-empty and often spans several parents.
     fn selection_path() -> impl Strategy<Value = Path> {
         let entry = prop_oneof![
@@ -474,7 +533,7 @@ mod tests {
             }),
             1 => step(),
         ];
-        (entry, prop::collection::vec(step(), 1..4)).prop_map(|(entry, rest)| Path {
+        (entry, prop::collection::vec(step(), 0..4)).prop_map(|(entry, rest)| Path {
             steps: std::iter::once(entry).chain(rest).collect(),
         })
     }
@@ -514,8 +573,8 @@ mod tests {
     /// elements.
     fn element() -> impl Strategy<Value = DocElement> {
         let attributes = (
-            prop::option::of(prop::sample::select(VALUES)),
-            prop::option::of(prop::sample::select(VALUES)),
+            prop::option::weighted(0.8, value()),
+            prop::option::weighted(0.8, value()),
         )
             .prop_map(|(name, cref)| {
                 let mut attributes = Vec::new();
@@ -527,11 +586,11 @@ mod tests {
                 }
                 attributes
             });
-        let leaf = (prop::sample::select(NAMES), attributes.clone())
+        let leaf = (name(), attributes.clone())
             .prop_map(|(name, attributes)| DocElement::new(name, attributes, Vec::new()));
         leaf.prop_recursive(4, 96, 3, move |inner| {
             (
-                prop::sample::select(NAMES),
+                name(),
                 attributes.clone(),
                 prop::collection::vec(
                     prop_oneof![
@@ -615,27 +674,32 @@ mod tests {
     }
 
     /// What one drawn case puts the selection through, counted by
-    /// [`the_selection_generator_reaches_each_boundary`].
+    /// [`the_selection_generator_reaches_each_boundary`]. A comparison's
+    /// case is counted only where it decides: the node meets the step in
+    /// every other respect, so an exact and a case-blind comparison select
+    /// differently.
     #[derive(Default)]
     struct Reached {
+        /// Something selected at all.
+        nonempty: bool,
         /// Nodes selected under two or more parents (document order across
         /// parents).
         several_parents: bool,
         /// A text node met by `node()` under an attribute test.
         text_under_attribute: bool,
-        /// An element whose name differs from a name test's, or a
-        /// `not(self::…)`'s, only in case.
-        case_only_mismatch: bool,
-        /// Something selected at all.
-        nonempty: bool,
+        /// A name test, an element named as it is but for case.
+        name_case: bool,
+        /// A `not(self::…)`, an element named as it is but for case.
+        not_self_case: bool,
+        /// An attribute test, an element whose attribute holds its value but
+        /// for case.
+        attribute_case: bool,
     }
 
     fn reached(path: &Path, root: &DocElement) -> Reached {
         let mut out = Reached::default();
         let mut frontier = vec![DocNode::Element(root.clone())];
         for (level, step) in path.steps.iter().enumerate() {
-            let mut next = Vec::new();
-            let mut parents = 0;
             let candidates: Vec<&DocNode> = if level == 0 {
                 frontier.iter().collect()
             } else {
@@ -648,48 +712,80 @@ mod tests {
                     .flatten()
                     .collect()
             };
-            for parent in &frontier {
-                if let DocNode::Element(e) = parent
-                    && level > 0
-                    && e.children.iter().any(|c| passes(step, c))
-                {
-                    parents += 1;
-                }
+            let parents = frontier
+                .iter()
+                .filter(|parent| match parent {
+                    DocNode::Element(e) => level > 0 && e.children.iter().any(|c| passes(step, c)),
+                    DocNode::Text(_) => false,
+                })
+                .count();
+            if level + 1 == path.steps.len() && parents >= 2 {
+                out.several_parents = true;
             }
+            let mut next = Vec::new();
             for node in candidates {
-                let has_attribute_test = step
-                    .predicates
-                    .iter()
-                    .any(|p| matches!(p, Predicate::AttributeEquals(..)));
-                if matches!(node, DocNode::Text(_))
-                    && step.test == Test::AnyNode
-                    && has_attribute_test
-                {
-                    out.text_under_attribute = true;
-                }
-                if let DocNode::Element(e) = node {
-                    let names = step.predicates.iter().filter_map(|p| match p {
-                        Predicate::NotSelf(n) => Some(n),
-                        Predicate::AttributeEquals(..) => None,
-                    });
-                    let named = match &step.test {
-                        Test::Name(n) => Some(n),
-                        _ => None,
-                    };
-                    if named
-                        .into_iter()
-                        .chain(names)
-                        .any(|n| *n != e.name && n.eq_ignore_ascii_case(&e.name))
-                    {
-                        out.case_only_mismatch = true;
+                // Whether `node` meets the step's test and every predicate
+                // but the `skip`th.
+                let meets_but = |skip: Option<usize>, test: bool| {
+                    (!test
+                        || passes(
+                            &Step {
+                                test: step.test.clone(),
+                                predicates: Vec::new(),
+                            },
+                            node,
+                        ))
+                        && step.predicates.iter().enumerate().all(|(i, p)| {
+                            Some(i) == skip
+                                || passes(
+                                    &Step {
+                                        test: Test::AnyNode,
+                                        predicates: vec![p.clone()],
+                                    },
+                                    node,
+                                )
+                        })
+                };
+                let case_only = |a: &str, b: &str| a != b && a.eq_ignore_ascii_case(b);
+                match node {
+                    DocNode::Text(_) => {
+                        if step.test == Test::AnyNode
+                            && step
+                                .predicates
+                                .iter()
+                                .any(|p| matches!(p, Predicate::AttributeEquals(..)))
+                        {
+                            out.text_under_attribute = true;
+                        }
+                    }
+                    DocNode::Element(e) => {
+                        if let Test::Name(n) = &step.test
+                            && case_only(n, &e.name)
+                            && meets_but(None, false)
+                        {
+                            out.name_case = true;
+                        }
+                        for (i, predicate) in step.predicates.iter().enumerate() {
+                            match predicate {
+                                Predicate::NotSelf(n) => {
+                                    if case_only(n, &e.name) && meets_but(Some(i), true) {
+                                        out.not_self_case = true;
+                                    }
+                                }
+                                Predicate::AttributeEquals(a, v) => {
+                                    if e.attribute(a).is_some_and(|actual| case_only(actual, v))
+                                        && meets_but(Some(i), true)
+                                    {
+                                        out.attribute_case = true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 if passes(step, node) {
                     next.push(node.clone());
                 }
-            }
-            if level + 1 == path.steps.len() && parents >= 2 {
-                out.several_parents = true;
             }
             frontier = next;
         }
@@ -707,7 +803,7 @@ mod tests {
         let mut runner = TestRunner::deterministic();
         let (trees, paths) = (element(), selection_path());
         let draws = 1000;
-        let mut counts = [0usize; 4];
+        let mut counts = [0usize; 6];
         for _ in 0..draws {
             let root = trees.new_tree(&mut runner).unwrap().current();
             let path = paths.new_tree(&mut runner).unwrap().current();
@@ -716,14 +812,14 @@ mod tests {
                 r.nonempty,
                 r.several_parents,
                 r.text_under_attribute,
-                r.case_only_mismatch,
+                r.name_case,
+                r.not_self_case,
+                r.attribute_case,
             ]) {
                 *count += usize::from(hit);
             }
         }
-        // Non-empty, several parents, text under an attribute test, and a
-        // case-only mismatch: each in at least 2% of the draws (measured:
-        // 37%, 6.6%, 7% and 17%).
+        // Each in at least 2% of the draws.
         assert!(
             counts.iter().all(|&c| c >= draws / 50),
             "{counts:?} of {draws}"
