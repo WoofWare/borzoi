@@ -12,6 +12,7 @@
 # The kinds: name spelling fs change race value xml env cwd wire source.
 crates/assembly/src/doc_id.rs	pending	3
 crates/assembly/src/fsharp_pickle_merge.rs	pending	3
+crates/assembly/src/fsharp_resource.rs	not-applicable	a closed grid of payload lengths and of caps and declared lengths on each side of them, deflated in-process and held to a model of the capped and exact inflaters; the input is compressed bytes and a length, so no name, path, value or source text reaches it
 crates/assembly/src/modifier_metamorphic.rs	pending	3
 crates/assembly/src/op_name.rs	pending	3
 crates/assembly/src/reader/attributes_tests.rs	pending	3
