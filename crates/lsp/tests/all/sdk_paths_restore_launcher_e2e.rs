@@ -13,10 +13,13 @@
 //!
 //! Each install is a runnable copy of the devshell's: its launcher copied
 //! (or linked, or absent), each SDK version's entry assemblies copied, and
-//! everything else linked. The host root holds the highest installed SDK or
-//! none; `alt` holds the lowest. Their NuGets differ, and the restore's log
-//! names the NuGet it ran (`restoring_nuget`), so the SDK the restore ran is
-//! read off it.
+//! everything else linked. The host root holds the lowest installed SDK or
+//! none, and so does `alt`, while a launcher that runs from the devshell's
+//! install (its own, `alt/dotnet` linked to it, or the `PATH` one) runs its
+//! highest under these `global.json`s. Their NuGets differ, and the
+//! restore's log names the NuGet it ran (`restoring_nuget`), so the SDK the
+//! restore ran is read off it, and a restore started with any launcher but
+//! the host root's runs another NuGet than the host's pick.
 #![cfg(unix)]
 
 use std::path::Path;
@@ -184,7 +187,7 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
         install(
             &real,
             &host,
-            case.host_holds_an_sdk.then_some(high.as_str()),
+            case.host_holds_an_sdk.then_some(low.as_str()),
             Launcher::Own,
         );
         install(&real, &dir.join("alt"), Some(low), case.alt_launcher);
@@ -261,6 +264,29 @@ fn an_on_demand_restore_runs_the_sdk_discovery_committed() {
                     committed.display(),
                     root.display()
                 ));
+            }
+            // The NuGet tells launchers apart: the same restore started from
+            // `alt`, whose launcher runs from the devshell's install, runs
+            // the devshell's highest SDK.
+            if matches!(case.alt_launcher, Launcher::LinkToDevshell) {
+                let elsewhere = restore_to_scratch(
+                    &project,
+                    &dir.join("alt"),
+                    &served,
+                    Some(&env),
+                    &Observer::new(),
+                )
+                .shadow
+                .and_then(|shadow| shadow.identity)
+                .map(|identity| identity.as_str().to_owned());
+                let highest = nuget_of(&real.join("sdk").join(high));
+                if elsewhere.as_deref() != Some(highest.as_str()) {
+                    failures.push(format!(
+                        "{case:?}: a restore started from `alt` ran NuGet {elsewhere:?}, not \
+                         the devshell's highest SDK's ({highest}), so the NuGet does not tell \
+                         the launchers apart"
+                    ));
+                }
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
