@@ -113,6 +113,20 @@ impl Clean {
             Currency::Calls => &self.calls,
         }
     }
+
+    /// The records of `currency` this check has more of than `other` does,
+    /// each as many times as it has more, in order.
+    pub fn beyond(&self, other: &Clean, currency: Currency) -> Vec<Value> {
+        let theirs = other.records(currency);
+        self.records(currency)
+            .iter()
+            .flat_map(|(record, &n)| {
+                let more = n.saturating_sub(theirs.get(record).copied().unwrap_or(0));
+                let value: Value = serde_json::from_str(record).expect("a record is JSON");
+                std::iter::repeat_n(value, more)
+            })
+            .collect()
+    }
 }
 
 /// What FCS's checker said of a text.
