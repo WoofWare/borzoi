@@ -17,29 +17,31 @@
 //! is the checker's to say, by the types around the site. [`sites`] reads a
 //! closed list of shapes in which the site's own text says it, so what it
 //! counts is a lower bound: a file it counts is one the checker rejects once
-//! the site is in parentheses, and a file it does not count may be one too
-//! (#1626).
+//! the site is in parentheses, unless the site is a type test of its
+//! subject's own type, and a file it does not count may be one too (#1626).
 //!
 //! `spellings` holds each shape to FCS, at every version, on a file of its
 //! own: the checker accepts the file as printed, and of the file with the
 //! site in parentheses it reports the shape's own error where the site
 //! applies. It pins the shapes [`sites`] leaves out as well, each as one the
 //! checker reads alike in both spellings or as one it tells apart for the
-//! types around it. `default_run` then says, per site and version, whether
+//! types around it, and the one it counts that the checker reads alike.
+//! `default_run` then holds, per site and version, that
 //! [`typed`](super::typed)'s default run draws a file holding a counted
-//! shape, which shows the checker grading the site in the ordinary suite. A
-//! site and version with no such file is pinned in [`UNREACHED`], which says
-//! that no counted shape is drawn there and no more.
+//! shape, which shows the checker grading the site in the ordinary suite.
 //!
-//! Only `spellings`' files are held to FCS in both spellings. That the
-//! checker rejects every other file holding a counted shape, once the site is
-//! in parentheses, rests on what the errors are: each is one the site's own
-//! text draws wherever it stands, a rule of syntax (FS3350, FS3521) or the
-//! arity, the overloads or the type of the prelude's `B` and `Meth` and of
-//! F#'s `ToString`, which no name the generator binds hides
-//! (`no_drawn_name_hides_a_shape`), or an annotation's of a name at a type
-//! it does not have, or a constant's at the type a type test is matched at,
-//! which is never the constant's own: F# tests no value of a sealed type.
+//! `spellings`' files are held to FCS in both spellings. So is each file of
+//! the default run holding a counted shape of a type test's alias
+//! (`default_run::a_type_test_in_parentheses_is_rejected`): its error is an
+//! annotation's of a name at a type it does not have, or a constant's at the
+//! type the test is matched at, and so is one only where the test's subject
+//! is of another type than the one tested, which the tree does not say
+//! ([`Reading::CountedAlike`]). That the checker rejects every other file
+//! holding a counted shape, once the site is in parentheses, rests on what
+//! the errors are: each is one the site's own text draws wherever it stands,
+//! a rule of syntax (FS3350, FS3521) or the arity, the overloads or the type
+//! of the prelude's `B` and `Meth` and of F#'s `ToString`, which no name the
+//! generator binds hides (`no_drawn_name_hides_a_shape`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -582,8 +584,8 @@ fn annotates_a_type_tests_alias<V: Version>(c: &MatchClause<V>) -> bool {
 
 /// The sites `file` holds, each in a shape of its own ([`Site`]). The shapes
 /// are read as [`typed`](super::typed) draws them: `B` and `Meth` are the
-/// prelude's, and a type test's subject is of another type than the one
-/// tested.
+/// prelude's. A type test's alias is counted whatever the type of the test's
+/// subject.
 pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
     let mut out = BTreeSet::new();
     each_node(file, &mut |node| match node {
@@ -647,6 +649,9 @@ enum Reading {
     LeftOut(&'static [i64]),
     /// Accepted, as the bare spelling is.
     Alike,
+    /// Accepted, as the bare spelling is, for the types around the site,
+    /// which [`sites`] does not read: it counts the shape all the same.
+    CountedAlike,
 }
 
 /// A file holding one site, bare as the printer writes it, and the same
@@ -778,7 +783,7 @@ fn var<V: Version>(x: &str) -> AsAlias<V> {
 /// One row for each shape [`sites`] counts, and rows for shapes of each site
 /// that it does not count.
 fn rows<V: Version>() -> Vec<Row<V>> {
-    use Reading::{Alike, Counted, LeftOut};
+    use Reading::{Alike, Counted, CountedAlike, LeftOut};
     let meth_f = |args| {
         expr_file(ignore(Expr::MethodApp {
             func: Box::new(name("Meth.F")),
@@ -936,6 +941,25 @@ fn rows<V: Version>() -> Vec<Row<V>> {
                 name("a"),
             )),
             unit(),
+        ),
+        // The subject, the prelude's `e`, is an `obj`: tested for one, its
+        // alias has the one type in either spelling.
+        row(
+            Site::TypeTestAlias,
+            CountedAlike,
+            match_file(
+                Pat::As {
+                    pat: Box::new(Pat::IsInst(named("obj"))),
+                    alias: var("x"),
+                },
+                None,
+                ignore(Expr::Typed {
+                    expr: Box::new(name("x")),
+                    ty: named("obj"),
+                }),
+            ),
+            ":? (obj) as x",
+            "(:? (obj)) as x",
         ),
         // Unused, `x` may have either type.
         type_test_row(Alike, var("x"), None, unit()),
@@ -1103,36 +1127,56 @@ fn spelling_failures<V: Version>() -> Vec<String> {
     let files: Vec<ImplFile<V>> = rows.iter().map(|r| r.file.clone()).collect();
     let printed: Vec<String> = files.iter().map(print_impl_file).collect();
     let mut failures = Vec::new();
-    let mut respelled = Vec::new();
-    for (row, printed) in rows.iter().zip(&printed) {
+    // Each respelled text, with its row's index.
+    let mut respelled: Vec<(usize, String)> = Vec::new();
+    for (i, (row, printed)) in rows.iter().zip(&printed).enumerate() {
         let label = format!("{} {:?}, `{}`", V::LANGUAGE, row.site, printed.trim_end());
         let counted = sites(&row.file).contains(&row.site);
-        if counted != matches!(row.reading, Reading::Counted(_)) {
+        if counted != matches!(row.reading, Reading::Counted(_) | Reading::CountedAlike) {
             failures.push(format!("{label}: counted is {counted}"));
         }
         if printed.matches(row.bare).count() != 1 {
             failures.push(format!("{label}: `{}` is not there once", row.bare));
         }
-        respelled.push(printed.replace(row.bare, row.parenthesised));
+        respelled.push((i, printed.replace(row.bare, row.parenthesised)));
+        // A type test's row is read as well in the spelling the default
+        // run's files are put in.
+        if row.site == Site::TypeTestAlias {
+            let (moved, count) = type_tests_parenthesised(printed);
+            if count != 1 {
+                failures.push(format!("{label}: {count} type tests under `as`"));
+            }
+            respelled.push((i, moved));
+        }
     }
-    let bare = check_errors(&files, V::LANGUAGE);
-    let parenthesised = check_text_errors(&respelled, V::LANGUAGE);
-    for (((row, printed), bare), (respelled, parenthesised)) in rows
+    for ((row, printed), bare) in rows
         .iter()
         .zip(&printed)
-        .zip(bare)
-        .zip(respelled.iter().zip(parenthesised))
+        .zip(check_errors(&files, V::LANGUAGE))
     {
-        let label = format!("{} {:?}", V::LANGUAGE, row.site);
         if !bare.is_empty() {
-            failures.push(format!("{label}: `{}`: {bare:?}", printed.trim_end()));
+            failures.push(format!(
+                "{} {:?}: `{}`: {bare:?}",
+                V::LANGUAGE,
+                row.site,
+                printed.trim_end()
+            ));
         }
+    }
+    let texts: Vec<String> = respelled.iter().map(|(_, text)| text.clone()).collect();
+    for ((i, respelled), parenthesised) in
+        respelled.iter().zip(check_text_errors(&texts, V::LANGUAGE))
+    {
+        let row = &rows[*i];
+        let label = format!("{} {:?}", V::LANGUAGE, row.site);
         let expected: &[i64] = match row.reading {
             Reading::Counted(errors) | Reading::LeftOut(errors) if row.site.applies::<V>() => {
                 assert!(!errors.is_empty(), "{label}: a rejection with no error");
                 errors
             }
-            Reading::Counted(_) | Reading::LeftOut(_) | Reading::Alike => &[],
+            Reading::Counted(_) | Reading::LeftOut(_) | Reading::Alike | Reading::CountedAlike => {
+                &[]
+            }
         };
         let codes: BTreeSet<i64> = parenthesised.iter().map(|(code, _)| *code).collect();
         if !codes.iter().eq(expected) {
@@ -1145,18 +1189,91 @@ fn spelling_failures<V: Version>() -> Vec<String> {
     failures
 }
 
+/// How many type tests under `as` `file` holds.
+fn type_tests_under_as<V: Version>(file: &ImplFile<V>) -> usize {
+    let mut count = 0;
+    each_node(file, &mut |node| {
+        if let Node::Pat(Pat::As { pat, .. }) = node
+            && matches!(**pat, Pat::IsInst(_))
+        {
+            count += 1;
+        }
+    });
+    count
+}
+
+/// `printed`, a file's printing, with each type test under `as` in
+/// parentheses, and how many there are: `(:? t) as x` for `:? (t) as x`,
+/// the type's own parentheses moved out around the test, so that no column
+/// after them moves and the text's layout stands. F# reads a type in
+/// parentheses as the type, so this is what its checker makes of a printer
+/// that writes a type test there as it writes any other pattern, `(:? (t))
+/// as x`; `spellings` holds FCS to reading the two alike on its rows.
+fn type_tests_parenthesised(printed: &str) -> (String, usize) {
+    const TEST: &str = ":? ";
+    let mut out = String::with_capacity(printed.len());
+    let mut count = 0;
+    let mut rest = printed;
+    while let Some(at) = rest.find(":? (") {
+        out.push_str(&rest[..at]);
+        let ty = &rest[at + TEST.len()..];
+        // The type tested is in parentheses, which nest.
+        let mut depth = 0usize;
+        let end = ty
+            .char_indices()
+            .find_map(|(i, c)| {
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                (depth == 0).then_some(i + c.len_utf8())
+            })
+            .expect("a type's closing parenthesis");
+        let (ty, after) = ty.split_at(end);
+        if after.starts_with(" as ") {
+            out.push('(');
+            out.push_str(TEST);
+            out.push_str(&ty[1..]);
+            count += 1;
+        } else {
+            out.push_str(TEST);
+            out.push_str(ty);
+        }
+        rest = after;
+    }
+    out.push_str(rest);
+    (out, count)
+}
+
 /// How many files of the default run hold each site, at one version.
 struct Reach {
     lang: LanguageVersion,
     /// The sites that apply at the version.
     applies: BTreeSet<Site>,
     files: BTreeMap<Site, usize>,
+    /// Each file holding [`Site::TypeTestAlias`], printed with every type
+    /// test under `as` in parentheses ([`type_tests_parenthesised`]).
+    type_tests_parenthesised: Vec<String>,
 }
 
 fn reach<V: Version>() -> Reach {
     let mut files = BTreeMap::new();
+    let mut respelled = Vec::new();
     for file in default_files::<V>() {
-        for site in sites(&file) {
+        let sites = sites(&file);
+        if sites.contains(&Site::TypeTestAlias) {
+            let printed = print_impl_file(&file);
+            let (text, count) = type_tests_parenthesised(&printed);
+            assert_eq!(
+                count,
+                type_tests_under_as(&file),
+                "the type tests under `as` of a file and of its printing:\n{text}"
+            );
+            assert_eq!(text.len(), printed.len(), "a text of the same layout");
+            respelled.push(text);
+        }
+        for site in sites {
             *files.entry(site).or_default() += 1;
         }
     }
@@ -1164,6 +1281,7 @@ fn reach<V: Version>() -> Reach {
         lang: V::LANGUAGE,
         applies: Site::ALL.into_iter().filter(|s| s.applies::<V>()).collect(),
         files,
+        type_tests_parenthesised: respelled,
     }
 }
 
@@ -1198,62 +1316,112 @@ static DEFAULT_RUN: LazyLock<Vec<Reach>> = LazyLock::new(|| {
     reached
 });
 
-/// The sites and versions at which the default run draws no file holding a
-/// counted shape, where the site applies: nothing here shows the checker
-/// grading the site there in the ordinary suite (#1564).
-const UNREACHED: &[(Site, LanguageVersion)] = &[
-    (Site::TypeTestAlias, LanguageVersion::V4_6),
-    (Site::TypeTestAlias, LanguageVersion::V4_7),
-    (Site::TypeTestAlias, LanguageVersion::V5_0),
-    (Site::TypeTestAlias, LanguageVersion::V6_0),
-    (Site::TypeTestAlias, LanguageVersion::V7_0),
-    (Site::TypeTestAlias, LanguageVersion::V8_0),
-    (Site::TypeTestAlias, LanguageVersion::V9_0),
-    (Site::TypeTestAlias, LanguageVersion::V10_0),
-    (Site::TypeTestAlias, LanguageVersion::V11_0),
-    (Site::TypeTestAlias, LanguageVersion::Preview),
-];
+/// The versions of `run` at which `site` applies and no file holds a counted
+/// shape of it.
+fn unreached(site: Site, run: &[Reach]) -> Vec<LanguageVersion> {
+    run.iter()
+        .filter(|r| r.applies.contains(&site))
+        .filter(|r| r.files.get(&site).copied().unwrap_or(0) == 0)
+        .map(|r| r.lang)
+        .collect()
+}
 
 /// At each version where `site` applies, the default run holds a file with
-/// a counted shape of it unless [`UNREACHED`] says it holds none, and holds
-/// none where it says so.
+/// a counted shape of it.
 fn assert_reach(site: Site) {
-    let mut wrong = Vec::new();
-    let mut census = Vec::new();
-    for reach in DEFAULT_RUN.iter() {
-        let pinned = UNREACHED.contains(&(site, reach.lang));
-        if !reach.applies.contains(&site) {
-            if pinned {
-                wrong.push(format!(
-                    "{}: pinned unreached where it does not apply",
-                    reach.lang
-                ));
-            }
-            continue;
-        }
-        let files = reach.files.get(&site).copied().unwrap_or(0);
-        census.push(format!("{}: {files}", reach.lang));
-        match (files, pinned) {
-            (0, false) => wrong.push(format!("{}: no file of the default run", reach.lang)),
-            (1.., true) => wrong.push(format!(
-                "{}: {files} files of the default run, pinned unreached",
-                reach.lang
-            )),
-            _ => {}
-        }
-    }
+    let census: Vec<String> = DEFAULT_RUN
+        .iter()
+        .filter(|r| r.applies.contains(&site))
+        .map(|r| {
+            let files = r.files.get(&site).copied().unwrap_or(0);
+            format!("{}: {files}", r.lang)
+        })
+        .collect();
     eprintln!(
         "{site:?}: files of the default run holding a counted shape, by version: {}",
         census.join(", ")
     );
     assert!(!census.is_empty(), "{site:?} applies at no version");
-    assert!(wrong.is_empty(), "{site:?}: {}", wrong.join("; "));
+    let unreached = unreached(site, &DEFAULT_RUN);
+    assert!(
+        unreached.is_empty(),
+        "{site:?}: no file of the default run at {unreached:?}"
+    );
+}
+
+/// What is wrong with `reach`'s files holding a type test's alias: each
+/// that FCS's checker does not reject for a type (FS0001) with its type
+/// tests under `as` in parentheses, or that there is none to ask it about.
+fn type_tests_unrejected(reach: &Reach) -> Vec<String> {
+    let texts = &reach.type_tests_parenthesised;
+    if texts.is_empty() {
+        return vec![format!("{}: no file to ask about", reach.lang)];
+    }
+    check_text_errors(texts, reach.lang)
+        .into_iter()
+        .zip(texts)
+        .filter(|(errors, _)| !errors.iter().any(|(code, _)| *code == 1))
+        .map(|(errors, text)| format!("{}: {errors:?} of\n{text}", reach.lang))
+        .collect()
+}
+
+/// A run at `V` holding no site, whose files holding a type test's alias
+/// print, in parentheses, as `texts`.
+fn run_of<V: Version>(texts: Vec<String>) -> Reach {
+    Reach {
+        lang: V::LANGUAGE,
+        applies: Site::ALL.into_iter().filter(|s| s.applies::<V>()).collect(),
+        files: BTreeMap::new(),
+        type_tests_parenthesised: texts,
+    }
+}
+
+/// Where [`type_tests_unrejected`] does not report, at `V`, a text FCS's
+/// checker does not reject for a type: each row [`sites`] counts that the
+/// checker reads alike, a text it rejects for a name, and a run with none.
+fn unreported<V: Version>() -> Vec<String> {
+    let mut texts: Vec<String> = rows::<V>()
+        .iter()
+        .filter(|r| matches!(r.reading, Reading::CountedAlike))
+        .map(|r| type_tests_parenthesised(&print_impl_file(&r.file)).0)
+        .collect();
+    assert!(!texts.is_empty(), "a row counted and read alike");
+    texts.push("(noSuchName)\n".to_owned());
+    let mut failures = Vec::new();
+    let reported = type_tests_unrejected(&run_of::<V>(texts.clone()));
+    if reported.len() != texts.len() {
+        failures.push(format!(
+            "{}: {} of {} texts reported: {reported:?}",
+            V::LANGUAGE,
+            reported.len(),
+            texts.len()
+        ));
+    }
+    if type_tests_unrejected(&run_of::<V>(Vec::new())).len() != 1 {
+        failures.push(format!("{}: a run with no file passes", V::LANGUAGE));
+    }
+    failures
 }
 
 /// Each site's reach in the default run: a generator that stops drawing a
 /// site's shape at a version fails the site's test, naming the version.
 mod default_run {
-    use super::{Site, assert_reach};
+    use super::{DEFAULT_RUN, Site, assert_reach, par_map, type_tests_unrejected};
+
+    /// A printer that wrote a type test under `as` in parentheses would fail
+    /// `every_typed_file_checks` at every version: FCS's checker rejects each
+    /// file of the default run that holds a counted shape of the site, so
+    /// printed, and there is one at each version.
+    #[test]
+    fn a_type_test_in_parentheses_is_rejected() {
+        let unrejected: Vec<String> = par_map(DEFAULT_RUN.len(), |i| {
+            type_tests_unrejected(&DEFAULT_RUN[i])
+        })
+        .into_iter()
+        .flatten()
+        .collect();
+        assert!(unrejected.is_empty(), "{}", unrejected.join("\n"));
+    }
 
     #[test]
     fn unit_argument() {
@@ -1279,6 +1447,37 @@ mod default_run {
     fn recursive_wildcard() {
         assert_reach(Site::RecursiveWildcard);
     }
+}
+
+/// A site is unreached at each version where it applies and no file holds
+/// it, and at no other.
+#[test]
+fn a_site_no_file_holds_is_unreached() {
+    let mut run = vec![run_of::<V5_0>(Vec::new()), run_of::<V6_0>(Vec::new())];
+    assert_eq!(
+        unreached(Site::Callee, &run),
+        [LanguageVersion::V5_0, LanguageVersion::V6_0]
+    );
+    // A variable alias's parentheses are read alike from F# 6.
+    assert_eq!(
+        unreached(Site::VariableAlias, &run),
+        [LanguageVersion::V5_0]
+    );
+    run[0].files.insert(Site::Callee, 1);
+    run[1].files.insert(Site::Callee, 0);
+    assert_eq!(unreached(Site::Callee, &run), [LanguageVersion::V6_0]);
+}
+
+/// The check of the default run's files reports a file FCS's checker does
+/// not reject for a type, and a run with no file to ask about.
+#[test]
+fn an_unrejected_type_test_is_reported() {
+    let checks: [fn() -> Vec<String>; 10] = at_each_version!(unreported);
+    let failures: Vec<String> = par_map(checks.len(), |i| checks[i]())
+        .into_iter()
+        .flatten()
+        .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// The names a counted shape reads are none the generator binds, as a

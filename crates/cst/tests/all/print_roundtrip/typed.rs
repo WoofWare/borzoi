@@ -1236,6 +1236,73 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             })
             .boxed()
     }));
+    alts.push(rule(1, ty, sc, d, |ty, sc, d| {
+        // `match e with | :? t as x -> ignore (x : t); r | _ -> r`: a type
+        // test's alias used at the type tested. `(:? t) as x` would bind it
+        // at the type matched, so the checker reads the bare spelling here
+        // ([`super::reach`]).
+        let (ty, sc) = (ty.clone(), sc.clone());
+        let tested = prop::sample::select(vec![
+            ("int", Ty::Int),
+            ("string", Ty::Str),
+            ("R", Ty::Record),
+        ]);
+        (tested, binder())
+            // A name F# could read as a constructor's is a variable alias
+            // only from F# 6, as a pattern.
+            .prop_filter_map("an alias F# refuses", |((tested, at), n)| {
+                let alias = match VarName::new(n.clone()) {
+                    Ok(v) => AsAlias::Var(v),
+                    Err(n) => AsAlias::Pat(
+                        AliasPat::new(
+                            V::NonVariablePatternsToRightOfAsPatterns::WITNESS?,
+                            Pat::Name(LongIdent::single(n)),
+                        )
+                        .ok()?,
+                    ),
+                };
+                Some((tested, at, n, alias))
+            })
+            .prop_flat_map(move |(tested, at, n, alias)| {
+                let inner = Rc::new(sc.with([local(&n, at)]));
+                (
+                    expr::<V>(&Ty::Obj, &sc, d),
+                    expr::<V>(&ty, &inner, d),
+                    expr::<V>(&ty, &sc, d),
+                )
+                    .prop_map(move |(scrutinee, hit, miss)| {
+                        let used = Expr::App {
+                            func: bx(name("ignore")),
+                            arg: bx(Expr::Typed {
+                                expr: bx(Expr::Name(LongIdent::single(n.clone()))),
+                                ty: named(tested),
+                            }),
+                        };
+                        let test = LinearPat::new(Pat::As {
+                            pat: Box::new(Pat::IsInst(named(tested))),
+                            alias: alias.clone(),
+                        })
+                        .expect("one name");
+                        let wildcard = LinearPat::new(Pat::Wildcard).expect("no name");
+                        Expr::Match {
+                            scrutinee: bx(scrutinee),
+                            clauses: Vec1::new(
+                                MatchClause {
+                                    pat: annotated(test, &Ty::Obj),
+                                    guard: None,
+                                    result: Expr::Sequential(bx(used), bx(hit)),
+                                },
+                                vec![MatchClause {
+                                    pat: wildcard,
+                                    guard: None,
+                                    result: miss,
+                                }],
+                            ),
+                        }
+                    })
+            })
+            .boxed()
+    }));
     alts.push(rule(2, ty, sc, d, |ty, sc, d| {
         let ty = ty.clone();
         let sc = sc.clone();
