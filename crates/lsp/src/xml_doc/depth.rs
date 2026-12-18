@@ -179,6 +179,8 @@ mod tests {
                 Just("\""),
                 Just("'"),
                 Just("x"),
+                // Four bytes, one char: byte offsets and char counts part.
+                Just("😀"),
             ],
             0..6,
         )
@@ -194,7 +196,7 @@ mod tests {
 
     fn node() -> impl Strategy<Value = Node> {
         let leaf = prop_oneof![
-            "[a-z ]{0,4}".prop_map(Node::Text),
+            "[a-z😀 ]{0,4}".prop_map(Node::Text),
             tricky_text().prop_map(Node::Comment),
             tricky_text().prop_map(Node::Cdata),
             tricky_text().prop_map(Node::Pi),
@@ -299,6 +301,7 @@ mod tests {
                     Just("<"), Just(">"), Just("/"), Just("\""), Just("'"), Just("!"),
                     Just("-"), Just("["), Just("]"), Just("?"), Just("<e>"), Just("</e>"),
                     Just("<e/>"), Just("<!--"), Just("-->"), Just("<![CDATA["), Just("]]>"),
+                    Just("😀"),
                 ]),
                 1..4,
             ),
@@ -307,7 +310,10 @@ mod tests {
             let mut text = String::new();
             print(&root, &mut text);
             for (at, noise) in splices {
-                let at = at.index(text.len() + 1);
+                let mut at = at.index(text.len() + 1);
+                while !text.is_char_boundary(at) {
+                    at -= 1;
+                }
                 text.insert_str(at, noise);
             }
             let scanned = max_nesting(&text);
@@ -341,6 +347,25 @@ mod tests {
         }
     }
 
+    /// Multi-byte text in each place the scan passes over, before the
+    /// deepest start tag and with fewer closing bytes after it than the
+    /// text has bytes beyond its chars: a scan that counted chars where it
+    /// means bytes would stop short of that tag.
+    #[test]
+    fn multibyte_text_before_the_deepest_tag_is_scanned() {
+        for text in [
+            "<r>😀😀😀<a/></r>",
+            "<r v='😀😀😀'><a/></r>",
+            "<r><!--😀😀😀--><a/></r>",
+            "<r><![CDATA[😀😀😀]]><a/></r>",
+            "<r><?pi 😀😀😀?><a/></r>",
+        ] {
+            let doc = roxmltree::Document::parse(text).unwrap_or_else(|e| panic!("{e}: {text}"));
+            assert_eq!(1 + true_depth(doc.root_element()), 2, "{text}");
+            assert_eq!(max_nesting(text), 2, "{text}");
+        }
+    }
+
     /// Text `roxmltree` rejects, at each place the scan meets malformed
     /// input (a close with nothing open, a construct or tag left
     /// unterminated, a `<` inside a tag): the scan never reports less than
@@ -371,12 +396,16 @@ mod tests {
     }
 
     /// A deep document is refused as too deep, and the bound is inclusive:
-    /// [`MAX_FILE_DEPTH`] levels parse, one more is refused. (That the scan
-    /// runs before `roxmltree` is not observed here: both orders give the
-    /// same result.)
+    /// [`MAX_FILE_DEPTH`] levels parse, one more is refused. The scan stays
+    /// exact past the bound, on every chain up to twice it and on a very
+    /// deep one. (That the scan runs before `roxmltree` is not observed
+    /// here: both orders give the same result.)
     #[test]
     fn a_deep_document_is_refused_and_the_bound_is_inclusive() {
         let nested = |depth: usize| format!("{}{}", "<i>".repeat(depth), "</i>".repeat(depth));
+        for depth in (0..=2 * MAX_FILE_DEPTH).chain([1_000_000]) {
+            assert_eq!(max_nesting(&nested(depth)), depth);
+        }
         assert!(matches!(
             parse_bounded(&nested(1_000_000)),
             Err(BoundedParseError::TooDeep)
