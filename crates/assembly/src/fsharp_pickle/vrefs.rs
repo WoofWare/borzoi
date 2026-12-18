@@ -260,6 +260,34 @@ mod tests {
     const CCU_REFS: u32 = 0x100;
     const NLEREFS: u32 = 0x101;
 
+    /// The sizes of the tables a value reference's reads are bounded by.
+    #[derive(Clone, Copy, Debug)]
+    struct Sizes {
+        vals: u32,
+        tycons: u32,
+        strings: u32,
+        simpletys: u32,
+        nlerefs: u32,
+    }
+
+    /// The tables as above.
+    const FULL: Sizes = Sizes {
+        vals: VALS,
+        tycons: TYCONS,
+        strings: STRINGS,
+        simpletys: SIMPLETYS,
+        nlerefs: NLEREFS,
+    };
+
+    /// Every table empty, so no index is in range.
+    const EMPTY: Sizes = Sizes {
+        vals: 0,
+        tycons: 0,
+        strings: 0,
+        simpletys: 0,
+        nlerefs: 0,
+    };
+
     /// A compressed integer as the pickle writes it, or a first byte from
     /// the reserved range `0xC0..=0xFE`, which no integer starts with.
     #[derive(Clone, Copy, Debug)]
@@ -342,6 +370,7 @@ mod tests {
     /// order with where the read stops, and the entity and val slots named
     /// by a local reference read before that refusal.
     struct Enc {
+        sizes: Sizes,
         bytes: Vec<u8>,
         contexts: Vec<&'static str>,
         first_error: Option<(usize, ImportError)>,
@@ -350,13 +379,14 @@ mod tests {
     }
 
     impl Enc {
-        fn new() -> Self {
+        fn new(sizes: Sizes) -> Self {
             Enc {
+                sizes,
                 bytes: Vec::new(),
                 contexts: Vec::new(),
                 first_error: None,
-                tycon_must_link: vec![false; TYCONS as usize],
-                val_must_link: vec![false; VALS as usize],
+                tycon_must_link: vec![false; sizes.tycons as usize],
+                val_must_link: vec![false; sizes.vals as usize],
             }
         }
 
@@ -412,7 +442,7 @@ mod tests {
             n: Int,
             context: &'static str,
             len: u32,
-            past: fn(u32) -> ImportError,
+            past: impl FnOnce(u32) -> ImportError,
         ) -> Option<u32> {
             let n = self.int(n, context)?;
             if n >= len {
@@ -422,7 +452,7 @@ mod tests {
         }
 
         fn string(&mut self, n: Int, context: &'static str) -> Option<String> {
-            let n = self.index(n, context, STRINGS, |index| {
+            let n = self.index(n, context, self.sizes.strings, |index| {
                 ImportError::DanglingPickleRef {
                     kind: "string",
                     index,
@@ -460,11 +490,12 @@ mod tests {
             match tcref {
                 TcRef::Local(n) => {
                     self.byte(0, "u_tcref tag");
-                    let n = self.index(n, "u_tcref entity-osgn index", TYCONS, |index| {
+                    let max = self.sizes.tycons;
+                    let n = self.index(n, "u_tcref entity-osgn index", max, |index| {
                         ImportError::OsgnIndexOutOfRange {
                             kind: "tycons",
                             index,
-                            max: TYCONS as usize,
+                            max: max as usize,
                         }
                     })?;
                     if self.first_error.is_none() {
@@ -474,7 +505,7 @@ mod tests {
                 }
                 TcRef::NonLocal(n) => {
                     self.byte(1, "u_tcref tag");
-                    let n = self.index(n, "u_tcref nleref-index", NLEREFS, |index| {
+                    let n = self.index(n, "u_tcref nleref-index", self.sizes.nlerefs, |index| {
                         ImportError::DanglingPickleRef {
                             kind: "nleref",
                             index,
@@ -500,11 +531,12 @@ mod tests {
             match w {
                 Wire::Local(n) => {
                     self.byte(0, "u_vref tag");
-                    let n = self.index(n, "u_vref Local stamp", VALS, |index| {
+                    let max = self.sizes.vals;
+                    let n = self.index(n, "u_vref Local stamp", max, |index| {
                         ImportError::OsgnIndexOutOfRange {
                             kind: "vals",
                             index,
-                            max: VALS as usize,
+                            max: max as usize,
                         }
                     })?;
                     if follows && self.first_error.is_none() {
@@ -534,12 +566,13 @@ mod tests {
                     let partial =
                         self.option(n.partial, "u_nonlocal_val_ref partialType", |e, i| {
                             e.byte(1, "u_ty tag");
-                            let i = e.index(i, "u_simpletyp index", SIMPLETYS, |index| {
-                                ImportError::DanglingPickleRef {
-                                    kind: "simpletyp",
-                                    index,
-                                }
-                            })?;
+                            let i =
+                                e.index(i, "u_simpletyp index", e.sizes.simpletys, |index| {
+                                    ImportError::DanglingPickleRef {
+                                        kind: "simpletyp",
+                                        index,
+                                    }
+                                })?;
                             // No B stream: the nullness reads as ambivalent.
                             Some(PickledType::AppSimple {
                                 simpletyp_index: i,
@@ -566,13 +599,18 @@ mod tests {
         }
     }
 
-    fn model_state<'a>(bytes: &'a [u8], strings: &'a [String]) -> PhaseOneState<'a> {
+    fn strings(sizes: Sizes) -> Vec<String> {
+        (0..sizes.strings).map(|i| format!("s{i}")).collect()
+    }
+
+    fn model_state<'a>(bytes: &'a [u8], strings: &'a [String], sizes: Sizes) -> PhaseOneState<'a> {
         let mut r = PickleReader::new(bytes);
         r.attach_tables(strings, &[]);
-        let mut s = PhaseOneState::with_capacities(r, TYCONS as usize, 0, VALS as usize);
-        s.nlerefs_len = NLEREFS as usize;
+        let mut s =
+            PhaseOneState::with_capacities(r, sizes.tycons as usize, 0, sizes.vals as usize);
+        s.nlerefs_len = sizes.nlerefs as usize;
         s.ccu_refs_len = CCU_REFS as usize;
-        s.simpletys_len = SIMPLETYS as usize;
+        s.simpletys_len = sizes.simpletys as usize;
         s
     }
 
@@ -589,11 +627,16 @@ mod tests {
     /// or after the item it refuses), and which entity and val slots it
     /// marks as needing a link. Then on every proper prefix of those bytes
     /// that ends before the refusal: the end of the stream, reported in the
-    /// context of the read that runs into it.
+    /// context of the read that runs into it. The tables are [`FULL`].
     fn check(w: Wire) {
-        let strings: Vec<String> = (0..STRINGS).map(|i| format!("s{i}")).collect();
+        check_in(FULL, w);
+    }
+
+    /// [`check`] with tables of `sizes`.
+    fn check_in(sizes: Sizes, w: Wire) {
+        let strings = strings(sizes);
         for (name, read, follows) in READERS {
-            let mut enc = Enc::new();
+            let mut enc = Enc::new(sizes);
             let vref = enc.write(w, follows);
             let (stop, expected) = match enc.first_error.clone() {
                 Some((stop, error)) => (stop, Err(error)),
@@ -601,13 +644,13 @@ mod tests {
             };
             let mut bytes = enc.bytes.clone();
             bytes.push(0x2A);
-            let mut s = model_state(&bytes, &strings);
+            let mut s = model_state(&bytes, &strings, sizes);
             assert_eq!(read(&mut s), expected, "{name} {w:?}");
             assert_eq!(s.reader.pos(), stop, "{name} {w:?}");
             assert_eq!(s.tycon_must_link, enc.tycon_must_link, "{name} {w:?}");
             assert_eq!(s.val_must_link, enc.val_must_link, "{name} {w:?}");
             for k in 0..stop {
-                let mut s = model_state(&enc.bytes[..k], &strings);
+                let mut s = model_state(&enc.bytes[..k], &strings, sizes);
                 assert_eq!(
                     read(&mut s),
                     Err(ImportError::UnexpectedEndOfStream {
@@ -627,6 +670,58 @@ mod tests {
         }
         for tag in 2..=0xFFu8 {
             check(Wire::Tag(tag));
+        }
+    }
+
+    /// With every table empty no index is in range: a local stamp over its
+    /// domain, and a non-local reference's entity over its domain (the
+    /// others as in [`BASE`]), whose index is the first such reference it
+    /// reads.
+    #[test]
+    fn every_reference_against_empty_tables_matches_the_model() {
+        for n in indices() {
+            check_in(EMPTY, Wire::Local(n));
+        }
+        let [tcrefs, ..] = &domains()[..] else {
+            unreachable!()
+        };
+        for field in tcrefs {
+            let mut n = BASE;
+            field.set(&mut n);
+            check_in(EMPTY, Wire::NonLocal(n));
+        }
+    }
+
+    /// Valid references, one after another from one state: every ordered
+    /// pair (a reference twice included) of local stamps from each side of
+    /// the val table's compressed-integer forms, and of non-local ones whose
+    /// entity is local, through each reader. Each read answers as alone,
+    /// and the slots marked for linking are those any of them names.
+    #[test]
+    fn a_reference_read_again_keeps_its_slots_marked() {
+        let mut refs: Vec<Wire> = [0, 0x7F, 0x80].map(|n| Wire::Local(Int::Of(n))).to_vec();
+        for n in [0, 0x81] {
+            refs.push(Wire::NonLocal(NonLocalWire {
+                tcref: TcRef::Local(Int::Of(n)),
+                ..BASE
+            }));
+        }
+        let strings = strings(FULL);
+        for (name, read, follows) in READERS {
+            for &a in &refs {
+                for &b in &refs {
+                    let mut enc = Enc::new(FULL);
+                    let expected = [a, b].map(|w| enc.write(w, follows).expect("valid"));
+                    assert!(enc.first_error.is_none());
+                    let mut s = model_state(&enc.bytes, &strings, FULL);
+                    for (w, expected) in [a, b].into_iter().zip(expected) {
+                        assert_eq!(read(&mut s), Ok(expected), "{name} {w:?}");
+                    }
+                    assert!(s.reader.is_eof(), "{name} {a:?} {b:?}");
+                    assert_eq!(s.tycon_must_link, enc.tycon_must_link, "{name} {a:?} {b:?}");
+                    assert_eq!(s.val_must_link, enc.val_must_link, "{name} {a:?} {b:?}");
+                }
+            }
         }
     }
 
