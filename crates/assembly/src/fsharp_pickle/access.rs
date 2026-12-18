@@ -316,22 +316,34 @@ mod tests {
         CountPastEnd { context: &'static str, count: u32 },
     }
 
-    /// The bytes of a wire, the context of the read each byte belongs to,
-    /// and what a reader owes on them: the first refusal in reading order
-    /// with where the read stops, and each list's count with where its
-    /// items start, from which a cut-short stream's answer follows.
+    /// The bytes of a wire, the context of the read each byte belongs to
+    /// and where that read starts (a run of raw bytes is one read, refused
+    /// whole by a stream that ends inside it), and what a reader owes on
+    /// them: the first refusal in reading order with where the read stops,
+    /// and each list's count with where its items start, from which a
+    /// cut-short stream's answer follows.
     #[derive(Default)]
     struct Enc {
         bytes: Vec<u8>,
         contexts: Vec<&'static str>,
+        read_starts: Vec<usize>,
         first_refusal: Option<(usize, Refusal)>,
         lists: Vec<(usize, u32, &'static str)>,
     }
 
     impl Enc {
         fn byte(&mut self, b: u8, context: &'static str) {
-            self.bytes.push(b);
-            self.contexts.push(context);
+            self.raw(&[b], context);
+        }
+
+        /// Bytes taken by one read of exactly their number.
+        fn raw(&mut self, bytes: &[u8], context: &'static str) {
+            let start = self.bytes.len();
+            for &b in bytes {
+                self.bytes.push(b);
+                self.contexts.push(context);
+                self.read_starts.push(start);
+            }
         }
 
         /// Records `refusal` as the reader's answer unless an earlier read
@@ -356,9 +368,7 @@ mod tests {
                 }
                 Int::Of(n) => {
                     self.byte(0xFF, context);
-                    for b in n.to_le_bytes() {
-                        self.byte(b, context);
-                    }
+                    self.raw(&n.to_le_bytes(), context);
                 }
                 Int::Reserved(b) => {
                     self.byte(b, context);
@@ -463,9 +473,7 @@ mod tests {
                             self.byte(1, "u_ILModuleRef hash option-tag");
                             let len = u32::try_from(hash.len()).unwrap();
                             self.int(Int::Of(len), "u_ILModuleRef hash bytes");
-                            for &b in hash {
-                                self.byte(b, "u_ILModuleRef hash bytes");
-                            }
+                            self.raw(hash, "u_ILModuleRef hash bytes");
                         }
                     }
                     assert!(*name < STRINGS, "the module's name is a valid index");
@@ -517,18 +525,20 @@ mod tests {
         }
 
         /// What a reader owes on the first `k` bytes, `k` short of where
-        /// the whole wire's read stops: the first list whose count is past
-        /// the bytes left in the cut stream, or else the end of the stream
-        /// in the context of the read that runs into it.
-        fn expected_cut(&self, k: usize) -> ImportError {
+        /// the whole wire's read stops, and where it stops: the first list
+        /// whose count is past the bytes left in the cut stream, after that
+        /// count, or else the end of the stream in the context of the read
+        /// that runs into it, at that read's start.
+        fn expected_cut(&self, k: usize) -> (usize, ImportError) {
             for &(start, count, context) in &self.lists {
                 if start <= k && count as usize > k - start {
-                    return past_end(context, count, k - start);
+                    return (start, past_end(context, count, k - start));
                 }
             }
-            ImportError::UnexpectedEndOfStream {
+            let eos = ImportError::UnexpectedEndOfStream {
                 context: self.contexts[k],
-            }
+            };
+            (self.read_starts[k], eos)
         }
     }
 
@@ -539,9 +549,13 @@ mod tests {
     }
 
     /// The pubpaths table's entry at `i`: a path of strings-table indices,
-    /// each valid, and distinct for each `i` below [`PUBPATHS`].
+    /// each valid, and distinct for each `i` below [`PUBPATHS`]; the first
+    /// is the empty path.
     fn pubpath_entry(i: u32) -> Vec<u32> {
-        vec![i % STRINGS, i / STRINGS]
+        match i {
+            0 => vec![],
+            _ => vec![i % STRINGS, i / STRINGS],
+        }
     }
 
     fn tables() -> (Vec<String>, Vec<Vec<u32>>) {
@@ -553,7 +567,8 @@ mod tests {
     /// Holds `read` to the model on `enc`'s bytes followed by one more
     /// byte: the result, and where the read stops (after the whole item,
     /// or after what it refuses). Then on every proper prefix of those
-    /// bytes that ends before that stop, as [`Enc::expected_cut`] says.
+    /// bytes that ends before that stop, as [`Enc::expected_cut`] says, with
+    /// where the read stops there too.
     fn check<T: PartialEq + std::fmt::Debug>(
         what: &dyn std::fmt::Debug,
         enc: &Enc,
@@ -569,13 +584,11 @@ mod tests {
         assert_eq!(read(&mut r), expected, "{what:?}");
         assert_eq!(r.pos(), stop, "{what:?}");
         for k in 0..stop {
+            let (cut_stop, cut_error) = enc.expected_cut(k);
             let mut r = PickleReader::new(&enc.bytes[..k]);
             r.attach_tables(&strings, &pubpaths);
-            assert_eq!(
-                read(&mut r),
-                Err(enc.expected_cut(k)),
-                "{what:?} cut to {k} bytes"
-            );
+            assert_eq!(read(&mut r), Err(cut_error), "{what:?} cut to {k} bytes");
+            assert_eq!(r.pos(), cut_stop, "{what:?} cut to {k} bytes");
         }
     }
 
