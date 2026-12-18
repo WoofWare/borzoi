@@ -1391,9 +1391,22 @@ fn case_strategy_in(
 // The client: a session over an in-memory connection, plus what it displays.
 // ---------------------------------------------------------------------------
 
-/// A generous bound: the machine running the suite may be heavily loaded, and a
-/// timeout here is a hang in the server, never an expected outcome.
-const RECV_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a wait on a session's server lasts before the server is called
+/// hung: [`borzoi_spawn::default_timeout`], the bound a run sets for the
+/// machine's load through `BORZOI_CHILD_TIMEOUT_SECS`. Reaching it is a
+/// failure, never an expected outcome.
+///
+/// It is the child bound because it makes the same judgement, that a peer on
+/// this machine will never answer, and load stretches both: a run that allows
+/// its children more allows these waits more, through the one variable. What
+/// load stretches furthest here is the first answer of a session with a
+/// subscriber. Its server thread starts under
+/// [`crate::common::with_subscriber`]'s lock, which every such session in
+/// this binary holds for its whole script, so that answer waits out the
+/// sessions ahead of it.
+fn hang_guard() -> Duration {
+    borzoi_spawn::default_timeout()
+}
 
 /// Refresh rounds a single settle may take before we call it a loop. Each round
 /// is one server→client refresh the client answered; the server holds at most
@@ -1526,14 +1539,16 @@ impl HookHandle {
     fn wait_idle_having(&self, received: u64) {
         let (lock, wake) = &*self.idle;
         let guard = lock.lock().unwrap();
+        let bound = hang_guard();
         let (guard, timeout) = wake
-            .wait_timeout_while(guard, RECV_TIMEOUT, |idle| {
+            .wait_timeout_while(guard, bound, |idle| {
                 idle.is_none_or(|taken| taken < received)
             })
             .unwrap();
         assert!(
             !timeout.timed_out(),
-            "the server never went idle having taken {received} messages ({:?})",
+            "the server did not go idle having taken {received} messages within {bound:?}, \
+             the bound BORZOI_CHILD_TIMEOUT_SECS sets ({:?})",
             *guard
         );
     }
@@ -1833,12 +1848,14 @@ impl Client {
                 params,
             }))
             .expect("send request");
+        let bound = hang_guard();
         loop {
-            let msg = self
-                .conn
-                .receiver
-                .recv_timeout(RECV_TIMEOUT)
-                .unwrap_or_else(|e| panic!("no response to {method}: {e}"));
+            let msg = self.conn.receiver.recv_timeout(bound).unwrap_or_else(|e| {
+                panic!(
+                    "no response to {method} within {bound:?}, the bound \
+                     BORZOI_CHILD_TIMEOUT_SECS sets: {e}"
+                )
+            });
             match msg {
                 Message::Response(resp) if resp.id == id => {
                     return match resp.response_result {
@@ -2018,7 +2035,7 @@ impl Drop for Client {
             method: "shutdown".to_string(),
             params: Value::Null,
         }));
-        let deadline = std::time::Instant::now() + RECV_TIMEOUT;
+        let deadline = std::time::Instant::now() + hang_guard();
         let mut acknowledged = false;
         while let Ok(msg) = self.conn.receiver.recv_deadline(deadline) {
             if matches!(&msg, Message::Response(r) if r.id == RequestId::from("shutdown".to_string()))
