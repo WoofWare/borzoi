@@ -221,25 +221,43 @@ mod tests {
     /// last index in range, `0x80`, takes the compressed integer's two-byte
     /// form, and the first past it, `0x81`, is two bytes too.
     const SLOTS: u32 = 0x81;
-    /// The non-local entity references' count in the model's states.
-    const NLEREFS: u32 = 0x100;
+    /// The non-local entity references' count in the model's states. The
+    /// CCU references' and simple types' counts are one fewer, so a read
+    /// bounded by either of those in its place is seen.
+    const NLEREFS: u32 = 0x101;
 
-    /// A measure as the pickle writes it, including the leaves a reader
-    /// refuses: an index past its table, or a tag byte no measure has.
+    /// A compressed integer as the pickle writes it, or a first byte from
+    /// the reserved range `0xC0..=0xFE`, which no integer starts with.
+    #[derive(Clone, Copy, Debug)]
+    enum Int {
+        Of(u32),
+        Reserved(u8),
+    }
+
+    /// A `u_tcref`: local (its tag 0, an entity-table index), non-local
+    /// (its tag 1, an nleref index), or a tag byte past 1.
+    #[derive(Clone, Copy, Debug)]
+    enum TcRef {
+        Local(Int),
+        NonLocal(Int),
+        Tag(u8),
+    }
+
+    /// A measure as the pickle writes it, including what a reader refuses:
+    /// an index past its table, a reserved integer, or a tag byte past the
+    /// ones each read knows.
     #[derive(Clone, Debug)]
     enum Wire {
-        /// Tag 0 with a `u_tcref`: local (its tag 0, an entity-table index)
-        /// or non-local (its tag 1, an nleref index).
-        Const {
-            local: bool,
-            index: u32,
-        },
+        /// Tag 0 with a `u_tcref`.
+        Const(TcRef),
         Inv(Box<Wire>),
         Prod(Box<Wire>, Box<Wire>),
         /// Tag 3 with a typar-table index.
-        Var(u32),
+        Var(Int),
         One,
-        RationalPower(Box<Wire>, i32, i32),
+        /// Tag 5 with its base, then the numerator and denominator as
+        /// written (`p_int32` of the `i32`'s bits).
+        RationalPower(Box<Wire>, Int, Int),
         /// A measure tag byte past 5.
         Tag(u8),
     }
@@ -270,66 +288,93 @@ mod tests {
             self.contexts.push(context);
         }
 
+        /// Records `error` as the reader's answer unless an earlier read
+        /// was refused. Returns `None`, as the refused read does.
+        fn refuse<T>(&mut self, error: ImportError) -> Option<T> {
+            if self.first_error.is_none() {
+                self.first_error = Some((self.bytes.len(), error));
+            }
+            None
+        }
+
         /// The pickle's compressed unsigned integer, as `p_int32` writes it:
         /// one byte up to `0x7F`, two (`0x80 | hi`, `lo`) up to `0x3FFF`,
-        /// else `0xFF` and four little-endian bytes.
-        fn int(&mut self, n: u32, context: &'static str) {
-            if n <= 0x7F {
-                self.byte(n as u8, context);
-            } else if n <= 0x3FFF {
-                self.byte(0x80 | (n >> 8) as u8, context);
-                self.byte(n as u8, context);
-            } else {
-                self.byte(0xFF, context);
-                for b in n.to_le_bytes() {
+        /// else `0xFF` and four little-endian bytes. A reserved first byte
+        /// is refused as a tag of the integer's read.
+        fn int(&mut self, n: Int, context: &'static str) -> Option<u32> {
+            match n {
+                Int::Of(n) if n <= 0x7F => self.byte(n as u8, context),
+                Int::Of(n) if n <= 0x3FFF => {
+                    self.byte(0x80 | (n >> 8) as u8, context);
+                    self.byte(n as u8, context);
+                }
+                Int::Of(n) => {
+                    self.byte(0xFF, context);
+                    for b in n.to_le_bytes() {
+                        self.byte(b, context);
+                    }
+                }
+                Int::Reserved(b) => {
                     self.byte(b, context);
+                    return self.refuse(ImportError::UnsupportedPickleTag {
+                        context,
+                        tag: u32::from(b),
+                    });
+                }
+            }
+            match n {
+                Int::Of(n) => Some(n),
+                Int::Reserved(_) => None,
+            }
+        }
+
+        fn tcref(&mut self, tcref: TcRef) -> Option<PickledTcRef> {
+            match tcref {
+                TcRef::Local(index) => {
+                    self.byte(0, "u_tcref tag");
+                    let index = self.int(index, "u_tcref entity-osgn index")?;
+                    if index >= SLOTS {
+                        return self.refuse(ImportError::OsgnIndexOutOfRange {
+                            kind: "tycons",
+                            index,
+                            max: SLOTS as usize,
+                        });
+                    }
+                    if self.first_error.is_none() {
+                        self.must_link[index as usize] = true;
+                    }
+                    Some(PickledTcRef::Local(index))
+                }
+                TcRef::NonLocal(index) => {
+                    self.byte(1, "u_tcref tag");
+                    let index = self.int(index, "u_tcref nleref-index")?;
+                    if index >= NLEREFS {
+                        return self.refuse(ImportError::DanglingPickleRef {
+                            kind: "nleref",
+                            index,
+                        });
+                    }
+                    Some(PickledTcRef::NonLocal(index))
+                }
+                TcRef::Tag(tag) => {
+                    self.byte(tag, "u_tcref tag");
+                    self.refuse(ImportError::UnsupportedPickleTag {
+                        context: "u_tcref tag",
+                        tag: u32::from(tag),
+                    })
                 }
             }
         }
 
-        fn refuse(&mut self, error: ImportError) {
-            if self.first_error.is_none() {
-                self.first_error = Some((self.bytes.len(), error));
-            }
-        }
-
         /// Writes `w`, and returns the measure it decodes to when nothing
-        /// in it is refused.
+        /// in it is refused. Every part is written even after a refusal;
+        /// only the first refusal is the reader's answer.
         fn write(&mut self, w: &Wire) -> Option<Measure> {
             match w {
-                Wire::Const { local, index } => {
+                Wire::Const(tcref) => {
                     self.byte(0, "u_measure_expr tag");
-                    self.byte(u8::from(!local), "u_tcref tag");
-                    let index = *index;
-                    if *local {
-                        self.int(index, "u_tcref entity-osgn index");
-                        if index >= SLOTS {
-                            self.refuse(ImportError::OsgnIndexOutOfRange {
-                                kind: "tycons",
-                                index,
-                                max: SLOTS as usize,
-                            });
-                            return None;
-                        }
-                        if self.first_error.is_none() {
-                            self.must_link[index as usize] = true;
-                        }
-                        Some(Measure::Const {
-                            tcref: PickledTcRef::Local(index),
-                        })
-                    } else {
-                        self.int(index, "u_tcref nleref-index");
-                        if index >= NLEREFS {
-                            self.refuse(ImportError::DanglingPickleRef {
-                                kind: "nleref",
-                                index,
-                            });
-                            return None;
-                        }
-                        Some(Measure::Const {
-                            tcref: PickledTcRef::NonLocal(index),
-                        })
-                    }
+                    let tcref = self.tcref(*tcref)?;
+                    Some(Measure::Const { tcref })
                 }
                 Wire::Inv(inner) => {
                     self.byte(1, "u_measure_expr tag");
@@ -344,18 +389,15 @@ mod tests {
                 }
                 Wire::Var(index) => {
                     self.byte(3, "u_measure_expr tag");
-                    self.int(*index, "u_tpref typar-osgn index");
-                    if *index >= SLOTS {
-                        self.refuse(ImportError::OsgnIndexOutOfRange {
+                    let index = self.int(*index, "u_tpref typar-osgn index")?;
+                    if index >= SLOTS {
+                        return self.refuse(ImportError::OsgnIndexOutOfRange {
                             kind: "typars",
-                            index: *index,
+                            index,
                             max: SLOTS as usize,
                         });
-                        return None;
                     }
-                    Some(Measure::Var {
-                        typar_index: *index,
-                    })
+                    Some(Measure::Var { typar_index: index })
                 }
                 Wire::One => {
                     self.byte(4, "u_measure_expr tag");
@@ -364,12 +406,12 @@ mod tests {
                 Wire::RationalPower(base, num, den) => {
                     self.byte(5, "u_measure_expr tag");
                     let base = self.write(base);
-                    self.int(*num as u32, "u_rational numerator");
-                    self.int(*den as u32, "u_rational denominator");
+                    let num = self.int(*num, "u_rational numerator");
+                    let den = self.int(*den, "u_rational denominator");
                     Some(Measure::RationalPower {
                         base: Box::new(base?),
-                        num: *num,
-                        den: *den,
+                        num: num? as i32,
+                        den: den? as i32,
                     })
                 }
                 Wire::Tag(tag) => {
@@ -377,9 +419,16 @@ mod tests {
                     self.refuse(ImportError::UnsupportedPickleTag {
                         context: "u_measure_expr tag",
                         tag: u32::from(*tag),
-                    });
-                    None
+                    })
                 }
+            }
+        }
+
+        /// What the reader owes on these bytes, and where it stops.
+        fn expected(&self, measure: Option<Measure>) -> (usize, Result<Measure, ImportError>) {
+            match self.first_error.clone() {
+                Some((stop, error)) => (stop, Err(error)),
+                None => (self.bytes.len(), Ok(measure.expect("no refusal"))),
             }
         }
     }
@@ -392,6 +441,8 @@ mod tests {
             0,
         );
         s.nlerefs_len = NLEREFS as usize;
+        s.ccu_refs_len = NLEREFS as usize - 1;
+        s.simpletys_len = NLEREFS as usize - 1;
         s
     }
 
@@ -404,10 +455,7 @@ mod tests {
     fn check(w: &Wire) {
         let mut enc = Enc::new();
         let measure = enc.write(w);
-        let (stop, expected) = match enc.first_error.clone() {
-            Some((stop, error)) => (stop, Err(error)),
-            None => (enc.bytes.len(), Ok(measure.expect("no refusal"))),
-        };
+        let (stop, expected) = enc.expected(measure);
         let mut bytes = enc.bytes.clone();
         bytes.push(0x2A);
         let mut s = model_state(&bytes);
@@ -427,74 +475,89 @@ mod tests {
     }
 
     /// Indices from each side of the tables' end and of the compressed
-    /// integer's one-, two- and five-byte forms.
-    const INDICES: [u32; 7] = [0, 0x7F, 0x80, 0x81, 0x3FFF, 0x4000, u32::MAX];
+    /// integer's one-, two- and five-byte forms, and the two ends of its
+    /// reserved first bytes.
+    fn indices() -> Vec<Int> {
+        [0, 0x7F, 0x80, 0x81, 0x3FFF, 0x4000, u32::MAX]
+            .map(Int::Of)
+            .into_iter()
+            .chain([Int::Reserved(0xC0), Int::Reserved(0xFE)])
+            .collect()
+    }
 
-    /// Every leaf: each index above as a local constant and a variable,
-    /// each as a non-local constant with the nleref count's two sides, `One`,
-    /// and unknown tags from each side of the compressed integer's forms.
+    /// Every leaf: each index above as a variable, a local constant and a
+    /// non-local one (with the nleref count's two sides too), a constant
+    /// whose `u_tcref` tag is unknown, `One`, and unknown measure tags from
+    /// each side of the compressed integer's forms.
     fn leaves() -> Vec<Wire> {
         let mut out = vec![Wire::One];
-        for index in INDICES {
+        for index in indices() {
             out.push(Wire::Var(index));
-            out.push(Wire::Const { local: true, index });
+            out.push(Wire::Const(TcRef::Local(index)));
+            out.push(Wire::Const(TcRef::NonLocal(index)));
         }
-        for index in INDICES.into_iter().chain([NLEREFS - 1, NLEREFS]) {
-            out.push(Wire::Const {
-                local: false,
-                index,
-            });
+        for index in [NLEREFS - 1, NLEREFS] {
+            out.push(Wire::Const(TcRef::NonLocal(Int::Of(index))));
+        }
+        for tag in [2, 0x7F, 0x80, 0xFF] {
+            out.push(Wire::Const(TcRef::Tag(tag)));
         }
         out.extend([6, 0x7F, 0x80, 0xBF, 0xC0, 0xFF].map(Wire::Tag));
         out
     }
 
     /// Exponent parts from each side of the compressed integer's forms,
-    /// negative ones (which take the five-byte form) included.
-    const EXPONENTS: [i32; 10] = [0, 1, -1, -2, 0x7F, 0x80, 0x3FFF, 0x4000, i32::MAX, i32::MIN];
+    /// negative ones (which take the five-byte form) included, and the two
+    /// ends of its reserved first bytes.
+    fn exponents() -> Vec<Int> {
+        [0, 1, -1, -2, 0x7F, 0x80, 0x3FFF, 0x4000, i32::MAX, i32::MIN]
+            .map(|e| Int::Of(e as u32))
+            .into_iter()
+            .chain([Int::Reserved(0xC0), Int::Reserved(0xFE)])
+            .collect()
+    }
 
     /// Every leaf alone, inverted, as either factor of a product with every
     /// leaf, and as the base of a power whose numerator and denominator
-    /// each range over [`EXPONENTS`] with the other part `1`.
+    /// each range over [`exponents`] with the other part `1`.
     #[test]
     fn every_leaf_in_every_position_matches_the_model() {
         let leaves = leaves();
+        let one = Int::Of(1);
         for a in &leaves {
             check(a);
             check(&Wire::Inv(Box::new(a.clone())));
             for b in &leaves {
                 check(&Wire::Prod(Box::new(a.clone()), Box::new(b.clone())));
             }
-            for e in EXPONENTS {
-                check(&Wire::RationalPower(Box::new(a.clone()), e, 1));
-                check(&Wire::RationalPower(Box::new(a.clone()), 1, e));
+            for e in exponents() {
+                check(&Wire::RationalPower(Box::new(a.clone()), e, one));
+                check(&Wire::RationalPower(Box::new(a.clone()), one, e));
             }
         }
     }
 
-    /// Every measure of depth up to two over a few leaves (two distinct
-    /// valid ones of each reference kind, `One`, and a refused tag), so
-    /// each constructor's children are themselves every constructor.
+    /// Every measure of depth up to two over a few leaves (one valid leaf
+    /// of each reference kind, `One`, and a refused tag), so each
+    /// constructor's children are themselves every constructor.
     #[test]
     fn every_measure_of_depth_two_matches_the_model() {
         let base = [
             Wire::One,
-            Wire::Var(5),
-            Wire::Const {
-                local: true,
-                index: 2,
-            },
-            Wire::Const {
-                local: false,
-                index: 3,
-            },
+            Wire::Var(Int::Of(5)),
+            Wire::Const(TcRef::Local(Int::Of(2))),
+            Wire::Const(TcRef::NonLocal(Int::Of(3))),
             Wire::Tag(0x80),
         ];
         let grow = |level: &[Wire]| {
             let mut out: Vec<Wire> = base.to_vec();
             for a in level {
                 out.push(Wire::Inv(Box::new(a.clone())));
-                out.push(Wire::RationalPower(Box::new(a.clone()), -2, 0x80));
+                out.push(Wire::RationalPower(
+                    Box::new(a.clone()),
+                    Int::Of(-2i32 as u32),
+                    Int::Of(0x80),
+                ));
                 for b in level {
                     out.push(Wire::Prod(Box::new(a.clone()), Box::new(b.clone())));
                 }
@@ -517,9 +580,9 @@ mod tests {
     }
 
     /// A chain of `n` constructors, each wrapping the next through one
-    /// recursive position, around `One`.
-    fn chain(n: usize, wrap: fn(Wire) -> Wire) -> Wire {
-        (0..n).fold(Wire::One, |inner, _| wrap(inner))
+    /// recursive position, around `inner`.
+    fn chain(n: usize, wrap: fn(Wire) -> Wire, inner: Wire) -> Wire {
+        (0..n).fold(inner, |inner, _| wrap(inner))
     }
 
     fn inv(w: Wire) -> Wire {
@@ -558,12 +621,14 @@ mod tests {
             ("Prod right", |w| {
                 Wire::Prod(Box::new(Wire::One), Box::new(w))
             }),
-            ("power base", |w| Wire::RationalPower(Box::new(w), 1, 2)),
+            ("power base", |w| {
+                Wire::RationalPower(Box::new(w), Int::Of(1), Int::Of(2))
+            }),
         ];
         on_walk_stack(|| {
             for (name, wrap) in wraps {
                 let mut ok = Enc::new();
-                let expected = ok.write(&chain(1023, wrap)).expect("valid");
+                let expected = ok.write(&chain(1023, wrap, Wire::One)).expect("valid");
                 let twice = [ok.bytes.clone(), ok.bytes.clone()].concat();
                 let mut s = model_state(&twice);
                 for _ in 0..2 {
@@ -571,30 +636,52 @@ mod tests {
                 }
                 assert!(s.reader.is_eof(), "{name}");
                 let mut deep = Enc::new();
-                deep.write(&chain(1024, wrap));
+                deep.write(&chain(1024, wrap, Wire::One));
                 let mut s = model_state(&deep.bytes);
                 assert_eq!(read_measure_expr(&mut s), Err(LIMIT_EXCEEDED), "{name}");
             }
         });
     }
 
-    /// A refusal leaves the guard where it found it too: the 1,024-`Inv`
-    /// chain is refused with its `One` unread, and the same reader then
-    /// reads that `One` and a whole 1,023-chain after it.
+    /// A refusal leaves the guard where it found it too. After each refused
+    /// leaf, alone and under three `Inv`s, and after the 1,024-`Inv` chain
+    /// (refused with its `One` unread, which is then read), the same reader
+    /// reads a whole 1,023-chain.
     #[test]
-    fn the_depth_guard_unwinds_after_a_refusal() {
+    fn the_depth_guard_unwinds_after_every_refusal() {
         on_walk_stack(|| {
-            let mut deep = Enc::new();
-            deep.write(&chain(1024, inv));
             let mut ok = Enc::new();
-            let expected = ok.write(&chain(1023, inv)).expect("valid");
-            let bytes = [deep.bytes.clone(), ok.bytes.clone()].concat();
-            let mut s = model_state(&bytes);
-            assert_eq!(read_measure_expr(&mut s), Err(LIMIT_EXCEEDED));
-            assert_eq!(s.reader.pos(), 1024);
-            assert_eq!(read_measure_expr(&mut s), Ok(Measure::One));
-            assert_eq!(read_measure_expr(&mut s), Ok(expected));
-            assert!(s.reader.is_eof());
+            let expected = ok.write(&chain(1023, inv, Wire::One)).expect("valid");
+            // Each refusal, where the read stops, and how many `One`s it
+            // leaves unread before the chain.
+            let mut refused: Vec<(Wire, ImportError, usize, usize)> = Vec::new();
+            for leaf in leaves() {
+                for depth in [0, 3] {
+                    let w = chain(depth, inv, leaf.clone());
+                    let mut enc = Enc::new();
+                    let measure = enc.write(&w);
+                    if let (stop, Err(error)) = enc.expected(measure) {
+                        assert_eq!(stop, enc.bytes.len(), "{w:?}");
+                        refused.push((w, error, stop, 0));
+                    }
+                }
+            }
+            // Every refused leaf at both depths.
+            assert_eq!(refused.len(), 2 * 28);
+            refused.push((chain(1024, inv, Wire::One), LIMIT_EXCEEDED, 1024, 1));
+            for (w, error, stop, ones) in refused {
+                let mut enc = Enc::new();
+                enc.write(&w);
+                let bytes = [&enc.bytes[..], &ok.bytes[..]].concat();
+                let mut s = model_state(&bytes);
+                assert_eq!(read_measure_expr(&mut s), Err(error), "{w:?}");
+                assert_eq!(s.reader.pos(), stop, "{w:?}");
+                for _ in 0..ones {
+                    assert_eq!(read_measure_expr(&mut s), Ok(Measure::One), "{w:?}");
+                }
+                assert_eq!(read_measure_expr(&mut s).as_ref(), Ok(&expected), "{w:?}");
+                assert!(s.reader.is_eof(), "{w:?}");
+            }
         });
     }
 }
