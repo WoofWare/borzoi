@@ -654,8 +654,11 @@ mod tests {
     const CHILD_VAR: &str = "BORZOI_XML_PUMP_CHILD";
 
     /// Child entry for the cases that need a process of their own: `label`
-    /// prints from a callback, and `stacks` writes `stacks <pump> <default>`,
-    /// the stacks a pump thread and a default thread get.
+    /// prints from a callback, and `pump` and `default` write `stack <n>`,
+    /// the stack a pump thread or a default thread gets. Each stack is
+    /// measured in a process of its own, so neither thread can be handed the
+    /// other's stack once it has exited (glibc keeps the stacks of joined
+    /// threads for reuse).
     #[test]
     #[ignore = "child-process entry for the pump label and stack tests"]
     fn child() {
@@ -663,12 +666,16 @@ mod tests {
             None => {}
             Some("label") => on_pump_stack("the label", || eprintln!("the callback ran")),
             #[cfg(any(target_os = "macos", target_os = "linux"))]
-            Some("stacks") => {
-                let pump = on_pump_stack("stacks", this_threads_stack_bytes);
-                let default = std::thread::spawn(this_threads_stack_bytes)
+            Some("pump") => {
+                let stack = on_pump_stack("stack", this_threads_stack_bytes);
+                eprintln!("stack {stack}");
+            }
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            Some("default") => {
+                let stack = std::thread::spawn(this_threads_stack_bytes)
                     .join()
                     .expect("measure a default thread");
-                eprintln!("stacks {pump} {default}");
+                eprintln!("stack {stack}");
             }
             Some(other) => panic!("no child case {other:?}"),
         }
@@ -696,23 +703,17 @@ mod tests {
         String::from_utf8_lossy(&out.stderr).into_owned()
     }
 
-    /// The stacks a pump thread and a default thread get in a child run with
-    /// `env`, as [`child`]'s `stacks` case reports them.
+    /// The stack the thread of [`child`]'s case `case` (`pump` or `default`)
+    /// gets in a child run with `env`.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    fn child_stacks(env: &[(&str, &str)]) -> (usize, usize) {
-        let stderr = run_child("stacks", env);
-        let facts = stderr
+    fn child_stack(case: &str, env: &[(&str, &str)]) -> usize {
+        let stderr = run_child(case, env);
+        stderr
             .lines()
-            .find_map(|l| l.strip_prefix("stacks "))
-            .unwrap_or_else(|| panic!("no stacks line:\n{stderr}"));
-        let [pump, default] = facts
-            .split(' ')
-            .map(|n| n.parse::<usize>().expect("a stack size"))
-            .collect::<Vec<_>>()[..]
-        else {
-            panic!("two stack sizes: {facts:?}");
-        };
-        (pump, default)
+            .find_map(|l| l.strip_prefix("stack "))
+            .unwrap_or_else(|| panic!("no stack line:\n{stderr}"))
+            .parse()
+            .expect("a stack size")
     }
 
     /// A pump thread's stack is the one a thread spawned with Rust's default
@@ -722,10 +723,12 @@ mod tests {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
     fn the_pump_stack_is_the_default_and_does_not_follow_it() {
-        let (pump, default) = child_stacks(&[]);
+        let (pump, default) = (child_stack("pump", &[]), child_stack("default", &[]));
         assert_eq!(pump, default, "a pump thread's stack is the default one");
         let moved = (PUMP_STACK_BYTES * 2).to_string();
-        let (moved_pump, moved_default) = child_stacks(&[("RUST_MIN_STACK", &moved)]);
+        let moved = [("RUST_MIN_STACK", moved.as_str())];
+        let (moved_pump, moved_default) =
+            (child_stack("pump", &moved), child_stack("default", &moved));
         assert_ne!(
             moved_default, default,
             "RUST_MIN_STACK did not move the child's default stack, so this shows nothing"
@@ -737,7 +740,9 @@ mod tests {
     }
 
     /// The case's label reaches stderr, as a line of its own, before the
-    /// callback runs, so an abort in the callback follows it.
+    /// callback runs. The child runs with libtest's capture off: under
+    /// capture the label is held back until the test ends, so an abort in
+    /// the callback loses it, which is not checked here (#1674).
     #[test]
     fn the_label_is_printed_before_the_callback_runs() {
         let stderr = run_child("label", &[]);
