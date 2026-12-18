@@ -336,6 +336,30 @@
           ];
           text = ''exec bash "''${PWD}/nix/fetch-deps.sh" "$@"'';
         };
+
+        # On macOS the devshell's cargo links with LLVM's lld. nixpkgs' Darwin
+        # linker, ld64, writes a compact unwind entry's 24-bit offset into
+        # `__eh_frame` without checking that the offset fits. Past 16 MiB of
+        # `__eh_frame`, which an unoptimised test binary reaches, an entry
+        # then names the wrong place, and a panic unwinding through its
+        # function can die of SIGSEGV inside libunwind. lld leaves such an
+        # offset out, and libunwind scans for the function instead.
+        # `borzoi_oracle_harness::unwind_table` is the check each test binary
+        # runs on itself.
+        #
+        # The linker cargo runs is the stdenv's compiler driver told to use
+        # lld: by `-fuse-ld`, which says what kind of linker it is driving,
+        # and by path, since lld is not on `PATH`. The script is named `cc`
+        # because rustc reads a linker's flavour off its file name. It is
+        # cargo's `target.<triple>.linker`, which an ambient `RUSTFLAGS`
+        # leaves in force where it would replace `target.<triple>.rustflags`
+        # whole.
+        darwinLinker = lib.optionalAttrs pkgs.stdenv.hostPlatform.isDarwin {
+          "CARGO_TARGET_${pkgs.stdenv.hostPlatform.rust.cargoEnvVarTarget}_LINKER" =
+            "${pkgs.writeShellScriptBin "cc" ''
+              exec ${pkgs.stdenv.cc}/bin/cc -fuse-ld=lld --ld-path=${pkgs.llvmPackages.lld}/bin/ld64.lld "$@"
+            ''}/bin/cc";
+        };
       in
       {
         packages.default = borzoi;
@@ -351,7 +375,7 @@
           program = "${fetch-deps}/bin/fetch-deps";
         };
 
-        devShells.default = craneLib.devShell {
+        devShells.default = craneLib.devShell (darwinLinker // {
           inputsFrom = [ borzoi ];
 
           packages = [
@@ -522,7 +546,7 @@
               dotnet nuget locals all --list >/dev/null 2>&1 || true
             fi
           '';
-        };
+        });
       }
     );
 }
