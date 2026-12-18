@@ -618,9 +618,12 @@ mod tests {
         }
     }
 
+    /// A constructor wrapping a measure through one recursive position.
+    type Wrap = fn(Wire) -> Wire;
+
     /// A chain of `n` constructors, each wrapping the next through one
     /// recursive position, around `inner`.
-    fn chain(n: usize, wrap: fn(Wire) -> Wire, inner: Wire) -> Wire {
+    fn chain(n: usize, wrap: Wrap, inner: Wire) -> Wire {
         (0..n).fold(inner, |inner, _| wrap(inner))
     }
 
@@ -652,7 +655,7 @@ mod tests {
     /// the model as [`check`] holds every measure, every cut included.
     #[test]
     fn every_recursive_position_is_depth_guarded() {
-        let wraps: [(&str, fn(Wire) -> Wire); 4] = [
+        let wraps: [(&str, Wrap); 4] = [
             ("Inv", inv),
             ("Prod left", |w| {
                 Wire::Prod(Box::new(w), Box::new(Wire::One))
