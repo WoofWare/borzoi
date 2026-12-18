@@ -45,3 +45,15 @@ fn all_case_groups_are_declared() {
         file!(),
     );
 }
+
+/// A panic unwinds through this binary by the tables its linker wrote, and on
+/// macOS a linker can write them wrongly for a binary this large: then a test
+/// that catches a panic dies of `SIGSEGV`, or does not, with the binary's
+/// layout. This reads the tables of the running image and names the fault. It
+/// is a diagnosis, not a guard that reports first: another test can die of
+/// the fault before this one runs, and this one is then run alone. See
+/// `borzoi_oracle_harness::unwind_table`.
+#[test]
+fn this_binary_unwinds() {
+    borzoi_oracle_harness::unwind_table::assert_this_binary_unwinds();
+}
