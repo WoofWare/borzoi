@@ -79,6 +79,15 @@ pub fn pat_refused(why: PatRefusal) -> Decline {
 pub const RENAMES_SEVERAL_VALUES: Decline =
     Decline("let: an attribute that may be CompiledName on a pattern of several values");
 
+/// What the tree refuses of a value that may claim a name another value of
+/// its list claims ([`DeclRefusal::MayDuplicateValue`]).
+pub const MAY_DUPLICATE_VALUE: Decline = Decline("module: a value that may claim another's name");
+
+/// What the tree refuses of a `_` binding whose attribute may name another
+/// value of its list ([`DeclRefusal::WildcardMayClaimValue`]).
+pub const WILDCARD_MAY_CLAIM_VALUE: Decline =
+    Decline("module: a `_` binding whose attribute may name another value");
+
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
     LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
 }
@@ -503,7 +512,8 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::DuplicateTester(_) => "type: two union cases with one tester",
         DeclRefusal::DuplicateValue(_) => "module: a value declared twice",
         DeclRefusal::DuplicateEntity(_) => "module: a type, exception or module declared twice",
-        DeclRefusal::MayDuplicateValue(_) => "module: a value that may claim another's name",
+        DeclRefusal::MayDuplicateValue(_) => MAY_DUPLICATE_VALUE.0,
+        DeclRefusal::WildcardMayClaimValue => WILDCARD_MAY_CLAIM_VALUE.0,
         DeclRefusal::UnreadableName(_) => "module: an attribute that may rename what it marks",
         DeclRefusal::UnmodelledName(_) => {
             "module: a value whose name F# spells as the tree does not"

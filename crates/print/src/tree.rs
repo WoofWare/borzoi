@@ -202,6 +202,16 @@ impl<V: Version> ModuleBody<V> {
 /// `CompilationRepresentation(ModuleSuffix)`. Two modules clash by name too.
 /// A module abbreviation and a union case claim nothing.
 ///
+/// A `let _` binds nothing, but F# gives a recursive one a value, which it
+/// names itself: one in a `let rec` group, or anywhere in a recursive module
+/// or namespace, a module nested in one included. `CompiledName` renames
+/// that value, which then clashes with a value of that name in its list. A
+/// list cannot see whether a module or namespace around it is recursive, so
+/// a `_` binding counts as a value wherever it stands, claiming no name of
+/// its own and each name an attribute may give it
+/// ([`DeclRefusal::WildcardMayClaimValue`]). That refuses a `let _` that is
+/// not recursive, whose attribute names nothing (#1658).
+///
 /// Where what a declaration claims depends on what the tree cannot see, it
 /// counts as claiming every name it may, and the refusal says so
 /// ([`DeclRefusal::MayDuplicateValue`], [`DeclRefusal::MayDuplicateEntity`]):
@@ -291,11 +301,12 @@ enum Sure {
     Certain,
 }
 
-/// One value a declaration binds: how surely it binds one, and the names it
-/// claims beside its own, each with how surely.
+/// One value a declaration binds: its own name, how surely it binds one,
+/// and the names it claims beside its own, each with how surely. A `_`
+/// binding's value has no name of its own that another value can take.
 #[derive(Debug, Clone)]
 struct ValueClaims {
-    name: ValueName,
+    name: Option<ValueName>,
     binds: Sure,
     derived: Vec<(String, Sure)>,
 }
@@ -380,16 +391,17 @@ impl Claims {
         let mut out = None;
         let mut hit = |s: Option<Sure>| out = out.max(s);
         match &v.name {
-            ValueName::Ident(i) => {
+            Some(ValueName::Ident(i)) => {
                 hit(self.idents.get(i.as_str()).copied());
                 hit(self.derived.get(i.as_str()).copied());
             }
-            ValueName::Operator(o) => {
+            Some(ValueName::Operator(o)) => {
                 hit(self.operators.get(o).copied());
                 if self.op_prefixed {
                     hit(Some(Sure::May));
                 }
             }
+            None => {}
         }
         for (n, sure) in &v.derived {
             hit(self.idents.get(n).map(|s| (*s).min(*sure)));
@@ -402,8 +414,9 @@ impl Claims {
 
     fn add_value(&mut self, v: &ValueClaims) {
         match &v.name {
-            ValueName::Ident(i) => raise(&mut self.idents, i.as_str().to_owned(), v.binds),
-            ValueName::Operator(o) => raise(&mut self.operators, o.clone(), v.binds),
+            Some(ValueName::Ident(i)) => raise(&mut self.idents, i.as_str().to_owned(), v.binds),
+            Some(ValueName::Operator(o)) => raise(&mut self.operators, o.clone(), v.binds),
+            None => {}
         }
         for (n, sure) in &v.derived {
             raise(&mut self.derived, n.clone(), (*sure).min(v.binds));
@@ -517,9 +530,10 @@ impl Claims {
         let mut own = Claims::default();
         for v in values {
             let sure = self.value_clash(v).max(own.value_clash(v));
-            note(sure, &|s| match s {
-                Sure::Certain => DeclRefusal::DuplicateValue(v.name.clone()),
-                Sure::May => DeclRefusal::MayDuplicateValue(v.name.clone()),
+            note(sure, &|s| match (&v.name, s) {
+                (Some(name), Sure::Certain) => DeclRefusal::DuplicateValue(name.clone()),
+                (Some(name), Sure::May) => DeclRefusal::MayDuplicateValue(name.clone()),
+                (None, _) => DeclRefusal::WildcardMayClaimValue,
             });
             own.add_value(v);
         }
@@ -760,7 +774,7 @@ impl<V: Version> Binding<V> {
                     }
                 }
                 out.push(ValueClaims {
-                    name: name.clone(),
+                    name: Some(name.clone()),
                     binds: Sure::Certain,
                     derived,
                 });
@@ -768,12 +782,22 @@ impl<V: Version> Binding<V> {
             BindingHead::Function { name, .. } => {
                 value_spelling(name)?;
                 out.push(ValueClaims {
-                    name: name.clone(),
+                    name: Some(name.clone()),
                     binds: Sure::Certain,
                     derived: renamed().collect(),
                 });
             }
             BindingHead::Pattern(p) => {
+                // F# gives a recursive `_` binding a value, which an
+                // attribute may rename; the binding cannot see whether a
+                // module around it makes it recursive.
+                if matches!(p.pat(), Pat::Wildcard) && !attributes.is_empty() {
+                    out.push(ValueClaims {
+                        name: None,
+                        binds: Sure::May,
+                        derived: renamed().collect(),
+                    });
+                }
                 let mut names: Vec<Ident> = Vec::new();
                 p.pat().names(&mut names);
                 let mut seen = HashSet::new();
@@ -783,7 +807,7 @@ impl<V: Version> Binding<V> {
                         Spelling::Quoted => None,
                     };
                     out.push(ValueClaims {
-                        name: ValueName::Ident(n),
+                        name: Some(ValueName::Ident(n)),
                         binds: Sure::May,
                         derived: getter.into_iter().chain(renamed()).collect(),
                     });
@@ -1121,6 +1145,13 @@ pub enum DeclRefusal {
     /// what the tree cannot see, such as what an attribute names or whether a
     /// pattern's name binds ([`ModuleDecls`]).
     MayDuplicateValue(ValueName),
+    /// A `_` binding is marked by an attribute that may be `CompiledName`
+    /// naming a value before it in the list, or beside it in its
+    /// declaration. F# gives a recursive `_` binding a value, which the
+    /// attribute renames, and refuses two values of one name (FS0037); the
+    /// tree cannot see whether the binding is recursive, nor what the
+    /// attribute is ([`ModuleDecls`]).
+    WildcardMayClaimValue,
     /// Two entities of one list (types, exceptions or modules) claim this
     /// name, which F#'s checker refuses (FS0037) ([`ModuleDecls`]).
     DuplicateEntity(String),
