@@ -172,6 +172,8 @@ mod tests {
                 Just(">"),
                 Just("-"),
                 Just("--"),
+                Just("->"),
+                Just("]"),
                 Just("]]"),
                 Just("?"),
                 Just("\""),
@@ -315,13 +317,16 @@ mod tests {
         }
     }
 
-    /// Each construct the scan skips, holding the first legal prefix of its
-    /// own terminator before tag-like text: the scan must not end it early
-    /// and count what follows.
+    /// Each construct the scan skips, holding before tag-like text a legal
+    /// prefix of its own terminator, or a start that would complete the
+    /// terminator with the opener's last bytes (`<!---` and `<!-->`): the
+    /// scan must not end it early and count what follows.
     #[test]
     fn a_terminators_prefix_does_not_end_its_construct() {
         for (text, depth) in [
             ("<r><!-- -<a><a> --></r>", 1),
+            ("<r><!---><a><a> --></r>", 1),
+            ("<r><!--><a><a> --></r>", 1),
             ("<r><![CDATA[ ]]<a><a> ]]></r>", 1),
             ("<r><![CDATA[ ]<a> ]]></r>", 1),
             ("<r><?pi ?<a><a> ?></r>", 1),
@@ -347,6 +352,7 @@ mod tests {
             ("<e><e></e></e></e><e/>", 2),
             ("<e></e></e><e><e><e/>", 1),
             ("<e><e/><!--</e>", 2),
+            ("<e><e></e><e><e><!--", 3),
             ("<e><e/><![CDATA[</e>", 2),
             ("<e><e/><?pi </e>", 2),
             ("<e><e/></e", 2),
@@ -375,7 +381,9 @@ mod tests {
             parse_bounded(&nested(1_000_000)),
             Err(BoundedParseError::TooDeep)
         ));
-        assert!(parse_bounded(&nested(MAX_FILE_DEPTH)).is_ok());
+        let at_bound = nested(MAX_FILE_DEPTH);
+        let doc = parse_bounded(&at_bound).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(1 + true_depth(doc.root_element()), MAX_FILE_DEPTH);
         assert!(matches!(
             parse_bounded(&nested(MAX_FILE_DEPTH + 1)),
             Err(BoundedParseError::TooDeep)
