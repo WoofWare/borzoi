@@ -11,7 +11,8 @@
 //! `XException` and `XModule`, `+` and `op_Addition` and `(+)`), with the
 //! attributes that rename a declaration (`CompiledName`,
 //! `CompilationRepresentation`, passed their argument by position or by
-//! name) and one that does not, and holds every admission to FCS, and every
+//! name) and one that does not, on a `_` binding too, which F# gives a value
+//! where it is recursive, and holds every admission to FCS, and every
 //! certain refusal in a list that is not recursive. A declaration the tree
 //! declines wherever it is ([`declined`]) claims nothing, and a list whose
 //! container's own rules refuse one of its declarations is graded by none of
@@ -782,6 +783,15 @@ fn value_name() -> impl Strategy<Value = ValueName> {
     ]
 }
 
+/// `[attributes] _ = 1`
+fn wildcard_binding<V: Version>(attributes: Vec<Attribute<V>>) -> Binding<V> {
+    bind(
+        attributes,
+        BindingHead::Pattern(linear_pat(Pat::Wildcard)),
+        one(),
+    )
+}
+
 /// A declaration naming names of the pools.
 fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
     let entity_name = || prop::sample::select(ENTITY_NAMES);
@@ -850,6 +860,37 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
             let rec = LetBindings::Rec(Vec1::new(function(a, pa), vec![function(b, pb)]));
             ModuleBindings::new(rec).ok().map(ModuleDecl::Let)
         }),
+        // A `_` binding, of a `let` or of a `let rec` group of its own. F#
+        // gives a recursive one a value, which `CompiledName` renames.
+        (any::<bool>(), value_attributes()).prop_map(|(is_rec, attrs)| {
+            let wildcard = wildcard_binding(attrs);
+            group(if is_rec {
+                LetBindings::Rec(Vec1::new(wildcard, Vec::new()))
+            } else {
+                LetBindings::NonRec(Box::new(wildcard))
+            })
+        }),
+        // A `_` binding beside a function in one `let rec` group, before it
+        // or after. A group the tree refuses on its own prints in no list,
+        // so none is drawn: `compiled_name_wildcard` holds FCS on those.
+        (value_name(), value_attributes(), any::<bool>()).prop_filter_map(
+            "the tree refuses the group",
+            |(name, attrs, first)| {
+                let params = if matches!(name, ValueName::Operator(_)) {
+                    2
+                } else {
+                    1
+                };
+                let (wildcard, named) = (wildcard_binding(attrs), function(name, params));
+                let (a, b) = if first {
+                    (wildcard, named)
+                } else {
+                    (named, wildcard)
+                };
+                let both = group(LetBindings::Rec(Vec1::new(a, vec![b])));
+                ModuleDecls::new(vec![both.clone()]).is_ok().then_some(both)
+            },
+        ),
         (entity_name(), prop::option::of(attribute_target())).prop_map(|(n, renamed)| {
             let attributes = renamed
                 .map(|r| vec![string_attribute(&["CompiledName"], r)])
@@ -1326,13 +1367,7 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
 #[test]
 fn a_marked_wildcard_binding_claims_what_its_attribute_may_name() {
     type V = DefaultVersion;
-    let wildcard = |attributes: Vec<Attribute<V>>| {
-        bind(
-            attributes,
-            BindingHead::Pattern(linear_pat(Pat::Wildcard)),
-            one(),
-        )
-    };
+    let wildcard = wildcard_binding::<V>;
     let named = |n: &str| vec![string_attribute::<V>(&["CompiledName"], n)];
     let alone = |b: Binding<V>, is_rec: bool| {
         group(if is_rec {
