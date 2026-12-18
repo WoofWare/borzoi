@@ -97,6 +97,16 @@
 //! many reads hold it, through the asker the checker is given
 //! ([`ReadChecks::ask_hostfxr_in`]). A checker with none confirms none.
 //!
+//! **A stamp** (`Observation::Stamp`) stands for its file's bytes, which its
+//! reader keeps neither of nor a digest of, so a watch event naming the file
+//! cannot have it asked again: on a file system whose stamps do not move, a
+//! `stat` answers as before. So a stamp check fails once an event has named
+//! its path (by spelling, or a directory above it) since the checker handed
+//! it out, and the read recorded again after the event is a check of its own
+//! ([`ReadChecks::check`]). That is the hint's promise for a stamp
+//! (`docs/incremental-lsp-plan.md`, "A hint, not a drop"), the one
+//! [`crate::workspace::EnvChecks::named_by`] keeps for an env.
+//!
 //! Whole-file reads are confirmed by the file's own stamp
 //! ([`DiskCache::text_answer`]). A read that failed for any reason but
 //! absence is asked again in every generation, as is one whose resolution
@@ -263,14 +273,19 @@ struct Shared {
     /// While the file keeps it, the read holds with no read of the file
     /// ([`ReadChecks::racy_stamp_holds`]).
     confirmed: Cell<Option<FileStamp>>,
+    /// The checker's [`ReadChecks::hints`] when it handed the check out: a
+    /// stamp whose path an event has named since ([`Entry::hinted`]) no
+    /// longer holds ([`ReadChecks::named_since`]).
+    hints: u64,
 }
 
 impl Shared {
-    fn new(read: Read) -> Shared {
+    fn new(read: Read, hints: u64) -> Shared {
         Shared {
             read,
             witness: RefCell::new(None),
             confirmed: Cell::new(None),
+            hints,
         }
     }
 }
@@ -281,7 +296,7 @@ impl Check {
     #[cfg(test)]
     pub fn new(read: Read) -> Check {
         Check {
-            shared: Rc::new(Shared::new(read)),
+            shared: Rc::new(Shared::new(read, 0)),
         }
     }
 
@@ -492,7 +507,15 @@ impl<D: Probe> ReadChecks<D> {
     /// `read` exactly as far as it confirms the read it was taken for (see
     /// the module docs), so a read set recorded again starts with the
     /// witnesses of the reads it shares with any read set still held.
+    ///
+    /// A stamp's path is an entry from the start, so that an event naming it
+    /// is seen ([`Self::hint`]); and a stamp check an event has named since
+    /// it was handed out is not handed out again, so the read recorded after
+    /// the event holds by its own `stat` (`named_since`).
     pub fn check(&self, read: &Read) -> Check {
+        if matches!(read.observation, Observation::Stamp(_)) {
+            self.entry_id(&read.path);
+        }
         let mut hasher = std::hash::DefaultHasher::new();
         read.hash(&mut hasher);
         let hash = hasher.finish();
@@ -504,13 +527,13 @@ impl<D: Probe> ReadChecks<D> {
         if let Some(held) = bucket
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|held| held.read == *read)
+            .find(|held| held.read == *read && !self.named_since(held))
         {
             self.shared_entries.set(entries);
             return Check { shared: held };
         }
         let check = Check {
-            shared: Rc::new(Shared::new(read.clone())),
+            shared: Rc::new(Shared::new(read.clone(), self.hints.get())),
         };
         bucket.push(Rc::downgrade(&check.shared));
         entries += 1;
@@ -612,7 +635,9 @@ impl<D: Probe> ReadChecks<D> {
     /// inode an `lstat` of it finds now (a `stat`, for the directory holding
     /// it), against those its last look found there or, through a final
     /// symlink, where it leads. A path that can no longer be
-    /// looked at under a witness's spelling fails that witness anyway.
+    /// looked at under a witness's spelling fails that witness anyway. A
+    /// stamp check of a named path, or of one below it, fails from now on
+    /// (`named_since`).
     pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
         let paths: Vec<&Path> = paths.into_iter().collect();
         self.files.hint(paths.iter().copied());
@@ -704,6 +729,11 @@ impl<D: Probe> ReadChecks<D> {
                 .hostfxr_answer(&read.path, Path::new(exe_dir), Path::new(working_dir))
                 .is_some_and(|now| now == *answer);
         }
+        // A stamp stands for bytes an event that named the file cannot have
+        // asked again.
+        if self.named_since(&check.shared) {
+            return false;
+        }
         // A racy stamp speaks for the file only when it was taken; what it
         // saw is confirmed by the file's contents, when it says what they were.
         // The stamp of a file a whole-file read could not read is asked
@@ -749,6 +779,20 @@ impl<D: Probe> ReadChecks<D> {
         let holds = self.ask(read) == read.observation;
         *check.shared.witness.borrow_mut() = witness.filter(|_| holds);
         holds
+    }
+
+    /// Whether `shared` is a stamp whose path a watch event has named, or a
+    /// directory above it, since the checker handed it out (see the module
+    /// docs): matched by spelling, as [`Self::hint`] matches a path no
+    /// witness has looked at.
+    fn named_since(&self, shared: &Shared) -> bool {
+        if !matches!(shared.read.observation, Observation::Stamp(_)) {
+            return false;
+        }
+        let Some(&id) = self.entry_ids.borrow().get(shared.read.path.as_os_str()) else {
+            return false;
+        };
+        self.entries.borrow()[id].hinted > shared.hints
     }
 
     /// What the hostfxr library at `library` answers now for `exe_dir` and

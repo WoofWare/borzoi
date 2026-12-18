@@ -382,8 +382,28 @@ impl Model {
         let at = |follow: bool| self.resolve(path, follow).map_err(failure);
         match query {
             Observation::Text(_) => unreachable!("whole-file reads go through the DiskCache"),
-            Observation::Stamp(_) => unreachable!("an evaluation records no stamps"),
-            Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
+            Observation::Stamp(_) => Observation::Stamp(at(true).map(|p| {
+                let stamp = Model::stamp_of(&self.entries[&p]);
+                FileStamp {
+                    dev: stamp.dev,
+                    ino: stamp.ino,
+                    len: stamp.size,
+                    mtime_ns: stamp.mtime.0,
+                    ctime_ns: stamp.ctime.map(|ctime| ctime.0),
+                    racy: false,
+                    digest: None,
+                    unreadable: false,
+                }
+            })),
+            Observation::Prefix { limit, .. } => Observation::Prefix {
+                limit: *limit,
+                answer: at(true).and_then(|p| match &self.entries[&p].node {
+                    Node::File(bytes) => Ok(borzoi_msbuild::observed::BytesDigest::of(
+                        &bytes[..bytes.len().min(*limit as usize)],
+                    )),
+                    _ => Err(failure(io::ErrorKind::IsADirectory)),
+                }),
+            },
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {
                 Observation::Kind(at(true).map(|p| Model::kind_of(&self.entries[&p].node)))
@@ -1909,4 +1929,225 @@ fn the_ancestor_generator_reaches_spared_asked_and_caught_checks() {
             "{seen:?}"
         );
     }
+}
+
+/// A kind of query a reader records of a path: every [`Observation`] but
+/// hostfxr's, which no file-system call answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Query {
+    Text,
+    Prefix(u64),
+    Stamp,
+    Kind,
+    LinkKind,
+    Listing,
+    Canonical,
+}
+
+impl Query {
+    /// The kind of `observation`: exhaustive, so a new kind of observation
+    /// must be placed here, and so in [`named_rewrite_property`].
+    fn of(observation: &Observation) -> Option<Query> {
+        match observation {
+            Observation::Text(_) => Some(Query::Text),
+            Observation::Prefix { limit, .. } => Some(Query::Prefix(*limit)),
+            Observation::Stamp(_) => Some(Query::Stamp),
+            Observation::Kind(_) => Some(Query::Kind),
+            Observation::LinkKind(_) => Some(Query::LinkKind),
+            Observation::Listing(_) => Some(Query::Listing),
+            Observation::Canonical(_) => Some(Query::Canonical),
+            Observation::Hostfxr { .. } => None,
+        }
+    }
+
+    /// Whether rewriting a file's bytes from `before` to `after` moves what
+    /// the query stands for: all of them for a whole-file read or a stamp,
+    /// the leading `limit` for a prefix, and none for the rest.
+    fn moved_by(self, before: &[u8], after: &[u8]) -> bool {
+        let lead = |bytes: &[u8], limit: u64| bytes[..bytes.len().min(limit as usize)].to_vec();
+        match self {
+            Query::Text | Query::Stamp => before != after,
+            Query::Prefix(limit) => lead(before, limit) != lead(after, limit),
+            Query::Kind | Query::LinkKind | Query::Listing | Query::Canonical => false,
+        }
+    }
+
+    /// What a reader records for this query at `path` against `checker`'s
+    /// disk now, as a read of the checker's own ([`ReadChecks::check`]).
+    fn record(self, checker: &ReadChecks<Rc<RefCell<Model>>>, path: &Path) -> Check {
+        let model = checker.files.disk().borrow();
+        let observation = match self {
+            Query::Text => Observation::Text(checker.files.text_answer(path)),
+            Query::Prefix(limit) => model.answer(
+                path,
+                &Observation::Prefix {
+                    limit,
+                    answer: Err(failure(io::ErrorKind::NotFound)),
+                },
+            ),
+            Query::Stamp => model.answer(
+                path,
+                &Observation::Stamp(Err(failure(io::ErrorKind::NotFound))),
+            ),
+            Query::Kind => model.answer(path, &Observation::Kind(Ok(EntryKind::File))),
+            Query::LinkKind => model.answer(path, &Observation::LinkKind(Ok(EntryKind::File))),
+            Query::Listing => model.answer(path, &Observation::Listing(Ok(Vec::new()))),
+            Query::Canonical => model.answer(path, &Observation::Canonical(Ok(PathBuf::new()))),
+        };
+        assert_eq!(Query::of(&observation), Some(self));
+        drop(model);
+        checker.check(&Read {
+            path: path.to_path_buf(),
+            observation,
+        })
+    }
+}
+
+/// The file every named rewrite rewrites, and the directory holding it.
+const REWRITTEN: &str = "/w/x";
+const HOLDING: &str = "/w";
+
+/// One named rewrite: `/w/x` holds `before`, and is rewritten to `after`,
+/// of the same length, on a file system whose stamps do not move (D1's "not
+/// covered"), so that no stamp of any entry moves; then a watch event names
+/// it ([`ReadChecks::hint`]). Every query of [`Query`] is recorded of
+/// `/w/x` and of `/w` before the rewrite and confirmed after it.
+///
+/// What the hint promises such a file system (`docs/incremental-lsp-plan.md`,
+/// "A hint, not a drop"): for the paths an event names, a check that holds
+/// gets its recorded answer, judged by what the
+/// file holds. A stamp stands for the file's bytes (its reader keeps neither
+/// them nor their digest), so a stamp check of a rewritten file must not
+/// hold, though `stat` answers as it did.
+///
+/// Then each read is recorded again through the checker, as an evaluation
+/// run again does, and confirmed in the next generation: a check that the
+/// event failed must not fail what is recorded after it, or a named stamp
+/// would be evaluated again in every generation.
+fn named_rewrite_property(
+    before: &[u8],
+    after: &[u8],
+    queries: &[Query],
+) -> Result<(), TestCaseError> {
+    assert_eq!(before.len(), after.len());
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    for op in [Op::Dir(0), Op::File(4), Op::Advance(10_000)] {
+        model.borrow_mut().apply(&op);
+    }
+    model.borrow_mut().write(Path::new(REWRITTEN), before);
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let paths = [Path::new(REWRITTEN), Path::new(HOLDING)];
+    let recorded: Vec<(Query, Check)> = queries
+        .iter()
+        .flat_map(|&query| paths.map(|path| (query, query.record(&checker, path))))
+        .collect();
+    // Confirmed once before the rewrite, as a cached evaluation is, so that
+    // what the rewrite is held against is a check that has held.
+    let now = model.borrow().clock;
+    checker.begin_generation(Nanos(now));
+    for (query, check) in &recorded {
+        prop_assert!(
+            checker.holds(check),
+            "{query:?} at {:?} held before",
+            check.read().path
+        );
+    }
+    checker.end_generation();
+    model
+        .borrow_mut()
+        .keeping_stamps(|model| model.write(Path::new(REWRITTEN), after));
+    checker.hint([Path::new(REWRITTEN)]);
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let now = model.borrow().clock;
+    checker.begin_generation(Nanos(now));
+    for (query, check) in &recorded {
+        let read = check.read();
+        if !checker.holds(check) {
+            continue;
+        }
+        let bytes_moved = read.path == Path::new(REWRITTEN) && query.moved_by(before, after);
+        prop_assert!(
+            !bytes_moved,
+            "{query:?} of {:?} held after a rewrite of its bytes an event named",
+            read.path
+        );
+        prop_assert_eq!(
+            &model.borrow().answer_or_text(&checker, read),
+            &read.observation,
+            "{:?} of {:?} held, but its answer moved",
+            query,
+            &read.path
+        );
+    }
+    checker.end_generation();
+    // Recorded again after the event, as the evaluation it failed is run
+    // again: each must hold in the next generation.
+    let again: Vec<(Query, Check)> = queries
+        .iter()
+        .flat_map(|&query| paths.map(|path| (query, query.record(&checker, path))))
+        .collect();
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let now = model.borrow().clock;
+    checker.begin_generation(Nanos(now));
+    for (query, check) in &again {
+        prop_assert!(
+            checker.holds(check),
+            "{query:?} of {:?}, recorded after the event, does not hold",
+            check.read().path
+        );
+    }
+    checker.end_generation();
+    drop(recorded);
+    Ok(())
+}
+
+impl Model {
+    /// `read`'s query asked now: a whole-file read through `checker`'s
+    /// files, as it was recorded.
+    fn answer_or_text(&self, checker: &ReadChecks<Rc<RefCell<Model>>>, read: &Read) -> Observation {
+        match read.observation {
+            Observation::Text(_) => Observation::Text(checker.files.text_answer(&read.path)),
+            _ => self.answer(&read.path, &read.observation),
+        }
+    }
+}
+
+/// Every query [`Query`] has, a prefix at each limit `limits` names.
+fn every_query(limits: &[u64]) -> Vec<Query> {
+    let mut queries = vec![
+        Query::Text,
+        Query::Stamp,
+        Query::Kind,
+        Query::LinkKind,
+        Query::Listing,
+        Query::Canonical,
+    ];
+    queries.extend(limits.iter().map(|&limit| Query::Prefix(limit)));
+    queries
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// For every kind of query, and every same-length rewrite no stamp sees
+    /// that an event names, a check that holds is right, a check of the file's bytes does not hold, and a
+    /// read recorded again after the event holds ([`named_rewrite_property`]).
+    #[test]
+    fn a_named_rewrite_no_stamp_sees_fails_every_read_of_its_bytes(
+        (before, after) in (1usize..8).prop_flat_map(|len| (
+            prop::collection::vec(b'a'..=b'z', len),
+            prop::collection::vec(b'a'..=b'z', len),
+        )),
+        limits in prop::collection::vec(1u64..12, 1..3),
+    ) {
+        named_rewrite_property(&before, &after, &every_query(&limits))?;
+    }
+}
+
+/// The stamp case alone, spelt out: the file rewritten to other bytes of the
+/// same length, its stamps kept, and the event naming it.
+#[test]
+fn a_named_stamp_of_a_rewritten_file_does_not_hold() {
+    named_rewrite_property(b"ab", b"cd", &[Query::Stamp]).unwrap();
 }
