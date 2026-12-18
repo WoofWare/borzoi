@@ -1019,6 +1019,114 @@ mod tests {
         assert!(stamp_mismatch(&ident, SyntaxKind::HIGH_PRECEDENCE_BRACK_APP_TOK).is_some());
     }
 
+    /// Declares [`VIRTUALS`] and the test that it lists every virtual once,
+    /// from one list of names.
+    macro_rules! virtuals {
+        ($($name:ident),* $(,)?) => {
+            /// Every virtual.
+            const VIRTUALS: &[Virtual] = &[$(Virtual::$name),*];
+
+            /// [`VIRTUALS`] lists every virtual once: the match its list makes
+            /// has no wildcard, so a virtual it misses does not compile, and
+            /// one it names twice leaves an arm unreachable, which is denied.
+            #[test]
+            #[deny(unreachable_patterns)]
+            fn every_virtual_is_listed_once() {
+                for &v in VIRTUALS {
+                    match v {
+                        $(Virtual::$name => {})*
+                    }
+                }
+            }
+        };
+    }
+
+    virtuals!(
+        Let,
+        Binder,
+        AndBang,
+        BlockBegin,
+        BlockEnd,
+        DeclEnd,
+        BlockSep,
+        Do,
+        DoBang,
+        Then,
+        Else,
+        Fun,
+        Function,
+        Lazy,
+        Assert,
+        End,
+        With,
+        JoinIn,
+        InterfaceMember,
+        RightBlockEnd,
+        HighPrecedenceParenApp,
+        HighPrecedenceBrackApp,
+        HighPrecedenceTyApp,
+    );
+
+    /// Every kind a tree can hold.
+    fn every_kind() -> impl Iterator<Item = SyntaxKind> {
+        (0..SyntaxKind::__LAST as u16).map(|raw| SyntaxKind::from_raw(raw).expect("below __LAST"))
+    }
+
+    /// The two marker kinds, each with the virtual it marks.
+    const MARKERS: [(Virtual, SyntaxKind); 2] = [
+        (
+            Virtual::HighPrecedenceParenApp,
+            SyntaxKind::HIGH_PRECEDENCE_PAREN_APP_TOK,
+        ),
+        (
+            Virtual::HighPrecedenceBrackApp,
+            SyntaxKind::HIGH_PRECEDENCE_BRACK_APP_TOK,
+        ),
+    ];
+
+    /// Every virtual against every kind: it takes `ERROR`, and a marker kind
+    /// only when it is the high-precedence application that kind marks.
+    #[test]
+    fn every_virtual_takes_only_error_or_its_own_marker_kind() {
+        for &v in VIRTUALS {
+            let entry = Ok(FilteredToken::Virtual(v));
+            for kind in every_kind() {
+                let takes = kind == SyntaxKind::ERROR || MARKERS.contains(&(v, kind));
+                assert_eq!(
+                    stamp_mismatch(&entry, kind).is_none(),
+                    takes,
+                    "{v:?} stamped {kind:?}"
+                );
+            }
+        }
+    }
+
+    /// A real token takes every kind but the two marker kinds, and a lex error
+    /// takes every kind.
+    #[test]
+    fn a_real_token_takes_every_kind_but_a_marker_and_a_lex_error_every_kind() {
+        let markers = MARKERS.map(|(_, kind)| kind);
+        for token in [Token::Ident("a"), Token::Int("1")] {
+            let entry = Ok(FilteredToken::Raw(token));
+            for kind in every_kind() {
+                assert_eq!(
+                    stamp_mismatch(&entry, kind).is_none(),
+                    !markers.contains(&kind),
+                    "{entry:?} stamped {kind:?}"
+                );
+            }
+        }
+        for error in [
+            LexError::UnterminatedString,
+            LexError::UnterminatedComment,
+            LexError::Unknown,
+        ] {
+            for kind in every_kind() {
+                assert_eq!(stamp_mismatch(&Err(error), kind), None, "{error:?}");
+            }
+        }
+    }
+
     /// `a` with an offside block opening at it: the filtered cursor starts on
     /// the zero-width `OBLOCKBEGIN` while the raw cursor already sees the `a`,
     /// which is the misalignment the stamp guard exists for.
@@ -1043,6 +1151,65 @@ mod tests {
     #[should_panic(expected = "bump_into stamped IDENT_TOK onto the layout virtual BlockBegin")]
     fn stamping_a_real_kind_onto_a_virtual_panics_in_a_debug_build() {
         parser_parked_on_a_virtual().bump_into(SyntaxKind::IDENT_TOK);
+    }
+
+    /// A parser over `a` whose filtered cursor is on `entry`, followed by the
+    /// real `a`.
+    #[cfg(debug_assertions)]
+    fn parser_parked_on(entry: Result<FilteredToken<'static>, LexError>) -> Parser<'static> {
+        let mut parser = Parser::new(
+            "a",
+            lex_full_trivia("a", &HashSet::new()).tokens,
+            FilteredTokens::from_items(
+                "a",
+                [
+                    (entry, 0..1),
+                    (Ok(FilteredToken::Raw(Token::Ident("a"))), 0..1),
+                ],
+            ),
+        );
+        parser.builder.start_node(SyntaxKind::IMPL_FILE);
+        parser
+    }
+
+    /// The message `bump_into` panics with, stamping `kind` onto `entry`.
+    #[cfg(debug_assertions)]
+    fn bump_panic(entry: Result<FilteredToken<'static>, LexError>, kind: SyntaxKind) -> String {
+        let panic = borzoi_oracle_harness::panic_silence::catch_unwind_silent(|| {
+            parser_parked_on(entry).bump_into(kind)
+        })
+        .expect_err("bump_into panics");
+        *panic
+            .downcast::<String>()
+            .expect("a formatted panic message")
+    }
+
+    /// Through `bump_into`, a real kind stamped onto any virtual panics, the
+    /// high-precedence application markers and the relabelled keywords as
+    /// much as the layout virtuals.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn stamping_a_real_kind_onto_any_virtual_panics_in_a_debug_build() {
+        for &v in VIRTUALS {
+            let message = bump_panic(Ok(FilteredToken::Virtual(v)), SyntaxKind::IDENT_TOK);
+            let expected =
+                format!("bump_into stamped IDENT_TOK onto the layout virtual {v:?}, from ");
+            assert!(message.starts_with(&expected), "{v:?}: {message}");
+        }
+    }
+
+    /// Through `bump_into`, either marker kind stamped onto a real token
+    /// panics.
+    #[test]
+    #[cfg(debug_assertions)]
+    fn stamping_a_marker_kind_onto_a_real_token_panics_in_a_debug_build() {
+        for (_, marker) in MARKERS {
+            let message = bump_panic(Ok(FilteredToken::Raw(Token::Ident("a"))), marker);
+            let expected = format!(
+                "bump_into stamped the marker kind {marker:?} onto the real token Ident(\"a\"), from "
+            );
+            assert!(message.starts_with(&expected), "{marker:?}: {message}");
+        }
     }
 
     #[test]
