@@ -353,6 +353,8 @@ mod tests {
         for xml in [
             r#"<member><summary xmlns="urn:x">s</summary></member>"#,
             r#"<member><summary xml:lang="en">s</summary></member>"#,
+            r#"<member><summary>s</summary><param xml:lang="en">p</param></member>"#,
+            r#"<member><summary>s<para>p</para><para xmlns="urn:x">q</para></summary></member>"#,
         ] {
             assert_eq!(
                 default_path(&["member"]).unwrap().select(&tree(xml)),
@@ -389,9 +391,15 @@ mod tests {
             "/*/node()[not(self:: overloads)]",
             "/*/node()[not(self::overloads )]",
             "/*/ summary",
+            "/ summary",
+            " /summary",
             // a value that is not a quoted literal
             "/*/param[@name=aba]",
             "/*/param[@name=a]",
+            "/*/param[@name=#a#]",
+            "/*/param[@name=`a`]",
+            "/*/param[@name='a'b']",
+            "/*/param[@name=\"a\"b\"]",
             "/*/param[@name='a\"]",
             // an unclosed predicate or `not(`
             "/*/param[@name='a'",
@@ -437,6 +445,7 @@ mod tests {
             "/*/s-u.m_1",
             "/*/param[@name='a'][not(self::x)][@cref='b']",
             "/*/summary/*",
+            "/summary",
             "/*/param[@name='é]/[x']",
         ] {
             assert!(parse(text).is_ok(), "{text:?} refused");
@@ -445,29 +454,48 @@ mod tests {
 
     /// The term bound from both sides, however the terms split between
     /// steps and predicates: every path of `MAX_TERMS` terms parses and
-    /// every path of one more is refused, from one step holding all but one
-    /// as predicates to steps alone, with the predicates on the first step
-    /// or on the last.
+    /// every path of one more is refused, for every number of steps with
+    /// the predicates all on the first step, all on the last, or dealt
+    /// round the steps in turn, and for two steps every split of the
+    /// predicates between them.
     #[test]
     fn the_term_bound_is_inclusive() {
+        let path = |counts: &[usize]| {
+            counts
+                .iter()
+                .map(|&n| format!("*{}", "[not(self::x)]".repeat(n)))
+                .collect::<Vec<_>>()
+                .join("/")
+        };
+        let mut checked = 0;
         for terms in [MAX_TERMS, MAX_TERMS + 1] {
+            let mut splits: Vec<Vec<usize>> = Vec::new();
             for steps in 1..=terms {
-                for holder in [0, steps - 1] {
-                    let text = (0..steps)
-                        .map(|i| {
-                            let predicates = if i == holder { terms - steps } else { 0 };
-                            format!("*{}", "[not(self::x)]".repeat(predicates))
-                        })
-                        .collect::<Vec<_>>()
-                        .join("/");
-                    assert_eq!(
-                        parse(&format!("/{text}")).is_ok(),
-                        terms <= MAX_TERMS,
-                        "{terms} terms: {steps} steps, the predicates on step {holder}"
-                    );
-                }
+                let predicates = terms - steps;
+                let mut first = vec![0; steps];
+                first[0] = predicates;
+                let mut last = vec![0; steps];
+                last[steps - 1] = predicates;
+                let dealt = (0..steps)
+                    .map(|i| predicates / steps + usize::from(i < predicates % steps))
+                    .collect();
+                splits.extend([first, last, dealt]);
+            }
+            splits.extend((0..=terms - 2).map(|on_first| vec![on_first, terms - 2 - on_first]));
+            for counts in splits {
+                assert_eq!(counts.len() + counts.iter().sum::<usize>(), terms);
+                assert_eq!(
+                    parse(&format!("/{}", path(&counts))).is_ok(),
+                    terms <= MAX_TERMS,
+                    "{terms} terms as {counts:?}"
+                );
+                checked += 1;
             }
         }
+        assert_eq!(
+            checked,
+            3 * (MAX_TERMS + MAX_TERMS + 1) + (MAX_TERMS - 1) + MAX_TERMS
+        );
     }
 
     /// Element names spanning the case and the NCName characters the subset
@@ -674,10 +702,11 @@ mod tests {
     }
 
     /// What one drawn case puts the selection through, counted by
-    /// [`the_selection_generator_reaches_each_boundary`]. A comparison's
-    /// case is counted only where it decides: the node meets the step in
-    /// every other respect, so an exact and a case-blind comparison select
-    /// differently.
+    /// [`the_selection_generator_reaches_each_boundary`]. A comparison is
+    /// counted only where it decides: the node meets the step in every
+    /// other respect and leads on through the rest of the path to a
+    /// selected node, so an exact and a case-blind comparison (or, for a
+    /// text node, a true and a false attribute test) select differently.
     #[derive(Default)]
     struct Reached {
         /// Something selected at all.
@@ -747,9 +776,13 @@ mod tests {
                         })
                 };
                 let case_only = |a: &str, b: &str| a != b && a.eq_ignore_ascii_case(b);
+                // A comparison here decides the selection only where the
+                // node, once past this step, leads to a selected node.
+                let leads_on = selects_below(&path.steps[level + 1..], node);
                 match node {
                     DocNode::Text(_) => {
-                        if step.test == Test::AnyNode
+                        if leads_on
+                            && step.test == Test::AnyNode
                             && step
                                 .predicates
                                 .iter()
@@ -758,6 +791,7 @@ mod tests {
                             out.text_under_attribute = true;
                         }
                     }
+                    DocNode::Element(_) if !leads_on => {}
                     DocNode::Element(e) => {
                         if let Test::Name(n) = &step.test
                             && case_only(n, &e.name)
@@ -791,6 +825,21 @@ mod tests {
         }
         out.nonempty = !frontier.is_empty();
         out
+    }
+
+    /// Whether `rest`, applied below `node`, selects anything: true for no
+    /// steps left, else some child passes the next step and leads on.
+    fn selects_below(rest: &[Step], node: &DocNode) -> bool {
+        let Some((step, rest)) = rest.split_first() else {
+            return true;
+        };
+        match node {
+            DocNode::Element(e) => e
+                .children
+                .iter()
+                .any(|c| passes(step, c) && selects_below(rest, c)),
+            DocNode::Text(_) => false,
+        }
     }
 
     /// The selection property's generators reach each boundary of
