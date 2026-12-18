@@ -63,6 +63,16 @@ fn msbuild_says(root: &Path, sdk: &Path) -> Option<String> {
 /// What `<root>/dotnet msbuild -getProperty:<property>` prints for an empty
 /// project in `dir`, trimmed, or `None` where it prints nothing or fails.
 fn msbuild_property(root: &Path, dir: &Path, property: &str) -> Option<String> {
+    msbuild_property_under(root, dir, property, &[])
+}
+
+/// [`msbuild_property`] with `vars` set in the build's environment as well.
+fn msbuild_property_under(
+    root: &Path,
+    dir: &Path,
+    property: &str,
+    vars: &[(&str, &str)],
+) -> Option<String> {
     std::fs::write(
         dir.join("p.proj"),
         r#"<Project><Target Name="Nothing" /></Project>"#,
@@ -79,6 +89,7 @@ fn msbuild_property(root: &Path, dir: &Path, property: &str) -> Option<String> {
         .env("DOTNET_CLI_TELEMETRY_OPTOUT", "1")
         .env("DOTNET_NOLOGO", "1")
         .env("DOTNET_SKIP_FIRST_TIME_EXPERIENCE", "1")
+        .envs(vars.iter().copied())
         .args([
             "msbuild",
             "-nologo",
@@ -304,8 +315,7 @@ fn a_running_sdk_before_8_commits_no_msbuild_version() {
         let root = tmp.path().join("dotnet");
         host(&root);
         let sdk = root.join("sdk").join(version);
-        std::fs::create_dir_all(&sdk).unwrap();
-        std::fs::write(sdk.join("dotnet.dll"), "").unwrap();
+        borzoi_msbuild::test_support::install_host_sdk_dir(&sdk);
         std::fs::copy(
             running.join("Microsoft.Build.dll"),
             sdk.join("Microsoft.Build.dll"),
@@ -377,8 +387,7 @@ fn a_version_entry_naming_another_directory_commits_no_msbuild_version() {
         let tmp = tempfile::TempDir::new().unwrap();
         let target = if extracted {
             let dir = tmp.path().join("extracted-sdk");
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+            borzoi_msbuild::test_support::install_host_sdk_dir(&dir);
             std::fs::copy(
                 real.join("Microsoft.Build.dll"),
                 dir.join("Microsoft.Build.dll"),
@@ -431,6 +440,8 @@ fn an_sdk_running_another_directory_s_dotnet_dll_commits_no_msbuild_version() {
     let entry = root.join("sdk").join("8.0.428");
     std::fs::create_dir_all(&entry).unwrap();
     std::os::unix::fs::symlink(other.join("dotnet.dll"), entry.join("dotnet.dll")).unwrap();
+    // Its own `MSBuild.dll`, so that only its `dotnet.dll` is another's.
+    std::fs::write(entry.join("MSBuild.dll"), "").unwrap();
     std::fs::copy(
         real_8.join("Microsoft.Build.dll"),
         entry.join("Microsoft.Build.dll"),
@@ -521,4 +532,81 @@ fn a_root_whose_launcher_links_to_another_install_s_commits_only_what_that_insta
         "discovery declines the root's pick: {resolved:?}"
     );
     assert_eq!(read, None, "the reader declines with discovery");
+}
+
+/// Out of process (`DOTNET_CLI_RUN_MSBUILD_OUTOFPROC=1`) the CLI starts the
+/// entry's `MSBuild.dll` from its real path, and MSBuild runs from that
+/// file's directory. An entry whose `dotnet.dll` and `Microsoft.Build.dll`
+/// are its own but whose `MSBuild.dll` links to another SDK's builds, out of
+/// process, with that SDK's MSBuild, so the entry's `Microsoft.Build.dll`
+/// says nothing about the build's `MSBuildVersion`. Discovery declines the
+/// entry whichever mode runs (#1654), and the reader with it. Certain implies
+/// exact against the out-of-process build; the decline is pinned, and the
+/// same layout with the entry's own `MSBuild.dll` must commit.
+#[test]
+fn an_sdk_whose_msbuild_dll_is_another_s_commits_only_what_the_build_runs() {
+    let (sdk_root, running, other, says) = two_sdks();
+    for own_msbuild in [false, true] {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let tmp_path = host_fs::canonicalize(tmp.path()).expect("canonicalise");
+        let root = tmp_path.join("dotnet");
+        host(&root);
+        std::os::unix::fs::symlink(
+            host_fs::canonicalize(sdk_root.join("shared")).expect("canonicalise"),
+            root.join("shared"),
+        )
+        .unwrap();
+        let entry = root.join("sdk").join(running.file_name().unwrap());
+        std::fs::create_dir_all(&entry).unwrap();
+        for file in host_fs::read_dir(&running).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name();
+            let at = entry.join(&name);
+            if name == "MSBuild.dll" && !own_msbuild {
+                std::os::unix::fs::symlink(other.join("MSBuild.dll"), &at).unwrap();
+            } else if name == "dotnet.dll" || name == "MSBuild.dll" || name == "Microsoft.Build.dll"
+            {
+                std::fs::copy(file.path(), &at).unwrap();
+            } else {
+                std::os::unix::fs::symlink(file.path(), &at).unwrap();
+            }
+        }
+        let project_dir = tmp_path.join("project");
+        std::fs::create_dir_all(&project_dir).unwrap();
+        let project = pinned_project(&project_dir, &entry, None);
+        let out_of_proc = [("DOTNET_CLI_RUN_MSBUILD_OUTOFPROC", "1")];
+        let runs_from = msbuild_property_under(&root, &project_dir, "MSBuildBinPath", &out_of_proc)
+            .map(|dir| host_fs::canonicalize(dir).expect("canonicalise MSBuildBinPath"))
+            .expect("the out-of-process build runs");
+        let build_says =
+            msbuild_property_under(&root, &project_dir, "MSBuildVersion", &out_of_proc)
+                .expect("the out-of-process build runs");
+        let label = if own_msbuild { "own" } else { "linked" };
+        let expected_dir = if own_msbuild { &entry } else { &other };
+        assert_eq!(
+            &runs_from,
+            expected_dir,
+            "{label}: the layout is the case: the out-of-process build runs from {}",
+            runs_from.display()
+        );
+        assert_eq!(
+            build_says == says,
+            own_msbuild,
+            "{label}: the other SDK's MSBuild must say another version: {build_says} vs {says}"
+        );
+        let read = discovery(&root, &project)
+            .toolset_msbuild_version(&entry, &Observer::default())
+            .map(|v| v.to_string());
+        if let Some(read) = &read {
+            assert_eq!(
+                read, &build_says,
+                "{label}: the reader commits {read}; the out-of-process build says {build_says}"
+            );
+        }
+        if own_msbuild {
+            assert_eq!(read.as_deref(), Some(says.as_str()), "{label}: must commit");
+        } else {
+            assert_eq!(read, None, "{label}: the reader declines with discovery");
+        }
+    }
 }
