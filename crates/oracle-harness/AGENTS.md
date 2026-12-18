@@ -93,7 +93,8 @@ nixpkgs' Darwin linker, writes the low 24 bits instead, and a panic unwinding
 through such a function can die of `SIGSEGV` in libunwind, in whichever test
 the binary's layout picks. rustc gives nearly every function of an
 unoptimised arm64 build an FDE, so a large test binary gets there:
-`borzoi-cst`'s has 21 MiB. Each crate's `tests/all` binary, and this crate's
+`borzoi-cst`'s has 21 MiB. So on macOS the devshell's cargo links with LLVM's
+lld (`darwinLinker` in `flake.nix`), which leaves the offset out. Each crate's `tests/all` binary, and this crate's
 unit tests, run `this_binary_unwinds` on their own file, which fails naming
 the cause; it checks nothing off macOS. The module documentation has the
 mechanism and what is not claimed (that an entry with no offset has an FDE
