@@ -106,14 +106,15 @@ mod tests {
         let mut out = Vec::new();
         let mut line_start = 0;
         for (n, line) in body.split('\n').enumerate() {
-            for (i, _) in line.char_indices().chain([(line.len(), ' ')]) {
-                let col = line[..i].encode_utf16().count();
-                out.push((
-                    u32::try_from(n + 1).unwrap(),
-                    u32::try_from(col).unwrap(),
-                    skipped + line_start + i,
-                ));
+            let line_number = u32::try_from(n + 1).unwrap();
+            // The UTF-16 length of the line's prefix before each character,
+            // summed as the walk goes, so a long line costs its length.
+            let mut col = 0;
+            for (i, c) in line.char_indices() {
+                out.push((line_number, col, skipped + line_start + i));
+                col += u32::try_from(c.len_utf16()).unwrap();
             }
+            out.push((line_number, col, skipped + line_start + line.len()));
             line_start += line.len() + 1;
         }
         out
@@ -141,11 +142,17 @@ mod tests {
             return text.len();
         };
         let end = starts.get(line + 1).copied().unwrap_or(text.len());
-        (start..=end)
-            .filter(|&b| text.is_char_boundary(b))
-            .filter(|&b| text[start..b].encode_utf16().count() <= usize::try_from(col).unwrap())
-            .max()
-            .expect("the line's start is a boundary with an empty prefix")
+        // Every boundary of the line with its prefix's UTF-16 length, the
+        // prefix summed as the walk goes; the last whose prefix fits.
+        let mut units = 0;
+        let mut last_fitting = start;
+        for (i, c) in text[start..end].char_indices() {
+            units += c.len_utf16();
+            if units <= usize::try_from(col).unwrap() {
+                last_fitting = start + i + c.len_utf8();
+            }
+        }
+        last_fitting
     }
 
     /// The longest line of `text`, in UTF-16 units.
@@ -262,5 +269,105 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The command that regenerates the `fcs_position_source` census's
+    /// manifest.
+    const REGENERATE: &str =
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-oracle-harness --lib fcs_position::";
+
+    /// The texts each hostile source mutation is applied to: an empty one,
+    /// one line with no end, Windows line ends, and a marked text of
+    /// characters of every width with a lone carriage return.
+    const HOSTILE_BASES: &[&str] = &["", "a", "a\r\nb\r\n", "\u{feff}é中\n🦀\rx"];
+
+    /// How many columns from either end of a line are checked on every line.
+    /// The index walks a line from its start for each position, so every
+    /// column of the long-run dimension's line of tens of thousands of blanks
+    /// would cost the square of its length.
+    const EDGE: u32 = 64;
+
+    /// The index against the models over `text`: every character boundary
+    /// within [`EDGE`] columns of either end of its line maps to its position
+    /// and back (bytes 1 and 2 of a leading mark aside, #1652), byte 0 is
+    /// line 1, column 0, and line 0,
+    /// the first two lines, the last two and the three past them clamp as
+    /// documented at columns 0 to 2, two either side of the widest line's
+    /// end, and `u32::MAX`.
+    fn agrees_at_every_edge(text: &str) {
+        let idx = LineIndex::new(text);
+        let all = positions(text);
+        let mut line_width = std::collections::HashMap::new();
+        for &(line, col, _) in &all {
+            line_width.insert(line, col);
+        }
+        for &(line, col, byte) in &all {
+            if col < EDGE || col + EDGE > line_width[&line] {
+                assert_eq!(idx.offset(line, col), byte, "{text:?} at {line}:{col}");
+                assert_eq!(idx.position(byte), (line, col), "{text:?} at byte {byte}");
+            }
+        }
+        assert_eq!(idx.position(0), (1, 0), "{text:?} at byte 0");
+        let last = u32::try_from(text.matches('\n').count()).unwrap() + 1;
+        let lines = std::collections::BTreeSet::from([
+            0,
+            1,
+            2,
+            last - 1,
+            last,
+            last + 1,
+            last + 2,
+            last + 3,
+        ]);
+        let widest = widest_line(text);
+        let cols = std::collections::BTreeSet::from([
+            0,
+            1,
+            2,
+            widest.saturating_sub(2),
+            widest.saturating_sub(1),
+            widest,
+            widest + 1,
+            widest + 2,
+            u32::MAX,
+        ]);
+        for &line in &lines {
+            for &col in &cols {
+                assert_eq!(
+                    idx.offset(line, col),
+                    clamped(text, line, col),
+                    "{text:?} at {line}:{col}"
+                );
+            }
+        }
+    }
+
+    /// Every hostile source mutation of each base that changes it, and each
+    /// base as it is, maps as the models say at every edge. `LineIndex`
+    /// takes a `&str`, so a mutation that leaves no UTF-8 text has no value
+    /// to hand it and is no draw; the not-text dimension reaches it through
+    /// its NUL.
+    #[test]
+    fn every_hostile_source_maps_as_the_models_do() {
+        use crate::hostile::{coverage, source};
+        let census = coverage::open(file!(), "fcs_position_source", &[]);
+        for base in HOSTILE_BASES {
+            agrees_at_every_edge(base);
+            census.reached(&std::collections::BTreeSet::new(), "agrees");
+            for entry in source::alphabet().entries() {
+                if !entry.value.varies(base) {
+                    continue;
+                }
+                let Ok(text) = String::from_utf8(entry.value.apply(base)) else {
+                    continue;
+                };
+                agrees_at_every_edge(&text);
+                census.reached(
+                    &std::collections::BTreeSet::from([entry.dimension]),
+                    "agrees",
+                );
+            }
+        }
+        census.finish(REGENERATE);
     }
 }
