@@ -120,16 +120,9 @@ mod tests {
         out
     }
 
-    /// The byte FCS position `(line, col)` names in `text` by the clamping
-    /// rules, computed the slow way: line 0 is the start, a line past the
-    /// last is the end, and otherwise the answer is the last character
-    /// boundary between the line's start and the next line's start (or the
-    /// end of the text) whose prefix of the line is at most `col` UTF-16
-    /// units long.
-    fn clamped(text: &str, line: u32, col: u32) -> usize {
-        if line == 0 {
-            return 0;
-        }
+    /// The byte each line of `text` starts at, line 1 first: past a leading
+    /// mark, and after each line feed.
+    fn model_line_starts(text: &str) -> Vec<usize> {
         let skipped = if text.starts_with(MARK) { 3 } else { 0 };
         let mut starts = vec![skipped];
         starts.extend(
@@ -137,6 +130,19 @@ mod tests {
                 .filter(|&(_, c)| c == '\n')
                 .map(|(i, _)| i + 1),
         );
+        starts
+    }
+
+    /// The byte FCS position `(line, col)` names in `text` by the clamping
+    /// rules, computed the slow way: line 0 is the start, a line past the
+    /// last is the end, and otherwise the answer is the last character
+    /// boundary between the line's start and the next line's start (or the
+    /// end of the text) whose prefix of the line is at most `col` UTF-16
+    /// units long. `starts` is [`model_line_starts`] of `text`.
+    fn clamped(text: &str, starts: &[usize], line: u32, col: u32) -> usize {
+        if line == 0 {
+            return 0;
+        }
         let line = usize::try_from(line).unwrap() - 1;
         let Some(&start) = starts.get(line) else {
             return text.len();
@@ -226,12 +232,13 @@ mod tests {
         #[test]
         fn every_position_clamps_as_documented(text in text()) {
             let idx = LineIndex::new(&text);
+            let starts = model_line_starts(&text);
             let lines = u32::try_from(text.matches('\n').count()).unwrap() + 3;
             for line in 0..=lines {
                 for col in 0..=widest_line(&text) + 2 {
                     prop_assert_eq!(
                         idx.offset(line, col),
-                        clamped(&text, line, col),
+                        clamped(&text, &starts, line, col),
                         "{:?} at {}:{}", text, line, col
                     );
                 }
@@ -290,10 +297,9 @@ mod tests {
     /// The index against the models over `text`: every character boundary
     /// within [`EDGE`] columns of either end of its line maps to its position
     /// and back (bytes 1 and 2 of a leading mark aside, #1652), byte 0 is
-    /// line 1, column 0, and line 0,
-    /// the first two lines, the last two and the three past them clamp as
-    /// documented at columns 0 to 2, two either side of the widest line's
-    /// end, and `u32::MAX`.
+    /// line 1, column 0, and line 0, the first two lines, the last two and
+    /// the three past them clamp as documented at columns 0 to 2, two either
+    /// side of the widest line's end, and `u32::MAX`.
     fn agrees_at_every_edge(text: &str) {
         let idx = LineIndex::new(text);
         let all = positions(text);
@@ -331,43 +337,77 @@ mod tests {
             widest + 2,
             u32::MAX,
         ]);
+        let starts = model_line_starts(text);
         for &line in &lines {
             for &col in &cols {
                 assert_eq!(
                     idx.offset(line, col),
-                    clamped(text, line, col),
+                    clamped(text, &starts, line, col),
                     "{text:?} at {line}:{col}"
                 );
             }
         }
     }
 
+    /// How many texts of [`text`]'s the generated pass of
+    /// [`every_hostile_source_maps_as_the_models_do`] draws.
+    const GENERATED_CASES: usize = 256;
+
+    /// `base` with `mutation` applied, checked at every edge and recorded in
+    /// `census` as a draw of `mutation`'s dimension; or, when the mutation
+    /// changes nothing or leaves no UTF-8 text, nothing.
+    fn check_mutated(
+        census: &crate::hostile::census::Census,
+        base: &str,
+        mutation: &crate::hostile::Entry<crate::hostile::source::Mutation>,
+    ) {
+        if !mutation.value.varies(base) {
+            return;
+        }
+        let Ok(text) = String::from_utf8(mutation.value.apply(base)) else {
+            return;
+        };
+        agrees_at_every_edge(&text);
+        census.reached(
+            &std::collections::BTreeSet::from([mutation.dimension]),
+            "agrees",
+        );
+    }
+
     /// Every hostile source mutation of each base that changes it, and each
-    /// base as it is, maps as the models say at every edge. `LineIndex`
-    /// takes a `&str`, so a mutation that leaves no UTF-8 text has no value
-    /// to hand it and is no draw; the not-text dimension reaches it through
-    /// its NUL.
+    /// base as it is, maps as the models say at every edge; and so do
+    /// [`text`]'s texts, a hostile mutation applied to one in
+    /// [`crate::hostile::RATE`]. `LineIndex` takes a `&str`, so a mutation
+    /// that leaves no UTF-8 text has no value to hand it and is no draw; the
+    /// not-text dimension reaches it through its NUL.
     #[test]
     fn every_hostile_source_maps_as_the_models_do() {
         use crate::hostile::{coverage, source};
+        use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
         let census = coverage::open(file!(), "fcs_position_source", &[]);
         for base in HOSTILE_BASES {
             agrees_at_every_edge(base);
             census.reached(&std::collections::BTreeSet::new(), "agrees");
             for entry in source::alphabet().entries() {
-                if !entry.value.varies(base) {
-                    continue;
-                }
-                let Ok(text) = String::from_utf8(entry.value.apply(base)) else {
-                    continue;
-                };
-                agrees_at_every_edge(&text);
-                census.reached(
-                    &std::collections::BTreeSet::from([entry.dimension]),
-                    "agrees",
-                );
+                check_mutated(&census, base, entry);
             }
         }
+        let mut runner = TestRunner::deterministic();
+        let mut mixed = 0;
+        for _ in 0..GENERATED_CASES {
+            let base = text().new_tree(&mut runner).expect("a text").current();
+            let entropy = runner.rng().next_u64();
+            if let Some(entry) = source::alphabet().sample(entropy) {
+                mixed += 1;
+                check_mutated(&census, &base, entry);
+            } else {
+                agrees_at_every_edge(&base);
+                census.reached(&std::collections::BTreeSet::new(), "agrees");
+            }
+        }
+        // Not vacuous: the generated pass mixed hostile mutations in.
+        assert!(mixed > 0, "no generated text was mutated");
         census.finish(REGENERATE);
     }
 }
