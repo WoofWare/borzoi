@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn pubpath_resolves_through_attached_table() {
-        let strings: Vec<String> = vec![];
+        let strings: Vec<String> = (0..6).map(|i| format!("s{i}")).collect();
         let pubpaths = vec![vec![1u32, 2], vec![5u32]];
         let bytes = [1u8]; // index 1
         let mut r = PickleReader::new(&bytes);
@@ -538,9 +538,15 @@ mod tests {
         }
     }
 
+    /// The pubpaths table's entry at `i`: a path of strings-table indices,
+    /// each valid, and distinct for each `i` below [`PUBPATHS`].
+    fn pubpath_entry(i: u32) -> Vec<u32> {
+        vec![i % STRINGS, i / STRINGS]
+    }
+
     fn tables() -> (Vec<String>, Vec<Vec<u32>>) {
         let strings = (0..STRINGS).map(|i| format!("s{i}")).collect();
-        let pubpaths = (0..PUBPATHS).map(|i| vec![i, i + 1]).collect();
+        let pubpaths = (0..PUBPATHS).map(pubpath_entry).collect();
         (strings, pubpaths)
     }
 
@@ -639,7 +645,7 @@ mod tests {
             let mut enc = Enc::default();
             let path = enc.int(n, "u_pubpath").and_then(|i| {
                 if i < PUBPATHS {
-                    Some(vec![i, i + 1])
+                    Some(pubpath_entry(i))
                 } else {
                     enc.refuse(Refusal::Error(ImportError::DanglingPickleRef {
                         kind: "pubpath",
@@ -652,7 +658,8 @@ mod tests {
     }
 
     /// Every `u_cpath` from a grid: each scope (local, a module with and
-    /// without metadata and hash, two tags past 2) with an empty path; a
+    /// without metadata and hash, a module whose hash is present and empty,
+    /// two tags past 2) with an empty path; a
     /// local scope with one entry of every name index from [`ints`] and
     /// every kind byte from each side of the three kinds; with two entries;
     /// and with counts past the bytes left.
@@ -674,6 +681,11 @@ mod tests {
                 name: STRINGS - 1,
                 has_metadata: true,
                 hash: Some(vec![7, 8, 9]),
+            },
+            Scope::Module {
+                name: 0,
+                has_metadata: true,
+                hash: Some(vec![]),
             },
             Scope::Tag(3),
             Scope::Tag(0xFF),
