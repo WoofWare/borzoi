@@ -14,6 +14,11 @@
 //! loads from), its `Sdks` a directory of links, and everything else linked.
 //! A copy may hold `Contoso.Sdk`, whose `Sdk.props` names its root, or hold
 //! only an SDK version the pin does not admit, or no SDK at all.
+//!
+//! The first root is the host root, `$DOTNET_ROOT`, with a launcher and
+//! hostfxr of its own, and the real build is started with its launcher:
+//! discovery commits only a pick in the host root (#1622), so a case whose
+//! pick lies in the second root declines.
 #![cfg(unix)]
 
 use std::os::unix::fs::symlink;
@@ -35,6 +40,7 @@ const SDK: &str = "Contoso.Sdk";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Verdict {
     Commits,
+    Declines,
 }
 
 /// What a root holds.
@@ -135,31 +141,43 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
     let real = PathBuf::from(
         std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT is set; run under nix develop"),
     );
-    let dotnet = real.join("dotnet");
     let version = highest_version(&real);
     let scratch = tempfile::TempDir::new().unwrap();
     let base = host_fs::canonicalize(scratch.path()).unwrap();
     let nuget = base.join("nuget");
     std::fs::create_dir_all(&nuget).unwrap();
-    // Each case's roots, and whether discovery commits there. Every case
-    // commits: `$host$` is listed after the two roots, so discovery names the
-    // host root whose hostfxr confirms the pick (#1455), and a pick in either
-    // listed root is one hostfxr resolves. Without `$host$` every case would
-    // decline (#1509), and the comparison below would pass vacuously.
+    // Each case's roots, and whether discovery commits there. The first root
+    // is the host root, so discovery names the host root whose hostfxr
+    // confirms the pick (#1455), and commits where the pick lies in it; a
+    // pick in the second root lies outside it and declines (#1622). Without
+    // `$host$` every case would decline (#1509), and the comparison below
+    // would pass vacuously.
     let cases = [
         // #912: the first root runs an SDK without the name.
         (Root::WithoutName, Root::WithName, Verdict::Commits),
         (Root::WithName, Root::WithoutName, Verdict::Commits),
         (Root::WithName, Root::WithName, Verdict::Commits),
-        (Root::Empty, Root::WithName, Verdict::Commits),
-        (Root::BelowThePin, Root::WithName, Verdict::Commits),
-        (Root::BelowThePin, Root::WithoutName, Verdict::Commits),
+        (Root::Empty, Root::WithName, Verdict::Declines),
+        (Root::BelowThePin, Root::WithName, Verdict::Declines),
+        (Root::BelowThePin, Root::WithoutName, Verdict::Declines),
     ];
     let mut failures = Vec::new();
     for (index, (first, second, verdict)) in cases.iter().enumerate() {
         let case = base.join(format!("case{index}"));
-        write_root(&real, &case.join("first"), *first, "first");
+        let host = case.join("first");
+        write_root(&real, &host, *first, "first");
         write_root(&real, &case.join("second"), *second, "second");
+        // The host's own launcher in place of the link to the devshell's,
+        // which runs from the devshell's install; a copy that holds no
+        // install gets the devshell's hostfxr too.
+        match first {
+            Root::WithName | Root::WithoutName => {
+                std::fs::remove_file(host.join("dotnet")).unwrap();
+                common::hostfxr::own_launcher(&host.join("dotnet"));
+            }
+            Root::BelowThePin | Root::Empty => common::hostfxr::host(&host),
+        }
+        let dotnet = host.join("dotnet");
         let project_dir = case.join("project");
         std::fs::create_dir_all(&project_dir).unwrap();
         std::fs::write(
@@ -173,7 +191,7 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
         let project = project_dir.join("p.proj");
         std::fs::write(&project, format!("<Project Sdk=\"{SDK}\"></Project>")).unwrap();
 
-        let env = common::sdk_oracle_discovery_env(&nuget, real.clone());
+        let env = common::sdk_oracle_discovery_env(&nuget, host.clone());
         let ours = SdkDiscovery::for_project(&project, &env, &Observer::new())
             .expect("discovery")
             .resolve(SDK, &Observer::new());
@@ -193,9 +211,17 @@ fn a_name_resolves_only_from_the_root_hostfxr_runs() {
             Err(SdkResolveError::NotFound | SdkResolveError::VersionNotSatisfied { .. }) => {
                 Some(None)
             }
-            // A decline makes no claim.
+            // A decline makes no claim. The cases pinned to decline do so
+            // because the pick lies outside the host root.
             other => {
                 println!("{first:?}, {second:?}: we decline: {other:?}");
+                if !matches!(&other, Err(SdkResolveError::UnsupportedLayout { reason })
+                    if reason.contains("outside the .NET host's install"))
+                {
+                    failures.push(format!(
+                        "{first:?}, {second:?}: declines for another reason: {other:?}"
+                    ));
+                }
                 None
             }
         };

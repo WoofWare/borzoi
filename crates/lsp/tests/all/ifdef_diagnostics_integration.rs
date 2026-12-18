@@ -234,11 +234,20 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
     // repo-local SDK's `Sdk.props` reaches `lex_with_symbols` and
     // suppresses the bad `#else` arm.
     //
+    // Discovery commits only a pick in the host root (#1622), so the
+    // repo-local install is the host here, `$DOTNET_ROOT`, listed by
+    // `sdk.paths` under another spelling.
+    //
     // The companion test `sdk_paths_empty_list_drops_repo_local_define`
     // pins the inverse — flipping `paths` to `[]` removes
-    // `FROM_LOCAL` and re-exposes the diagnostic.
+    // `FROM_LOCAL` and re-exposes the diagnostic — and
+    // `sdk_paths_repo_local_sdk_outside_the_host_root_declines` the
+    // repo-local install beside another host.
     let tmp = TempDir::new().unwrap();
-    let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
+    let (file, mut env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
+    let local = tmp.path().join("dotnet-local");
+    crate::common::hostfxr::host(&local);
+    env.dotnet_root = Some(local);
 
     let mut ws = crate::common::workspace(env).with_ownership_ceiling(tmp.path());
     let symbols = ws.symbols_for(&file);
@@ -251,6 +260,25 @@ fn sdk_paths_resolves_repo_local_sdk_for_defines() {
     assert!(
         diags.is_empty(),
         "expected no diagnostics — FROM_LOCAL should kill the `#else` arm; got {diags:#?}"
+    );
+}
+
+#[test]
+fn sdk_paths_repo_local_sdk_outside_the_host_root_declines() {
+    // The fixture of `sdk_paths_resolves_repo_local_sdk_for_defines` with
+    // its own host, `<tmp>/dotnet`, which holds no SDK: the pick is the
+    // repo-local install's, outside the host root, which a build would
+    // start with a launcher the host cross-check did not ask about
+    // (#1622). Discovery declines it, so FROM_LOCAL is absent.
+    let tmp = TempDir::new().unwrap();
+    let (file, env) = build_paths_fixture(&tmp, r#"["./dotnet-local", "$host$"]"#);
+
+    let mut ws = crate::common::workspace(env).with_ownership_ceiling(tmp.path());
+    let symbols = ws.symbols_for(&file);
+    assert!(
+        !symbols.contains("FROM_LOCAL"),
+        "a pick outside the host root must decline, so FROM_LOCAL must be absent; got \
+         {symbols:?}"
     );
 }
 
