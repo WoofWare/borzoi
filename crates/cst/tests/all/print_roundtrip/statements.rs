@@ -617,12 +617,12 @@ fn every_statement_nests_in_every_body() {
 #[test]
 fn the_table_holds_an_else_body_before_a_sign() {
     let text = concat!(
-        "let x (()) = (builder { if (c) then if (c) then return (r)\n",
-        "                                    else return (r)\n",
-        "                        else\n",
-        "                          if (c) then return (r)\n",
-        "                          else return (r)\n",
-        "                        -1.0 })",
+        "let x () = (builder { if (c) then if (c) then return (r)\n",
+        "                                  else return (r)\n",
+        "                      else\n",
+        "                        if (c) then return (r)\n",
+        "                        else return (r)\n",
+        "                      -1.0 })",
     );
     let holders = table_before_a_sign::<V11_0>()
         .iter()

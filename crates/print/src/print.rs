@@ -250,7 +250,7 @@ impl Printer {
                 self.value_name(name);
                 for p in params.pats().as_slice() {
                     self.out.push(' ');
-                    self.pat(p);
+                    self.parameter(p);
                 }
             }
             // `_` bare, as F# refuses a parenthesised head in a recursive
@@ -437,7 +437,7 @@ impl Printer {
                 self.out.push_str("fun");
                 for p in params.pats().as_slice() {
                     self.out.push(' ');
-                    self.pat(p);
+                    self.parameter(p);
                 }
                 self.out.push_str(" -> ");
                 self.expr(body);
@@ -883,6 +883,17 @@ impl Printer {
     }
 
     // ---- patterns: each `(…)` ----
+
+    /// A parameter of a function or of a lambda: its pattern, and `()` bare,
+    /// as F# reads `f ()` as a function of no parameter and `f (())` as one
+    /// of a parameter it generates and matches against `()`.
+    fn parameter<V: Version>(&mut self, p: &Pat<V>) {
+        if let Pat::Const(Const::Unit) = p {
+            self.out.push_str("()");
+        } else {
+            self.pat(p);
+        }
+    }
 
     fn pat<V: Version>(&mut self, p: &Pat<V>) {
         self.out.push('(');
@@ -2468,6 +2479,34 @@ mod tests {
             arg: Box::new(Expr::Const(Const::Unit)),
         };
         assert_eq!(let_x(call), "let x = (f ())\n");
+    }
+
+    #[test]
+    fn a_unit_parameter_is_bare_and_a_unit_pattern_inside_one_is_not() {
+        type Params = crate::tree::Params<DefaultVersion>;
+        let unit = || Pat::Const(Const::Unit);
+        let x = || Pat::Name(LongIdent::single(id("x")));
+        let pair = Pat::Tuple(Vec2::new(unit(), x(), Vec::new()));
+        let params = || Params::new(Vec1::new(unit(), vec![pair.clone(), unit()])).unwrap();
+
+        let lambda = Expr::Lambda {
+            params: params(),
+            body: Box::new(name("x")),
+        };
+        assert_eq!(let_x(lambda), "let x = (fun () ((()), (x)) () -> (x))\n");
+
+        let function = ModuleDecl::Let(
+            ModuleBindings::new(LetBindings::NonRec(Box::new(binding(
+                BindingHead::Function {
+                    access: None,
+                    name: ValueName::Ident(id("f")),
+                    params: params(),
+                },
+                name("x"),
+            ))))
+            .unwrap(),
+        );
+        assert_eq!(file(vec![function]), "let f () ((()), (x)) () = (x)\n");
     }
 
     #[test]
