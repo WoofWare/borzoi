@@ -11,7 +11,8 @@
 //! `XException` and `XModule`, `+` and `op_Addition` and `(+)`), with the
 //! attributes that rename a declaration (`CompiledName`,
 //! `CompilationRepresentation`, passed their argument by position or by
-//! name) and one that does not, and holds every admission to FCS, and every
+//! name) and one that does not, on a `_` binding too, which F# gives a value
+//! where it is recursive, and holds every admission to FCS, and every
 //! certain refusal in a list that is not recursive. A declaration the tree
 //! declines wherever it is ([`declined`]) claims nothing, and a list whose
 //! container's own rules refuse one of its declarations is graded by none of
@@ -43,11 +44,11 @@ use super::check::check_standalone_errors;
 use super::{linear_pat, parameters, round_trips};
 use crate::common::par_map;
 
-fn ident(s: &str) -> Ident {
+pub(super) fn ident(s: &str) -> Ident {
     Ident::new(s).expect("an identifier")
 }
 
-fn entity(s: &str) -> EntityName {
+pub(super) fn entity(s: &str) -> EntityName {
     EntityName::new(ident(s)).expect("an entity's name")
 }
 
@@ -98,7 +99,7 @@ fn typars(names: &[&str]) -> Vec<TyparName> {
         .collect()
 }
 
-fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
+pub(super) fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
     let defs = defs
         .into_iter()
         .map(|(name, vars, repr)| {
@@ -109,7 +110,7 @@ fn types<V: Version>(defs: Vec<(&str, Vec<&str>, TypeRepr)>) -> ModuleDecl<V> {
     ModuleDecl::Types(Vec1::from_vec(defs).expect("a definition"))
 }
 
-fn union(cases: &[&str]) -> TypeRepr {
+pub(super) fn union(cases: &[&str]) -> TypeRepr {
     let cases = cases
         .iter()
         .map(|c| {
@@ -120,11 +121,11 @@ fn union(cases: &[&str]) -> TypeRepr {
     TypeRepr::Union(Vec1::from_vec(cases).expect("a case"))
 }
 
-fn int() -> Type {
+pub(super) fn int() -> Type {
     Type::Name(LongIdent::single(ident("int")))
 }
 
-fn list_of_a() -> TypeRepr {
+pub(super) fn list_of_a() -> TypeRepr {
     TypeRepr::Abbrev(Type::App {
         head: LongIdent::single(ident("list")),
         args: Vec1::new(
@@ -134,7 +135,7 @@ fn list_of_a() -> TypeRepr {
     })
 }
 
-fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
+pub(super) fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
     ModuleDecl::Exception(
         ExceptionDefn::new(
             ExceptionName::new(ident(name)).expect("an exception's name"),
@@ -144,7 +145,11 @@ fn exception<V: Version>(name: &str) -> ModuleDecl<V> {
     )
 }
 
-fn module<V: Version>(name: &str, attributes: Vec<Attribute<V>>, value: &str) -> ModuleDecl<V> {
+pub(super) fn module<V: Version>(
+    name: &str,
+    attributes: Vec<Attribute<V>>,
+    value: &str,
+) -> ModuleDecl<V> {
     ModuleDecl::NestedModule(NestedModule {
         attributes,
         access: None,
@@ -158,7 +163,7 @@ fn module<V: Version>(name: &str, attributes: Vec<Attribute<V>>, value: &str) ->
 
 /// Every kind of declaration, each declaring the name `x` or `X` (and, at
 /// index `i`, auxiliary names of its own, so two of one kind share only it).
-fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
+pub(super) fn kinds<V: Version>(i: usize) -> Vec<(&'static str, ModuleDecl<V>)> {
     let x = || ValueName::Ident(ident("x"));
     let big = || ValueName::Ident(ident("X"));
     let op = || ValueName::Operator(Operator::new("+").expect("an operator"));
@@ -458,7 +463,9 @@ impl Container {
 fn certain(why: &DeclRefusal) -> bool {
     !matches!(
         why,
-        DeclRefusal::MayDuplicateValue(_) | DeclRefusal::MayDuplicateEntity(_)
+        DeclRefusal::MayDuplicateValue(_)
+            | DeclRefusal::MayDuplicateEntity(_)
+            | DeclRefusal::WildcardMayClaimValue
     ) && !declined(why)
 }
 
@@ -720,7 +727,7 @@ fn named_attribute<V: Version>(name: &str, param: &str, arg: Expr<V>) -> Attribu
     }
 }
 
-fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
+pub(super) fn string_attribute<V: Version>(name: &[&str], arg: &str) -> Attribute<V> {
     let segments: Vec<Ident> = name.iter().map(|s| ident(s)).collect();
     Attribute {
         name: LongIdent(Vec1::from_vec(segments).expect("a name")),
@@ -748,7 +755,7 @@ fn module_suffix_flags<V: Version>() -> Expr<V> {
     )))
 }
 
-fn module_suffix<V: Version>() -> Attribute<V> {
+pub(super) fn module_suffix<V: Version>() -> Attribute<V> {
     Attribute {
         name: LongIdent::single(ident("CompilationRepresentation")),
         args: AttributeArgs::Value(module_suffix_flags()),
@@ -774,6 +781,15 @@ fn value_name() -> impl Strategy<Value = ValueName> {
         1 => prop::sample::select(OPERATORS)
             .prop_map(|o| ValueName::Operator(Operator::new(o).expect("an operator"))),
     ]
+}
+
+/// `[attributes] _ = 1`
+fn wildcard_binding<V: Version>(attributes: Vec<Attribute<V>>) -> Binding<V> {
+    bind(
+        attributes,
+        BindingHead::Pattern(linear_pat(Pat::Wildcard)),
+        one(),
+    )
 }
 
 /// A declaration naming names of the pools.
@@ -844,6 +860,37 @@ fn declaration<V: Version>() -> impl Strategy<Value = ModuleDecl<V>> {
             let rec = LetBindings::Rec(Vec1::new(function(a, pa), vec![function(b, pb)]));
             ModuleBindings::new(rec).ok().map(ModuleDecl::Let)
         }),
+        // A `_` binding, of a `let` or of a `let rec` group of its own. F#
+        // gives a recursive one a value, which `CompiledName` renames.
+        (any::<bool>(), value_attributes()).prop_map(|(is_rec, attrs)| {
+            let wildcard = wildcard_binding(attrs);
+            group(if is_rec {
+                LetBindings::Rec(Vec1::new(wildcard, Vec::new()))
+            } else {
+                LetBindings::NonRec(Box::new(wildcard))
+            })
+        }),
+        // A `_` binding beside a function in one `let rec` group, before it
+        // or after. A group the tree refuses on its own prints in no list,
+        // so none is drawn: `compiled_name_wildcard` holds FCS on those.
+        (value_name(), value_attributes(), any::<bool>()).prop_filter_map(
+            "the tree refuses the group",
+            |(name, attrs, first)| {
+                let params = if matches!(name, ValueName::Operator(_)) {
+                    2
+                } else {
+                    1
+                };
+                let (wildcard, named) = (wildcard_binding(attrs), function(name, params));
+                let (a, b) = if first {
+                    (wildcard, named)
+                } else {
+                    (named, wildcard)
+                };
+                let both = group(LetBindings::Rec(Vec1::new(a, vec![b])));
+                ModuleDecls::new(vec![both.clone()]).is_ok().then_some(both)
+            },
+        ),
         (entity_name(), prop::option::of(attribute_target())).prop_map(|(n, renamed)| {
             let attributes = renamed
                 .map(|r| vec![string_attribute(&["CompiledName"], r)])
@@ -1308,6 +1355,98 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
             panic!("the tree refuses {source}: {why:?}");
         }
     }
+}
+
+/// A `_` binding claims each name an attribute on it may give it, recursive
+/// or not: of it and a value of that name in one list, or in one group, the
+/// later is refused, the `_` binding as itself and the value as any value
+/// that may claim another's name. One with no such attribute, or naming no
+/// value of the list, claims nothing, and neither do two that share a name.
+/// `print_roundtrip::compiled_name_wildcard` holds FCS to the rule this
+/// reads soundly.
+#[test]
+fn a_marked_wildcard_binding_claims_what_its_attribute_may_name() {
+    type V = DefaultVersion;
+    let wildcard = wildcard_binding::<V>;
+    let named = |n: &str| vec![string_attribute::<V>(&["CompiledName"], n)];
+    let alone = |b: Binding<V>, is_rec: bool| {
+        group(if is_rec {
+            LetBindings::Rec(Vec1::new(b, Vec::new()))
+        } else {
+            LetBindings::NonRec(Box::new(b))
+        })
+    };
+    let x = || ValueName::Ident(ident("x"));
+    let plus = || ValueName::Operator(Operator::new("+").expect("an operator"));
+    let value = |name: ValueName| alone(function(name, 2), false);
+    let refusal = |list: Vec<ModuleDecl<V>>| ModuleDecls::new(list).err();
+    for is_rec in [false, true] {
+        let marked = |n: &str| alone(wildcard(named(n)), is_rec);
+        for (name, spelled) in [(x(), "x"), (plus(), "op_Addition")] {
+            assert_eq!(
+                refusal(vec![value(name.clone()), marked(spelled)]),
+                Some(DeclRefusal::WildcardMayClaimValue),
+                "{spelled} after its value, is_rec {is_rec}"
+            );
+            assert_eq!(
+                refusal(vec![marked(spelled), value(name.clone())]),
+                Some(DeclRefusal::MayDuplicateValue(name)),
+                "{spelled} before its value, is_rec {is_rec}"
+            );
+        }
+        let obsolete = alone(
+            wildcard(vec![string_attribute(&["System", "Obsolete"], "x")]),
+            is_rec,
+        );
+        assert_eq!(
+            refusal(vec![value(x()), obsolete]),
+            Some(DeclRefusal::WildcardMayClaimValue),
+            "an attribute that may be CompiledName, is_rec {is_rec}"
+        );
+        for (what, list) in [
+            (
+                "no attribute",
+                vec![value(x()), alone(wildcard(Vec::new()), is_rec)],
+            ),
+            ("another name", vec![value(x()), marked("y")]),
+            (
+                "the getter of a value that may have one",
+                vec![let_name(x(), false), marked("get_x")],
+            ),
+            ("two of one name", vec![marked("x"), marked("x")]),
+            (
+                "a value compiled as it",
+                vec![
+                    alone(
+                        bind(
+                            named("x"),
+                            function_head(ValueName::Ident(ident("q")), 1),
+                            one(),
+                        ),
+                        false,
+                    ),
+                    marked("x"),
+                ],
+            ),
+        ] {
+            assert_eq!(refusal(list), None, "{what}, is_rec {is_rec}");
+        }
+    }
+    let grouped = |first: Binding<V>, second: Binding<V>| {
+        vec![group(LetBindings::Rec(Vec1::new(first, vec![second])))]
+    };
+    assert_eq!(
+        refusal(grouped(function(x(), 1), wildcard(named("x")))),
+        Some(DeclRefusal::WildcardMayClaimValue)
+    );
+    assert_eq!(
+        refusal(grouped(wildcard(named("x")), function(x(), 1))),
+        Some(DeclRefusal::MayDuplicateValue(x()))
+    );
+    assert_eq!(
+        refusal(grouped(wildcard(named("y")), function(x(), 1))),
+        None
+    );
 }
 
 /// A name F# certainly quotes claims only itself, with no getter, though it

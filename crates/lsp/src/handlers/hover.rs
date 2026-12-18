@@ -64,7 +64,7 @@ use crate::handlers::{
 };
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::position::position_to_offset;
-use crate::semantic::{FileInference, LocatedFile, SemanticState};
+use crate::semantic::{FileInference, LocatedFile, ReferenceShortfall, SemanticState};
 use crate::server::{State, path_extension};
 use crate::xml_doc::inherit::Outcome;
 use crate::xml_doc::key::DocTarget;
@@ -102,15 +102,20 @@ pub fn handle_watched(
     let byte = position_to_offset(&text, pos);
 
     let prefix = file_prefix(state, &uri, watch)?;
-    if let Some(prefix) = &prefix
-        && let Some(hover) = project_hover(state, prefix, &text, byte)
-    {
+    let described = match &prefix {
+        // The project's folds serve this file, so what they say of the cursor
+        // is the answer. The single-file analysis reads neither the files
+        // before this one nor the project's assemblies, so a name it resolves
+        // where the folds declined is one it resolved by not looking.
+        Some(prefix) if prefix.serves_implementation() => project_hover(state, prefix, &text, byte),
+        // No project serves the file, or it is a signature item, which the
+        // folds leave inert.
+        Some(_) | None => single_file_hover(state, &uri, &text, byte),
+    };
+    if let Some(hover) = described {
         return Ok(Some(hover));
     }
-    if let Some(hover) = single_file_hover(state, &uri, &text, byte) {
-        return Ok(Some(hover));
-    }
-    // Neither path could *describe* the cursor. If it sits on a name we declined
+    // Nothing could *describe* the cursor. If it sits on a name we declined
     // to resolve, explain why instead of staying silent.
     Ok(definition_unavailable_hover(
         state,
@@ -126,6 +131,14 @@ pub fn handle_watched(
 struct FilePrefix {
     located: LocatedFile,
     inference: FileInference,
+}
+
+impl FilePrefix {
+    /// Whether the located item is an implementation file, which the folds
+    /// resolve and infer. A signature item is inert in them.
+    fn serves_implementation(&self) -> bool {
+        self.located.file().file.as_impl().is_some()
+    }
 }
 
 /// The [`FilePrefix`] of the file at `uri`, or `None` when the file can't be
@@ -227,6 +240,7 @@ fn project_unavailable(prefix: Option<&FilePrefix>, text: &str, byte: usize) -> 
         text,
         byte,
         Analysis::Project,
+        inference.resolution().reference_shortfall(),
     ))
 }
 
@@ -253,7 +267,8 @@ fn single_file_unavailable(
     );
     // No project, so no assembly env worth inferring against: the member
     // side-table would be empty anyway.
-    let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis);
+    // Resolved against an empty env, which is short of nothing.
+    let hover = unavailable_hover(&resolved, None, file.syntax(), text, byte, analysis, None);
     if hover.is_some() || !is_signature_buffer(uri) {
         return hover;
     }
@@ -275,6 +290,9 @@ fn is_signature_buffer(uri: &lsp_types::Uri) -> bool {
 
 /// Turn a [`classify`] verdict into an explanatory hover, anchored to the
 /// symbol / identifier it concerns. `None` when there's nothing to explain.
+/// `shortfall` is why the env `file` was resolved against is incomplete,
+/// where it is
+/// ([`DefinitionUnavailable::in_env`](super::definition_availability::DefinitionUnavailable::in_env)).
 fn unavailable_hover(
     file: &ResolvedFile,
     inferred: Option<&InferredFile>,
@@ -282,8 +300,9 @@ fn unavailable_hover(
     text: &str,
     byte: usize,
     analysis: Analysis,
+    shortfall: Option<ReferenceShortfall>,
 ) -> Option<Hover> {
-    let explanation = classify(file, inferred, root, byte, analysis)?;
+    let explanation = classify(file, inferred, root, byte, analysis)?.in_env(shortfall);
     let range = explanation_range(file, inferred, root, byte)?;
     Some(make_hover(explanation.explain(), text, range))
 }
@@ -297,14 +316,16 @@ fn project_hover(state: &mut State, prefix: &FilePrefix, text: &str, byte: usize
     let env = inference.env();
     let file = inference.resolution().file();
     // A `.fsi` Compile slot is inert in Stage 1 (no resolutions, no impl tree
-    // to infer over) — decline so the caller's single-file fallback answers
-    // for a signature buffer.
+    // to infer over): the caller answers a signature buffer single-file.
     let impl_file = located.file().file.as_impl()?;
 
     // Inference is folded over the prefix in Compile order (a use of an earlier
     // file's value takes the type that file published) and cached: it enriches
     // a resolved-name hover with the binder's type, may stand in for the
-    // resolver at a member name, and serves the literal fallback below.
+    // resolver at a member name, and serves the literal fallback below. The
+    // fold skips an implementation that repeats an earlier one's identity
+    // (`InferredProject::file`): FCS rejects that file whole (FS0239) and
+    // checks nothing in it, so hover describes nothing in it either (#1598).
     let inferred = inference.inferred_file()?;
 
     // The name under the cursor is the one the serving precedence serves

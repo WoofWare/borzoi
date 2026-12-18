@@ -499,6 +499,10 @@ pub(crate) mod host_fs {
         std::fs::metadata(path)
     }
 
+    pub fn symlink_metadata(path: impl AsRef<Path>) -> std::io::Result<std::fs::Metadata> {
+        std::fs::symlink_metadata(path)
+    }
+
     pub fn open_with(
         options: &std::fs::OpenOptions,
         path: impl AsRef<Path>,

@@ -994,7 +994,8 @@ impl SemanticState {
     ///   (`bin/<config>/<tfm>/<TargetName>.dll`) is folded in when present,
     ///   so cross-project resolution works once the sibling is built — even
     ///   before a restore records the edge. A missing/unbuilt output is
-    ///   skipped (under-resolve). An edge present only in stale assets (the
+    ///   skipped, and marks the env incomplete
+    ///   (`ReferenceOutcome::NotBuilt`). An edge present only in stale assets (the
     ///   `<ProjectReference>` was removed) is **not** folded: that would be
     ///   fabrication, not degradation.
     /// - **C# graph edges (`.csproj`)** are consulted via the sidecar, only
@@ -1024,7 +1025,7 @@ impl SemanticState {
         // asymmetry to work around; both pass the same restore environment and
         // cache the same result.
         // The caller chose the root, so choosing it read nothing here.
-        never_superseded(self.assembly_env_for_project_retryable(
+        never_superseded(self.cached_assembly_env(
             project,
             dotnet_root,
             ReadSet::default(),
@@ -1034,6 +1035,7 @@ impl SemanticState {
             &Watch::unwatched(),
         ))
         .0
+        .env
     }
 
     /// The restore environment to hand the assets-absent path: `Some` only when
@@ -1165,38 +1167,6 @@ impl SemanticState {
         (set.dlls, reads)
     }
 
-    /// [`Self::assembly_env_for_project`] plus a *retryable* flag: `true` when a
-    /// transient C# sidecar failure left the env incomplete and un-cached, so a
-    /// caller that builds its own derived cache from this env (e.g.
-    /// [`Self::resolved_project_for`]) must skip caching too and let the next
-    /// request retry. A cache *hit* is always `false` — only stable envs are
-    /// ever cached.
-    ///
-    /// Stops, once `watch` sees a notification, between resolving the
-    /// references and building the env: the two units of a miss.
-    #[allow(clippy::too_many_arguments)]
-    fn assembly_env_for_project_retryable(
-        &mut self,
-        project: &Path,
-        dotnet_root: Option<&Path>,
-        root_reads: ReadSet,
-        target_framework: &ServedTfm,
-        workspace: &Workspace,
-        restore_env: Option<&SdkDiscoveryEnv>,
-        watch: &Watch,
-    ) -> Result<(Arc<AssemblyEnv>, bool), Superseded> {
-        let (cached, retryable) = self.cached_assembly_env(
-            project,
-            dotnet_root,
-            root_reads,
-            target_framework,
-            workspace,
-            restore_env,
-            watch,
-        )?;
-        Ok((cached.env, retryable))
-    }
-
     /// The reference DLLs the env this state *serves* for `project` was built
     /// from, and a *retryable* flag: `true` when a transient C# sidecar failure
     /// left the env incomplete, so nothing was cached and the next call may
@@ -1230,6 +1200,30 @@ impl SemanticState {
             &Watch::unwatched(),
         ));
         (cached.dlls.to_vec(), retryable)
+    }
+
+    /// Why the identity set of the env this state serves for `project` is
+    /// incomplete, where it is: its cache entry's [`ReferenceShortfall`],
+    /// which a fold against the env carries
+    /// ([`ResolvedPrefix::reference_shortfall`]).
+    pub fn env_reference_shortfall_for_project(
+        &mut self,
+        project: &Path,
+        dotnet_root: Option<&Path>,
+        target_framework: &ServedTfm,
+        workspace: &Workspace,
+    ) -> Option<ReferenceShortfall> {
+        let restore_env = self.restore_env(workspace);
+        let (cached, _) = never_superseded(self.cached_assembly_env(
+            project,
+            dotnet_root,
+            ReadSet::default(),
+            target_framework,
+            workspace,
+            restore_env,
+            &Watch::unwatched(),
+        ));
+        cached.shortfall
     }
 
     /// What the resolution of the env this state serves for `project` read
@@ -1290,9 +1284,20 @@ impl SemanticState {
             })
     }
 
-    /// The cache entry for `project`'s env: the env and the reference-DLL list
-    /// it was built from, which are one resolution's two outputs and are cached
-    /// as one value so they cannot drift apart.
+    /// The cache entry for `project`'s env: the env, why its identity set is
+    /// incomplete where it is, and the reference-DLL list it was built from,
+    /// which are one resolution's outputs and are cached as one value so they
+    /// cannot drift apart.
+    ///
+    /// Beside it, a *retryable* flag: `true` when a transient C# sidecar
+    /// failure left the env incomplete and un-cached, so a caller that builds
+    /// its own derived cache from this env (e.g.
+    /// [`Self::resolved_project_for`]) must skip caching too and let the next
+    /// request retry. A cache *hit* is always `false` — only stable envs are
+    /// ever cached.
+    ///
+    /// Stops, once `watch` sees a notification, between resolving the
+    /// references and building the env: the two units of a miss.
     #[allow(clippy::too_many_arguments)]
     fn cached_assembly_env(
         &mut self,
@@ -1407,7 +1412,8 @@ impl SemanticState {
         let id = key.0.clone();
         let project = id.as_path();
         let contents = Observer::new();
-        let (env, dlls) = build_assembly_env(project, refs, &self.assembly_cache, &contents);
+        let (env, shortfall, dlls) =
+            build_assembly_env(project, refs, &self.assembly_cache, &contents);
         let (contents_reads, contents_counts) = contents.finish();
         let reads = EnvReads {
             reads: resolution_reads.clone().union(contents_reads.clone()),
@@ -1417,6 +1423,7 @@ impl SemanticState {
         self.envs_built += 1;
         let cached = CachedAssemblyEnv {
             env: Arc::new(env),
+            shortfall,
             dlls: dlls.into(),
             reads: Arc::new(reads),
         };
@@ -1660,7 +1667,7 @@ impl SemanticState {
                                 started,
                                 workspace,
                             );
-                            replaced = Some((rebuilt.env, retryable));
+                            replaced = Some((rebuilt, retryable));
                         }
                         kept
                     }
@@ -1858,9 +1865,9 @@ impl SemanticState {
         let restore_env = self.restore_env(workspace);
         // The env the fast path built in finding the cached fold's env moved
         // is the one this generation resolves to: reuse it.
-        let (env, retryable) = match replaced {
+        let (served, retryable) = match replaced {
             Some(replaced) => replaced,
-            None => self.assembly_env_for_project_retryable(
+            None => self.cached_assembly_env(
                 project,
                 dotnet_root,
                 root_reads,
@@ -1870,6 +1877,7 @@ impl SemanticState {
                 watch,
             )?,
         };
+        let CachedAssemblyEnv { env, shortfall, .. } = served;
         watch.check()?;
         // The fold horizon: `.file(up_to_index)` and everything it can
         // reference (files `0..up_to_index`), nothing after. The *whole*
@@ -1981,6 +1989,7 @@ impl SemanticState {
                 ResolvedPrefix {
                     resolved: Arc::clone(&resolved),
                     env: Arc::clone(&env),
+                    shortfall,
                     parses: parses.clone(),
                 },
             );
@@ -2018,6 +2027,7 @@ impl SemanticState {
         Ok(Some(ResolvedPrefix {
             resolved,
             env,
+            shortfall,
             parses,
         }))
     }
@@ -2094,6 +2104,7 @@ impl SemanticState {
             resolved,
             env,
             parses,
+            ..
         } = &prefix;
         let want = up_to_index.saturating_add(1).min(resolved.len());
         let cached = self
@@ -2948,6 +2959,8 @@ fn build_parses(
 pub struct ResolvedPrefix {
     resolved: Arc<ResolvedProject>,
     env: Arc<AssemblyEnv>,
+    /// Why `env`'s identity set is incomplete, where it is.
+    shortfall: Option<ReferenceShortfall>,
     parses: ProjectParses,
 }
 
@@ -2961,6 +2974,12 @@ impl ResolvedPrefix {
     /// into.
     pub fn env(&self) -> &Arc<AssemblyEnv> {
         &self.env
+    }
+
+    /// Why [`Self::env`]'s identity set is incomplete, or `None` where it is
+    /// complete.
+    pub fn reference_shortfall(&self) -> Option<ReferenceShortfall> {
+        self.shortfall
     }
 
     /// The parses the fold ran over: the whole Compile list, of which
@@ -3061,13 +3080,17 @@ impl PrefixInference {
     }
 }
 
-/// An [`AssemblyEnv`] and the reference-DLL list it was built from: one
-/// resolution's two outputs, cached as one value so nothing can pair a
-/// reference set with an env built from a *different* resolution (see
+/// An [`AssemblyEnv`], why its identity set is incomplete where it is, and
+/// the reference-DLL list it was built from: one resolution's outputs, cached
+/// as one value so nothing can pair a reference set or a shortfall with an env
+/// built from a *different* resolution (see
 /// [`SemanticState::env_reference_dlls_for_project`]).
 #[derive(Debug, Clone)]
 struct CachedAssemblyEnv {
     env: Arc<AssemblyEnv>,
+    /// `Some` exactly when `env`'s identity set is incomplete
+    /// ([`build_env`]).
+    shortfall: Option<ReferenceShortfall>,
     dlls: Arc<[PathBuf]>,
     /// What the resolution that built `env` read.
     reads: Arc<EnvReads>,
@@ -3117,7 +3140,7 @@ enum FoldEnv {
     /// Its references resolve differently now: this env was built from that
     /// resolution (and cached unless it is retryable, the flag beside it),
     /// and the fold must be folded again against it.
-    Replaced(Arc<AssemblyEnv>, bool),
+    Replaced(CachedAssemblyEnv, bool),
     /// No longer served, and nothing built in its place.
     Gone,
 }
@@ -3188,11 +3211,9 @@ struct EnvInputs {
     /// ([`ReferenceOutcome::Unread`]), which marks the env incomplete.
     incomplete: bool,
     /// Some declared project reference has no built output
-    /// ([`ReferenceOutcome::NotBuilt`]). The env stays complete for
-    /// navigation, but the extension gate cannot trust a project `open`: the
-    /// assembly the reference will build may declare an extension of any
-    /// name, in a namespace this project shares
-    /// (`AssemblyEnv::mark_references_not_built`).
+    /// ([`ReferenceOutcome::NotBuilt`]), which marks the env incomplete too.
+    /// It is kept apart from `incomplete` because it decides the env's
+    /// [`ReferenceShortfall`], which is cached with the env.
     not_built: bool,
 }
 
@@ -3208,14 +3229,15 @@ impl EnvInputs {
 
 /// Build the assembly env for `project` from its resolved references
 /// (`refs`). Always returns *some* env — empty if the resolution declined
-/// (D5 degrades to under-resolution) — and the DLLs it holds. It reads
-/// nothing of `refs` but its [`EnvInputs`].
+/// (D5 degrades to under-resolution) — with why its identity set is
+/// incomplete, where it is, and the DLLs it holds. It reads nothing of `refs`
+/// but its [`EnvInputs`].
 fn build_assembly_env(
     project: &Path,
     refs: &ReferenceSet,
     cache: &AssemblyCache,
     observer: &Observer,
-) -> (AssemblyEnv, Vec<PathBuf>) {
+) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
     let _span = tracing::info_span!("build_assembly_env", project = %project.display()).entered();
     // A declared reference we **tried and failed to read** leaves its identity
     // and types unknown, which is the same hazard a skipped DLL poses and the
@@ -3231,42 +3253,72 @@ fn build_assembly_env(
             "project references could not be read; the env's identity set is incomplete"
         );
     }
-    // Unbuilt references are logged but deliberately not an incompleteness —
-    // see `ReferenceOutcome::NotBuilt` for the trade.
+    // An unbuilt reference's types are as unknown as an unread one's, so it
+    // marks the env the same way; it is named apart so the user can be told
+    // which project to build.
     let not_built: Vec<&Path> = refs.not_built().collect();
     if !not_built.is_empty() {
-        tracing::info!(
-            project = %project.display(),
-            references = ?not_built,
-            "project references have no built output; their types are unavailable until built"
+        crate::log_warn!(
+            "project references have no built output; the env's identity set is incomplete until they are built",
+            project = project.display(),
+            references = format_args!("{not_built:?}"),
         );
     }
     build_env(&EnvInputs::of(refs), cache, observer)
 }
 
-/// The env [`EnvInputs`] describe, and the DLLs it holds (those of
-/// `inputs.dlls` that could be read).
+/// Why an assembly env's identity set is incomplete
+/// ([`AssemblyEnv::identities_incomplete`]): what a user is told where a name
+/// is declined for it. Every env `build_env` marks incomplete has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceShortfall {
+    /// Some reference could not be read: a DLL the env skipped, or a declared
+    /// project reference graded `ReferenceOutcome::Unread`. Every project
+    /// reference that was located has built output.
+    Unread,
+    /// Nothing went unread, and some declared project reference has no built
+    /// output where it is looked for (`ReferenceOutcome::NotBuilt`).
+    NotBuilt,
+    /// Some reference could not be read, and some declared project reference
+    /// has no built output.
+    UnreadAndNotBuilt,
+}
+
+/// The env [`EnvInputs`] describe, why its identity set is incomplete (`Some`
+/// exactly when it is), and the DLLs it holds (those of `inputs.dlls` that
+/// could be read).
 fn build_env(
     inputs: &EnvInputs,
     cache: &AssemblyCache,
     observer: &Observer,
-) -> (AssemblyEnv, Vec<PathBuf>) {
+) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
     let (mut env, kept) =
         build_env_from_dll_paths(inputs.dlls.iter().map(PathBuf::as_path), cache, observer);
-    if inputs.incomplete {
+    // A DLL `build_env_from_dll_paths` could not name is unread too.
+    let unread = inputs.incomplete || env.identities_incomplete();
+    if inputs.incomplete || inputs.not_built {
         // Both marks, exactly as `build_env_from_dll_paths` applies them to the
-        // equivalent whole-DLL loss. An unread reference could carry an
-        // assembly-level `[<AutoOpen>]` reaching any namespace, or a C#-style
-        // `[<Extension>]` class, and the OV-6 gate treats an unmarked surface as
-        // complete — so marking only the identity set would leave the
-        // bare-value, attribute and overload gates committing past it.
+        // equivalent whole-DLL loss. A reference that was not read, or has no
+        // output to read, could carry an assembly-level `[<AutoOpen>]` reaching
+        // any namespace, or a C#-style `[<Extension>]` class, and the OV-6 gate
+        // treats an unmarked surface as complete — so marking only the identity
+        // set would leave the bare-value, attribute and overload gates
+        // committing past it.
         env.mark_referenced_assemblies_incomplete();
         env.mark_extension_surface_unknowable();
     }
-    if inputs.not_built {
-        env.mark_references_not_built();
-    }
-    (env, kept)
+    let shortfall = match (unread, inputs.not_built) {
+        (false, false) => None,
+        (true, false) => Some(ReferenceShortfall::Unread),
+        (false, true) => Some(ReferenceShortfall::NotBuilt),
+        (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
+    };
+    assert_eq!(
+        shortfall.is_some(),
+        env.identities_incomplete(),
+        "an env's identity set is incomplete exactly where a shortfall says why"
+    );
+    (env, shortfall, kept)
 }
 
 /// What one declared `<ProjectReference>` edge contributed to the env.
@@ -3287,15 +3339,17 @@ enum ReferenceOutcome {
     /// usually because nobody has built it. See [`OutputLocation::Absent`] for
     /// what "should be" can miss.
     ///
-    /// Its types are unknown, exactly as an unread DLL's are — and this
-    /// deliberately **does not** mark the env incomplete, which is unsound and
-    /// is a decision rather than an oversight. Every project reference is
-    /// unbuilt in a freshly cloned, restored-but-unbuilt workspace, so grading
-    /// this with the rest would take the whole project's referenced-assembly
-    /// surface — the BCL included — dark until someone runs a build, to guard
-    /// against a sibling project shadowing a framework type. The durable fix is
-    /// to resolve project references from *source* (what FCS does), which
-    /// removes the choice; until then the trade is stated, not hidden.
+    /// Its types are unknown, exactly as an unread DLL's are, so this marks
+    /// the env incomplete and every assembly reading defers: a sibling project
+    /// can declare a type or module that shadows a framework one, and nothing
+    /// read from the other assemblies says it does not. Every project
+    /// reference is unbuilt in a freshly cloned, restored-but-unbuilt
+    /// workspace, which therefore has no referenced-assembly answer, the BCL
+    /// included, until someone runs a build. Resolving project references
+    /// from *source* (what FCS does) is what would give those answers back.
+    ///
+    /// It is a cause apart from [`Self::Unread`] because the user can clear
+    /// it: build the project ([`ReferenceShortfall::NotBuilt`]).
     NotBuilt,
     /// We tried to read the reference and could not: a sidecar build or
     /// transport failure, no producer TFM, no trustworthy TFM or output-name
@@ -3304,8 +3358,7 @@ enum ReferenceOutcome {
     /// incomplete and every assembly reading defers.
     ///
     /// Unlike [`Self::NotBuilt`] there is nothing the user can obviously do,
-    /// and no reason to expect the state to clear on its own — declining is
-    /// both sound and the only honest answer.
+    /// and no reason to expect the state to clear on its own.
     ///
     /// `transient` marks the ones that *may* clear without any edit: an I/O
     /// error while scanning the output tree, as against a verdict we will keep
@@ -3364,8 +3417,8 @@ impl ReferenceSet {
         }
     }
 
-    /// The references we tried to read and could not, with the cause — the
-    /// grade that makes the env's identity set incomplete.
+    /// The references we tried to read and could not, with the cause — one
+    /// of the two grades that make the env's identity set incomplete.
     fn unread(&self) -> impl Iterator<Item = (&Path, &'static str)> {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::Unread { why, .. } => Some((e.project.as_path(), why)),
@@ -3387,9 +3440,10 @@ impl ReferenceSet {
         })
     }
 
-    /// The referenced projects nobody has built yet. Deliberately *not* an
-    /// incompleteness (see [`ReferenceOutcome::NotBuilt`]); surfaced so the user
-    /// can be told which project to build.
+    /// The referenced projects nobody has built yet — the other grade that
+    /// makes the env's identity set incomplete (see
+    /// [`ReferenceOutcome::NotBuilt`]), kept apart so the user can be told
+    /// which project to build.
     fn not_built(&self) -> impl Iterator<Item = &Path> {
         self.edges.iter().filter_map(|e| match e.outcome {
             ReferenceOutcome::NotBuilt => Some(e.project.as_path()),
@@ -4219,7 +4273,7 @@ fn fsharp_project_ref_outcome(
 /// output qualifies — the consumer's parse is evaluated under the entry TFM
 /// NuGet paired with this producer TFM, so serving another variant could
 /// resolve against types the selected target doesn't have. An unbuilt
-/// selected TFM skips the ref (under-resolve, never cross-resolve), even
+/// selected TFM skips the ref (a decline, never a cross-resolve), even
 /// when other variants exist.
 ///
 /// Without one, outputs under **several distinct TFM directories** are
@@ -4321,24 +4375,19 @@ fn locate_fsharp_output_dll(
 
 /// Where a referenced F# project's built output is, or why we cannot say.
 ///
-/// [`Self::Absent`] is the load-bearing one: it is the only outcome that grades
-/// as [`ReferenceOutcome::NotBuilt`], which leaves the env *complete*. It means
-/// **the standard layout held no matching output** — not that no output exists.
-/// A project whose `OutDir` / `OutputPath` / `AppendTargetFrameworkToOutputPath`
-/// puts its assembly elsewhere is built and still lands here, because deciding
-/// otherwise needs that project's evaluated output path, which the graph node
-/// does not carry.
-///
-/// That is deliberately inside the trade `NotBuilt` already makes: the grade is
-/// "we did not fold this reference and are choosing to carry on", never "we
-/// proved there is nothing to fold". A custom layout is one more way into that
-/// same accepted bucket, not a new kind of hole — the shadow it risks is the
-/// one the grade was created to accept.
+/// [`Self::Absent`] is the only outcome that grades as
+/// [`ReferenceOutcome::NotBuilt`]. It means **the standard layout held no
+/// matching output** — not that no output exists. A project whose `OutDir` /
+/// `OutputPath` / `AppendTargetFrameworkToOutputPath` puts its assembly
+/// elsewhere is built and still lands here, because deciding otherwise needs
+/// that project's evaluated output path, which the graph node does not carry.
+/// Its consumer's env is then incomplete however often it is built
+/// (`docs/output-dir-verdict-plan.md`).
 ///
 /// What must *not* land in it is a reference we hit an **error** looking for.
 /// That is a different claim — we could not look, rather than looked and found
-/// nothing — and it is the collapse the reference-edge conservation exists to
-/// prevent, one layer up. Hence [`Self::Undecidable`].
+/// nothing — and the user is told a different thing for it
+/// ([`ReferenceShortfall`]). Hence [`Self::Undecidable`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OutputLocation {
     /// The DLL to fold.
@@ -7636,10 +7685,10 @@ mod tests {
     /// A `bin` tree we cannot enumerate is **unread**, not unbuilt.
     ///
     /// The locator answers `None` for several unrelated reasons, and reading
-    /// that single `None` as "not built" would put an unreadable reference in
-    /// the one grade that leaves the env complete — the same collapse of
-    /// distinct causes into one absence that the edge conservation exists to
-    /// prevent, one layer down.
+    /// that single `None` as "not built" would tell the user to build a
+    /// reference no build makes readable — the same collapse of distinct
+    /// causes into one absence that the edge conservation exists to prevent,
+    /// one layer down.
     #[test]
     fn an_unreadable_bin_tree_is_unread_not_unbuilt() {
         let tmp = TempDir::new().unwrap();
@@ -7743,8 +7792,9 @@ mod tests {
         }
     }
 
-    /// The grades themselves, since only [`ReferenceOutcome::Unread`] makes the
-    /// env incomplete and confusing two of them is a soundness change.
+    /// The grades themselves: an unbuilt reference and an unreadable one each
+    /// make the env incomplete, a resolved one does not, and which of the
+    /// first two it is decides what the user is told ([`ReferenceShortfall`]).
     #[test]
     fn an_unbuilt_reference_grades_apart_from_an_unreadable_one() {
         let tmp = TempDir::new().unwrap();
@@ -7759,8 +7809,8 @@ mod tests {
             ),
             ReferenceOutcome::Resolved(_)
         ));
-        // A trustworthy name and TFM, but nobody has built it: the one grade
-        // that leaves the env complete.
+        // A trustworthy name and TFM, but nobody has built it: the grade the
+        // user clears by building.
         assert_eq!(
             fsharp_ref_outcome(
                 &[ref_target(
@@ -7869,15 +7919,16 @@ mod tests {
         );
     }
 
-    /// The behavioural claim: an `Unread` reference marks the env's identity set
-    /// incomplete — so the seal fires and every assembly reading defers — while
-    /// an unbuilt one leaves it complete.
+    /// The behavioural claim: an `Unread` reference and an unbuilt one each
+    /// mark the env's identity set incomplete, so the seal fires and every
+    /// assembly reading defers, and the env's shortfall says which it was.
     ///
-    /// Driven through `ReferenceSet` rather than `build_assembly_env`, which
-    /// would need a restored project and a live sidecar; the mark is a pure
-    /// function of the outcomes, and this pins that function.
+    /// Driven through `ReferenceSet` and [`build_env`] rather than
+    /// `build_assembly_env`, which would need a restored project and a live
+    /// sidecar; the marks are a pure function of the outcomes, and this pins
+    /// that function over each combination of the two grades.
     #[test]
-    fn only_an_unread_reference_makes_the_identity_set_incomplete() {
+    fn an_unread_or_unbuilt_reference_makes_the_identity_set_incomplete() {
         let edge = |project: &str, outcome| ReferenceEdge {
             project: PathBuf::from(project),
             outcome,
@@ -7913,9 +7964,7 @@ mod tests {
             "an unread reference must be reported even alongside an unbuilt one"
         );
 
-        // The env inputs carry both: an unbuilt reference leaves the env
-        // complete but marks it for the extension gate
-        // (`AssemblyEnv::mark_references_not_built`, in `build_env`).
+        // The env inputs carry both grades apart.
         let inputs = EnvInputs::of(&unbuilt);
         assert!(inputs.not_built && !inputs.incomplete, "{inputs:?}");
         let inputs = EnvInputs::of(&unread);
@@ -7926,6 +7975,46 @@ mod tests {
         assert_eq!(declined.unread().count(), 0);
         assert_eq!(declined.not_built().count(), 0);
         assert!(!EnvInputs::of(&declined).not_built);
+
+        // Every combination of the two grades, built: either marks the
+        // identity set incomplete, and the extension gate then answers for
+        // a name nothing declares (the missing assembly may declare it); the
+        // cause names each grade that holds; and with neither the env is
+        // complete.
+        for (incomplete, not_built, shortfall) in [
+            (false, false, None),
+            (false, true, Some(ReferenceShortfall::NotBuilt)),
+            (true, false, Some(ReferenceShortfall::Unread)),
+            (true, true, Some(ReferenceShortfall::UnreadAndNotBuilt)),
+        ] {
+            let inputs = EnvInputs {
+                dlls: Vec::new(),
+                incomplete,
+                not_built,
+            };
+            let (env, got, kept) = build_env(
+                &inputs,
+                &AssemblyCache::disabled(),
+                &borzoi_msbuild::observed::Observer::new(),
+            );
+            assert_eq!(got, shortfall, "{inputs:?}");
+            assert_eq!(
+                env.identities_incomplete(),
+                shortfall.is_some(),
+                "{inputs:?}"
+            );
+            assert_eq!(
+                borzoi_sema::test_support::extension_named_in_namespace(
+                    &env,
+                    &[],
+                    "NoAssemblyDeclaresThis",
+                    false
+                ),
+                shortfall.is_some(),
+                "{inputs:?}"
+            );
+            assert!(kept.is_empty());
+        }
 
         // What the graph already knows is missing it still says, whichever
         // kind: a node whose list was suppressed (in one TFM of an unseeded

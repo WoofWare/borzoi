@@ -24,6 +24,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use borzoi_msbuild::observed::{Observer, host_fs};
+use borzoi_msbuild::test_support::install_host_sdk_dir;
 use borzoi_msbuild::{SdkPathEntry, parse_global_json, running_sdk_dir};
 use borzoi_oracle_harness::BoundedCommand;
 
@@ -60,9 +61,7 @@ fn write_root(root: &Path, versions: Option<&[&str]>) {
     };
     std::fs::create_dir_all(root.join("sdk")).unwrap();
     for version in versions {
-        let dir = root.join("sdk").join(version);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+        install_host_sdk_dir(&root.join("sdk").join(version));
     }
 }
 

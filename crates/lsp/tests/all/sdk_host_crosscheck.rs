@@ -28,7 +28,9 @@ use proptest::strategy::ValueTree;
 use proptest::test_runner::TestRunner;
 
 use crate::common::host_fs;
-use crate::common::hostfxr::{helper, host, hostfxr_path, real_hostfxr, stand_in};
+use crate::common::hostfxr::{
+    helper, host, host_fxr, hostfxr_path, own_launcher, real_hostfxr, stand_in,
+};
 
 /// `path` gone, whatever it is (a link is removed, not followed).
 fn remove(path: &Path) {
@@ -40,13 +42,14 @@ fn remove(path: &Path) {
 }
 
 /// An SDK directory named `version` under `sdk`: its `dotnet.dll`, which
-/// hostfxr requires, and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
+/// hostfxr requires, and `MSBuild.dll`, the entry assemblies a build starts
+/// from, and `Microsoft.NET.Sdk`'s `Sdk.props` and `Sdk.targets`,
 /// the props naming the directory's real path in `SdkDir`.
 fn sdk_dir(sdk: &Path, version: &str) {
     let dir = sdk.join(version);
     let props = dir.join("Sdks/Microsoft.NET.Sdk/Sdk");
     std::fs::create_dir_all(&props).unwrap();
-    std::fs::write(dir.join("dotnet.dll"), "").unwrap();
+    borzoi_msbuild::test_support::install_host_sdk_dir(&dir);
     std::fs::write(props.join("Sdk.props"), "<Project />").unwrap();
     std::fs::write(props.join("Sdk.targets"), "<Project />").unwrap();
 }
@@ -167,6 +170,49 @@ const FXRS: [Fxr; 4] = [
     Fxr::None,
 ];
 
+/// What `install/dotnet`, the launcher of the host root, is. The muxer runs
+/// from the directory of its own real path, so a launcher that resolves to
+/// another install's runs that install's hostfxr and SDKs (#1620). That
+/// install is `other`, hosted alike and holding `11.0.100` alone, which no
+/// pin or `sdk.paths` root of the layout admits or holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Launcher {
+    /// A copy of the devshell's launcher, the install's own.
+    Own,
+    /// A link to `other/dotnet`.
+    LinkOut,
+    /// A link to `dotnet-real` beside it, a copy of the devshell's launcher,
+    /// which the muxer refuses to run: its real path does not name it
+    /// `dotnet`.
+    LinkRenamed,
+    /// A copy of `other/dotnet`.
+    Copy,
+    /// A hard link to `other/dotnet`.
+    HardLink,
+    /// Nothing: no launcher, whose real path cannot be read.
+    Absent,
+    /// A directory, which runs nothing.
+    Directory,
+}
+
+const LAUNCHERS: [Launcher; 7] = [
+    Launcher::Own,
+    Launcher::LinkOut,
+    Launcher::LinkRenamed,
+    Launcher::Copy,
+    Launcher::HardLink,
+    Launcher::Absent,
+    Launcher::Directory,
+];
+
+impl Launcher {
+    /// Whether it runs from the install: a regular file named `dotnet`, by
+    /// its real path, in the install's directory.
+    fn runs_from_the_install(self) -> bool {
+        matches!(self, Launcher::Own | Launcher::Copy | Launcher::HardLink)
+    }
+}
+
 /// The `global.json` levels, from the project's real directory up:
 /// `w/a/b`, `w/a`, `w`, and the scratch directory itself.
 const LEVELS: usize = 4;
@@ -183,6 +229,7 @@ struct Layout {
     /// The project directory `p` links to `w2` (pinning 9.0.100) rather
     /// than `w/a/b`.
     project_elsewhere: bool,
+    launcher: Launcher,
 }
 
 /// The slot a perturbation changes, with its new value.
@@ -194,6 +241,7 @@ enum Change {
     SdkLinked(bool),
     Fxr(Fxr),
     ProjectElsewhere(bool),
+    Launcher(Launcher),
 }
 
 impl Change {
@@ -206,7 +254,24 @@ impl Change {
             Change::SdkLinked(_) => "sdk link",
             Change::Fxr(_) => "host/fxr",
             Change::ProjectElsewhere(_) => "project link",
+            Change::Launcher(_) => "launcher",
         }
+    }
+
+    /// Whether `self` rewrites the contents of an installed SDK version in
+    /// place: an entry that is a version directory both before and after,
+    /// holding other contents. Those contents are immutable at their path
+    /// (`docs/incremental-lsp-plan.md`, D3), so the workspace confirms them
+    /// after a watch event only, which a client watching its files sends.
+    fn rewrites_an_installed_version(self, layout: &Layout) -> bool {
+        let version = |entry: Entry| {
+            matches!(
+                entry,
+                Entry::WithDll | Entry::WithoutDll | Entry::DllDirectory
+            )
+        };
+        matches!(self, Change::Entry(index, value)
+            if value != layout.entries[index] && version(value) && version(layout.entries[index]))
     }
 
     /// The change that puts `layout`'s value back in the slot `self`
@@ -219,6 +284,7 @@ impl Change {
             Change::SdkLinked(_) => Change::SdkLinked(layout.sdk_linked),
             Change::Fxr(_) => Change::Fxr(layout.fxr),
             Change::ProjectElsewhere(_) => Change::ProjectElsewhere(layout.project_elsewhere),
+            Change::Launcher(_) => Change::Launcher(layout.launcher),
         }
     }
 }
@@ -234,26 +300,35 @@ fn layout() -> impl Strategy<Value = Layout> {
         4 => Just(Fxr::One),
         1 => proptest::sample::select(&FXRS[..]),
     ];
+    let launcher = prop_oneof![
+        2 => Just(Launcher::Own),
+        1 => proptest::sample::select(&LAUNCHERS[..]),
+    ];
     (
         proptest::array::uniform4(global_json),
         proptest::array::uniform6(proptest::sample::select(&ENTRIES[..])),
         proptest::bool::weighted(0.25),
         fxr,
         proptest::bool::weighted(0.25),
+        launcher,
     )
         .prop_map(
-            |(global_json, entries, sdk_linked, fxr, project_elsewhere)| Layout {
+            |(global_json, entries, sdk_linked, fxr, project_elsewhere, launcher)| Layout {
                 global_json,
                 entries,
                 sdk_linked,
                 fxr,
                 project_elsewhere,
+                launcher,
             },
         )
 }
 
+/// The kinds of slot a [`Change`] changes, [`Change::Nothing`]'s included.
+const SLOT_KINDS: usize = 7;
+
 /// A change to one slot of `layout` (any value, its current one included),
-/// of the slot kind `kind` picks. Half the changes to a `global.json` are
+/// of the slot kind `kind` picks (modulo [`SLOT_KINDS`]). Half the changes to a `global.json` are
 /// to the one the walk finds first (where there is one), and half the
 /// changes to an entry are to the highest version that hostfxr counts, so
 /// the changes that can move the answer are drawn often; the rest are to
@@ -275,7 +350,7 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
         Some(highest) => prop_oneof![Just(highest), 0..NAMES.len()].boxed(),
         None => (0..NAMES.len()).boxed(),
     };
-    match kind % 6 {
+    match kind % SLOT_KINDS {
         0 => Just(Change::Nothing).boxed(),
         1 => (
             prop_oneof![Just(found), 0..LEVELS],
@@ -290,7 +365,10 @@ fn change(kind: usize, layout: &Layout) -> impl Strategy<Value = Change> + use<>
         4 => proptest::sample::select(&FXRS[..])
             .prop_map(Change::Fxr)
             .boxed(),
-        _ => any::<bool>().prop_map(Change::ProjectElsewhere).boxed(),
+        5 => any::<bool>().prop_map(Change::ProjectElsewhere).boxed(),
+        _ => proptest::sample::select(&LAUNCHERS[..])
+            .prop_map(Change::Launcher)
+            .boxed(),
     }
 }
 
@@ -308,6 +386,12 @@ impl Tree {
     /// The project directory as discovery is handed it: `p`, a link.
     fn project_dir(&self) -> PathBuf {
         self.scratch.join("p")
+    }
+
+    /// The other install, `other/dotnet` the launcher of [`Launcher`]'s
+    /// links and copies.
+    fn other(&self) -> PathBuf {
+        self.scratch.join("other")
     }
 
     /// The project, in [`Self::project_dir`].
@@ -349,6 +433,8 @@ impl Tree {
             r#"{"sdk":{"version":"9.0.100","rollForward":"disable"}}"#,
         )
         .unwrap();
+        host(&tree.other());
+        sdk_dir(&tree.other().join("sdk"), "11.0.100");
         sdk_dir(&s.join("alt-sdk"), "10.0.400");
         sdk_dir(&s.join("outside"), "10.0.500");
         for level in 0..LEVELS {
@@ -369,6 +455,7 @@ impl Tree {
         }
         tree.place_fxr(layout.fxr);
         tree.place_project(layout.project_elsewhere);
+        tree.place_launcher(layout.launcher);
         tree
     }
 
@@ -444,7 +531,7 @@ impl Tree {
         remove(&higher);
         match value {
             Fxr::None => remove(&own),
-            _ => host(&self.root()),
+            _ => host_fxr(&self.root()),
         }
         match value {
             Fxr::One | Fxr::None => {}
@@ -454,6 +541,28 @@ impl Tree {
                     .unwrap();
             }
             Fxr::HigherWithout => std::fs::create_dir_all(&higher).unwrap(),
+        }
+    }
+
+    fn place_launcher(&self, value: Launcher) {
+        let launcher = self.root().join("dotnet");
+        let beside = self.root().join("dotnet-real");
+        remove(&launcher);
+        remove(&beside);
+        let other = self.other().join("dotnet");
+        match value {
+            Launcher::Own => own_launcher(&launcher),
+            Launcher::LinkOut => std::os::unix::fs::symlink(&other, &launcher).unwrap(),
+            Launcher::LinkRenamed => {
+                own_launcher(&beside);
+                std::os::unix::fs::symlink("dotnet-real", &launcher).unwrap();
+            }
+            Launcher::Copy => {
+                std::fs::copy(&other, &launcher).unwrap();
+            }
+            Launcher::HardLink => std::fs::hard_link(&other, &launcher).unwrap(),
+            Launcher::Absent => {}
+            Launcher::Directory => std::fs::create_dir_all(&launcher).unwrap(),
         }
     }
 
@@ -491,6 +600,10 @@ impl Tree {
             Change::ProjectElsewhere(elsewhere) => {
                 self.place_project(elsewhere);
                 after.project_elsewhere = elsewhere;
+            }
+            Change::Launcher(value) => {
+                self.place_launcher(value);
+                after.launcher = value;
             }
         }
         after
@@ -537,6 +650,11 @@ fn verdict(resolved: &Result<PathBuf, SdkResolveError>) -> &'static str {
     match resolved {
         Ok(_) => "committed",
         Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("launcher") && reason.contains("does not run from") =>
+        {
+            "declined: launcher runs elsewhere"
+        }
+        Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("hostfxr was not seen to resolve") =>
         {
             WHY.iter()
@@ -573,19 +691,37 @@ fn base() -> Layout {
         sdk_linked: false,
         fxr: Fxr::One,
         project_elsewhere: false,
+        launcher: Launcher::Own,
     }
 }
 
-/// Layouts each of whose picks discovery must commit to: one per way the
-/// generated layouts name the SDK hostfxr resolves (the highest entry, a
-/// pin, a roll forward, a linked entry, a linked `sdk`, a linked project
-/// directory, `sdk.paths` with an SDK in the host and with none (so the
-/// pick is the listed `alt` root's), a higher `host/fxr` version). Each `global.json`
-/// lies where the walk up from the project's spelling (`p`) and the walk
-/// up from its real directory find the same one: in the project's own
-/// directory, or above both. Where the two walks find different files,
-/// discovery declines before it picks.
+/// Layouts each of whose picks discovery must commit to: [`must_commit_own`]
+/// under every [`Launcher`] that runs from the install.
 fn must_commit() -> Vec<Layout> {
+    must_commit_own()
+        .into_iter()
+        .flat_map(|layout| {
+            LAUNCHERS
+                .into_iter()
+                .filter(|launcher| launcher.runs_from_the_install())
+                .map(move |launcher| Layout {
+                    launcher,
+                    ..layout.clone()
+                })
+        })
+        .collect()
+}
+
+/// Layouts each of whose picks discovery must commit to under the install's
+/// own launcher: one per way the generated layouts name the SDK hostfxr
+/// resolves (the highest entry, a pin, a roll forward, a linked entry, a
+/// linked project directory, `sdk.paths` with an SDK in the
+/// host and with none (so the pick is the listed `alt` root's), a higher
+/// `host/fxr` version). Each `global.json` lies where the walk up from the
+/// project's spelling (`p`) and the walk up from its real directory find the
+/// same one: in the project's own directory, or above both. Where the two
+/// walks find different files, discovery declines before it picks.
+fn must_commit_own() -> Vec<Layout> {
     let with = |edit: &dyn Fn(&mut Layout)| {
         let mut layout = base();
         edit(&mut layout);
@@ -603,7 +739,6 @@ fn must_commit() -> Vec<Layout> {
             l.global_json[0] = GlobalJson::Feature100;
         }),
         with(&|l| l.entries[4] = Entry::LinkOut),
-        with(&|l| l.sdk_linked = true),
         with(&|l| {
             l.entries[0] = Entry::WithDll;
             l.project_elsewhere = true;
@@ -620,33 +755,178 @@ fn must_commit() -> Vec<Layout> {
 /// Layouts discovery must decline, each with its verdict: no `host/fxr`
 /// version at all, and a highest version with no library (the library L
 /// is that version's, whether or not it is there, as the muxer's own
-/// choice is; with none, hostfxr is not asked).
+/// choice is; with none, hostfxr is not asked); a linked `sdk`, which
+/// leaves the install for a directory with no runtime, so the host would run
+/// the build on another root's frameworks (#1295) and the model declines
+/// before hostfxr is asked; and a launcher that does not run from the
+/// install, where the install's own would commit: every [`must_commit_own`]
+/// layout with its launcher a link to the other install's, and the base with
+/// no launcher, a directory in its place, or a link to a launcher of another
+/// name beside it.
 fn must_decline() -> Vec<(Layout, &'static str)> {
+    const ELSEWHERE: &str = "declined: launcher runs elsewhere";
     let with = |fxr| Layout { fxr, ..base() };
-    vec![
+    let launcher = |launcher, layout| Layout { launcher, ..layout };
+    let mut out = vec![
         (with(Fxr::None), "declined: no hostfxr"),
         (with(Fxr::HigherWithout), "declined: no answer"),
-    ]
+        (
+            Layout {
+                sdk_linked: true,
+                ..base()
+            },
+            "declined by the model",
+        ),
+        (launcher(Launcher::Absent, base()), ELSEWHERE),
+        (launcher(Launcher::Directory, base()), ELSEWHERE),
+        (launcher(Launcher::LinkRenamed, base()), ELSEWHERE),
+    ];
+    out.extend(
+        must_commit_own()
+            .into_iter()
+            .map(|layout| (launcher(Launcher::LinkOut, layout), ELSEWHERE)),
+    );
+    out
+}
+
+/// What the host's trace or standard error says, from the start of a line,
+/// where it resolves no SDK: no SDK installed or admitted at all, or none a
+/// pin admits.
+const NO_SDK: [&str; 2] = [
+    "The command could not be loaded, possibly because:",
+    "A compatible .NET SDK was not found.",
+];
+
+/// The SDK directory the install's launcher, `install/dotnet`, resolves
+/// when run in the project's real directory, as a build is started there:
+/// `dotnet --version`, whose SDK the host's trace names before it runs it
+/// (the layouts' SDKs cannot run, so only the trace counts), by its real
+/// path. `Ok(None)` where the host says it resolved none, and `Err` with
+/// what it says where it says neither: a launcher that refuses to run.
+fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
+    let trace = tree.scratch.join("host-trace.txt");
+    let mut cmd = std::process::Command::new(tree.root().join("dotnet"));
+    cmd.current_dir(host_fs::canonicalize(tree.project_dir()).unwrap())
+        .env_clear()
+        .envs(std::env::vars_os().filter(|(name, _)| {
+            ["PATH", "HOME", "TMPDIR"]
+                .iter()
+                .any(|kept| name.as_os_str() == *kept)
+        }))
+        .env("COREHOST_TRACE", "1")
+        .env("COREHOST_TRACEFILE", &trace)
+        .arg("--version");
+    let output = borzoi_spawn::BoundedCommand::new(cmd)
+        .timeout(std::time::Duration::from_secs(120))
+        .run()
+        .expect("dotnet --version finishes before its deadline");
+    let text = host_fs::read_to_string(&trace).expect("the host writes its trace");
+    std::fs::remove_file(&trace).unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let outcome = text
+        .lines()
+        .chain(stderr.lines())
+        .find(|line| {
+            line.starts_with("SDK path resolved to [")
+                || NO_SDK.iter().any(|marker| line.starts_with(marker))
+        })
+        .ok_or_else(|| format!("{text}\nstandard error:\n{stderr}"))?;
+    Ok(outcome
+        .strip_prefix("SDK path resolved to [")
+        .and_then(|rest| rest.strip_suffix(']'))
+        .map(|dir| host_fs::canonicalize(dir).unwrap()))
+}
+
+/// What the other install's launcher resolves for the project of `layout`, by
+/// the layout alone: `other/sdk/11.0.100`, its one SDK, unless the
+/// `global.json` the host finds first from the project's real directory pins
+/// a version that admits no 11.0 SDK (the project in `w2`, pinning 9.0.100,
+/// or a 10.0 pin or roll forward), when it resolves none. An `sdk.paths`
+/// file lists `$host$` first, which is the other install for its launcher.
+/// For the closed set the link-out pins hold to it: a `global.json` of any
+/// other kind panics.
+fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
+    let found = if layout.project_elsewhere {
+        GlobalJson::Pin100
+    } else {
+        layout
+            .global_json
+            .iter()
+            .copied()
+            .find(|value| *value != GlobalJson::Absent)
+            .unwrap_or(GlobalJson::Absent)
+    };
+    match found {
+        GlobalJson::Pin100 | GlobalJson::Pin101 | GlobalJson::Feature100 => None,
+        GlobalJson::Absent | GlobalJson::Empty | GlobalJson::Paths => {
+            Some(host_fs::canonicalize(tree.other().join("sdk/11.0.100")).unwrap())
+        }
+        other => panic!("{layout:?}: no expectation for a global.json that is {other:?}"),
+    }
 }
 
 /// Certain implies exact at the commit site: over drawn layouts, the
 /// [`must_commit`] ones and the [`must_decline`] ones, every SDK discovery
 /// commits to is the directory hostfxr, asked afresh about the project
 /// directory's real path, resolves: a success naming that directory alone,
-/// spelt through the real path of its root's `sdk`. Every [`must_commit`]
-/// layout commits and every [`must_decline`] one declines with its pinned
-/// verdict, so the property is held neither vacuously by declines nor by
-/// commits alone; the drawn layouts' verdicts are printed.
+/// spelt through the real path of its root's `sdk`; and it is the directory
+/// the install's launcher resolves when run there
+/// ([`the_launcher_resolves`]). Every [`must_commit`] layout commits and
+/// every [`must_decline`] one declines with its pinned verdict, so the
+/// property is held neither vacuously by declines nor by commits alone; the
+/// drawn layouts' verdicts are printed. Where a declined layout's launcher
+/// links to the other install, the launcher's trace is pinned to say exactly
+/// what the other install resolves there ([`other_install_runs`]), and that is
+/// not the directory the install's own launcher commits to, so the decline is
+/// of a pick the launcher would not run; where it links to a
+/// launcher of another name, the launcher is pinned to refuse to run.
 #[test]
 fn a_committed_pick_is_the_directory_hostfxr_resolves() {
     let asker = HostfxrAsker::new(helper().to_path_buf());
     let must = must_commit();
     let declines = must_decline();
+    // Every pin that fails, so a run names them all.
+    let mut wrong = Vec::new();
     for (layout, expected) in &declines {
         let tree = Tree::build(layout);
         let resolved = resolve(&tree.project(), &env(&tree.root(), &asker));
-        assert_eq!(verdict(&resolved), *expected, "{layout:?}: {resolved:?}");
+        if verdict(&resolved) != *expected {
+            wrong.push(format!("{layout:?}: {resolved:?}, not {expected}"));
+        }
+        match layout.launcher {
+            Launcher::LinkOut => {
+                let runs = the_launcher_resolves(&tree);
+                assert_eq!(
+                    runs,
+                    Ok(other_install_runs(&tree, layout)),
+                    "{layout:?}: the linked launcher does not run the other install"
+                );
+                tree.place_launcher(Launcher::Own);
+                let own = resolve(&tree.project(), &env(&tree.root(), &asker)).unwrap_or_else(
+                    |failure| panic!("{layout:?} under its own launcher: {failure:?}"),
+                );
+                assert_ne!(
+                    runs,
+                    Ok(Some(host_fs::canonicalize(&own).unwrap())),
+                    "{layout:?}: the linked launcher runs the install's own pick"
+                );
+            }
+            Launcher::LinkRenamed => {
+                let runs = the_launcher_resolves(&tree);
+                assert!(
+                    runs.as_ref().is_err_and(|says| says.contains("renamed")),
+                    "{layout:?}: a launcher of another name runs: {runs:?}"
+                );
+            }
+            _ => {}
+        }
     }
+    assert!(
+        wrong.is_empty(),
+        "{} must-decline layouts do not decline as pinned:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
     let mut census = BTreeMap::<&str, usize>::new();
     for (index, layout) in must.iter().chain(&drawn_layouts(80)).enumerate() {
         let tree = Tree::build(layout);
@@ -667,6 +947,12 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             (answer.returned, resolved_dirs(&answer)),
             (0, vec![expected.as_os_str().as_encoded_bytes()]),
             "{layout:?}: discovery committed to {}",
+            committed.display()
+        );
+        assert_eq!(
+            the_launcher_resolves(&tree),
+            Ok(Some(host_fs::canonicalize(&committed).unwrap())),
+            "{layout:?}: discovery committed to {}, which the install's launcher does not run",
             committed.display()
         );
     }
@@ -914,29 +1200,49 @@ fn fresh_pick(env: &SdkDiscoveryEnv, project: &Path) -> Option<PathBuf> {
     served_pick(&mut fresh, project)
 }
 
-/// A step of a perturbation sequence: a change drawn for the layout, or the
-/// undoing of an earlier step's change, which puts a slot back as it was.
-fn sequence(runner: &mut TestRunner, start: &Layout, steps: usize) -> Vec<Change> {
+/// A step of a perturbation sequence.
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    /// A change drawn for the layout the steps before it left.
+    Drawn(Change),
+    /// The undoing of an earlier step's change, which puts its slot back as
+    /// it was before that step.
+    Undo(Change),
+}
+
+impl Step {
+    fn change(self) -> Change {
+        match self {
+            Step::Drawn(change) | Step::Undo(change) => change,
+        }
+    }
+}
+
+/// `passes` passes over the [`SLOT_KINDS`], each slot's change drawn
+/// ([`change`]) for the layout the steps before it left, and after each
+/// drawn step, one time in three, the undoing of an earlier step inserted
+/// beside it (an ABA). An undo is a step of its own, so every pass draws
+/// every slot.
+fn sequence(runner: &mut TestRunner, start: &Layout, passes: usize) -> Vec<Step> {
     let mut layout = start.clone();
     let mut done: Vec<(Change, Layout)> = Vec::new();
-    let mut changes = Vec::new();
-    for step in 0..steps {
-        let mut draw = |below: usize| (0..below).new_tree(runner).unwrap().current();
-        let undo = !done.is_empty() && draw(3) == 0;
-        let next = if undo {
-            let (earlier, before) = &done[draw(done.len())];
-            earlier.undo(before)
-        } else {
-            change(step + 1, &layout)
-                .new_tree(runner)
-                .unwrap()
-                .current()
-        };
-        done.push((next, layout.clone()));
-        layout = apply_to(&layout, next);
-        changes.push(next);
+    let mut steps = Vec::new();
+    let mut take = |step: Step, layout: &mut Layout, done: &mut Vec<(Change, Layout)>| {
+        done.push((step.change(), layout.clone()));
+        *layout = apply_to(layout, step.change());
+        steps.push(step);
+    };
+    for kind in (0..passes).flat_map(|_| 1..=SLOT_KINDS) {
+        let drawn = change(kind, &layout).new_tree(runner).unwrap().current();
+        take(Step::Drawn(drawn), &mut layout, &mut done);
+        if (0..3usize).new_tree(runner).unwrap().current() == 0 {
+            let which = (0..done.len()).new_tree(runner).unwrap().current();
+            let (earlier, before) = &done[which];
+            let undo = earlier.undo(before);
+            take(Step::Undo(undo), &mut layout, &mut done);
+        }
     }
-    changes
+    steps
 }
 
 /// The layout `change` leaves `layout` as, without a tree.
@@ -949,31 +1255,56 @@ fn apply_to(layout: &Layout, change: Change) -> Layout {
         Change::SdkLinked(linked) => after.sdk_linked = linked,
         Change::Fxr(value) => after.fxr = value,
         Change::ProjectElsewhere(elsewhere) => after.project_elsewhere = elsewhere,
+        Change::Launcher(value) => after.launcher = value,
     }
     after
 }
 
 /// Incremental equals fresh over generated installs: for drawn layouts
-/// (the [`must_commit`] ones first), each perturbed in a sequence of steps
+/// (the [`must_commit_own`] ones first), each perturbed in a sequence of steps
 /// that changes slots and puts earlier ones back (an ABA), a long-lived
 /// workspace serves after each step, in a generation, the pick a fresh
 /// workspace serves over the same disk. The census counts the steps whose
 /// pick moved, so the sequences are not held vacuously by a pick that never
-/// does.
+/// does (the launcher's moves are held by
+/// [`a_launcher_swapped_between_generations_moves_the_served_pick`]). A
+/// sequence is two passes over the [`SLOT_KINDS`] ([`sequence`]), and each
+/// start asserts that every slot was drawn twice, the second time from the
+/// state the other slots' changes left. A step that rewrites an
+/// installed version's contents in place is followed by a structural watch
+/// event, as a watching client sends one
+/// ([`Change::rewrites_an_installed_version`]); every other step has none.
 #[test]
 fn incremental_equals_fresh_over_generated_perturbations() {
     let asker = HostfxrAsker::new(helper().to_path_buf());
     let mut runner = TestRunner::deterministic();
     let mut moved = BTreeMap::<&str, (usize, usize)>::new();
-    for start in must_commit().iter().chain(&drawn_layouts(16)) {
+    let mut events = 0;
+    for start in must_commit_own().iter().chain(&drawn_layouts(16)) {
         let tree = Tree::build(start);
         let env = env(&tree.root(), &asker);
         let mut long_lived = crate::common::workspace(env.clone());
         let mut layout = start.clone();
         let mut served = in_a_generation(&mut long_lived, &tree.project());
         assert_eq!(served, fresh_pick(&env, &tree.project()), "{start:?}");
-        for change in sequence(&mut runner, start, 6) {
+        let steps = sequence(&mut runner, start, 2);
+        let mut drawn = BTreeMap::<&str, usize>::new();
+        for step in &steps {
+            if let Step::Drawn(change) = step {
+                *drawn.entry(change.slot()).or_default() += 1;
+            }
+        }
+        assert!(
+            drawn.len() == SLOT_KINDS && drawn.values().all(|count| *count == 2),
+            "{start:?}: a sequence draws every slot twice, not {drawn:?}"
+        );
+        for change in steps.into_iter().map(Step::change) {
+            let rewrites = change.rewrites_an_installed_version(&layout);
             layout = tree.apply(&layout, change);
+            if rewrites {
+                long_lived.note_structural_event();
+                events += 1;
+            }
             let now = in_a_generation(&mut long_lived, &tree.project());
             let fresh = fresh_pick(&env, &tree.project());
             assert_eq!(
@@ -987,7 +1318,14 @@ fn incremental_equals_fresh_over_generated_perturbations() {
             served = now;
         }
     }
-    eprintln!("steps per slot, and those whose pick moved: {moved:?}");
+    eprintln!(
+        "steps per slot, and those whose pick moved: {moved:?}; steps followed by a watch \
+         event: {events}"
+    );
+    // A launcher is drawn after most other slots in a pass, so it seldom
+    // finds a layout that still commits; that a launcher swap moves the pick
+    // is held from every committing layout by
+    // `a_launcher_swapped_between_generations_moves_the_served_pick`.
     for slot in [
         "global.json",
         "sdk entry",
@@ -999,6 +1337,51 @@ fn incremental_equals_fresh_over_generated_perturbations() {
             moved.get(slot).is_some_and(|(_, moved)| *moved > 0),
             "no change to the {slot} moved the pick: {moved:?}"
         );
+    }
+}
+
+/// Incremental equals fresh across every launcher swap: from each
+/// [`must_commit_own`] layout, a long-lived workspace serves its pick, then,
+/// with the launcher swapped for each other [`Launcher`] in turn and back
+/// (`Own → X → Own`), serves after each step the pick a fresh workspace
+/// does: the pick itself under a launcher that runs from the install, and
+/// none under one that does not. So a cached evaluation sees a launcher that
+/// starts or stops running from the install, a link to the other install's
+/// among them, and the swap back.
+#[test]
+fn a_launcher_swapped_between_generations_moves_the_served_pick() {
+    let asker = HostfxrAsker::new(helper().to_path_buf());
+    for start in must_commit_own() {
+        let tree = Tree::build(&start);
+        let env = env(&tree.root(), &asker);
+        let mut long_lived = crate::common::workspace(env.clone());
+        let own = in_a_generation(&mut long_lived, &tree.project());
+        assert!(own.is_some(), "{start:?} commits under its own launcher");
+        for launcher in LAUNCHERS
+            .into_iter()
+            .filter(|launcher| *launcher != Launcher::Own)
+        {
+            for (step, expected) in [
+                (
+                    launcher,
+                    launcher
+                        .runs_from_the_install()
+                        .then(|| own.clone())
+                        .flatten(),
+                ),
+                (Launcher::Own, own.clone()),
+            ] {
+                tree.place_launcher(step);
+                let now = in_a_generation(&mut long_lived, &tree.project());
+                let fresh = fresh_pick(&env, &tree.project());
+                assert_eq!(
+                    (&now, &fresh),
+                    (&expected, &expected),
+                    "{start:?}, the launcher swapped to {step:?} on the way through {launcher:?}: \
+                     the long-lived workspace serves {now:?}, a fresh one {fresh:?}"
+                );
+            }
+        }
     }
 }
 

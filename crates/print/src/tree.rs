@@ -202,6 +202,16 @@ impl<V: Version> ModuleBody<V> {
 /// `CompilationRepresentation(ModuleSuffix)`. Two modules clash by name too.
 /// A module abbreviation and a union case claim nothing.
 ///
+/// A `let _` binds nothing, but F# gives a recursive one a value, which it
+/// names itself: one in a `let rec` group, or anywhere in a recursive module
+/// or namespace, a module nested in one included. `CompiledName` renames
+/// that value, which then clashes with a value of that name in its list. A
+/// list cannot see whether a module or namespace around it is recursive, so
+/// a `_` binding counts as a value wherever it stands, claiming no name of
+/// its own and each name an attribute may give it
+/// ([`DeclRefusal::WildcardMayClaimValue`]). That refuses a `let _` that is
+/// not recursive, whose attribute names nothing (#1658).
+///
 /// Where what a declaration claims depends on what the tree cannot see, it
 /// counts as claiming every name it may, and the refusal says so
 /// ([`DeclRefusal::MayDuplicateValue`], [`DeclRefusal::MayDuplicateEntity`]):
@@ -291,11 +301,12 @@ enum Sure {
     Certain,
 }
 
-/// One value a declaration binds: how surely it binds one, and the names it
-/// claims beside its own, each with how surely.
+/// One value a declaration binds: its own name, how surely it binds one,
+/// and the names it claims beside its own, each with how surely. A `_`
+/// binding's value has no name of its own that another value can take.
 #[derive(Debug, Clone)]
 struct ValueClaims {
-    name: ValueName,
+    name: Option<ValueName>,
     binds: Sure,
     derived: Vec<(String, Sure)>,
 }
@@ -380,16 +391,17 @@ impl Claims {
         let mut out = None;
         let mut hit = |s: Option<Sure>| out = out.max(s);
         match &v.name {
-            ValueName::Ident(i) => {
+            Some(ValueName::Ident(i)) => {
                 hit(self.idents.get(i.as_str()).copied());
                 hit(self.derived.get(i.as_str()).copied());
             }
-            ValueName::Operator(o) => {
+            Some(ValueName::Operator(o)) => {
                 hit(self.operators.get(o).copied());
                 if self.op_prefixed {
                     hit(Some(Sure::May));
                 }
             }
+            None => {}
         }
         for (n, sure) in &v.derived {
             hit(self.idents.get(n).map(|s| (*s).min(*sure)));
@@ -402,8 +414,9 @@ impl Claims {
 
     fn add_value(&mut self, v: &ValueClaims) {
         match &v.name {
-            ValueName::Ident(i) => raise(&mut self.idents, i.as_str().to_owned(), v.binds),
-            ValueName::Operator(o) => raise(&mut self.operators, o.clone(), v.binds),
+            Some(ValueName::Ident(i)) => raise(&mut self.idents, i.as_str().to_owned(), v.binds),
+            Some(ValueName::Operator(o)) => raise(&mut self.operators, o.clone(), v.binds),
+            None => {}
         }
         for (n, sure) in &v.derived {
             raise(&mut self.derived, n.clone(), (*sure).min(v.binds));
@@ -517,9 +530,10 @@ impl Claims {
         let mut own = Claims::default();
         for v in values {
             let sure = self.value_clash(v).max(own.value_clash(v));
-            note(sure, &|s| match s {
-                Sure::Certain => DeclRefusal::DuplicateValue(v.name.clone()),
-                Sure::May => DeclRefusal::MayDuplicateValue(v.name.clone()),
+            note(sure, &|s| match (&v.name, s) {
+                (Some(name), Sure::Certain) => DeclRefusal::DuplicateValue(name.clone()),
+                (Some(name), Sure::May) => DeclRefusal::MayDuplicateValue(name.clone()),
+                (None, _) => DeclRefusal::WildcardMayClaimValue,
             });
             own.add_value(v);
         }
@@ -760,7 +774,7 @@ impl<V: Version> Binding<V> {
                     }
                 }
                 out.push(ValueClaims {
-                    name: name.clone(),
+                    name: Some(name.clone()),
                     binds: Sure::Certain,
                     derived,
                 });
@@ -768,12 +782,22 @@ impl<V: Version> Binding<V> {
             BindingHead::Function { name, .. } => {
                 value_spelling(name)?;
                 out.push(ValueClaims {
-                    name: name.clone(),
+                    name: Some(name.clone()),
                     binds: Sure::Certain,
                     derived: renamed().collect(),
                 });
             }
             BindingHead::Pattern(p) => {
+                // F# gives a recursive `_` binding a value, which an
+                // attribute may rename; the binding cannot see whether a
+                // module around it makes it recursive.
+                if matches!(p.pat(), Pat::Wildcard) && !attributes.is_empty() {
+                    out.push(ValueClaims {
+                        name: None,
+                        binds: Sure::May,
+                        derived: renamed().collect(),
+                    });
+                }
                 let mut names: Vec<Ident> = Vec::new();
                 p.pat().names(&mut names);
                 let mut seen = HashSet::new();
@@ -783,7 +807,7 @@ impl<V: Version> Binding<V> {
                         Spelling::Quoted => None,
                     };
                     out.push(ValueClaims {
-                        name: ValueName::Ident(n),
+                        name: Some(ValueName::Ident(n)),
                         binds: Sure::May,
                         derived: getter.into_iter().chain(renamed()).collect(),
                     });
@@ -992,18 +1016,29 @@ pub struct Binding<V: Version> {
 }
 
 impl<V: Version> Binding<V> {
-    /// The binding, or why F#'s checker refuses it.
+    /// The binding, or why not and its parts back if F#'s checker refuses
+    /// it.
+    #[allow(clippy::type_complexity)]
     pub fn new(
         attributes: Vec<Attribute<V>>,
         is_inline: bool,
         head: BindingHead<V>,
         body: Expr<V>,
-    ) -> Result<Self, DeclRefusal> {
+    ) -> Result<
+        Self,
+        (
+            DeclRefusal,
+            Box<(Vec<Attribute<V>>, bool, BindingHead<V>, Expr<V>)>,
+        ),
+    > {
         if let BindingHead::Pattern(p) = &head
             && may_bind_several(p.pat())
             && may_be_compiled_name(&attributes)
         {
-            return Err(DeclRefusal::RenamesSeveralValues);
+            return Err((
+                DeclRefusal::RenamesSeveralValues,
+                Box::new((attributes, is_inline, head, body)),
+            ));
         }
         Ok(Binding {
             attributes,
@@ -1110,6 +1145,13 @@ pub enum DeclRefusal {
     /// what the tree cannot see, such as what an attribute names or whether a
     /// pattern's name binds ([`ModuleDecls`]).
     MayDuplicateValue(ValueName),
+    /// A `_` binding is marked by an attribute that may be `CompiledName`
+    /// naming a value before it in the list, or beside it in its
+    /// declaration. F# gives a recursive `_` binding a value, which the
+    /// attribute renames, and refuses two values of one name (FS0037); the
+    /// tree cannot see whether the binding is recursive, nor what the
+    /// attribute is ([`ModuleDecls`]).
+    WildcardMayClaimValue,
     /// Two entities of one list (types, exceptions or modules) claim this
     /// name, which F#'s checker refuses (FS0037) ([`ModuleDecls`]).
     DuplicateEntity(String),
@@ -2113,37 +2155,54 @@ impl<V: Version> Pat<V> {
     /// Adds every single name in `self` to `out`: each binds a variable unless
     /// it resolves to a union case, an active pattern or a literal, which
     /// only name resolution can tell.
+    ///
+    /// The walk keeps its own stack of what is left to read, as
+    /// [`bound_apart`] does, so the stack it needs does not grow with the
+    /// pattern's depth.
     fn names(&self, out: &mut Vec<Ident>) {
-        match self {
-            Pat::Name(path) => {
-                if let [only] = path.segments() {
-                    out.push(only.clone());
+        /// What is left to read, the next on top.
+        enum Left<'a, V: Version> {
+            Pat(&'a Pat<V>),
+            Alias(&'a VarName),
+        }
+        let mut left = vec![Left::Pat(self)];
+        while let Some(next) = left.pop() {
+            let pat = match next {
+                Left::Pat(pat) => pat,
+                Left::Alias(alias) => {
+                    out.push(alias.ident().clone());
+                    continue;
+                }
+            };
+            match pat {
+                Pat::Name(path) => {
+                    if let [only] = path.segments() {
+                        out.push(only.clone());
+                    }
+                }
+                Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+                Pat::Ctor { exprs, last, .. } => {
+                    left.push(Left::Pat(last));
+                    left.extend(exprs.iter().rev().map(|e| Left::Pat(e.pat())));
+                }
+                Pat::Tuple(ps) | Pat::Ands(ps) => {
+                    left.extend(ps.as_slice().iter().rev().map(Left::Pat));
+                }
+                Pat::List(ps) | Pat::Array(ps) => left.extend(ps.iter().rev().map(Left::Pat)),
+                Pat::Cons { head, tail } => left.extend([Left::Pat(tail), Left::Pat(head)]),
+                Pat::Typed { pat, .. } => left.push(Left::Pat(pat)),
+                Pat::As { pat, alias } => {
+                    left.push(match alias {
+                        AsAlias::Var(v) => Left::Alias(v),
+                        AsAlias::Pat(a) => Left::Pat(a.pat()),
+                    });
+                    left.push(Left::Pat(pat));
+                }
+                Pat::Or(l, r) => left.extend([Left::Pat(r), Left::Pat(l)]),
+                Pat::Record(fields) => {
+                    left.extend(fields.as_slice().iter().rev().map(|(_, p)| Left::Pat(p)));
                 }
             }
-            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-            Pat::Ctor { exprs, last, .. } => {
-                exprs.iter().for_each(|e| e.pat().names(out));
-                last.names(out);
-            }
-            Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|p| p.names(out)),
-            Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|p| p.names(out)),
-            Pat::Cons { head, tail } => {
-                head.names(out);
-                tail.names(out);
-            }
-            Pat::Typed { pat, .. } => pat.names(out),
-            Pat::As { pat, alias } => {
-                pat.names(out);
-                match alias {
-                    AsAlias::Var(v) => out.push(v.ident().clone()),
-                    AsAlias::Pat(a) => a.pat().names(out),
-                }
-            }
-            Pat::Or(l, r) => {
-                l.names(out);
-                r.names(out);
-            }
-            Pat::Record(fields) => fields.as_slice().iter().for_each(|(_, p)| p.names(out)),
         }
     }
 
@@ -2184,19 +2243,52 @@ impl<V: Version> Pat<V> {
 
 /// An argument a constructor pattern takes before its last, `e` in `A e p`:
 /// an active pattern's, which F# reads as an expression written in a
-/// pattern's syntax.
+/// pattern's syntax. [`ExprArg::new`] refuses a pattern F# does not read as
+/// one (FS0723), and reads no scope to do so: of everything the name of a
+/// constructor pattern of two arguments or more is known to resolve to, F#
+/// accepts only an active pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExprArg<V: Version>(Pat<V>);
 
 impl<V: Version> ExprArg<V> {
-    /// `pat` as an argument before the last.
-    pub fn new(pat: Pat<V>) -> Self {
-        ExprArg(pat)
+    /// `pat` as an argument before the last, or `pat` back if F# does not
+    /// read it as an expression.
+    pub fn new(pat: Pat<V>) -> Result<Self, Box<Pat<V>>> {
+        if reads_as_expression(&pat) {
+            Ok(ExprArg(pat))
+        } else {
+            Err(Box::new(pat))
+        }
     }
 
     /// The argument, in the pattern's syntax it is written in.
     pub fn pat(&self) -> &Pat<V> {
         &self.0
+    }
+}
+
+/// Whether F# reads `pat` as an expression where an active pattern takes
+/// one. FCS parses the argument as a pattern and converts it
+/// (`ConvSynPatToSynExpr`): a name, a constant and `null` are each an
+/// expression; a tuple, a list, an array and a type annotation are one of
+/// their parts, each converted; a constructor applied to arguments is an
+/// application of them all, the last included; and every other pattern is
+/// refused.
+fn reads_as_expression<V: Version>(pat: &Pat<V>) -> bool {
+    match pat {
+        Pat::Name(_) | Pat::Const(_) | Pat::Null => true,
+        Pat::Tuple(ps) => ps.as_slice().iter().all(reads_as_expression),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().all(reads_as_expression),
+        Pat::Typed { pat, .. } => reads_as_expression(pat),
+        // The arguments before the last are read so already.
+        Pat::Ctor { last, .. } => reads_as_expression(last),
+        Pat::Wildcard
+        | Pat::Cons { .. }
+        | Pat::As { .. }
+        | Pat::Or(..)
+        | Pat::Ands(_)
+        | Pat::Record(_)
+        | Pat::IsInst(_) => false,
     }
 }
 
@@ -2337,61 +2429,121 @@ enum Counted {
 /// an active pattern's last argument is read as a pattern, which refuses
 /// `(Ap x | _)` though `Ap` may take `x` as an expression (#1449).
 fn bound<V: Version>(pat: &Pat<V>, counted: Counted) -> Result<Bound, Ident> {
-    let bound = |p: &Pat<V>| bound(p, counted);
-    match pat {
-        Pat::Name(path) => Ok(Bound::of(match path.segments() {
-            [only] => match counted {
-                Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
-                    HashSet::new()
-                }
-                Counted::Bound | Counted::MayBeBound => HashSet::from([only.clone()]),
-            },
-            _ => HashSet::new(),
-        })),
-        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => Ok(Bound::of(HashSet::new())),
-        // A union case or an exception takes one argument, and an active
-        // pattern's arguments before its last are expressions, which bind
-        // nothing.
-        Pat::Ctor { last, .. } => bound(last),
-        Pat::Tuple(ps) | Pat::Ands(ps) => bound_apart(ps.as_slice(), counted),
-        Pat::List(ps) | Pat::Array(ps) => bound_apart(ps, counted),
-        Pat::Cons { head, tail } => bound_apart([&**head, &**tail], counted),
-        Pat::Typed { pat, .. } => bound(pat),
-        Pat::As { pat, alias } => {
-            let alias = match alias {
-                AsAlias::Var(v) => Bound::of(HashSet::from([v.ident().clone()])),
-                AsAlias::Pat(a) => bound(a.pat())?,
-            };
-            disjoint_union(bound(pat)?, alias)
-        }
-        Pat::Or(l, r) => {
-            let (l, r) = (bound(l)?, bound(r)?);
-            let sides_differ = l.sides_differ || r.sides_differ || l.names != r.names;
-            let (mut big, small) = if l.names.len() >= r.names.len() {
-                (l.names, r.names)
-            } else {
-                (r.names, l.names)
-            };
-            big.extend(small);
-            Ok(Bound {
-                names: big,
-                sides_differ,
-            })
-        }
-        Pat::Record(fields) => bound_apart(fields.as_slice().iter().map(|(_, p)| p), counted),
+    bound_apart([pat], counted)
+}
+
+/// A step of [`bound_apart`]'s walk.
+enum BoundStep<'a, V: Version> {
+    /// Push what this pattern binds.
+    Bound(&'a Pat<V>),
+    /// Replace the two sets on top with their union, which must be disjoint.
+    Apart,
+    /// Replace the two sets on top with their union, noting whether they
+    /// differ: an or-pattern's sides, the left beneath the right.
+    Either,
+}
+
+/// Queues, to run in order, each of `pats` and its set's joining the one
+/// beneath it.
+fn queue_apart<'a, V: Version + 'a>(
+    steps: &mut Vec<BoundStep<'a, V>>,
+    pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
+) {
+    for pat in pats.into_iter().rev() {
+        steps.extend([BoundStep::Apart, BoundStep::Bound(pat)]);
     }
 }
 
 /// The names `pats` bind as `counted` reads them, sharing one set, or the
 /// first any binds twice.
+///
+/// The walk keeps its own stack of steps and of the sets they have made, so
+/// the stack it needs does not grow with a pattern's depth: a holder that
+/// runs it takes a pattern too deep for the printer's recursion, in a debug
+/// build and an optimised one (`tests/all/stack_bound.rs`).
 fn bound_apart<'a, V: Version + 'a>(
-    pats: impl IntoIterator<Item = &'a Pat<V>>,
+    pats: impl IntoIterator<Item = &'a Pat<V>, IntoIter: DoubleEndedIterator>,
     counted: Counted,
 ) -> Result<Bound, Ident> {
-    pats.into_iter()
-        .try_fold(Bound::of(HashSet::new()), |names, p| {
-            disjoint_union(names, bound(p, counted)?)
-        })
+    let none = || Bound::of(HashSet::new());
+    let mut sets = vec![none()];
+    let mut steps = Vec::new();
+    queue_apart(&mut steps, pats);
+    while let Some(step) = steps.pop() {
+        let pat = match step {
+            BoundStep::Bound(pat) => pat,
+            BoundStep::Apart | BoundStep::Either => {
+                let (Some(b), Some(a)) = (sets.pop(), sets.pop()) else {
+                    unreachable!("a joining step follows the two sets it joins")
+                };
+                sets.push(if matches!(step, BoundStep::Apart) {
+                    disjoint_union(a, b)?
+                } else {
+                    let sides_differ = a.sides_differ || b.sides_differ || a.names != b.names;
+                    let (mut big, small) = if a.names.len() >= b.names.len() {
+                        (a.names, b.names)
+                    } else {
+                        (b.names, a.names)
+                    };
+                    big.extend(small);
+                    Bound {
+                        names: big,
+                        sides_differ,
+                    }
+                });
+                continue;
+            }
+        };
+        // Each arm leaves one more set on `sets` once the steps it queues
+        // have run.
+        match pat {
+            Pat::Name(path) => sets.push(Bound::of(match path.segments() {
+                [only] => match counted {
+                    Counted::Bound if crate::names::leads_stably_uppercase(only.as_str()) => {
+                        HashSet::new()
+                    }
+                    Counted::Bound | Counted::MayBeBound => HashSet::from([only.clone()]),
+                },
+                _ => HashSet::new(),
+            })),
+            Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => sets.push(none()),
+            // A union case or an exception takes one argument, and an active
+            // pattern's arguments before its last are expressions, which bind
+            // nothing.
+            Pat::Ctor { last, .. } => steps.push(BoundStep::Bound(last)),
+            Pat::Typed { pat, .. } => steps.push(BoundStep::Bound(pat)),
+            Pat::Tuple(ps) | Pat::Ands(ps) => {
+                sets.push(none());
+                queue_apart(&mut steps, ps.as_slice());
+            }
+            Pat::List(ps) | Pat::Array(ps) => {
+                sets.push(none());
+                queue_apart(&mut steps, ps);
+            }
+            Pat::Cons { head, tail } => {
+                sets.push(none());
+                queue_apart(&mut steps, [&**head, &**tail]);
+            }
+            Pat::Record(fields) => {
+                sets.push(none());
+                queue_apart(&mut steps, fields.as_slice().iter().map(|(_, p)| p));
+            }
+            Pat::As { pat, alias } => {
+                steps.push(BoundStep::Apart);
+                steps.push(BoundStep::Bound(pat));
+                match alias {
+                    AsAlias::Var(v) => sets.push(Bound::of(HashSet::from([v.ident().clone()]))),
+                    AsAlias::Pat(a) => steps.push(BoundStep::Bound(a.pat())),
+                }
+            }
+            Pat::Or(l, r) => {
+                steps.extend([BoundStep::Either, BoundStep::Bound(r), BoundStep::Bound(l)]);
+            }
+        }
+    }
+    let [bound] = <[_; 1]>::try_from(sets)
+        .unwrap_or_else(|sets| unreachable!("{} sets are left of the walk", sets.len()));
+    Ok(bound)
 }
 
 /// Whether `pat` may bind several values, whatever is in scope: two or more

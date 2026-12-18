@@ -8867,9 +8867,11 @@ mod tests {
                                 b"<Project><PropertyGroup><DefineConstants>NEWER</DefineConstants></PropertyGroup></Project>".to_vec(),
                             ),
                             Edit::Write(newer.join("Sdk.targets"), b"<Project />".to_vec()),
-                            // The `dotnet.dll` the .NET host requires before it
-                            // counts the version.
+                            // The entry assemblies the .NET host requires
+                            // before it counts the version and a build starts
+                            // from.
                             Edit::Write(root.join("dotnet/sdk/10.0.200/dotnet.dll"), Vec::new()),
+                            Edit::Write(root.join("dotnet/sdk/10.0.200/MSBuild.dll"), Vec::new()),
                         ],
                     },
                     Perturbation {

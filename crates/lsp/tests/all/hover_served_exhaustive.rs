@@ -21,11 +21,12 @@
 //!   where no name is under the cursor: the innermost inferred expression's
 //!   type, where inference typed one
 //!   ([`innermost_inferred_type_with_range`]), its range and its text. Where
-//!   it typed none, the project's hover has nothing to say, and the handler's
-//!   own fallbacks (the cursor's file resolved alone, or why
-//!   go-to-definition finds nothing) answer, which this claim does not
-//!   cover beyond one point: no answer is inference's member record at the
-//!   cursor, which the precedence did not serve there.
+//!   it typed none, hover describes nothing: it is silent, or says why
+//!   go-to-definition finds nothing ([`EXPLANATION`]).
+//!
+//! [`judge`] is that claim at one cursor, for any implementation file a
+//! project's folds serve; `project_file_answers` puts it to projects whose
+//! env is incomplete.
 //!
 //! "Every byte" is every byte a request's cursor can be at
 //! ([`is_cursor_offset`]). Which of those cases each byte is in, and for a
@@ -41,12 +42,12 @@ use borzoi::handlers::hover::{
 };
 use borzoi::handlers::{
     ResolverVerdict, ServedBy, hover, innermost_inferred_type_with_range, resolver_verdict,
-    served_resolution_with_range, smallest_member_resolution_with_range,
+    served_resolution_with_range,
 };
 use borzoi::position::{is_cursor_offset, offset_to_position, position_to_offset};
 use borzoi::uri::UriExt as _;
-use borzoi_cst::syntax::TextRange;
-use borzoi_sema::{AssemblyEnv, DefKind, Resolution, ResolvedProject};
+use borzoi_cst::syntax::{SyntaxNode, TextRange};
+use borzoi_sema::{AssemblyEnv, DefKind, InferredFile, Resolution, ResolvedProject};
 use lsp_types::{
     Hover, HoverContents, HoverParams, MarkupKind, TextDocumentIdentifier,
     TextDocumentPositionParams, Uri, WorkDoneProgressParams,
@@ -55,9 +56,12 @@ use lsp_types::{
 use crate::common::runtime_project_state_in;
 use crate::references_served_target_exhaustive::FIXTURES;
 
+/// How every hover that says why go-to-definition finds nothing starts.
+pub(crate) const EXPLANATION: &str = "**No definition available**";
+
 /// Which case of the claim a cursor byte is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum Case {
+pub(crate) enum Case {
     /// The served answer is one hover describes: its kind, and whether
     /// inference's member record is the one served.
     Described {
@@ -203,7 +207,7 @@ fn params(uri: &Uri, text: &str, byte: usize) -> HoverParams {
 }
 
 /// A hover's Markdown and its range as bytes of `text`.
-fn read(hover: &Hover, text: &str) -> (String, (usize, usize)) {
+pub(crate) fn read(hover: &Hover, text: &str) -> (String, (usize, usize)) {
     let HoverContents::Markup(markup) = &hover.contents else {
         panic!("hover answers Markdown: {hover:?}");
     };
@@ -235,6 +239,87 @@ fn context(text: &str, byte: usize) -> &str {
     &text[start..end]
 }
 
+/// The folds over one implementation file of a project, as hover reads them
+/// for a cursor in it: the resolution and inference of the Compile prefix up
+/// to the file, and the tree of its text.
+pub(crate) struct FileFolds<'a> {
+    pub(crate) resolved: &'a ResolvedProject,
+    pub(crate) env: &'a AssemblyEnv,
+    pub(crate) inferred: &'a InferredFile,
+    pub(crate) tree: &'a SyntaxNode,
+    /// The file's place in the Compile order.
+    pub(crate) file: usize,
+    pub(crate) text: &'a str,
+}
+
+/// The claim at one cursor: which case `byte` is in, and how `hover` (a
+/// hover's Markdown and its range as bytes, as [`read`] gives them) falls
+/// short of what that case says, if it does.
+pub(crate) fn judge(
+    folds: &FileFolds<'_>,
+    byte: usize,
+    hover: Option<&(String, (usize, usize))>,
+) -> (Case, Option<String>) {
+    let resolved_file = folds.resolved.file(folds.file);
+    let served = match resolver_verdict(resolved_file, byte) {
+        ResolverVerdict::Served(range, res) => Some((range, res, false)),
+        ResolverVerdict::Undecided(undecided) => undecided
+            .with_inference(Some((folds.inferred, ())))
+            .map(|(range, res, by)| (range, res, by == ServedBy::Inference(()))),
+    };
+    assert_eq!(
+        served.map(|(range, res, _)| (range, res)),
+        served_resolution_with_range(resolved_file, Some(folds.inferred), byte),
+        "byte {byte}: the two steps are their composition"
+    );
+    let described = served
+        .and_then(|(range, res, by)| Some((range, res, by, described_kind(folds.resolved, res)?)));
+    if let Some((range, res, by_inference, kind)) = described {
+        let failure = match hover {
+            Some((head, hovered))
+                if *hovered == span(range)
+                    && names(folds.resolved, folds.env, folds.file, res, head) =>
+            {
+                None
+            }
+            _ => Some(format!(
+                "served {res:?} at {range:?}, but hover answered {hover:?}"
+            )),
+        };
+        return (Case::Described { kind, by_inference }, failure);
+    }
+    let typed = innermost_inferred_type_with_range(folds.inferred, folds.tree, byte);
+    let case = Case::Undescribed {
+        served: undescribed_kind(served.map(|(_, res, _)| res)),
+        typed: typed.is_some(),
+    };
+    let failure = match typed {
+        Some((range, ty)) => {
+            let (start, end) = span(range);
+            let value = &folds.text[start..end];
+            let ty = ty.render_fsharp(folds.env);
+            let shown = [
+                format!("`{value}` — `{ty}`"),
+                format!("`{value}` — `{ty}` literal"),
+            ];
+            match hover {
+                Some((head, hovered)) if *hovered == (start, end) && shown.contains(head) => None,
+                _ => Some(format!(
+                    "served {served:?}, so the expression typed at {range:?} is shown, but \
+                     hover answered {hover:?}"
+                )),
+            }
+        }
+        None => match hover {
+            Some((head, _)) if !head.starts_with(EXPLANATION) => Some(format!(
+                "served {served:?} and no expression is typed here, but hover answered {hover:?}"
+            )),
+            _ => None,
+        },
+    };
+    (case, failure)
+}
+
 #[test]
 fn hover_names_the_served_resolution_at_every_cursor() {
     let mut failures = Vec::new();
@@ -260,84 +345,28 @@ fn hover_names_the_served_resolution_at_every_cursor() {
                 .semantic
                 .inferred_prefix_for(&project, file, &mut state.workspace, &state.docs)
                 .expect("the fixture project resolves");
-            let resolved = fold.prefix().resolved();
-            let env = fold.prefix().env();
-            let resolved_file = resolved.file(file);
-            let inferred_file = fold
-                .inference()
-                .file(file)
-                .expect("every fixture item is inferred");
             let tree = borzoi_cst::parser::parse(text).root;
+            let folds = FileFolds {
+                resolved: fold.prefix().resolved(),
+                env: fold.prefix().env(),
+                inferred: fold
+                    .inference()
+                    .file(file)
+                    .expect("every fixture item is inferred"),
+                tree: &tree,
+                file,
+                text,
+            };
             for byte in (0..=text.len()).filter(|&byte| is_cursor_offset(text, byte)) {
-                let at = format!(
-                    "{}: {name} byte {byte} ({:?})",
-                    fixture.name,
-                    context(text, byte)
-                );
-                let served = match resolver_verdict(resolved_file, byte) {
-                    ResolverVerdict::Served(range, res) => Some((range, res, false)),
-                    ResolverVerdict::Undecided(undecided) => undecided
-                        .with_inference(Some((inferred_file, ())))
-                        .map(|(range, res, by)| (range, res, by == ServedBy::Inference(()))),
-                };
-                assert_eq!(
-                    served.map(|(range, res, _)| (range, res)),
-                    served_resolution_with_range(resolved_file, Some(inferred_file), byte),
-                    "{at}: the two steps are their composition"
-                );
                 let hover = hover::handle(&mut state, params(&uris[file], text, byte))
                     .map(|hover| read(&hover, text));
-                let described = served.and_then(|(range, res, by)| {
-                    Some((range, res, by, described_kind(resolved, res)?))
-                });
-                if let Some((range, res, by_inference, kind)) = described {
-                    *reached
-                        .entry(Case::Described { kind, by_inference })
-                        .or_default() += 1;
-                    match &hover {
-                        Some((head, hovered))
-                            if *hovered == span(range) && names(resolved, env, file, res, head) => {
-                        }
-                        _ => failures.push(format!(
-                            "{at}: served {res:?} at {range:?}, but hover answered {hover:?}"
-                        )),
-                    }
-                    continue;
-                }
-                let typed = innermost_inferred_type_with_range(inferred_file, &tree, byte);
-                *reached
-                    .entry(Case::Undescribed {
-                        served: undescribed_kind(served.map(|(_, res, _)| res)),
-                        typed: typed.is_some(),
-                    })
-                    .or_default() += 1;
-                if let Some((range, ty)) = typed {
-                    let (start, end) = span(range);
-                    let value = &text[start..end];
-                    let ty = ty.render_fsharp(env);
-                    let shown = [
-                        format!("`{value}` — `{ty}`"),
-                        format!("`{value}` — `{ty}` literal"),
-                    ];
-                    match &hover {
-                        Some((head, hovered))
-                            if *hovered == (start, end) && shown.contains(head) => {}
-                        _ => failures.push(format!(
-                            "{at}: served {served:?}, so the expression typed at {range:?} \
-                             is shown, but hover answered {hover:?}"
-                        )),
-                    }
-                    continue;
-                }
-                if let Some((member_range, member @ Resolution::Member { .. })) =
-                    smallest_member_resolution_with_range(inferred_file, byte)
-                    && served.is_none_or(|(range, res, _)| (range, res) != (member_range, member))
-                    && let Some((head, _)) = &hover
-                    && names(resolved, env, file, member, head)
-                {
+                let (case, failure) = judge(&folds, byte, hover.as_ref());
+                *reached.entry(case).or_default() += 1;
+                if let Some(failure) = failure {
                     failures.push(format!(
-                        "{at}: served {served:?}, but hover answered inference's {member:?} \
-                         at {member_range:?}: {head:?}"
+                        "{}: {name} byte {byte} ({:?}): {failure}",
+                        fixture.name,
+                        context(text, byte)
                     ));
                 }
             }

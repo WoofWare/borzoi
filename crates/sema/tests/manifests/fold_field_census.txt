@@ -1,7 +1,7 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all fold_field_census:: -- --ignored
-Contributions	survived
+Contributions	killed by resolve_incremental_diff
 DeclaresCoreAttributeAlias	killed by infer_incremental_diff
 ExportIndices	killed by resolve_incremental_diff, infer_incremental_diff
 ExtensionNames	killed by resolve_incremental_diff
@@ -10,6 +10,6 @@ OwnModuleSimpleNames	survived
 OwnTypeSimpleNames	survived
 PlacedTypes	killed by resolve_incremental_diff
 SigExports	killed by resolve_incremental_diff, infer_incremental_diff
-SigScreen	survived
+SigScreen	killed by resolve_incremental_diff
 UnplacedTypePlaces	survived
 UnplacedTypes	survived

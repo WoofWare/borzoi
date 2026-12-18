@@ -85,7 +85,87 @@ pub fn offset_of(text: &str, starts: &[usize], line: u32, column: u32) -> Option
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
+
+    /// The reference: the text walked one character at a time, a line and a
+    /// column kept as it goes. Its line starts, and the position of every byte
+    /// offset that has one: each character's start, and the end of the text.
+    /// A `\r\n` is one break, so the byte between its two characters has none.
+    fn reference(text: &str) -> (Vec<usize>, BTreeMap<usize, (u32, u32)>) {
+        let mut starts = vec![0];
+        let mut positions = BTreeMap::new();
+        let (mut line, mut column) = (0u32, 0u32);
+        let mut chars = text.char_indices().peekable();
+        while let Some((at, ch)) = chars.next() {
+            positions.insert(at, (line, column));
+            match ch {
+                '\r' if chars.peek().map(|&(_, next)| next) == Some('\n') => {
+                    chars.next();
+                    starts.push(at + 2);
+                    (line, column) = (line + 1, 0);
+                }
+                '\r' | '\n' => {
+                    starts.push(at + 1);
+                    (line, column) = (line + 1, 0);
+                }
+                _ => column += u32::try_from(ch.len_utf16()).expect("one or two units"),
+            }
+        }
+        positions.insert(text.len(), (line, column));
+        (starts, positions)
+    }
+
+    /// `line_starts`, `position_of` and `offset_of` agree with [`reference`]
+    /// on `text`: at every byte offset up to two past the end, and at every
+    /// position up to two lines past the last and two columns past the
+    /// longest line.
+    fn agrees_with_reference(text: &str) -> Result<(), String> {
+        let (want_starts, positions) = reference(text);
+        let starts = line_starts(text);
+        if starts != want_starts {
+            return Err(format!(
+                "{text:?}: line starts {starts:?}, want {want_starts:?}"
+            ));
+        }
+        for offset in 0..=text.len() + 2 {
+            let got = position_of(text, &starts, offset);
+            let want = positions.get(&offset).copied();
+            if got != want {
+                return Err(format!(
+                    "{text:?}: position_of({offset}) = {got:?}, want {want:?}"
+                ));
+            }
+        }
+        let offsets: BTreeMap<(u32, u32), usize> = positions
+            .iter()
+            .map(|(&offset, &position)| (position, offset))
+            .collect();
+        assert_eq!(
+            offsets.len(),
+            positions.len(),
+            "{text:?}: two offsets share a position"
+        );
+        let lines = u32::try_from(want_starts.len()).expect("few lines");
+        let columns = positions
+            .values()
+            .map(|&(_, column)| column)
+            .max()
+            .unwrap_or(0);
+        for line in 0..lines + 2 {
+            for column in 0..columns + 3 {
+                let got = offset_of(text, &starts, line, column);
+                let want = offsets.get(&(line, column)).copied();
+                if got != want {
+                    return Err(format!(
+                        "{text:?}: offset_of({line}, {column}) = {got:?}, want {want:?}"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn columns_count_utf16_code_units() {
@@ -116,6 +196,18 @@ mod tests {
         assert_eq!(offset_of(text, &starts, 4, 0), None);
     }
 
+    /// The texts where a break's bytes sit at the edges of the text or next to
+    /// another break: the cases the generated texts reach only by chance.
+    #[test]
+    fn breaks_at_the_edges_agree_with_the_reference() {
+        for text in [
+            "", "\r", "\n", "\r\n", "\n\r", "\r\r", "\n\n", "\r\n\r\n", "\r\r\n", "\n\r\n", "a\r",
+            "a\r\n", "\r\na", "\ra", "🦀\r\n", "\r\n🦀",
+        ] {
+            agrees_with_reference(text).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
     proptest::proptest! {
         /// Every byte that is a position comes back from its position.
         #[test]
@@ -134,6 +226,22 @@ mod tests {
                         Some(offset)
                     );
                 }
+            }
+        }
+
+        /// Every byte offset has the position the reference walk gives it, or
+        /// none where the walk gives none; every position names the byte the
+        /// walk put there, or none; and the line starts are the walk's.
+        #[test]
+        fn positions_agree_with_a_character_walk(
+            pieces in proptest::collection::vec(
+                proptest::sample::select(vec!["a", "é", "中", "🦀", "\n", "\r", "\r\n"]),
+                0..24,
+            ),
+        ) {
+            let text: String = pieces.concat();
+            if let Err(e) = agrees_with_reference(&text) {
+                return Err(proptest::test_runner::TestCaseError::fail(e));
             }
         }
     }

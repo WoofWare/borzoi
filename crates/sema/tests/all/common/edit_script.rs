@@ -13,10 +13,11 @@
 //! the exports as they were while changing what a later file reads through
 //! them — a body whose type changes (`1` to `"s"` to `fun q -> q`), a union
 //! case gaining a payload, a record made generic. Among the second kind, an
-//! abbreviation's target switches between `AutoOpenAttribute` and another
-//! attribute type ([`Decl::Abbrev`]), which changes whether a later file's
+//! abbreviation's target switches between attribute types
+//! ([`Decl::Abbrev`], [`AbbrevTarget`]), which changes whether a later file's
 //! `[<AutoOpen>]` is taken at its word, and so what the value read bare
-//! after that file's auto-open module names.
+//! after that file's auto-open module names, or whether a later file's
+//! attributed record may be a struct.
 //!
 //! A file's header form ([`Header`]) is edited too: named module, named
 //! namespace, `namespace global`, or none. A declaration-free file
@@ -31,8 +32,10 @@
 //! the Compile item right before it, rendered from the implementation's
 //! declarations so that the two agree. Its edits hide or expose a
 //! declaration, rotate the order of what it shows, add or remove blank
-//! lines before what it shows, and switch its header between the
-//! implementation's module and another one. A file may extend
+//! lines before what it shows, switch its header between the
+//! implementation's module and another one, and add or drop a trailing
+//! `open`, which changes the names the signature may expose and nothing it
+//! declares ([`Signature::trailing_open`]). A file may extend
 //! `System.String` ([`Decl::Extension`]), and edits add, remove and rename
 //! those members, or swap which of two is static, in the implementation and
 //! so in the signature, or hide and expose them in the signature alone; a
@@ -193,11 +196,15 @@ pub enum Decl {
     /// level after the module in a namespace file, so the defs of every body
     /// before it number ahead of it. Edits make it generic or `private`, which
     /// leaves its exported path as it was and changes what a later file's use
-    /// of it resolves to.
+    /// of it resolves to. With `attributed` it carries `[<CLIMutable>]`, an
+    /// attribute that is `[<Struct>]` only when an earlier file may alias
+    /// `StructAttribute` ([`AbbrevTarget::Struct`]): whether that may be so
+    /// decides whether the record keeps its name out of the unqualified slot.
     Record {
         id: u32,
         generic: bool,
         private: bool,
+        attributed: bool,
     },
     /// `type U{id} = A{id} | B{id}` — a union type plus its two constructor
     /// cases, exercising the type / qualified-case export channels. With
@@ -209,13 +216,38 @@ pub enum Decl {
     /// `id` is its identity across a rename, and what a signature hides it
     /// by (`X{id}`). The generator keeps a file's names distinct.
     Extension { id: u32, name: u32, is_static: bool },
-    /// `type T{id} = AutoOpenAttribute` with `core`, else `type T{id} =
-    /// System.ObsoleteAttribute`. With `core` the file may alias
-    /// `[<AutoOpen>]`, so no written attribute name in it or a later file is
-    /// taken at its word; edits switch the target, which leaves the type's
+    /// `type T{id} = {target}`, an abbreviation of an attribute type
+    /// ([`AbbrevTarget`]). Edits switch the target, which leaves the type's
     /// path and arity as they were.
-    Abbrev { id: u32, core: bool },
+    Abbrev { id: u32, target: AbbrevTarget },
 }
+
+/// The attribute type a [`Decl::Abbrev`] abbreviates, each of which tells a
+/// later file something different about the attributes it writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AbbrevTarget {
+    /// `System.ObsoleteAttribute`: an alias of no attribute whose written
+    /// name the resolver trusts.
+    Obsolete,
+    /// `AutoOpenAttribute`: the file may alias `[<AutoOpen>]`, so no written
+    /// attribute name in it or a later file is taken at its word.
+    AutoOpen,
+    /// `Microsoft.FSharp.Core.StructAttribute`: the file may alias
+    /// `[<Struct>]`, so any attribute in it or a later file may be one, and
+    /// an attributed record ([`Decl::Record`]) may be a struct. Written as a
+    /// qualified path, as [`Self::Obsolete`] is: a switch between the two then
+    /// changes nothing else the file contributes, where a bare
+    /// `StructAttribute` changes more, and so is never compared on the alias
+    /// alone.
+    Struct,
+}
+
+/// Every [`AbbrevTarget`], the domain an abbreviation draws its target from.
+pub const ABBREV_TARGETS: [AbbrevTarget; 3] = [
+    AbbrevTarget::Obsolete,
+    AbbrevTarget::AutoOpen,
+    AbbrevTarget::Struct,
+];
 
 impl Decl {
     /// The name a [`Signature`] hides the declaration by.
@@ -242,9 +274,11 @@ impl Decl {
             }
             Decl::Record { private: true, .. } => None,
             Decl::Record {
-                id, generic: true, ..
-            } => Some(format!("type R{id}<'a> = {{ F{id} : 'a }}\n")),
-            Decl::Record { id, .. } => Some(format!("type R{id} = {{ F{id} : int }}\n")),
+                id,
+                generic,
+                attributed,
+                ..
+            } => Some(record_text(*id, *generic, false, *attributed)),
             Decl::Union { id, payload } => {
                 let of = if *payload { " of int" } else { "" };
                 Some(format!("type U{id} = A{id}{of} | B{id}\n"))
@@ -258,17 +292,29 @@ impl Decl {
                     ext_name(*name)
                 ))
             }
-            Decl::Abbrev { id, core } => Some(abbrev_text(*id, *core)),
+            Decl::Abbrev { id, target } => Some(abbrev_text(*id, *target)),
         }
     }
 }
 
-/// The text of [`Decl::Abbrev`], unindented: the same in a signature.
-fn abbrev_text(id: u32, core: bool) -> String {
-    let target = if core {
-        "AutoOpenAttribute"
+/// The text of [`Decl::Record`], unindented: with `private` false, the same
+/// in a signature.
+fn record_text(id: u32, generic: bool, private: bool, attributed: bool) -> String {
+    let attribute = if attributed { "[<CLIMutable>]\n" } else { "" };
+    let access = if private { "private " } else { "" };
+    if generic {
+        format!("{attribute}type {access}R{id}<'a> = {{ F{id} : 'a }}\n")
     } else {
-        "System.ObsoleteAttribute"
+        format!("{attribute}type {access}R{id} = {{ F{id} : int }}\n")
+    }
+}
+
+/// The text of [`Decl::Abbrev`], unindented: the same in a signature.
+fn abbrev_text(id: u32, target: AbbrevTarget) -> String {
+    let target = match target {
+        AbbrevTarget::Obsolete => "System.ObsoleteAttribute",
+        AbbrevTarget::AutoOpen => "AutoOpenAttribute",
+        AbbrevTarget::Struct => "Microsoft.FSharp.Core.StructAttribute",
     };
     format!("type T{id} = {target}\n")
 }
@@ -364,7 +410,19 @@ pub struct Signature {
     /// Whether its header names the implementation's module, `M{uid}`; if
     /// not it is `module S{uid}`, and pairs with nothing.
     pub paired: bool,
+    /// Whether it ends with `open System.Text`, which declares and exposes
+    /// nothing but puts [`SCREENED_NAME`] among the names the signature's
+    /// screen says it may expose: toggling it changes the screen and nothing
+    /// else the signature contributes, which a later file's
+    /// `M{uid}.`[`SCREENED_NAME`] reads ([`gen_body`]).
+    pub trailing_open: bool,
 }
+
+/// The name a signature's trailing `open System.Text`
+/// ([`Signature::trailing_open`]) spells and no generated declaration has:
+/// a later file's `M{uid}.Text` is withheld from every project and assembly
+/// candidate while the signature may expose it.
+pub const SCREENED_NAME: &str = "Text";
 
 impl Signature {
     /// The keys of the declarations of `file` it shows, in the order it
@@ -467,12 +525,18 @@ impl Signature {
             out.push_str(&auto_open(""));
             out
         };
-        match self.header(file) {
+        let mut out = match self.header(file) {
             Header::Module => at_top(format!("module {module}\n")),
             Header::Namespace => in_namespace("Lib"),
             Header::GlobalNamespace => in_namespace("global"),
             Header::Headerless => at_top(String::new()),
+        };
+        // Last, so that no position the signature's declarations record
+        // moves with it.
+        if self.trailing_open {
+            out.push_str(&format!("open System.{SCREENED_NAME}\n"));
         }
+        out
     }
 }
 
@@ -483,7 +547,7 @@ pub struct File {
     /// contributes both an exportable auto-open path and the extension signal
     /// — followed by `let autoRead = auto`, which reads the module's value
     /// bare: what that names depends on whether the attribute's written name
-    /// is trusted ([`Decl::Abbrev`]).
+    /// is trusted ([`AbbrevTarget::AutoOpen`]).
     pub auto_open: bool,
     pub header: Header,
     pub decls: Vec<Decl>,
@@ -559,13 +623,9 @@ impl File {
                     id,
                     generic,
                     private,
+                    attributed,
                 } => {
-                    let access = if *private { "private " } else { "" };
-                    let record = if *generic {
-                        format!("type {access}R{id}<'a> = {{ F{id} : 'a }}\n")
-                    } else {
-                        format!("type {access}R{id} = {{ F{id} : int }}\n")
-                    };
+                    let record = record_text(*id, *generic, *private, *attributed);
                     if records_at_namespace_level {
                         records.push_str(&record);
                     } else {
@@ -585,8 +645,8 @@ impl File {
                         ext_name(*name)
                     ));
                 }
-                Decl::Abbrev { id, core } => {
-                    out.push_str(&format!("{pad}{}", abbrev_text(*id, *core)));
+                Decl::Abbrev { id, target } => {
+                    out.push_str(&format!("{pad}{}", abbrev_text(*id, *target)));
                 }
             }
         }
@@ -753,9 +813,9 @@ enum Mix {
     /// A file starts in any [`Header`] form, and each has a signature or
     /// not; a file may declare extension members, and a body may call a
     /// method of their names. Three edits in four change what a signature
-    /// shows, the order or position of what it shows, or whether it pairs,
-    /// or add, rename or remove an extension member, or swap which of two is
-    /// static; the rest are
+    /// shows, the order or position of what it shows, whether it pairs or
+    /// whether it ends with an `open`, or add, rename or remove an extension
+    /// member, or swap which of two is static; the rest are
     /// [`Mix::Declarations`]'s. Projects are smaller and scripts longer, as
     /// for [`Mix::Headers`].
     Signatures,
@@ -788,6 +848,7 @@ pub fn generate(nums: Vec<u32>) -> Scenario {
                 rotate: 0,
                 pad: 0,
                 paired: true,
+                trailing_open: false,
             }));
         }
         items.push(Item::Impl(file));
@@ -855,6 +916,7 @@ fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: 
             id: names.union(),
             generic: false,
             private: false,
+            attributed: t.flip(),
         },
         3 => Decl::Union {
             id: names.union(),
@@ -862,7 +924,7 @@ fn gen_decl(t: &mut Tape, mix: Mix, names: &mut Names, earlier: &[Item], decls: 
         },
         4 => Decl::Abbrev {
             id: names.union(),
-            core: t.flip(),
+            target: ABBREV_TARGETS[t.choice(ABBREV_TARGETS.len())],
         },
         _ => gen_extension(t, names, decls).unwrap_or_else(|| Decl::Union {
             id: names.union(),
@@ -917,7 +979,10 @@ fn gen_param(t: &mut Tape, earlier: &[Item]) -> Option<u32> {
 /// earlier file declares, `M{file}.absent`, which reads `M{file}` however
 /// that file declares it: as a project module, as the implicit module of a
 /// headerless file, or not at all. Under [`Mix::Signatures`] it may call a
-/// method an extension member may be named ([`Body::ExtCall`]).
+/// method an extension member may be named ([`Body::ExtCall`]), or name
+/// [`SCREENED_NAME`] under an earlier file's module, `M{file}.Text`, which
+/// no file declares and which that file's signature may spell
+/// ([`Signature::trailing_open`]).
 fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
     let targets: Vec<(u32, String)> = files_of(earlier)
         .flat_map(|f| f.value_names().into_iter().map(move |n| (f.uid, n)))
@@ -941,6 +1006,10 @@ fn gen_body(t: &mut Tape, mix: Mix, earlier: &[Item]) -> Body {
         5 if mix == Mix::Headers && !earlier_uids.is_empty() => Body::Ref {
             file: earlier_uids[t.choice(earlier_uids.len())],
             name: "absent".to_string(),
+        },
+        5 if mix == Mix::Signatures && !earlier_uids.is_empty() => Body::Ref {
+            file: earlier_uids[t.choice(earlier_uids.len())],
+            name: SCREENED_NAME.to_string(),
         },
         6 => Body::ExtCall(t.choice(EXT_NAMES.len()) as u32),
         _ => Body::Lit(t.choice(4) as u32),
@@ -980,10 +1049,10 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         Item::Sig(_) => picked + 1,
     };
     // Arms 0 to 12 are every mix's; 13 to 16, [`Mix::Headers`]'s own; 17 to
-    // 24, [`Mix::Signatures`]'s.
+    // 25, [`Mix::Signatures`]'s.
     let arm = match mix {
         Mix::Headers if t.choice(4) != 0 => 13 + t.choice(4),
-        Mix::Signatures if t.choice(4) != 0 => 17 + t.choice(8),
+        Mix::Signatures if t.choice(4) != 0 => 17 + t.choice(9),
         Mix::Declarations | Mix::Headers | Mix::Signatures => t.choice(13),
     };
     let signatures: Vec<usize> = (0..items.len())
@@ -1050,11 +1119,15 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             f.auto_open = !f.auto_open;
         }
         // Add a record type: a new type later namespace files may name.
-        6 => file_at(items, fi).decls.push(Decl::Record {
-            id: names.union(),
-            generic: false,
-            private: false,
-        }),
+        6 => {
+            let attributed = t.flip();
+            file_at(items, fi).decls.push(Decl::Record {
+                id: names.union(),
+                generic: false,
+                private: false,
+                attributed,
+            });
+        }
         // Annotate a function's parameter with an earlier file's record, or
         // drop the annotation.
         7 => {
@@ -1109,16 +1182,18 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                 }
             }
         }
-        // Switch an abbreviation's target between a core attribute and
-        // another: the same type at the same path, with or without a possible
-        // alias of `[<AutoOpen>]`.
+        // Switch an abbreviation's target to another attribute type: the
+        // same type at the same path, with or without a possible alias of
+        // `[<AutoOpen>]` or of `[<Struct>]`.
         12 => {
             let f = file_at(items, fi);
             let abbrevs = decl_positions(f, |d| matches!(d, Decl::Abbrev { .. }));
             if !abbrevs.is_empty() {
                 let di = abbrevs[t.choice(abbrevs.len())];
-                if let Decl::Abbrev { core, .. } = &mut f.decls[di] {
-                    *core = !*core;
+                if let Decl::Abbrev { target, .. } = &mut f.decls[di] {
+                    let others: Vec<AbbrevTarget> =
+                        ABBREV_TARGETS.into_iter().filter(|o| o != target).collect();
+                    *target = others[t.choice(others.len())];
                 }
             }
         }
@@ -1155,8 +1230,9 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         // Edit a signature alone: hide a declaration it shows or show one it
         // hides, rotate what it shows (the same declarations in another
         // order), move what it shows (one more or fewer blank line before
-        // it), or pair it with its file or unpair it.
-        17..=20 if !signatures.is_empty() => {
+        // it), pair it with its file or unpair it, or add or drop its
+        // trailing `open` (the same declarations, a different screen).
+        17..=21 if !signatures.is_empty() => {
             let si = signatures[t.choice(signatures.len())];
             let showable: Vec<String> = match &items[si + 1] {
                 Item::Impl(file) => file
@@ -1184,13 +1260,14 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
                 }
                 18 => sig.rotate += 1,
                 19 => sig.pad = (sig.pad + 1) % 3,
-                _ => sig.paired = !sig.paired,
+                20 => sig.paired = !sig.paired,
+                _ => sig.trailing_open = !sig.trailing_open,
             }
         }
         // A signature edit in a project with no signature does nothing.
-        17..=20 => {}
+        17..=21 => {}
         // Add an extension member, of a name the file's others do not have.
-        21 => {
+        22 => {
             let f = file_at(items, fi);
             if let Some(extension) = gen_extension(t, names, &f.decls) {
                 f.decls.push(extension);
@@ -1198,7 +1275,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // Rename an extension member to a name the file's others do not
         // have.
-        22 => {
+        23 => {
             let f = file_at(items, fi);
             let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
             let free = free_ext_names(&f.decls);
@@ -1211,7 +1288,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
             }
         }
         // Remove an extension member.
-        23 => {
+        24 => {
             let f = file_at(items, fi);
             let extensions = decl_positions(f, |d| matches!(d, Decl::Extension { .. }));
             if !extensions.is_empty() {
@@ -1221,7 +1298,7 @@ fn apply_edit(t: &mut Tape, mix: Mix, names: &mut Names, items: &mut [Item]) {
         }
         // Swap whether two extension members are static, where one is and
         // the other is not: the file's text keeps its tokens.
-        24 => {
+        25 => {
             let f = file_at(items, fi);
             let statics = decl_positions(f, |d| {
                 matches!(

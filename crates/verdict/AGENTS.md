@@ -14,11 +14,14 @@ may not have seen everything, read as complete. So the crate deliberately has
 no conversion from or to `Option`/`bool`, no `Default`, no iteration and no
 `or` on `Verdict`. The crate docs say why for each, and their `compile_fail`
 doctests spell the absences out. A reading can be added under any name, so
-`tests/pin.rs` pins the exact text of every file under `src` (by hash of the
+`tests/pin.rs` pins the exact text of every file under `src` and of the
+crate's `Cargo.toml`, which names the crate root (by hash of the
 bytes rustc compiles, so CRLF reads as LF, in `tests/src.pin`) and the set of
 their names: any edit or new file fails until
 the pin is regenerated with `BORZOI_UPDATE_MANIFESTS=1`, so the reviewer sees
-every change to the primitive. Do not add any such reading; a consumer that
+every change to the primitive. That holds while the `pin` target runs: a
+manifest that turns off test discovery stops it, which only CI naming the
+target can see (#1573). Do not add any such reading; a consumer that
 needs one writes the `match` that makes its choice visible.
 
 Every operation's laws are in its doc comment, and `tests/laws.rs` checks

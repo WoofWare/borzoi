@@ -974,11 +974,19 @@ public class CompositeNullableShapes
 // (`this[...]`), using `"Item"` as the member name; user code can also
 // write the attribute explicitly with an arbitrary string. The
 // hand-applied form below exercises a non-`"Item"` name through the
-// decode path.
+// decode path. `Before` is declared first so that the name can only come
+// from the attribute, not from the type's first property.
 [System.Reflection.DefaultMember("CustomThing")]
 public class ExplicitDefaultMember
 {
+    public int Before => 0;
     public string CustomThing => "x";
+}
+
+// An explicit empty member name: still a present, non-null name.
+[System.Reflection.DefaultMember("")]
+public class EmptyDefaultMember
+{
 }
 
 // Phase B1 — real C# indexer. Roslyn auto-emits `[DefaultMember("Item")]`

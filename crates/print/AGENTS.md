@@ -27,14 +27,27 @@ must report no error. That generator keeps out only what the checker refuses
 for name resolution's or inference's reasons, so an error it finds is a hole
 in the types or a printer bug, and each draw is capped in filter
 rejections, so a filter that cannot pass fails naming itself rather than
-spinning. A computation expression's body takes the context it sits in (a
+spinning. Five of the spellings the printer writes bare are ones whose
+parentheses only the checker reads, so only that generator's files hold
+them to FCS (`print_roundtrip::reach`): a closed list of shapes of each, in
+which the spelling's own text makes the checker tell the two apart, is held
+to the checker's two readings on a file of its own at every version, and a
+test per spelling says at which versions the default run draws a file
+holding one. The list is a lower bound on what the checker tells apart
+(#1626), so a version pinned as drawing none is one where nothing shows the
+ordinary suite holding the spelling to the checker. A computation expression's body takes the context it sits in (a
 builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the
 whole tree at every version, from exhaustive tables of keywords, short
 operator spellings, computation-expression statements nested in each
 other, and pairs of declarations in one list (`print_roundtrip::duplicates`,
 which holds the tree to the checker's FS0037 refusals, with lists drawn over
-names that are each other's derived spellings), patterns that bind one name
+names that are each other's derived spellings), namespace sections of one
+file that clash with each other (`print_roundtrip::sections`, which holds a
+transcription of how FCS folds a file's sections together to the checker's
+FS0247 to FS0250, FS3889 and FS0037 over a table of two and three sections,
+at every version, and pins how many files FCS refuses that the tree builds,
+#1432), patterns that bind one name
 twice or hold an or-pattern whose sides bind different names
 (`print_roundtrip::binds_once`, which holds the tree's refusals to a
 transcription of FCS's rules on every pattern up to a size, and the
@@ -42,21 +55,57 @@ transcription to the checker's FS0038 and FS0018 at every site of one
 pattern and a `let!`'s, on a domain of patterns whose names it reads as FCS
 does, at every version; and likewise, soundly, a function's or a lambda's
 parameters), constructor patterns with an argument before the last that F#
-does not read as an expression (`print_roundtrip::expr_args`, which holds a
-transcription of FCS's conversion of a pattern to an expression to the
+does not read as an expression (`print_roundtrip::expr_args`, which holds
+the tree's refusals to a transcription of FCS's conversion of a pattern to
+an expression on every shape up to a size, and the transcription to the
 checker's FS0723 on a domain of well-typed arguments of an active pattern,
-at every version, and pins how many shapes the transcription refuses that
-the tree builds, #1454), `CompiledName`
+at every version), `CompiledName`
 on a binding of several values (`print_roundtrip::compiled_name`, which
 holds the tree's refusals to the checker's FS0755 over that domain's
 patterns and a table of attributes, each way the tree reads one beside how
 FCS does, at every place a `let` sits and every version, pinning the cells
 it refuses soundly but not exactly, among them every one below F# 8.0,
-whose oracle predates the rule), and
+whose oracle predates the rule), a recursive `_` binding marked
+`CompiledName` beside another declaration
+(`print_roundtrip::compiled_name_wildcard`, which holds the checker to one rule
+on every cell of a product of marks, declarations, arrangements and scopes,
+at every version: FS0037 exactly where the binding is recursive, so that F#
+gives it a value, the mark renames it to the name of a value in its own
+list; and holds the tree to refusing every cell the checker does, for the
+reason `ModuleDecls` gives, pinning per scope the cells it refuses that the
+checker accepts, where the binding is not recursive or the mark not
+`CompiledName`, #1658), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
 cannot be built; CI runs the printer's tests under the `cst` change filter.
+
+A printing that parses back to its tree can still mean something else (the
+lowering strips parentheses, and FCS's checker reads some of them), so the
+corpus has a second manifest, `print_check_level_corpus.txt`: for each file
+the lowering keeps whole and FCS checks with no error at F# 11.0, how FCS's
+check of the printing compares with its check of the file
+(`print_roundtrip::check_level`, whose table of text pairs holds the
+comparison to FCS). A file with a conditional-compilation directive has no
+line: the parser and the oracle are not given one set of symbols. The comparison is one-sided: a difference is one FCS's checker sees, and
+`same` says only that no record the comparison holds differs (#1609 and
+#1594 list what the records leave out). It pins the differences that stand, so a printer or
+lowering change that moves a file's line shows there: a line that becomes
+`same` is a fix, any other movement is to be explained.
+
+The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
+the binding check to the printer's stack: each holder that checks what a
+pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a
+pattern's names for `CompiledName`) must take, on one stack, every position of
+a pattern nested in itself one level deeper than the printer survives there.
+A holder that refuses hands its parts back, so that a deep pattern is dropped
+where its caller chooses. The check, and the reading of a parameter's names
+beside it, keep their own stacks of what is left to do, so the stack a holder
+needs does not grow with the pattern's depth. A walk's frames and the
+printer's shrink differently under optimisation, so after a change to a walk
+over a pattern run the group in both builds:
+`nix develop -c cargo test -p borzoi-print --test all stack_bound::` and the
+same with `--release`.
 
 ## Working here
 

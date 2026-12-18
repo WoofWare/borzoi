@@ -84,9 +84,28 @@ pub fn grading_set() -> Vec<(String, PathBuf)> {
     set
 }
 
+/// Give the install at `root` the devshell's hostfxr ([`host_fxr`]) and a
+/// launcher of its own ([`own_launcher`]), each where it has none yet: an
+/// install whose SDK pick discovery can commit.
+pub fn host(root: &Path) {
+    host_fxr(root);
+    if host_fs::symlink_metadata(root.join("dotnet")).is_err() {
+        own_launcher(&root.join("dotnet"));
+    }
+}
+
+/// A copy of the devshell's `dotnet` launcher at `path`: a regular file of
+/// its own, which runs from the directory holding it, as the install's own
+/// launcher does. Writable, as the store's is not, so a test can replace it.
+pub fn own_launcher(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::copy(install_root().join("dotnet"), path).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
 /// Give the install at `root` the devshell's hostfxr, where it has none
 /// yet: a link to it at `root/host/fxr/<its version>/`.
-pub fn host(root: &Path) {
+pub fn host_fxr(root: &Path) {
     let real = real_hostfxr();
     let version = real.parent().unwrap().file_name().unwrap();
     let dir = root.join("host").join("fxr").join(version);

@@ -1,0 +1,89 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi --test all unbuilt_reference_answers::
+annotated type of parameter at 11:16-11:17 "n"	declined	unbuilt: no type	built: System.Int32
+annotated type of parameter at 7:19-7:20 "m"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32>
+annotated type of parameter at 8:20-8:21 "m"	declined	unbuilt: no type	built: System.Reflection.MethodInfo
+annotated type of parameter at 9:17-9:18 "s"	declined	unbuilt: no type	built: System.String
+definition at 10:9-10:15 "limit "	same	unbuilt: a location	built: a location
+definition at 11:16-11:18 "n "	same	unbuilt: a location	built: a location
+definition at 11:33-11:35 "n "	same	unbuilt: a location	built: a location
+definition at 11:37-12:1 "limit\n"	same	unbuilt: a location	built: a location
+definition at 11:9-11:15 "twice "	same	unbuilt: a location	built: a location
+definition at 12:9-12:14 "sqrt "	same	unbuilt: a location	built: a location
+definition at 14:9-14:14 "root "	same	unbuilt: a location	built: a location
+definition at 7:19-7:21 "m "	same	unbuilt: a location	built: a location
+definition at 7:67-8:1 "m\n"	same	unbuilt: a location	built: a location
+definition at 7:9-7:18 "describe "	same	unbuilt: a location	built: a location
+definition at 8:20-8:22 "m "	same	unbuilt: a location	built: a location
+definition at 8:47-8:49 "m."	same	unbuilt: a location	built: a location
+definition at 8:9-8:19 "reflected "	same	unbuilt: a location	built: a location
+definition at 9:17-9:19 "s "	same	unbuilt: a location	built: a location
+definition at 9:37-9:39 "s."	same	unbuilt: a location	built: a location
+definition at 9:9-9:16 "length "	same	unbuilt: a location	built: a location
+env built	holds namespace Shared: true	identities incomplete: false	short of: None
+env unbuilt	holds namespace Shared: false	identities incomplete: true	short of: Some(NotBuilt)
+hover at 10:17-11:1 "2\n"	same	unbuilt: `2` — `int` literal	built: `2` — `int` literal
+hover at 10:9-10:15 "limit "	same	unbuilt: `limit : int` — value	built: `limit : int` — value
+hover at 11:16-11:18 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
+hover at 11:33-11:35 "n "	same	unbuilt: `n` — parameter	built: `n : int` — parameter
+hover at 11:37-12:1 "limit\n"	same	unbuilt: `limit : int` — value	built: `limit : int` — value
+hover at 11:9-11:15 "twice "	same	unbuilt: `twice` — function	built: `twice : int -> int` — function
+hover at 12:16-13:1 "1\n"	same	unbuilt: `1` — `int` literal	built: `1` — `int` literal
+hover at 12:9-12:14 "sqrt "	same	unbuilt: `sqrt : int` — value	built: `sqrt : int` — value
+hover at 14:9-14:14 "root "	same	unbuilt: `root` — value	built: `root` — value
+hover at 7:19-7:21 "m "	same	unbuilt: `m` — parameter	built: `m : Shared.MethodInfo<int>` — parameter
+hover at 7:67-8:1 "m\n"	same	unbuilt: `m` — parameter	built: `m : Shared.MethodInfo<int>` — parameter
+hover at 7:9-7:18 "describe "	same	unbuilt: `describe` — function	built: `describe : Shared.MethodInfo<int> -> string` — function
+hover at 8:20-8:22 "m "	same	unbuilt: `m` — parameter	built: `m : System.Reflection.MethodInfo` — parameter
+hover at 8:47-8:49 "m."	same	unbuilt: `m` — parameter	built: `m : System.Reflection.MethodInfo` — parameter
+hover at 8:9-8:19 "reflected "	same	unbuilt: `reflected` — function	built: `reflected : System.Reflection.MethodInfo -> string` — function
+hover at 9:17-9:19 "s "	same	unbuilt: `s` — parameter	built: `s : string` — parameter
+hover at 9:37-9:39 "s."	same	unbuilt: `s` — parameter	built: `s : string` — parameter
+hover at 9:9-9:16 "length "	same	unbuilt: `length` — function	built: `length : string -> int` — function
+name at 10:9-10:14 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
+name at 11:16-11:17 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
+name at 11:20-11:23 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
+name at 11:27-11:30 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
+name at 11:33-11:34 "n"	same	unbuilt: Parameter `n` declared in file 0 at 11:16-11:17 "n"	built: Parameter `n` declared in file 0 at 11:16-11:17 "n"
+name at 11:35-11:36 "*"	declined	unbuilt: deferred: IncompleteAssemblies	built: member Microsoft.FSharp.Core.Operators.op_Multiply of FSharp.Core (#3 in Module `Operators`/0)
+name at 11:37-11:42 "limit"	same	unbuilt: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"	built: Value { is_function: false } `limit` declared in file 0 at 10:9-10:14 "limit"
+name at 11:9-11:14 "twice"	same	unbuilt: Value { is_function: true } `twice` declared in file 0 at 11:9-11:14 "twice"	built: Value { is_function: true } `twice` declared in file 0 at 11:9-11:14 "twice"
+name at 12:9-12:13 "sqrt"	same	unbuilt: Value { is_function: false } `sqrt` declared in file 0 at 12:9-12:13 "sqrt"	built: Value { is_function: false } `sqrt` declared in file 0 at 12:9-12:13 "sqrt"
+name at 14:16-14:20 "sqrt"	declined	unbuilt: deferred: IncompleteAssemblies	built: member Microsoft.FSharp.Core.Operators.sqrt of FSharp.Core (#103 in Module `Operators`/0)
+name at 14:9-14:13 "root"	same	unbuilt: Value { is_function: false } `root` declared in file 0 at 14:9-14:13 "root"	built: Value { is_function: false } `root` declared in file 0 at 14:9-14:13 "root"
+name at 7:19-7:20 "m"	same	unbuilt: Parameter `m` declared in file 0 at 7:19-7:20 "m"	built: Parameter `m` declared in file 0 at 7:19-7:20 "m"
+name at 7:23-7:33 "MethodInfo"	declined	unbuilt: deferred: ShadowableType	built: entity Shared.MethodInfo of Lib (Record `MethodInfo`/1)
+name at 7:34-7:37 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
+name at 7:42-7:48 "string"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.string of FSharp.Core (Abbreviation `string`/0)
+name at 7:51-7:61 "MethodInfo"	declined	unbuilt: deferred: IncompleteAssemblies	built: entity Shared.MethodInfo of Lib (Module `MethodInfo`/0)
+name at 7:51-7:66 "MethodInfo.name"	declined	unbuilt: no record	built: member Shared.MethodInfo.name of Lib (#0 in Module `MethodInfo`/0)
+name at 7:62-7:66 "name"	declined	unbuilt: deferred: QualifiedAccess	built: no record
+name at 7:67-7:68 "m"	same	unbuilt: Parameter `m` declared in file 0 at 7:19-7:20 "m"	built: Parameter `m` declared in file 0 at 7:19-7:20 "m"
+name at 7:9-7:17 "describe"	same	unbuilt: Value { is_function: true } `describe` declared in file 0 at 7:9-7:17 "describe"	built: Value { is_function: true } `describe` declared in file 0 at 7:9-7:17 "describe"
+name at 8:20-8:21 "m"	same	unbuilt: Parameter `m` declared in file 0 at 8:20-8:21 "m"	built: Parameter `m` declared in file 0 at 8:20-8:21 "m"
+name at 8:24-8:34 "MethodInfo"	declined	unbuilt: deferred: IncompleteAssemblies	built: entity System.Reflection.MethodInfo of System.Runtime (Class `MethodInfo`/0)
+name at 8:38-8:44 "string"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.string of FSharp.Core (Abbreviation `string`/0)
+name at 8:47-8:48 "m"	same	unbuilt: Parameter `m` declared in file 0 at 8:20-8:21 "m"	built: Parameter `m` declared in file 0 at 8:20-8:21 "m"
+name at 8:49-8:53 "Name"	declined	unbuilt: deferred: QualifiedAccess	built: member System.Reflection.MemberInfo.Name of System.Runtime (#16 in Class `MemberInfo`/0)
+name at 8:9-8:18 "reflected"	same	unbuilt: Value { is_function: true } `reflected` declared in file 0 at 8:9-8:18 "reflected"	built: Value { is_function: true } `reflected` declared in file 0 at 8:9-8:18 "reflected"
+name at 9:17-9:18 "s"	same	unbuilt: Parameter `s` declared in file 0 at 9:17-9:18 "s"	built: Parameter `s` declared in file 0 at 9:17-9:18 "s"
+name at 9:21-9:27 "String"	declined	unbuilt: deferred: IncompleteAssemblies	built: entity System.String of System.Runtime (Class `String`/0)
+name at 9:31-9:34 "int"	declined	unbuilt: deferred: ShadowableType	built: entity Microsoft.FSharp.Core.int of FSharp.Core (Abbreviation `int`/0)
+name at 9:37-9:38 "s"	same	unbuilt: Parameter `s` declared in file 0 at 9:17-9:18 "s"	built: Parameter `s` declared in file 0 at 9:17-9:18 "s"
+name at 9:39-9:45 "Length"	declined	unbuilt: deferred: QualifiedAccess	built: member System.String.Length of System.Runtime (#203 in Class `String`/0)
+name at 9:9-9:15 "length"	same	unbuilt: Value { is_function: true } `length` declared in file 0 at 9:9-9:15 "length"	built: Value { is_function: true } `length` declared in file 0 at 9:9-9:15 "length"
+type of binder at 10:9-10:14 "limit"	same	unbuilt: System.Int32	built: System.Int32
+type of binder at 11:16-11:17 "n"	declined	unbuilt: no type	built: System.Int32
+type of binder at 11:9-11:14 "twice"	declined	unbuilt: no type	built: System.Int32 -> System.Int32
+type of binder at 12:9-12:13 "sqrt"	same	unbuilt: System.Int32	built: System.Int32
+type of binder at 7:19-7:20 "m"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32>
+type of binder at 7:9-7:17 "describe"	declined	unbuilt: no type	built: Shared.MethodInfo<System.Int32> -> System.String
+type of binder at 8:20-8:21 "m"	declined	unbuilt: no type	built: System.Reflection.MethodInfo
+type of binder at 8:9-8:18 "reflected"	declined	unbuilt: no type	built: System.Reflection.MethodInfo -> System.String
+type of binder at 9:17-9:18 "s"	declined	unbuilt: no type	built: System.String
+type of binder at 9:9-9:15 "length"	declined	unbuilt: no type	built: System.String -> System.Int32
+type of expression at 10:17-10:18 "2"	same	unbuilt: System.Int32	built: System.Int32
+type of expression at 12:16-12:17 "1"	same	unbuilt: System.Int32	built: System.Int32
+type of receiver before at 8:48-8:49 "."	declined	unbuilt: no type	built: System.Reflection.MethodInfo
+type of receiver before at 9:38-9:39 "."	declined	unbuilt: no type	built: System.String

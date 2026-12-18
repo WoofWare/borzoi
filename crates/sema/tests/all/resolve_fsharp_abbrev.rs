@@ -7,54 +7,21 @@
 //! name under the assembly's namespaces instead.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::OnceLock;
-use std::time::Duration;
 
+use crate::common::ensure_abbrev_fixture_built;
 use borzoi_assembly::Ecma335Assembly;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
-use borzoi_oracle_harness::BoundedCommand;
 use borzoi_sema::{
     AssemblyEnv, DeferredReason, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery,
     resolve_file,
 };
 
-/// Budget for one fixture `dotnet build`. A cold build restores packages and runs
-/// the F# compiler, which is legitimately minutes, so the bound sits far above the
-/// harness's per-request default: it is there to stop a build that has *stalled* —
-/// blocked on a NuGet lock held by a concurrent run in a sibling worktree, say —
-/// from hanging the suite forever, not to police a slow one.
-const BUILD_TIMEOUT: Duration = Duration::from_secs(1800);
-
-/// `dotnet build -c Release` a fixture project under [`BUILD_TIMEOUT`], failing
-/// loudly (with the build's own output) if it errors or never finishes.
-fn dotnet_build(project: &Path, what: &str) {
-    let mut cmd = Command::new("dotnet");
-    cmd.args(["build", "-c", "Release", "--nologo"])
-        .arg(project);
-    BoundedCommand::new(cmd).timeout(BUILD_TIMEOUT).run_ok(what);
-}
-
-pub(crate) fn ensure_fixture_built() -> &'static Path {
-    static BUILT: OnceLock<PathBuf> = OnceLock::new();
-    BUILT
-        .get_or_init(|| {
-            let project =
-                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fsharp_abbrev_env");
-            dotnet_build(&project, "dotnet build F# abbreviation fixture");
-            project
-                .join("bin")
-                .join("Release")
-                .join("net10.0")
-                .join("SemaFSharpAbbrevFixture.dll")
-        })
-        .as_path()
-}
-
 fn fixture_env() -> AssemblyEnv {
-    let bytes = std::fs::read(ensure_fixture_built()).expect("read F# abbreviation fixture dll");
+    let bytes =
+        std::fs::read(ensure_abbrev_fixture_built()).expect("read F# abbreviation fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse F# abbreviation fixture dll");
     AssemblyEnv::from_views(std::slice::from_ref(&view)).expect("build AssemblyEnv")
 }
@@ -65,7 +32,8 @@ fn fixture_env() -> AssemblyEnv {
 /// pin; [`collision_env`] is the precise cross-DLL-rooting-collision test whose
 /// *target* stays unique.
 fn fixture_env_doubled() -> AssemblyEnv {
-    let bytes = std::fs::read(ensure_fixture_built()).expect("read F# abbreviation fixture dll");
+    let bytes =
+        std::fs::read(ensure_abbrev_fixture_built()).expect("read F# abbreviation fixture dll");
     let v1 = Ecma335Assembly::parse(&bytes).expect("parse F# abbreviation fixture dll");
     let v2 = Ecma335Assembly::parse(&bytes).expect("parse F# abbreviation fixture dll");
     AssemblyEnv::from_views(&[v1, v2]).expect("build AssemblyEnv")
@@ -77,7 +45,8 @@ fn ensure_collision_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/fsharp_abbrev_collision_env");
-            dotnet_build(&project, "dotnet build F# abbreviation collision fixture");
+            let mut builds = crate::common::lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build F# abbreviation collision fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -94,7 +63,7 @@ fn ensure_collision_fixture_built() -> &'static Path {
 /// rooting-FQN-collision guard: without it, resolve-through would chase the
 /// main fixture's unique target and commit `Widget.Make` (codex P1).
 fn collision_env() -> AssemblyEnv {
-    let main = std::fs::read(ensure_fixture_built()).expect("read main fixture dll");
+    let main = std::fs::read(ensure_abbrev_fixture_built()).expect("read main fixture dll");
     let collision = std::fs::read(ensure_collision_fixture_built()).expect("read collision dll");
     let main = Ecma335Assembly::parse(&main).expect("parse main fixture dll");
     let collision = Ecma335Assembly::parse(&collision).expect("parse collision fixture dll");
@@ -112,7 +81,8 @@ fn ensure_root_fixture_built() -> &'static Path {
         .get_or_init(|| {
             let project = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("tests/fixtures/fsharp_abbrev_root_env");
-            dotnet_build(&project, "dotnet build F# root-abbreviation fixture");
+            let mut builds = crate::common::lock_fixture_builds();
+            builds.dotnet_build(&project, "dotnet build F# root-abbreviation fixture");
             project
                 .join("bin")
                 .join("Release")
@@ -133,7 +103,7 @@ fn root_fixture_env() -> AssemblyEnv {
 /// which `Cases.Union.Target` (enclosing namespace) contends with
 /// `Cases.Retained.Auto.Target` (manifest surface).
 fn case_pattern_autoopen_env() -> AssemblyEnv {
-    let main = std::fs::read(ensure_fixture_built()).expect("read main fixture dll");
+    let main = std::fs::read(ensure_abbrev_fixture_built()).expect("read main fixture dll");
     let auto = std::fs::read(crate::common::ensure_case_pattern_autoopen_fixture_built())
         .expect("read auto-open fixture dll");
     let main = Ecma335Assembly::parse(&main).expect("parse main fixture dll");
@@ -544,7 +514,8 @@ fn unknowable_abbreviations_fall_back_to_coarse_namespace_defers() {
     // same lookup does NOT defer when the pickle decoded).
     use borzoi_assembly::EcmaView;
     use borzoi_sema::AbbreviationVisibility;
-    let bytes = std::fs::read(ensure_fixture_built()).expect("read F# abbreviation fixture dll");
+    let bytes =
+        std::fs::read(ensure_abbrev_fixture_built()).expect("read F# abbreviation fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse F# abbreviation fixture dll");
     let entities = view.enumerate_type_defs().expect("enumerate fixture types");
     let env = AssemblyEnv::from_assemblies_with_abbreviation_visibility(vec![(
@@ -760,7 +731,8 @@ fn non_rec_later_module_does_not_veto_the_assembly_path() {
 // structural shape, `None` — keeps the pre-chase shadow-defer exactly.
 
 fn env_with_bcl() -> AssemblyEnv {
-    let fixture = std::fs::read(ensure_fixture_built()).expect("read F# abbreviation fixture dll");
+    let fixture =
+        std::fs::read(ensure_abbrev_fixture_built()).expect("read F# abbreviation fixture dll");
     let bcl =
         std::fs::read(crate::common::ensure_system_runtime_dll()).expect("read System.Runtime.dll");
     let views = vec![
@@ -1414,7 +1386,7 @@ fn qualified_case_pattern_declines_on_cross_dll_collision() {
 /// module (codex review).
 #[test]
 fn qualified_case_pattern_declines_on_same_identity_dll_collision() {
-    let main = std::fs::read(ensure_fixture_built()).expect("read main fixture dll");
+    let main = std::fs::read(ensure_abbrev_fixture_built()).expect("read main fixture dll");
     let dup = std::fs::read(crate::common::ensure_case_pattern_dup_fixture_built())
         .expect("read duplicate-identity fixture dll");
     let main = Ecma335Assembly::parse(&main).expect("parse main fixture dll");
@@ -1954,7 +1926,8 @@ fn a_cross_file_project_auto_open_module_defers_only_a_name_the_project_declares
 fn an_unknowable_abbreviation_namespace_defers_a_type_it_does_resolve() {
     use borzoi_assembly::EcmaView;
     use borzoi_sema::AbbreviationVisibility;
-    let bytes = std::fs::read(ensure_fixture_built()).expect("read F# abbreviation fixture dll");
+    let bytes =
+        std::fs::read(ensure_abbrev_fixture_built()).expect("read F# abbreviation fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse F# abbreviation fixture dll");
     let entities = view.enumerate_type_defs().expect("enumerate fixture types");
     let unknowable = AssemblyEnv::from_assemblies_with_abbreviation_visibility(vec![(
@@ -1996,7 +1969,8 @@ fn an_unknowable_abbreviation_namespace_defers_a_type_it_does_resolve() {
 fn an_unknowable_abbreviation_namespace_defers_a_qualified_case_pattern() {
     use borzoi_assembly::EcmaView;
     use borzoi_sema::AbbreviationVisibility;
-    let bytes = std::fs::read(ensure_fixture_built()).expect("read F# abbreviation fixture dll");
+    let bytes =
+        std::fs::read(ensure_abbrev_fixture_built()).expect("read F# abbreviation fixture dll");
     let view = Ecma335Assembly::parse(&bytes).expect("parse F# abbreviation fixture dll");
     let entities = view.enumerate_type_defs().expect("enumerate fixture types");
     let unknowable = AssemblyEnv::from_assemblies_with_abbreviation_visibility(vec![(

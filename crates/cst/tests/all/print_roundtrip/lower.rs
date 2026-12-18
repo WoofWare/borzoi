@@ -8,9 +8,10 @@
 //!
 //! Lowering a *source* file need not preserve its meaning, only produce some
 //! tree: the property under test is about the printer, which round-trips the
-//! tree it is given. So it may read `(-) x` as the prefix `-x` the currency
-//! spells the same way; the printer then writes that tree as what it means,
-//! and the round trip is checked on that.
+//! tree it is given. So it reads the prefix `-x`, which the tree cannot hold,
+//! as `(-) x`, which it can; the printer then writes that tree as what it
+//! means, and the round trip is checked on that. That reading changes what
+//! the file means (#1561).
 //!
 //! Parentheses are dropped everywhere but one place: the tree has none, and
 //! the printer adds its own. The exception is an argument, where F#'s checker
@@ -60,6 +61,11 @@ pub const BOUND_TWICE: Decline = Decline("a pattern binding a name twice");
 pub const SIDES_BIND_DIFFERENTLY: Decline =
     Decline("an or-pattern whose sides bind different names");
 
+/// What the tree refuses of a constructor pattern with an argument before
+/// its last that F# does not read as an expression (FS0723).
+pub const NOT_AN_EXPRESSION: Decline =
+    Decline("pat: an argument before the last that is no expression");
+
 /// The decline for the tree's refusal of a pattern site.
 pub fn pat_refused(why: PatRefusal) -> Decline {
     match why {
@@ -72,6 +78,15 @@ pub fn pat_refused(why: PatRefusal) -> Decline {
 /// marked by an attribute that may be `CompiledName` (FS0755).
 pub const RENAMES_SEVERAL_VALUES: Decline =
     Decline("let: an attribute that may be CompiledName on a pattern of several values");
+
+/// What the tree refuses of a value that may claim a name another value of
+/// its list claims ([`DeclRefusal::MayDuplicateValue`]).
+pub const MAY_DUPLICATE_VALUE: Decline = Decline("module: a value that may claim another's name");
+
+/// What the tree refuses of a `_` binding whose attribute may name another
+/// value of its list ([`DeclRefusal::WildcardMayClaimValue`]).
+pub const WILDCARD_MAY_CLAIM_VALUE: Decline =
+    Decline("module: a `_` binding whose attribute may name another value");
 
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
     LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
@@ -497,7 +512,8 @@ fn refused(r: DeclRefusal) -> Decline {
         DeclRefusal::DuplicateTester(_) => "type: two union cases with one tester",
         DeclRefusal::DuplicateValue(_) => "module: a value declared twice",
         DeclRefusal::DuplicateEntity(_) => "module: a type, exception or module declared twice",
-        DeclRefusal::MayDuplicateValue(_) => "module: a value that may claim another's name",
+        DeclRefusal::MayDuplicateValue(_) => MAY_DUPLICATE_VALUE.0,
+        DeclRefusal::WildcardMayClaimValue => WILDCARD_MAY_CLAIM_VALUE.0,
         DeclRefusal::UnreadableName(_) => "module: an attribute that may rename what it marks",
         DeclRefusal::UnmodelledName(_) => {
             "module: a value whose name F# spells as the tree does not"
@@ -629,7 +645,7 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
         head,
         expr(&b.expr)?,
     )
-    .map_err(refused)
+    .map_err(|(why, _)| refused(why))
 }
 
 fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {
@@ -721,12 +737,14 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
                     rhs: b(arg)?,
                 }
             }
-            _ if let N::ComputationExpr(body) = &**arg => Expr::Computation {
-                builder: b(func)?,
-                body: Box::new(comp(body)?),
-            },
-            _ => application(func, arg)?,
+            _ => juxtaposition(func, arg)?,
         },
+        // The tree has no prefix application, so one is read as the
+        // application of the operator's function value. For an operator the
+        // grammar renames in prefix position that is a different program:
+        // `-p` prints as `(( - )) (p)`, a subtraction from `p` (#1561, whose
+        // cost `prefix_operators` pins).
+        N::PrefixApp { op, arg } => juxtaposition(&N::LongIdent(vec![op.clone()]), arg)?,
         N::App {
             is_infix: true,
             bracket_indexer: false,
@@ -912,6 +930,18 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         }
         other => return decline(expr_kind(other)),
     })
+}
+
+/// `func` written before `arg`: a computation expression when `arg` is its
+/// braces, and otherwise an [`application`].
+fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Expr<V>> {
+    match arg {
+        NormalisedExpr::ComputationExpr(body) => Ok(Expr::Computation {
+            builder: Box::new(expr(func)?),
+            body: Box::new(comp(body)?),
+        }),
+        _ => application(func, arg),
+    }
 }
 
 /// `func` applied to `arg`, read as F#'s checker reads an argument: in
@@ -1445,7 +1475,10 @@ fn pat<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
                 None => Pat::Name(name),
                 Some(last) => Pat::Ctor {
                     name,
-                    exprs: args.into_iter().map(ExprArg::new).collect(),
+                    exprs: args
+                        .into_iter()
+                        .map(|e| ExprArg::new(e).map_err(|_| NOT_AN_EXPRESSION))
+                        .collect::<L<_>>()?,
                     last: Box::new(last),
                 },
             }

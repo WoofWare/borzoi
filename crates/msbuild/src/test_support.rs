@@ -355,14 +355,19 @@ pub fn parse_fsproj_reads(
 }
 
 /// Make `version_dir` (`{dotnet_root}/sdk/{version}`) an SDK the .NET host
-/// counts as installed: the directory, and the `dotnet.dll` hostfxr requires
-/// in it before it will run or select it (see the SDK resolver's
-/// `host_sdk_versions`). Every fake dotnet root in the test suites lays its
-/// SDK version directories out through this, so a test that builds one
+/// counts as installed and a build starts from: the directory, the
+/// `dotnet.dll` hostfxr requires in it before it will run or select it (see
+/// the SDK resolver's `host_sdk_versions`), and the `MSBuild.dll` an
+/// out-of-process build starts from, each a regular file of the directory's
+/// own (`runs_its_own_files`). Every fake dotnet root in the test suites lays
+/// its SDK version directories out through this, so a test that builds one
 /// models an install hostfxr would see.
 pub fn install_host_sdk_dir(version_dir: &std::path::Path) {
     std::fs::create_dir_all(version_dir).expect("create the SDK version directory");
-    std::fs::write(version_dir.join("dotnet.dll"), "").expect("write the SDK's dotnet.dll");
+    for entry_assembly in ["dotnet.dll", "MSBuild.dll"] {
+        std::fs::write(version_dir.join(entry_assembly), "")
+            .expect("write the SDK's entry assembly");
+    }
 }
 
 /// [`install_host_sdk_dir`] for the SDK version directory holding `sdk_root`,

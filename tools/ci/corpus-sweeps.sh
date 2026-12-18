@@ -36,7 +36,7 @@ steps=(
   "cst parser-corpus-diff"           # ~5.5 min
   "cst feature-gates"                # ~2 min
   "cst version-dependence"           # ~3 min
-  "cst print-roundtrip"              # ~30 s
+  "cst print-roundtrip"              # ~1.5 min
   "cst recovery"                     # ~3 min
   "cst decl-sequence-streams"        # ~3 min
   "cst flat-tree"                    # ~2.5 min
