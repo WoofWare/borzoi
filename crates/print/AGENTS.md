@@ -71,8 +71,10 @@ whose oracle predates the rule), a recursive `_` binding marked
 on every cell of a product of marks, declarations, arrangements and scopes,
 at every version: FS0037 exactly where the binding is recursive, so that F#
 gives it a value, the mark renames it to the name of a value in its own
-list; and pins that the tree builds every cell, the ones the checker
-refuses among them, #1613), and
+list; and holds the tree to refusing every cell the checker does, for the
+reason `ModuleDecls` gives, pinning per scope the cells it refuses that the
+checker accepts, where the binding is not recursive or the mark not
+`CompiledName`, #1658), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value

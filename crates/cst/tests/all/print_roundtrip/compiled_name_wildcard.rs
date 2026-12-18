@@ -17,15 +17,21 @@
 //! each way [`Arrangement`] lists; in each [`Scope`]. A cell's text is
 //! written here and lowered ([`tree_verdict`]). A text that lowers is a
 //! value of the tree, every list, group and binding of it built through its
-//! constructor; one that does not says nothing of the tree, since the
-//! lowering has declines of its own. [`Cell::clashes`] states FCS's rule
-//! from the cell alone, and every cell is held to it at every version:
-//! FS0037, once, where it says so, and no error anywhere else. The cell is
-//! checked as the printer writes the tree it lowers to.
+//! constructor. [`Cell::clashes`] states FCS's rule from the cell alone, and
+//! every cell is held to it at every version: FS0037, once, where it says
+//! so, and no error anywhere else. A cell that lowers is checked as the
+//! printer writes the tree it lowers to, and one that does not as it is
+//! written here.
 //!
-//! Every cell lowers, so the tree builds every cell, the ones FCS refuses
-//! included (#1613): [`CENSUS`] pins, per scope, how many cells there are
-//! and how many of them FCS refuses.
+//! A list of the tree cannot see whether a module around it is recursive,
+//! nor what an attribute is, so the tree refuses a `_` binding wherever an
+//! attribute on it may be `CompiledName` naming a value of its list
+//! ([`Cell::refusal`]). That is every cell FCS refuses, and some it accepts
+//! (#1658): [`CENSUS`] pins, per scope, how many cells there are, how many
+//! FCS and the tree both refuse, and how many the tree refuses alone. A cell
+//! the tree refuses must fail to lower for the reason the lowering gives
+//! that refusal of `ModuleDecls`'s and no other ([`MAY_DUPLICATE_VALUE`],
+//! [`WILDCARD_MAY_CLAIM_VALUE`]), and every other cell must lower.
 //!
 //! Three of [`OTHERS`] are bindings F# refuses in a recursive group whatever
 //! is beside them (a mutable, and two patterns), so no cell puts one in a
@@ -33,12 +39,15 @@
 //! error FCS refuses each by there. [`EDGES`] are the neighbours that decide
 //! where FCS's rule stops, each with FCS's errors: `_` is the only pattern
 //! binding no value that a recursive group takes; a return type, or
-//! `CompiledName` by an abbreviation, leaves the rule as it is; an attribute
-//! before `do` in a recursive module renames nothing; and `CompiledName`
-//! passed a literal's name renames as one passed a string does. Each row of
-//! both also pins what the lowering makes of its text ([`Lowered`]): the two
-//! that lower are values the tree builds, and a decline pins only that the
-//! text reaches no value here.
+//! `CompiledName` by an abbreviation, leaves the rule as it is; a marked
+//! pattern that binds nothing and is not `_`, which only a binding that is
+//! not recursive can be, renames nothing, and the tree builds it beside a
+//! value of the name; an attribute before `do` in a recursive module renames
+//! nothing; and `CompiledName` passed a literal's name renames as one passed
+//! a string does. Each row of
+//! both also pins what the lowering makes of its text ([`Lowered`]): the
+//! tree's refusal where the reason is one of the two above, and otherwise a
+//! decline, which pins only that the text reaches no value here.
 
 use std::collections::BTreeMap;
 
@@ -48,6 +57,7 @@ use borzoi_print::version::{
 
 use super::check::check_standalone_errors;
 use super::compiled_name::tree_verdict;
+use super::lower::{Decline, MAY_DUPLICATE_VALUE, WILDCARD_MAY_CLAIM_VALUE};
 use crate::common::par_map;
 
 /// A name no cell declares.
@@ -99,6 +109,13 @@ impl Mark {
     /// declaration's name.
     fn renames_to_it(self) -> bool {
         matches!(self, Mark::Plain | Mark::ByName | Mark::Qualified)
+    }
+
+    /// Whether the tree reads the attribute as one that may be
+    /// `CompiledName` naming the other declaration's name: any passed that
+    /// name as a string where `CompiledName` takes its own.
+    fn may_rename_to_it(self) -> bool {
+        self.renames_to_it() || self == Mark::Lookalike
     }
 }
 
@@ -291,6 +308,12 @@ impl Arrangement {
         matches!(self, Arrangement::GroupFirst | Arrangement::GroupSecond)
     }
 
+    /// Whether the `_` binding follows the other declaration in their list
+    /// or group.
+    fn wildcard_is_last(self) -> bool {
+        matches!(self, Arrangement::After(_) | Arrangement::GroupSecond)
+    }
+
     /// Whether the `_` binding's group is `let rec`.
     fn in_let_rec(self) -> bool {
         match self {
@@ -436,6 +459,24 @@ impl Cell {
             && self.arrangement.in_one_list()
     }
 
+    /// The tree's rule: why it refuses the cell's list, if it does. A `_`
+    /// binding claims each name an attribute on it may give it, recursive
+    /// or not, so the tree refuses the list where the other declaration,
+    /// in that list, is a value of the name: the later of the two is the
+    /// one refused, the `_` binding as itself and the value as any value
+    /// that may claim another's name.
+    fn refusal(&self) -> Option<Decline> {
+        let refused =
+            self.mark.may_rename_to_it() && self.other().is_value && self.arrangement.in_one_list();
+        refused.then(|| {
+            if self.arrangement.wildcard_is_last() {
+                WILDCARD_MAY_CLAIM_VALUE
+            } else {
+                MAY_DUPLICATE_VALUE
+            }
+        })
+    }
+
     fn describe(&self) -> String {
         format!(
             "{:?}, {:?}, {:?} beside {}",
@@ -542,22 +583,40 @@ fn graded(cells: &[Cell], texts: &[String], lang: LanguageVersion) -> Vec<Vec<i6
     out
 }
 
-/// How many cells each scope holds, and how many of them FCS refuses
-/// ([`Cell::clashes`]). The tree builds them all, so the second number is
-/// how many it builds that F# cannot express (#1613).
-const CENSUS: &[(Scope, usize, usize)] = &[
-    (Scope::Module, 1308, 132),
-    (Scope::ModuleRec, 1164, 174),
-    (Scope::InModuleRec, 1164, 174),
-    (Scope::DeepInModuleRec, 1164, 174),
-    (Scope::InNamespaceRec, 1164, 174),
-    (Scope::Anon, 60, 12),
-    (Scope::Named, 60, 12),
-    (Scope::NamedRec, 60, 18),
+/// One scope's cells, counted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Count {
+    cells: usize,
+    /// The cells FCS refuses ([`Cell::clashes`]), each of which the tree
+    /// refuses too.
+    both_refuse: usize,
+    /// The cells the tree refuses that FCS accepts ([`Cell::refusal`]), each
+    /// a program the tree cannot hold (#1658).
+    tree_refuses_alone: usize,
+}
+
+const fn count(cells: usize, both_refuse: usize, tree_refuses_alone: usize) -> Count {
+    Count {
+        cells,
+        both_refuse,
+        tree_refuses_alone,
+    }
+}
+
+/// Each scope's count, the same at every version.
+const CENSUS: &[(Scope, Count)] = &[
+    (Scope::Module, count(1308, 132, 148)),
+    (Scope::ModuleRec, count(1164, 174, 58)),
+    (Scope::InModuleRec, count(1164, 174, 58)),
+    (Scope::DeepInModuleRec, count(1164, 174, 58)),
+    (Scope::InNamespaceRec, count(1164, 174, 58)),
+    (Scope::Anon, count(60, 12, 12)),
+    (Scope::Named, count(60, 12, 12)),
+    (Scope::NamedRec, count(60, 18, 6)),
 ];
 
 /// The cells' disagreements at `V`, and their census.
-fn disagreements<V: Version>() -> (Vec<String>, BTreeMap<Scope, (usize, usize)>) {
+fn disagreements<V: Version>() -> (Vec<String>, BTreeMap<Scope, Count>) {
     let lang = V::LANGUAGE;
     let cells = cells();
     let verdicts: Vec<(String, Result<String, _>)> = cells
@@ -576,7 +635,7 @@ fn disagreements<V: Version>() -> (Vec<String>, BTreeMap<Scope, (usize, usize)>)
         .collect();
     let codes = graded(&cells, &texts, lang);
     let mut failures = Vec::new();
-    let mut census: BTreeMap<Scope, (usize, usize)> = BTreeMap::new();
+    let mut census: BTreeMap<Scope, Count> = BTreeMap::new();
     for ((cell, (text, verdict)), codes) in cells.iter().zip(&verdicts).zip(&codes) {
         let expected: &[i64] = if cell.clashes() { &[37] } else { &[] };
         if codes != expected {
@@ -585,16 +644,36 @@ fn disagreements<V: Version>() -> (Vec<String>, BTreeMap<Scope, (usize, usize)>)
                 cell.describe()
             ));
         }
-        if let Err(why) = verdict {
+        let refusal = cell.refusal();
+        if cell.clashes() && refusal.is_none() {
             failures.push(format!(
-                "{} at {lang:?}: it does not lower ({})\n{text}",
-                cell.describe(),
-                why.0
+                "{} at {lang:?}: the tree's rule builds a cell FCS's refuses\n{text}",
+                cell.describe()
             ));
         }
+        let lowered = verdict.as_ref().map(|_| ()).map_err(|why| *why);
+        match (refusal, lowered) {
+            (None, Ok(())) => {}
+            (Some(why), Err(got)) if why == got => {}
+            (None, Err(got)) => failures.push(format!(
+                "{} at {lang:?}: it does not lower ({})\n{text}",
+                cell.describe(),
+                got.0
+            )),
+            (Some(why), got) => failures.push(format!(
+                "{} at {lang:?}: the tree is to refuse it ({}), and {}\n{text}",
+                cell.describe(),
+                why.0,
+                match got {
+                    Ok(()) => "it lowers".to_owned(),
+                    Err(got) => format!("the lowering declines it otherwise ({})", got.0),
+                }
+            )),
+        }
         let slot = census.entry(cell.scope).or_default();
-        slot.0 += 1;
-        slot.1 += usize::from(cell.clashes());
+        slot.cells += 1;
+        slot.both_refuse += usize::from(cell.clashes());
+        slot.tree_refuses_alone += usize::from(refusal.is_some() && !cell.clashes());
     }
     (failures, census)
 }
@@ -637,7 +716,8 @@ enum Lowered {
     /// It declines the text, for this reason. The decline may be the
     /// lowering's own (it drops a mutable or pattern `let` of a recursive
     /// module before a constructor sees it), so it pins no refusal of the
-    /// tree's.
+    /// tree's, but where the reason is one the lowering gives only a
+    /// constructor's refusal, as [`MAY_DUPLICATE_VALUE`].
     Declined(&'static str),
     /// It builds a value of the tree from it.
     Built,
@@ -674,12 +754,24 @@ const EDGES: &[(&str, &str, &[i64], Lowered)] = &[
         "a recursive `_` binding with a return type",
         "module M =\n    let rec [<CompiledName(\"x\")>] _ : int = 1\n    let x = 1\n",
         &[37],
-        Lowered::Built,
+        Lowered::Declined(MAY_DUPLICATE_VALUE.0),
     ),
     (
         "a recursive `_` binding marked by an abbreviation of `CompiledName`",
         "module M =\n    type CN = CompiledNameAttribute\n    let rec [<CN(\"x\")>] _ = 1\n    let x = 1\n",
         &[37],
+        Lowered::Declined(MAY_DUPLICATE_VALUE.0),
+    ),
+    (
+        "a marked typed `_` that is not recursive",
+        "module M =\n    let [<CompiledName(\"x\")>] (_ : int) = 1\n    let x = 1\n",
+        &[],
+        Lowered::Built,
+    ),
+    (
+        "a marked `()` that is not recursive",
+        "module M =\n    let [<CompiledName(\"x\")>] () = ()\n    let x = 1\n",
+        &[],
         Lowered::Built,
     ),
     (
@@ -752,9 +844,8 @@ macro_rules! per_version {
                     failures.len(),
                     failures.join("\n\n")
                 );
-                let census: Vec<(Scope, usize, usize)> =
-                    census.into_iter().map(|(s, (n, refused))| (s, n, refused)).collect();
-                assert_eq!(census, CENSUS, "(scope, cells, cells FCS refuses)");
+                let census: Vec<(Scope, Count)> = census.into_iter().collect();
+                assert_eq!(census, CENSUS);
             }
 
             #[test]

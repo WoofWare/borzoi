@@ -462,7 +462,9 @@ impl Container {
 fn certain(why: &DeclRefusal) -> bool {
     !matches!(
         why,
-        DeclRefusal::MayDuplicateValue(_) | DeclRefusal::MayDuplicateEntity(_)
+        DeclRefusal::MayDuplicateValue(_)
+            | DeclRefusal::MayDuplicateEntity(_)
+            | DeclRefusal::WildcardMayClaimValue
     ) && !declined(why)
 }
 
@@ -1312,6 +1314,104 @@ fn an_attribute_names_nothing_where_it_cannot_rename() {
             panic!("the tree refuses {source}: {why:?}");
         }
     }
+}
+
+/// A `_` binding claims each name an attribute on it may give it, recursive
+/// or not: of it and a value of that name in one list, or in one group, the
+/// later is refused, the `_` binding as itself and the value as any value
+/// that may claim another's name. One with no such attribute, or naming no
+/// value of the list, claims nothing, and neither do two that share a name.
+/// `print_roundtrip::compiled_name_wildcard` holds FCS to the rule this
+/// reads soundly.
+#[test]
+fn a_marked_wildcard_binding_claims_what_its_attribute_may_name() {
+    type V = DefaultVersion;
+    let wildcard = |attributes: Vec<Attribute<V>>| {
+        bind(
+            attributes,
+            BindingHead::Pattern(linear_pat(Pat::Wildcard)),
+            one(),
+        )
+    };
+    let named = |n: &str| vec![string_attribute::<V>(&["CompiledName"], n)];
+    let alone = |b: Binding<V>, is_rec: bool| {
+        group(if is_rec {
+            LetBindings::Rec(Vec1::new(b, Vec::new()))
+        } else {
+            LetBindings::NonRec(Box::new(b))
+        })
+    };
+    let x = || ValueName::Ident(ident("x"));
+    let plus = || ValueName::Operator(Operator::new("+").expect("an operator"));
+    let value = |name: ValueName| alone(function(name, 2), false);
+    let refusal = |list: Vec<ModuleDecl<V>>| ModuleDecls::new(list).err();
+    for is_rec in [false, true] {
+        let marked = |n: &str| alone(wildcard(named(n)), is_rec);
+        for (name, spelled) in [(x(), "x"), (plus(), "op_Addition")] {
+            assert_eq!(
+                refusal(vec![value(name.clone()), marked(spelled)]),
+                Some(DeclRefusal::WildcardMayClaimValue),
+                "{spelled} after its value, is_rec {is_rec}"
+            );
+            assert_eq!(
+                refusal(vec![marked(spelled), value(name.clone())]),
+                Some(DeclRefusal::MayDuplicateValue(name)),
+                "{spelled} before its value, is_rec {is_rec}"
+            );
+        }
+        let obsolete = alone(
+            wildcard(vec![string_attribute(&["System", "Obsolete"], "x")]),
+            is_rec,
+        );
+        assert_eq!(
+            refusal(vec![value(x()), obsolete]),
+            Some(DeclRefusal::WildcardMayClaimValue),
+            "an attribute that may be CompiledName, is_rec {is_rec}"
+        );
+        for (what, list) in [
+            (
+                "no attribute",
+                vec![value(x()), alone(wildcard(Vec::new()), is_rec)],
+            ),
+            ("another name", vec![value(x()), marked("y")]),
+            (
+                "the getter of a value that may have one",
+                vec![let_name(x(), false), marked("get_x")],
+            ),
+            ("two of one name", vec![marked("x"), marked("x")]),
+            (
+                "a value compiled as it",
+                vec![
+                    alone(
+                        bind(
+                            named("x"),
+                            function_head(ValueName::Ident(ident("q")), 1),
+                            one(),
+                        ),
+                        false,
+                    ),
+                    marked("x"),
+                ],
+            ),
+        ] {
+            assert_eq!(refusal(list), None, "{what}, is_rec {is_rec}");
+        }
+    }
+    let grouped = |first: Binding<V>, second: Binding<V>| {
+        vec![group(LetBindings::Rec(Vec1::new(first, vec![second])))]
+    };
+    assert_eq!(
+        refusal(grouped(function(x(), 1), wildcard(named("x")))),
+        Some(DeclRefusal::WildcardMayClaimValue)
+    );
+    assert_eq!(
+        refusal(grouped(wildcard(named("x")), function(x(), 1))),
+        Some(DeclRefusal::MayDuplicateValue(x()))
+    );
+    assert_eq!(
+        refusal(grouped(wildcard(named("y")), function(x(), 1))),
+        None
+    );
 }
 
 /// A name F# certainly quotes claims only itself, with no getter, though it
