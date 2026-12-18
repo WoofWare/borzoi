@@ -391,6 +391,18 @@ let t = (sprintf \"%d %d\" 1) 2
         verdict: "differ uses definitions binders exprs calls",
     },
     Pair {
+        name: "a prefix operator as the printer writes it, its result discarded",
+        original: "+ -86\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a prefix operator as the printer writes it",
+        original: "let p = 1\nlet n = -p\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "a type test in parentheses under as",
         original: "let g (o: obj) = match o with | :? string as s -> box s | _ -> null\n",
         printing: Printing::Text(

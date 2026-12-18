@@ -1269,8 +1269,8 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/OperatorNa
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/DotNotationAfterGenericMethod01.fs	kept=0 dropped=3
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_ExclamationMark01.fs	kept=5 dropped=0
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_Negation01.fs	kept=5 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_QuestionMark01.fs	kept=5 dropped=0
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_QuestionMark02.fs	kept=4 dropped=0
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_QuestionMark01.fs	kept=3 dropped=2
+tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_QuestionMark02.fs	kept=2 dropped=2
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_Tilde01.fs	kept=1 dropped=4
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/E_Tilde02.fs	kept=1 dropped=4
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/PrecedenceAndOperators/ExclamationMark02.fs	kept=5 dropped=0
@@ -5242,7 +5242,7 @@ tests/fsharp/typecheck/sigs/neg33.fs	kept=0 dropped=2
 tests/fsharp/typecheck/sigs/neg33.fsi	signature file
 tests/fsharp/typecheck/sigs/neg34.fs	kept=1 dropped=1
 tests/fsharp/typecheck/sigs/neg34.fsi	signature file
-tests/fsharp/typecheck/sigs/neg35.fs	kept=1 dropped=7
+tests/fsharp/typecheck/sigs/neg35.fs	kept=0 dropped=8
 tests/fsharp/typecheck/sigs/neg36.fs	kept=0 dropped=6
 tests/fsharp/typecheck/sigs/neg37.fs	kept=0 dropped=6
 tests/fsharp/typecheck/sigs/neg37_a.fs	kept=0 dropped=1
@@ -5343,7 +5343,7 @@ tests/fsharp/typecheck/sigs/pos02.fs	kept=5 dropped=17
 tests/fsharp/typecheck/sigs/pos03.fs	kept=0 dropped=6
 tests/fsharp/typecheck/sigs/pos03a.fs	kept=0 dropped=6
 tests/fsharp/typecheck/sigs/pos03a.fsi	signature file
-tests/fsharp/typecheck/sigs/pos05.fs	kept=39 dropped=6
+tests/fsharp/typecheck/sigs/pos05.fs	kept=38 dropped=7
 tests/fsharp/typecheck/sigs/pos06.fs	kept=3 dropped=0
 tests/fsharp/typecheck/sigs/pos07.fs	kept=4 dropped=1
 tests/fsharp/typecheck/sigs/pos08.fs	kept=56 dropped=6
