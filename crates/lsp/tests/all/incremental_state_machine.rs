@@ -3799,12 +3799,16 @@ fn install_sdk(version: &str, define: Option<Sym>) -> Vec<Cmd> {
             format!("dotnet/sdk/{version}/Sdks/Microsoft.NET.Sdk/Sdk/{file}").into_boxed_str(),
         )
     };
-    // The `dotnet.dll` hostfxr requires before it counts the version
+    // The entry assemblies hostfxr requires before it counts the version and
+    // a build starts from
     // (`borzoi_msbuild::test_support::install_host_sdk_dir`).
     let dotnet_dll: &'static str =
         Box::leak(format!("dotnet/sdk/{version}/dotnet.dll").into_boxed_str());
+    let msbuild_dll: &'static str =
+        Box::leak(format!("dotnet/sdk/{version}/MSBuild.dll").into_boxed_str());
     vec![
         Cmd::Install(dotnet_dll, String::new()),
+        Cmd::Install(msbuild_dll, String::new()),
         Cmd::Install(dir("Sdk.props"), props),
         Cmd::Install(dir("Sdk.targets"), "<Project />\n".to_string()),
     ]

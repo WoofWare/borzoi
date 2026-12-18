@@ -53,8 +53,7 @@ fn synthetic_nuget_pinned_sdk_resolves_to_the_same_props_as_msbuild() {
     // resolution.
     let dotnet = tmp.path().join("dotnet");
     let stub = dotnet.join("sdk").join("10.0.100");
-    std::fs::create_dir_all(&stub).unwrap();
-    std::fs::write(stub.join("dotnet.dll"), "").unwrap();
+    borzoi_msbuild::test_support::install_host_sdk_dir(&stub);
     common::hostfxr::host(&dotnet);
     let env = common::sdk_oracle_discovery_env(&gpf, dotnet);
     let disc = SdkDiscovery::for_project(

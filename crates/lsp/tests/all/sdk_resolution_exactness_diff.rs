@@ -169,8 +169,7 @@ impl Harness {
         let host_sdk_version = query_host_sdk_version();
         let dotnet_root = tmp.path().join("dotnet");
         let stub = dotnet_root.join("sdk").join(&host_sdk_version);
-        std::fs::create_dir_all(&stub).unwrap();
-        std::fs::write(stub.join("dotnet.dll"), "").unwrap();
+        borzoi_msbuild::test_support::install_host_sdk_dir(&stub);
         common::hostfxr::host(&dotnet_root);
         Harness {
             gpf: gpf.clone(),
