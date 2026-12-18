@@ -65,7 +65,14 @@ holds the tree's refusals to the checker's FS0755 over that domain's
 patterns and a table of attributes, each way the tree reads one beside how
 FCS does, at every place a `let` sits and every version, pinning the cells
 it refuses soundly but not exactly, among them every one below F# 8.0,
-whose oracle predates the rule), and
+whose oracle predates the rule), a recursive `_` binding marked
+`CompiledName` beside another declaration
+(`print_roundtrip::compiled_name_wildcard`, which holds the checker to one rule
+on every cell of a product of marks, declarations, arrangements and scopes,
+at every version: FS0037 exactly where the binding is recursive, so that F#
+gives it a value, the mark renames it to the name of a value in its own
+list; and pins that the tree builds every cell, the ones the checker
+refuses among them, #1613), and
 from every corpus file lowered with the unmodelled declarations
 dropped (`print_roundtrip::corpus`, pinned per file). When the oracle finds
 a value F# cannot express, the fix is to the tree's types, so that value
