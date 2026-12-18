@@ -6,6 +6,7 @@
 //! (`tests/all/print_roundtrip/`). Filter with
 //! `cargo test -p borzoi-print --test all <module>::`.
 
+mod section_depth;
 mod stack_bound;
 
 /// Every case group under `tests/all/` must be `mod`-declared here, or it is

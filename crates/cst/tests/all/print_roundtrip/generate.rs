@@ -19,7 +19,8 @@ use borzoi_print::tree::{
     Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
     NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
-    Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
+    UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -973,21 +974,30 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
                     body,
                 })
             }),
-        prop::collection::vec(
-            (
-                prop_oneof![
-                    1 => Just(NamespaceName::Global),
-                    3 => entity_path().prop_map(NamespaceName::Named),
-                ],
-                (any::<bool>(), decls())
-                    .prop_filter_map("F# refuses the recursive group", module_body()),
-            )
-                .prop_filter_map("a namespace holding a value", |(name, body)| {
-                    Namespace::new(name, body).ok()
-                }),
-            1..=2,
-        )
-        .prop_map(|ns| ImplFile::Namespaces(Vec1::from_vec(ns).expect("non-empty"))),
+        namespace_sections().prop_filter_map("F# refuses the sections", |sections| {
+            Sections::new(sections).ok().map(ImplFile::Namespaces)
+        }),
     ]
+    .boxed()
+}
+
+/// One or two `namespace` sections, each one F# admits alone. As one file's
+/// they may clash ([`Sections::new`]).
+pub fn namespace_sections<V: Version>() -> BoxedStrategy<Vec1<Namespace<V>>> {
+    prop::collection::vec(
+        (
+            prop_oneof![
+                1 => Just(NamespaceName::Global),
+                3 => entity_path().prop_map(NamespaceName::Named),
+            ],
+            (any::<bool>(), decls())
+                .prop_filter_map("F# refuses the recursive group", module_body()),
+        )
+            .prop_filter_map("a namespace holding a value", |(name, body)| {
+                Namespace::new(name, body).ok()
+            }),
+        1..=2,
+    )
+    .prop_map(|sections| Vec1::from_vec(sections).expect("non-empty"))
     .boxed()
 }

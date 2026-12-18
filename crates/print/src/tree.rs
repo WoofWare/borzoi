@@ -31,7 +31,7 @@ pub enum ImplFile<V: Version> {
     /// `module A.B` followed by its declarations.
     NamedModule(NamedModule<V>),
     /// One or more `namespace` sections.
-    Namespaces(Vec1<Namespace<V>>),
+    Namespaces(Sections<V>),
 }
 
 /// A file-level `module A.B`.
@@ -77,6 +77,74 @@ pub enum NamespaceName {
     Global,
     /// `namespace A.B`
     Named(EntityPath),
+}
+
+/// A file's `namespace` sections. F#'s checker gives each section's entities
+/// (its types, exceptions and modules) to the namespace it names, and refuses
+/// a file whose sections give one namespace two entities of one name, or an
+/// entity and a namespace of one name, so [`Sections::new`] refuses them.
+///
+/// A section `namespace A.B` puts a namespace `B` in a namespace `A` at the
+/// file's root, whether or not it declares anything. F# folds each named
+/// section into what the file has declared so far, comparing the entities
+/// of a namespace by the names it keys them by: a type's with its number of
+/// type parameters, an exception's own, and a module's as its own section
+/// suffixes it (`XModule` beside a type `X` of that section with no type
+/// parameters, or marked `CompilationRepresentation(ModuleSuffix)`). Two
+/// namespaces of one name are one namespace; any other two entities of one
+/// name clash (FS0247 to FS0250, FS3889). What `CompiledName` gives a type,
+/// and an exception's `XException`, are not compared.
+///
+/// A `namespace global` section is not folded in. F# checks its
+/// declarations, as it checks one list's ([`ModuleDecls`]), against what the
+/// sections before it put at the file's root (FS0037): the entities of the
+/// global sections before it, and the first namespace each named section
+/// before it names. That check reads the names a list's does, compiled ones
+/// too. But the types of one section do not suffix a module of another.
+///
+/// Where an entity's name depends on what an attribute names, it counts as
+/// named every way it may be, as in a list, and the refusal says so
+/// ([`DeclRefusal::SectionsMayClash`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Sections<V: Version>(Vec1<Namespace<V>>);
+
+impl<V: Version> Sections<V> {
+    /// `sections` as one file's, in order, or why F#'s checker refuses them
+    /// as one.
+    pub fn new(sections: Vec1<Namespace<V>>) -> Result<Self, DeclRefusal> {
+        let mut file = FileScope::new();
+        let no_names = HashSet::new();
+        for section in sections.as_slice() {
+            let decls = section.body.decls();
+            let mut entities = Vec::new();
+            for d in decls {
+                entities.extend(d.claims()?.1);
+            }
+            let own_types: HashSet<String> = decls
+                .iter()
+                .flat_map(ModuleDecl::plain_type_names)
+                .collect();
+            let type_names = TypeNames {
+                claimed: &own_types,
+                added: &no_names,
+            };
+            file.add(&section.name, &entities, type_names)?;
+        }
+        Ok(Sections(sections))
+    }
+
+    /// One section alone, which clashes with none.
+    pub fn one(section: Namespace<V>) -> Self {
+        Sections(Vec1::new(section, Vec::new()))
+    }
+
+    pub fn as_slice(&self) -> &[Namespace<V>] {
+        self.0.as_slice()
+    }
+
+    pub fn into_vec(self) -> Vec<Namespace<V>> {
+        self.0.into_vec()
+    }
 }
 
 /// An accessibility modifier.
@@ -461,24 +529,35 @@ impl Claims {
             .map(|s| s.min(sure))
     }
 
-    /// The names `e` claims, each with how surely, given type names
-    /// `type_names`.
-    fn entity_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
+    /// The names F# keys `e` by among the entities of its module or
+    /// namespace, each with how surely, given type names `type_names`: a
+    /// type's and an exception's own, and a module's as suffixed.
+    fn logical_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
         match e {
-            EntityClaims::Type {
-                logical, renamed, ..
-            } => std::iter::once((logical.clone(), Sure::Certain))
-                .chain(renamed.iter().map(|n| (n.clone(), Sure::May)))
-                .collect(),
-            EntityClaims::Exception(name) => vec![
-                (name.clone(), Sure::Certain),
-                (format!("{name}Exception"), Sure::Certain),
-            ],
+            EntityClaims::Type { logical, .. } => vec![(logical.clone(), Sure::Certain)],
+            EntityClaims::Exception(name) => vec![(name.clone(), Sure::Certain)],
             EntityClaims::Module {
                 name,
                 maybe_suffixed,
             } => module_names(name, *maybe_suffixed, type_names),
         }
+    }
+
+    /// The names `e` claims, each with how surely, given type names
+    /// `type_names`: the ones F# keys it by ([`Claims::logical_names_of`]),
+    /// and the ones it compiles a type or an exception to.
+    fn entity_names_of(e: &EntityClaims, type_names: TypeNames<'_>) -> Vec<(String, Sure)> {
+        let mut names = Claims::logical_names_of(e, type_names);
+        match e {
+            EntityClaims::Type { renamed, .. } => {
+                names.extend(renamed.iter().map(|n| (n.clone(), Sure::May)));
+            }
+            EntityClaims::Exception(name) => {
+                names.push((format!("{name}Exception"), Sure::Certain));
+            }
+            EntityClaims::Module { .. } => {}
+        }
+        names
     }
 
     fn add_entity(&mut self, e: &EntityClaims) {
@@ -590,6 +669,138 @@ impl Claims {
         values.iter().for_each(|v| self.add_value(v));
         entities.iter().for_each(|e| self.add_entity(e));
         Ok(())
+    }
+}
+
+/// What a file's sections so far put in one namespace.
+#[derive(Debug, Default)]
+struct NamespaceScope {
+    /// The names F# keys the namespace's entities by
+    /// ([`Claims::logical_names_of`]), each with how surely.
+    entities: HashMap<String, Sure>,
+    /// The namespaces in it, each by its place in [`FileScope::namespaces`].
+    namespaces: HashMap<String, usize>,
+}
+
+/// What a file's sections so far declare ([`Sections`]).
+#[derive(Debug)]
+struct FileScope {
+    /// Every namespace the sections name, the file's root first. A
+    /// namespace names the ones in it by their places here, not by holding
+    /// them, so that neither walking a path nor letting the scope go takes
+    /// stack for the path's depth.
+    namespaces: Vec<NamespaceScope>,
+    /// The names attributes may give the types of the `namespace global`
+    /// sections, which the check of a later one reads. As in a list
+    /// ([`Claims::add_entity`]), an exception's `XException` is not kept
+    /// for the entities after it.
+    renamed: HashSet<String>,
+}
+
+/// The surest clash found so far: how sure, and the name clashed over.
+type Clash = Option<(Sure, String)>;
+
+/// Keeps a clash over `name`, `sure` sure, if it is surer than `worst`.
+fn note_clash(worst: &mut Clash, sure: Option<Sure>, name: &str) {
+    if let Some(s) = sure
+        && worst.as_ref().is_none_or(|(w, _)| s > *w)
+    {
+        *worst = Some((s, name.to_owned()));
+    }
+}
+
+impl FileScope {
+    /// The place of the file's root in [`FileScope::namespaces`].
+    const ROOT: usize = 0;
+
+    /// A file of no section.
+    fn new() -> Self {
+        FileScope {
+            namespaces: vec![NamespaceScope::default()],
+            renamed: HashSet::new(),
+        }
+    }
+
+    /// Adds a section named `name` that declares `entities`, whose modules
+    /// the types named `type_names` suffix, or says why F#'s checker refuses
+    /// it after the sections added so far. A section refused leaves the
+    /// scope unfit for another.
+    fn add(
+        &mut self,
+        name: &NamespaceName,
+        entities: &[EntityClaims],
+        type_names: TypeNames<'_>,
+    ) -> Result<(), DeclRefusal> {
+        let mut worst: Clash = None;
+        let logical = |e: &EntityClaims| Claims::logical_names_of(e, type_names);
+        let scope = match name {
+            NamespaceName::Global => {
+                let root = &self.namespaces[Self::ROOT];
+                for e in entities {
+                    // Unlike the fold of a named section, this reads the
+                    // names an entity compiles to as well. F# also refuses
+                    // a module named, as written, as a module or namespace
+                    // before it, which the names here already refuse: a
+                    // module claims its name as written unless a type of
+                    // its section takes that name.
+                    for (name, sure) in Claims::entity_names_of(e, type_names) {
+                        let entity = root.entities.get(&name).copied();
+                        let renamed = self.renamed.contains(&name).then_some(Sure::May);
+                        let namespace = root.namespaces.contains_key(&name);
+                        let taken = entity.max(renamed).max(namespace.then_some(Sure::Certain));
+                        note_clash(&mut worst, taken.map(|t| t.min(sure)), &name);
+                    }
+                }
+                for e in entities {
+                    if let EntityClaims::Type { renamed, .. } = e {
+                        self.renamed.extend(renamed.iter().cloned());
+                    }
+                }
+                Self::ROOT
+            }
+            NamespaceName::Named(path) => {
+                let mut at = Self::ROOT;
+                for segment in path.segments() {
+                    let segment = segment.as_str();
+                    let scope = &self.namespaces[at];
+                    note_clash(&mut worst, scope.entities.get(segment).copied(), segment);
+                    at = match scope.namespaces.get(segment) {
+                        Some(&inner) => inner,
+                        None => {
+                            let inner = self.namespaces.len();
+                            self.namespaces.push(NamespaceScope::default());
+                            self.namespaces[at]
+                                .namespaces
+                                .insert(segment.to_owned(), inner);
+                            inner
+                        }
+                    };
+                }
+                // The fold reads the names F# keys an entity by alone.
+                let scope = &self.namespaces[at];
+                for e in entities {
+                    for (name, sure) in logical(e) {
+                        let entity = scope.entities.get(&name).copied();
+                        let namespace = scope.namespaces.contains_key(&name);
+                        let taken = entity.max(namespace.then_some(Sure::Certain));
+                        note_clash(&mut worst, taken.map(|t| t.min(sure)), &name);
+                    }
+                }
+                at
+            }
+        };
+        // A section's entities are compared with those of the sections
+        // before it, not with each other: its own list has checked them.
+        for e in entities {
+            for (name, sure) in logical(e) {
+                raise(&mut self.namespaces[scope].entities, name, sure);
+            }
+        }
+        match worst {
+            None => Ok(()),
+            Some((Sure::Certain, name)) => Err(DeclRefusal::SectionsClash(name)),
+            Some((Sure::May, name)) => Err(DeclRefusal::SectionsMayClash(name)),
+        }
     }
 }
 
@@ -1172,6 +1383,15 @@ pub enum DeclRefusal {
     /// attribute that may be `CompiledName`, which can name only one
     /// (FS0755) ([`Binding::new`]).
     RenamesSeveralValues,
+    /// Two of a file's `namespace` sections give one namespace two entities
+    /// of this name, or an entity and a namespace of it, which F#'s checker
+    /// refuses (FS0247 to FS0250 and FS3889, or FS0037 at the file's root)
+    /// ([`Sections`]).
+    SectionsClash(String),
+    /// Two of a file's `namespace` sections may give one namespace two
+    /// entities of this name, or an entity and a namespace of it: what an
+    /// entity is named depends on what an attribute names ([`Sections`]).
+    SectionsMayClash(String),
 }
 
 impl<V: Version> TypeDefn<V> {
