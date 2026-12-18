@@ -354,24 +354,23 @@ mod tests {
     const GENERATED_CASES: usize = 256;
 
     /// `base` with `mutation` applied, checked at every edge and recorded in
-    /// `census` as a draw of `mutation`'s dimension; or, when the mutation
-    /// changes nothing or leaves no UTF-8 text, nothing.
+    /// `census` as a draw of `mutation`'s dimension, which is returned; or,
+    /// when the mutation changes nothing or leaves no UTF-8 text, nothing.
     fn check_mutated(
         census: &crate::hostile::census::Census,
         base: &str,
         mutation: &crate::hostile::Entry<crate::hostile::source::Mutation>,
-    ) {
+    ) -> Option<crate::hostile::Dimension> {
         if !mutation.value.varies(base) {
-            return;
+            return None;
         }
-        let Ok(text) = String::from_utf8(mutation.value.apply(base)) else {
-            return;
-        };
+        let text = String::from_utf8(mutation.value.apply(base)).ok()?;
         agrees_at_every_edge(&text);
         census.reached(
             &std::collections::BTreeSet::from([mutation.dimension]),
             "agrees",
         );
+        Some(mutation.dimension)
     }
 
     /// Every hostile source mutation of each base that changes it, and each
@@ -394,20 +393,22 @@ mod tests {
             }
         }
         let mut runner = TestRunner::deterministic();
-        let mut mixed = 0;
+        let mut mixed = std::collections::BTreeSet::new();
         for _ in 0..GENERATED_CASES {
             let base = text().new_tree(&mut runner).expect("a text").current();
             let entropy = runner.rng().next_u64();
             if let Some(entry) = source::alphabet().sample(entropy) {
-                mixed += 1;
-                check_mutated(&census, &base, entry);
+                mixed.extend(check_mutated(&census, &base, entry));
             } else {
                 agrees_at_every_edge(&base);
                 census.reached(&std::collections::BTreeSet::new(), "agrees");
             }
         }
-        // Not vacuous: the generated pass mixed hostile mutations in.
-        assert!(mixed > 0, "no generated text was mutated");
+        // Not vacuous: the generated pass, not only the sweep over the fixed
+        // texts, checked a mutation of every source dimension.
+        let every: std::collections::BTreeSet<_> =
+            crate::hostile::Kind::SourceText.dimensions().collect();
+        assert_eq!(mixed, every, "the generated pass checked these dimensions");
         census.finish(REGENERATE);
     }
 }
