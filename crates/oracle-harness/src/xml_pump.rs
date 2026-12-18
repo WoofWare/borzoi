@@ -621,21 +621,17 @@ mod tests {
         }
     }
 
-    /// The callback runs on a thread of its own, whose stack is the one a
-    /// thread spawned with Rust's default gets, and its value comes back.
+    /// The callback runs on a thread of its own, with at least
+    /// [`PUMP_STACK_BYTES`] of stack, and its value comes back.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     #[test]
-    fn the_callback_runs_on_a_fresh_thread_with_the_default_stack() {
+    fn the_callback_runs_on_a_fresh_thread() {
         let caller = std::thread::current().id();
         let (thread, stack, value) = on_pump_stack("stack", || {
             (std::thread::current().id(), this_threads_stack_bytes(), 7)
         });
         assert_ne!(thread, caller, "the callback ran on the caller's thread");
         assert_eq!(value, 7);
-        let default = std::thread::spawn(this_threads_stack_bytes)
-            .join()
-            .expect("measure a default thread");
-        assert_eq!(stack, default, "a pump thread's stack is the default one");
         assert!(stack >= PUMP_STACK_BYTES, "{stack} < {PUMP_STACK_BYTES}");
     }
 
@@ -679,7 +675,8 @@ mod tests {
     }
 
     /// What [`child`] wrote to stderr for case `case`, run in a child copy of
-    /// this test binary with `env` added to its environment.
+    /// this test binary with `env` added to its environment and no
+    /// `RUST_MIN_STACK` inherited from this one.
     fn run_child(case: &str, env: &[(&str, &str)]) -> String {
         let mut cmd =
             std::process::Command::new(std::env::current_exe().expect("this test binary"));
@@ -691,6 +688,7 @@ mod tests {
             "--test-threads=1",
         ])
         .env(CHILD_VAR, case)
+        .env_remove("RUST_MIN_STACK")
         .envs(env.iter().copied());
         let out = borzoi_spawn::BoundedCommand::new(cmd)
             .timeout(std::time::Duration::from_secs(900))
@@ -698,15 +696,11 @@ mod tests {
         String::from_utf8_lossy(&out.stderr).into_owned()
     }
 
-    /// A pump thread's stack is the one `on_pump_stack` asks for, not
-    /// whatever a default thread gets: under `RUST_MIN_STACK`, which moves
-    /// the default, it stays what it is here.
+    /// The stacks a pump thread and a default thread get in a child run with
+    /// `env`, as [`child`]'s `stacks` case reports them.
     #[cfg(any(target_os = "macos", target_os = "linux"))]
-    #[test]
-    fn the_pump_stack_does_not_follow_the_default() {
-        let here = on_pump_stack("stacks", this_threads_stack_bytes);
-        let moved = (PUMP_STACK_BYTES * 2).to_string();
-        let stderr = run_child("stacks", &[("RUST_MIN_STACK", &moved)]);
+    fn child_stacks(env: &[(&str, &str)]) -> (usize, usize) {
+        let stderr = run_child("stacks", env);
         let facts = stderr
             .lines()
             .find_map(|l| l.strip_prefix("stacks "))
@@ -718,11 +712,28 @@ mod tests {
         else {
             panic!("two stack sizes: {facts:?}");
         };
+        (pump, default)
+    }
+
+    /// A pump thread's stack is the one a thread spawned with Rust's default
+    /// gets, and it is the one `on_pump_stack` asks for, not whatever a
+    /// default thread gets: under `RUST_MIN_STACK`, which moves the default,
+    /// it stays what it was.
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn the_pump_stack_is_the_default_and_does_not_follow_it() {
+        let (pump, default) = child_stacks(&[]);
+        assert_eq!(pump, default, "a pump thread's stack is the default one");
+        let moved = (PUMP_STACK_BYTES * 2).to_string();
+        let (moved_pump, moved_default) = child_stacks(&[("RUST_MIN_STACK", &moved)]);
         assert_ne!(
-            default, here,
+            moved_default, default,
             "RUST_MIN_STACK did not move the child's default stack, so this shows nothing"
         );
-        assert_eq!(pump, here, "the pump thread's stack moved with the default");
+        assert_eq!(
+            moved_pump, pump,
+            "the pump thread's stack moved with the default"
+        );
     }
 
     /// The case's label reaches stderr, as a line of its own, before the
