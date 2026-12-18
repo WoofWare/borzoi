@@ -372,11 +372,11 @@ impl<'a> Filter<'a> {
     /// continuators need listing here: `+`/`-`/`+.`/`-.` and the dedicated
     /// `Amp`/`AmpAmp` tokens.
     ///
-    /// The *adjacency* itself is checked at the call site (the offside
-    /// `OffsideBlockSep` rule) via `is_adjacent` — this predicate only says the
-    /// op *can* be an adjacent prefix. Our lexer emits one `Op`/`Amp`/`AmpAmp`
-    /// token regardless of spacing (sign-folding happens later), so the offside
-    /// filter reconstructs FCS's adjacency distinction itself.
+    /// This predicate only says the op *can* be an adjacent prefix:
+    /// [`Filter::is_adjacent_prefix_op`] adds the adjacency. Our lexer emits
+    /// one `Op`/`Amp`/`AmpAmp` token regardless of spacing (sign-folding
+    /// happens later), so the offside filter reconstructs FCS's adjacency
+    /// distinction itself.
     pub(super) fn is_adjacent_prefix_capable_op(&self, tt: &TokenTup) -> bool {
         match tt.token {
             TokenContent::Dummy { inner, .. } => self.is_adjacent_prefix_capable_op(&TokenTup {

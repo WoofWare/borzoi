@@ -1401,6 +1401,10 @@ impl<'a> Filter<'a> {
     /// Excludes a `MatchClauses` head (FCS's `CtxtMatchClauses :: _` guard): an
     /// infix inside a `when` guard must not open a block for the arm body —
     /// `| _ when a &&⏎ b -> body` keeps `body` in the clause, not a fresh block.
+    ///
+    /// A sign in prefix position ([`Self::is_adjacent_prefix_op`]), which FCS's
+    /// `isInfix` does not hold of, is glued to the token after it, so that
+    /// token is on the sign's line and this rule does not fire on it.
     pub(super) fn infix_rhs_pushes(&mut self, tt: TokenTup) -> Step {
         if self.token_is_infix(&tt)
             && !matches!(self.head(), Some(Context::MatchClauses { .. }))

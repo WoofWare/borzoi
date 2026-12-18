@@ -120,15 +120,14 @@ fn diff_filtered_in_consumed_last_real_end() {
 // FCS grants a leading infix operator a grace of `infixTokenLength + 1` columns
 // in the SeqBlock offside pop (LexFilter.fs:1833-1854), so a `|> f` / `+ e`
 // continuation may sit *left of* the expression head without popping the block
-// (no `BlockEnd`). The grace classifies on the *raw* infix token, before the
-// `ADJACENT_PREFIX_OP` rewrite — so a prefix-capable operator glued to its
-// operand (`f⏎ -x`) keeps the same grace and the block stays open too. We verify
-// that block-structure faithfulness only for the *spaced* forms here: a glued
-// `-x` is emitted by FCS as `AdjacentPrefixOperator`, a token kind we do not yet
-// model (we emit `Minus`), and that kind gap is pre-existing and pervasive — it
-// diverges even for single-line `f -x`, independent of this offside grace — so a
-// glued stream-diff would fail on the kind, not the block structure it is meant
-// to guard.
+// (no `BlockEnd`). FCS asks `isInfix` of the token after the
+// `ADJACENT_PREFIX_OP` rewrite, so a prefix-capable operator glued to its
+// operand (`f⏎ -x`) has no grace and ends the block. The streams are compared
+// only for the *spaced* forms here: a glued `-x` is emitted by FCS as
+// `AdjacentPrefixOperator`, a token kind we do not model (we emit `Minus`), and
+// that kind gap diverges even for single-line `f -x`, so a glued stream-diff
+// fails on the kind, not the block structure. `parser_diff_leading_sign_grid`
+// holds the glued forms, by the trees.
 
 /// `|>` undented two columns below the application head — the ubiquitous FCS
 /// test-DSL shape. The block must stay open (no `BlockEnd` before `|>`).

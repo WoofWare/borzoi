@@ -65,23 +65,11 @@
 //!   and where both reject. It counts the grid's cells (`(grid)`), so the
 //!   cells the two agree on are the rest. (Where both reject, the recovered
 //!   trees are the recovery sweeps' to compare, not this grid's.)
-//! * **The two differ by two defects and nowhere else**
-//!   ([`assert_we_differ_by_the_two_defects_only`]):
-//!     * #1590: our lex-filter grants the grace to a glued sign, which it
-//!       takes for infix where FCS's has rewritten it
-//!       ([`Cell::is_misread_as_infix`]). In the holding statement's column
-//!       FCS accepts every such cell and we do not agree with it. Right of
-//!       that column FCS rejects every one, and we accept some;
-//!     * #951: the body of a `let` on a line right of the `let`
-//!       ([`Cell::is_a_let_body_right_of_its_let`]), which FCS rejects
-//!       (FS0010 and FS3118) and we accept, with FCS's tree. Where the line
-//!       is also misread as infix we do not get that far.
-//! * **What we make of a cell we misread is the line continuing the block**
-//!   ([`assert_a_misread_line_is_read_as_continuing_the_block`]): `f -1` for
-//!   `f` and then `-1`. On each such cell our parser answers as FCS answers
-//!   the cell with its line indented past the block, rejecting where FCS
-//!   rejects that text and building FCS's tree of it where FCS accepts. So
-//!   wherever we accept a cell, our tree is one of two FCS builds.
+//! * **The two differ by one defect and nowhere else**
+//!   ([`assert_we_differ_on_a_let_body_only`]): #951, the body of a `let` on
+//!   a line right of the `let` ([`Cell::is_a_let_body_right_of_its_let`]),
+//!   which FCS rejects (FS0010 and FS3118) and we accept, with FCS's tree.
+//!   On every other cell we agree with FCS, or both reject.
 //! * **The grid holds the text #1590's generated file shrinks to**
 //!   ([`the_grid_holds_the_generated_file`]).
 
@@ -254,49 +242,21 @@ impl Cell {
         }
     }
 
-    /// How far left our lex-filter lets it be: as FCS does, but of a sign
-    /// that is infix however it is written.
-    fn our_grace(&self) -> usize {
-        if is_infix(self.op()) {
-            self.op().len() + 1
-        } else {
-            0
-        }
-    }
-
-    /// #1590: the line is where FCS's lex-filter ends the block and ours
-    /// does not, past FCS's grace and within ours.
-    fn is_misread_as_infix(&self) -> bool {
-        (self.fcs_grace() + 1..=self.our_grace()).contains(&self.undent())
-    }
-
     /// #951: FCS ends the block of a `let` at the line, so that the line is
     /// the `let`'s body, and the line is right of the `let`.
     fn is_a_let_body_right_of_its_let(&self) -> bool {
         FRAMES[self.frame].holder_is_let && self.column > 0 && self.undent() > self.fcs_grace()
     }
 
-    /// The frame with the block at this cell's indent and the line at
-    /// `line`, each counted from the statement that holds the block.
-    fn text(&self, line: usize) -> String {
+    fn source(&self) -> String {
         format!(
             "module M\n{}",
             FRAMES[self.frame]
                 .template
                 .replace("{I}", &" ".repeat(self.indent))
-                .replace("{L}", &" ".repeat(line))
+                .replace("{L}", &" ".repeat(self.column))
                 .replace("{LEAD}", &self.lead())
         )
-    }
-
-    fn source(&self) -> String {
-        self.text(self.column)
-    }
-
-    /// The cell with its line a column right of the block, where the line
-    /// continues the block's last expression whatever leads it.
-    fn continued(&self) -> String {
-        self.text(self.indent + 1)
     }
 
     fn key(&self) -> String {
@@ -541,27 +501,16 @@ fn assert_fcs_grants_the_grace_to_infix_only(cells: &[Cell], graded: &[Graded]) 
     );
 }
 
-/// Where our parser differs from FCS, and how:
-///
-/// * #1590, a cell [`Cell::is_misread_as_infix`]. In the holding statement's
-///   column FCS accepts it and we differ; right of that column FCS rejects
-///   it, and what we do is pinned;
-/// * #951, any other cell [`Cell::is_a_let_body_right_of_its_let`]. FCS
-///   rejects it with FS0010 and FS3118, and we accept it with FCS's tree;
-/// * nowhere else.
-fn assert_we_differ_by_the_two_defects_only(cells: &[Cell], graded: &[Graded]) {
+/// Where our parser differs from FCS: on a cell
+/// [`Cell::is_a_let_body_right_of_its_let`] (#951), which FCS rejects with
+/// FS0010 and FS3118 and we accept with FCS's tree, and nowhere else.
+fn assert_we_differ_on_a_let_body_only(cells: &[Cell], graded: &[Graded]) {
     let failures: Vec<String> = cells
         .iter()
         .zip(graded)
         .filter(|(cell, graded)| {
             let verdict = graded.verdict();
-            let as_expected = if cell.is_misread_as_infix() {
-                if cell.column == 0 {
-                    !graded.fcs_rejects() && verdict.differs()
-                } else {
-                    graded.fcs_rejects()
-                }
-            } else if cell.is_a_let_body_right_of_its_let() {
+            let as_expected = if cell.is_a_let_body_right_of_its_let() {
                 verdict == Verdict::FcsRejectsWeAcceptItsTree && graded.fcs_errors == [10, 3118]
             } else {
                 !verdict.differs()
@@ -572,61 +521,8 @@ fn assert_we_differ_by_the_two_defects_only(cells: &[Cell], graded: &[Graded]) {
         .collect();
     assert!(
         failures.is_empty(),
-        "{} cells are not as the two defects say:\n{}",
+        "{} cells are not as the one defect says:\n{}",
         failures.len(),
-        failures.join("\n"),
-    );
-}
-
-/// What our parser makes of a cell it misreads: the line as continuing the
-/// block. On each such cell it answers as FCS answers the cell with its line
-/// a column right of the block ([`Cell::continued`]): it rejects where FCS
-/// rejects that text, and where FCS accepts it, ours accepts the cell and
-/// builds the tree FCS builds for that text. So where we accept a cell, our
-/// tree is FCS's of the cell or FCS's of the cell continued, and no other.
-///
-/// Our answer is the same at every version, so one version's FCS holds it.
-fn assert_a_misread_line_is_read_as_continuing_the_block(
-    cells: &[Cell],
-    graded: &[Graded],
-    lang: LanguageVersion,
-) {
-    let misread: Vec<usize> = (0..cells.len())
-        .filter(|&i| cells[i].is_misread_as_infix())
-        .collect();
-    let continued = par_map(misread.len(), |n| {
-        grade(&cells[misread[n]].continued(), lang)
-    });
-    let failures: Vec<String> = misread
-        .iter()
-        .zip(&continued)
-        .filter(|&(&i, continued)| {
-            let ours = &graded[i];
-            let as_fcs_reads_it_continued = if continued.fcs_rejects() {
-                ours.we_reject()
-            } else {
-                !ours.we_reject() && ours.our_tree == continued.fcs_tree
-            };
-            !as_fcs_reads_it_continued
-        })
-        .map(|(&i, continued)| {
-            format!(
-                "{}\t{}; continued, FCS {}",
-                cells[i].key(),
-                graded[i].pin(),
-                if continued.fcs_rejects() {
-                    "rejects"
-                } else {
-                    "accepts"
-                }
-            )
-        })
-        .collect();
-    assert!(
-        failures.is_empty(),
-        "on {} of {} misread cells we do not answer as FCS answers the line continued:\n{}",
-        failures.len(),
-        misread.len(),
         failures.join("\n"),
     );
 }
@@ -659,17 +555,16 @@ fn the_grid_holds_the_generated_file() {
 
 /// Every cell at every version: no version reads one differently and no
 /// parser warns, FCS grants the grace to infix leads only, our parser
-/// differs from FCS by the two known defects only, it reads a line it
-/// misreads as continuing the block, and each cell the two do not agree on
-/// is pinned.
+/// differs from FCS on the body of a `let` right of its `let` only, and each
+/// cell the two do not agree on is pinned.
 ///
-/// The cost is 55,488 FCS requests: 5,376 cells at each of ten versions, and
-/// the 1,728 misread cells continued. A run takes about 20 seconds at a load
-/// average of 34 on 18 cores, and about 2 minutes at one of 300. It runs in
-/// the ordinary suite, as `parser_diff_prefix_operator_grid` does with about
-/// 13,700 requests of the same kind, and not as an ignored sweep: every
-/// version of every cell is the claim, and a lex-filter change is graded by
-/// it in the loop that makes the change.
+/// The cost is 53,760 FCS requests: 5,376 cells at each of ten versions. A
+/// run takes about 20 seconds at a load average of 34 on 18 cores, and about
+/// 2 minutes at one of 300. It runs in the ordinary suite, as
+/// `parser_diff_prefix_operator_grid` does with about 13,700 requests of the
+/// same kind, and not as an ignored sweep: every version of every cell is the
+/// claim, and a lex-filter change is graded by it in the loop that makes the
+/// change.
 #[test]
 fn diff_leading_sign_grid() {
     let cells = cells();
@@ -712,8 +607,7 @@ fn diff_leading_sign_grid() {
     );
     assert_fcs_grants_the_grace_to_infix_only(&cells, &graded);
 
-    assert_we_differ_by_the_two_defects_only(&cells, &graded);
-    assert_a_misread_line_is_read_as_continuing_the_block(&cells, &graded, oldest);
+    assert_we_differ_on_a_let_body_only(&cells, &graded);
 
     // The cells the two agree on are the grid's less the listed ones, so the
     // manifest counts the grid and not the verdicts.
