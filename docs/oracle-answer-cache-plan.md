@@ -119,12 +119,15 @@ Each is its own PR.
      `scriptOptions`, which refuses when FCS reports FS3384, the warning it
      gives when `dotnet --version` fails and it falls back to the SDK sorted
      last, unless the failure is hostfxr's verdict that no installed SDK
-     satisfies the `global.json` (exit 155 and its SDK-command line). Grader:
-     `fcs_dump_unresolved_sdk` asks every mode that resolves a script with
-     the toolchain's `dotnet` (an answer) and with one that kills itself (a
-     refusal), and asks `file-batch` how each way `dotnet` can end is read;
-     each oracle's usage text names its modes, and every one is asked or
-     listed as resolving no script.
+     satisfies the `global.json` (exit 155 and its SDK-command line in
+     `dotnet`'s output, read after the directory FCS names). Each oracle pins
+     FCS's messages to English. Grader: `fcs_dump_unresolved_sdk` asks every
+     mode that resolves a script with the toolchain's `dotnet` (an answer)
+     and with one that kills itself (a refusal, in that mode's own reply
+     shape), and asks `file-batch` how each way `dotnet` can end is read,
+     under two locales and in directories named for the marker; each
+     oracle's usage text names its modes, and every one is asked or listed as
+     resolving no script.
    - **2b.** `BatchChild` gains a sandboxed spawn: fixed cwd, private
      `TMPDIR`, closed environment, generated profile. Grader: a fake oracle
      that reads a path outside the profile dies loudly, and one that runs a

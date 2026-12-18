@@ -1319,16 +1319,32 @@ let private errorRecords (diagnostics: FSharp.Compiler.Diagnostics.FSharpDiagnos
 /// (`scriptSdkNotDetermined` and its two siblings share the number).
 let private sdkUndetermined = 3384
 
-/// Whether the FS3384 `d` reports `dotnet`'s own verdict that no installed SDK
-/// satisfies the script directory's `global.json`: hostfxr's "You intended to
-/// execute a .NET SDK command:" in its output, and its exit code 155
-/// (`SdkResolveFailure`). That verdict is a function of the `global.json` and
-/// the installed SDKs. A `dotnet` killed by SIGPROF also exits 155, but prints
-/// nothing. The text is FCS's English `scriptSdkNotDetermined`; in any other
-/// language this answers `false`, which refuses.
-let private noInstalledSdkSatisfiesThePin (d: FSharp.Compiler.Diagnostics.FSharpDiagnostic) =
-    d.Message.Contains "You intended to execute a .NET SDK command:"
-    && d.Message.EndsWith "and the exit code was '155'."
+/// Whether the FS3384 `d`, raised resolving the script `path`, reports
+/// `dotnet`'s own verdict that no installed SDK satisfies the script
+/// directory's `global.json`: hostfxr's "You intended to execute a .NET SDK
+/// command:" in its output, and its exit code 155 (`SdkResolveFailure`). That
+/// verdict is a function of the `global.json` and the installed SDKs. A
+/// `dotnet` killed by SIGPROF also exits 155, but prints nothing.
+///
+/// FCS's `scriptSdkNotDetermined` names the directory (the directory of
+/// `path`, `ScriptClosure`'s `projectDir`) before `dotnet`'s output and the
+/// exit code after it, so the output is read between the two, and a directory
+/// whose name holds the marker is not taken for it. The text is FCS's English
+/// one, which `main` makes FCS's whatever the locale; any other text answers
+/// `false`, which refuses.
+let private noInstalledSdkSatisfiesThePin (path: string) (d: FSharp.Compiler.Diagnostics.FSharpDiagnostic) =
+    let before = sprintf "' in the directory '%s' was: '" (Path.GetDirectoryName path)
+    let after = "' and the exit code was '155'."
+    let message = d.Message
+    let start = message.IndexOf(before, StringComparison.Ordinal)
+    let outputStart = start + before.Length
+    let outputEnd = message.Length - after.Length
+    start >= 0
+    && outputStart <= outputEnd
+    && message.EndsWith(after, StringComparison.Ordinal)
+    && message
+        .Substring(outputStart, outputEnd - outputStart)
+        .Contains("You intended to execute a .NET SDK command:", StringComparison.Ordinal)
 
 /// Script resolution of `sourceText` as though it were the file `path`, with
 /// the SDK's references, refused unless FCS learnt from `dotnet` which SDK the
@@ -1349,7 +1365,7 @@ let private scriptOptions (checker: FSharpChecker) (path: string) (sourceText: I
         checker.GetProjectOptionsFromScript(
             path, sourceText, assumeDotNetFramework = false, useSdkRefs = true)
         |> Async.RunSynchronously
-    match diags |> List.tryFind (fun d -> d.ErrorNumber = sdkUndetermined && not (noInstalledSdkSatisfiesThePin d)) with
+    match diags |> List.tryFind (fun d -> d.ErrorNumber = sdkUndetermined && not (noInstalledSdkSatisfiesThePin path d)) with
     | Some d ->
         failwithf
             "dotnet could not say which .NET SDK the script %s selects, so FCS's fallback SDK may not be it: FS%04d: %s"
@@ -1554,6 +1570,12 @@ let private refuseSelfContained () =
 [<EntryPoint>]
 let main argv =
     refuseSelfContained ()
+    // FCS's messages in English, whatever the locale: script resolution reads
+    // one ([`noInstalledSdkSatisfiesThePin`]). FCS takes the culture its
+    // worker threads run under from the first thread's when it starts, so this
+    // comes before anything touches FCS.
+    System.Globalization.CultureInfo.DefaultThreadCurrentUICulture <- System.Globalization.CultureInfo.InvariantCulture
+    System.Globalization.CultureInfo.CurrentUICulture <- System.Globalization.CultureInfo.InvariantCulture
     match argv with
     | [| "ast"; sourcePath |] ->
         dumpAst (Path.GetFullPath sourcePath) []

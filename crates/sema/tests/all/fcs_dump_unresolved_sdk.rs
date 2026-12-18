@@ -11,14 +11,17 @@
 //! is FCS's answer for that directory on that toolchain, and the oracle gives
 //! it. Any other failure (a `dotnet` killed, timed out or crashing, a
 //! `global.json` it cannot read) might have selected another SDK had it run,
-//! so each mode refuses, in the way that mode refuses anything: a `BatchError`
-//! line, a file's `Ok: false`, or a failed exit.
+//! so each mode refuses, in the way that mode refuses anything ([`Reply`]): a
+//! resident mode with one JSON line, a `BatchError` or a file's `Ok: false`,
+//! and a one-shot mode with a failed exit and nothing on standard output.
 //!
 //! A failing `dotnet` is a script named by `DOTNET_HOST_PATH` beside the
 //! toolchain's own `sdk`, `shared` and `packs` ([`fake_host`]). Every mode is
 //! asked once with the toolchain's `dotnet`, where it must answer, and once
 //! with one that kills itself, where it must refuse. How a failure is read
-//! is asked of `file-batch` alone, in each oracle ([`READINGS`]).
+//! is asked of `file-batch` alone, in each oracle ([`READINGS`]), under the
+//! process's own locale and under a German one, in which FCS's own messages
+//! are German.
 //!
 //! Each oracle's own usage text lists its modes, and every one must be either
 //! asked here or listed as resolving no script, with the reason.
@@ -42,6 +45,17 @@ const UNSATISFIABLE_PIN_WITH_MESSAGE: &str = r#"{ "sdk": { "version": "1.0.0", "
 const MALFORMED_PIN: &str = "{ broken";
 
 const SOURCE: &str = "module A\nlet a = 1\n";
+
+/// How a mode replies, and so how it refuses.
+#[derive(Clone, Copy)]
+enum Reply {
+    /// A one-shot mode: its answer on standard output and exit code 0, or a
+    /// failed exit with nothing on standard output.
+    Exit,
+    /// A resident mode: exit code 0 and one JSON line per request, a
+    /// `BatchError` or a file's `Ok: false` where it refuses.
+    Line,
+}
 
 /// How a mode is put its question about the source `A.fs`.
 #[derive(Clone, Copy)]
@@ -78,27 +92,59 @@ const BOTH: &[Oracle] = &Oracle::ALL;
 /// The current oracle alone.
 const CURRENT: &[Oracle] = &[Oracle::Current];
 
-/// Every mode that resolves a script, how it is asked, and the oracles that
-/// have the mode and take the question. A mode with two ways of reaching
-/// script resolution has a row for each. The legacy oracle's `file-batch`
-/// checks one file per request, so it takes no `types-project` request.
-const RESOLVING: &[(&str, Ask, &[Oracle])] = &[
-    ("uses", Ask::PathArgument, CURRENT),
-    ("attrs", Ask::PathArgument, CURRENT),
-    ("tooltips", Ask::PathArgument, CURRENT),
-    ("types", Ask::PathArgument, CURRENT),
-    ("binder-types", Ask::PathArgument, CURRENT),
-    ("overloads", Ask::PathArgument, CURRENT),
-    ("entities", Ask::DllWithScriptInTemp, CURRENT),
-    ("attrs-batch", Ask::Line(path_line), CURRENT),
-    ("uses-census-batch", Ask::Line(path_line), CURRENT),
-    ("types-census-batch", Ask::Line(path_line), CURRENT),
-    ("uses-project", Ask::Line(path_line), CURRENT),
-    ("uses-census-project", Ask::Line(path_line), CURRENT),
-    ("uses-project-batch", Ask::Line(project_request), CURRENT),
-    ("xmldoc-batch", Ask::Line(project_request), CURRENT),
-    ("file-batch", Ask::Line(file_request), BOTH),
-    ("file-batch", Ask::Line(types_project_request), CURRENT),
+/// Every mode that resolves a script, how it is asked, how it replies, and
+/// the oracles that have the mode and take the question. A mode with two ways
+/// of reaching script resolution has a row for each. The legacy oracle's
+/// `file-batch` checks one file per request, so it takes no `types-project`
+/// request. `uses-project` and `uses-census-project` read their paths from
+/// standard input but answer once.
+const RESOLVING: &[(&str, Ask, Reply, &[Oracle])] = &[
+    ("uses", Ask::PathArgument, Reply::Exit, CURRENT),
+    ("attrs", Ask::PathArgument, Reply::Exit, CURRENT),
+    ("tooltips", Ask::PathArgument, Reply::Exit, CURRENT),
+    ("types", Ask::PathArgument, Reply::Exit, CURRENT),
+    ("binder-types", Ask::PathArgument, Reply::Exit, CURRENT),
+    ("overloads", Ask::PathArgument, Reply::Exit, CURRENT),
+    ("entities", Ask::DllWithScriptInTemp, Reply::Exit, CURRENT),
+    ("attrs-batch", Ask::Line(path_line), Reply::Line, CURRENT),
+    (
+        "uses-census-batch",
+        Ask::Line(path_line),
+        Reply::Line,
+        CURRENT,
+    ),
+    (
+        "types-census-batch",
+        Ask::Line(path_line),
+        Reply::Line,
+        CURRENT,
+    ),
+    ("uses-project", Ask::Line(path_line), Reply::Exit, CURRENT),
+    (
+        "uses-census-project",
+        Ask::Line(path_line),
+        Reply::Exit,
+        CURRENT,
+    ),
+    (
+        "uses-project-batch",
+        Ask::Line(project_request),
+        Reply::Line,
+        CURRENT,
+    ),
+    (
+        "xmldoc-batch",
+        Ask::Line(project_request),
+        Reply::Line,
+        CURRENT,
+    ),
+    ("file-batch", Ask::Line(file_request), Reply::Line, BOTH),
+    (
+        "file-batch",
+        Ask::Line(types_project_request),
+        Reply::Line,
+        CURRENT,
+    ),
 ];
 
 /// Every mode that resolves no script, and why.
@@ -153,7 +199,7 @@ fn every_mode_is_asked_or_resolves_no_script() {
         for mode in listed_modes(oracle) {
             let asked = RESOLVING
                 .iter()
-                .any(|(m, _, oracles)| *m == mode && oracles.contains(&oracle));
+                .any(|(m, _, _, oracles)| *m == mode && oracles.contains(&oracle));
             let exempt = RESOLVES_NO_SCRIPT.iter().any(|(m, _)| *m == mode);
             if asked == exempt {
                 failures.push(format!(
@@ -162,7 +208,7 @@ fn every_mode_is_asked_or_resolves_no_script() {
             }
         }
     }
-    for &(mode, _, oracles) in RESOLVING {
+    for &(mode, _, _, oracles) in RESOLVING {
         for &oracle in oracles {
             if !listed_modes(oracle).iter().any(|m| m == mode) {
                 failures.push(format!("{mode} is no mode of {oracle:?}"));
@@ -181,54 +227,61 @@ fn every_mode_is_asked_or_resolves_no_script() {
 /// What a mode's output was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Outcome {
-    /// It answered, and nothing in its output names FS3384.
+    /// It answered as its [`Reply`] answers, and nothing in its output names
+    /// FS3384.
     Answered,
-    /// It refused, naming FS3384: a failed exit with FS3384 on standard
-    /// error, or every line a `BatchError`, or a file's `Ok: false`, whose
-    /// message names it.
+    /// It refused as its [`Reply`] refuses, naming FS3384.
     RefusedForTheSdk,
     /// Anything else.
     Other,
 }
 
-fn outcome(out: &std::process::Output) -> Outcome {
+fn outcome(out: &std::process::Output, reply: Reply) -> Outcome {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    let lines: Vec<&str> = stdout.lines().filter(|l| !l.trim().is_empty()).collect();
-    let refusal_of = |line: &str| -> Option<String> {
-        let value: Value = serde_json::from_str(line).ok()?;
-        if let Some(why) = value.get("BatchError") {
-            return Some(why.as_str().unwrap_or_default().to_owned());
+    let names_it = |text: &str| text.contains("FS3384");
+    match reply {
+        Reply::Exit => {
+            if !out.status.success() {
+                return if stdout.is_empty() && names_it(&stderr) {
+                    Outcome::RefusedForTheSdk
+                } else {
+                    Outcome::Other
+                };
+            }
+            let is_json = serde_json::from_str::<Value>(&stdout).is_ok();
+            if is_json && !names_it(&stdout) && !names_it(&stderr) {
+                Outcome::Answered
+            } else {
+                Outcome::Other
+            }
         }
-        if value.get("Ok") == Some(&Value::Bool(false)) {
-            return Some(value["Error"].as_str().unwrap_or_default().to_owned());
+        Reply::Line => {
+            let lines: Vec<&str> = stdout.lines().collect();
+            let [line] = lines[..] else {
+                return Outcome::Other;
+            };
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                return Outcome::Other;
+            };
+            if !out.status.success() || !value.is_object() {
+                return Outcome::Other;
+            }
+            let refusal = if let Some(why) = value.get("BatchError") {
+                Some(why)
+            } else if value.get("Ok") == Some(&Value::Bool(false)) {
+                Some(&value["Error"])
+            } else {
+                None
+            };
+            match refusal {
+                Some(why) if why.as_str().is_some_and(names_it) => Outcome::RefusedForTheSdk,
+                Some(_) => Outcome::Other,
+                None if !names_it(line) && !names_it(&stderr) => Outcome::Answered,
+                None => Outcome::Other,
+            }
         }
-        None
-    };
-    if !out.status.success() {
-        return if stderr.contains("FS3384") {
-            Outcome::RefusedForTheSdk
-        } else {
-            Outcome::Other
-        };
     }
-    if lines.is_empty() {
-        return Outcome::Other;
-    }
-    let refusals: Vec<Option<String>> = lines.iter().map(|l| refusal_of(l)).collect();
-    if refusals
-        .iter()
-        .all(|r| r.as_deref().is_some_and(|r| r.contains("FS3384")))
-    {
-        return Outcome::RefusedForTheSdk;
-    }
-    if refusals.iter().all(Option::is_none)
-        && !stdout.contains("FS3384")
-        && !stderr.contains("FS3384")
-    {
-        return Outcome::Answered;
-    }
-    Outcome::Other
 }
 
 /// The `dotnet` whose `--version` FCS runs.
@@ -264,10 +317,21 @@ fn fake_host(root: &Path, name: &str, script: &str) -> PathBuf {
     dotnet
 }
 
-/// Ask `mode` about `dir/A.fs` as `ask` says, with `host` as FCS's `dotnet`.
-fn ask(oracle: Oracle, mode: &str, ask: Ask, dir: &Path, host: Host) -> std::process::Output {
+/// Ask `mode` about `dir/A.fs` as `ask` says, with `host` as FCS's `dotnet`,
+/// and `LC_ALL` set to `locale` if there is one.
+fn ask(
+    oracle: Oracle,
+    mode: &str,
+    ask: Ask,
+    dir: &Path,
+    host: Host,
+    locale: Option<&str>,
+) -> std::process::Output {
     let source = dir.join("A.fs");
     let mut env: Vec<(&str, &OsStr)> = Vec::new();
+    if let Some(locale) = locale {
+        env.push(("LC_ALL", OsStr::new(locale)));
+    }
     if let Host::Fake(dotnet) = host {
         env.push(("DOTNET_HOST_PATH", dotnet.as_os_str()));
     }
@@ -285,13 +349,33 @@ fn ask(oracle: Oracle, mode: &str, ask: Ask, dir: &Path, host: Host) -> std::pro
     }
 }
 
-/// Where a reading's `A.fs` is: under no `global.json`, or under one with
-/// this text.
+/// The marker that hostfxr's report of an unsatisfied pin begins with.
+const HOSTFXR_MARKER: &str = "You intended to execute a .NET SDK command:";
+
+/// Where a reading's `A.fs` is: a directory of this name, under a
+/// `global.json` with this text, if any.
 #[derive(Clone, Copy)]
-enum Dir {
-    Plain,
-    Pinned(&'static str),
+struct Dir {
+    name: &'static str,
+    pin: Option<&'static str>,
 }
+
+const PLAIN: Dir = Dir {
+    name: "plain",
+    pin: None,
+};
+
+const fn pinned(text: &'static str) -> Dir {
+    Dir {
+        name: "pinned",
+        pin: Some(text),
+    }
+}
+
+/// A directory whose name holds hostfxr's marker after the text FCS puts
+/// between the directory and `dotnet`'s output, so that the marker is in
+/// FCS's message whatever `dotnet` printed.
+const MARKER_NAMED: &str = "' was: 'You intended to execute a .NET SDK command:";
 
 /// Where a reading's `dotnet` is: the toolchain's, or a [`fake_host`] running
 /// this script.
@@ -307,49 +391,76 @@ enum HostScript {
 const READINGS: &[(&str, Dir, HostScript, Outcome)] = &[
     (
         "a pin no installed SDK satisfies",
-        Dir::Pinned(UNSATISFIABLE_PIN),
+        pinned(UNSATISFIABLE_PIN),
+        HostScript::Toolchain,
+        Outcome::Answered,
+    ),
+    (
+        "a pin no installed SDK satisfies, in a directory named for hostfxr's marker",
+        Dir {
+            name: MARKER_NAMED,
+            pin: Some(UNSATISFIABLE_PIN),
+        },
         HostScript::Toolchain,
         Outcome::Answered,
     ),
     (
         "a pin no installed SDK satisfies, with its own error message",
-        Dir::Pinned(UNSATISFIABLE_PIN_WITH_MESSAGE),
+        pinned(UNSATISFIABLE_PIN_WITH_MESSAGE),
         HostScript::Toolchain,
         Outcome::Answered,
     ),
     (
         "a global.json dotnet cannot parse",
-        Dir::Pinned(MALFORMED_PIN),
+        pinned(MALFORMED_PIN),
         HostScript::Toolchain,
         Outcome::RefusedForTheSdk,
     ),
     (
         "a fake dotnet that runs the toolchain's",
-        Dir::Plain,
+        PLAIN,
         HostScript::Fake("exec \"$DOTNET_ROOT/dotnet\" \"$@\""),
         Outcome::Answered,
     ),
     (
         "a dotnet killed by SIGKILL",
-        Dir::Plain,
+        PLAIN,
         HostScript::Fake("kill -KILL $$"),
         Outcome::RefusedForTheSdk,
     ),
     (
         "a dotnet killed by SIGPROF, which exits 155 as an unsatisfied pin does",
-        Dir::Plain,
+        PLAIN,
+        HostScript::Fake("kill -PROF $$"),
+        Outcome::RefusedForTheSdk,
+    ),
+    (
+        "a dotnet killed by SIGPROF, in a directory named for hostfxr's marker",
+        Dir {
+            name: MARKER_NAMED,
+            pin: None,
+        },
+        HostScript::Fake("kill -PROF $$"),
+        Outcome::RefusedForTheSdk,
+    ),
+    (
+        "a dotnet killed by SIGPROF, in a directory named hostfxr's marker",
+        Dir {
+            name: HOSTFXR_MARKER,
+            pin: None,
+        },
         HostScript::Fake("kill -PROF $$"),
         Outcome::RefusedForTheSdk,
     ),
     (
         "a dotnet that exits 1",
-        Dir::Plain,
+        PLAIN,
         HostScript::Fake("exit 1"),
         Outcome::RefusedForTheSdk,
     ),
     (
         "a dotnet that prints hostfxr's SDK-command line but exits 1",
-        Dir::Plain,
+        PLAIN,
         HostScript::Fake("echo 'You intended to execute a .NET SDK command:' >&2; exit 1"),
         Outcome::RefusedForTheSdk,
     ),
@@ -382,24 +493,28 @@ fn every_mode_refuses_when_dotnet_dies() {
     write_source(&plain);
     let killed = fake_host(root.path(), "killed", "kill -KILL $$");
 
-    let cases: Vec<(Oracle, &str, Ask)> = RESOLVING
+    let cases: Vec<(Oracle, &str, Ask, Reply)> = RESOLVING
         .iter()
-        .flat_map(|&(mode, how, oracles)| oracles.iter().map(move |&oracle| (oracle, mode, how)))
+        .flat_map(|&(mode, how, reply, oracles)| {
+            oracles
+                .iter()
+                .map(move |&oracle| (oracle, mode, how, reply))
+        })
         .collect();
     let results = borzoi_oracle_harness::par_map::par_map(cases.len(), |i| {
-        let (oracle, mode, how) = cases[i];
-        let toolchain = ask(oracle, mode, how, &plain, Host::Toolchain);
-        let dying = ask(oracle, mode, how, &plain, Host::Fake(&killed));
+        let (oracle, mode, how, _) = cases[i];
+        let toolchain = ask(oracle, mode, how, &plain, Host::Toolchain, None);
+        let dying = ask(oracle, mode, how, &plain, Host::Fake(&killed), None);
         (toolchain, dying)
     });
 
     let mut failures = Vec::new();
-    for ((oracle, mode, _), (toolchain, dying)) in cases.iter().zip(&results) {
+    for (&(oracle, mode, _, reply), (toolchain, dying)) in cases.iter().zip(&results) {
         for (host, out, want) in [
             ("with the toolchain's dotnet", toolchain, Outcome::Answered),
             ("with a dotnet that dies", dying, Outcome::RefusedForTheSdk),
         ] {
-            let got = outcome(out);
+            let got = outcome(out, reply);
             if got != want {
                 failures.push(failure(
                     &format!("{oracle:?} {mode} {host}"),
@@ -413,6 +528,10 @@ fn every_mode_refuses_when_dotnet_dies() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The locales each reading is asked under: the process's own, and one in
+/// which FCS's messages are not English.
+const LOCALES: [Option<&str>; 2] = [None, Some("de_DE.UTF-8")];
+
 #[test]
 fn only_an_unsatisfied_pin_is_answered_through() {
     let root = tempfile::tempdir().expect("temp dir");
@@ -421,42 +540,47 @@ fn only_an_unsatisfied_pin_is_answered_through() {
         .iter()
         .enumerate()
         .map(|(i, &(_, dir, script, _))| {
-            let dir = match dir {
-                Dir::Plain => root.path().join("plain"),
-                Dir::Pinned(text) => {
-                    let dir = root.path().join(format!("pinned-{i}"));
-                    std::fs::create_dir_all(&dir).expect("create dir");
-                    std::fs::write(dir.join("global.json"), text).expect("write pin");
-                    dir
-                }
-            };
-            write_source(&dir);
+            let reading = root.path().join(format!("reading-{i}"));
+            let source_dir = reading.join(dir.name);
+            write_source(&source_dir);
+            if let Some(text) = dir.pin {
+                std::fs::write(source_dir.join("global.json"), text).expect("write pin");
+            }
             let host = match script {
                 HostScript::Toolchain => None,
-                HostScript::Fake(script) => {
-                    Some(fake_host(root.path(), &format!("host-{i}"), script))
-                }
+                HostScript::Fake(script) => Some(fake_host(&reading, "host", script)),
             };
-            (dir, host)
+            (source_dir, host)
         })
         .collect();
-    let cases: Vec<(Oracle, usize)> = (0..READINGS.len())
-        .flat_map(|i| Oracle::ALL.into_iter().map(move |oracle| (oracle, i)))
+    let cases: Vec<(Oracle, usize, Option<&str>)> = (0..READINGS.len())
+        .flat_map(|i| {
+            Oracle::ALL
+                .into_iter()
+                .flat_map(move |oracle| LOCALES.into_iter().map(move |locale| (oracle, i, locale)))
+        })
         .collect();
     let results = borzoi_oracle_harness::par_map::par_map(cases.len(), |k| {
-        let (oracle, i) = cases[k];
+        let (oracle, i, locale) = cases[k];
         let (dir, host) = &settings[i];
         let host = host.as_deref().map_or(Host::Toolchain, Host::Fake);
-        ask(oracle, "file-batch", Ask::Line(file_request), dir, host)
+        ask(
+            oracle,
+            "file-batch",
+            Ask::Line(file_request),
+            dir,
+            host,
+            locale,
+        )
     });
 
     let mut failures = Vec::new();
-    for (&(oracle, i), out) in cases.iter().zip(&results) {
+    for (&(oracle, i, locale), out) in cases.iter().zip(&results) {
         let (what, _, _, want) = READINGS[i];
-        let got = outcome(out);
+        let got = outcome(out, Reply::Line);
         if got != want {
             failures.push(failure(
-                &format!("{oracle:?} file-batch, {what}"),
+                &format!("{oracle:?} file-batch, {what}, locale {locale:?}"),
                 &got,
                 &want,
                 out,
