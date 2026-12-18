@@ -695,8 +695,9 @@ mod tests {
     /// Valid references, one after another from one state: every ordered
     /// pair (a reference twice included) of local stamps from each side of
     /// the val table's compressed-integer forms, and of non-local ones whose
-    /// entity is local, through each reader. Each read answers as alone,
-    /// and the slots marked for linking are those any of them names.
+    /// entity is local, read by every ordered pair of the two readers. Each
+    /// read answers as alone, and the slots marked for linking are those
+    /// any read marks.
     #[test]
     fn a_reference_read_again_keeps_its_slots_marked() {
         let mut refs: Vec<Wire> = [0, 0x7F, 0x80].map(|n| Wire::Local(Int::Of(n))).to_vec();
@@ -707,19 +708,24 @@ mod tests {
             }));
         }
         let strings = strings(FULL);
-        for (name, read, follows) in READERS {
-            for &a in &refs {
-                for &b in &refs {
-                    let mut enc = Enc::new(FULL);
-                    let expected = [a, b].map(|w| enc.write(w, follows).expect("valid"));
-                    assert!(enc.first_error.is_none());
-                    let mut s = model_state(&enc.bytes, &strings, FULL);
-                    for (w, expected) in [a, b].into_iter().zip(expected) {
-                        assert_eq!(read(&mut s), Ok(expected), "{name} {w:?}");
+        for first in READERS {
+            for second in READERS {
+                for &a in &refs {
+                    for &b in &refs {
+                        let reads = [(a, first), (b, second)];
+                        let mut enc = Enc::new(FULL);
+                        let expected =
+                            reads.map(|(w, (_, _, follows))| enc.write(w, follows).expect("valid"));
+                        assert!(enc.first_error.is_none());
+                        let mut s = model_state(&enc.bytes, &strings, FULL);
+                        for ((w, (name, read, _)), expected) in reads.into_iter().zip(expected) {
+                            assert_eq!(read(&mut s), Ok(expected), "{name} {w:?}");
+                        }
+                        let what = (a, first.0, b, second.0);
+                        assert!(s.reader.is_eof(), "{what:?}");
+                        assert_eq!(s.tycon_must_link, enc.tycon_must_link, "{what:?}");
+                        assert_eq!(s.val_must_link, enc.val_must_link, "{what:?}");
                     }
-                    assert!(s.reader.is_eof(), "{name} {a:?} {b:?}");
-                    assert_eq!(s.tycon_must_link, enc.tycon_must_link, "{name} {a:?} {b:?}");
-                    assert_eq!(s.val_must_link, enc.val_must_link, "{name} {a:?} {b:?}");
                 }
             }
         }
