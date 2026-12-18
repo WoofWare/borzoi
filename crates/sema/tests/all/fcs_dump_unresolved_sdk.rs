@@ -12,8 +12,9 @@
 //! it. Any other failure (a `dotnet` killed, timed out or crashing, a
 //! `global.json` it cannot read) might have selected another SDK had it run,
 //! so each mode refuses, in the way that mode refuses anything ([`Reply`]): a
-//! resident mode with one JSON line, a `BatchError` or a file's `Ok: false`,
-//! and a one-shot mode with a failed exit and nothing on standard output.
+//! resident mode with one JSON line, a `BatchError` or a file's `Ok: false`
+//! as its callers read it, and a one-shot mode with a failed exit and nothing
+//! on standard output.
 //!
 //! A failing `dotnet` is a script named by `DOTNET_HOST_PATH` beside the
 //! toolchain's own `sdk`, `shared` and `packs` ([`fake_host`]). Every mode is
@@ -49,12 +50,16 @@ const SOURCE: &str = "module A\nlet a = 1\n";
 /// How a mode replies, and so how it refuses.
 #[derive(Clone, Copy)]
 enum Reply {
-    /// A one-shot mode: its answer on standard output and exit code 0, or a
-    /// failed exit with nothing on standard output.
+    /// A one-shot mode: its answer, one JSON value, on standard output and
+    /// exit code 0, or a failed exit with nothing on standard output.
     Exit,
-    /// A resident mode: exit code 0 and one JSON line per request, a
-    /// `BatchError` or a file's `Ok: false` where it refuses.
-    Line,
+    /// A resident mode whose callers read a refusal as `{"BatchError": …}`:
+    /// exit code 0 and one JSON object per request.
+    BatchError,
+    /// A resident mode whose callers read each file's `Ok` and `Error`:
+    /// exit code 0 and one JSON object per request, `Ok: false` where it
+    /// refuses.
+    FileNotOk,
 }
 
 /// How a mode is put its question about the source `A.fs`.
@@ -106,17 +111,22 @@ const RESOLVING: &[(&str, Ask, Reply, &[Oracle])] = &[
     ("binder-types", Ask::PathArgument, Reply::Exit, CURRENT),
     ("overloads", Ask::PathArgument, Reply::Exit, CURRENT),
     ("entities", Ask::DllWithScriptInTemp, Reply::Exit, CURRENT),
-    ("attrs-batch", Ask::Line(path_line), Reply::Line, CURRENT),
+    (
+        "attrs-batch",
+        Ask::Line(path_line),
+        Reply::FileNotOk,
+        CURRENT,
+    ),
     (
         "uses-census-batch",
         Ask::Line(path_line),
-        Reply::Line,
+        Reply::FileNotOk,
         CURRENT,
     ),
     (
         "types-census-batch",
         Ask::Line(path_line),
-        Reply::Line,
+        Reply::FileNotOk,
         CURRENT,
     ),
     ("uses-project", Ask::Line(path_line), Reply::Exit, CURRENT),
@@ -129,20 +139,25 @@ const RESOLVING: &[(&str, Ask, Reply, &[Oracle])] = &[
     (
         "uses-project-batch",
         Ask::Line(project_request),
-        Reply::Line,
+        Reply::BatchError,
         CURRENT,
     ),
     (
         "xmldoc-batch",
         Ask::Line(project_request),
-        Reply::Line,
+        Reply::BatchError,
         CURRENT,
     ),
-    ("file-batch", Ask::Line(file_request), Reply::Line, BOTH),
+    (
+        "file-batch",
+        Ask::Line(file_request),
+        Reply::BatchError,
+        BOTH,
+    ),
     (
         "file-batch",
         Ask::Line(types_project_request),
-        Reply::Line,
+        Reply::BatchError,
         CURRENT,
     ),
 ];
@@ -194,13 +209,24 @@ fn listed_modes(oracle: Oracle) -> Vec<String> {
 
 #[test]
 fn every_mode_is_asked_or_resolves_no_script() {
+    let listed: Vec<(Oracle, Vec<String>)> = Oracle::ALL
+        .into_iter()
+        .map(|oracle| (oracle, listed_modes(oracle)))
+        .collect();
+    let modes_of = |oracle: Oracle| -> &[String] {
+        &listed
+            .iter()
+            .find(|(o, _)| *o == oracle)
+            .expect("every oracle is listed")
+            .1
+    };
     let mut failures = Vec::new();
-    for oracle in Oracle::ALL {
-        for mode in listed_modes(oracle) {
+    for (oracle, modes) in &listed {
+        for mode in modes {
             let asked = RESOLVING
                 .iter()
-                .any(|(m, _, _, oracles)| *m == mode && oracles.contains(&oracle));
-            let exempt = RESOLVES_NO_SCRIPT.iter().any(|(m, _)| *m == mode);
+                .any(|(m, _, _, oracles)| m == mode && oracles.contains(oracle));
+            let exempt = RESOLVES_NO_SCRIPT.iter().any(|(m, _)| m == mode);
             if asked == exempt {
                 failures.push(format!(
                     "{oracle:?} {mode}: asked {asked}, listed as resolving no script {exempt}"
@@ -210,14 +236,13 @@ fn every_mode_is_asked_or_resolves_no_script() {
     }
     for &(mode, _, _, oracles) in RESOLVING {
         for &oracle in oracles {
-            if !listed_modes(oracle).iter().any(|m| m == mode) {
+            if !modes_of(oracle).iter().any(|m| m == mode) {
                 failures.push(format!("{mode} is no mode of {oracle:?}"));
             }
         }
     }
-    let current = listed_modes(Oracle::Current);
     for (mode, _) in RESOLVES_NO_SCRIPT {
-        if !current.iter().any(|m| m == mode) {
+        if !modes_of(Oracle::Current).iter().any(|m| m == mode) {
             failures.push(format!("{mode} is no mode of the current oracle"));
         }
     }
@@ -230,17 +255,44 @@ enum Outcome {
     /// It answered as its [`Reply`] answers, and nothing in its output names
     /// FS3384.
     Answered,
+    /// It answered as its [`Reply`] answers, and its answer carries FCS's
+    /// FS3384 warning (a diagnostic whose `Code` is 3384): FCS checked
+    /// against its fallback SDK.
+    AnsweredThroughTheFallback,
     /// It refused as its [`Reply`] refuses, naming FS3384.
     RefusedForTheSdk,
     /// Anything else.
     Other,
 }
 
+/// Whether `value` holds a diagnostic whose `Code` is 3384.
+fn carries_3384(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => {
+            fields.get("Code").and_then(Value::as_u64) == Some(3384)
+                || fields.values().any(carries_3384)
+        }
+        Value::Array(items) => items.iter().any(carries_3384),
+        _ => false,
+    }
+}
+
 fn outcome(out: &std::process::Output, reply: Reply) -> Outcome {
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
     let names_it = |text: &str| text.contains("FS3384");
-    match reply {
+    // An answer `value`, printed as `text`: through the fallback where it
+    // carries FS3384, and otherwise one that names FS3384 nowhere.
+    let answer = |value: &Value, text: &str| {
+        if carries_3384(value) {
+            Outcome::AnsweredThroughTheFallback
+        } else if !names_it(text) && !names_it(&stderr) {
+            Outcome::Answered
+        } else {
+            Outcome::Other
+        }
+    };
+    let file_not_ok = match reply {
         Reply::Exit => {
             if !out.status.success() {
                 return if stdout.is_empty() && names_it(&stderr) {
@@ -249,38 +301,45 @@ fn outcome(out: &std::process::Output, reply: Reply) -> Outcome {
                     Outcome::Other
                 };
             }
-            let is_json = serde_json::from_str::<Value>(&stdout).is_ok();
-            if is_json && !names_it(&stdout) && !names_it(&stderr) {
-                Outcome::Answered
-            } else {
-                Outcome::Other
-            }
+            return match serde_json::from_str::<Value>(&stdout) {
+                Ok(value) => answer(&value, &stdout),
+                Err(_) => Outcome::Other,
+            };
         }
-        Reply::Line => {
-            let lines: Vec<&str> = stdout.lines().collect();
-            let [line] = lines[..] else {
-                return Outcome::Other;
-            };
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
-                return Outcome::Other;
-            };
-            if !out.status.success() || !value.is_object() {
-                return Outcome::Other;
-            }
-            let refusal = if let Some(why) = value.get("BatchError") {
-                Some(why)
-            } else if value.get("Ok") == Some(&Value::Bool(false)) {
-                Some(&value["Error"])
-            } else {
-                None
-            };
-            match refusal {
-                Some(why) if why.as_str().is_some_and(names_it) => Outcome::RefusedForTheSdk,
-                Some(_) => Outcome::Other,
-                None if !names_it(line) && !names_it(&stderr) => Outcome::Answered,
-                None => Outcome::Other,
-            }
+        Reply::BatchError => false,
+        Reply::FileNotOk => true,
+    };
+    let lines: Vec<&str> = stdout.lines().collect();
+    let [line] = lines[..] else {
+        return Outcome::Other;
+    };
+    let Ok(Value::Object(fields)) = serde_json::from_str::<Value>(line) else {
+        return Outcome::Other;
+    };
+    if !out.status.success() {
+        return Outcome::Other;
+    }
+    // The refusal's message, in the one envelope the mode's callers read; a
+    // reply in the other envelope is neither answer nor refusal.
+    let refusal = if file_not_ok {
+        if fields.contains_key("BatchError") {
+            return Outcome::Other;
         }
+        match fields.get("Ok") {
+            Some(Value::Bool(true)) => None,
+            Some(Value::Bool(false)) => Some(fields.get("Error")),
+            _ => return Outcome::Other,
+        }
+    } else {
+        if fields.get("Ok") == Some(&Value::Bool(false)) {
+            return Outcome::Other;
+        }
+        fields.get("BatchError").map(Some)
+    };
+    match refusal {
+        None => answer(&Value::Object(fields), line),
+        Some(Some(Value::String(why))) if names_it(why) => Outcome::RefusedForTheSdk,
+        Some(_) => Outcome::Other,
     }
 }
 
@@ -393,7 +452,7 @@ const READINGS: &[(&str, Dir, HostScript, Outcome)] = &[
         "a pin no installed SDK satisfies",
         pinned(UNSATISFIABLE_PIN),
         HostScript::Toolchain,
-        Outcome::Answered,
+        Outcome::AnsweredThroughTheFallback,
     ),
     (
         "a pin no installed SDK satisfies, in a directory named for hostfxr's marker",
@@ -402,13 +461,13 @@ const READINGS: &[(&str, Dir, HostScript, Outcome)] = &[
             pin: Some(UNSATISFIABLE_PIN),
         },
         HostScript::Toolchain,
-        Outcome::Answered,
+        Outcome::AnsweredThroughTheFallback,
     ),
     (
         "a pin no installed SDK satisfies, with its own error message",
         pinned(UNSATISFIABLE_PIN_WITH_MESSAGE),
         HostScript::Toolchain,
-        Outcome::Answered,
+        Outcome::AnsweredThroughTheFallback,
     ),
     (
         "a global.json dotnet cannot parse",
@@ -577,7 +636,7 @@ fn only_an_unsatisfied_pin_is_answered_through() {
     let mut failures = Vec::new();
     for (&(oracle, i, locale), out) in cases.iter().zip(&results) {
         let (what, _, _, want) = READINGS[i];
-        let got = outcome(out, Reply::Line);
+        let got = outcome(out, Reply::BatchError);
         if got != want {
             failures.push(failure(
                 &format!("{oracle:?} file-batch, {what}, locale {locale:?}"),
