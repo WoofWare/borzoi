@@ -23,8 +23,11 @@ use crate::common::{fcs_check_diagnostics_at, par_map};
 /// takes (a condition `bool`, a loop's source a sequence, a statement or `do!`
 /// operand `unit`, a bound or used value a disposable, a destructured one a
 /// pair), and `builder`, with every method a computation expression can
-/// call, over `obj`. A checked tree that fails is one F# cannot express,
-/// whatever its leaves meant.
+/// call, over `obj`; and three active patterns that take expressions before
+/// the value they match, which a tree cannot define: `DivBy`, partial and
+/// giving nothing to match after its expression, `Keep`, partial and over
+/// every type, and `Given`, total and of two expressions. A checked tree
+/// that fails is one F# cannot express, whatever its leaves meant.
 pub const PRELUDE: &str = "\
 type B() =
     member this.Bind (m: 'a, f: 'a -> obj) : obj = f m
@@ -71,6 +74,9 @@ type AAttribute () =
 [<System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = true)>]
 type BAttribute (x: int) =
     inherit System.Attribute ()
+let (|DivBy|_|) (n: int) (x: int) : unit option = if x % n = 0 then Some () else None
+let (|Keep|_|) (k: bool) (x: 'x) : 'x option = if k then Some x else None
+let (|Given|) (ns: int list * string array) (o: exn option) (x: string) : string = x
 ";
 
 /// How many trees share one checked source.

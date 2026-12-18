@@ -37,7 +37,17 @@ every version where the checker tells the two apart. The list is a lower
 bound on what the checker tells apart (#1626). What it makes of a type
 test's alias is by the type of the test's subject, which a tree does not
 say, so each file of the default run holding one is held to the checker
-with the test in parentheses as well. A computation expression's body takes the context it sits in (a
+with the test in parentheses as well. The generator's patterns apply the
+prelude's three active patterns to arguments F# reads as expressions, each
+drawn for its parameter's type out of the scope around the whole pattern,
+where a name is a use: a model of that typing sharing none of the
+generator's code grades every drawn pattern, a table holds the scope to the
+checker at every site of one pattern and every version, and
+`print_roundtrip::reach` holds the default run to a file of each class of
+argument at every version. Among a function's or a lambda's parameters it
+draws no argument naming what the parameters bind (#1680), and nowhere a
+last argument that F# reads as an expression and the tree as a binder
+(#1449). A computation expression's body takes the context it sits in (a
 builder's braces or a list's brackets, `tree::Context`), as a tree takes its
 version, because the checker reads the two differently. The trees come from a generator over the
 whole tree at every version, from exhaustive tables of keywords, short
