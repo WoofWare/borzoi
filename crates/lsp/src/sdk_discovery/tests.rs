@@ -1141,13 +1141,21 @@ fn relative_entry_wins_over_host_when_both_satisfy() {
     let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
 
     let paths = single_root(
-        disc.resolve("Microsoft.NET.Sdk", &Observer::new())
+        disc.resolve_by_model("Microsoft.NET.Sdk", &Observer::new())
             .expect("resolve"),
     );
     assert!(
         paths.props.starts_with(alt.join("sdk").join("8.0.401")),
         "first-match-wins: expected 8.0.401 from alt, got {}",
         paths.props.display()
+    );
+    // The pick lies in `alt`, outside the host root, so the cross-check
+    // declines it (#1622).
+    let resolved = disc.resolve("Microsoft.NET.Sdk", &Observer::new());
+    assert!(
+        matches!(&resolved, Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("outside the .NET host's install")),
+        "{resolved:?}"
     );
 }
 

@@ -59,11 +59,16 @@
 //! file does. Where the launcher runs from another install, discovery does
 //! not ask that install: it declines.
 //!
-//! The check is of the host root's launcher only. A pick from another root
-//! a `global.json`'s `sdk.paths` lists is outside it: the LSP's builds for
-//! such a pick start that root's `dotnet` (or the `PATH` one), which this
-//! check does not read and which may run another install's SDKs. That is
-//! #1622's.
+//! The LSP's builds for a pick start the launcher of the install root the
+//! pick lies in (`crate::workspace::Workspace::dotnet_root_for_project`),
+//! or the `dotnet` on `PATH` where that root has none. hostfxr's answer is a
+//! build's only where that launcher is the one asked about, so the
+//! cross-check also declines every pick whose root is not R (#1622): a pick
+//! from another root a `global.json`'s `sdk.paths` lists would be built with
+//! that root's `dotnet` or the `PATH` one, either of which may run another
+//! install's SDKs. A root spelt as R is R, with no read; any other is
+//! compared with R by real path, read through the observer. So every pick
+//! discovery commits lies in R, whose launcher runs from R.
 //!
 //! The answer is a read like any other: an evaluation that commits, or
 //! declines, through it records the question and the answer
@@ -756,10 +761,10 @@ impl SdkDiscovery {
     /// admits none of, in which case it is `VersionNotSatisfied` with the
     /// dedup-sorted union of their versions.
     ///
-    /// The root's pick is committed only where the host's launcher runs from
-    /// the host root and the host's hostfxr resolves the pick
-    /// (`Self::confirm`, the module's host cross-check); otherwise the name
-    /// declines. Under [`HostfxrHelper::Unset`] a pick panics there.
+    /// The root's pick is committed only where the root is the host root,
+    /// the host's launcher runs from it, and the host's hostfxr resolves the
+    /// pick (`Self::confirm`, the module's host cross-check); otherwise the
+    /// name declines. Under [`HostfxrHelper::Unset`] a pick panics there.
     ///
     /// Every file-system query goes through `observer`, the evaluation's
     /// (see [`borzoi_msbuild::SdkResolver`]), and so does hostfxr's answer.
@@ -921,12 +926,13 @@ impl SdkDiscovery {
 
     /// Whether the host root's hostfxr resolves `picked`, the SDK directory
     /// discovery picked in `root`, for the project's directory: `Ok` where
-    /// the host root's launcher runs from it ([`launcher_runs_from`]) and
-    /// hostfxr's answer is a success naming exactly
-    /// `realpath(root/sdk)/<picked's name>`, once; otherwise
-    /// `UnsupportedLayout`, logged with the reason. The answer is asked
-    /// through `observer`, which records it with the question, as are the
-    /// reads that choose the question and those of the launcher.
+    /// `root` is the host root ([`is_the_host_root`]), the host root's
+    /// launcher runs from it ([`launcher_runs_from`]) and hostfxr's answer is
+    /// a success naming exactly `realpath(root/sdk)/<picked's name>`, once;
+    /// otherwise `UnsupportedLayout`, logged with the reason. The answer is
+    /// asked through `observer`, which records it with the question, as are
+    /// the reads that choose the question, those that compare the roots and
+    /// those of the launcher.
     ///
     /// # Panics
     ///
@@ -948,11 +954,31 @@ impl SdkDiscovery {
                 picked.display()
             );
         };
+        // A build of the pick is started with the launcher of the root it lies
+        // in, or the `PATH` one where that root has none: hostfxr's answer
+        // about R is the build's only where that root is R (#1622). With no
+        // host root, `ask_hostfxr` declines. This also declines a pick that
+        // build would run (a root listed before `$host$`, or one whose own
+        // launcher reads `$host$` as itself), which is #1664's.
+        if let Some(host) = self.host_root.as_deref()
+            && let Err(why) = is_the_host_root(root, host, observer)
+        {
+            crate::log_warn!(
+                "SDK discovery declines its pick: it lies outside the host's install",
+                picked = picked.display(),
+                reason = why
+            );
+            return Err(SdkResolveError::UnsupportedLayout {
+                reason: format!(
+                    "the SDK {} lies outside the .NET host's install, whose hostfxr is \
+                     asked about it, so a build of it would start another launcher: {why}",
+                    picked.display()
+                ),
+            });
+        }
         // A build is started with `R/dotnet`, which asks the hostfxr of its
         // own install: hostfxr's answer about R is the build's only where that
-        // launcher runs from R (#1620). A pick from another `sdk.paths` root
-        // is built with that root's launcher, which this does not check
-        // (#1622).
+        // launcher runs from R (#1620).
         if let Some(root) = self.host_root.as_deref()
             && let Err(why) = launcher_runs_from(root, observer)
         {
@@ -1222,6 +1248,39 @@ fn resolve_dotnet_root(env: &SdkDiscoveryEnv, observer: &Observer) -> Option<Pat
         let parent = resolved.parent()?;
         observed::is_dir(observer, &parent.join("sdk")).then(|| parent.to_path_buf())
     })
+}
+
+/// `Ok` where `root`, an `sdk.paths` root discovery picked an SDK in, is the
+/// host root `host`: the same spelling, or, read through `observer`, the
+/// same real path. Otherwise why it is not, or why that cannot be said.
+///
+/// A build of a pick in `root` starts `root/dotnet`, or the `dotnet` on
+/// `PATH` where that is no file. Where `root` is `host`, `root/dotnet` is
+/// `host/dotnet`, which [`launcher_runs_from`] then holds to running from
+/// `host`; anywhere else it is a launcher hostfxr was not asked about.
+fn is_the_host_root(root: &Path, host: &Path, observer: &Observer) -> Result<(), String> {
+    use borzoi_msbuild::observed;
+    if root == host {
+        return Ok(());
+    }
+    let real = |path: &Path| {
+        observed::canonicalize(observer, path).map_err(|failure| {
+            format!(
+                "the real path of {} cannot be read: {failure}",
+                path.display()
+            )
+        })
+    };
+    let (real_root, real_host) = (real(root)?, real(host)?);
+    if real_root == real_host {
+        Ok(())
+    } else {
+        Err(format!(
+            "it lies in {}, which `sdk.paths` lists, not in the host's install {}",
+            real_root.display(),
+            real_host.display()
+        ))
+    }
 }
 
 /// `Ok` where the launcher the host root `root` names, `root/dotnet`, runs

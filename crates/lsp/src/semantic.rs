@@ -6849,7 +6849,9 @@ mod tests {
     /// the env and the fold with it: the next lookup resolves against the new
     /// root (found by Codex, where a structural watch event had dropped the
     /// fold). Here the answer moves as an SDK is installed in the host root
-    /// `global.json`'s `sdk.paths` lists first.
+    /// `global.json`'s `sdk.paths` lists first: from none (the pick is the
+    /// second root's, outside the host root, which declines, #1622) to the
+    /// host root.
     #[test]
     fn an_env_records_what_choosing_its_dotnet_root_read() {
         let tmp = TempDir::new().unwrap();
@@ -6891,7 +6893,7 @@ mod tests {
             ws.end_generation();
             env
         };
-        assert_eq!(ws.dotnet_root_for_project(&proj), Some(second.clone()));
+        assert_eq!(ws.dotnet_root_for_project(&proj), None);
         let before = fold(&mut ws, &mut sema);
         assert!(
             Arc::ptr_eq(&before, &fold(&mut ws, &mut sema)),
