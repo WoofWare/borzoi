@@ -105,6 +105,7 @@ crates/cst/tests/all/print_roundtrip/reach.rs	not-applicable	its FCS cells are a
 crates/cst/tests/all/print_roundtrip/sections.rs	not-applicable	its FCS cells are typed borzoi-print trees, a closed table of namespace sections by name, recursion and contents, and the text graded is what the printer writes for them, so a mutated file would grade no printing; its property draws sections of that table and reads them with a reference that takes no text; the source mutations of the parser that reads such text are the cst parser harnesses'
 crates/cst/tests/all/print_roundtrip/statements.rs	pending	3
 crates/cst/tests/all/print_roundtrip/typed.rs	not-applicable	its inputs are typed borzoi-print trees and the text graded is what the printer writes for them, so a mutated file would grade no printing; the source mutations of the parser that reads such text are the cst parser harnesses'
+crates/cst/tests/all/print_roundtrip/unit_parameter.rs	not-applicable	its cells are a closed product: one of a fixed list of parameter lists holding a unit pattern, at each place the tree holds a binding or a lambda, before one of three bodies, in a fixed F# text per cell and spelling, which the tree lowers and prints and FCS parses and checks, so a mutated cell would grade the parser that reads it, whose source mutations are the cst parser harnesses'
 crates/cst/tests/all/recovery_sweep.rs	pending	3
 crates/cst/tests/all/shape_sensitivity.rs	pending	3
 crates/cst/tests/all/token_table_reference.rs	pending	3
