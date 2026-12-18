@@ -38,6 +38,10 @@
 //! read; the library unit tests of this crate and of each package that
 //! depends on it run it as a sentinel test.
 //!
+//! [`unwind_table`] reads a Mach-O test binary's unwind tables for entries
+//! its linker wrote wrongly, through which a panic cannot be relied on to
+//! unwind; each crate's `tests/all` binary runs it on itself.
+//!
 //! Test-only: a `dev-dependency` of the harnesses — and a regular dependency of
 //! `borzoi-corpus-diff`, which is itself an unpublished test shell whose gate
 //! runs in its binary — never of shipping code.
@@ -66,6 +70,7 @@ pub mod restore_globals;
 pub mod sdk_layout;
 pub mod stack_probe;
 pub mod temp_root;
+pub mod unwind_table;
 pub mod version_spelling;
 pub mod workload_oracle;
 pub mod xml_pump;

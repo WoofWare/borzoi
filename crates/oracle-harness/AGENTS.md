@@ -83,6 +83,22 @@ that selects targets or filters tests, a package that comes to depend on the
 harness and has no sentinel yet (#1456), names beyond the list (#1441) and
 roots outside the temporary directory (#1442).
 
+## A test binary's unwind tables
+
+`unwind_table` reads a Mach-O image's compact unwind table and its
+`__eh_frame` for one fault: an entry that sends libunwind to the wrong place
+in `__eh_frame`. A compact entry has 24 bits for the offset of its function's
+FDE, so past 16 MiB a linker must leave the offset out; ld64 through 956.6,
+nixpkgs' Darwin linker, writes the low 24 bits instead, and a panic unwinding
+through such a function can die of `SIGSEGV` in libunwind, in whichever test
+the binary's layout picks. rustc gives nearly every function of an
+unoptimised arm64 build an FDE, so a large test binary gets there:
+`borzoi-cst`'s has 21 MiB. Each crate's `tests/all` binary, and this crate's
+unit tests, run `this_binary_unwinds` on their own file, which fails naming
+the cause; it checks nothing off macOS. The module documentation has the
+mechanism and what is not claimed (that an entry with no offset has an FDE
+to find; a test binary outside `tests/all`).
+
 ## Hostile values
 
 `hostile` holds the strange values every generator should search, once, by the
