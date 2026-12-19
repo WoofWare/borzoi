@@ -1293,6 +1293,11 @@ mod tests {
                 "</summary>"
             ])
         );
+        // Any other character, a multi-byte one included, is kept whole.
+        assert_eq!(
+            elaborate(&lines(&[" λ < é"])),
+            lines(&["<summary>", " λ &lt; é", "</summary>"])
+        );
     }
 
     /// FCS's elaboration read apart from [`elaborate`]: skip the lines that
@@ -1325,7 +1330,7 @@ mod tests {
 
     #[test]
     fn elaboration_agrees_with_fcs_on_every_short_list_of_short_lines() {
-        let alphabet = [' ', '\t', 'a', '<', '>', '&', '"', '\''];
+        let alphabet = [' ', '\t', 'a', 'λ', '<', '>', '&', '"', '\''];
         let short = strings_over(&alphabet, 2);
         let mut lists: Vec<Vec<String>> = vec![Vec::new()];
         lists.extend(short.iter().map(|l| vec![l.clone()]));
@@ -1369,10 +1374,21 @@ mod tests {
 
     #[test]
     fn unmodelled_trivia_declines() {
-        assert_eq!(
-            doc_of("module M\n/// a\n(* x (*) y *)\nlet v = 1\n", "v"),
-            SourceDoc::Declined(SourceDocDecline::BlockCommentGrabPoint)
-        );
+        for comment in ["(* x (*) y *)", "(* x(*)y *)"] {
+            assert_eq!(
+                doc_of(&format!("module M\n/// a\n{comment}\nlet v = 1\n"), "v"),
+                SourceDoc::Declined(SourceDocDecline::BlockCommentGrabPoint),
+                "{comment}"
+            );
+        }
+        // An `<inheritdoc` element, however it is written.
+        for line in ["/// <inheritdoc/>", "/// <inheritdoc cref=\"T:M.T\"/>"] {
+            assert_eq!(
+                doc_of(&format!("module M\n{line}\nlet v = 1\n"), "v"),
+                SourceDoc::Declined(SourceDocDecline::InheritDoc),
+                "{line}"
+            );
+        }
         assert_eq!(
             doc_of("module M\n/// a\rlet v = 1\n", "v"),
             SourceDoc::Declined(SourceDocDecline::LoneCarriageReturn)
@@ -1388,6 +1404,17 @@ mod tests {
                 "{directive}"
             );
         }
+        // Another directive is a token like any other: the block after it is
+        // the declaration's.
+        assert_eq!(
+            doc_of("module M\n#r \"x.dll\"\n/// a\nlet v = 1\n", "v"),
+            attached(&[" a"])
+        );
+    }
+
+    #[test]
+    fn a_block_at_the_start_of_the_file_is_collected() {
+        assert_eq!(doc_of("/// top\nlet v = 1\n", "v"), attached(&[" top"]));
     }
 
     #[test]
@@ -1416,13 +1443,15 @@ mod tests {
         DocLoneCr,
         /// `/// <inheritdoc/>`.
         InheritDoc,
+        /// `/// <inheritdoc cref="T:M.T"/>`.
+        InheritDocCref,
         /// `//// four`, an ordinary comment.
         FourSlashes,
         /// `// c`.
         LineComment,
         /// `(* c *)`.
         BlockComment,
-        /// `(* (*) *)`, a block comment holding a grab point.
+        /// `(*(*)*)`, a block comment holding a grab point.
         BlockGrab,
         /// An empty line.
         Blank,
@@ -1434,6 +1463,8 @@ mod tests {
         Light,
         /// `#indent "on"`.
         Indent,
+        /// `#r "x.dll"`, a directive that is a token like any other.
+        Reference,
         /// `#if X`, a doc line and an ordinary comment, `#endif`: a dead
         /// region.
         DeadRegion,
@@ -1446,6 +1477,7 @@ mod tests {
         Trivia::EmptyDoc,
         Trivia::DocLoneCr,
         Trivia::InheritDoc,
+        Trivia::InheritDocCref,
         Trivia::FourSlashes,
         Trivia::LineComment,
         Trivia::BlockComment,
@@ -1455,18 +1487,19 @@ mod tests {
         Trivia::LineDirective,
         Trivia::Light,
         Trivia::Indent,
+        Trivia::Reference,
         Trivia::DeadRegion,
         Trivia::LiveDoc,
     ];
 
-    /// The trivia the collector's state machine turns on: doc lines,
-    /// ordinary comments of each kind, and a blank line.
+    /// The trivia the collector's state machine turns on: doc lines with
+    /// text and without, and ordinary comments of each kind.
     const STATE_TRIVIA: &[Trivia] = &[
         Trivia::Doc,
+        Trivia::EmptyDoc,
         Trivia::FourSlashes,
         Trivia::LineComment,
         Trivia::BlockComment,
-        Trivia::Blank,
     ];
 
     /// The declarations a block is grabbed by: each source line, and the
@@ -1478,25 +1511,31 @@ mod tests {
         ("[<System.Obsolete>]\nlet w = 1", "w"),
     ];
 
-    /// The source of `trivia` before `declaration`, every line ended by
-    /// `eol`.
-    fn trivia_source(trivia: &[Trivia], declaration: &str, eol: &str) -> String {
-        let mut src = format!("module M{eol}");
+    /// The source of `trivia` before `declaration`, after a `module M`
+    /// header or at the start of the file, every line ended by `eol`.
+    fn trivia_source(trivia: &[Trivia], declaration: &str, header: bool, eol: &str) -> String {
+        let mut src = if header {
+            format!("module M{eol}")
+        } else {
+            String::new()
+        };
         for (i, t) in trivia.iter().enumerate() {
             let lines: Vec<String> = match t {
                 Trivia::Doc => vec![format!("/// d{i}")],
                 Trivia::EmptyDoc => vec!["///".into()],
                 Trivia::DocLoneCr => vec![format!("/// d{i}\r ")],
                 Trivia::InheritDoc => vec!["/// <inheritdoc/>".into()],
+                Trivia::InheritDocCref => vec!["/// <inheritdoc cref=\"T:M.T\"/>".into()],
                 Trivia::FourSlashes => vec!["//// four".into()],
                 Trivia::LineComment => vec!["// c".into()],
                 Trivia::BlockComment => vec!["(* c *)".into()],
-                Trivia::BlockGrab => vec!["(* (*) *)".into()],
+                Trivia::BlockGrab => vec!["(*(*)*)".into()],
                 Trivia::Blank => vec![String::new()],
                 Trivia::Spaces => vec!["   ".into()],
                 Trivia::LineDirective => vec!["# 3 \"x.fs\"".into()],
                 Trivia::Light => vec!["#light \"on\"".into()],
                 Trivia::Indent => vec!["#indent \"on\"".into()],
+                Trivia::Reference => vec!["#r \"x.dll\"".into()],
                 Trivia::DeadRegion => {
                     vec![
                         "#if X".into(),
@@ -1521,24 +1560,27 @@ mod tests {
     /// token, read off the module docs apart from the token walk: a doc line
     /// is saved; an ordinary or block comment after saved lines arms a
     /// delayed break, which the next doc line takes, giving the saved lines
-    /// away; the declines are the first unmodelled construct met, a
-    /// `#light`/`#indent` (a token, which the grab token's run starts after)
-    /// first of all.
+    /// away; the declines are the first unmodelled construct met. A
+    /// directive that is a token ends the run: only the trivia after the last
+    /// one count, and when that last one is a `#light`/`#indent` (which FCS's
+    /// lexer consumes without a grab point) the collector declines first of
+    /// all.
     fn model_collect(trivia: &[Trivia]) -> SourceDoc {
         let decline = |why| SourceDoc::Declined(why);
-        if trivia
+        let token = trivia
             .iter()
-            .any(|t| matches!(t, Trivia::Light | Trivia::Indent))
-        {
+            .rposition(|t| matches!(t, Trivia::Light | Trivia::Indent | Trivia::Reference));
+        if token.is_some_and(|i| trivia[i] != Trivia::Reference) {
             return decline(SourceDocDecline::LexerDirective);
         }
         let mut lines: Vec<String> = Vec::new();
         let mut delayed = false;
-        for (i, t) in trivia.iter().enumerate() {
+        for (i, t) in trivia.iter().enumerate().skip(token.map_or(0, |i| i + 1)) {
             let line = match t {
                 Trivia::Doc | Trivia::LiveDoc => format!(" d{i}"),
                 Trivia::EmptyDoc => String::new(),
                 Trivia::InheritDoc => " <inheritdoc/>".to_string(),
+                Trivia::InheritDocCref => " <inheritdoc cref=\"T:M.T\"/>".to_string(),
                 Trivia::DocLoneCr => return decline(SourceDocDecline::LoneCarriageReturn),
                 Trivia::BlockGrab => return decline(SourceDocDecline::BlockCommentGrabPoint),
                 Trivia::LineDirective => return decline(SourceDocDecline::LineDirective),
@@ -1547,7 +1589,9 @@ mod tests {
                     continue;
                 }
                 Trivia::Blank | Trivia::Spaces | Trivia::DeadRegion => continue,
-                Trivia::Light | Trivia::Indent => unreachable!("declined above"),
+                Trivia::Light | Trivia::Indent | Trivia::Reference => {
+                    unreachable!("the run starts after the last directive token")
+                }
             };
             if delayed {
                 lines.clear();
@@ -1562,16 +1606,34 @@ mod tests {
         }
     }
 
-    /// The collector's answer for `trivia` before each declaration, with each
-    /// line ending, held to [`model_collect`].
-    fn check_collects(trivia: &[Trivia]) {
-        let expected = model_collect(trivia);
-        for (declaration, name) in DECLARATIONS {
-            for eol in ["\n", "\r\n"] {
-                let src = trivia_source(trivia, declaration, eol);
-                assert_eq!(doc_of(&src, name), expected, "{trivia:?}\n{src:?}");
+    /// Where the trivia sits: before which declaration (and the name whose
+    /// doc is read), after a `module M` header or at the start of the file,
+    /// and with which line ending.
+    type Form = (&'static str, &'static str, bool, &'static str);
+
+    /// Every [`Form`]: each declaration, with a header and without, with
+    /// each line ending.
+    fn forms() -> Vec<Form> {
+        let mut forms = Vec::new();
+        for &(declaration, name) in DECLARATIONS {
+            for header in [true, false] {
+                for eol in ["\n", "\r\n"] {
+                    forms.push((declaration, name, header, eol));
+                }
             }
         }
+        forms
+    }
+
+    /// The collector's answer for `trivia` in `form`, held to
+    /// [`model_collect`].
+    fn check_collects(trivia: &[Trivia], (declaration, name, header, eol): Form) {
+        let src = trivia_source(trivia, declaration, header, eol);
+        assert_eq!(
+            doc_of(&src, name),
+            model_collect(trivia),
+            "{trivia:?}\n{src:?}"
+        );
     }
 
     /// Every sequence of up to `n` of `alphabet`.
@@ -1594,32 +1656,50 @@ mod tests {
         all
     }
 
-    /// Every sequence of up to four doc lines, ordinary comments of each
-    /// kind and blank lines: long enough for a block, a break, a second
-    /// block and a break after it.
+    /// Every sequence of up to four doc lines, with text and without, and
+    /// ordinary comments of each kind: long enough for a block, a break, a
+    /// second block and a break after it. The state machine reads only the
+    /// trivia, so one form serves.
     #[test]
     fn the_collector_agrees_with_the_model_on_every_short_comment_sequence() {
+        let form = forms()[0];
         for trivia in sequences(STATE_TRIVIA, 4) {
-            check_collects(&trivia);
+            check_collects(&trivia, form);
+        }
+    }
+
+    /// No trivia, and each kind of trivia alone, in every form.
+    #[test]
+    fn the_collector_agrees_with_the_model_on_every_trivia_in_every_form() {
+        for trivia in sequences(TRIVIA, 1) {
+            for form in forms() {
+                check_collects(&trivia, form);
+            }
         }
     }
 
     /// Every pair of trivia of every kind, the declines and directives
-    /// among them.
+    /// among them, with each line ending; the declaration and header turn
+    /// with the pair.
     #[test]
     fn the_collector_agrees_with_the_model_on_every_pair_of_trivia() {
-        for trivia in sequences(TRIVIA, 2) {
-            check_collects(&trivia);
+        let forms = forms();
+        for (i, trivia) in sequences(TRIVIA, 2).iter().enumerate() {
+            for eol in ["\n", "\r\n"] {
+                let (declaration, name, header, _) = forms[i % forms.len()];
+                check_collects(trivia, (declaration, name, header, eol));
+            }
         }
     }
 
     proptest! {
-        /// Longer runs of trivia of every kind.
+        /// Longer runs of trivia of every kind, in any form.
         #[test]
         fn the_collector_agrees_with_the_model_on_long_trivia(
             trivia in proptest::collection::vec(proptest::sample::select(TRIVIA), 0..10),
+            form in proptest::sample::select(forms()),
         ) {
-            check_collects(&trivia);
+            check_collects(&trivia, form);
         }
     }
 
