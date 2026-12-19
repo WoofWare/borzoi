@@ -33,6 +33,9 @@
 //! under directories named by their contents, so that the same question is
 //! asked under the same paths in every run.
 //!
+//! [`sandbox`] starts a child confined to a policy of what it may read and
+//! run, killed on anything else, for the oracle answer cache.
+//!
 //! [`temp_root`] checks that the temporary directory test trees are made in
 //! has no file in or above it that the .NET host, MSBuild or NuGet would
 //! read; the library unit tests of this crate and of each package that
@@ -66,6 +69,7 @@ pub mod par_map;
 pub mod project_graph;
 pub mod repetition_shapes;
 pub mod restore_globals;
+pub mod sandbox;
 #[cfg(unix)]
 pub mod sdk_layout;
 pub mod stack_probe;
@@ -169,6 +173,8 @@ pub struct BatchChild {
     /// Stored so a wedged child can be replaced in place; also the seam the
     /// recovery tests inject fake oracles through.
     make_command: Box<dyn FnMut() -> Command + Send>,
+    /// Where each child's stderr goes.
+    stderr: ChildStderr,
     /// What the child is, for panic messages.
     what: String,
     /// Per-attempt budget for one response.
@@ -179,6 +185,18 @@ pub struct BatchChild {
     /// killed for failing an attempt; the next attempt, of this request or a
     /// later one, spawns its successor.
     io: Option<ChildIo>,
+}
+
+/// Where a [`BatchChild`]'s child sends its stderr. Either way the stream is
+/// drained, so it cannot fill and wedge the child.
+#[derive(Clone, Copy)]
+enum ChildStderr {
+    /// This process's own stderr, inherited.
+    Inherited,
+    /// A pipe a thread copies to this process's stderr: for a sandboxed
+    /// child, which an inherited stream outside its policy would kill
+    /// ([`sandbox`]).
+    Forwarded,
 }
 
 /// The live child and its pipes: `stdin` to send requests, plus the `rx` end of
@@ -253,9 +271,43 @@ impl BatchChild {
         timeout: Duration,
         attempts: u32,
     ) -> Self {
+        Self::with_stderr(
+            make_command,
+            ChildStderr::Inherited,
+            what,
+            timeout,
+            attempts,
+        )
+    }
+
+    /// [`Self::with_factory`], each child's stderr a pipe copied to this
+    /// process's stderr rather than inherited.
+    pub(crate) fn with_forwarded_stderr(
+        make_command: Box<dyn FnMut() -> Command + Send>,
+        what: impl Into<String>,
+        timeout: Duration,
+        attempts: u32,
+    ) -> Self {
+        Self::with_stderr(
+            make_command,
+            ChildStderr::Forwarded,
+            what,
+            timeout,
+            attempts,
+        )
+    }
+
+    fn with_stderr(
+        make_command: Box<dyn FnMut() -> Command + Send>,
+        stderr: ChildStderr,
+        what: impl Into<String>,
+        timeout: Duration,
+        attempts: u32,
+    ) -> Self {
         assert!(attempts >= 1, "need at least one attempt");
         BatchChild {
             make_command,
+            stderr,
             what: what.into(),
             timeout,
             attempts,
@@ -267,13 +319,20 @@ impl BatchChild {
     /// The thread exits when the child closes stdout (EOF or kill) or the receiver
     /// is dropped, so it never outlives its child.
     ///
-    /// stderr is inherited: the oracles' diagnostics are worth seeing live, and an
-    /// inherited pipe is one that cannot fill and wedge the child.
-    fn spawn_io(make_command: &mut dyn FnMut() -> Command) -> std::io::Result<ChildIo> {
+    /// stderr goes where `stderr` says, live: the oracles' diagnostics are
+    /// worth seeing, and either way it is drained, so it cannot fill and wedge
+    /// the child.
+    fn spawn_io(
+        make_command: &mut dyn FnMut() -> Command,
+        stderr: ChildStderr,
+    ) -> std::io::Result<ChildIo> {
         let mut cmd = make_command();
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+            .stderr(match stderr {
+                ChildStderr::Inherited => Stdio::inherit(),
+                ChildStderr::Forwarded => sandbox::forwarded(std::io::stderr())?,
+            });
         let mut child = spawn_serialised(&mut cmd)?;
         let stdin = child.stdin.take().expect("child stdin piped");
         let stdout = child.stdout.take().expect("child stdout piped");
@@ -335,7 +394,7 @@ impl BatchChild {
         let mut last = None;
         for _ in 0..self.attempts {
             if self.io.is_none() {
-                match Self::spawn_io(&mut *self.make_command) {
+                match Self::spawn_io(&mut *self.make_command, self.stderr) {
                     Ok(io) => self.io = Some(io),
                     Err(e) => {
                         last = Some(BatchFailure::Spawn(e));
