@@ -163,8 +163,6 @@ mod tests {
         assert_eq!(long_to_short(".NETFramework,Version=v4.0"), "net40");
         assert_eq!(long_to_short(".NETFramework,Version=v4.7.2"), "net472");
         assert_eq!(long_to_short(".NETFramework,Version=v3.5"), "net35");
-        // Every digit of a component of two digits.
-        assert_eq!(long_to_short(".NETFramework,Version=v4.10.2"), "net4102");
     }
 
     #[test]
@@ -351,8 +349,11 @@ mod tests {
     /// tail holding a comma carries a clause that is not modelled, and passes
     /// through, as does any other name. `None` where the moniker names a
     /// modelled family but its version is not one NuGet writes (`v4x5`,
-    /// `v5.07`, `v6.0.1` for `.NETCoreApp`): the table says nothing of those,
-    /// so neither does this reading.
+    /// `v5.07`, `v6.0.1` for `.NETCoreApp`, `v4.7.0`, whose trailing zero
+    /// NuGet trims): the table says nothing of those, so neither does this
+    /// reading. Nor where a `.NETFramework` part is past 9, which NuGet
+    /// spells with its dots (`net4.10.2`) and [`long_to_short`] without
+    /// (#1717).
     fn model_long_to_short(moniker: &str) -> Option<String> {
         let unchanged = Some(moniker.to_string());
         let Some((name, tail)) = moniker.split_once(",Version=v") else {
@@ -375,8 +376,10 @@ mod tests {
                 }
             }
             ".NETFramework" => {
-                version_parts(tail, 2..=3)?;
-                Some(format!("net{}", tail.replace('.', "")))
+                let parts = version_parts(tail, 2..=3)?;
+                let trimmed = parts.len() == 2 || parts[2] != 0;
+                (trimmed && parts.iter().all(|&p| p <= 9))
+                    .then(|| format!("net{}", tail.replace('.', "")))
             }
             _ => unchanged,
         }
@@ -572,8 +575,10 @@ mod tests {
             prop_assert_eq!(long_to_short(&long), expected);
         }
 
+        /// Versions NuGet writes: single-digit parts (it keeps the dots of
+        /// any other, #1717) and no trailing zero third part (it trims one).
         #[test]
-        fn netframework_property(a in 1u32..6, b in 0u32..20, c in 0u32..20) {
+        fn netframework_property(a in 1u32..6, b in 0u32..10, c in 1u32..10) {
             let long = format!(".NETFramework,Version=v{a}.{b}.{c}");
             let expected = format!("net{a}{b}{c}");
             prop_assert_eq!(long_to_short(&long), expected);
