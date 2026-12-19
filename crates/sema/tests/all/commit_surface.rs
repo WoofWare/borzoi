@@ -88,12 +88,15 @@ fn declarations() -> [TextRange; 2] {
 }
 
 /// Ranges at which the file names nothing: the attribute brackets, a
-/// keyword, a type annotation's colon, the whole file, and a range that
-/// starts where each written attribute does but stops short of its end.
-fn silent_ranges() -> [TextRange; 6] {
+/// keyword, a type annotation's colon, the whole file, and, for each written
+/// attribute, a range that shares only its start and one that shares only its
+/// end.
+fn silent_ranges() -> [TextRange; 8] {
     [
         at("[<Mark>]", 2, "Mar".len()),
+        at("[<Mark>]", 3, "ark".len()),
         at("[<CommitSurface.Mark>]", 2, "CommitSurface".len()),
+        at("[<CommitSurface.Mark>]", 16, "Mark".len()),
         at("[<Mark>]", 0, "[<".len()),
         at("inherit", 0, "inherit".len()),
         at(" : ", 1, 1),
