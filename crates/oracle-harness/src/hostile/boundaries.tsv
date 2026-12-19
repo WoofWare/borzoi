@@ -129,7 +129,7 @@ crates/lsp/src/paths.rs	draws	path_dedup_key_names=name
 crates/lsp/src/position.rs	pending	3
 crates/lsp/src/project_assets/closure.rs	pending	3
 crates/lsp/src/project_assets/enumerate.rs	pending	3
-crates/lsp/src/project_assets/tfm.rs	pending	3
+crates/lsp/src/project_assets/tfm.rs	not-applicable	a closed grid of long-form monikers (each modelled family name, a case variant and a truncation of one, a modelled name after a prefix, an unknown name and none; the version separator, its case variants and a truncation; tails of up to three pieces from digit runs on each side of the cutoff and at and past u32::MAX, dots, commas, secondary clauses in either case, a letter, a hyphen and a multi-byte letter) held to a reading of the moniker table, and every string of up to four characters over letters, a digit, a dot, a hyphen, an underscore and a multi-byte letter held to models of the platform split and family; the input is a framework moniker read from an assets file, a grammar no hostile kind describes, and what reaches a path or a process from it is the assets readers' to grade
 crates/lsp/src/project_deferral/tests.rs	pending	3
 crates/lsp/src/project_graph.rs	pending	3
 crates/lsp/src/read_checks.rs	pending	3

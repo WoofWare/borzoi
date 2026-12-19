@@ -140,6 +140,8 @@ mod tests {
         assert_eq!(long_to_short(".NETCoreApp,Version=v3.1"), "netcoreapp3.1");
         assert_eq!(long_to_short(".NETCoreApp,Version=v2.1"), "netcoreapp2.1");
         assert_eq!(long_to_short(".NETCoreApp,Version=v1.0"), "netcoreapp1.0");
+        // The last major below the cutoff.
+        assert_eq!(long_to_short(".NETCoreApp,Version=v4.0"), "netcoreapp4.0");
     }
 
     #[test]
@@ -147,6 +149,9 @@ mod tests {
         assert_eq!(long_to_short(".NETCoreApp,Version=v5.0"), "net5.0");
         assert_eq!(long_to_short(".NETCoreApp,Version=v8.0"), "net8.0");
         assert_eq!(long_to_short(".NETCoreApp,Version=v10.0"), "net10.0");
+        // The version is kept whole, a nonzero minor and a third part included.
+        assert_eq!(long_to_short(".NETCoreApp,Version=v8.1"), "net8.1");
+        assert_eq!(long_to_short(".NETCoreApp,Version=v6.0.1"), "net6.0.1");
     }
 
     #[test]
@@ -154,6 +159,8 @@ mod tests {
         assert_eq!(long_to_short(".NETFramework,Version=v4.0"), "net40");
         assert_eq!(long_to_short(".NETFramework,Version=v4.7.2"), "net472");
         assert_eq!(long_to_short(".NETFramework,Version=v3.5"), "net35");
+        // Every digit of a component of two digits.
+        assert_eq!(long_to_short(".NETFramework,Version=v4.10.2"), "net4102");
     }
 
     #[test]
@@ -200,6 +207,16 @@ mod tests {
             long_to_short(".NETCoreApp,Version=v8.0,Profile=Foo"),
             ".NETCoreApp,Version=v8.0,Profile=Foo"
         );
+        // Any secondary clause, whatever its spelling, is a comma after the
+        // version.
+        assert_eq!(
+            long_to_short(".NETFramework,Version=v4.0,profile=Client"),
+            ".NETFramework,Version=v4.0,profile=Client"
+        );
+        assert_eq!(
+            long_to_short(".NETFramework,Version=v4.0,Platform=x"),
+            ".NETFramework,Version=v4.0,Platform=x"
+        );
     }
 
     #[test]
@@ -217,6 +234,16 @@ mod tests {
         assert_eq!(
             long_to_short(".NETFramework,Version=v"),
             ".NETFramework,Version=v"
+        );
+        // A framework version with no digit at all.
+        assert_eq!(
+            long_to_short(".NETFramework,Version=vx"),
+            ".NETFramework,Version=vx"
+        );
+        // A known long prefix is recognised only at the start.
+        assert_eq!(
+            long_to_short("MonoAndroid.NETStandard,Version=v2.0"),
+            "MonoAndroid.NETStandard,Version=v2.0"
         );
     }
 
@@ -250,6 +277,12 @@ mod tests {
             split_platform("net8.0-windows-extra"),
             ("net8.0", Some("windows-extra"))
         );
+        // The suffix is kept whole: a hyphen it starts with, and an empty one.
+        assert_eq!(
+            split_platform("net8.0--windows"),
+            ("net8.0", Some("-windows"))
+        );
+        assert_eq!(split_platform("net8.0-"), ("net8.0", Some("")));
     }
 
     #[test]
@@ -264,6 +297,165 @@ mod tests {
         // suffixes start with a platform name, but the helper is
         // total over arbitrary strings.
         assert_eq!(platform_family("7.0"), "");
+        // Any character that is not an ASCII letter ends the family: a
+        // hyphen, and a letter outside ASCII.
+        assert_eq!(platform_family("windows-extra"), "windows");
+        assert_eq!(platform_family("wíndows"), "w");
+    }
+
+    /// A reading of the long-form moniker table, written apart from
+    /// [`long_to_short`]: the moniker is `<name>,Version=v<tail>` for one
+    /// modelled name, and a tail holding a comma carries a clause that is not
+    /// modelled.
+    fn model_long_to_short(moniker: &str) -> String {
+        let unchanged = moniker.to_string();
+        let Some((name, tail)) = moniker.split_once(",Version=v") else {
+            return unchanged;
+        };
+        if tail.contains(',') {
+            return unchanged;
+        }
+        match name {
+            ".NETStandard" => format!("netstandard{tail}"),
+            ".NETCoreApp" => {
+                let mut parts = tail.split('.');
+                let major = parts.next().and_then(|p| p.parse::<u32>().ok());
+                let minor = parts.next().and_then(|p| p.parse::<u32>().ok());
+                match (major, minor) {
+                    (Some(major), Some(_)) if major >= 5 => format!("net{tail}"),
+                    _ => format!("netcoreapp{tail}"),
+                }
+            }
+            ".NETFramework" => {
+                let digits: String = tail.chars().filter(char::is_ascii_digit).collect();
+                if digits.is_empty() {
+                    unchanged
+                } else {
+                    format!("net{digits}")
+                }
+            }
+            _ => unchanged,
+        }
+    }
+
+    /// What a moniker's name can be: each modelled family's, a case variant
+    /// and a truncation of one, a modelled name after a prefix, an unknown
+    /// name, and none.
+    const NAMES: &[&str] = &[
+        ".NETStandard",
+        ".NETCoreApp",
+        ".NETFramework",
+        ".netstandard",
+        ".NETCoreAp",
+        "X.NETFramework",
+        "MonoAndroid",
+        "",
+    ];
+
+    /// What can join the name to the version: the modelled separator, its
+    /// case variants, a truncation of it, and nothing.
+    const SEPARATORS: &[&str] = &[",Version=v", ",Version=V", ",version=v", ",Version=", ""];
+
+    /// The pieces a version tail is made of: digit runs on each side of the
+    /// `.NETCoreApp` cutoff, of two digits, with a leading zero or a sign, at
+    /// and past `u32::MAX`; the separators a version and a secondary clause
+    /// use; a clause in either case; a letter, a hyphen and a letter outside
+    /// ASCII.
+    const PIECES: &[&str] = &[
+        "0",
+        "4",
+        "5",
+        "10",
+        "07",
+        "+5",
+        "4294967295",
+        "4294967296",
+        ".",
+        ",",
+        ",Profile=Client",
+        ",profile=Client",
+        "x",
+        "-",
+        "é",
+    ];
+
+    /// Every tail of up to three [`PIECES`].
+    fn tails() -> Vec<String> {
+        let mut tails = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..3 {
+            last = last
+                .iter()
+                .flat_map(|t| PIECES.iter().map(move |p| format!("{t}{p}")))
+                .collect();
+            tails.extend(last.iter().cloned());
+        }
+        tails
+    }
+
+    #[test]
+    fn long_to_short_agrees_with_the_table_on_every_moniker_of_the_grid() {
+        let tails = tails();
+        for name in NAMES {
+            let mut converted = 0usize;
+            for separator in SEPARATORS {
+                for tail in &tails {
+                    let moniker = format!("{name}{separator}{tail}");
+                    let expected = model_long_to_short(&moniker);
+                    assert_eq!(long_to_short(&moniker), expected, "{moniker:?}");
+                    converted += usize::from(expected != moniker);
+                }
+            }
+            // Each modelled family converts on the grid, so the agreement is
+            // not only over inputs that pass through.
+            let modelled = NAMES[..3].contains(name);
+            assert_eq!(converted > 0, modelled, "{name:?}: {converted}");
+        }
+    }
+
+    /// Every string of up to four characters over `alphabet`.
+    fn strings_over(alphabet: &[char]) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..4 {
+            last = last
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    /// Every string of up to four characters over a letter, a digit, a dot,
+    /// a hyphen and a letter outside ASCII splits at its first hyphen, and
+    /// the two halves joined by a hyphen give it back.
+    #[test]
+    fn split_platform_splits_every_short_string_at_its_first_hyphen() {
+        for s in strings_over(&['n', '8', '.', '-', 'é']) {
+            let expected = match s.char_indices().find(|&(_, c)| c == '-') {
+                Some((i, _)) => (&s[..i], Some(&s[i + 1..])),
+                None => (s.as_str(), None),
+            };
+            let got = split_platform(&s);
+            assert_eq!(got, expected, "{s:?}");
+            let joined = match got {
+                (base, Some(suffix)) => format!("{base}-{suffix}"),
+                (base, None) => base.to_string(),
+            };
+            assert_eq!(joined, s);
+        }
+    }
+
+    /// Every string of up to four characters over letters of either case,
+    /// a digit, a dot, a hyphen, an underscore and a letter outside ASCII
+    /// has as its family its longest prefix of ASCII letters.
+    #[test]
+    fn platform_family_is_the_longest_ascii_letter_prefix_of_every_short_string() {
+        for s in strings_over(&['w', 'Z', '7', '.', '-', '_', 'é']) {
+            let expected: String = s.chars().take_while(char::is_ascii_alphabetic).collect();
+            assert_eq!(platform_family(&s), expected, "{s:?}");
+        }
     }
 
     proptest! {
@@ -292,7 +484,7 @@ mod tests {
         }
 
         #[test]
-        fn netframework_property(a in 1u32..6, b in 0u32..10, c in 0u32..10) {
+        fn netframework_property(a in 1u32..6, b in 0u32..20, c in 0u32..20) {
             let long = format!(".NETFramework,Version=v{a}.{b}.{c}");
             let expected = format!("net{a}{b}{c}");
             prop_assert_eq!(long_to_short(&long), expected);
@@ -300,11 +492,12 @@ mod tests {
 
         // Joining the base with the suffix (via `-`) must reproduce the
         // input exactly. Catches any future cleverness that strips or
-        // normalises components of the suffix.
+        // normalises components of the suffix. The suffix may be empty and
+        // may hold hyphens of its own.
         #[test]
         fn split_platform_roundtrips(
             base in "[a-z]+[0-9]+\\.[0-9]+",
-            suffix in proptest::option::of("[a-z]+[0-9.]*")
+            suffix in proptest::option::of("[a-z0-9.-]{0,12}")
         ) {
             let s = match &suffix {
                 Some(p) => format!("{base}-{p}"),
