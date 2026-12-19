@@ -98,7 +98,9 @@ pub(crate) fn read_access(reader: &mut PickleReader<'_>) -> Result<PickledAccess
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fsharp_pickle::model::{PickledILModuleRef, PickledILScopeRef};
+    use crate::fsharp_pickle::model::{
+        PickledILAssemblyRef, PickledILModuleRef, PickledILScopeRef,
+    };
 
     fn enc_str_idx(idx: u32) -> Vec<u8> {
         assert!(idx < 0x80, "test fixture string-index out of literal range");
@@ -286,7 +288,10 @@ mod tests {
     }
 
     /// A `u_ILScopeRef`: local (tag 0), a module (tag 1: a strings-table
-    /// name, a `u_bool` byte and an optional hash), or a tag past 2.
+    /// name, a `u_bool` byte and an optional hash), an assembly (tag 2: a
+    /// `u_ILAssemblyRef` of tag 0 and a strings-table name, no hash, public
+    /// key or version, a `u_bool` byte and an optional strings-table
+    /// locale), or a tag past 2.
     #[derive(Clone, Debug)]
     enum Scope {
         Local,
@@ -294,6 +299,11 @@ mod tests {
             name: u32,
             has_metadata: bool,
             hash: Option<Vec<u8>>,
+        },
+        Assembly {
+            name: u32,
+            retargetable: bool,
+            locale: Option<u32>,
         },
         Tag(u8),
     }
@@ -481,6 +491,39 @@ mod tests {
                         name: format!("s{name}"),
                         has_metadata: *has_metadata,
                         hash: hash.clone(),
+                    }))
+                }
+                Scope::Assembly {
+                    name,
+                    retargetable,
+                    locale,
+                } => {
+                    self.byte(2, "u_ILScopeRef tag");
+                    self.byte(0, "u_ILAssemblyRef tag");
+                    self.int(Int::Of(*name), "u_ILAssemblyRef name");
+                    self.byte(0, "u_ILAssemblyRef hash option-tag");
+                    self.byte(0, "u_ILAssemblyRef publicKey option-tag");
+                    self.byte(u8::from(*retargetable), "u_ILAssemblyRef retargetable");
+                    self.byte(0, "u_ILAssemblyRef version option-tag");
+                    match locale {
+                        None => self.byte(0, "u_ILAssemblyRef locale option-tag"),
+                        Some(locale) => {
+                            self.byte(1, "u_ILAssemblyRef locale option-tag");
+                            self.int(Int::Of(*locale), "u_ILAssemblyRef locale");
+                        }
+                    }
+                    assert!(*name < STRINGS, "the assembly's name is a valid index");
+                    assert!(
+                        locale.is_none_or(|l| l < STRINGS),
+                        "the assembly's locale is a valid index"
+                    );
+                    Some(PickledILScopeRef::Assembly(PickledILAssemblyRef {
+                        name: format!("s{name}"),
+                        hash: None,
+                        public_key: None,
+                        retargetable: *retargetable,
+                        version: None,
+                        locale: locale.map(|l| format!("s{l}")),
                     }))
                 }
                 Scope::Tag(tag) => {
@@ -672,7 +715,8 @@ mod tests {
 
     /// Every `u_cpath` from a grid: each scope (local, a module with and
     /// without metadata and hash, a module whose hash is present and empty,
-    /// two tags past 2) with an empty path; a
+    /// assemblies with and without retargeting and locale, two tags past 2)
+    /// with an empty path; a
     /// local scope with one entry of every name index from [`ints`] and
     /// every kind byte from each side of the three kinds; with two entries;
     /// and with counts past the bytes left.
@@ -699,6 +743,16 @@ mod tests {
                 name: 0,
                 has_metadata: true,
                 hash: Some(vec![]),
+            },
+            Scope::Assembly {
+                name: 2,
+                retargetable: false,
+                locale: None,
+            },
+            Scope::Assembly {
+                name: STRINGS - 1,
+                retargetable: true,
+                locale: Some(0x80),
             },
             Scope::Tag(3),
             Scope::Tag(0xFF),
