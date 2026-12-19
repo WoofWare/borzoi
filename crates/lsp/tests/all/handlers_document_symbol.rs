@@ -245,8 +245,7 @@ fn only_an_explicit_true_flag_gets_the_nested_shape() {
     }
 }
 
-/// A top-level declaration of the grid, and the names it binds with the
-/// text before each on its line.
+/// A top-level declaration of the grid.
 #[derive(Clone, Copy, Debug)]
 enum Decl {
     /// `let n = 1`.
@@ -262,9 +261,19 @@ enum Decl {
     /// `[<System.Obsolete("𐐀ä")>] let n = 1`: text before the name whose
     /// UTF-16 length is not its byte or character count.
     Attributed,
+    /// `let rec n x = x`, then `and m x = x` on the next line: a group of
+    /// two bindings.
+    Rec,
+    /// `let (op) x y = x`, with `op` one of [`OPERATORS`].
+    Operator,
     /// `exception En of string`: listed under a `module` header only, since
     /// a headerless file's exception constructor is not exported.
     Exception,
+    /// `type Tk = Cn | Dn of int`: the cases are listed under a `module`
+    /// header only, and the type itself not at all.
+    Union,
+    /// `type Tk = Cn = 0 | Dn = 1`: as [`Decl::Union`].
+    Enum,
 }
 
 const DECLS: &[Decl] = &[
@@ -274,7 +283,11 @@ const DECLS: &[Decl] = &[
     Decl::Inline,
     Decl::Tuple,
     Decl::Attributed,
+    Decl::Rec,
+    Decl::Operator,
     Decl::Exception,
+    Decl::Union,
+    Decl::Enum,
 ];
 
 /// The value names the grid binds: ASCII, a prime, an underscore, a
@@ -290,8 +303,8 @@ const NAMES: &[&str] = &["a", "zed", "x'", "_u", "ä", "漢", "``a b``", "Q", "`
 /// listed.
 const LEADS_UPPER: &[bool] = &[false, false, false, false, false, true, false, true, false];
 
-/// The exception names, one per value name's position.
-const EXCEPTIONS: &[&str] = &[
+/// The exception and case names, one per value name's position.
+const UPPER_NAMES: &[&str] = &[
     "Ea",
     "Ez",
     "Ex'",
@@ -303,98 +316,176 @@ const EXCEPTIONS: &[&str] = &[
     "``E𐐀``",
 ];
 
+/// The operator heads of [`Decl::Operator`]: the text before the span the
+/// outline gives, that span, the name it lists, and the text after. A glued
+/// `(*)` is one token, which the span covers whole; otherwise the span is the
+/// operator alone.
+const OPERATORS: &[(&str, &str, &str, &str)] = &[
+    ("let ", "(*)", "*", " x y = x"),
+    ("let ( ", "*", "*", " ) x y = x"),
+    ("let (", "+.", "+.", ") x y = x"),
+    ("let ( ", "+.", "+.", " ) x y = x"),
+    ("let (", "|>>", "|>>", ") x y = x"),
+];
+
+/// One piece of a declaration's source.
+enum Piece {
+    /// Text the outline lists nothing for.
+    Text(String),
+    /// A span the outline lists, under a name, as a kind; or does not list
+    /// (`None`).
+    Name(String, String, Option<SymbolKind>),
+    /// A line break.
+    Break,
+}
+
+/// A span the outline lists under its own text.
+fn named(text: &str, kind: Option<SymbolKind>) -> Piece {
+    Piece::Name(text.to_string(), text.to_string(), kind)
+}
+
+fn text(text: &str) -> Piece {
+    Piece::Text(text.to_string())
+}
+
 /// What one symbol of the outline must be: its name, kind, line, and the
 /// UTF-16 columns its name spans.
 type Expected = (String, SymbolKind, u32, u32, u32);
 
-/// The source of `decls`, after a `module M` header or not, with names
-/// drawn from [`NAMES`] in turn from `first`, and the outline it must give:
-/// every name each declaration binds, in source order, each at its own
-/// UTF-16 span.
-fn outline_source(decls: &[Decl], header: bool, first: usize) -> (String, Vec<Expected>) {
+/// The source of `decls`, after a `module M` header or not, each line ended
+/// by `eol`, with names drawn from [`NAMES`] (or [`UPPER_NAMES`], or
+/// [`OPERATORS`]) in turn from `first`, and the outline it must give: every
+/// name each declaration binds that the file exports, in source order, each
+/// at its own UTF-16 span.
+fn outline_source(
+    decls: &[Decl],
+    header: bool,
+    eol: &str,
+    first: usize,
+) -> (String, Vec<Expected>) {
     let utf16 = |s: &str| u32::try_from(s.encode_utf16().count()).unwrap();
     let mut src = String::new();
     let mut expected = Vec::new();
     let mut line = 0u32;
     if header {
-        src.push_str("module M\n");
+        src.push_str("module M");
+        src.push_str(eol);
         line += 1;
     }
     let mut next = first;
     let mut name = || {
-        let i = next % NAMES.len();
         next += 1;
-        i
+        (next - 1) % NAMES.len()
     };
-    for decl in decls {
-        // Each piece of the line, and the symbol kind of a name piece.
-        let pieces: Vec<(String, Option<SymbolKind>)> = match decl {
+    let cased = header.then_some(SymbolKind::ENUM_MEMBER);
+    for (k, decl) in decls.iter().enumerate() {
+        let pieces: Vec<Piece> = match decl {
             Decl::Value => vec![
-                ("let ".into(), None),
-                (NAMES[name()].into(), Some(SymbolKind::VARIABLE)),
-                (" = 1".into(), None),
+                text("let "),
+                named(NAMES[name()], Some(SymbolKind::VARIABLE)),
+                text(" = 1"),
             ],
             Decl::Function => vec![
-                ("let ".into(), None),
-                (NAMES[name()].into(), Some(SymbolKind::FUNCTION)),
-                (" x = x".into(), None),
+                text("let "),
+                named(NAMES[name()], Some(SymbolKind::FUNCTION)),
+                text(" x = x"),
             ],
             Decl::Private => vec![
-                ("let private ".into(), None),
-                (NAMES[name()].into(), Some(SymbolKind::VARIABLE)),
-                (" = 1".into(), None),
+                text("let private "),
+                named(NAMES[name()], Some(SymbolKind::VARIABLE)),
+                text(" = 1"),
             ],
             Decl::Inline => vec![
-                ("let inline ".into(), None),
-                (NAMES[name()].into(), Some(SymbolKind::FUNCTION)),
-                (" x = x".into(), None),
+                text("let inline "),
+                named(NAMES[name()], Some(SymbolKind::FUNCTION)),
+                text(" x = x"),
             ],
             Decl::Tuple => {
-                let element = |i: usize| {
-                    let kind = (!LEADS_UPPER[i]).then_some(SymbolKind::VARIABLE);
-                    (NAMES[i].to_string(), kind)
+                let mut element = || {
+                    let i = name();
+                    named(NAMES[i], (!LEADS_UPPER[i]).then_some(SymbolKind::VARIABLE))
                 };
                 vec![
-                    ("let (".into(), None),
-                    element(name()),
-                    (", ".into(), None),
-                    element(name()),
-                    (") = (1, 2)".into(), None),
+                    text("let ("),
+                    element(),
+                    text(", "),
+                    element(),
+                    text(") = (1, 2)"),
                 ]
             }
             Decl::Attributed => vec![
-                ("[<System.Obsolete(\"𐐀ä\")>] let ".into(), None),
-                (NAMES[name()].into(), Some(SymbolKind::VARIABLE)),
-                (" = 1".into(), None),
+                text("[<System.Obsolete(\"𐐀ä\")>] let "),
+                named(NAMES[name()], Some(SymbolKind::VARIABLE)),
+                text(" = 1"),
             ],
+            Decl::Rec => vec![
+                text("let rec "),
+                named(NAMES[name()], Some(SymbolKind::FUNCTION)),
+                text(" x = x"),
+                Piece::Break,
+                text("and "),
+                named(NAMES[name()], Some(SymbolKind::FUNCTION)),
+                text(" x = x"),
+            ],
+            Decl::Operator => {
+                let (before, span, op, after) = OPERATORS[name() % OPERATORS.len()];
+                vec![
+                    text(before),
+                    Piece::Name(span.into(), op.into(), Some(SymbolKind::FUNCTION)),
+                    text(after),
+                ]
+            }
             Decl::Exception => vec![
-                ("exception ".into(), None),
-                (
-                    EXCEPTIONS[name()].into(),
-                    header.then_some(SymbolKind::CLASS),
-                ),
-                (" of string".into(), None),
+                text("exception "),
+                named(UPPER_NAMES[name()], header.then_some(SymbolKind::CLASS)),
+                text(" of string"),
+            ],
+            Decl::Union => vec![
+                text(&format!("type T{k} = ")),
+                named(UPPER_NAMES[name()], cased),
+                text(" | "),
+                named(UPPER_NAMES[name()], cased),
+                text(" of int"),
+            ],
+            Decl::Enum => vec![
+                text(&format!("type T{k} = ")),
+                named(UPPER_NAMES[name()], cased),
+                text(" = 0 | "),
+                named(UPPER_NAMES[name()], cased),
+                text(" = 1"),
             ],
         };
         let mut column = 0;
-        for (text, kind) in pieces {
-            if let Some(kind) = kind {
-                expected.push((text.clone(), kind, line, column, column + utf16(&text)));
+        for piece in pieces.into_iter().chain([Piece::Break]) {
+            match piece {
+                Piece::Text(text) => {
+                    column += utf16(&text);
+                    src.push_str(&text);
+                }
+                Piece::Name(span, name, kind) => {
+                    if let Some(kind) = kind {
+                        expected.push((name, kind, line, column, column + utf16(&span)));
+                    }
+                    column += utf16(&span);
+                    src.push_str(&span);
+                }
+                Piece::Break => {
+                    src.push_str(eol);
+                    line += 1;
+                    column = 0;
+                }
             }
-            column += utf16(&text);
-            src.push_str(&text);
         }
-        src.push('\n');
-        line += 1;
     }
     (src, expected)
 }
 
 /// Every sequence of up to three declarations, after a header and without
-/// one, with the names turned through by the sequence's index: the outline
-/// is exactly the names bound, in source order, each of its kind and at its
-/// name's UTF-16 span; and the flat shape is the same symbols, each located
-/// at the request's URI.
+/// one, with the names turned through and the line break (`\n` or `\r\n`)
+/// alternated by the sequence's index: the outline is exactly the names the
+/// file exports, in source order, each of its kind and at its name's UTF-16
+/// span; and the flat shape is the same symbols, each located at the
+/// request's URI.
 #[test]
 fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
     let mut sequences: Vec<Vec<Decl>> = vec![Vec::new()];
@@ -415,7 +506,8 @@ fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
     for (i, decls) in sequences.iter().enumerate() {
         for header in [true, false] {
-            let (src, expected) = outline_source(decls, header, i);
+            let eol = ["\n", "\r\n"][(i + usize::from(header)) % 2];
+            let (src, expected) = outline_source(decls, header, eol, i);
             let nested = match respond(Some(hierarchical_caps()), &uri, &src) {
                 DocumentSymbolResponse::Nested(syms) => syms,
                 other => panic!("expected nested: {other:?}"),
@@ -456,6 +548,23 @@ fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
     }
 }
 
+/// The UTF-16 length of each line of `src`, under any of the three
+/// line-break spellings (`\n`, `\r\n`, a lone `\r`), the empty line after a
+/// final break included.
+fn line_lengths(src: &str) -> Vec<u32> {
+    src.replace("\r\n", "\n")
+        .split(['\n', '\r'])
+        .map(|line| u32::try_from(line.encode_utf16().count()).unwrap())
+        .collect()
+}
+
+#[test]
+fn line_lengths_count_every_break_spelling_and_utf16_units() {
+    assert_eq!(line_lengths(""), [0]);
+    assert_eq!(line_lengths("a\n"), [1, 0]);
+    assert_eq!(line_lengths("ä\r\n𐐀\rb\n\nc"), [1, 2, 1, 0, 1]);
+}
+
 /// The handler must answer arbitrary short input rather than unwind through
 /// the request loop and terminate the server. Mirrors
 /// `diagnostics::tests::parse_diagnostics_never_panics_and_in_bounds`. This
@@ -466,22 +575,45 @@ mod panic_safe {
     use super::*;
     use proptest::prelude::*;
 
+    /// Every symbol's range runs forwards and both its ends lie inside the
+    /// text: on one of its lines, at most that line's UTF-16 length in.
+    fn assert_in_bounds(src: &str, syms: &[DocumentSymbol]) -> Result<(), TestCaseError> {
+        let lengths = line_lengths(src);
+        for s in syms {
+            prop_assert!(s.range.start <= s.range.end, "{s:?}");
+            for end in [s.range.start, s.range.end] {
+                let length = lengths.get(end.line as usize);
+                prop_assert!(length.is_some_and(|&l| end.character <= l), "{s:?}");
+            }
+        }
+        Ok(())
+    }
+
     proptest! {
         /// For arbitrary short input the handler answers an open buffer
         /// with the nested shape, every symbol's range inside the text.
         #[test]
         fn handler_never_panics(src in "(?s).{0,80}") {
-            // Lines under any of the three line-break spellings.
-            let breaks = src
-                .replace("\r\n", "\n")
-                .chars()
-                .filter(|c| matches!(c, '\n' | '\r'))
-                .count();
-            let lines = u32::try_from(breaks + 1).unwrap();
-            for s in run(&src) {
-                prop_assert!(s.range.start <= s.range.end, "{s:?}");
-                prop_assert!(s.range.end.line < lines, "{s:?}");
-            }
+            assert_in_bounds(&src, &run(&src))?;
+        }
+
+        /// Arbitrary text as the body of a binding after a complete one:
+        /// the complete binding is still listed first, at its span, and every
+        /// symbol lies inside the text.
+        #[test]
+        fn a_complete_binding_survives_any_text_after_it(junk in "(?s).{0,80}") {
+            let src = format!("let x = 1\nlet y = {junk}");
+            let syms = run(&src);
+            prop_assert!(!syms.is_empty(), "{src:?}");
+            prop_assert_eq!(&syms[0].name, "x");
+            prop_assert_eq!(
+                syms[0].range,
+                Range {
+                    start: Position { line: 0, character: 4 },
+                    end: Position { line: 0, character: 5 },
+                }
+            );
+            assert_in_bounds(&src, &syms)?;
         }
     }
 }
