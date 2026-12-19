@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::Token;
@@ -372,13 +373,38 @@ pub fn fcs_check_diagnostics_at(source: &Path, lang_text: &str) -> String {
 /// `check-currencies` record. The file is checked as
 /// [`fcs_check_diagnostics_at`] checks it.
 pub fn fcs_check_currencies(source: &Path) -> String {
-    let request = serde_json::json!({
-        "kind": "check-currencies",
+    file_batch_pool(Oracle::Current).request_line(&file_batch_request("check-currencies", source))
+}
+
+/// The `file-batch` request line for the kind `kind` of `source` at the
+/// default language version, with no reference.
+pub fn file_batch_request(kind: &str, source: &Path) -> String {
+    serde_json::json!({
+        "kind": kind,
         "path": source.display().to_string(),
         "refs": [],
         "langversion": LanguageVersion::DEFAULT.to_string(),
-    });
-    file_batch_pool(Oracle::Current).request_line(&request.to_string())
+    })
+    .to_string()
+}
+
+/// A resident `file-batch` child of the current oracle that belongs to no
+/// pool, for a caller that must learn soon that a request has no answer: it
+/// gives each request `within` and one attempt, where a pool's child waits
+/// out the run's whole child bound, twice. While its owner holds it, it is
+/// one child more than the pools' budget ([`requested_fcs_children`]).
+pub fn file_batch_child_within(within: Duration) -> BatchChild {
+    let bin = Oracle::Current.bin();
+    BatchChild::with_factory(
+        Box::new(move || {
+            let mut command = Command::new(&bin);
+            command.arg("file-batch");
+            command
+        }),
+        "fcs-dump file-batch, bounded",
+        within,
+        1,
+    )
 }
 
 /// `oracle`'s `file-batch` pool.
