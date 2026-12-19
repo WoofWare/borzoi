@@ -6849,7 +6849,9 @@ mod tests {
     /// the env and the fold with it: the next lookup resolves against the new
     /// root (found by Codex, where a structural watch event had dropped the
     /// fold). Here the answer moves as an SDK is installed in the host root
-    /// `global.json`'s `sdk.paths` lists first.
+    /// `global.json`'s `sdk.paths` lists first: from none (the pick is the
+    /// second root's, outside the host root, which declines, #1622) to the
+    /// host root.
     #[test]
     fn an_env_records_what_choosing_its_dotnet_root_read() {
         let tmp = TempDir::new().unwrap();
@@ -6874,12 +6876,22 @@ mod tests {
         write(&proj, &fsproj(&["A.fs"]));
         write(&root.join("app/A.fs"), "module A\nlet x = 1\n");
 
-        let mut ws = Workspace::with_env(crate::sdk_host::hosted::checked(
-            crate::sdk_discovery::SdkDiscoveryEnv {
-                dotnet_root: Some(first.clone()),
-                ..crate::sdk_discovery::SdkDiscoveryEnv::default()
-            },
-        ));
+        let env = crate::sdk_host::hosted::checked(crate::sdk_discovery::SdkDiscoveryEnv {
+            dotnet_root: Some(first.clone()),
+            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
+        });
+        // The `None` below is this decline's, not any other's.
+        let resolved =
+            crate::sdk_discovery::SdkDiscovery::for_project(&proj, &env, &Observer::new())
+                .expect("discovery")
+                .resolve("Microsoft.NET.Sdk", &Observer::new());
+        assert!(
+            matches!(&resolved, Err(borzoi_msbuild::SdkResolveError::UnsupportedLayout { reason })
+                if reason.contains("outside the .NET host's install")
+                    && reason.contains("second")),
+            "{resolved:?}"
+        );
+        let mut ws = Workspace::with_env(env);
         let mut sema = SemanticState::new();
         let docs = Vfs::new();
         let old = crate::vfs::Nanos(i128::MAX / 2);
@@ -6891,7 +6903,7 @@ mod tests {
             ws.end_generation();
             env
         };
-        assert_eq!(ws.dotnet_root_for_project(&proj), Some(second.clone()));
+        assert_eq!(ws.dotnet_root_for_project(&proj), None);
         let before = fold(&mut ws, &mut sema);
         assert!(
             Arc::ptr_eq(&before, &fold(&mut ws, &mut sema)),

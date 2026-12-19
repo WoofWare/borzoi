@@ -978,6 +978,13 @@ const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
 /// a host setting that redirects the app), nothing is claimed: the
 /// environment is trusted as the `dotnet` the user runs (#1304, #1436).
 ///
+/// This checks layout, not content. A selected version directory is taken to
+/// hold what the SDK of its name shipped (the install-content axiom): which
+/// directory's files run is checked here, but what those files say is
+/// trusted. So content that is not the SDK's (an edited `dotnet.deps.json` or
+/// `runtimeconfig.json` that loads another assembly, a patched PE image,
+/// metadata no compiler writes) is a non-claim, as the environment is.
+///
 /// And the build starts only where that file is a regular file. hostfxr
 /// selects an entry whose `dotnet.dll` `access(F_OK)` finds, whatever its
 /// kind, but no build runs from a directory, a FIFO or a socket (#1297). So

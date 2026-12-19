@@ -204,6 +204,16 @@ in process and out, under every shape of its two entry assemblies
 (`dotnet.dll`, `MSBuild.dll`); each ordinary test runs a small part of its
 grid.
 
+What that grid checks is **layout**: which directory's files a build runs
+(`runs_its_own_files`, `runs_on_its_own_root`, and the LSP's
+`launcher_runs_from`). **Content** is trusted: a selected SDK version
+directory holds what the SDK of that name shipped (the install-content
+axiom), so nothing guards against an edited `deps.json` or
+`runtimeconfig.json`, a patched PE image or unsorted metadata. Such content
+is a non-claim, as the user's environment is (#1304, #1436). The evaluator
+already relies on this: `toolset_product_version` reads the SDK's version
+from its directory's name.
+
 Workspace builds always turn this crate's `test-support` feature on, so an item gated on `any(test, feature = "test-support")` can hide a use or an intra-doc link from them. After a change here run CI's featureless pair as well:
 
 ```sh

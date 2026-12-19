@@ -103,9 +103,15 @@ enum GlobalJson {
     Dangling,
     /// Lists `sdk.paths`: the host, then `alt` beside the file.
     Paths,
+    /// Lists `sdk.paths`: `alt` beside the file, then the host. Every `alt`
+    /// holds `10.0.600`, so the pick is `alt`'s.
+    PathsHostLast,
+    /// [`Self::PathsHostLast`], pinning 10.0.100 with no roll forward, which
+    /// passes `alt` over: the pick is the host's, where it holds 10.0.100.
+    PathsHostLastPin100,
 }
 
-const GLOBAL_JSONS: [GlobalJson; 9] = [
+const GLOBAL_JSONS: [GlobalJson; 11] = [
     GlobalJson::Absent,
     GlobalJson::Pin100,
     GlobalJson::Pin101,
@@ -115,6 +121,8 @@ const GLOBAL_JSONS: [GlobalJson; 9] = [
     GlobalJson::Directory,
     GlobalJson::Dangling,
     GlobalJson::Paths,
+    GlobalJson::PathsHostLast,
+    GlobalJson::PathsHostLastPin100,
 ];
 
 /// What an `sdk` entry slot holds.
@@ -394,6 +402,14 @@ impl Tree {
         self.scratch.join("other")
     }
 
+    /// The `alt` root beside the `global.json` of `level`, which `sdk.paths`
+    /// lists: it holds `10.0.600`, and its launcher `alt/dotnet` is a link to
+    /// `other/dotnet`, so a build started with it runs the other install's
+    /// hostfxr (#1622).
+    fn alt(&self, level: usize) -> PathBuf {
+        self.global_json(level).with_file_name("alt")
+    }
+
     /// The project, in [`Self::project_dir`].
     fn project(&self) -> PathBuf {
         self.project_dir().join("App.fsproj")
@@ -438,10 +454,9 @@ impl Tree {
         sdk_dir(&s.join("alt-sdk"), "10.0.400");
         sdk_dir(&s.join("outside"), "10.0.500");
         for level in 0..LEVELS {
-            sdk_dir(
-                &tree.global_json(level).with_file_name("alt").join("sdk"),
-                "10.0.600",
-            );
+            sdk_dir(&tree.alt(level).join("sdk"), "10.0.600");
+            std::os::unix::fs::symlink(tree.other().join("dotnet"), tree.alt(level).join("dotnet"))
+                .unwrap();
         }
         std::fs::create_dir_all(tree.root().join("sdk")).unwrap();
         for (level, value) in layout.global_json.iter().enumerate() {
@@ -472,6 +487,10 @@ impl Tree {
             GlobalJson::Empty => "{}",
             GlobalJson::Invalid => "{",
             GlobalJson::Paths => r#"{"sdk":{"paths":["$host$","alt"]}}"#,
+            GlobalJson::PathsHostLast => r#"{"sdk":{"paths":["alt","$host$"]}}"#,
+            GlobalJson::PathsHostLastPin100 => {
+                r#"{"sdk":{"paths":["alt","$host$"],"version":"10.0.100","rollForward":"disable"}}"#
+            }
             GlobalJson::Directory => {
                 std::fs::create_dir_all(&path).unwrap();
                 return;
@@ -650,6 +669,11 @@ fn verdict(resolved: &Result<PathBuf, SdkResolveError>) -> &'static str {
     match resolved {
         Ok(_) => "committed",
         Err(SdkResolveError::UnsupportedLayout { reason })
+            if reason.contains("outside the .NET host's install") =>
+        {
+            "declined: pick outside the host root"
+        }
+        Err(SdkResolveError::UnsupportedLayout { reason })
             if reason.contains("launcher") && reason.contains("does not run from") =>
         {
             "declined: launcher runs elsewhere"
@@ -715,9 +739,10 @@ fn must_commit() -> Vec<Layout> {
 /// Layouts each of whose picks discovery must commit to under the install's
 /// own launcher: one per way the generated layouts name the SDK hostfxr
 /// resolves (the highest entry, a pin, a roll forward, a linked entry, a
-/// linked project directory, `sdk.paths` with an SDK in the
-/// host and with none (so the pick is the listed `alt` root's), a higher
-/// `host/fxr` version). Each `global.json` lies where the walk up from the
+/// linked project directory, `sdk.paths` listing the host first or, with a
+/// pin that passes `alt` over, last, a higher `host/fxr` version). Each pick
+/// lies in the host root: one in another `sdk.paths` root declines
+/// ([`must_decline`]). Each `global.json` lies where the walk up from the
 /// project's spelling (`p`) and the walk up from its real directory find the
 /// same one: in the project's own directory, or above both. Where the two
 /// walks find different files, discovery declines before it picks.
@@ -744,10 +769,7 @@ fn must_commit_own() -> Vec<Layout> {
             l.project_elsewhere = true;
         }),
         with(&|l| l.global_json[0] = GlobalJson::Paths),
-        with(&|l| {
-            l.entries[1] = Entry::Absent;
-            l.global_json[0] = GlobalJson::Paths;
-        }),
+        with(&|l| l.global_json[0] = GlobalJson::PathsHostLastPin100),
         with(&|l| l.fxr = Fxr::HigherWithLibrary),
     ]
 }
@@ -762,7 +784,9 @@ fn must_commit_own() -> Vec<Layout> {
 /// install, where the install's own would commit: every [`must_commit_own`]
 /// layout with its launcher a link to the other install's, and the base with
 /// no launcher, a directory in its place, or a link to a launcher of another
-/// name beside it.
+/// name beside it; and a pick in the `sdk.paths` root `alt`, outside the host
+/// root (#1622), listed after the host where the host holds no SDK, and
+/// listed before it where it holds one.
 fn must_decline() -> Vec<(Layout, &'static str)> {
     const ELSEWHERE: &str = "declined: launcher runs elsewhere";
     let with = |fxr| Layout { fxr, ..base() };
@@ -780,6 +804,31 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
         (launcher(Launcher::Absent, base()), ELSEWHERE),
         (launcher(Launcher::Directory, base()), ELSEWHERE),
         (launcher(Launcher::LinkRenamed, base()), ELSEWHERE),
+        (
+            Layout {
+                global_json: [
+                    GlobalJson::Paths,
+                    GlobalJson::Absent,
+                    GlobalJson::Absent,
+                    GlobalJson::Absent,
+                ],
+                entries: [Entry::Absent; NAMES.len()],
+                ..base()
+            },
+            OUTSIDE,
+        ),
+        (
+            Layout {
+                global_json: [
+                    GlobalJson::PathsHostLast,
+                    GlobalJson::Absent,
+                    GlobalJson::Absent,
+                    GlobalJson::Absent,
+                ],
+                ..base()
+            },
+            OUTSIDE,
+        ),
     ];
     out.extend(
         must_commit_own()
@@ -788,6 +837,9 @@ fn must_decline() -> Vec<(Layout, &'static str)> {
     );
     out
 }
+
+/// The verdict of a pick in another root than the host's.
+const OUTSIDE: &str = "declined: pick outside the host root";
 
 /// What the host's trace or standard error says, from the start of a line,
 /// where it resolves no SDK: no SDK installed or admitted at all, or none a
@@ -804,8 +856,28 @@ const NO_SDK: [&str; 2] = [
 /// path. `Ok(None)` where the host says it resolved none, and `Err` with
 /// what it says where it says neither: a launcher that refuses to run.
 fn the_launcher_resolves(tree: &Tree) -> Result<Option<PathBuf>, String> {
+    launcher_resolves(tree, &tree.root().join("dotnet"))
+}
+
+/// The launcher the LSP's own builds for a pick of the SDK directory `picked`
+/// start, on-demand restore's and the C# sidecar's: `dotnet` in the install
+/// root the pick lies in where that is a file, and otherwise the `dotnet` on
+/// `PATH` (`restore.rs`'s `offline_restore_command`, `semantic.rs`'s
+/// `dotnet_exe_for`).
+fn the_builds_launcher(picked: &Path) -> PathBuf {
+    let launcher = picked.ancestors().nth(2).unwrap().join("dotnet");
+    if host_fs::metadata(&launcher).is_ok_and(|meta| meta.is_file()) {
+        launcher
+    } else {
+        PathBuf::from("dotnet")
+    }
+}
+
+/// [`the_launcher_resolves`], for the launcher `launcher` (a bare name is
+/// looked up on `PATH`).
+fn launcher_resolves(tree: &Tree, launcher: &Path) -> Result<Option<PathBuf>, String> {
     let trace = tree.scratch.join("host-trace.txt");
-    let mut cmd = std::process::Command::new(tree.root().join("dotnet"));
+    let mut cmd = std::process::Command::new(launcher);
     cmd.current_dir(host_fs::canonicalize(tree.project_dir()).unwrap())
         .env_clear()
         .envs(std::env::vars_os().filter(|(name, _)| {
@@ -857,7 +929,10 @@ fn other_install_runs(tree: &Tree, layout: &Layout) -> Option<PathBuf> {
             .unwrap_or(GlobalJson::Absent)
     };
     match found {
-        GlobalJson::Pin100 | GlobalJson::Pin101 | GlobalJson::Feature100 => None,
+        GlobalJson::Pin100
+        | GlobalJson::Pin101
+        | GlobalJson::Feature100
+        | GlobalJson::PathsHostLastPin100 => None,
         GlobalJson::Absent | GlobalJson::Empty | GlobalJson::Paths => {
             Some(host_fs::canonicalize(tree.other().join("sdk/11.0.100")).unwrap())
         }
@@ -920,6 +995,25 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             }
             _ => {}
         }
+        if *expected == OUTSIDE {
+            // The pick is `alt/sdk/10.0.600`, and a build of it starts
+            // `alt/dotnet`, the other install's launcher, under which
+            // `$host$` names the other install. Listed first, the other
+            // install runs its own SDK, not the pick; listed after `alt`, it
+            // runs the pick, which declines all the same: only the host
+            // root's picks commit (the over-decline is #1664's).
+            let alt = tree.alt(0);
+            let runs = match layout.global_json[0] {
+                GlobalJson::Paths => tree.other().join("sdk/11.0.100"),
+                GlobalJson::PathsHostLast => alt.join("sdk/10.0.600"),
+                other => panic!("{layout:?}: no expectation for {other:?}"),
+            };
+            assert_eq!(
+                launcher_resolves(&tree, &the_builds_launcher(&alt.join("sdk/10.0.600"))),
+                Ok(Some(host_fs::canonicalize(runs).unwrap())),
+                "{layout:?}: a build of the pick in `alt`"
+            );
+        }
     }
     assert!(
         wrong.is_empty(),
@@ -953,6 +1047,12 @@ fn a_committed_pick_is_the_directory_hostfxr_resolves() {
             the_launcher_resolves(&tree),
             Ok(Some(host_fs::canonicalize(&committed).unwrap())),
             "{layout:?}: discovery committed to {}, which the install's launcher does not run",
+            committed.display()
+        );
+        assert_eq!(
+            launcher_resolves(&tree, &the_builds_launcher(&committed)),
+            Ok(Some(host_fs::canonicalize(&committed).unwrap())),
+            "{layout:?}: discovery committed to {}, which a build the LSP starts does not run",
             committed.display()
         );
     }

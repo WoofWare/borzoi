@@ -44,6 +44,7 @@ mod exported_names;
 mod extension_shadow_diff;
 mod extension_visibility_matrix;
 mod fcs_dump_refs_absolute;
+mod fcs_dump_script_resolution_site;
 mod fcs_dump_sdk_resolution;
 mod fcs_dump_tolerance;
 mod fold_field_census;
