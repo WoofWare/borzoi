@@ -152,6 +152,12 @@ mod tests {
         // The version is kept whole, a nonzero minor and a third part included.
         assert_eq!(long_to_short(".NETCoreApp,Version=v8.1"), "net8.1");
         assert_eq!(long_to_short(".NETCoreApp,Version=v6.0.1"), "net6.0.1");
+        // Only the first two parts decide the prefix: a third that is no
+        // `u32` does not.
+        assert_eq!(
+            long_to_short(".NETCoreApp,Version=v6.0.4294967296"),
+            "net6.0.4294967296"
+        );
     }
 
     #[test]
@@ -217,6 +223,10 @@ mod tests {
             long_to_short(".NETFramework,Version=v4.0,Platform=x"),
             ".NETFramework,Version=v4.0,Platform=x"
         );
+        assert_eq!(
+            long_to_short(".NETFramework,Version=v4.0,Extra"),
+            ".NETFramework,Version=v4.0,Extra"
+        );
     }
 
     #[test]
@@ -235,16 +245,21 @@ mod tests {
             long_to_short(".NETFramework,Version=v"),
             ".NETFramework,Version=v"
         );
-        // A framework version with no digit at all.
+        // A framework version with no ASCII digit at all.
         assert_eq!(
             long_to_short(".NETFramework,Version=vx"),
             ".NETFramework,Version=vx"
         );
-        // A known long prefix is recognised only at the start.
         assert_eq!(
-            long_to_short("MonoAndroid.NETStandard,Version=v2.0"),
-            "MonoAndroid.NETStandard,Version=v2.0"
+            long_to_short(".NETFramework,Version=v\u{662}"),
+            ".NETFramework,Version=v\u{662}"
         );
+        // A known long prefix is recognised only at the start, for each
+        // family.
+        for family in [".NETStandard", ".NETCoreApp", ".NETFramework"] {
+            let moniker = format!("MonoAndroid{family},Version=v5.0");
+            assert_eq!(long_to_short(&moniker), moniker);
+        }
     }
 
     #[test]
@@ -338,29 +353,40 @@ mod tests {
         }
     }
 
-    /// What a moniker's name can be: each modelled family's, a case variant
-    /// and a truncation of one, a modelled name after a prefix, an unknown
-    /// name, and none.
-    const NAMES: &[&str] = &[
-        ".NETStandard",
-        ".NETCoreApp",
-        ".NETFramework",
-        ".netstandard",
-        ".NETCoreAp",
-        "X.NETFramework",
-        "MonoAndroid",
-        "",
-    ];
+    /// The modelled family names.
+    const FAMILIES: &[&str] = &[".NETStandard", ".NETCoreApp", ".NETFramework"];
+
+    /// What a moniker's name can be: each modelled family's, and of each a
+    /// lower-case variant, a truncation and the name after a prefix; an
+    /// unknown name; and none. The first of the pair says whether the name is
+    /// a modelled family's.
+    fn names() -> Vec<(bool, String)> {
+        let mut names: Vec<(bool, String)> = FAMILIES
+            .iter()
+            .flat_map(|family| {
+                [
+                    (true, family.to_string()),
+                    (false, family.to_lowercase()),
+                    (false, family[..family.len() - 1].to_string()),
+                    (false, format!("X{family}")),
+                ]
+            })
+            .collect();
+        names.push((false, "MonoAndroid".to_string()));
+        names.push((false, String::new()));
+        names
+    }
 
     /// What can join the name to the version: the modelled separator, its
     /// case variants, a truncation of it, and nothing.
     const SEPARATORS: &[&str] = &[",Version=v", ",Version=V", ",version=v", ",Version=", ""];
 
     /// The pieces a version tail is made of: digit runs on each side of the
-    /// `.NETCoreApp` cutoff, of two digits, with a leading zero or a sign, at
-    /// and past `u32::MAX`; the separators a version and a secondary clause
-    /// use; a clause in either case; a letter, a hyphen and a letter outside
-    /// ASCII.
+    /// `.NETCoreApp` cutoff, of two digits, with a leading zero or either
+    /// sign, at and past `u32::MAX`, a digit outside ASCII, and a whole
+    /// version of two parts (so three pieces make a version of three); the
+    /// separators a version and a secondary clause use; a clause in either
+    /// case; a letter, a hyphen and a letter outside ASCII.
     const PIECES: &[&str] = &[
         "0",
         "4",
@@ -368,8 +394,11 @@ mod tests {
         "10",
         "07",
         "+5",
+        "-5",
         "4294967295",
         "4294967296",
+        "\u{662}",
+        "5.0",
         ".",
         ",",
         ",Profile=Client",
@@ -396,7 +425,7 @@ mod tests {
     #[test]
     fn long_to_short_agrees_with_the_table_on_every_moniker_of_the_grid() {
         let tails = tails();
-        for name in NAMES {
+        for (modelled, name) in names() {
             let mut converted = 0usize;
             for separator in SEPARATORS {
                 for tail in &tails {
@@ -408,7 +437,6 @@ mod tests {
             }
             // Each modelled family converts on the grid, so the agreement is
             // not only over inputs that pass through.
-            let modelled = NAMES[..3].contains(name);
             assert_eq!(converted > 0, modelled, "{name:?}: {converted}");
         }
     }
