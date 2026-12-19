@@ -1365,6 +1365,14 @@ mod tests {
             ),
             attached(&[" b", " c"])
         );
+        // A second break is taken as the first was.
+        assert_eq!(
+            doc_of(
+                "module M\n/// a\n// c\n/// b\n// c\n/// e\nlet v = 1\n",
+                "v"
+            ),
+            attached(&[" e"])
+        );
         // A line ended by `\r\n` is a doc line as one ended by `\n` is.
         assert_eq!(
             doc_of("module M\r\n/// a\r\nlet v = 1\r\n", "v"),
@@ -1382,7 +1390,11 @@ mod tests {
             );
         }
         // An `<inheritdoc` element, however it is written.
-        for line in ["/// <inheritdoc/>", "/// <inheritdoc cref=\"T:M.T\"/>"] {
+        for line in [
+            "/// <inheritdoc/>",
+            "///<inheritdoc/>",
+            "/// <inheritdoc cref=\"T:M.T\"/>",
+        ] {
             assert_eq!(
                 doc_of(&format!("module M\n{line}\nlet v = 1\n"), "v"),
                 SourceDoc::Declined(SourceDocDecline::InheritDoc),
@@ -1423,6 +1435,9 @@ mod tests {
         assert_eq!(doc_of(src, "self"), attached(&[]));
         assert_eq!(doc_of(src, "x"), attached(&[]));
         assert_eq!(doc_of(src, "p"), attached(&[]));
+        // A parameter takes no doc even from a doc line right before it.
+        let src = "module M\ntype T() =\n    member _.M (\n        /// q\n        p: int) = p\n";
+        assert_eq!(doc_of(src, "p"), attached(&[]));
         // The receiver of a property with explicit accessors.
         let src = "module M\ntype K() =\n    /// m\n    member x.P with get () = 1 and set (v: int) = ()\n";
         assert_eq!(doc_of(src, "x"), attached(&[]));
@@ -1441,7 +1456,7 @@ mod tests {
         /// parser, which may then build the declaration another way: that is
         /// the grab rules' question, not the collector's.)
         DocLoneCr,
-        /// `/// <inheritdoc/>`.
+        /// `///<inheritdoc/>`, with no space after the slashes.
         InheritDoc,
         /// `/// <inheritdoc cref="T:M.T"/>`.
         InheritDocCref,
@@ -1524,7 +1539,7 @@ mod tests {
                 Trivia::Doc => vec![format!("/// d{i}")],
                 Trivia::EmptyDoc => vec!["///".into()],
                 Trivia::DocLoneCr => vec![format!("/// d{i}\r ")],
-                Trivia::InheritDoc => vec!["/// <inheritdoc/>".into()],
+                Trivia::InheritDoc => vec!["///<inheritdoc/>".into()],
                 Trivia::InheritDocCref => vec!["/// <inheritdoc cref=\"T:M.T\"/>".into()],
                 Trivia::FourSlashes => vec!["//// four".into()],
                 Trivia::LineComment => vec!["// c".into()],
@@ -1579,7 +1594,7 @@ mod tests {
             let line = match t {
                 Trivia::Doc | Trivia::LiveDoc => format!(" d{i}"),
                 Trivia::EmptyDoc => String::new(),
-                Trivia::InheritDoc => " <inheritdoc/>".to_string(),
+                Trivia::InheritDoc => "<inheritdoc/>".to_string(),
                 Trivia::InheritDocCref => " <inheritdoc cref=\"T:M.T\"/>".to_string(),
                 Trivia::DocLoneCr => return decline(SourceDocDecline::LoneCarriageReturn),
                 Trivia::BlockGrab => return decline(SourceDocDecline::BlockCommentGrabPoint),
@@ -1657,8 +1672,10 @@ mod tests {
     }
 
     /// Every sequence of up to four doc lines, with text and without, and
-    /// ordinary comments of each kind: long enough for a block, a break, a
-    /// second block and a break after it. The state machine reads only the
+    /// ordinary comments of each kind: long enough for a block, a break taken
+    /// by a second block, and a break armed after it (the fixtures of
+    /// `the_collector_follows_fcs_on_comments_between_doc_lines` take a
+    /// second break). The state machine reads only the
     /// trivia, so one form serves.
     #[test]
     fn the_collector_agrees_with_the_model_on_every_short_comment_sequence() {
