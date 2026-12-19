@@ -197,7 +197,7 @@ mod tests {
     }
 
     /// A body's constraints are the primary stream's, then the B stream's
-    /// tail, in that order.
+    /// tail, each in the order it is written.
     #[test]
     fn tyar_spec_data_appends_the_b_stream_constraints() {
         let strings = fixture_strings();
@@ -205,12 +205,14 @@ mod tests {
         bytes.extend([
             0u8, // u_attribs list len 0
             0u8, 0u8,  // flags = 0
-            1u8,  // u_tyar_constraints primary list len 1
+            2u8,  // u_tyar_constraints primary list len 2
             10u8, // constraint tag = SupportsComparison
+            3u8,  // constraint tag = SupportsNull
             0u8,  // u_xmldoc array len 0
         ]);
         let b = [
-            1u8, // u_tyar_constraints B list len 1
+            2u8, // u_tyar_constraints B list len 2
+            1u8, // B constraint tag = NotSupportsNull
             2u8, // B constraint tag = AllowsRefStruct
         ];
         let mut r = PickleReader::new_dual(&bytes, Some(&b));
@@ -219,6 +221,8 @@ mod tests {
         let data = read_tyar_spec_data(&mut s).unwrap();
         let constraints = vec![
             FSharpTyparConstraint::SupportsComparison,
+            FSharpTyparConstraint::SupportsNull,
+            FSharpTyparConstraint::NotSupportsNull,
             FSharpTyparConstraint::AllowsRefStruct,
         ];
         assert_eq!(data, fixture_body(0, constraints));
@@ -355,8 +359,9 @@ mod tests {
     }
 
     /// A `u_attrib`: a local class stamp, an F# constructor's local val
-    /// stamp, no arguments, and the `appliedToGetterOrSetter` byte; or a
-    /// `u_tcref` tag past 1, which the attribute's first read refuses.
+    /// stamp (each refused past its table's end), no arguments, and the
+    /// `appliedToGetterOrSetter` byte; or a `u_tcref` tag past 1, which the
+    /// attribute's first read refuses.
     #[derive(Clone, Copy, Debug)]
     enum Attrib {
         Of { class: u8, ctor: u8, applied: bool },
@@ -562,6 +567,19 @@ mod tests {
             }
         }
 
+        /// Whether a stamp just read is in a table of `len` slots, refusing
+        /// it as out of that table's range if not.
+        fn stamp_in(&mut self, stamp: u32, kind: &'static str, len: u32) -> bool {
+            if stamp >= len {
+                self.error::<()>(ImportError::OsgnIndexOutOfRange {
+                    kind,
+                    index: stamp,
+                    max: len as usize,
+                });
+            }
+            stamp < len
+        }
+
         fn attrib(&mut self, a: Attrib) -> Option<PickledAttribute> {
             match a {
                 Attrib::Of {
@@ -569,15 +587,20 @@ mod tests {
                     ctor,
                     applied,
                 } => {
-                    assert!(u32::from(class) < TYCONS && u32::from(ctor) < VALS);
+                    assert!(class < 0x80 && ctor < 0x80, "one-byte stamps");
                     self.byte(0, "u_tcref tag");
                     self.byte(class, "u_tcref entity-osgn index");
+                    let class_in_range = self.stamp_in(u32::from(class), "tycons", TYCONS);
                     self.byte(1, "u_attribkind tag");
                     self.byte(0, "u_vref tag");
                     self.byte(ctor, "u_vref Local stamp");
+                    let ctor_in_range = self.stamp_in(u32::from(ctor), "vals", VALS);
                     self.byte(0, "u_attrib args_unnamed element");
                     self.byte(0, "u_attrib args_named element");
                     self.byte(u8::from(applied), "u_attrib appliedToGetterOrSetter");
+                    if !(class_in_range && ctor_in_range) {
+                        return None;
+                    }
                     Some(PickledAttribute {
                         tcref: PickledTcRef::Local(u32::from(class)),
                         kind: PickledAttribKind::FSAttrib(PickledVRef::Local(u32::from(ctor))),
@@ -728,8 +751,9 @@ mod tests {
         }
     }
 
-    fn model_strings() -> Vec<String> {
-        (0..STRINGS).map(|i| format!("s{i}")).collect()
+    fn model_strings() -> &'static [String] {
+        static STRINGS_TABLE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        STRINGS_TABLE.get_or_init(|| (0..STRINGS).map(|i| format!("s{i}")).collect())
     }
 
     /// A state over `bytes` with the model's tables, its typar table
@@ -784,14 +808,14 @@ mod tests {
         let (stop, expected) = enc.expected(value, 1);
         let mut bytes = enc.bytes.clone();
         bytes.push(0x2A);
-        let mut s = model_state(&bytes, &strings, linked);
+        let mut s = model_state(&bytes, strings, linked);
         let what = format!("{what:?}");
         assert_eq!(read(&mut s), expected, "{what}");
         assert_eq!(s.reader.pos(), stop, "{what}");
         assert_table(&s, &enc.table_at(stop), &what);
         for k in 0..stop {
             let (cut_stop, cut_error) = enc.expected_cut(k);
-            let mut s = model_state(&enc.bytes[..k], &strings, linked);
+            let mut s = model_state(&enc.bytes[..k], strings, linked);
             let what = format!("{what} cut to {k} bytes");
             assert_eq!(read(&mut s), Err(cut_error), "{what}");
             assert_eq!(s.reader.pos(), cut_stop, "{what}");
@@ -869,10 +893,11 @@ mod tests {
         }
 
         /// Which read the field sets; two fields of one read are not paired.
+        /// The identifier's six reads count as one here, as
+        /// [`every_pair_of_ident_reads_matches_the_model`] pairs them.
         fn read(&self) -> (u8, usize) {
             match self {
-                Field::Name(_) => (0, 0),
-                Field::Range(i, _) => (1, *i),
+                Field::Name(_) | Field::Range(..) => (0, 0),
                 Field::Attribs(..) => (2, 0),
                 Field::Flags(i, _) => (3, *i),
                 Field::Constraints(..) => (4, 0),
@@ -882,8 +907,10 @@ mod tests {
     }
 
     /// Each read's domain: the name, each range read and each flags word
-    /// over [`ints`]; attribute lists of none, one, two and a refused one
-    /// after a valid one; constraint lists of none, one, several and an
+    /// over [`ints`]; attribute lists of none, one, two, a refused one
+    /// after a valid one, and one whose class stamp is the first past the
+    /// entity table's end or whose constructor stamp, valid there, is the
+    /// first past the val table's; constraint lists of none, one, several and an
     /// unknown tag alone and after a known one; doc lines of none, one, two
     /// across the compressed integer's widths, past the strings table's
     /// end and reserved; and for each list, counts past the bytes left.
@@ -906,6 +933,8 @@ mod tests {
             vec![attrib(1, 0, true), attrib(0, 0, false)],
             vec![Attrib::Tag(2)],
             vec![attrib(0, 1, true), Attrib::Tag(0xFF)],
+            vec![attrib(TYCONS as u8, 0, false)],
+            vec![attrib(TYCONS as u8 - 1, VALS as u8, true)],
         ] {
             out.push(Field::Attribs(Count::Exact, attribs));
         }
@@ -940,9 +969,11 @@ mod tests {
     /// `u_tyar_spec_data` on [`base_data`] with every field of [`fields`]
     /// set alone and every pair of fields of different reads set together,
     /// so each read is seen at its place and the first refusal in reading
-    /// order is the one answered. The typar table is left alone.
+    /// order is the one answered. The typar table, which holds a body in
+    /// one slot, is left as it was.
     #[test]
     fn every_pair_of_body_reads_matches_the_model() {
+        let linked = [(0x80, decoded(&variants()[0]))];
         let fields = fields();
         let mut wires = vec![base_data()];
         for (i, a) in fields.iter().enumerate() {
@@ -959,9 +990,9 @@ mod tests {
             }
         }
         for w in wires {
-            let mut enc = Enc::new(&[]);
+            let mut enc = Enc::new(&linked);
             let data = enc.data(&w);
-            check(&w, &[], &enc, data, read_tyar_spec_data);
+            check(&w, &linked, &enc, data, read_tyar_spec_data);
         }
     }
 
@@ -985,8 +1016,8 @@ mod tests {
     }
 
     /// [`base_data`] with one read set to another valid value: the name,
-    /// each range read, the attribute, the flags, the constraint and the
-    /// doc line. Each decodes to a body that differs from the base's in
+    /// each range read, the attribute, each flags word, the constraint and
+    /// the doc line. Each decodes to a body that differs from the base's in
     /// that read alone.
     fn variants() -> Vec<DataWire> {
         let mut out = vec![DataWire {
@@ -1008,7 +1039,14 @@ mod tests {
                 attribs: (Count::Exact, vec![attrib]),
                 ..base_data()
             },
-            bodies()[1].clone(),
+            DataWire {
+                flags: [Int::Of(9), Int::Of(8)],
+                ..base_data()
+            },
+            DataWire {
+                flags: [Int::Of(7), Int::Of(9)],
+                ..base_data()
+            },
             DataWire {
                 constraints: (Count::Exact, vec![11]),
                 ..base_data()
