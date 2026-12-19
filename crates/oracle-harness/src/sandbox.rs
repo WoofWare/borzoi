@@ -1,0 +1,483 @@
+//! A child process confined to an explicit set of reads and programs, on
+//! macOS.
+//!
+//! The oracle answer cache (`docs/oracle-answer-cache-plan.md`) keys an
+//! oracle's answer by everything the oracle read. A trace of what one read is
+//! evidence, not proof, so the cached oracle runs under `sandbox-exec` with a
+//! [`Policy`] naming what it may read and run, and dies on anything else.
+//!
+//! What a policy grants a path is decided by its deepest entry that covers the
+//! path ([`Policy::permits`]): a [`tree`](Policy::tree) covers everything at
+//! or under it, a [`carve_out`](Policy::carve_out) withholds everything at or
+//! under it, and the other entries cover their one path. At equal depth a
+//! grant beats a carve-out. [`Policy::profile`] renders the policy so the
+//! sandbox decides the same, and `tests/sandbox.rs` holds the real sandbox to
+//! [`Policy::permits`] over generated policies.
+//!
+//! What that rests on, each fact pinned by a test there:
+//!
+//! - Of the rules that match an access, the sandbox applies the last.
+//! - It judges a path by where it resolves. A symlink needs its own node and
+//!   its target granted; a firmlinked spelling (`/System/Volumes/Data/…`) is
+//!   judged as the path it names.
+//! - An access to an existing path the policy does not grant kills the
+//!   process that makes it. A probe of a path that does not exist answers
+//!   `ENOENT` unjudged, so an input that is a file's absence becomes a kill
+//!   once the file exists.
+//! - The kill is of the process that makes the access. A parent that runs the
+//!   killed process as a child sees only that child die, and may go on.
+//! - A descriptor the child was handed that cannot read (a stream redirected
+//!   to a file for writing) is judged by its file's path, and `bash` inspects
+//!   its standard streams as it starts. So [`Sandbox::command`] hands a child
+//!   streams of the sandbox's own, never the parent's.
+//!
+//! A firmlink puts the data volume's mutable directories (`/usr/local`,
+//! `/System/Library/Caches`, …) under system trees a policy grants whole;
+//! [`Policy::carve_out_firmlinks`] withholds each.
+//!
+//! Writes, the network and inter-process communication are not confined: a
+//! policy speaks only of reads and of the programs a child may start.
+
+use std::ffi::{OsStr, OsString};
+use std::fmt;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use crate::BatchChild;
+
+/// The program that applies a profile and then starts the confined child.
+const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+/// The list of firmlinks macOS reads at boot: each line a path on the system
+/// volume, a tab, and the data-volume directory it names.
+const FIRMLINKS: &str = "/usr/share/firmlinks";
+
+/// What a confined process does to a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// Read its contents (and its metadata): open a file, list a directory.
+    Read,
+    /// Read only its metadata: whether it exists, its kind, its size.
+    Stat,
+}
+
+/// What an entry of a [`Policy`] says about the paths it covers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grant {
+    /// Every path at or under the entry may be read.
+    Tree,
+    /// The entry's path may be read.
+    File,
+    /// The entry's path's metadata may be read.
+    Stat,
+    /// The entry's path may be read and started as a program.
+    Program,
+    /// No path at or under the entry may be read, unless a deeper entry
+    /// grants it.
+    CarveOut,
+}
+
+#[derive(Clone, Debug)]
+struct Rule {
+    path: PathBuf,
+    grant: Grant,
+}
+
+impl Rule {
+    fn depth(&self) -> usize {
+        self.path.components().count()
+    }
+
+    fn covers(&self, path: &Path, access: Access) -> bool {
+        match self.grant {
+            Grant::Tree | Grant::CarveOut => path.starts_with(&self.path),
+            Grant::File | Grant::Program => path == self.path,
+            Grant::Stat => access == Access::Stat && path == self.path,
+        }
+    }
+
+    fn grants(&self) -> bool {
+        self.grant != Grant::CarveOut
+    }
+}
+
+/// What a sandboxed child may read and start. Built entry by entry; each
+/// entry's path is checked as it is added ([`PolicyError`]).
+#[derive(Clone, Debug, Default)]
+pub struct Policy {
+    rules: Vec<Rule>,
+}
+
+/// Why a path cannot be an entry of a [`Policy`].
+#[derive(Debug)]
+pub enum PolicyError {
+    /// Not valid UTF-8, or holds a `"`, a `\` or a control character, which a
+    /// profile's string cannot carry as it is.
+    Unquotable(PathBuf),
+    /// Does not start at `/`.
+    NotAbsolute(PathBuf),
+    /// Holds an empty, `.` or `..` component, or ends in `/`: the sandbox
+    /// compares spellings, so the entry must be spelt as a path resolves.
+    NotNormal(PathBuf),
+    /// Does not exist. A path that does not exist is never judged, so an
+    /// entry for one would only let it be read once it appears.
+    Missing(PathBuf, std::io::Error),
+    /// Reaches its target through a link, which the sandbox judges by the
+    /// target: the entry would match nothing. A tree, a program and a
+    /// carve-out must be canonical; a file and a stat may name a link node,
+    /// but their parent must be canonical.
+    NotCanonical {
+        /// The entry as given.
+        path: PathBuf,
+        /// What the canonical spelling is: of the entry, or of its parent.
+        canonical: PathBuf,
+    },
+}
+
+impl fmt::Display for PolicyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PolicyError::Unquotable(p) => write!(
+                f,
+                "{p:?} cannot be written in a sandbox profile (not UTF-8, or a quote, backslash or control character)"
+            ),
+            PolicyError::NotAbsolute(p) => write!(f, "{p:?} is not absolute"),
+            PolicyError::NotNormal(p) => write!(
+                f,
+                "{p:?} is not spelt as it resolves (an empty, `.` or `..` component, or a trailing `/`)"
+            ),
+            PolicyError::Missing(p, e) => write!(f, "{p:?} does not exist: {e}"),
+            PolicyError::NotCanonical { path, canonical } => write!(
+                f,
+                "{path:?} reaches its target through a link; its canonical spelling is {canonical:?}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for PolicyError {}
+
+/// `path`, checked for a [`Policy`] entry of kind `grant`.
+fn checked(path: &Path, grant: Grant) -> Result<PathBuf, PolicyError> {
+    let owned = || path.to_path_buf();
+    let text = path
+        .to_str()
+        .filter(|s| !s.chars().any(|c| c == '"' || c == '\\' || c.is_control()))
+        .ok_or_else(|| PolicyError::Unquotable(owned()))?;
+    let Some(rest) = text.strip_prefix('/') else {
+        return Err(PolicyError::NotAbsolute(owned()));
+    };
+    if !rest.is_empty()
+        && rest
+            .split('/')
+            .any(|c| c.is_empty() || c == "." || c == "..")
+    {
+        return Err(PolicyError::NotNormal(owned()));
+    }
+    std::fs::symlink_metadata(path).map_err(|e| PolicyError::Missing(owned(), e))?;
+    let must_be_canonical = match grant {
+        Grant::Tree | Grant::Program | Grant::CarveOut => Some(path),
+        Grant::File | Grant::Stat => path.parent(),
+    };
+    if let Some(p) = must_be_canonical {
+        let canonical = std::fs::canonicalize(p).map_err(|e| PolicyError::Missing(owned(), e))?;
+        if canonical != p {
+            return Err(PolicyError::NotCanonical {
+                path: owned(),
+                canonical,
+            });
+        }
+    }
+    Ok(owned())
+}
+
+impl Policy {
+    /// The policy that grants nothing.
+    pub fn new() -> Self {
+        Policy::default()
+    }
+
+    fn with(mut self, path: impl AsRef<Path>, grant: Grant) -> Result<Self, PolicyError> {
+        let path = checked(path.as_ref(), grant)?;
+        self.rules.push(Rule { path, grant });
+        Ok(self)
+    }
+
+    /// Grant every path at or under `dir`.
+    pub fn tree(self, dir: impl AsRef<Path>) -> Result<Self, PolicyError> {
+        self.with(dir, Grant::Tree)
+    }
+
+    /// Grant `path` itself (a file, a directory's listing, a link node).
+    pub fn file(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
+        self.with(path, Grant::File)
+    }
+
+    /// Grant `path`'s metadata only.
+    pub fn stat(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
+        self.with(path, Grant::Stat)
+    }
+
+    /// Grant `path` as a program: it may be read and started.
+    pub fn program(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
+        self.with(path, Grant::Program)
+    }
+
+    /// Withhold every path at or under `dir` that no deeper entry grants.
+    pub fn carve_out(self, dir: impl AsRef<Path>) -> Result<Self, PolicyError> {
+        self.with(dir, Grant::CarveOut)
+    }
+
+    /// [`Self::carve_out`] each firmlink of this machine that exists
+    /// (`/usr/share/firmlinks`).
+    pub fn carve_out_firmlinks(self) -> Result<Self, PolicyError> {
+        let list = std::fs::read_to_string(FIRMLINKS)
+            .map_err(|e| PolicyError::Missing(PathBuf::from(FIRMLINKS), e))?;
+        let mut policy = self;
+        for line in list.lines().filter(|l| !l.trim().is_empty()) {
+            let link = line.split('\t').next().unwrap_or(line);
+            if Path::new(link).exists() {
+                policy = policy.carve_out(link)?;
+            }
+        }
+        Ok(policy)
+    }
+
+    /// Whether a child under this policy may make `access` to the resolved
+    /// path `path` and live: its deepest covering entry grants it.
+    pub fn permits(&self, path: &Path, access: Access) -> bool {
+        self.rules
+            .iter()
+            .filter(|r| r.covers(path, access))
+            .max_by_key(|r| (r.depth(), r.grants()))
+            .is_some_and(Rule::grants)
+    }
+
+    /// Whether a child under this policy may start `program`.
+    pub fn may_start(&self, program: &Path) -> bool {
+        self.rules
+            .iter()
+            .any(|r| r.grant == Grant::Program && r.path == program)
+    }
+
+    /// The `sandbox-exec` profile that enforces this policy: every read and
+    /// every start of a program killed, then each entry's rule, shallowest
+    /// first and a carve-out before a grant at its own depth. The sandbox
+    /// applies the last rule that matches an access, so the deepest covering
+    /// entry decides, as [`Self::permits`] says.
+    pub fn profile(&self) -> String {
+        let mut rules: Vec<&Rule> = self.rules.iter().collect();
+        rules.sort_by_key(|r| (r.depth(), r.grants()));
+        let mut profile = String::from(
+            "(version 1)\n\
+             (allow default)\n\
+             (deny file-read* (with send-signal SIGKILL))\n\
+             (deny process-exec (with send-signal SIGKILL))\n",
+        );
+        for rule in rules {
+            // `checked` admitted only UTF-8 with no quote, backslash or
+            // control character.
+            let path = rule.path.to_str().expect("a checked entry is UTF-8");
+            let line = match rule.grant {
+                Grant::Tree => format!("(allow file-read* (subpath \"{path}\"))\n"),
+                Grant::File => format!("(allow file-read* (literal \"{path}\"))\n"),
+                Grant::Stat => format!("(allow file-read-metadata (literal \"{path}\"))\n"),
+                Grant::Program => format!(
+                    "(allow file-read* (literal \"{path}\"))\n(allow process-exec (literal \"{path}\"))\n"
+                ),
+                Grant::CarveOut => {
+                    format!("(deny file-read* (with send-signal SIGKILL) (subpath \"{path}\"))\n")
+                }
+            };
+            profile.push_str(&line);
+        }
+        profile
+    }
+}
+
+/// Why a [`Sandbox`] cannot be made, or cannot start a program.
+#[derive(Debug)]
+pub enum SandboxError {
+    /// This machine has no `sandbox-exec`: it is not macOS.
+    Unavailable,
+    /// An entry the sandbox adds for itself was refused.
+    Policy(PolicyError),
+    /// The sandbox's own directory could not be made.
+    Io(std::io::Error),
+    /// The environment names a variable the sandbox sets itself.
+    Reserved(OsString),
+    /// The program is not one the policy lets the child start.
+    NotAProgram(PathBuf),
+}
+
+impl fmt::Display for SandboxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SandboxError::Unavailable => write!(f, "no {SANDBOX_EXEC}: the sandbox is macOS's"),
+            SandboxError::Policy(e) => write!(f, "the sandbox's own directory: {e}"),
+            SandboxError::Io(e) => write!(f, "making the sandbox's own directory: {e}"),
+            SandboxError::Reserved(name) => {
+                write!(f, "{name:?} is the sandbox's to set, not the caller's")
+            }
+            SandboxError::NotAProgram(p) => {
+                write!(f, "{p:?} is not a program the policy lets the child start")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SandboxError {}
+
+/// Variables the sandbox sets in each child itself.
+const RESERVED: &[&str] = &["TMPDIR"];
+
+/// Starts children under one [`Policy`], each from the same empty working
+/// directory, with its own fresh `TMPDIR`, and with exactly the environment
+/// the sandbox was made with and that `TMPDIR`. Both directories lie under
+/// the sandbox's own, which the policy grants and which goes when the sandbox
+/// is dropped.
+pub struct Sandbox {
+    policy: Policy,
+    profile: String,
+    environment: Vec<(OsString, OsString)>,
+    /// Holds the sandbox's own directory for the sandbox's life.
+    _own: tempfile::TempDir,
+    /// That directory's canonical path, which the policy grants.
+    root: PathBuf,
+    /// How many children have been started, which names the next `TMPDIR`.
+    started: usize,
+}
+
+impl Sandbox {
+    /// A sandbox enforcing `policy`, its children's environment exactly
+    /// `environment` and `TMPDIR`.
+    pub fn new(
+        policy: Policy,
+        environment: Vec<(OsString, OsString)>,
+    ) -> Result<Self, SandboxError> {
+        if !cfg!(target_os = "macos") || !Path::new(SANDBOX_EXEC).exists() {
+            return Err(SandboxError::Unavailable);
+        }
+        if let Some((name, _)) = environment
+            .iter()
+            .find(|(name, _)| RESERVED.iter().any(|r| name == OsStr::new(r)))
+        {
+            return Err(SandboxError::Reserved(name.clone()));
+        }
+        let own = tempfile::Builder::new()
+            .prefix("borzoi-sandbox-")
+            .tempdir()
+            .map_err(SandboxError::Io)?;
+        let root = std::fs::canonicalize(own.path()).map_err(SandboxError::Io)?;
+        std::fs::create_dir(root.join("cwd")).map_err(SandboxError::Io)?;
+        std::fs::create_dir(root.join("tmp")).map_err(SandboxError::Io)?;
+        let policy = policy.tree(&root).map_err(SandboxError::Policy)?;
+        let profile = policy.profile();
+        Ok(Sandbox {
+            policy,
+            profile,
+            environment,
+            _own: own,
+            root,
+            started: 0,
+        })
+    }
+
+    /// The sandbox's own directory: its children's working directory is
+    /// `cwd` under it, and each one's `TMPDIR` a fresh directory under `tmp`.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// The policy as the sandbox enforces it: the caller's, and its own
+    /// directory.
+    pub fn policy(&self) -> &Policy {
+        &self.policy
+    }
+
+    /// The command that starts `program args` in this sandbox, with a fresh
+    /// `TMPDIR`. Refused, unstarted, unless the policy lets the child start
+    /// `program`.
+    ///
+    /// Its standard streams are the sandbox's: stdin an empty pipe, and
+    /// stdout and stderr pipes, each copied by a thread to this
+    /// process's stdout and stderr. A stream inherited from this process could be a
+    /// file the policy does not cover, which the child would die of touching.
+    /// A caller may set any of them to a pipe of its own; a file there is one
+    /// the policy must grant. A copying thread ends once every holder of its
+    /// pipe has closed it: the command, when dropped, and the child and any
+    /// descendant it handed the stream to.
+    pub fn command<A: AsRef<OsStr>>(
+        &mut self,
+        program: &Path,
+        args: &[A],
+    ) -> Result<Command, SandboxError> {
+        if !self.policy.may_start(program) {
+            return Err(SandboxError::NotAProgram(program.to_path_buf()));
+        }
+        let tmp = self.root.join("tmp").join(self.started.to_string());
+        self.started += 1;
+        std::fs::create_dir(&tmp).map_err(SandboxError::Io)?;
+        let mut command = Command::new(SANDBOX_EXEC);
+        command
+            .arg("-p")
+            .arg(&self.profile)
+            .arg(program)
+            .args(args)
+            .env_clear()
+            .envs(self.environment.iter().map(|(k, v)| (k, v)))
+            .env("TMPDIR", &tmp)
+            .current_dir(self.root.join("cwd"))
+            .stdin(empty_pipe().map_err(SandboxError::Io)?)
+            .stdout(forwarded(io::stdout()).map_err(SandboxError::Io)?)
+            .stderr(forwarded(io::stderr()).map_err(SandboxError::Io)?);
+        Ok(command)
+    }
+
+    /// A [`BatchChild`] whose every child is `program args` started in this
+    /// sandbox, which the driver keeps for its life.
+    pub fn batch_child(
+        mut self,
+        program: &Path,
+        args: &[&str],
+        what: impl Into<String>,
+        timeout: Duration,
+        attempts: u32,
+    ) -> Result<BatchChild, SandboxError> {
+        // Refused here rather than in the factory, where it could only panic.
+        self.command(program, args)?;
+        let program = program.to_path_buf();
+        let args: Vec<String> = args.iter().map(|a| (*a).to_owned()).collect();
+        let factory = move || {
+            self.command(&program, &args)
+                .expect("the program was checked when the driver was made")
+        };
+        Ok(BatchChild::with_factory(
+            Box::new(factory),
+            what,
+            timeout,
+            attempts,
+        ))
+    }
+}
+
+/// A pipe's read end whose write end is already closed: a stdin at its end.
+fn empty_pipe() -> io::Result<Stdio> {
+    let (reader, _) = io::pipe()?;
+    Ok(reader.into())
+}
+
+/// A pipe's write end, whose read end a thread copies to `sink` until every
+/// holder of the write end has closed it.
+fn forwarded(mut sink: impl Write + Send + 'static) -> io::Result<Stdio> {
+    let (mut reader, writer) = io::pipe()?;
+    std::thread::spawn(move || {
+        // A failure to copy loses diagnostics, never an answer: answers
+        // travel on pipes the caller sets.
+        let _ = io::copy(&mut reader, &mut sink);
+        let _ = sink.flush();
+    });
+    Ok(writer.into())
+}
