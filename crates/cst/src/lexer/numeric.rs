@@ -454,6 +454,31 @@ mod tests {
         assert!(differ.is_empty(), "{}", differ.join("\n"));
     }
 
+    /// The openings of a literal at which a byte class decides what comes
+    /// next, beyond [`HEADS`]: a radix prefix before its first digit, an
+    /// exponent before its sign or first digit, and a separator.
+    const OPENINGS: &[&str] = &["0x", "0X", "0o", "0O", "0b", "0B", "1e", "1E", "1e-", "1_"];
+
+    /// Every head of [`HEADS`] and opening of [`OPENINGS`], followed by every
+    /// ASCII character and then by nothing or one of [`SYMBOLS`], scans as
+    /// the reference does: every byte class the rules test (the digits of
+    /// each radix, the separator, `.`, an exponent's sign, each radix,
+    /// exponent and suffix letter) is met at both of its edges, in every
+    /// position a head or opening leaves.
+    #[test]
+    fn scan_is_the_reference_after_every_ascii_character() {
+        let tails: Vec<&str> = std::iter::once("").chain(SYMBOLS.iter().copied()).collect();
+        let differ: Vec<String> = HEADS
+            .iter()
+            .chain(OPENINGS)
+            .flat_map(|h| (0..=0x7Fu8).map(move |c| format!("{h}{}", char::from(c))))
+            .flat_map(|ht| tails.iter().map(move |t| format!("{ht}{t}")))
+            .filter_map(|text| disagreement(&text))
+            .take(20)
+            .collect();
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(4096))]
 
