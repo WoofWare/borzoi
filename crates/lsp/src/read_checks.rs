@@ -881,24 +881,7 @@ impl<D: Probe> ReadChecks<D> {
         if witness.checker != self.id {
             return false;
         }
-        let hinted = {
-            let entries = self.entries.borrow();
-            witness.items.iter().any(|item| {
-                let entry = &entries[item.id];
-                // What an identity or a symlink says is decided by the path
-                // itself; a directory's stamp, by its entries too.
-                match item.seen {
-                    Seen::Identity(_)
-                    | Seen::Entry(Lstat {
-                        kind: Kind::Link, ..
-                    }) => entry.hinted > witness.hints,
-                    Seen::Entry(_) | Seen::Followed(_) => {
-                        entry.hinted.max(entry.hinted_entries) > witness.hints
-                    }
-                }
-            })
-        };
-        let holds = !hinted
+        let holds = !self.named_since(&witness.items, witness.hints)
             && !witness
                 .items
                 .iter()
@@ -917,6 +900,29 @@ impl<D: Probe> ReadChecks<D> {
             witness.wide = false;
         }
         holds
+    }
+
+    /// Whether a watch event has named, since the checker's
+    /// [`ReadChecks::hints`] stood at `epoch`, what one of `items` saw:
+    /// [`Entry::hinted`] for what the path itself decides (an identity, a
+    /// symlink), and [`Entry::hinted_entries`] too for a stamp, which a
+    /// directory's entries also decide.
+    fn named_since(&self, items: &[Item], epoch: u64) -> bool {
+        let entries = self.entries.borrow();
+        items.iter().any(|item| {
+            let entry = &entries[item.id];
+            // What an identity or a symlink says is decided by the path
+            // itself; a directory's stamp, by its entries too.
+            match item.seen {
+                Seen::Identity(_)
+                | Seen::Entry(Lstat {
+                    kind: Kind::Link, ..
+                }) => entry.hinted > epoch,
+                Seen::Entry(_) | Seen::Followed(_) => {
+                    entry.hinted.max(entry.hinted_entries) > epoch
+                }
+            }
+        })
     }
 
     /// Whether `item`'s path holds, in `generation`, what it saw.
