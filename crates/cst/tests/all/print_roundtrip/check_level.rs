@@ -141,14 +141,14 @@ pub enum Check {
 /// A `check-currencies` record of a text with errors.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
-struct RejectedRecord {
-    errors: Vec<i64>,
+pub(super) struct RejectedRecord {
+    pub(super) errors: Vec<i64>,
 }
 
 /// A `check-currencies` record of a text with no error.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
-struct CleanRecord {
+pub(super) struct CleanRecord {
     warnings: Vec<i64>,
     uses: Vec<Value>,
     definitions: Vec<Value>,
@@ -159,7 +159,7 @@ struct CleanRecord {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Record {
+pub(super) enum Record {
     Rejected(RejectedRecord),
     Clean(CleanRecord),
 }

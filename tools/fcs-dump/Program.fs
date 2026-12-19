@@ -9247,6 +9247,48 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
         addExprCurrencies into body
     | FSharpImplementationFileDeclaration.InitAction e -> addExprCurrencies into e
 
+/// Whether `m` is of one class of member for a use of which FCS's conversion
+/// of a typed tree does not finish: an instance member (`IsInstanceMember`)
+/// that is no extension (`IsExtensionMember`), compiles as a static method
+/// (`IsInstanceMemberInCompiledCode` is false) and has two or more parameters
+/// in one of its groups (`CurriedParameterGroups`). It is not the only such
+/// class: a static member stated to compile as an instance method is another,
+/// and is not one of these (#1713).
+///
+/// `FSharpExprConvert.ConvModuleValueOrMemberUseLinear` (`Exprs.fs`) reads a
+/// use of such a member with the object among the arguments, as the member
+/// takes it in compiled form, and the parameter groups without it, as the
+/// member has them in F#. It compares the two position by position, so a
+/// group of two or more parameters stands against an argument that is one
+/// value; it takes that for a group given too few values, rewrites the use
+/// (`AdjustValForExpectedValReprInfo`) and starts again on the result, which
+/// is a use of the same shape. The body that holds the use is never
+/// converted, and nothing in the loop can be interrupted.
+///
+/// FCS compiles an instance member as static when it is marked
+/// `CompilationRepresentation(Static)`, and when its type is a union with a
+/// null case (`UseNullAsTrueValue`) and the member implements no dispatch
+/// slot. The equality the compiler makes for such a union holds one,
+/// `Equals(T, IEqualityComparer)`, which its `Equals(obj, IEqualityComparer)`
+/// calls.
+let private compilesStaticWithAGroupOfTwo (m: FSharpMemberOrFunctionOrValue) : bool =
+    m.IsInstanceMember
+    && not m.IsInstanceMemberInCompiledCode
+    && not m.IsExtensionMember
+    && m.CurriedParameterGroups |> Seq.exists (fun group -> group.Count >= 2)
+
+/// The documentation signature of each member under `d` that
+/// `compilesStaticWithAGroupOfTwo`, the compiler's own included, in the order
+/// FCS lists the declarations. No body is read: a declaration holds its
+/// member beside the body.
+let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFileDeclaration) : string list =
+    match d with
+    | FSharpImplementationFileDeclaration.Entity(_, sub) ->
+        List.collect membersCompiledStaticWithAGroupOfTwo sub
+    | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, _, _) ->
+        if compilesStaticWithAGroupOfTwo v then [ v.XmlDocSig ] else []
+    | FSharpImplementationFileDeclaration.InitAction _ -> []
+
 /// Part of what one check said of a text, in currencies that hold no source
 /// position, for a reader that compares two texts' answers as multisets:
 /// laying a program out differently moves none of them.
@@ -9319,14 +9361,31 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
 /// other name is reported as it stands, the name of what encloses such a
 /// value included.
 ///
+/// A text with no error that declares a member of one class FCS cannot
+/// convert a use of, an instance member that compiles as a static method and
+/// has two or more parameters in one group
+/// (`membersCompiledStaticWithAGroupOfTwo`), is refused before any body of
+/// its typed tree is read: the kind fails, with an error that names the
+/// members by their documentation signatures. A union with a null case whose
+/// equality the compiler makes is such a text (#1589). The refusal is of that
+/// class alone, and reads what the text declares and not what it uses, so it
+/// is wider and narrower than the fault:
+///
+///   * A text that declares such a member and puts no body through a use of
+///     it is refused, though FCS converts it whole (#1702).
+///   * A text that uses such a member declared elsewhere, as
+///     `(Some 1).Equals(Some 2, comparer)` uses FSharp.Core's, is not
+///     refused, and gets no answer at all: the conversion does not return,
+///     so the caller's wait for the answer is what fails (#1703).
+///   * A text that declares and uses a static member stated to compile as an
+///     instance method (`CompilationRepresentation(Instance)`), which FCS
+///     cannot convert a use of either, is not refused, and gets no answer at
+///     all (#1713).
+///
 /// Fails, as every `file-batch` kind does, when the check itself cannot be
 /// read: no implementation file, a typed tree FCS cannot convert, or a name
 /// FCS made that does not stand where its signature or full name is taken to
-/// hold it. For one
-/// text it gives no answer at all: FCS's conversion of the equality and
-/// comparison it generates for a union with a null case
-/// (`UseNullAsTrueValue`) has not been seen to end, so the caller's wait for
-/// the answer is what fails (#1589).
+/// hold it.
 let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSharpCheckFileResults) : string =
     let errors, others =
         checkResults.Diagnostics
@@ -9336,6 +9395,12 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
     | _ when not (Array.isEmpty errors) -> JsonSerializer.Serialize({| Errors = codes errors |}, options)
     | None -> failwith "check-currencies: no implementation file for a text with no error"
     | Some impl ->
+        match List.collect membersCompiledStaticWithAGroupOfTwo impl.Declarations with
+        | [] -> ()
+        | members ->
+            failwithf
+                "check-currencies: the text declares a member FCS cannot convert a use of (an instance member that compiles as a static method and has two or more parameters in one group), so its typed tree is not read: %s"
+                (String.concat ", " members)
         let tree =
             { Definitions = ResizeArray()
               Binders = ResizeArray()
