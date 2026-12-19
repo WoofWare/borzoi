@@ -198,7 +198,7 @@ mod tests {
     enum Op {
         Token,
         Start,
-        /// Wrap from the `n`-th live checkpoint (modulo how many there are).
+        /// Wrap from the `n`-th usable checkpoint (modulo how many there are).
         StartAt(usize),
         Finish,
         Checkpoint,
@@ -206,24 +206,29 @@ mod tests {
 
     /// Replay `ops` (skipping any that would be ill-formed) under a root node,
     /// returning the builder.
+    ///
+    /// A wrap may use any checkpoint taken so far whose position lies between
+    /// the innermost open node's first child and the last pending element,
+    /// which is all rowan's `start_node_at` requires, whatever depth it was
+    /// taken at: so two wraps from one checkpoint nest, as the parser's long
+    /// identifiers do.
     fn replay(ops: &[Op]) -> TreeBuilder {
         let mut b = TreeBuilder::new();
         b.start_node(SyntaxKind::IMPL_FILE);
-        // Live checkpoints, each with the open depth it was taken at: rowan
-        // requires a wrap's checkpoint to lie within the innermost open node.
-        let mut checkpoints: Vec<(Checkpoint, usize)> = Vec::new();
+        let mut checkpoints: Vec<Checkpoint> = Vec::new();
         for &op in ops {
             match op {
                 Op::Token => b.token(SyntaxKind::IDENT_TOK, "a"),
                 Op::Start => b.start_node(SyntaxKind::PAREN_EXPR),
-                Op::Checkpoint => checkpoints.push((b.checkpoint(), b.open.len())),
+                Op::Checkpoint => checkpoints.push(b.checkpoint()),
                 Op::StartAt(n) => {
-                    checkpoints.retain(|(c, depth)| {
-                        *depth == b.open.len() && c.pending_len() <= b.pending.len()
-                    });
-                    if !checkpoints.is_empty() {
-                        let (cp, _) = checkpoints[n % checkpoints.len()];
-                        b.start_node_at(cp, SyntaxKind::APP_EXPR);
+                    let usable: Vec<Checkpoint> = checkpoints
+                        .iter()
+                        .copied()
+                        .filter(|c| (b.first_child()..=b.pending.len()).contains(&c.pending_len()))
+                        .collect();
+                    if !usable.is_empty() {
+                        b.start_node_at(usable[n % usable.len()], SyntaxKind::APP_EXPR);
                     }
                 }
                 Op::Finish => {
@@ -232,8 +237,6 @@ mod tests {
                     }
                 }
             }
-            checkpoints
-                .retain(|(c, depth)| *depth <= b.open.len() && c.pending_len() <= b.pending.len());
         }
         b
     }
@@ -286,6 +289,17 @@ mod tests {
             }
             b.finish();
         });
+    }
+
+    /// The replay takes two wraps from one checkpoint, and they nest: the
+    /// root, two wraps and the token are three levels of nodes.
+    #[test]
+    fn two_wraps_from_one_checkpoint_nest() {
+        let ops = [Op::Checkpoint, Op::Token, Op::StartAt(0), Op::StartAt(0)];
+        let b = replay(&ops);
+        assert_eq!(b.open.len(), 3, "both wraps are open");
+        assert_eq!(b.height_if_closed_now(), 3);
+        check(&ops);
     }
 
     #[test]
