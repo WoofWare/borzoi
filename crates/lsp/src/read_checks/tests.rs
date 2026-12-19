@@ -336,6 +336,14 @@ impl Model {
         rest.reverse();
         let mut hops = 0;
         while let Some(name) = rest.pop() {
+            // `current` is where the walk is, every symlink followed, so its
+            // parent is the one the kernel takes `..` to.
+            if name == ".." {
+                current = current
+                    .parent()
+                    .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+                continue;
+            }
             let next = current.join(&name);
             match self.entries.get(&next).map(|e| &e.node) {
                 None => {
@@ -2007,11 +2015,18 @@ impl Query {
 const REWRITTEN: &str = "/w/x";
 const HOLDING: &str = "/w";
 
+/// The spellings of [`REWRITTEN`] a read records and an event names: as its
+/// components, through a directory and back (`..`), through `.`, and with a
+/// doubled separator, each of which a lexical normalisation takes to the
+/// first.
+const SPELLINGS: [&str; 4] = [REWRITTEN, "/w/a/../x", "/w/./x", "/w//x"];
+
 /// One named rewrite: `/w/x` holds `before`, and is rewritten to `after`,
 /// of the same length, on a file system whose stamps do not move (D1's "not
 /// covered"), so that no stamp of any entry moves; then a watch event names
-/// it ([`ReadChecks::hint`]). Every query of [`Query`] is recorded of
-/// `/w/x` and of `/w` before the rewrite and confirmed after it.
+/// it, spelt `named_as` ([`ReadChecks::hint`]). Every query of [`Query`] is
+/// recorded of `/w/x`, spelt `recorded_as`, and of `/w` before the rewrite
+/// and confirmed after it.
 ///
 /// What the hint promises such a file system (`docs/incremental-lsp-plan.md`,
 /// "A hint, not a drop"): for the paths an event names, a check that holds
@@ -2027,17 +2042,19 @@ const HOLDING: &str = "/w";
 fn named_rewrite_property(
     before: &[u8],
     after: &[u8],
+    recorded_as: &str,
+    named_as: &str,
     queries: &[Query],
 ) -> Result<(), TestCaseError> {
     assert_eq!(before.len(), after.len());
     let model = Rc::new(RefCell::new(Model::new(1)));
-    for op in [Op::Dir(0), Op::File(4), Op::Advance(10_000)] {
+    for op in [Op::Dir(0), Op::Dir(1), Op::File(4), Op::Advance(10_000)] {
         model.borrow_mut().apply(&op);
     }
     model.borrow_mut().write(Path::new(REWRITTEN), before);
     model.borrow_mut().apply(&Op::Advance(10_000));
     let mut checker = ReadChecks::with_disk(Rc::clone(&model));
-    let paths = [Path::new(REWRITTEN), Path::new(HOLDING)];
+    let paths = [Path::new(recorded_as), Path::new(HOLDING)];
     let recorded: Vec<(Query, Check)> = queries
         .iter()
         .flat_map(|&query| paths.map(|path| (query, query.record(&checker, path))))
@@ -2057,7 +2074,7 @@ fn named_rewrite_property(
     model
         .borrow_mut()
         .keeping_stamps(|model| model.write(Path::new(REWRITTEN), after));
-    checker.hint([Path::new(REWRITTEN)]);
+    checker.hint([Path::new(named_as)]);
     model.borrow_mut().apply(&Op::Advance(10_000));
     let now = model.borrow().clock;
     checker.begin_generation(Nanos(now));
@@ -2066,7 +2083,7 @@ fn named_rewrite_property(
         if !checker.holds(check) {
             continue;
         }
-        let bytes_moved = read.path == Path::new(REWRITTEN) && query.moved_by(before, after);
+        let bytes_moved = read.path == Path::new(recorded_as) && query.moved_by(before, after);
         prop_assert!(
             !bytes_moved,
             "{query:?} of {:?} held after a rewrite of its bytes an event named",
@@ -2130,9 +2147,11 @@ fn every_query(limits: &[u64]) -> Vec<Query> {
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
-    /// For every kind of query, and every same-length rewrite no stamp sees
-    /// that an event names, a check that holds is right, a check of the file's bytes does not hold, and a
-    /// read recorded again after the event holds ([`named_rewrite_property`]).
+    /// For every kind of query, every same-length rewrite no stamp sees that
+    /// an event names, and every spelling of the file the read and the event
+    /// use, a check that holds is right, a check of the file's bytes does
+    /// not hold, and a read recorded again after the event holds
+    /// ([`named_rewrite_property`]).
     #[test]
     fn a_named_rewrite_no_stamp_sees_fails_every_read_of_its_bytes(
         (before, after) in (1usize..8).prop_flat_map(|len| (
@@ -2140,8 +2159,10 @@ proptest! {
             prop::collection::vec(b'a'..=b'z', len),
         )),
         limits in prop::collection::vec(1u64..12, 1..3),
+        recorded_as in prop::sample::select(SPELLINGS.to_vec()),
+        named_as in prop::sample::select(SPELLINGS.to_vec()),
     ) {
-        named_rewrite_property(&before, &after, &every_query(&limits))?;
+        named_rewrite_property(&before, &after, recorded_as, named_as, &every_query(&limits))?;
     }
 }
 
@@ -2149,5 +2170,12 @@ proptest! {
 /// same length, its stamps kept, and the event naming it.
 #[test]
 fn a_named_stamp_of_a_rewritten_file_does_not_hold() {
-    named_rewrite_property(b"ab", b"cd", &[Query::Stamp]).unwrap();
+    named_rewrite_property(b"ab", b"cd", REWRITTEN, REWRITTEN, &[Query::Stamp]).unwrap();
+}
+
+/// The stamp case spelt through a directory and back, the event naming the
+/// file by the read's own spelling.
+#[test]
+fn a_named_stamp_spelt_through_a_parent_does_not_hold() {
+    named_rewrite_property(b"ab", b"cd", SPELLINGS[1], SPELLINGS[1], &[Query::Stamp]).unwrap();
 }

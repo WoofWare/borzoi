@@ -514,7 +514,7 @@ impl<D: Probe> ReadChecks<D> {
     /// the event holds by its own `stat` (`named_since`).
     pub fn check(&self, read: &Read) -> Check {
         if matches!(read.observation, Observation::Stamp(_)) {
-            self.entry_id(&read.path);
+            self.entry_id(&lexically_normalize(&read.path));
         }
         let mut hasher = std::hash::DefaultHasher::new();
         read.hash(&mut hasher);
@@ -783,13 +783,15 @@ impl<D: Probe> ReadChecks<D> {
 
     /// Whether `shared` is a stamp whose path a watch event has named, or a
     /// directory above it, since the checker handed it out (see the module
-    /// docs): matched by spelling, as [`Self::hint`] matches a path no
-    /// witness has looked at.
+    /// docs): matched by spelling, lexically normal as [`Self::hint`]
+    /// spells what an event names (and [`crate::workspace::EnvChecks`] a
+    /// DLL), as `hint` matches a path no witness has looked at.
     fn named_since(&self, shared: &Shared) -> bool {
         if !matches!(shared.read.observation, Observation::Stamp(_)) {
             return false;
         }
-        let Some(&id) = self.entry_ids.borrow().get(shared.read.path.as_os_str()) else {
+        let spelling = lexically_normalize(&shared.read.path);
+        let Some(&id) = self.entry_ids.borrow().get(spelling.as_os_str()) else {
             return false;
         };
         self.entries.borrow()[id].hinted > shared.hints
