@@ -5,7 +5,7 @@
 //! strips parentheses, so a printing that parses back to its tree and means
 //! something else passes it. The checked trees ([`super::check`]) are held
 //! only to "no error", which a silent change of meaning passes too: `let f ()
-//! = 1` printed `let f (()) = (1)` compiles with a real unit parameter, with
+//! = 1` written `let f (()) = 1` compiles with a real unit parameter, with
 //! no diagnostic and equal types. Here both texts are checked, each once
 //! ([`check`], `fcs-dump`'s `check-currencies`), and compared in every
 //! currency of that record ([`compare`]): multisets that hold no source

@@ -37,7 +37,13 @@ every version where the checker tells the two apart. The list is a lower
 bound on what the checker tells apart (#1626). What it makes of a type
 test's alias is by the type of the test's subject, which a tree does not
 say, so each file of the default run holding one is held to the checker
-with the test in parentheses as well. The generator's patterns apply the
+with the test in parentheses as well. A sixth such spelling is a unit
+parameter, `let f () = …` and `fun () -> …`: in parentheses it is a
+parameter F# generates and matches against `()`, which checks as well and
+compiles otherwise, so no error can show it. A closed table holds it to
+FCS's typed tree, at every version by how FCS reads the printing and at
+F# 11.0 by the values its typed tree binds (`print_roundtrip::unit_parameter`).
+The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,
 where a name is a use: a model of that typing, written apart from the

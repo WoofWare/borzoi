@@ -12,32 +12,36 @@
 //!
 //! The tree holds parameters in two places, a function's
 //! (`BindingHead::Function`) and a lambda's (`Expr::Lambda`), and a unit
-//! parameter is `Pat::Const(Const::Unit)` there. The printer writes every
-//! pattern in parentheses, so it writes that one `(())`, and the lowering
-//! strips parentheses, so it reads both spellings as the one tree. The
-//! parse-level round trip passes either way.
+//! parameter is `Pat::Const(Const::Unit)` there, which is the first of the
+//! two programs: the tree has none for the second. So the printer writes a
+//! unit parameter `()`, where it writes every other pattern in parentheses,
+//! and the lowering, which strips a pattern's parentheses, declines a
+//! parameter spelled `(())` ([`UNIT_PARAMETER_IN_PARENTHESES`]). The
+//! parse-level round trip would pass either way.
 //!
 //! A cell here is one of [`SITES`], with one of [`PARAMS`] and one of
 //! [`BODIES`]: every place the tree holds a binding or a lambda, a unit
 //! parameter in each position among others, and a body that is or is not
 //! part of the arity. A cell has two texts, its parameters' units spelled
-//! `()` and spelled `(())`, and one tree, which both lower to.
+//! `()` and spelled `(())`.
 //!
 //! Held of each cell, at every language version
-//! ([`a_unit_parameter_prints_as_pinned`]):
+//! ([`a_unit_parameter_prints_bare`]):
 //!
 //! * FCS and our parser read each text alike, with each unit parameter
 //!   under as many parentheses as the text spells ([`unit_lists`]), and
 //!   FCS's checker accepts both, each as a module of a file that holds many
 //!   ([`check_text_errors`]);
-//! * both texts lower to one tree, whose printing round-trips;
-//! * FCS reads the printing's unit parameters as [`PRINTED`] spells them,
-//!   and its checker accepts the printing.
+//! * the `()` text lowers to a tree, whose printing round-trips; the `(())`
+//!   text is declined where a unit is a parameter of its own, and lowers to
+//!   the same tree where none is;
+//! * FCS reads the printing's unit parameters as spelled `()`, and its
+//!   checker accepts the printing.
 //!
 //! Pinned of each cell, at the version [`super::check_level`] compares at
 //! (`print_unit_parameter.txt`): how FCS's check of the `(())` text compares
 //! with its check of the `()` text, and how its check of the printing
-//! compares with each. Three things are held of those verdicts and not only
+//! compares with each. Three things are held of those checks and not only
 //! pinned ([`fcs_tells_the_spellings_apart_where_the_unit_is_a_parameter`]):
 //!
 //! * the two texts check alike exactly where no unit is a parameter of its
@@ -46,10 +50,10 @@
 //! * for each unit that is a parameter of its own, the typed tree of the
 //!   `()` text binds a generated `unitVar` that the `(())` text's does
 //!   not, and the `(())` text's a generated `_arg` that the `()` text's
-//!   does not; so does the printing's, which is the wrong answer;
-//! * the printing checks as the `(())` text does, at every site but a
-//!   lambda a `let` binds, which the printer writes in parentheses and F#
-//!   then compiles otherwise (#1570).
+//!   does not; the printing's binds what the `()` text's does;
+//! * the printing checks as the `()` text does, at every site but a lambda
+//!   a `let` binds, which the printer writes in parentheses and F# then
+//!   compiles otherwise (#1570).
 
 use std::collections::HashSet;
 
@@ -63,7 +67,7 @@ use borzoi_print::version::{
 
 use super::check::check_text_errors;
 use super::check_level::{Check, Clean, Currency, SourceKind, Verdict, check, compare};
-use super::lower::lower_file_strict;
+use super::lower::{UNIT_PARAMETER_IN_PARENTHESES, lower_file_strict};
 use super::{fcs_record_at, round_trips};
 use crate::common::corpus_manifest::{check_manifest, regenerate};
 use crate::common::normalised_ast::{
@@ -80,10 +84,6 @@ enum Spelling {
     /// `(())`
     Doubled,
 }
-
-/// The spelling the printer writes for a unit parameter: the wrong one
-/// (#1557).
-const PRINTED: Spelling = Spelling::Doubled;
 
 impl Spelling {
     fn text(self) -> &'static str {
@@ -444,18 +444,24 @@ fn cell_at<V: Version>(cell: &Cell) -> [String; 3] {
     let name = cell.name();
     let (bare, of_bare) = read_as_spelled(cell, Spelling::Bare, lang);
     let (doubled, of_doubled) = read_as_spelled(cell, Spelling::Doubled, lang);
-    let lower = |root: &NormalisedRoot| {
-        lower_file_strict::<V>(root)
-            .unwrap_or_else(|why| panic!("{name} does not lower at {lang}: {why:?}"))
-    };
-    let tree = lower(&of_bare);
-    assert_eq!(tree, lower(&of_doubled), "{name}: the two spellings' trees");
+    let tree = lower_file_strict::<V>(&of_bare)
+        .unwrap_or_else(|why| panic!("{name} does not lower at {lang}: {why:?}"));
+    let of_doubled = lower_file_strict::<V>(&of_doubled);
+    if cell.has_a_unit_parameter() {
+        assert_eq!(
+            of_doubled.err(),
+            Some(UNIT_PARAMETER_IN_PARENTHESES),
+            "{name} at {lang}"
+        );
+    } else {
+        assert_eq!(of_doubled.as_ref(), Ok(&tree), "{name} at {lang}");
+    }
 
     round_trips(&tree).unwrap_or_else(|why| panic!("{name}: {why}"));
     let printed = print_impl_file(&tree);
     assert_eq!(
         unit_lists(&tree_of(&printed, lang)),
-        cell.unit_lists(PRINTED),
+        cell.unit_lists(Spelling::Bare),
         "the printing at {lang}:\n{printed}"
     );
     [bare, doubled, printed]
@@ -531,6 +537,9 @@ struct Pin {
     /// The units the `()` text binds and the printing does not, and those
     /// the printing binds and the `()` text does not.
     of_bare_units: [Vec<Generated>; 2],
+    /// The units the printing binds and the `(())` text does not, and those
+    /// the `(())` text binds and the printing does not.
+    of_doubled_units: [Vec<Generated>; 2],
 }
 
 /// Whether `verdict` is that no record of the two checks differs.
@@ -574,17 +583,21 @@ fn pin(cell: &Cell) -> Pin {
             units_beyond(&of_the_bare, &of_the_printing),
             units_beyond(&of_the_printing, &of_the_bare),
         ],
+        of_doubled_units: [
+            units_beyond(&of_the_printing, &of_the_doubled),
+            units_beyond(&of_the_doubled, &of_the_printing),
+        ],
     }
 }
 
 /// FCS's checker tells a cell's two texts apart exactly where a unit is a
 /// parameter of its own, and there by what it generates for each such
 /// parameter: a `unitVar` in the `()` text, and an `_arg` the pattern is
-/// matched against in the `(())` text. The printing has the `_arg` of each
-/// too, the wrong answer, and checks as the `(())` text does: it is that
-/// program. A lambda a `let` binds is left out of the last, as the printer
-/// writes it in parentheses, which moves its compiled shape by itself
-/// (#1570). Each cell's three verdicts are the manifest's.
+/// matched against in the `(())` text. The printing has the `unitVar` of
+/// each, and checks as the `()` text does: it is that program. A lambda a
+/// `let` binds is left out of the last, as the printer writes it in
+/// parentheses, which moves its compiled shape by itself (#1570). Each
+/// cell's three verdicts are the manifest's.
 #[test]
 fn fcs_tells_the_spellings_apart_where_the_unit_is_a_parameter() {
     let cells = cells();
@@ -604,14 +617,19 @@ fn fcs_tells_the_spellings_apart_where_the_unit_is_a_parameter() {
         ];
         assert_eq!(pin.spellings_units, told_apart, "{name}: `()` and `(())`");
         assert_eq!(
-            pin.of_bare_units, told_apart,
+            pin.of_doubled_units, told_apart,
+            "{name}: the printing and `(())`"
+        );
+        assert_eq!(
+            pin.of_bare_units,
+            [Vec::new(), Vec::new()],
             "{name}: `()` and the printing"
         );
         if cell.site != Site::LetLambda {
             assert!(
-                same(&pin.of_doubled),
-                "{name}: the printing against `(())` compares `{}`",
-                pin.of_doubled
+                same(&pin.of_bare),
+                "{name}: the printing against `()` compares `{}`",
+                pin.of_bare
             );
         }
     }
@@ -638,7 +656,7 @@ macro_rules! per_version {
             use super::*;
 
             #[test]
-            fn a_unit_parameter_prints_as_pinned() {
+            fn a_unit_parameter_prints_bare() {
                 cells_at::<$version>();
             }
         }

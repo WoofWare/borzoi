@@ -13,10 +13,12 @@
 //! can ([`prefix_function`]); the printer then writes that tree, and the
 //! round trip is checked on that.
 //!
-//! Parentheses are dropped everywhere but one place: the tree has none, and
-//! the printer adds its own. The exception is an argument, where F#'s checker
+//! Parentheses are dropped everywhere but two places: the tree has none, and
+//! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
-//! `f ((a, b))` to one tuple ([`application`]).
+//! `f ((a, b))` to one tuple ([`application`]). The other is a unit
+//! parameter: `let f () = …` has no parameter and `let f (()) = …` has one
+//! ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator, TyparName,
@@ -98,6 +100,28 @@ pub const WILDCARD_MAY_CLAIM_VALUE: Decline =
 
 fn linear<V: Version>(p: &NormalisedPat) -> L<LinearPat<V>> {
     LinearPat::new(pat(p)?).map_err(|(why, _)| pat_refused(why))
+}
+
+/// What the tree has no form for: a unit pattern in parentheses of its own
+/// as a parameter, `let f (()) = …` or `fun (()) -> …`. F# matches it against
+/// a parameter it generates, where the tree's unit parameter is `()`, which
+/// F# reads as no parameter.
+pub const UNIT_PARAMETER_IN_PARENTHESES: Decline = Decline("pat: a unit parameter in parentheses");
+
+/// A parameter of a function or of a lambda: its pattern, but that a unit in
+/// parentheses of its own, `(())` or deeper, is declined. The pattern `()`
+/// is itself the unit constant in one pair.
+fn param<V: Version>(p: &NormalisedPat) -> L<Pat<V>> {
+    let mut inner = p;
+    let mut pairs = 0usize;
+    while let NormalisedPat::Paren(next) = inner {
+        inner = next;
+        pairs += 1;
+    }
+    if pairs > 1 && matches!(inner, NormalisedPat::Const(NormalisedConst::Unit)) {
+        return Err(UNIT_PARAMETER_IN_PARENTHESES);
+    }
+    pat(p)
 }
 
 fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
@@ -625,7 +649,7 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
                 return decline("dotted binding name");
             };
             let name = value_name(name)?;
-            match Vec1::from_vec(args.iter().map(pat).collect::<L<Vec<_>>>()?) {
+            match Vec1::from_vec(args.iter().map(param).collect::<L<Vec<_>>>()?) {
                 None => BindingHead::Name {
                     is_mutable: b.is_mutable,
                     access,
@@ -817,7 +841,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             acc
         }
         N::Lambda { args, body } => Expr::Lambda {
-            params: params(vec1(args, pat)?)?,
+            params: params(vec1(args, param)?)?,
             body: Box::new(expr(lambda_body(args, body)?)?),
         },
         N::Match { scrutinee, clauses } => Expr::Match {
@@ -1770,6 +1794,36 @@ mod tests {
         assert!(lowered::<V11_0>("module rec M =\n    let (_) = 1\n").is_err());
         assert!(lowered::<V11_0>("module rec M =\n    module N =\n        let (_) = 1\n").is_err());
         assert_eq!(lowered::<V11_0>("module rec M =\n    let _ = 1\n"), Ok(()));
+    }
+
+    #[test]
+    fn a_unit_parameter_in_parentheses_of_its_own_declines() {
+        let declined = Err(super::UNIT_PARAMETER_IN_PARENTHESES);
+        for src in [
+            "let f (()) = 1\n",
+            "let f ((())) = 1\n",
+            "let f (((()))) = 1\n",
+            "let f (x: int) (()) = x\n",
+            "let g = fun (()) -> 1\n",
+            "let g = fun (x: int) ((())) -> x\n",
+            "let Some (()) = Some ()\n",
+        ] {
+            assert_eq!(lowered::<V11_0>(src), declined, "{src}");
+        }
+        for src in [
+            "let f () = 1\n",
+            "let g = fun () -> 1\n",
+            "let f ((), (x: int)) = x\n",
+            "let f ((()), (x: int)) = x\n",
+            "let f (() : unit) = 1\n",
+            "let f ((()) : unit) = 1\n",
+            "let f ((x: int)) = x\n",
+            "let g = fun ((x: int, y: int)) -> x + y\n",
+            "let f x = match x with (()) -> 1\n",
+            "let (()) = ()\n",
+        ] {
+            assert_eq!(lowered::<V11_0>(src), Ok(()), "{src}");
+        }
     }
 
     fn lossy(src: &str) -> super::Tally {

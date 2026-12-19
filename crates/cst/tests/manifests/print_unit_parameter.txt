@@ -10,27 +10,27 @@ argument fun | ((), (t: int)) | value	(()) against (): same; the printing agains
 argument fun | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 argument fun | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 argument fun | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-argument fun | () () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () (_: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () (x: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (_: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (x: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-argument fun | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+argument fun | () () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () (_: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () (x: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (_: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (x: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+argument fun | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
 computation let rec | (() : unit) | fun	(()) against (): same; the printing against (): same; against (()): same
 computation let rec | (() : unit) | function	(()) against (): same; the printing against (): same; against (()): same
 computation let rec | (() : unit) | value	(()) against (): same; the printing against (): same; against (()): same
@@ -40,27 +40,27 @@ computation let rec | ((), (t: int)) | value	(()) against (): same; the printing
 computation let rec | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 computation let rec | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 computation let rec | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-computation let rec | () () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () (_: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () (x: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (_: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (x: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let rec | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+computation let rec | () () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () (_: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () (x: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (_: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (x: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let rec | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
 computation let | (() : unit) | fun	(()) against (): same; the printing against (): same; against (()): same
 computation let | (() : unit) | function	(()) against (): same; the printing against (): same; against (()): same
 computation let | (() : unit) | value	(()) against (): same; the printing against (): same; against (()): same
@@ -70,27 +70,27 @@ computation let | ((), (t: int)) | value	(()) against (): same; the printing aga
 computation let | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 computation let | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 computation let | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-computation let | () () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () (_: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () (x: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (_: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (x: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-computation let | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+computation let | () () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () (_: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () (x: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (_: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (x: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+computation let | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
 let-bound fun | (() : unit) | fun	(()) against (): same; the printing against (): differ definitions; against (()): differ definitions
 let-bound fun | (() : unit) | function	(()) against (): same; the printing against (): differ definitions; against (()): differ definitions
 let-bound fun | (() : unit) | value	(()) against (): same; the printing against (): differ definitions; against (()): differ definitions
@@ -100,27 +100,27 @@ let-bound fun | ((), (t: int)) | value	(()) against (): same; the printing again
 let-bound fun | ((t: int), ()) | fun	(()) against (): same; the printing against (): differ definitions; against (()): differ definitions
 let-bound fun | ((t: int), ()) | function	(()) against (): same; the printing against (): differ definitions; against (()): differ definitions
 let-bound fun | ((t: int), ()) | value	(()) against (): same; the printing against (): differ definitions; against (()): differ definitions
-let-bound fun | () () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | () () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | () () | value	(()) against (): differ uses binders; the printing against (): differ uses definitions binders; against (()): differ definitions
-let-bound fun | () (_: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | () (_: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses definitions binders; against (()): differ definitions
-let-bound fun | () (x: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-let-bound fun | () (x: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-let-bound fun | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-let-bound fun | () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | () | value	(()) against (): differ uses definitions binders; the printing against (): differ uses binders; against (()): differ definitions
-let-bound fun | (_: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | (_: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses definitions binders; against (()): differ definitions
-let-bound fun | (x: int) () (y: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | (x: int) () (y: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses definitions binders; against (()): differ definitions
-let-bound fun | (x: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | (x: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): differ definitions
-let-bound fun | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses definitions binders; against (()): differ definitions
+let-bound fun | () () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | () () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | () () | value	(()) against (): differ uses binders; the printing against (): differ definitions; against (()): differ uses definitions binders
+let-bound fun | () (_: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | () (_: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ definitions; against (()): differ uses definitions binders
+let-bound fun | () (x: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+let-bound fun | () (x: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+let-bound fun | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+let-bound fun | () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+let-bound fun | () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+let-bound fun | () | value	(()) against (): differ uses definitions binders; the printing against (): same; against (()): differ uses definitions binders
+let-bound fun | (_: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | (_: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ definitions; against (()): differ uses definitions binders
+let-bound fun | (x: int) () (y: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | (x: int) () (y: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ definitions; against (()): differ uses definitions binders
+let-bound fun | (x: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | (x: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ definitions; against (()): differ uses definitions binders exprs
+let-bound fun | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ definitions; against (()): differ uses definitions binders
 local let rec | (() : unit) | fun	(()) against (): same; the printing against (): same; against (()): same
 local let rec | (() : unit) | function	(()) against (): same; the printing against (): same; against (()): same
 local let rec | (() : unit) | value	(()) against (): same; the printing against (): same; against (()): same
@@ -130,27 +130,27 @@ local let rec | ((), (t: int)) | value	(()) against (): same; the printing again
 local let rec | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 local let rec | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 local let rec | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-local let rec | () () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () (_: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () (x: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (_: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (x: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let rec | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+local let rec | () () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () (_: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () (x: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (_: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (x: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let rec | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
 local let | (() : unit) | fun	(()) against (): same; the printing against (): same; against (()): same
 local let | (() : unit) | function	(()) against (): same; the printing against (): same; against (()): same
 local let | (() : unit) | value	(()) against (): same; the printing against (): same; against (()): same
@@ -160,27 +160,27 @@ local let | ((), (t: int)) | value	(()) against (): same; the printing against (
 local let | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 local let | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 local let | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-local let | () () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () (_: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () (x: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (_: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (x: int) () | function	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-local let | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+local let | () () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () (_: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () (_: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () (x: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () (x: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (_: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (_: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (x: int) () (y: int) | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (x: int) () (y: int) | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (x: int) () | fun	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (x: int) () | function	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+local let | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
 module let rec | (() : unit) | fun	(()) against (): same; the printing against (): same; against (()): same
 module let rec | (() : unit) | function	(()) against (): same; the printing against (): same; against (()): same
 module let rec | (() : unit) | value	(()) against (): same; the printing against (): same; against (()): same
@@ -190,27 +190,27 @@ module let rec | ((), (t: int)) | value	(()) against (): same; the printing agai
 module let rec | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 module let rec | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 module let rec | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-module let rec | () () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let rec | () (_: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () (_: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let rec | () (x: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () (x: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let rec | () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | () | value	(()) against (): differ uses definitions binders; the printing against (): differ uses definitions binders; against (()): same
-module let rec | (_: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | (_: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let rec | (x: int) () (y: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | (x: int) () (y: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let rec | (x: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | (x: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let rec | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+module let rec | () () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let rec | () (_: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () (_: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let rec | () (x: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () (x: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let rec | () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | () | value	(()) against (): differ uses definitions binders; the printing against (): same; against (()): differ uses definitions binders
+module let rec | (_: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | (_: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let rec | (x: int) () (y: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | (x: int) () (y: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let rec | (x: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | (x: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let rec | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
 module let | (() : unit) | fun	(()) against (): same; the printing against (): same; against (()): same
 module let | (() : unit) | function	(()) against (): same; the printing against (): same; against (()): same
 module let | (() : unit) | value	(()) against (): same; the printing against (): same; against (()): same
@@ -220,24 +220,24 @@ module let | ((), (t: int)) | value	(()) against (): same; the printing against 
 module let | ((t: int), ()) | fun	(()) against (): same; the printing against (): same; against (()): same
 module let | ((t: int), ()) | function	(()) against (): same; the printing against (): same; against (()): same
 module let | ((t: int), ()) | value	(()) against (): same; the printing against (): same; against (()): same
-module let | () () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let | () (_: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () (_: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () (_: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let | () (x: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () (x: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () (x: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let | () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | () | value	(()) against (): differ uses definitions binders; the printing against (): differ uses definitions binders; against (()): same
-module let | (_: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | (_: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | (_: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let | (x: int) () (y: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | (x: int) () (y: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
-module let | (x: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | (x: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): differ uses definitions binders exprs; against (()): same
-module let | (x: int) () | value	(()) against (): differ uses binders; the printing against (): differ uses binders; against (()): same
+module let | () () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let | () (_: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () (_: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () (_: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let | () (x: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () (x: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () (x: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let | () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | () | value	(()) against (): differ uses definitions binders; the printing against (): same; against (()): differ uses definitions binders
+module let | (_: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | (_: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | (_: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let | (x: int) () (y: int) | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | (x: int) () (y: int) | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | (x: int) () (y: int) | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
+module let | (x: int) () | fun	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | (x: int) () | function	(()) against (): differ uses definitions binders exprs; the printing against (): same; against (()): differ uses definitions binders exprs
+module let | (x: int) () | value	(()) against (): differ uses binders; the printing against (): same; against (()): differ uses binders
