@@ -15,7 +15,9 @@
 
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
-use borzoi_sema::{AssemblyEnv, ProjectItems, ResolvedFile, SyntaxRecovery, resolve_file};
+use borzoi_sema::{
+    AssemblyEnv, ProjectItems, Resolution, ResolvedFile, SyntaxRecovery, resolve_file,
+};
 
 fn resolve(src: &str) -> ResolvedFile {
     let parsed = parse(src);
@@ -35,7 +37,9 @@ fn resolve(src: &str) -> ResolvedFile {
 }
 
 /// A file declaring an attribute and using it, so the attribute map is
-/// non-empty without needing a referenced assembly.
+/// non-empty without needing a referenced assembly: once by its short name,
+/// which commits to the declaration, and once by a qualified path, which the
+/// resolver records as a deferral.
 const ATTRIBUTED: &str = "\
 module CommitSurface
 
@@ -45,6 +49,10 @@ type MarkAttribute () =
 [<Mark>]
 type Widget =
     { Field : int }
+
+[<CommitSurface.Mark>]
+type Gadget =
+    { Part : int }
 ";
 
 /// The range of `needle` in [`ATTRIBUTED`], `skip` bytes into its first
@@ -66,6 +74,11 @@ fn written_mark() -> TextRange {
     at("[<Mark>]", 2, "Mark".len())
 }
 
+/// The written attribute path `CommitSurface.Mark`.
+fn written_qualified_mark() -> TextRange {
+    at("[<CommitSurface.Mark>]", 2, "CommitSurface.Mark".len())
+}
+
 /// The declared names `MarkAttribute` and `Widget`.
 fn declarations() -> [TextRange; 2] {
     [
@@ -75,9 +88,12 @@ fn declarations() -> [TextRange; 2] {
 }
 
 /// Ranges at which the file names nothing: the attribute brackets, a
-/// keyword, a type annotation's colon, and the whole file.
-fn silent_ranges() -> [TextRange; 4] {
+/// keyword, a type annotation's colon, the whole file, and a range that
+/// starts where each written attribute does but stops short of its end.
+fn silent_ranges() -> [TextRange; 6] {
     [
+        at("[<Mark>]", 2, "Mar".len()),
+        at("[<CommitSurface.Mark>]", 2, "CommitSurface".len()),
         at("[<Mark>]", 0, "[<".len()),
         at("inherit", 0, "inherit".len()),
         at(" : ", 1, 1),
@@ -118,6 +134,16 @@ fn the_commit_surface_answers_wherever_either_map_does() {
         resolved
             .attribute_resolutions()
             .contains_key(&written_mark())
+    );
+    assert!(
+        matches!(
+            resolved
+                .attribute_resolutions()
+                .get(&written_qualified_mark()),
+            Some(Resolution::Deferred(_))
+        ),
+        "the attribute map records the qualified path's deferral: {:?}",
+        resolved.attribute_resolutions()
     );
     for (range, res) in resolved
         .resolutions()
