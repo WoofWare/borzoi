@@ -531,9 +531,9 @@ fn outline_source(
 }
 
 /// Every sequence of up to two declarations after a header and without one,
-/// and of three after one or the other by the sequence's index, with the
-/// names turned through, the line break (`\n` or `\r\n`) alternated and the
-/// last line ended or not by the index: the outline is exactly the names the
+/// under each line break (`\n` or `\r\n`), with its last line ended and not;
+/// and every sequence of three under one of those choices by its index; with
+/// the names turned through by the index: the outline is exactly the names the
 /// file exports, in source order, each of its kind and at its name's UTF-16
 /// span; and the flat shape is the same symbols, each located at the
 /// request's URI.
@@ -555,19 +555,33 @@ fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
         sequences.extend(last.iter().cloned());
     }
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
-    // Each length's (header, line break, last line ended) combinations seen.
+    // Each length's (header, line break, last line ended) combinations, read
+    // off the generated source.
     let mut seen = std::collections::BTreeSet::new();
     for (i, decls) in sequences.iter().enumerate() {
+        let mut choices = Vec::new();
         for header in [true, false] {
-            if decls.len() == 3 && header != (i % 2 == 0) {
-                continue;
+            for eol in ["\n", "\r\n"] {
+                for final_break in [true, false] {
+                    choices.push((header, eol, final_break));
+                }
             }
-            // The second bit of the index, apart from the first, which picks
-            // the header of a three-declaration sequence.
+        }
+        if decls.len() == 3 {
+            // One choice, by the index's bits and its remainder by 3.
             let eol = ["\n", "\r\n"][(i / 2) % 2];
-            let final_break = i % 3 != 0;
-            seen.insert((decls.len(), header, eol, final_break));
+            choices = vec![(i % 2 == 0, eol, i % 3 != 0)];
+        }
+        for (header, eol, final_break) in choices {
             let (src, expected) = outline_source(decls, header, eol, final_break, i);
+            let spelling = if src.contains("\r\n") {
+                "\r\n"
+            } else if src.contains('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            seen.insert((decls.len(), header, spelling, src.ends_with('\n')));
             let nested = match respond(Some(hierarchical_caps()), &uri, &src) {
                 DocumentSymbolResponse::Nested(syms) => syms,
                 other => panic!("expected nested: {other:?}"),
@@ -606,10 +620,19 @@ fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
             assert_eq!(projected, nested, "{src:?}");
         }
     }
-    // Every length of at least one declaration meets every combination.
+    // Every length of at least one declaration meets every combination, each
+    // seen in a source holding that line break.
     for len in 1..=3 {
-        let combinations = seen.iter().filter(|(l, ..)| *l == len).count();
-        assert_eq!(combinations, 8, "length {len}: {seen:?}");
+        for header in [true, false] {
+            for spelling in ["\n", "\r\n"] {
+                for ended in [true, false] {
+                    assert!(
+                        seen.contains(&(len, header, spelling, ended)),
+                        "length {len}, header {header}, {spelling:?}, ended {ended}"
+                    );
+                }
+            }
+        }
     }
 }
 
