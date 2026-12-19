@@ -142,6 +142,13 @@ mod tests {
         assert_eq!(long_to_short(".NETCoreApp,Version=v1.0"), "netcoreapp1.0");
         // The last major below the cutoff.
         assert_eq!(long_to_short(".NETCoreApp,Version=v4.0"), "netcoreapp4.0");
+        // A major past the cutoff whose minor is no `u32` is not read as a
+        // version of the unified line.
+        assert_eq!(long_to_short(".NETCoreApp,Version=v5.x"), "netcoreapp5.x");
+        assert_eq!(
+            long_to_short(".NETCoreApp,Version=v5.4294967296"),
+            "netcoreapp5.4294967296"
+        );
     }
 
     #[test]
@@ -149,6 +156,10 @@ mod tests {
         assert_eq!(long_to_short(".NETCoreApp,Version=v5.0"), "net5.0");
         assert_eq!(long_to_short(".NETCoreApp,Version=v8.0"), "net8.0");
         assert_eq!(long_to_short(".NETCoreApp,Version=v10.0"), "net10.0");
+        assert_eq!(
+            long_to_short(".NETCoreApp,Version=v5.4294967295"),
+            "net5.4294967295"
+        );
         // The version is kept whole, a nonzero minor and a third part included.
         assert_eq!(long_to_short(".NETCoreApp,Version=v8.1"), "net8.1");
         assert_eq!(long_to_short(".NETCoreApp,Version=v6.0.1"), "net6.0.1");
@@ -181,6 +192,7 @@ mod tests {
             "net10.0",
             "netcoreapp3.1",
             "net472",
+            "net8.0-windows7.0",
         ] {
             assert_eq!(long_to_short(s), s, "short form must round-trip: {s}");
         }
@@ -227,6 +239,10 @@ mod tests {
             long_to_short(".NETFramework,Version=v4.0,Extra"),
             ".NETFramework,Version=v4.0,Extra"
         );
+        assert_eq!(
+            long_to_short(".NETFramework,Version=v5.0,"),
+            ".NETFramework,Version=v5.0,"
+        );
     }
 
     #[test]
@@ -253,6 +269,10 @@ mod tests {
         assert_eq!(
             long_to_short(".NETFramework,Version=v\u{662}"),
             ".NETFramework,Version=v\u{662}"
+        );
+        assert_eq!(
+            long_to_short(".NETFramework,Version=vA"),
+            ".NETFramework,Version=vA"
         );
         // A known long prefix is recognised only at the start, for each
         // family.
@@ -315,6 +335,7 @@ mod tests {
         // Any character that is not an ASCII letter ends the family: a
         // hyphen, and a letter outside ASCII.
         assert_eq!(platform_family("windows-extra"), "windows");
+        assert_eq!(platform_family("Z7"), "Z");
         assert_eq!(platform_family("wíndows"), "w");
     }
 
@@ -386,7 +407,8 @@ mod tests {
     /// sign, at and past `u32::MAX`, a digit outside ASCII, and a whole
     /// version of two parts (so three pieces make a version of three); the
     /// separators a version and a secondary clause use; a clause in either
-    /// case; a letter, a hyphen and a letter outside ASCII.
+    /// case; a letter that is a hex digit and one that is not, a hyphen and a
+    /// letter outside ASCII.
     const PIECES: &[&str] = &[
         "0",
         "4",
@@ -403,6 +425,7 @@ mod tests {
         ",",
         ",Profile=Client",
         ",profile=Client",
+        "F",
         "x",
         "-",
         "é",
