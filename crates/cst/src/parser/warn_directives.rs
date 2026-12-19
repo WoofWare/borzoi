@@ -492,8 +492,11 @@ mod tests {
         assert_eq!(args(text, &m), ["\"40\""]);
     }
 
-    /// Matching is linear in the directive: a long run of `#`s, or of
-    /// arguments, before a `/` that defeats every candidate is read once.
+    /// A long run of `#`s, of arguments or of spaces before a `/` that
+    /// defeats every candidate is rejected. The matcher is meant to read such
+    /// a run once; this test sees a quadratic reading only as its own running
+    /// time (minutes rather than milliseconds), since the matcher exposes no
+    /// count of its steps.
     #[test]
     fn a_defeated_match_is_found_in_linear_time() {
         let hashes = format!("#nowarn {} /", "#".repeat(200_000));
@@ -513,15 +516,30 @@ mod tests {
 }
 
 /// [`match_directive`] against a direct backtracking reading of the regex,
-/// over short directives drawn from the bytes the regex distinguishes.
+/// over directives drawn from the pieces the regex distinguishes.
 #[cfg(test)]
 mod reference {
     use super::*;
     use proptest::prelude::*;
 
-    /// What the regex captures: the `#`, the spaces before it, the identifier
-    /// and the arguments.
-    type Captured = (usize, usize, Range<usize>, Vec<Range<usize>>);
+    /// What the regex captures: the `#`, the spaces before it, the identifier,
+    /// the arguments, and the end of the match.
+    type Captured = (usize, usize, Range<usize>, Vec<Range<usize>>, usize);
+
+    fn captured(m: DirectiveMatch) -> Captured {
+        (m.hash, m.indentation, m.ident, m.args, m.end)
+    }
+
+    /// .NET's `\s`, `[\f\n\r\t\v\x85\p{Z}]`, with `\p{Z}` (the space, line
+    /// and paragraph separators) written out.
+    fn is_dotnet_white_space(c: char) -> bool {
+        const SEPARATORS: &[char] = &[
+            ' ', '\u{a0}', '\u{1680}', '\u{2028}', '\u{2029}', '\u{202f}', '\u{205f}', '\u{3000}',
+        ];
+        matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | '\u{85}')
+            || SEPARATORS.contains(&c)
+            || ('\u{2000}'..='\u{200a}').contains(&c)
+    }
 
     fn run(t: &[u8], from: usize, pred: impl Fn(u8) -> bool) -> usize {
         from + t[from..].iter().take_while(|&&b| pred(b)).count()
@@ -560,19 +578,27 @@ mod reference {
         tail(t, q)
     }
 
-    /// The leftmost match, every quantifier greedy, backtracking.
-    fn reference(text: &str) -> Option<Captured> {
+    /// The leftmost match, every quantifier greedy, backtracking, in the
+    /// lexeme FCS reads: the token less a final `\r`.
+    fn reference(token: &str) -> Option<Captured> {
+        let text = token.strip_suffix('\r').unwrap_or(token);
         let t = text.as_bytes();
         for p in 0..=t.len() {
             for h in (p..=run(t, p, |b| b == b' ')).rev() {
                 if t.get(h) != Some(&b'#') {
                     continue;
                 }
-                let ident_max = run(t, h + 1, |b| !b.is_ascii_whitespace());
-                for ie in (h + 2..=ident_max).rev() {
+                // `\S+`: every end of a run of characters that are not white
+                // space, longest first.
+                let ident_ends: Vec<usize> = text[h + 1..]
+                    .char_indices()
+                    .take_while(|&(_, c)| !is_dotnet_white_space(c))
+                    .map(|(i, c)| h + 1 + i + c.len_utf8())
+                    .collect();
+                for &ie in ident_ends.iter().rev() {
                     let mut args = Vec::new();
                     if repeat(t, ie, &mut args) {
-                        return Some((h, h - p, h + 1..ie, args));
+                        return Some((h, h - p, h + 1..ie, args, t.len()));
                     }
                 }
             }
@@ -580,12 +606,104 @@ mod reference {
         None
     }
 
+    /// The pieces directives are drawn from: each byte class the regex
+    /// distinguishes, `;;` and `//` whole, a `\r` (which ends the lexeme only
+    /// at the token's end), white space that is not ASCII at two and three
+    /// bytes, and a character that is neither white space nor ASCII.
+    const PIECES: &[&str] = &[
+        " ", "#", "a", "4", "\"", ";", "/", ";;", "//", "\t", "\r", "\u{a0}", "\u{2028}", "\u{e9}",
+    ];
+
+    fn agrees(text: &str) -> Result<(), String> {
+        let ours = match_directive(text).map(captured);
+        let theirs = reference(text);
+        if ours == theirs {
+            Ok(())
+        } else {
+            Err(format!(
+                "{text:?}: {ours:?}, but the regex reads {theirs:?}"
+            ))
+        }
+    }
+
+    /// Every directive of at most four [`PIECES`] matches as the regex does.
+    #[test]
+    fn match_directive_is_the_regex_on_every_short_directive() {
+        let mut texts = vec![String::new()];
+        let mut frontier = vec![String::new()];
+        for _ in 0..4 {
+            frontier = frontier
+                .iter()
+                .flat_map(|s| PIECES.iter().map(move |p| format!("{s}{p}")))
+                .collect();
+            texts.extend(frontier.iter().cloned());
+        }
+        let differ: Vec<String> = texts
+            .iter()
+            .filter_map(|t| agrees(t).err())
+            .take(20)
+            .collect();
+        assert!(differ.is_empty(), "{}", differ.join("\n"));
+    }
+
+    /// The identifier ends at exactly .NET's white space: over every scalar
+    /// value `c`, `#a{c};` matches (its identifier running to the end) when
+    /// `c` is not white space, and does not when it is (no argument, `;;` or
+    /// comment can follow the identifier `a` there).
+    #[test]
+    fn the_identifier_ends_at_exactly_dotnet_white_space() {
+        let mut differ = Vec::new();
+        for c in (0..=0x10_FFFFu32).filter_map(char::from_u32) {
+            let text = format!("#a{c};");
+            let matched = match_directive(&text).is_some();
+            if matched == is_dotnet_white_space(c) {
+                differ.push(format!("U+{:04X}", u32::from(c)));
+            }
+        }
+        assert!(differ.is_empty(), "white space misread at {differ:?}");
+    }
+
+    /// One worked example per way a match ends, each with every capture.
+    #[test]
+    fn worked_examples_of_each_ending() {
+        type Expected<'a> = Option<(usize, usize, &'a str, Vec<&'a str>, usize)>;
+        let cases: [(&str, Expected); 6] = [
+            // The identifier gives back its `//`, which opens the comment.
+            ("#a// /", Some((0, 0, "a", vec![], 6))),
+            // A `;;` before a comment.
+            ("#a a;;//", Some((0, 0, "a", vec!["a"], 8))),
+            ("#a a;; // x", Some((0, 0, "a", vec!["a"], 11))),
+            // A final `\r` is not in the lexeme.
+            ("#nowarn 4\r", Some((0, 0, "nowarn", vec!["4"], 9))),
+            // A `\r` that does not end the token defeats the match.
+            ("#nowarn 4\r ", None),
+            // No-break space is white space, and nothing can follow it.
+            ("#nowarn\u{a0}\"43\"", None),
+        ];
+        for (text, expected) in cases {
+            let ours = match_directive(text).map(|m| {
+                (
+                    m.hash,
+                    m.indentation,
+                    &text[m.ident.clone()],
+                    m.args.iter().map(|a| &text[a.clone()]).collect::<Vec<_>>(),
+                    m.end,
+                )
+            });
+            assert_eq!(ours, expected, "{text:?}");
+            agrees(text).unwrap_or_else(|e| panic!("{e}"));
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(4096))]
+        /// A directive of up to 16 [`PIECES`] matches as the regex does.
         #[test]
-        fn match_directive_is_the_regex(text in "[ #a;/\t\"4]{0,12}") {
-            let ours = match_directive(&text).map(|m| (m.hash, m.indentation, m.ident, m.args));
-            prop_assert_eq!(ours, reference(&text), "{:?}", text);
+        fn match_directive_is_the_regex(
+            pieces in proptest::collection::vec(proptest::sample::select(PIECES), 0..16),
+        ) {
+            let text = pieces.concat();
+            prop_assert_eq!(agrees(&text), Ok(()));
         }
     }
 }
