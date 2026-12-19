@@ -100,10 +100,11 @@
 //! **A stamp** (`Observation::Stamp`) stands for its file's bytes, which its
 //! reader keeps neither of nor a digest of, so a watch event naming the file
 //! cannot have it asked again: on a file system whose stamps do not move, a
-//! `stat` answers as before. So a stamp check fails once an event has named
-//! its path (by spelling, or a directory above it) since the checker handed
-//! it out, and the read recorded again after the event is a check of its own
-//! ([`ReadChecks::check`]). That is the hint's promise for a stamp
+//! `stat` answers as before. So once an event names a stamp's path (by
+//! spelling, lexically normal, or a directory above it), the checker that
+//! handed the check out marks it, and it fails through whichever checker
+//! confirms it; the read recorded again after the event is a check of its
+//! own ([`ReadChecks::check`]). That is the hint's promise for a stamp
 //! (`docs/incremental-lsp-plan.md`, "A hint, not a drop"), the one
 //! [`crate::workspace::EnvChecks::named_by`] keeps for an env.
 //!
@@ -273,19 +274,20 @@ struct Shared {
     /// While the file keeps it, the read holds with no read of the file
     /// ([`ReadChecks::racy_stamp_holds`]).
     confirmed: Cell<Option<FileStamp>>,
-    /// The checker's [`ReadChecks::hints`] when it handed the check out: a
-    /// stamp whose path an event has named since ([`Entry::hinted`]) no
-    /// longer holds ([`ReadChecks::named_since`]).
-    hints: u64,
+    /// For a stamp: a watch event has named its path, or a directory above
+    /// it, since the checker that handed it out did ([`ReadChecks::hint`]).
+    /// It then holds no more, through any checker, and is not handed out
+    /// again.
+    named: Cell<bool>,
 }
 
 impl Shared {
-    fn new(read: Read, hints: u64) -> Shared {
+    fn new(read: Read) -> Shared {
         Shared {
             read,
             witness: RefCell::new(None),
             confirmed: Cell::new(None),
-            hints,
+            named: Cell::new(false),
         }
     }
 }
@@ -296,7 +298,7 @@ impl Check {
     #[cfg(test)]
     pub fn new(read: Read) -> Check {
         Check {
-            shared: Rc::new(Shared::new(read, 0)),
+            shared: Rc::new(Shared::new(read)),
         }
     }
 
@@ -459,6 +461,11 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     /// held ones.
     shared_entries: Cell<usize>,
     shared_held: Cell<usize>,
+    /// The stamp checks among `shared`, by their path's lexically normal
+    /// spelling ([`crate::paths::path_dedup_key`]), as [`Self::hint`] marks
+    /// them; released ones are dropped when a hint or a sweep of `shared`
+    /// finds them.
+    stamps: RefCell<HashMap<crate::paths::PathKey, Vec<Weak<Shared>>>>,
     /// What hostfxr answers are asked in ([`Self::ask_hostfxr_in`]).
     hostfxr: Option<HostfxrAsker>,
     /// The hostfxr answers one generation asked, by library, `exe_dir` and
@@ -490,6 +497,7 @@ impl<D: Probe> ReadChecks<D> {
             shared: RefCell::new(HashMap::new()),
             shared_entries: Cell::new(0),
             shared_held: Cell::new(0),
+            stamps: RefCell::new(HashMap::new()),
             hostfxr: None,
             hostfxr_answers: RefCell::new(None),
         }
@@ -508,14 +516,11 @@ impl<D: Probe> ReadChecks<D> {
     /// the module docs), so a read set recorded again starts with the
     /// witnesses of the reads it shares with any read set still held.
     ///
-    /// A stamp's path is an entry from the start, so that an event naming it
-    /// is seen ([`Self::hint`]); and a stamp check an event has named since
-    /// it was handed out is not handed out again, so the read recorded after
-    /// the event holds by its own `stat` (`named_since`).
+    /// A stamp check is kept by its path too, so that an event naming it
+    /// marks it ([`Self::hint`]); and one an event has named is not handed
+    /// out again, so the read recorded after the event holds by its own
+    /// `stat`.
     pub fn check(&self, read: &Read) -> Check {
-        if matches!(read.observation, Observation::Stamp(_)) {
-            self.entry_id(&lexically_normalize(&read.path));
-        }
         let mut hasher = std::hash::DefaultHasher::new();
         read.hash(&mut hasher);
         let hash = hasher.finish();
@@ -527,20 +532,33 @@ impl<D: Probe> ReadChecks<D> {
         if let Some(held) = bucket
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|held| held.read == *read && !self.named_since(held))
+            .find(|held| held.read == *read && !held.named.get())
         {
             self.shared_entries.set(entries);
             return Check { shared: held };
         }
         let check = Check {
-            shared: Rc::new(Shared::new(read.clone(), self.hints.get())),
+            shared: Rc::new(Shared::new(read.clone())),
         };
         bucket.push(Rc::downgrade(&check.shared));
+        if matches!(read.observation, Observation::Stamp(_)) {
+            self.stamps
+                .borrow_mut()
+                .entry(crate::paths::path_dedup_key(&lexically_normalize(
+                    &read.path,
+                )))
+                .or_default()
+                .push(Rc::downgrade(&check.shared));
+        }
         entries += 1;
         if entries > 2 * self.shared_held.get().max(64) {
             shared.retain(|_, bucket| {
                 bucket.retain(|entry| entry.strong_count() > 0);
                 !bucket.is_empty()
+            });
+            self.stamps.borrow_mut().retain(|_, held| {
+                held.retain(|entry| entry.strong_count() > 0);
+                !held.is_empty()
             });
             entries = shared.values().map(Vec::len).sum();
             self.shared_held.set(entries);
@@ -636,8 +654,8 @@ impl<D: Probe> ReadChecks<D> {
     /// it), against those its last look found there or, through a final
     /// symlink, where it leads. A path that can no longer be
     /// looked at under a witness's spelling fails that witness anyway. A
-    /// stamp check of a named path, or of one below it, fails from now on
-    /// (`named_since`).
+    /// stamp check this checker handed out, of a named path or of one below
+    /// it, fails from now on, through whichever checker confirms it.
     pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
         let paths: Vec<&Path> = paths.into_iter().collect();
         self.files.hint(paths.iter().copied());
@@ -678,6 +696,21 @@ impl<D: Probe> ReadChecks<D> {
             })
             .map(|stamp| (stamp.dev, stamp.ino))
             .collect();
+        // A stamp check is marked by spelling, lexically normal as the event's
+        // paths are, at the path or below it: no witness looks at its file.
+        self.stamps.borrow_mut().retain(|spelling, held| {
+            held.retain(|entry| entry.strong_count() > 0);
+            if spelling
+                .as_path()
+                .ancestors()
+                .any(|ancestor| named_keys.contains(ancestor))
+            {
+                for check in held.iter().filter_map(Weak::upgrade) {
+                    check.named.set(true);
+                }
+            }
+            !held.is_empty()
+        });
         let hints = self.hints.get() + 1;
         self.hints.set(hints);
         for entry in self.entries.borrow_mut().iter_mut() {
@@ -731,7 +764,7 @@ impl<D: Probe> ReadChecks<D> {
         }
         // A stamp stands for bytes an event that named the file cannot have
         // asked again.
-        if self.named_since(&check.shared) {
+        if check.shared.named.get() {
             return false;
         }
         // A racy stamp speaks for the file only when it was taken; what it
@@ -779,22 +812,6 @@ impl<D: Probe> ReadChecks<D> {
         let holds = self.ask(read) == read.observation;
         *check.shared.witness.borrow_mut() = witness.filter(|_| holds);
         holds
-    }
-
-    /// Whether `shared` is a stamp whose path a watch event has named, or a
-    /// directory above it, since the checker handed it out (see the module
-    /// docs): matched by spelling, lexically normal as [`Self::hint`]
-    /// spells what an event names (and [`crate::workspace::EnvChecks`] a
-    /// DLL), as `hint` matches a path no witness has looked at.
-    fn named_since(&self, shared: &Shared) -> bool {
-        if !matches!(shared.read.observation, Observation::Stamp(_)) {
-            return false;
-        }
-        let spelling = lexically_normalize(&shared.read.path);
-        let Some(&id) = self.entry_ids.borrow().get(spelling.as_os_str()) else {
-            return false;
-        };
-        self.entries.borrow()[id].hinted > shared.hints
     }
 
     /// What the hostfxr library at `library` answers now for `exe_dir` and

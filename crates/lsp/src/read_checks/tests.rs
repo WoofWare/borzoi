@@ -2026,14 +2026,16 @@ const SPELLINGS: [&str; 4] = [REWRITTEN, "/w/a/../x", "/w/./x", "/w//x"];
 /// covered"), so that no stamp of any entry moves; then a watch event names
 /// it, spelt `named_as` ([`ReadChecks::hint`]). Every query of [`Query`] is
 /// recorded of `/w/x`, spelt `recorded_as`, and of `/w` before the rewrite
-/// and confirmed after it.
+/// and confirmed after it. With `foreign`, the reads are recorded through one
+/// checker and confirmed through another, as `run_recording_again`'s third
+/// holder is, and the event hints both.
 ///
 /// What the hint promises such a file system (`docs/incremental-lsp-plan.md`,
 /// "A hint, not a drop"): for the paths an event names, a check that holds
-/// gets its recorded answer, judged by what the
-/// file holds. A stamp stands for the file's bytes (its reader keeps neither
-/// them nor their digest), so a stamp check of a rewritten file must not
-/// hold, though `stat` answers as it did.
+/// gets its recorded answer, judged by what the file holds. A stamp stands
+/// for the file's bytes (its reader keeps neither them nor their digest), so
+/// a stamp check of a rewritten file must not hold, though `stat` answers as
+/// it did.
 ///
 /// Then each read is recorded again through the checker, as an evaluation
 /// run again does, and confirmed in the next generation: a check that the
@@ -2044,6 +2046,7 @@ fn named_rewrite_property(
     after: &[u8],
     recorded_as: &str,
     named_as: &str,
+    foreign: bool,
     queries: &[Query],
 ) -> Result<(), TestCaseError> {
     assert_eq!(before.len(), after.len());
@@ -2053,68 +2056,84 @@ fn named_rewrite_property(
     }
     model.borrow_mut().write(Path::new(REWRITTEN), before);
     model.borrow_mut().apply(&Op::Advance(10_000));
-    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let mut issuer = ReadChecks::with_disk(Rc::clone(&model));
+    let mut other = ReadChecks::with_disk(Rc::clone(&model));
     let paths = [Path::new(recorded_as), Path::new(HOLDING)];
-    let recorded: Vec<(Query, Check)> = queries
-        .iter()
-        .flat_map(|&query| paths.map(|path| (query, query.record(&checker, path))))
-        .collect();
+    let record = |issuer: &ReadChecks<Rc<RefCell<Model>>>| -> Vec<(Query, Check)> {
+        queries
+            .iter()
+            .flat_map(|&query| paths.map(|path| (query, query.record(issuer, path))))
+            .collect()
+    };
+    let begin = |issuer: &mut ReadChecks<_>, other: &mut ReadChecks<_>| {
+        let now = Nanos(model.borrow().clock);
+        issuer.begin_generation(now);
+        other.begin_generation(now);
+    };
+    let recorded = record(&issuer);
     // Confirmed once before the rewrite, as a cached evaluation is, so that
     // what the rewrite is held against is a check that has held.
-    let now = model.borrow().clock;
-    checker.begin_generation(Nanos(now));
-    for (query, check) in &recorded {
-        prop_assert!(
-            checker.holds(check),
-            "{query:?} at {:?} held before",
-            check.read().path
-        );
+    begin(&mut issuer, &mut other);
+    {
+        let confirming = if foreign { &other } else { &issuer };
+        for (query, check) in &recorded {
+            prop_assert!(
+                confirming.holds(check),
+                "{query:?} at {:?} held before",
+                check.read().path
+            );
+        }
     }
-    checker.end_generation();
+    issuer.end_generation();
+    other.end_generation();
     model
         .borrow_mut()
         .keeping_stamps(|model| model.write(Path::new(REWRITTEN), after));
-    checker.hint([Path::new(named_as)]);
+    issuer.hint([Path::new(named_as)]);
+    other.hint([Path::new(named_as)]);
     model.borrow_mut().apply(&Op::Advance(10_000));
-    let now = model.borrow().clock;
-    checker.begin_generation(Nanos(now));
-    for (query, check) in &recorded {
-        let read = check.read();
-        if !checker.holds(check) {
-            continue;
+    begin(&mut issuer, &mut other);
+    {
+        let confirming = if foreign { &other } else { &issuer };
+        for (query, check) in &recorded {
+            let read = check.read();
+            if !confirming.holds(check) {
+                continue;
+            }
+            let bytes_moved = read.path == Path::new(recorded_as) && query.moved_by(before, after);
+            prop_assert!(
+                !bytes_moved,
+                "{query:?} of {:?} held after a rewrite of its bytes an event named",
+                read.path
+            );
+            prop_assert_eq!(
+                &model.borrow().answer_or_text(confirming, read),
+                &read.observation,
+                "{:?} of {:?} held, but its answer moved",
+                query,
+                &read.path
+            );
         }
-        let bytes_moved = read.path == Path::new(recorded_as) && query.moved_by(before, after);
-        prop_assert!(
-            !bytes_moved,
-            "{query:?} of {:?} held after a rewrite of its bytes an event named",
-            read.path
-        );
-        prop_assert_eq!(
-            &model.borrow().answer_or_text(&checker, read),
-            &read.observation,
-            "{:?} of {:?} held, but its answer moved",
-            query,
-            &read.path
-        );
     }
-    checker.end_generation();
+    issuer.end_generation();
+    other.end_generation();
     // Recorded again after the event, as the evaluation it failed is run
     // again: each must hold in the next generation.
-    let again: Vec<(Query, Check)> = queries
-        .iter()
-        .flat_map(|&query| paths.map(|path| (query, query.record(&checker, path))))
-        .collect();
+    let again = record(&issuer);
     model.borrow_mut().apply(&Op::Advance(10_000));
-    let now = model.borrow().clock;
-    checker.begin_generation(Nanos(now));
-    for (query, check) in &again {
-        prop_assert!(
-            checker.holds(check),
-            "{query:?} of {:?}, recorded after the event, does not hold",
-            check.read().path
-        );
+    begin(&mut issuer, &mut other);
+    {
+        let confirming = if foreign { &other } else { &issuer };
+        for (query, check) in &again {
+            prop_assert!(
+                confirming.holds(check),
+                "{query:?} of {:?}, recorded after the event, does not hold",
+                check.read().path
+            );
+        }
     }
-    checker.end_generation();
+    issuer.end_generation();
+    other.end_generation();
     drop(recorded);
     Ok(())
 }
@@ -2148,8 +2167,9 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     /// For every kind of query, every same-length rewrite no stamp sees that
-    /// an event names, and every spelling of the file the read and the event
-    /// use, a check that holds is right, a check of the file's bytes does
+    /// an event names, every spelling of the file the read and the event
+    /// use, and the checker that issued the read or another confirming it, a
+    /// check that holds is right, a check of the file's bytes does
     /// not hold, and a read recorded again after the event holds
     /// ([`named_rewrite_property`]).
     #[test]
@@ -2161,8 +2181,9 @@ proptest! {
         limits in prop::collection::vec(1u64..12, 1..3),
         recorded_as in prop::sample::select(SPELLINGS.to_vec()),
         named_as in prop::sample::select(SPELLINGS.to_vec()),
+        foreign in any::<bool>(),
     ) {
-        named_rewrite_property(&before, &after, recorded_as, named_as, &every_query(&limits))?;
+        named_rewrite_property(&before, &after, recorded_as, named_as, foreign, &every_query(&limits))?;
     }
 }
 
@@ -2170,12 +2191,35 @@ proptest! {
 /// same length, its stamps kept, and the event naming it.
 #[test]
 fn a_named_stamp_of_a_rewritten_file_does_not_hold() {
-    named_rewrite_property(b"ab", b"cd", REWRITTEN, REWRITTEN, &[Query::Stamp]).unwrap();
+    named_rewrite_property(b"ab", b"cd", REWRITTEN, REWRITTEN, false, &[Query::Stamp]).unwrap();
 }
 
 /// The stamp case spelt through a directory and back, the event naming the
 /// file by the read's own spelling.
 #[test]
 fn a_named_stamp_spelt_through_a_parent_does_not_hold() {
-    named_rewrite_property(b"ab", b"cd", SPELLINGS[1], SPELLINGS[1], &[Query::Stamp]).unwrap();
+    named_rewrite_property(
+        b"ab",
+        b"cd",
+        SPELLINGS[1],
+        SPELLINGS[1],
+        false,
+        &[Query::Stamp],
+    )
+    .unwrap();
+}
+
+/// A stamp below a directory an event names: the directory moved into place
+/// moves everything below it, which no other event may name. Only the stamp
+/// is held to it here; a whole-file read below a named directory is #1667.
+#[test]
+fn a_stamp_below_a_named_directory_does_not_hold() {
+    named_rewrite_property(b"ab", b"cd", REWRITTEN, HOLDING, false, &[Query::Stamp]).unwrap();
+}
+
+/// The stamp case confirmed by a checker other than the one that issued it,
+/// both hinted.
+#[test]
+fn a_named_stamp_confirmed_by_another_checker_does_not_hold() {
+    named_rewrite_property(b"ab", b"cd", REWRITTEN, REWRITTEN, true, &[Query::Stamp]).unwrap();
 }
