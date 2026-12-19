@@ -1484,6 +1484,28 @@ impl<'a> Filter<'a> {
         matches!(&next.token, TokenContent::Real(TokenKind::LBrack)) && is_adjacent(tt, &next)
     }
 
+    /// Whether `tt` is a sign in prefix position: one FCS's
+    /// `rulesForBothSoftWhiteAndHardWhite` (LexFilter.fs:2652) folds into the
+    /// numeric literal after it or rewrites to `ADJACENT_PREFIX_OP`. That is
+    /// a prefix-capable operator ([`Self::is_adjacent_prefix_capable_op`])
+    /// glued to the token after it and not glued to an atomic expression's
+    /// end before it (`x-1` is infix; `x -1` and a line's leading `-1` are
+    /// not).
+    ///
+    /// The rule runs first in `hwTokenFetch`, so every offside rule that
+    /// asks FCS's `isInfix` asks it of the rewritten token, which is not
+    /// infix. Our lexer emits one operator token however it is spaced, so an
+    /// offside rule that asks [`Self::token_is_infix`] asks this as well.
+    fn is_adjacent_prefix_op(&mut self, tt: &TokenTup) -> bool {
+        let glued_left_to_atomic =
+            self.last_real_was_atomic_end && self.last_real_end == tt.span.start;
+        !glued_left_to_atomic
+            && self.is_adjacent_prefix_capable_op(tt)
+            && self
+                .peek_next_token_tup()
+                .is_some_and(|next| is_adjacent(tt, &next))
+    }
+
     /// FCS's `peekAdjacentTypars` (LexFilter.fs:1080-1247). Lookahead pass
     /// that distinguishes generic type application from a comparison `<`.
     ///

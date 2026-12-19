@@ -8,19 +8,23 @@
 //! following `else` as its own, a `match` takes a following `|`. A random tree
 //! rarely nests the one in the other, so this checks the pairs exhaustively:
 //! each statement shape, as the whole of each body slot of each statement,
-//! and as the last statement of that body, both with a statement after the
-//! outer one and without, in each bracket a body can be in (`builder { }`,
-//! `[ ]`, `[| |]`), with each statement and binding the context and version
-//! allow.
+//! and as the last statement of that body, with a statement after the outer
+//! one, with one led by a sign after it, and without, in each bracket a body
+//! can be in (`builder { }`, `[ ]`, `[| |]`), with each statement and binding
+//! the context and version allow.
 //!
 //! The table's names are [`super::check`]'s, so FCS's checker grades every
 //! nesting too: a statement the types allow somewhere F#'s checker refuses it
-//! (`return` in a list, a parenthesised `if` in a builder) fails here.
+//! (`return` in a list, a parenthesised `if` in a builder) fails here. The
+//! statement led by a sign is a negative literal, whose type no leaf of the
+//! checker's has, so the nestings before one ([`table_before_a_sign`]) are
+//! graded apart: the checker must accept each in a builder, and in a list or
+//! an array may refuse one for the literal's type and for nothing else.
 
 use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
-    AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr,
+    AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr, Float64,
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleDecl, Pat, Range, Stmt, StmtExpr,
     Type, UseBang, UseBinding, UseName,
@@ -30,7 +34,7 @@ use borzoi_print::version::{
     Gate, Preview, V4_6, V4_7, V5_0, V6_0, V7_0, V8_0, V9_0, V10_0, V11_0, Version,
 };
 
-use super::check::{check_failures, check_report};
+use super::check::{CheckFailure, check_failures, check_report};
 use super::{linear_pat, parameters, round_trips};
 use crate::common::par_map;
 
@@ -317,6 +321,27 @@ fn nestings<V: Version, K: Context>() -> Vec<Comp<V, K>> {
     out
 }
 
+/// Each statement shape over each body, with a statement after it that the
+/// printer leads with a sign: a negative literal. F# reads a sign glued to
+/// its operand as starting a statement wherever the line is, where an infix
+/// operator left of a body by no more than its length and one continues the
+/// body's last expression.
+fn nestings_before_a_sign<V: Version, K: Context>() -> Vec<Comp<V, K>> {
+    let signed = || {
+        Stmt::Expr(
+            StmtExpr::new(Expr::Const(Const::Double(Float64::new(-1.0))))
+                .expect("a constant is an expression statement"),
+        )
+    };
+    let mut out = Vec::new();
+    for body in bodies::<V, K>() {
+        for outer in statements(&body) {
+            out.push(then(CompItem::Stmt(outer), signed()));
+        }
+    }
+    out
+}
+
 /// `let x () = e`: a function, so a body that never yields, whose element
 /// type is generic, is not a value the checker must generalise.
 fn file<V: Version>(e: Expr<V>) -> ImplFile<V> {
@@ -375,6 +400,42 @@ fn table<V: Version>() -> Vec<ImplFile<V>> {
         files.push(file(Expr::List(Some(Box::new(body.clone())))));
         files.push(file(Expr::Array(Some(Box::new(body)))));
     }
+    files
+}
+
+/// Each of [`nestings_before_a_sign`] at `V` in `builder { }`.
+fn builders_before_a_sign<V: Version>() -> Vec<ImplFile<V>> {
+    nestings_before_a_sign::<V, InBuilder>()
+        .into_iter()
+        .map(|body| {
+            file(Expr::Computation {
+                builder: Box::new(name("builder")),
+                body: Box::new(body),
+            })
+        })
+        .collect()
+}
+
+/// Each of [`nestings_before_a_sign`] the types take at `V`, in `[ ]` and
+/// `[| |]`.
+fn collections_before_a_sign<V: Version>() -> Vec<ImplFile<V>> {
+    let mut files = Vec::new();
+    let lists = nestings_before_a_sign::<V, InCollection>()
+        .into_iter()
+        .filter_map(|c| ListComp::new(c).ok())
+        .map(ListBody::Comp);
+    for body in lists {
+        files.push(file(Expr::List(Some(Box::new(body.clone())))));
+        files.push(file(Expr::Array(Some(Box::new(body)))));
+    }
+    files
+}
+
+/// Each of [`nestings_before_a_sign`] at `V`, in `builder { }`, `[ ]` and
+/// `[| |]`.
+fn table_before_a_sign<V: Version>() -> Vec<ImplFile<V>> {
+    let mut files = builders_before_a_sign::<V>();
+    files.extend(collections_before_a_sign::<V>());
     files
 }
 
@@ -462,9 +523,75 @@ fn every_statement_checks_at_every_version() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// What FCS's checker at `V` makes of [`table_before_a_sign`] that is not as
+/// stated. In a builder it must reject nothing. In a list or an array the
+/// literal is an element where the body yields implicitly, and the checker's
+/// other leaves are `obj`, so it rejects `for_the_type` of the files, each
+/// with FS0001 naming `float` and nothing else.
+fn before_a_sign_check_failures<V: Version>(for_the_type: usize) -> Option<String> {
+    let builders = builders_before_a_sign::<V>();
+    let in_builders = check_failures(&builders, V::LANGUAGE);
+    let collections = collections_before_a_sign::<V>();
+    let (typed, otherwise): (Vec<CheckFailure>, Vec<CheckFailure>) =
+        check_failures(&collections, V::LANGUAGE)
+            .into_iter()
+            .partition(|(_, errors)| {
+                errors
+                    .iter()
+                    .all(|(code, message)| *code == 1 && message.contains("float"))
+            });
+    let mut report = Vec::new();
+    for (what, failures, of) in [
+        ("builders", in_builders, builders.len()),
+        ("lists and arrays", otherwise, collections.len()),
+    ] {
+        if !failures.is_empty() {
+            report.push(format!(
+                "FCS's checker at {} rejects {} of {of} {what} before a sign, not for the literal's type:\n\n{}",
+                V::LANGUAGE,
+                failures.len(),
+                check_report(&failures)
+            ));
+        }
+    }
+    if typed.len() != for_the_type {
+        report.push(format!(
+            "FCS's checker at {} rejects {} of {} lists and arrays before a sign for the literal's type, not {for_the_type}:\n\n{}",
+            V::LANGUAGE,
+            typed.len(),
+            collections.len(),
+            check_report(&typed)
+        ));
+    }
+    (!report.is_empty()).then(|| report.join("\n\n"))
+}
+
+/// Each version's count is of the lists and arrays FCS's checker refuses for
+/// the literal's type, as measured.
+#[test]
+fn every_statement_before_a_sign_checks_but_for_the_literals_type() {
+    let failures: Vec<String> = [
+        before_a_sign_check_failures::<V4_6>(0),
+        before_a_sign_check_failures::<V4_7>(32),
+        before_a_sign_check_failures::<V5_0>(32),
+        before_a_sign_check_failures::<V6_0>(16),
+        before_a_sign_check_failures::<V7_0>(16),
+        before_a_sign_check_failures::<V8_0>(18),
+        before_a_sign_check_failures::<V9_0>(18),
+        before_a_sign_check_failures::<V10_0>(18),
+        before_a_sign_check_failures::<V11_0>(18),
+        before_a_sign_check_failures::<Preview>(18),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
 fn every_statement_nests<V: Version>() {
-    let files = table::<V>();
+    let mut files = table::<V>();
     assert!(files.len() > 1000, "only {} files", files.len());
+    files.extend(table_before_a_sign::<V>());
     let failures: Vec<String> = par_map(files.len(), |i| round_trips(&files[i]).err())
         .into_iter()
         .flatten()
@@ -481,6 +608,27 @@ fn every_statement_nests<V: Version>() {
 #[test]
 fn every_statement_nests_in_every_body() {
     every_statement_nests::<Preview>();
+}
+
+/// [`table_before_a_sign`] holds the shape #1590's generated file shrinks
+/// to: a builder's `if` whose `else` body is an `if` with an `else`, which
+/// the printer indents by two columns, before a negative literal in the
+/// builder's column.
+#[test]
+fn the_table_holds_an_else_body_before_a_sign() {
+    let text = concat!(
+        "let x (()) = (builder { if (c) then if (c) then return (r)\n",
+        "                                    else return (r)\n",
+        "                        else\n",
+        "                          if (c) then return (r)\n",
+        "                          else return (r)\n",
+        "                        -1.0 })",
+    );
+    let holders = table_before_a_sign::<V11_0>()
+        .iter()
+        .filter(|file| print_impl_file(file).trim_end() == text)
+        .count();
+    assert_eq!(holders, 1, "the files printed as {text:?}");
 }
 
 #[test]

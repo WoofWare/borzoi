@@ -3,7 +3,6 @@
 
 use super::{
     AddBlockEnd, Context, DummyInner, Filter, Opener, Step, TokenContent, TokenTup, Virtual,
-    is_adjacent,
 };
 use crate::lexer::TokenKind;
 
@@ -93,6 +92,9 @@ impl<'a> Filter<'a> {
             pos, add_block_end, ..
         }) = self.head().cloned()
         {
+            // The peek borrows the filter, so it ends before `rest` borrows
+            // the stack.
+            let adjacent_prefix_op = self.is_adjacent_prefix_op(&tt);
             let rest = if self.offside_stack.len() >= 2 {
                 self.offside_stack.get(self.offside_stack.len() - 2)
             } else {
@@ -127,15 +129,17 @@ impl<'a> Filter<'a> {
                 //           expr
                 //        |> f expr    <-- `|>` left of `expr`, still a continuation
                 //
-                // FCS's grace classifies on the *raw* infix token (`isInfix`),
-                // which fires *before* the `ADJACENT_PREFIX_OP` rewrite. So a
-                // prefix-capable op glued to its operand (`-x`) keeps the grace
-                // and the block stays open too — only its emitted *kind* differs
-                // (FCS: `ADJACENT_PREFIX_OP`). Do NOT exclude glued prefix ops
-                // here: doing so inserts a `BlockEnd` FCS never emits. (The
-                // adjacency check belongs only to the aligned OBLOCKSEP path
-                // below, where a glued prefix op *starts* a new statement.)
-                _ if self.token_is_infix(&tt) => self.infix_token_length(&tt) as i32 + 1,
+                // FCS asks `isInfix` of the token after the adjacent-prefix
+                // rewrite ([`Filter::is_adjacent_prefix_op`]), so a sign in
+                // prefix position (`-x`, `-1`) has no grace: left of the
+                // block it ends it, as any term does.
+                //     if c then e
+                //     else
+                //       f
+                //     -1               <-- ends the `else` block; `- 1` continues it
+                _ if !adjacent_prefix_op && self.token_is_infix(&tt) => {
+                    self.infix_token_length(&tt) as i32 + 1
+                }
                 _ => 0,
             };
             let lhs = (tt.start.col as i32) + grace;
@@ -209,24 +213,13 @@ impl<'a> Filter<'a> {
             && tt.start.col == pos.col
             && tt.start.line != pos.line
         {
-            // A prefix-capable op (`+ - +. -. & &&`) in *prefix position* is
-            // FCS's `ADJACENT_PREFIX_OP` — a term-starter outside `isInfix`, so it
-            // begins a new SeqBlock statement (`g x⏎ -1`) rather than continuing
-            // the prior one (`g x (-1)`). FCS's prefix-position test is: glued to
-            // the *next* token AND not glued-left to a preceding atomic-expression
-            // end (`prevWasAtomicEnd && lastTokenPos = startPos` → infix). So a
-            // spaced `- 1` (not glued-right) and a glued-left `x-1` after an atomic
-            // end both stay the infix continuation. Our lexer emits one token
-            // regardless of spacing (sign-folding is later), so reconstruct both
-            // adjacency checks here; the peek caches the next token, and the borrow
-            // must end before `rest` borrows the stack.
-            let glued_left_to_atomic =
-                self.last_real_was_atomic_end && self.last_real_end == tt.span.start;
-            let adjacent_prefix_op = !glued_left_to_atomic
-                && self.is_adjacent_prefix_capable_op(&tt)
-                && self
-                    .peek_next_token_tup()
-                    .is_some_and(|next| is_adjacent(&tt, &next));
+            // A sign in prefix position ([`Filter::is_adjacent_prefix_op`])
+            // is a term-starter outside `isInfix`, so it begins a new
+            // SeqBlock statement (`g x⏎ -1`) rather than continuing the
+            // prior one (`g x (-1)`). A spaced `- 1` and a glued-left `x-1`
+            // both stay the infix continuation. The peek borrows the filter,
+            // so it ends before `rest` borrows the stack.
+            let adjacent_prefix_op = self.is_adjacent_prefix_op(&tt);
             let rest = if self.offside_stack.len() >= 2 {
                 self.offside_stack.get(self.offside_stack.len() - 2)
             } else {
