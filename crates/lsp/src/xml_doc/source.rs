@@ -1185,7 +1185,9 @@ mod tests {
     use borzoi_sema::{AssemblyEnv, ProjectItems, SyntaxRecovery, resolve_file};
     use proptest::prelude::*;
 
-    /// Every definition site in `src` with the doc we would attach to it.
+    /// Every binder the walk interned in `src`, one per definition site,
+    /// with the doc we would attach to it. (A binder need not carry a
+    /// resolution at its own range: a static member does not.)
     fn docs_of(src: &str) -> Vec<(String, SourceDoc)> {
         let parse = parse(src);
         let recovery = SyntaxRecovery::of(&parse);
@@ -1193,11 +1195,7 @@ mod tests {
         let env = AssemblyEnv::default();
         let resolved = resolve_file(&file, &ProjectItems::default(), &env, &recovery);
         let index = SourceDocIndex::new(file.syntax());
-        let mut defs: Vec<&Def> = resolved
-            .resolutions()
-            .iter()
-            .filter_map(|(range, res)| resolved.resolved_def(*res).filter(|d| d.range == *range))
-            .collect();
+        let mut defs: Vec<&Def> = resolved.defs().collect();
         defs.sort_by_key(|d| d.range.start());
         defs.dedup_by_key(|d| d.range);
         defs.into_iter()
@@ -1228,6 +1226,40 @@ mod tests {
         assert_eq!(doc_line_text("//// a"), None);
         assert_eq!(doc_line_text("// a"), None);
         assert_eq!(doc_line_text("#!/usr/bin/env"), None);
+        // A slash past the fourth position is text.
+        assert_eq!(doc_line_text("/// <summary/>"), Some(" <summary/>"));
+    }
+
+    /// The text after a doc comment's slashes, read apart from
+    /// [`doc_line_text`]: the comment opens with exactly three `/` bytes.
+    fn model_doc_line_text(comment: &str) -> Option<&str> {
+        let slashes = comment.bytes().take_while(|&b| b == b'/').count();
+        (slashes == 3).then(|| &comment[3..])
+    }
+
+    /// Every string of up to `n` characters over `alphabet`.
+    fn strings_over(alphabet: &[char], n: usize) -> Vec<String> {
+        let mut all = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..n {
+            last = last
+                .iter()
+                .flat_map(|s| alphabet.iter().map(move |c| format!("{s}{c}")))
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    #[test]
+    fn doc_line_text_takes_exactly_three_slashes_on_every_short_comment() {
+        for comment in strings_over(&['/', ' ', 'a', '<'], 6) {
+            assert_eq!(
+                doc_line_text(&comment),
+                model_doc_line_text(&comment),
+                "{comment:?}"
+            );
+        }
     }
 
     #[test]
@@ -1247,6 +1279,69 @@ mod tests {
             elaborate(&lines(&["\t<b/>"])),
             lines(&["<summary>", "\t&lt;b/&gt;", "</summary>"])
         );
+        // Leading blank lines are dropped before text is wrapped too.
+        assert_eq!(
+            elaborate(&lines(&["", "  ", " a"])),
+            lines(&["<summary>", " a", "</summary>"])
+        );
+        // Each of XML's five special characters is escaped.
+        assert_eq!(
+            elaborate(&lines(&[" a & \"b\" 'c' <d>"])),
+            lines(&[
+                "<summary>",
+                " a &amp; &quot;b&quot; &apos;c&apos; &lt;d&gt;",
+                "</summary>"
+            ])
+        );
+        // Any other character, a multi-byte one included, is kept whole.
+        assert_eq!(
+            elaborate(&lines(&[" λ < é"])),
+            lines(&["<summary>", " λ &lt; é", "</summary>"])
+        );
+    }
+
+    /// FCS's elaboration read apart from [`elaborate`]: skip the lines that
+    /// are spaces only; XML verbatim when the first kept line opens with `<`
+    /// after its spaces, else each line escaped inside `<summary>`.
+    fn model_elaborate(lines: &[String]) -> Vec<String> {
+        let kept: Vec<String> = lines
+            .iter()
+            .skip_while(|l| l.chars().all(|c| c == ' '))
+            .cloned()
+            .collect();
+        let Some(first) = kept.first() else {
+            return Vec::new();
+        };
+        if first.trim_start_matches(' ').starts_with('<') {
+            return kept;
+        }
+        let escaped = kept.iter().map(|l| {
+            l.replace('&', "&amp;")
+                .replace('<', "&lt;")
+                .replace('>', "&gt;")
+                .replace('"', "&quot;")
+                .replace('\'', "&apos;")
+        });
+        std::iter::once("<summary>".to_string())
+            .chain(escaped)
+            .chain(std::iter::once("</summary>".to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn elaboration_agrees_with_fcs_on_every_short_list_of_short_lines() {
+        let alphabet = [' ', '\t', 'a', 'λ', '<', '>', '&', '"', '\''];
+        let short = strings_over(&alphabet, 2);
+        let mut lists: Vec<Vec<String>> = vec![Vec::new()];
+        lists.extend(short.iter().map(|l| vec![l.clone()]));
+        for a in &short {
+            for b in &short {
+                lists.push(vec![a.clone(), b.clone()]);
+            }
+        }
+        for lines in lists {
+            assert_eq!(elaborate(&lines), model_elaborate(&lines), "{lines:?}");
+        }
     }
 
     #[test]
@@ -1260,14 +1355,52 @@ mod tests {
             attached(&[" a"])
         );
         assert_eq!(doc_of("module M\nlet v = 1\n", "v"), attached(&[]));
+        // A block comment arms the break as a line comment does; the block
+        // after the break keeps every line, and a comment after it with no
+        // doc line following breaks nothing.
+        assert_eq!(
+            doc_of(
+                "module M\n/// a\n(* c *)\n/// b\n/// c\n// trailing\nlet v = 1\n",
+                "v"
+            ),
+            attached(&[" b", " c"])
+        );
+        // A second break is taken as the first was.
+        assert_eq!(
+            doc_of(
+                "module M\n/// a\n// c\n/// b\n// c\n/// e\nlet v = 1\n",
+                "v"
+            ),
+            attached(&[" e"])
+        );
+        // A line ended by `\r\n` is a doc line as one ended by `\n` is.
+        assert_eq!(
+            doc_of("module M\r\n/// a\r\nlet v = 1\r\n", "v"),
+            attached(&[" a"])
+        );
     }
 
     #[test]
     fn unmodelled_trivia_declines() {
-        assert_eq!(
-            doc_of("module M\n/// a\n(* x (*) y *)\nlet v = 1\n", "v"),
-            SourceDoc::Declined(SourceDocDecline::BlockCommentGrabPoint)
-        );
+        for comment in ["(* x (*) y *)", "(* x(*)y *)"] {
+            assert_eq!(
+                doc_of(&format!("module M\n/// a\n{comment}\nlet v = 1\n"), "v"),
+                SourceDoc::Declined(SourceDocDecline::BlockCommentGrabPoint),
+                "{comment}"
+            );
+        }
+        // An `<inheritdoc` element, however it is written.
+        for line in [
+            "/// <inheritdoc/>",
+            "///<inheritdoc/>",
+            "/// <inheritdoc cref=\"T:M.T\"/>",
+        ] {
+            assert_eq!(
+                doc_of(&format!("module M\n{line}\nlet v = 1\n"), "v"),
+                SourceDoc::Declined(SourceDocDecline::InheritDoc),
+                "{line}"
+            );
+        }
         assert_eq!(
             doc_of("module M\n/// a\rlet v = 1\n", "v"),
             SourceDoc::Declined(SourceDocDecline::LoneCarriageReturn)
@@ -1276,6 +1409,24 @@ mod tests {
             doc_of("module M\n/// a\n# 3 \"x.fs\"\nlet v = 1\n", "v"),
             SourceDoc::Declined(SourceDocDecline::LineDirective)
         );
+        for directive in ["#light \"on\"", "#indent \"on\""] {
+            assert_eq!(
+                doc_of(&format!("module M\n/// a\n{directive}\nlet v = 1\n"), "v"),
+                SourceDoc::Declined(SourceDocDecline::LexerDirective),
+                "{directive}"
+            );
+        }
+        // Another directive is a token like any other: the block after it is
+        // the declaration's.
+        assert_eq!(
+            doc_of("module M\n#r \"x.dll\"\n/// a\nlet v = 1\n", "v"),
+            attached(&[" a"])
+        );
+    }
+
+    #[test]
+    fn a_block_at_the_start_of_the_file_is_collected() {
+        assert_eq!(doc_of("/// top\nlet v = 1\n", "v"), attached(&[" top"]));
     }
 
     #[test]
@@ -1284,6 +1435,289 @@ mod tests {
         assert_eq!(doc_of(src, "self"), attached(&[]));
         assert_eq!(doc_of(src, "x"), attached(&[]));
         assert_eq!(doc_of(src, "p"), attached(&[]));
+        // A parameter takes no doc even from a doc line right before it.
+        let src = "module M\ntype T() =\n    member _.M (\n        /// q\n        p: int) = p\n";
+        assert_eq!(doc_of(src, "p"), attached(&[]));
+        // The receiver of a property with explicit accessors.
+        let src = "module M\ntype K() =\n    /// m\n    member x.P with get () = 1 and set (v: int) = ()\n";
+        assert_eq!(doc_of(src, "x"), attached(&[]));
+    }
+
+    /// A line or lines of trivia before a declaration.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum Trivia {
+        /// `/// d<i>`, its text numbered by its position `i`.
+        Doc,
+        /// `///`, an empty doc line.
+        EmptyDoc,
+        /// `/// d<i>` ended by a lone carriage return, then a space and the
+        /// line's ending, so what follows starts a line of its own. (Text
+        /// right after the carriage return is on the comment's line to the
+        /// parser, which may then build the declaration another way: that is
+        /// the grab rules' question, not the collector's.)
+        DocLoneCr,
+        /// `///<inheritdoc/>`, with no space after the slashes.
+        InheritDoc,
+        /// `/// <inheritdoc cref="T:M.T"/>`.
+        InheritDocCref,
+        /// `//// four`, an ordinary comment.
+        FourSlashes,
+        /// `// c`.
+        LineComment,
+        /// `(* c *)`.
+        BlockComment,
+        /// `(*(*)*)`, a block comment holding a grab point.
+        BlockGrab,
+        /// An empty line.
+        Blank,
+        /// A line of spaces.
+        Spaces,
+        /// `# 3 "x.fs"`.
+        LineDirective,
+        /// `#light "on"`.
+        Light,
+        /// `#indent "on"`.
+        Indent,
+        /// `#r "x.dll"`, a directive that is a token like any other.
+        Reference,
+        /// `#if X`, a doc line and an ordinary comment, `#endif`: a dead
+        /// region.
+        DeadRegion,
+        /// `#if !X`, `/// d<i>`, `#endif`: a doc line in a live region.
+        LiveDoc,
+    }
+
+    const TRIVIA: &[Trivia] = &[
+        Trivia::Doc,
+        Trivia::EmptyDoc,
+        Trivia::DocLoneCr,
+        Trivia::InheritDoc,
+        Trivia::InheritDocCref,
+        Trivia::FourSlashes,
+        Trivia::LineComment,
+        Trivia::BlockComment,
+        Trivia::BlockGrab,
+        Trivia::Blank,
+        Trivia::Spaces,
+        Trivia::LineDirective,
+        Trivia::Light,
+        Trivia::Indent,
+        Trivia::Reference,
+        Trivia::DeadRegion,
+        Trivia::LiveDoc,
+    ];
+
+    /// The trivia the collector's state machine turns on: doc lines with
+    /// text and without, and ordinary comments of each kind.
+    const STATE_TRIVIA: &[Trivia] = &[
+        Trivia::Doc,
+        Trivia::EmptyDoc,
+        Trivia::FourSlashes,
+        Trivia::LineComment,
+        Trivia::BlockComment,
+    ];
+
+    /// The declarations a block is grabbed by: each source line, and the
+    /// name whose doc is read.
+    const DECLARATIONS: &[(&str, &str)] = &[
+        ("let v = 1", "v"),
+        ("type T = int", "T"),
+        ("exception E of string", "E"),
+        ("[<System.Obsolete>]\nlet w = 1", "w"),
+    ];
+
+    /// The source of `trivia` before `declaration`, after a `module M`
+    /// header or at the start of the file, every line ended by `eol`.
+    fn trivia_source(trivia: &[Trivia], declaration: &str, header: bool, eol: &str) -> String {
+        let mut src = if header {
+            format!("module M{eol}")
+        } else {
+            String::new()
+        };
+        for (i, t) in trivia.iter().enumerate() {
+            let lines: Vec<String> = match t {
+                Trivia::Doc => vec![format!("/// d{i}")],
+                Trivia::EmptyDoc => vec!["///".into()],
+                Trivia::DocLoneCr => vec![format!("/// d{i}\r ")],
+                Trivia::InheritDoc => vec!["///<inheritdoc/>".into()],
+                Trivia::InheritDocCref => vec!["/// <inheritdoc cref=\"T:M.T\"/>".into()],
+                Trivia::FourSlashes => vec!["//// four".into()],
+                Trivia::LineComment => vec!["// c".into()],
+                Trivia::BlockComment => vec!["(* c *)".into()],
+                Trivia::BlockGrab => vec!["(*(*)*)".into()],
+                Trivia::Blank => vec![String::new()],
+                Trivia::Spaces => vec!["   ".into()],
+                Trivia::LineDirective => vec!["# 3 \"x.fs\"".into()],
+                Trivia::Light => vec!["#light \"on\"".into()],
+                Trivia::Indent => vec!["#indent \"on\"".into()],
+                Trivia::Reference => vec!["#r \"x.dll\"".into()],
+                Trivia::DeadRegion => {
+                    vec![
+                        "#if X".into(),
+                        "/// dead".into(),
+                        "// c".into(),
+                        "#endif".into(),
+                    ]
+                }
+                Trivia::LiveDoc => vec!["#if !X".into(), format!("/// d{i}"), "#endif".into()],
+            };
+            for line in lines {
+                src.push_str(&line);
+                src.push_str(eol);
+            }
+        }
+        src.push_str(&declaration.replace('\n', eol));
+        src.push_str(eol);
+        src
+    }
+
+    /// What FCS's collector attaches for `trivia` before a declaration's grab
+    /// token, read off the module docs apart from the token walk: a doc line
+    /// is saved; an ordinary or block comment after saved lines arms a
+    /// delayed break, which the next doc line takes, giving the saved lines
+    /// away; the declines are the first unmodelled construct met. A
+    /// directive that is a token ends the run: only the trivia after the last
+    /// one count, and when that last one is a `#light`/`#indent` (which FCS's
+    /// lexer consumes without a grab point) the collector declines first of
+    /// all.
+    fn model_collect(trivia: &[Trivia]) -> SourceDoc {
+        let decline = |why| SourceDoc::Declined(why);
+        let token = trivia
+            .iter()
+            .rposition(|t| matches!(t, Trivia::Light | Trivia::Indent | Trivia::Reference));
+        if token.is_some_and(|i| trivia[i] != Trivia::Reference) {
+            return decline(SourceDocDecline::LexerDirective);
+        }
+        let mut lines: Vec<String> = Vec::new();
+        let mut delayed = false;
+        for (i, t) in trivia.iter().enumerate().skip(token.map_or(0, |i| i + 1)) {
+            let line = match t {
+                Trivia::Doc | Trivia::LiveDoc => format!(" d{i}"),
+                Trivia::EmptyDoc => String::new(),
+                Trivia::InheritDoc => "<inheritdoc/>".to_string(),
+                Trivia::InheritDocCref => " <inheritdoc cref=\"T:M.T\"/>".to_string(),
+                Trivia::DocLoneCr => return decline(SourceDocDecline::LoneCarriageReturn),
+                Trivia::BlockGrab => return decline(SourceDocDecline::BlockCommentGrabPoint),
+                Trivia::LineDirective => return decline(SourceDocDecline::LineDirective),
+                Trivia::FourSlashes | Trivia::LineComment | Trivia::BlockComment => {
+                    delayed |= !lines.is_empty();
+                    continue;
+                }
+                Trivia::Blank | Trivia::Spaces | Trivia::DeadRegion => continue,
+                Trivia::Light | Trivia::Indent | Trivia::Reference => {
+                    unreachable!("the run starts after the last directive token")
+                }
+            };
+            if delayed {
+                lines.clear();
+                delayed = false;
+            }
+            lines.push(line);
+        }
+        if lines.iter().any(|l| l.contains("<inheritdoc")) {
+            decline(SourceDocDecline::InheritDoc)
+        } else {
+            SourceDoc::Attached(lines)
+        }
+    }
+
+    /// Where the trivia sits: before which declaration (and the name whose
+    /// doc is read), after a `module M` header or at the start of the file,
+    /// and with which line ending.
+    type Form = (&'static str, &'static str, bool, &'static str);
+
+    /// Every [`Form`]: each declaration, with a header and without, with
+    /// each line ending.
+    fn forms() -> Vec<Form> {
+        let mut forms = Vec::new();
+        for &(declaration, name) in DECLARATIONS {
+            for header in [true, false] {
+                for eol in ["\n", "\r\n"] {
+                    forms.push((declaration, name, header, eol));
+                }
+            }
+        }
+        forms
+    }
+
+    /// The collector's answer for `trivia` in `form`, held to
+    /// [`model_collect`].
+    fn check_collects(trivia: &[Trivia], (declaration, name, header, eol): Form) {
+        let src = trivia_source(trivia, declaration, header, eol);
+        assert_eq!(
+            doc_of(&src, name),
+            model_collect(trivia),
+            "{trivia:?}\n{src:?}"
+        );
+    }
+
+    /// Every sequence of up to `n` of `alphabet`.
+    fn sequences(alphabet: &[Trivia], n: usize) -> Vec<Vec<Trivia>> {
+        let mut all = vec![Vec::new()];
+        let mut last = vec![Vec::new()];
+        for _ in 0..n {
+            last = last
+                .iter()
+                .flat_map(|s: &Vec<Trivia>| {
+                    alphabet.iter().map(move |t| {
+                        let mut s = s.clone();
+                        s.push(*t);
+                        s
+                    })
+                })
+                .collect();
+            all.extend(last.iter().cloned());
+        }
+        all
+    }
+
+    /// Every sequence of up to four doc lines, with text and without, and
+    /// ordinary comments of each kind: long enough for a block, a break taken
+    /// by a second block, and a break armed after it (the fixtures of
+    /// `the_collector_follows_fcs_on_comments_between_doc_lines` take a
+    /// second break). The state machine reads only the
+    /// trivia, so one form serves.
+    #[test]
+    fn the_collector_agrees_with_the_model_on_every_short_comment_sequence() {
+        let form = forms()[0];
+        for trivia in sequences(STATE_TRIVIA, 4) {
+            check_collects(&trivia, form);
+        }
+    }
+
+    /// No trivia, and each kind of trivia alone, in every form.
+    #[test]
+    fn the_collector_agrees_with_the_model_on_every_trivia_in_every_form() {
+        for trivia in sequences(TRIVIA, 1) {
+            for form in forms() {
+                check_collects(&trivia, form);
+            }
+        }
+    }
+
+    /// Every pair of trivia of every kind, the declines and directives
+    /// among them, with each line ending; the declaration and header turn
+    /// with the pair.
+    #[test]
+    fn the_collector_agrees_with_the_model_on_every_pair_of_trivia() {
+        let forms = forms();
+        for (i, trivia) in sequences(TRIVIA, 2).iter().enumerate() {
+            for eol in ["\n", "\r\n"] {
+                let (declaration, name, header, _) = forms[i % forms.len()];
+                check_collects(trivia, (declaration, name, header, eol));
+            }
+        }
+    }
+
+    proptest! {
+        /// Longer runs of trivia of every kind, in any form.
+        #[test]
+        fn the_collector_agrees_with_the_model_on_long_trivia(
+            trivia in proptest::collection::vec(proptest::sample::select(TRIVIA), 0..10),
+            form in proptest::sample::select(forms()),
+        ) {
+            check_collects(&trivia, form);
+        }
     }
 
     /// Source lines for the panic-freedom / provenance property: declarations,
@@ -1342,7 +1776,8 @@ mod tests {
                 .root
                 .tokens_where(|k| k == SyntaxKind::LINE_COMMENT)
                 .filter_map(|t| {
-                    doc_line_text(t.text()).map(|l| (usize::from(t.fcs_range().start()), l.to_string()))
+                    model_doc_line_text(t.text())
+                        .map(|l| (usize::from(t.fcs_range().start()), l.to_string()))
                 })
                 .collect();
             for (name, doc) in docs_of(&src) {
