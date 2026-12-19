@@ -18,12 +18,14 @@
 //!   them back, visibly.
 //! * **The check-level manifest: how each file's printing checks against the
 //!   file.** The population is every `.fs` and `.fsx` file that lowers whole
-//!   ([`lower_whole`]: no conditional-compilation directive, no declaration
-//!   dropped and at least one kept) and that FCS checks alone, as written,
-//!   with no error at the version it is lowered at. One keyed line per file
-//!   of it: the [`Verdict`] of the two checks, which is one-sided (a
-//!   difference is one FCS sees; `same` says only that no record the
-//!   comparison holds differs). A file with no line is outside
+//!   ([`lower_whole`]: no declaration dropped and at least one kept) and that
+//!   FCS checks alone, as written, with no error at the version it is lowered
+//!   at. A file is lowered as the oracle reads it, under the symbols FCS
+//!   checks it under ([`super::symbols`]), so the line of a file with a
+//!   conditional-compilation directive is of the branch FCS checks. One keyed
+//!   line per file of the population: the [`Verdict`] of the two checks,
+//!   which is one-sided (a difference is one FCS sees; `same` says only that
+//!   no record the comparison holds differs). A file with no line is outside
 //!   the population, so one that leaves it (a declaration no longer lowers,
 //!   the file no longer checks) moves the manifest as a changed verdict does.
 //!   The manifest pins the printer's and the lowering's known defects with
@@ -33,10 +35,9 @@
 //! The decline census the round trip prints (not pinned) ranks what to model
 //! next.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
-use borzoi_cst::language_version::LanguageVersion;
-use borzoi_cst::parser::{FileKind, Parse, ParseOptions, parse, parse_with_options};
+use borzoi_cst::parser::{Parse, parse};
 use borzoi_cst::syntax::SyntaxKind;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_print::print_impl_file;
@@ -45,6 +46,7 @@ use borzoi_print::version::DefaultVersion;
 
 use super::check_level::{Check, SourceKind, Verdict, check, compare};
 use super::lower::{Decline, Tally, lower_file_lossy};
+use super::symbols::{hold_branches, read_as_checked};
 use super::{CheckFailure, check_printed, panic_message};
 use crate::common::corpus_manifest::{
     check_manifest, corpus_relative, regenerate_ignored, sort_by_corpus_key,
@@ -90,27 +92,19 @@ fn holds_a_conditional_directive(parse: &Parse) -> bool {
         .any(|element| element.kind() == SyntaxKind::HASH_IF)
 }
 
-/// The tree whose printing the check-level comparison checks against `src`:
-/// `src` parsed at the version the oracle checks a text at
-/// ([`super::check_level::check`]) and lowered with no declaration dropped
-/// and at least one kept. `None` for a text with no such tree, and for one
-/// that holds a conditional-compilation directive: the oracle checks every
-/// text as a script's project does, which defines symbols (`INTERACTIVE`)
-/// this parse is not given, so the tree need not be of the text checked
-/// (#1586).
-pub fn lower_whole(src: &str) -> Option<ImplFile<DefaultVersion>> {
-    let parse = parse_with_options(
-        src,
-        ParseOptions {
-            file_kind: FileKind::Impl,
-            symbols: &HashSet::new(),
-            lang: LanguageVersion::DEFAULT,
-        },
-    );
-    if holds_a_conditional_directive(&parse) {
-        return None;
-    }
-    let (tree, tally) = lower_parse(&parse).ok()?;
+/// The tree whose printing the check-level comparison checks against `src`,
+/// a text of `kind`: `src` parsed as the oracle reads it
+/// ([`read_as_checked`]: at its version and under its symbols) and lowered
+/// with no declaration dropped and at least one kept. `None` for a text with
+/// no such tree.
+pub fn lower_whole(src: &str, kind: SourceKind) -> Option<ImplFile<DefaultVersion>> {
+    whole_tree(&read_as_checked(src, kind).parse)
+}
+
+/// The tree of the text `parse` is the parse of, if lowering it drops no
+/// declaration and keeps at least one.
+fn whole_tree(parse: &Parse) -> Option<ImplFile<DefaultVersion>> {
+    let (tree, tally) = lower_parse(parse).ok()?;
     (tally.kept > 0 && tally.dropped.is_empty()).then_some(tree)
 }
 
@@ -208,9 +202,27 @@ fn every_corpus_tree_round_trips() {
     );
 }
 
-/// The check-level verdict of the corpus file at `path`, or `None` for a file
-/// outside the population (the module docs define it).
-fn check_level_file(path: &std::path::Path) -> Option<Verdict> {
+/// What the check-level sweep finds of one `.fs` or `.fsx` file.
+struct CheckLevel {
+    /// What the file is checked as.
+    kind: SourceKind,
+    /// Whether the file holds a conditional-compilation directive.
+    conditional: bool,
+    /// Each symbol asked of the oracle to read the file, with its answer
+    /// ([`super::symbols::Reading::asked`]).
+    asked: BTreeMap<String, bool>,
+    /// Whether the file lowers whole.
+    whole: bool,
+    /// The file's verdict, if it is of the population (the module docs
+    /// define it), with how many of its branches the reading printed was
+    /// held to the oracle on, or how the two readings differ
+    /// ([`hold_branches`]).
+    verdict: Option<(Verdict, Result<usize, String>)>,
+}
+
+/// The check-level sweep's findings of the corpus file at `path`, or `None`
+/// for a file that is no `.fs` or `.fsx` file in UTF-8.
+fn check_level_file(path: &std::path::Path) -> Option<CheckLevel> {
     let extension = path.extension().and_then(|e| e.to_str())?;
     let kind = match extension.to_ascii_lowercase().as_str() {
         "fs" => SourceKind::File,
@@ -222,38 +234,69 @@ fn check_level_file(path: &std::path::Path) -> Option<Verdict> {
         Err(err) if err.is_non_utf8() => return None,
         Err(err) => panic!("{err}"),
     };
-    let tree = lower_whole(&src)?;
-    let Check::Clean(original) = check(&src, kind) else {
-        return None;
-    };
-    Some(compare(&original, &check(&print_impl_file(&tree), kind)))
+    let reading = read_as_checked(&src, kind);
+    let tree = whole_tree(&reading.parse);
+    let verdict = tree.as_ref().and_then(|tree| {
+        let Check::Clean(original) = check(&src, kind) else {
+            return None;
+        };
+        Some((
+            compare(&original, &check(&print_impl_file(tree), kind)),
+            hold_branches(&src, kind, &reading),
+        ))
+    });
+    Some(CheckLevel {
+        kind,
+        conditional: holds_a_conditional_directive(&reading.parse),
+        asked: reading.asked,
+        whole: tree.is_some(),
+        verdict,
+    })
 }
 
-/// A file with a conditional-compilation directive is outside the population,
-/// whichever branch each reader takes; the same words in a string are no
-/// directive.
+/// A file with a conditional-compilation directive is of the population, as
+/// a `.fs` file and as a `.fsx` one, whichever branch the oracle takes, and
+/// its reading is held to the oracle on each branch: the text of #1586, and
+/// its like for a symbol the oracle does not define.
 #[test]
-fn a_file_with_a_conditional_directive_has_no_check_level_verdict() {
+fn a_file_with_a_conditional_directive_has_a_check_level_verdict() {
     let directory = tempfile::tempdir().expect("a temporary directory");
-    let verdict = |name: &str, text: &str| {
+    let grade = |name: &str, text: &str| {
         let path = directory.path().join(name);
         std::fs::write(&path, text).expect("write the file");
-        check_level_file(&path).map(|verdict| verdict.to_string())
+        let found = check_level_file(&path).expect("a source file");
+        let (verdict, held) = found.verdict.expect("a file of the population");
+        (found.conditional, verdict.to_string(), held)
     };
-    assert_eq!(verdict("Plain.fs", "let x = 1\n").as_deref(), Some("same"));
     assert_eq!(
-        verdict("Quoted.fs", "let x = \"\"\"\n#if INTERACTIVE\n\"\"\"\n").as_deref(),
-        Some("same")
+        grade("Plain.fs", "let x = 1\n"),
+        (false, "same".to_owned(), Ok(0))
     );
-    for text in [
-        "#if INTERACTIVE\nlet x = 1\n#else\nlet x = \"one\"\n#endif\n",
-        "#if COMPILED\nlet x = 1\n#else\nlet x = \"one\"\n#endif\n",
-        "let x = 1\n#if UNDEFINED\nlet y = 2\n#endif\n",
+    for (text, branches) in [
+        (
+            "#if INTERACTIVE\nlet x = 1\n#else\nlet x = \"one\"\n#endif\n",
+            2,
+        ),
+        (
+            "#if COMPILED\nlet x = 1\n#else\nlet x = \"one\"\n#endif\n",
+            2,
+        ),
+        ("let x = 1\n#if UNDEFINED\nlet y = 2\n#endif\n", 1),
     ] {
-        assert_eq!(verdict("Conditional.fs", text), None, "{text}");
-        assert_eq!(verdict("Conditional.fsx", text), None, "{text}");
+        for name in ["Conditional.fs", "Conditional.fsx"] {
+            assert_eq!(
+                grade(name, text),
+                (true, "same".to_owned(), Ok(branches)),
+                "{name}: {text}"
+            );
+        }
     }
 }
+
+/// The symbols FCS defines where it checks a corpus file, of those the
+/// corpus's directives read: its answers, pinned, so that a file comes to be
+/// read on another branch only with a change here.
+const ORACLE_DEFINED: [&str; 1] = ["INTERACTIVE"];
 
 #[test]
 #[ignore = "full-corpus check-level differential (~1.5 min); run with --ignored under nix develop"]
@@ -263,13 +306,23 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
         .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
     sort_by_corpus_key(&root, &mut files);
 
-    let verdicts = par_map(files.len(), |i| check_level_file(&files[i]));
+    let found = par_map(files.len(), |i| check_level_file(&files[i]));
 
-    let entries: Vec<(String, String)> = files
-        .iter()
-        .zip(verdicts)
-        .filter_map(|(path, verdict)| Some((corpus_relative(&root, path), verdict?.to_string())))
-        .collect();
+    let mut entries: Vec<(String, String)> = Vec::new();
+    let mut misread: Vec<String> = Vec::new();
+    let mut held = 0;
+    for (path, found) in files.iter().zip(&found) {
+        let Some((verdict, branches)) = found.as_ref().and_then(|found| found.verdict.as_ref())
+        else {
+            continue;
+        };
+        let key = corpus_relative(&root, path);
+        match branches {
+            Ok(branches) => held += branches,
+            Err(why) => misread.push(format!("{key}: {why}")),
+        }
+        entries.push((key, verdict.to_string()));
+    }
     let mut census: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, verdict) in &entries {
         *census.entry(verdict).or_default() += 1;
@@ -284,6 +337,67 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
     for (verdict, n) in &ranked {
         eprintln!("  {n:>6}  {verdict}");
     }
+
+    let conditional: Vec<&CheckLevel> = found
+        .iter()
+        .flatten()
+        .filter(|found| found.conditional)
+        .collect();
+    let whole = conditional.iter().filter(|found| found.whole).count();
+    let graded = conditional
+        .iter()
+        .filter(|found| found.verdict.is_some())
+        .count();
+    let on_a_defined_symbol = conditional
+        .iter()
+        .filter(|found| found.verdict.is_some() && found.asked.values().any(|&defined| defined))
+        .count();
+    // Each answer of the oracle's, by the kind of file it was asked for.
+    let answers: BTreeSet<(SourceKind, &str, bool)> = found
+        .iter()
+        .flatten()
+        .flat_map(|found| {
+            found
+                .asked
+                .iter()
+                .map(|(symbol, &defined)| (found.kind, symbol.as_str(), defined))
+        })
+        .collect();
+    let symbols: BTreeSet<&str> = answers.iter().map(|&(_, symbol, _)| symbol).collect();
+    let defined: BTreeSet<&str> = answers
+        .iter()
+        .filter(|&&(_, _, defined)| defined)
+        .map(|&(_, symbol, _)| symbol)
+        .collect();
+    eprintln!(
+        "{} files hold a conditional directive | {whole} of them lower whole | {graded} of those \
+         check with no error, {on_a_defined_symbol} of them read under a symbol the oracle defines",
+        conditional.len()
+    );
+    eprintln!(
+        "the corpus's directives read {} symbols, of which the oracle defines {defined:?} | \
+         {} answers asked of it, two checks each | {held} branches held to it, a check each",
+        symbols.len(),
+        answers.len()
+    );
+    assert!(
+        misread.is_empty(),
+        "the oracle does not read {} files as they are lowered:\n{}",
+        misread.len(),
+        misread.join("\n")
+    );
+    assert!(
+        graded > 0,
+        "no file with a conditional directive has a verdict"
+    );
+    assert!(
+        held > 0,
+        "no branch of a file with a verdict was held to the oracle"
+    );
+    assert!(
+        defined.iter().eq(&ORACLE_DEFINED),
+        "of the symbols the corpus's directives read FCS defines {defined:?}, not {ORACLE_DEFINED:?}"
+    );
 
     let manifest = Manifest::from_keyed(entries).unwrap_or_else(|e| panic!("manifest entry: {e}"));
     check_manifest(
