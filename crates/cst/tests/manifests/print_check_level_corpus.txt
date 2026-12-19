@@ -5,7 +5,7 @@ src/Compiler/Service/ServiceConstants.fs	same
 src/Compiler/Utilities/RidHelpers.fs	same
 src/Compiler/Utilities/XmlAdapters.fs	same
 src/Compiler/Utilities/ildiag.fs	differ uses definitions binders exprs calls
-src/Compiler/Utilities/rational.fs	printing-errors FS0001
+src/Compiler/Utilities/rational.fs	differ exprs
 src/Microsoft.FSharp.Compiler/Program.fs	same
 tests/EndToEndBuildTests/BasicProvider/BasicProvider.Tests/Program.fs	same
 tests/EndToEndBuildTests/ComboProvider/ComboProvider.Tests/Program.fs	same
@@ -280,7 +280,7 @@ tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/CodeGenR
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_constPattern01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/E_namedLiberal01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/MatchFailureExn01.fs	differ uses binders
-tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture01.fs	printing-errors FS0001
+tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/ValueCapture01.fs	differ uses definitions binders calls
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/W_BindCapitalIdent.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns01.fs	same
 tests/FSharp.Compiler.ComponentTests/Conformance/PatternMatching/Simple/simplePatterns02.fs	same
@@ -872,7 +872,7 @@ tests/service/data/SyntaxTree/OperatorName/CustomOperatorDefinition.fs	same
 tests/service/data/SyntaxTree/OperatorName/InfixOperation.fs	same
 tests/service/data/SyntaxTree/OperatorName/NameofOperator.fs	same
 tests/service/data/SyntaxTree/OperatorName/OperatorAsFunction.fs	same
-tests/service/data/SyntaxTree/OperatorName/PrefixOperation.fs	differ warnings(-FS0020,+FS0193) uses binders exprs calls
+tests/service/data/SyntaxTree/OperatorName/PrefixOperation.fs	same
 tests/service/data/SyntaxTree/Pattern/And 01.fs	same
 tests/service/data/SyntaxTree/Pattern/And 02.fs	same
 tests/service/data/SyntaxTree/Pattern/And 03.fs	same
