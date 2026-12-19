@@ -522,6 +522,13 @@ there is recorded but not re-`stat`ed on every validation. Re-checking all of
 them would cost about 800 file-system calls per evaluation (the cold
 `didOpen E` row above).
 
+For the SDK root the axiom says more: a version directory holds what the SDK
+of that name shipped. Layout is checked (which directory's files a build
+runs, `sdk_resolver::runs_its_own_files`); content (`deps.json`,
+`runtimeconfig.json`, PE images and their metadata) is trusted, and content
+that is not the SDK's is a non-claim, as the user's environment is (#1304,
+#1436).
+
 The axiom covers existing versions only. Installing a package, or adding an
 SDK or targeting-pack version, changes which versions exist without touching
 any existing file. SDK resolution (`sdk_resolver::host_sdk_versions`)
