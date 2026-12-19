@@ -136,6 +136,7 @@ crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
 crates/lsp/src/restore/shadow.rs	pending	3
 crates/lsp/src/sdk_discovery/tests.rs	pending	3
+crates/lsp/src/sdk_host/asker.rs	not-applicable	exhausts what a stand-in file system says each path on the precheck's walk names (the library, and each global.json slot from a working directory one, two or four levels deep, each absent, a regular file or something else: 279 layouts), each held to the first-existing-global.json rule; the precheck reads only those answers, never a name's spelling, so no hostile value applies, and what a real FIFO or link answers is tests/all/sdk_host_crosscheck.rs's
 crates/lsp/src/sdk_host/serve/tests.rs	not-applicable	an in-memory codec: its generators are paths and field bytes (short and arbitrary, or at the path limit's edge), recorded answers and reasons of any length, cuts and extensions, and arbitrary byte strings, graded against the encoders that produce them and HostfxrPath::parse; no name, file, environment or process boundary is crossed
 crates/lsp/src/sdk_host/tests.rs	draws	hostfxr_listing_names=name
 crates/lsp/src/semantic.rs	pending	3

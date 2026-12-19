@@ -295,4 +295,64 @@ mod tests {
             "one past the first found is never opened"
         );
     }
+
+    /// Every layout of the walk up from a working directory at each depth
+    /// (`/`, `/w`, `/w/a/b`: one, two and four `global.json` slots, each
+    /// absent, regular or something else), with the library absent, regular
+    /// or something else: hostfxr is asked exactly where the library is a
+    /// regular file and the first slot, nearest first, that is not absent is
+    /// regular, or there is none. The walks are spelled out here, so the
+    /// root's slot is graded on its own.
+    #[test]
+    fn may_ask_is_the_first_existing_global_json_on_every_layout() {
+        let kinds = || {
+            [
+                Named::Absent,
+                Named::Regular,
+                Named::Other("FIFO".to_owned()),
+            ]
+        };
+        let walks: [(&str, &[&str]); 3] = [
+            ("/", &["/global.json"]),
+            ("/w", &["/w/global.json", "/global.json"]),
+            (
+                "/w/a/b",
+                &[
+                    "/w/a/b/global.json",
+                    "/w/a/global.json",
+                    "/w/global.json",
+                    "/global.json",
+                ],
+            ),
+        ];
+        let mut cases = 0;
+        for (working_dir, slots) in walks {
+            for library in kinds() {
+                for layout in 0..3usize.pow(slots.len() as u32) {
+                    let states: Vec<Named> = (0..slots.len())
+                        .map(|i| kinds()[layout / 3usize.pow(i as u32) % 3].clone())
+                        .collect();
+                    let mut entries: HashMap<PathBuf, Named> = slots
+                        .iter()
+                        .zip(&states)
+                        .map(|(slot, state)| (PathBuf::from(slot), state.clone()))
+                        .collect();
+                    entries.insert(PathBuf::from("/r/libhostfxr"), library.clone());
+                    let named = |path: &Path| entries.get(path).cloned().unwrap_or(Named::Absent);
+                    let expected = library == Named::Regular
+                        && states
+                            .iter()
+                            .find(|state| **state != Named::Absent)
+                            .is_none_or(|first| *first == Named::Regular);
+                    assert_eq!(
+                        may_ask(named, Path::new("/r/libhostfxr"), Path::new(working_dir)).is_ok(),
+                        expected,
+                        "from {working_dir}, library {library:?}, slots {states:?}"
+                    );
+                    cases += 1;
+                }
+            }
+        }
+        assert_eq!(cases, 3 * (3 + 9 + 81));
+    }
 }
