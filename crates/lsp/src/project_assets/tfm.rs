@@ -142,13 +142,6 @@ mod tests {
         assert_eq!(long_to_short(".NETCoreApp,Version=v1.0"), "netcoreapp1.0");
         // The last major below the cutoff.
         assert_eq!(long_to_short(".NETCoreApp,Version=v4.0"), "netcoreapp4.0");
-        // A major past the cutoff whose minor is no `u32` is not read as a
-        // version of the unified line.
-        assert_eq!(long_to_short(".NETCoreApp,Version=v5.x"), "netcoreapp5.x");
-        assert_eq!(
-            long_to_short(".NETCoreApp,Version=v5.4294967296"),
-            "netcoreapp5.4294967296"
-        );
     }
 
     #[test]
@@ -156,19 +149,13 @@ mod tests {
         assert_eq!(long_to_short(".NETCoreApp,Version=v5.0"), "net5.0");
         assert_eq!(long_to_short(".NETCoreApp,Version=v8.0"), "net8.0");
         assert_eq!(long_to_short(".NETCoreApp,Version=v10.0"), "net10.0");
+        // The largest minor a version component holds (`System.Version`'s
+        // are `int`s), and a nonzero minor, kept whole.
         assert_eq!(
-            long_to_short(".NETCoreApp,Version=v5.4294967295"),
-            "net5.4294967295"
+            long_to_short(".NETCoreApp,Version=v5.2147483647"),
+            "net5.2147483647"
         );
-        // The version is kept whole, a nonzero minor and a third part included.
         assert_eq!(long_to_short(".NETCoreApp,Version=v8.1"), "net8.1");
-        assert_eq!(long_to_short(".NETCoreApp,Version=v6.0.1"), "net6.0.1");
-        // Only the first two parts decide the prefix: a third that is no
-        // `u32` does not.
-        assert_eq!(
-            long_to_short(".NETCoreApp,Version=v6.0.4294967296"),
-            "net6.0.4294967296"
-        );
     }
 
     #[test]
@@ -339,12 +326,35 @@ mod tests {
         assert_eq!(platform_family("wíndows"), "w");
     }
 
-    /// A reading of the long-form moniker table, written apart from
-    /// [`long_to_short`]: the moniker is `<name>,Version=v<tail>` for one
-    /// modelled name, and a tail holding a comma carries a clause that is not
-    /// modelled.
-    fn model_long_to_short(moniker: &str) -> String {
-        let unchanged = moniker.to_string();
+    /// The components of a version as NuGet writes one
+    /// (`System.Version.ToString()`): `parts` of them, each the canonical
+    /// decimal of an `int` (no sign, no leading zero), joined by dots.
+    fn version_parts(tail: &str, parts: std::ops::RangeInclusive<usize>) -> Option<Vec<u32>> {
+        let components: Vec<&str> = tail.split('.').collect();
+        if !parts.contains(&components.len()) {
+            return None;
+        }
+        components
+            .into_iter()
+            .map(|c| {
+                let canonical = !c.is_empty()
+                    && c.bytes().all(|b| b.is_ascii_digit())
+                    && (c == "0" || !c.starts_with('0'));
+                let value = c.parse::<i32>().ok().and_then(|v| u32::try_from(v).ok());
+                value.filter(|_| canonical)
+            })
+            .collect()
+    }
+
+    /// A reading of [`long_to_short`]'s documented table, written apart from
+    /// it: the moniker is `<name>,Version=v<tail>` for one modelled name; a
+    /// tail holding a comma carries a clause that is not modelled, and passes
+    /// through, as does any other name. `None` where the moniker names a
+    /// modelled family but its version is not one NuGet writes (`v4x5`,
+    /// `v5.07`, `v6.0.1` for `.NETCoreApp`): the table says nothing of those,
+    /// so neither does this reading.
+    fn model_long_to_short(moniker: &str) -> Option<String> {
+        let unchanged = Some(moniker.to_string());
         let Some((name, tail)) = moniker.split_once(",Version=v") else {
             return unchanged;
         };
@@ -352,23 +362,21 @@ mod tests {
             return unchanged;
         }
         match name {
-            ".NETStandard" => format!("netstandard{tail}"),
+            ".NETStandard" => {
+                version_parts(tail, 2..=2)?;
+                Some(format!("netstandard{tail}"))
+            }
             ".NETCoreApp" => {
-                let mut parts = tail.split('.');
-                let major = parts.next().and_then(|p| p.parse::<u32>().ok());
-                let minor = parts.next().and_then(|p| p.parse::<u32>().ok());
-                match (major, minor) {
-                    (Some(major), Some(_)) if major >= 5 => format!("net{tail}"),
-                    _ => format!("netcoreapp{tail}"),
+                let parts = version_parts(tail, 2..=2)?;
+                if parts[0] >= 5 {
+                    Some(format!("net{tail}"))
+                } else {
+                    Some(format!("netcoreapp{tail}"))
                 }
             }
             ".NETFramework" => {
-                let digits: String = tail.chars().filter(char::is_ascii_digit).collect();
-                if digits.is_empty() {
-                    unchanged
-                } else {
-                    format!("net{digits}")
-                }
+                version_parts(tail, 2..=3)?;
+                Some(format!("net{}", tail.replace('.', "")))
             }
             _ => unchanged,
         }
@@ -404,11 +412,11 @@ mod tests {
 
     /// The pieces a version tail is made of: digit runs on each side of the
     /// `.NETCoreApp` cutoff, of two digits, with a leading zero or either
-    /// sign, at and past `u32::MAX`, a digit outside ASCII, and a whole
-    /// version of two parts (so three pieces make a version of three); the
-    /// separators a version and a secondary clause use; a clause in either
-    /// case; a letter that is a hex digit and one that is not, a hyphen and a
-    /// letter outside ASCII.
+    /// sign, at and past `i32::MAX` and `u32::MAX`, a digit outside ASCII,
+    /// and a whole version of two parts (so three pieces make a version of
+    /// three); the separators a version and a secondary clause use; a clause
+    /// in either case; a letter that is a hex digit and one that is not, a
+    /// hyphen and a letter outside ASCII.
     const PIECES: &[&str] = &[
         "0",
         "4",
@@ -417,6 +425,8 @@ mod tests {
         "07",
         "+5",
         "-5",
+        "2147483647",
+        "2147483648",
         "4294967295",
         "4294967296",
         "\u{662}",
@@ -445,6 +455,9 @@ mod tests {
         tails
     }
 
+    /// On every moniker of the grid the table says something of,
+    /// [`long_to_short`] answers what it says; the grid's other monikers (a
+    /// modelled family with a version NuGet does not write) are not graded.
     #[test]
     fn long_to_short_agrees_with_the_table_on_every_moniker_of_the_grid() {
         let tails = tails();
@@ -453,7 +466,9 @@ mod tests {
             for separator in SEPARATORS {
                 for tail in &tails {
                     let moniker = format!("{name}{separator}{tail}");
-                    let expected = model_long_to_short(&moniker);
+                    let Some(expected) = model_long_to_short(&moniker) else {
+                        continue;
+                    };
                     assert_eq!(long_to_short(&moniker), expected, "{moniker:?}");
                     converted += usize::from(expected != moniker);
                 }
@@ -461,6 +476,29 @@ mod tests {
             // Each modelled family converts on the grid, so the agreement is
             // not only over inputs that pass through.
             assert_eq!(converted > 0, modelled, "{name:?}: {converted}");
+        }
+    }
+
+    #[test]
+    fn version_parts_reads_only_versions_nuget_writes() {
+        assert_eq!(version_parts("4.7.2", 2..=3), Some(vec![4, 7, 2]));
+        assert_eq!(
+            version_parts("0.2147483647", 2..=2),
+            Some(vec![0, 2147483647])
+        );
+        for tail in [
+            "4",
+            "4.7.2",
+            "4.",
+            ".7",
+            "4x.5",
+            "4.07",
+            "+4.0",
+            "-4.0",
+            "4.2147483648",
+            "\u{662}.0",
+        ] {
+            assert_eq!(version_parts(tail, 2..=2), None, "{tail:?}");
         }
     }
 
