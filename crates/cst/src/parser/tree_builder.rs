@@ -307,14 +307,32 @@ mod tests {
         });
     }
 
-    /// The replay takes two wraps from one checkpoint, and they nest: two
-    /// wraps around the token are two levels of nodes.
+    /// The replay takes two wraps from one checkpoint, and they nest around
+    /// the token: two levels of nodes, each the only child of the one above.
     #[test]
     fn two_wraps_from_one_checkpoint_nest() {
         let ops = [Op::Checkpoint, Op::Token(1), Op::StartAt(1), Op::StartAt(1)];
-        let (b, _) = replay(&ops);
+        let (b, start) = replay(&ops);
         assert_eq!(b.open.len(), 2, "both wraps are open");
         assert_eq!(b.height_if_closed_now(), 2);
+        let only_child = |node: &SyntaxNode| {
+            let children: Vec<_> = node.children_with_tokens().collect();
+            assert_eq!(children.len(), 1, "{node:?} has one child");
+            children.into_iter().next().expect("one child")
+        };
+        let root = close(b, start);
+        let outer = only_child(&root).into_node().expect("the outer wrap");
+        let inner = only_child(&outer).into_node().expect("the inner wrap");
+        let token = only_child(&inner).into_token().expect("the token");
+        assert_eq!(
+            [outer.kind(), inner.kind(), token.kind()],
+            [
+                SyntaxKind::APP_EXPR,
+                SyntaxKind::APP_EXPR,
+                SyntaxKind::IDENT_TOK
+            ]
+        );
+        assert_eq!(token.text(), "a");
         check(&ops);
     }
 
