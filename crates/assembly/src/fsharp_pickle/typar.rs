@@ -106,7 +106,7 @@ mod tests {
         PhaseOneState::with_capacities(r, 0, ntypars, 0)
     }
 
-    /// The fixtures' body: `T`, at `src.fs` (1, 0) to (2, 1), with the
+    /// The fixtures' body: `T`, at `src.fs` (1, 3) to (2, 4), with the
     /// given flags and constraints and no attributes or doc lines. The
     /// strings table is [`fixture_strings`].
     fn fixture_body(flags: i64, constraints: Vec<FSharpTyparConstraint>) -> PickledTyparSpecData {
@@ -115,8 +115,8 @@ mod tests {
                 name: "T".to_string(),
                 range: PickledRange {
                     file: 0,
-                    start: PickledPos { line: 1, column: 0 },
-                    end: PickledPos { line: 2, column: 1 },
+                    start: PickledPos { line: 1, column: 3 },
+                    end: PickledPos { line: 2, column: 4 },
                 },
             },
             attribs: vec![],
@@ -135,15 +135,15 @@ mod tests {
     #[test]
     fn ident_round_trip() {
         // u_string idx 1 = "T", u_range with file idx 0 = "src.fs",
-        // start = (1, 0), end = (2, 1).
+        // start = (1, 3), end = (2, 4).
         let strings = fixture_strings();
         let bytes = vec![
             1u8, // name idx 1 = "T"
             0u8, // file idx 0 = "src.fs"
             1u8, // start_line
-            0u8, // start_col
+            3u8, // start_col
             2u8, // end_line
-            1u8, // end_col
+            4u8, // end_col
         ];
         let mut r = PickleReader::new(&bytes);
         let pubpaths: &[Vec<u32>] = &[];
@@ -153,9 +153,9 @@ mod tests {
         assert!(r.is_eof());
     }
 
-    /// The fixtures' identifier: name index 1, file index 0, (1, 0) to
-    /// (2, 1).
-    const FIXTURE_IDENT: [u8; 6] = [1, 0, 1, 0, 2, 1];
+    /// The fixtures' identifier: name index 1, file index 0, (1, 3) to
+    /// (2, 4).
+    const FIXTURE_IDENT: [u8; 6] = [1, 0, 1, 3, 2, 4];
 
     #[test]
     fn tyar_spec_data_minimal_round_trip() {
@@ -183,17 +183,47 @@ mod tests {
             1u8, // u_tyar_constraints primary list len 1
             0u8, // constraint tag = CoercesTo
             1u8, // u_ty tag = AppSimple
-            1u8, // simpletyp idx 1
+            2u8, // simpletyp idx 2, which differs from the u_ty tag
             0u8, // u_xmldoc array len 0
         ]);
         let mut s = make_state(&bytes, &strings);
         let data = read_tyar_spec_data(&mut s).unwrap();
         let coerces_to = FSharpTyparConstraint::CoercesTo(PickledType::AppSimple {
-            simpletyp_index: 1,
+            simpletyp_index: 2,
             nullness: Nullness::Ambivalent,
         });
         assert_eq!(data, fixture_body(0x0000_0002_0000_0001, vec![coerces_to]));
         assert!(s.reader.is_eof());
+    }
+
+    /// A body's constraints are the primary stream's, then the B stream's
+    /// tail, in that order.
+    #[test]
+    fn tyar_spec_data_appends_the_b_stream_constraints() {
+        let strings = fixture_strings();
+        let mut bytes = FIXTURE_IDENT.to_vec(); // u_ident: name + range
+        bytes.extend([
+            0u8, // u_attribs list len 0
+            0u8, 0u8,  // flags = 0
+            1u8,  // u_tyar_constraints primary list len 1
+            10u8, // constraint tag = SupportsComparison
+            0u8,  // u_xmldoc array len 0
+        ]);
+        let b = [
+            1u8, // u_tyar_constraints B list len 1
+            2u8, // B constraint tag = AllowsRefStruct
+        ];
+        let mut r = PickleReader::new_dual(&bytes, Some(&b));
+        r.attach_tables(&strings, &[]);
+        let mut s = PhaseOneState::with_capacities(r, 0, 0, 0);
+        let data = read_tyar_spec_data(&mut s).unwrap();
+        let constraints = vec![
+            FSharpTyparConstraint::SupportsComparison,
+            FSharpTyparConstraint::AllowsRefStruct,
+        ];
+        assert_eq!(data, fixture_body(0, constraints));
+        assert!(s.reader.is_eof());
+        assert_eq!(s.reader.b_remaining(), 0);
     }
 
     #[test]
@@ -281,8 +311,9 @@ mod tests {
     const TYPARS: u32 = 0x82;
 
     /// The entity and val tables' lengths, which only an attribute's class
-    /// and constructor stamps index.
-    const TYCONS: u32 = 2;
+    /// and constructor stamps index; different, so a stamp checked against
+    /// the wrong table is seen.
+    const TYCONS: u32 = 3;
     const VALS: u32 = 2;
 
     /// A compressed integer as the pickle writes it, or a first byte from
@@ -294,14 +325,24 @@ mod tests {
     }
 
     /// Integers from each side of both tables' ends and of the compressed
-    /// integer's one-, two- and five-byte forms, and the two ends of its
-    /// reserved first bytes.
+    /// integer's one-, two- and five-byte forms, a five-byte one whose four
+    /// bytes differ, and the two ends of the reserved first bytes.
     fn ints() -> Vec<Int> {
-        [0, 0x7F, 0x80, STRINGS, TYPARS, 0x3FFF, 0x4000, u32::MAX]
-            .map(Int::Of)
-            .into_iter()
-            .chain([Int::Reserved(0xC0), Int::Reserved(0xFE)])
-            .collect()
+        [
+            0,
+            0x7F,
+            0x80,
+            STRINGS,
+            TYPARS,
+            0x3FFF,
+            0x4000,
+            0x1234_5678,
+            u32::MAX,
+        ]
+        .map(Int::Of)
+        .into_iter()
+        .chain([Int::Reserved(0xC0), Int::Reserved(0xFE)])
+        .collect()
     }
 
     /// A list's length prefix: the count of the items that follow, or a
@@ -793,7 +834,7 @@ mod tests {
             attribs: (
                 Count::Exact,
                 vec![Attrib::Of {
-                    class: 1,
+                    class: 2,
                     ctor: 1,
                     applied: true,
                 }],
@@ -943,26 +984,72 @@ mod tests {
         Enc::new(&[]).data(w).expect("a valid body")
     }
 
-    /// `u_tyar_spec` on every stamp of [`ints`] and every body of
-    /// [`bodies`], from a typar table that is empty, that holds a body in
-    /// its first or last slot, or that already holds the stamp's slot
-    /// with the same body or the other one.
+    /// [`base_data`] with one read set to another valid value: the name,
+    /// each range read, the attribute, the flags, the constraint and the
+    /// doc line. Each decodes to a body that differs from the base's in
+    /// that read alone.
+    fn variants() -> Vec<DataWire> {
+        let mut out = vec![DataWire {
+            name: Int::Of(0),
+            ..base_data()
+        }];
+        for i in 0..5 {
+            let mut w = base_data();
+            w.range[i] = Int::Of(0x7F);
+            out.push(w);
+        }
+        let attrib = Attrib::Of {
+            class: 2,
+            ctor: 1,
+            applied: false,
+        };
+        out.extend([
+            DataWire {
+                attribs: (Count::Exact, vec![attrib]),
+                ..base_data()
+            },
+            bodies()[1].clone(),
+            DataWire {
+                constraints: (Count::Exact, vec![11]),
+                ..base_data()
+            },
+            DataWire {
+                xmldoc: (Count::Exact, vec![Int::Of(0)]),
+                ..base_data()
+            },
+        ]);
+        let base = decoded(&base_data());
+        for w in &out {
+            assert_ne!(decoded(w), base, "{w:?} differs from the base body");
+        }
+        out
+    }
+
+    /// `u_tyar_spec` on every stamp of [`ints`] with [`base_data`], the
+    /// refused body of [`bodies`] and each of [`variants`], from a typar
+    /// table that is empty, that holds a body in its first or last slot,
+    /// or that already holds the stamp's slot with the base body or any
+    /// variant, so a re-declaration that differs in any one read is a
+    /// conflict.
     #[test]
     fn every_declaration_matches_the_model() {
-        let [base, other, _] = bodies();
-        let (base, other) = (decoded(&base), decoded(&other));
+        let [base, _, refused] = bodies();
+        let held: Vec<PickledTyparSpecData> = std::iter::once(base.clone())
+            .chain(variants())
+            .map(|w| decoded(&w))
+            .collect();
+        let wires: Vec<DataWire> = [base, refused].into_iter().chain(variants()).collect();
         for index in ints() {
-            for data in bodies() {
+            for data in &wires {
                 let mut tables = vec![
                     vec![],
-                    vec![(0, base.clone())],
-                    vec![(TYPARS - 1, other.clone())],
+                    vec![(0, held[0].clone())],
+                    vec![(TYPARS - 1, held[1].clone())],
                 ];
                 if let Int::Of(i) = index
                     && i < TYPARS
                 {
-                    tables.push(vec![(i, base.clone())]);
-                    tables.push(vec![(i, other.clone())]);
+                    tables.extend(held.iter().map(|h| vec![(i, h.clone())]));
                 }
                 for linked in tables {
                     let w = SpecWire {
@@ -987,7 +1074,7 @@ mod tests {
     #[test]
     fn every_declaration_list_matches_the_model() {
         let [base, other, refused] = bodies();
-        let stamps = [0, 0x7F, 0x80, TYPARS - 1, TYPARS]
+        let stamps = [0, 0x7F, 0x80, TYPARS - 1, TYPARS, 0x3FFF, 0x4000]
             .map(Int::Of)
             .into_iter()
             .chain([Int::Reserved(0xC0)])
