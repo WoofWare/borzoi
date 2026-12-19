@@ -21,6 +21,7 @@ disallowed-methods = [
     { path = "std::process::Command::spawn", reason = "launch through borzoi_spawn (borzoi::spawn in the LSP) — see clippy.toml" },
     { path = "std::process::Command::status", reason = "launch through borzoi_spawn (borzoi::spawn in the LSP) — see clippy.toml" },
     { path = "std::process::Command::output", reason = "launch through borzoi_spawn (borzoi::spawn in the LSP) — see clippy.toml" },
+    { path = "std::io::pipe", reason = "a pipe made while another thread spawns can leak into that child; make it inside borzoi_spawn::without_spawns — see clippy.toml" },
     { path = "std::panic::set_hook", reason = "the panic hook is process-global; use borzoi_oracle_harness::panic_silence — see clippy.toml" },
     { path = "std::panic::take_hook", reason = "the panic hook is process-global; use borzoi_oracle_harness::panic_silence — see clippy.toml" },
     # Observing the file system: every read, probe and listing an evaluation
