@@ -3051,12 +3051,16 @@ type AttrDeclTemplate = fn(&str) -> String;
 /// symbol-use stream.
 ///
 /// Every declaration is in-file and every attribute type is project-declared, so
-/// a cell is graded on declaration ranges and needs no reference set. That is
-/// deliberate: threading an exclusive reference set would make each cell's
-/// verdict depend on which DLLs the ref pack happens to hold, and the question
-/// here is not which assembly an attribute came from — it is *how many answers
-/// the oracle reports at the written name's range*, which is a property of the
-/// shape alone.
+/// a cell is graded on declaration ranges: the question here is not which
+/// assembly an attribute came from, it is *how many answers the oracle reports
+/// at the written name's range*. Each cell is still read over a reference set
+/// ([`write_restored_project`]), and the same one on both sides, because an
+/// in-file answer is also a claim that no reference supplies an earlier
+/// candidate: F# tries `MarkAttribute` before `Mark`, so a referenced
+/// `MarkAttribute`, or one an `[<AutoOpen>]` module of a reference brings into
+/// scope, would take `[<Mark>]` from an in-file `Mark`. A commit over
+/// references the LSP never read rests on nothing, and an oracle that reads
+/// other references than ours grades something else.
 ///
 /// The axes are the ones that make a range crowded, since that is the shape the
 /// attribute-specific oracle cannot express:
@@ -3189,6 +3193,106 @@ struct AttrCellOutcome {
     fcs: Vec<FileUses>,
 }
 
+/// The FSharp.Core package a restored fixture ([`write_restored_project`])
+/// references: a version the devshell vendors in `$NUGET_PACKAGES`.
+const RESTORED_FSHARP_CORE_VERSION: &str = "10.1.204";
+
+/// The target framework a restored fixture ([`write_restored_project`]) declares,
+/// whose reference pack the devshell's `$DOTNET_ROOT` holds.
+const RESTORED_TFM: &str = "net10.0";
+
+/// A single-file project at `dir` compiling `A.fs`, declaring
+/// [`RESTORED_TFM`], with a restore output that resolves.
+///
+/// The `obj/project.assets.json` names the `Microsoft.NETCore.App` framework,
+/// which resolves to `$DOTNET_ROOT`'s reference pack, and FSharp.Core
+/// [`RESTORED_FSHARP_CORE_VERSION`] from `$NUGET_PACKAGES`. Both are read where
+/// they already lie, so no cell restores anything. The LSP builds the project's
+/// env from exactly those DLLs, and the loader hands the same list to FCS as
+/// its whole reference set ([`LoadedProject::fcs_extra_refs`]), so the two
+/// sides read one set; [`assert_references_resolved`] checks it did resolve.
+fn write_restored_project(dir: &Path) -> PathBuf {
+    let project = dir.join("AttrCell.fsproj");
+    write(
+        &project,
+        &format!(
+            "<Project>\n  <PropertyGroup>\n    <TargetFramework>{RESTORED_TFM}</TargetFramework>\n  \
+             </PropertyGroup>\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n  </ItemGroup>\n\
+             </Project>\n"
+        ),
+    );
+    let packages = std::env::var_os("NUGET_PACKAGES")
+        .map(PathBuf::from)
+        .expect("NUGET_PACKAGES unset (run under `nix develop`, which vendors FSharp.Core there)");
+    let fsharp_core = format!("FSharp.Core/{RESTORED_FSHARP_CORE_VERSION}");
+    let fsharp_core_dll = "lib/netstandard2.1/FSharp.Core.dll";
+    let fsharp_core_dir = format!("fsharp.core/{RESTORED_FSHARP_CORE_VERSION}");
+    assert!(
+        packages
+            .join(&fsharp_core_dir)
+            .join(fsharp_core_dll)
+            .is_file(),
+        "{} holds no {fsharp_core_dir}/{fsharp_core_dll}",
+        packages.display()
+    );
+    write(
+        &dir.join("obj").join("project.assets.json"),
+        &serde_json::to_string_pretty(&serde_json::json!({
+            "version": 3,
+            "targets": {
+                RESTORED_TFM: {
+                    fsharp_core.as_str(): {
+                        "type": "package",
+                        "compile": { fsharp_core_dll: {} }
+                    }
+                }
+            },
+            "libraries": {
+                fsharp_core.as_str(): { "type": "package", "path": fsharp_core_dir }
+            },
+            "packageFolders": { packages.to_str().expect("utf-8 NUGET_PACKAGES"): {} },
+            "project": {
+                "frameworks": {
+                    RESTORED_TFM: { "frameworkReferences": { "Microsoft.NETCore.App": {} } }
+                }
+            }
+        }))
+        .expect("assets json"),
+    );
+    project
+}
+
+/// That `loaded`, a project [`write_restored_project`] wrote, was loaded over a
+/// resolved reference set both sides read: the assets file resolved to the
+/// framework pack and FSharp.Core, the env built from it is complete (it can
+/// name every assembly it holds), and the list it was built from, which the
+/// oracle is handed as its whole set (`exclusiveRefs`), holds both.
+fn assert_references_resolved(loaded: &LoadedProject, label: &str) {
+    match &loaded.project_assets {
+        ProjectAssetsStatus::Resolved {
+            package_dlls: 1,
+            framework_dlls,
+            project_refs: 0,
+            ..
+        } if *framework_dlls > 0 => {}
+        other => panic!(
+            "cell {label}: the restore output should resolve to the framework pack and \
+             FSharp.Core, got {other:?}"
+        ),
+    }
+    assert!(
+        !loaded.assembly_env.identities_incomplete(),
+        "cell {label}: the env is incomplete, so its answers rest on references it did not read"
+    );
+    for dll in ["FSharp.Core.dll", "System.Runtime.dll"] {
+        assert!(
+            loaded.fcs_extra_refs.iter().any(|p| p.ends_with(dll)),
+            "cell {label}: the oracle's reference set has no {dll}: {:?}",
+            loaded.fcs_extra_refs
+        );
+    }
+}
+
 /// Run one generated cell as its own single-file project.
 ///
 /// One project per cell, not one project of many files: a cell may declare its
@@ -3198,14 +3302,11 @@ struct AttrCellOutcome {
 /// verdict.
 fn run_attribute_cell(cell: &AttrCell) -> AttrCellOutcome {
     let tmp = tempfile::tempdir().expect("tempdir");
-    let project = tmp.path().join("AttrCell.fsproj");
-    write(
-        &project,
-        "<Project>\n  <ItemGroup>\n    <Compile Include=\"A.fs\" />\n  </ItemGroup>\n</Project>\n",
-    );
+    let project = write_restored_project(tmp.path());
     write(&tmp.path().join("A.fs"), &cell.src);
     let loaded = load_lsp_project(&project)
         .unwrap_or_else(|e| panic!("cell {} should load: {e:?}", cell.label));
+    assert_references_resolved(&loaded, &cell.label);
     let json = uses_project_batch(&loaded);
     let sources: Vec<_> = loaded
         .parses
