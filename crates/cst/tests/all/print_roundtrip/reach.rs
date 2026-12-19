@@ -42,6 +42,12 @@
 //! a rule of syntax (FS3350, FS3521) or the arity, the overloads or the type
 //! of the prelude's `B` and `Meth` and of F#'s `ToString`, which no name the
 //! generator binds hides (`no_drawn_name_hides_a_shape`).
+//!
+//! The default run is held to a second reach here, by the same census: an
+//! active pattern's arguments that F# reads as expressions ([`Argument`]),
+//! where a name is a use of a value in scope and no binder. The checker
+//! grades one only where a typed file holds it, so `default_run` holds the
+//! run to a file of each class at every version.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
@@ -50,9 +56,9 @@ use borzoi_print::names::{EntityName, Ident, LongIdent, VarName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AliasPat, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
-    CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
-    LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NestedModule, Pat, Range,
-    RecDecls, Stmt, Type,
+    CompItem, Const, Context, Expr, ExprArg, ForDirection, ForSource, ImplFile, LetBindings,
+    ListBody, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, NestedModule,
+    Pat, Range, RecDecls, Stmt, Type,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -61,7 +67,9 @@ use borzoi_print::version::{
 
 use super::check::{check_errors, check_text_errors};
 use super::typed::run::{LANGUAGES, default_files};
-use super::typed::{BINDERS, TYPE_NAMES};
+use super::typed::{
+    Active, BINDERS, TYPE_NAMES, arg_uses, last_is_expression, pat_names, pat_uses,
+};
 use super::{binding, linear_pat, one_list, parameters};
 use crate::common::par_map;
 
@@ -115,7 +123,11 @@ impl Site {
 /// A node of a file, as [`each_node`] visits it.
 enum Node<'a, V: Version> {
     Expr(&'a Expr<V>),
+    /// A pattern, where F# reads one.
     Pat(&'a Pat<V>),
+    /// An argument of an active pattern that F# reads as an expression, in
+    /// the pattern's syntax it is written in: whole, its parts not visited.
+    Arg(&'a Pat<V>),
     /// A `let` group, and whether it is a recursive module's own, which makes
     /// it recursive whether or not it says `rec`.
     Let(&'a LetBindings<V>, bool),
@@ -125,8 +137,9 @@ enum Node<'a, V: Version> {
 
 type Visit<'a, 'f, V> = &'f mut dyn FnMut(Node<'a, V>);
 
-/// Call `f` on every expression, pattern, `let` group and expression clause
-/// of `file`, each before the nodes inside it.
+/// Call `f` on every expression, pattern, argument of an active pattern,
+/// `let` group and expression clause of `file`, each before the nodes inside
+/// it.
 fn each_node<'a, V: Version>(file: &'a ImplFile<V>, f: Visit<'a, '_, V>) {
     match file {
         ImplFile::AnonModule(decls) => decls_nodes(decls.decls(), false, f),
@@ -435,9 +448,14 @@ fn pat_nodes<'a, V: Version>(p: &'a Pat<V>, f: Visit<'a, '_, V>) {
     f(Node::Pat(p));
     match p {
         Pat::Wildcard | Pat::Name(_) | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
-        Pat::Ctor { exprs, last, .. } => {
-            for a in super::ctor_args(exprs, last) {
-                pat_nodes(a, f);
+        Pat::Ctor { name, exprs, last } => {
+            for e in exprs {
+                f(Node::Arg(e.pat()));
+            }
+            if last_is_expression(name, exprs) {
+                f(Node::Arg(last));
+            } else {
+                pat_nodes(last, f);
             }
         }
         Pat::Tuple(ps) | Pat::Ands(ps) => {
@@ -620,7 +638,7 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
                 }
             }
         },
-        Node::Pat(_) => {}
+        Node::Pat(_) | Node::Arg(_) => {}
         Node::Let(group, in_rec_module) => {
             let wildcard = group.as_slice().iter().any(
                 |b| matches!(b.head(), BindingHead::Pattern(p) if matches!(p.pat(), Pat::Wildcard)),
@@ -634,6 +652,79 @@ pub fn sites<V: Version>(file: &ImplFile<V>) -> BTreeSet<Site> {
                 out.insert(Site::TypeTestAlias);
             }
         }
+    });
+    out
+}
+
+/// What a file holds of an active pattern's arguments that F# reads as
+/// expressions, each a class the typed generator's default run must draw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Argument {
+    /// An argument F# reads as an expression, wherever it stands.
+    Expression,
+    /// One before a last argument that is a pattern: `Keep e p`.
+    BeforeAPattern,
+    /// One holding the name of a value in scope, which is a use there.
+    Name,
+    /// One holding a name that the pattern it stands in also binds, as
+    /// `(c, Keep c y)` does `c`: the argument's is the value around the
+    /// pattern.
+    NameThePatternBinds,
+    /// One that is its active pattern's last, every argument an expression:
+    /// `DivBy e`.
+    Last,
+    /// An application of this active pattern of the prelude's.
+    Of(Active),
+}
+
+impl Argument {
+    const ALL: [Argument; 8] = [
+        Argument::Expression,
+        Argument::BeforeAPattern,
+        Argument::Name,
+        Argument::NameThePatternBinds,
+        Argument::Last,
+        Argument::Of(Active::DivBy),
+        Argument::Of(Active::Keep),
+        Argument::Of(Active::Given),
+    ];
+}
+
+/// The classes of argument `file` holds ([`Argument`]), its active patterns
+/// read as [`typed`](super::typed) draws them: by the prelude's names, and
+/// through the generator's walks ([`pat_names`], [`pat_uses`]), which its
+/// reference grades on every pattern
+/// `every_drawn_or_pattern_has_sides_binding_alike` draws.
+pub fn arguments<V: Version>(file: &ImplFile<V>) -> BTreeSet<Argument> {
+    let mut out = BTreeSet::new();
+    each_node(file, &mut |node| match node {
+        Node::Arg(e) => {
+            out.insert(Argument::Expression);
+            let mut used = Vec::new();
+            arg_uses(e, &mut used);
+            if !used.is_empty() {
+                out.insert(Argument::Name);
+            }
+        }
+        Node::Pat(p) => {
+            if let Pat::Ctor { name, exprs, .. } = p {
+                if let Some(active) = Active::named(name) {
+                    out.insert(Argument::Of(active));
+                }
+                if last_is_expression(name, exprs) {
+                    out.insert(Argument::Last);
+                } else if !exprs.is_empty() {
+                    out.insert(Argument::BeforeAPattern);
+                }
+            }
+            let (mut bound, mut used) = (Vec::new(), Vec::new());
+            pat_names(p, &mut bound);
+            pat_uses(p, &mut used);
+            if used.iter().any(|u| bound.contains(u)) {
+                out.insert(Argument::NameThePatternBinds);
+            }
+        }
+        Node::Expr(_) | Node::Let(..) | Node::Clause(_) => {}
     });
     out
 }
@@ -1252,6 +1343,8 @@ struct Reach {
     /// The sites that apply at the version.
     applies: BTreeSet<Site>,
     files: BTreeMap<Site, usize>,
+    /// How many files hold each class of argument.
+    arguments: BTreeMap<Argument, usize>,
     /// Each file holding [`Site::TypeTestAlias`], printed with every type
     /// test under `as` in parentheses ([`type_tests_parenthesised`]).
     type_tests_parenthesised: Vec<String>,
@@ -1259,8 +1352,12 @@ struct Reach {
 
 fn reach<V: Version>() -> Reach {
     let mut files = BTreeMap::new();
+    let mut held = BTreeMap::new();
     let mut respelled = Vec::new();
     for file in default_files::<V>() {
+        for argument in arguments(&file) {
+            *held.entry(argument).or_default() += 1;
+        }
         let sites = sites(&file);
         if sites.contains(&Site::TypeTestAlias) {
             let printed = print_impl_file(&file);
@@ -1281,6 +1378,7 @@ fn reach<V: Version>() -> Reach {
         lang: V::LANGUAGE,
         applies: Site::ALL.into_iter().filter(|s| s.applies::<V>()).collect(),
         files,
+        arguments: held,
         type_tests_parenthesised: respelled,
     }
 }
@@ -1349,6 +1447,39 @@ fn assert_reach(site: Site) {
     );
 }
 
+/// The versions of `run` at which no file holds `argument`.
+fn undrawn(argument: Argument, run: &[Reach]) -> Vec<LanguageVersion> {
+    run.iter()
+        .filter(|r| r.arguments.get(&argument).copied().unwrap_or(0) == 0)
+        .map(|r| r.lang)
+        .collect()
+}
+
+/// At each version, the default run holds a file with each class of
+/// argument.
+fn assert_arguments() {
+    for argument in Argument::ALL {
+        let census: Vec<String> = DEFAULT_RUN
+            .iter()
+            .map(|r| {
+                let files = r.arguments.get(&argument).copied().unwrap_or(0);
+                format!("{}: {files}", r.lang)
+            })
+            .collect();
+        eprintln!(
+            "{argument:?}: files of the default run holding one, by version: {}",
+            census.join(", ")
+        );
+    }
+    let undrawn: Vec<String> = Argument::ALL
+        .into_iter()
+        .map(|a| (a, undrawn(a, &DEFAULT_RUN)))
+        .filter(|(_, versions)| !versions.is_empty())
+        .map(|(a, versions)| format!("{a:?}: no file of the default run at {versions:?}"))
+        .collect();
+    assert!(undrawn.is_empty(), "{}", undrawn.join("\n"));
+}
+
 /// What is wrong with `reach`'s files holding a type test's alias: each
 /// that FCS's checker does not reject for a type (FS0001) with its type
 /// tests under `as` in parentheses, or that there is none to ask it about.
@@ -1372,6 +1503,7 @@ fn run_of<V: Version>(texts: Vec<String>) -> Reach {
         lang: V::LANGUAGE,
         applies: Site::ALL.into_iter().filter(|s| s.applies::<V>()).collect(),
         files: BTreeMap::new(),
+        arguments: BTreeMap::new(),
         type_tests_parenthesised: texts,
     }
 }
@@ -1406,7 +1538,17 @@ fn unreported<V: Version>() -> Vec<String> {
 /// Each site's reach in the default run: a generator that stops drawing a
 /// site's shape at a version fails the site's test, naming the version.
 mod default_run {
-    use super::{DEFAULT_RUN, Site, assert_reach, par_map, type_tests_unrejected};
+    use super::{
+        DEFAULT_RUN, Site, assert_arguments, assert_reach, par_map, type_tests_unrejected,
+    };
+
+    /// The checker grades an active pattern's arguments in the ordinary
+    /// suite: the default run draws each class of them at every version,
+    /// in files `every_typed_file_checks` holds to the checker.
+    #[test]
+    fn active_pattern_arguments() {
+        assert_arguments();
+    }
 
     /// A printer that wrote a type test under `as` in parentheses would fail
     /// `every_typed_file_checks` at every version: FCS's checker rejects each
@@ -1466,6 +1608,99 @@ fn a_site_no_file_holds_is_unreached() {
     run[0].files.insert(Site::Callee, 1);
     run[1].files.insert(Site::Callee, 0);
     assert_eq!(unreached(Site::Callee, &run), [LanguageVersion::V6_0]);
+}
+
+/// A class of argument is undrawn at each version where no file holds it,
+/// and at no other.
+#[test]
+fn an_argument_no_file_holds_is_undrawn() {
+    let mut run = vec![run_of::<V5_0>(Vec::new()), run_of::<V6_0>(Vec::new())];
+    assert_eq!(
+        undrawn(Argument::Name, &run),
+        [LanguageVersion::V5_0, LanguageVersion::V6_0]
+    );
+    run[0].arguments.insert(Argument::Name, 1);
+    run[1].arguments.insert(Argument::Name, 0);
+    run[1].arguments.insert(Argument::Expression, 1);
+    assert_eq!(undrawn(Argument::Name, &run), [LanguageVersion::V6_0]);
+    assert_eq!(undrawn(Argument::Expression, &run), [LanguageVersion::V5_0]);
+}
+
+/// [`arguments`] reads each class off a pattern that holds it, and none off
+/// one that does not: a union case's pattern, and names that are binders.
+#[test]
+fn arguments_are_read_off_the_pattern() {
+    type P = Pat<V8_0>;
+    let name = |s: &str| P::Name(path(s));
+    let arg = |p: P| ExprArg::new(p).expect("an expression");
+    let ctor = |head: &str, exprs: Vec<P>, last: P| P::Ctor {
+        name: path(head),
+        exprs: exprs.into_iter().map(arg).collect(),
+        last: Box::new(last),
+    };
+    let read = |p: P| arguments(&match_file(p, None, unit()));
+    let of = |classes: &[Argument]| classes.iter().copied().collect::<BTreeSet<_>>();
+    use Argument::{BeforeAPattern, Expression, Last, Name, NameThePatternBinds, Of};
+    assert_eq!(read(ctor("Some", vec![], name("x"))), of(&[]));
+    assert_eq!(
+        read(P::Tuple(Vec2::new(name("c"), name("y"), Vec::new()))),
+        of(&[])
+    );
+    assert_eq!(
+        read(ctor("Keep", vec![P::Const(Const::Bool(true))], name("c"))),
+        of(&[Expression, BeforeAPattern, Of(Active::Keep)])
+    );
+    assert_eq!(
+        read(ctor("Keep", vec![name("c")], name("y"))),
+        of(&[Expression, BeforeAPattern, Name, Of(Active::Keep)])
+    );
+    assert_eq!(
+        read(P::Tuple(Vec2::new(
+            name("c"),
+            ctor("Keep", vec![name("c")], name("y")),
+            Vec::new()
+        ))),
+        of(&[
+            Expression,
+            BeforeAPattern,
+            Name,
+            NameThePatternBinds,
+            Of(Active::Keep)
+        ])
+    );
+    assert_eq!(
+        read(ctor("DivBy", vec![], P::Const(Const::Int32(3)))),
+        of(&[Expression, Last, Of(Active::DivBy)])
+    );
+    assert_eq!(
+        read(ctor("DivBy", vec![name("a")], P::Const(Const::Unit))),
+        of(&[Expression, BeforeAPattern, Name, Of(Active::DivBy)])
+    );
+    assert_eq!(
+        read(ctor(
+            "Given",
+            vec![
+                P::Tuple(Vec2::new(
+                    P::List(Vec::new()),
+                    P::Array(Vec::new()),
+                    Vec::new()
+                )),
+                ctor("Some", vec![], ctor("Failure", vec![], name("w"))),
+            ],
+            name("y")
+        )),
+        of(&[Expression, BeforeAPattern, Name, Of(Active::Given)])
+    );
+    assert_eq!(
+        read(ctor("Keep", vec![name("c")], name("c"))),
+        of(&[
+            Expression,
+            BeforeAPattern,
+            Name,
+            NameThePatternBinds,
+            Of(Active::Keep)
+        ])
+    );
 }
 
 /// The check of the default run's files reports a file FCS's checker does
