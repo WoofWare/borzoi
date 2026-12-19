@@ -565,6 +565,7 @@ tests/FSharp.Compiler.ComponentTests/Globalization/gb18030.fs	same
 tests/FSharp.Compiler.ComponentTests/Globalization/utf16.fs	same
 tests/FSharp.Compiler.ComponentTests/Globalization/utf8.fs	same
 tests/FSharp.Compiler.ComponentTests/InteractiveSession/ErrorTestCases/E_ErrorRanges01.fs	same
+tests/FSharp.Compiler.ComponentTests/Language/Nullness/micro.fs	same
 tests/FSharp.Compiler.ComponentTests/Miscellaneous/ReallyLongList01.fs	same
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module.fsx	same
 tests/FSharp.Compiler.ComponentTests/Signatures/TestCasesForGenerationRoundTrip/nested_module_in_namespace.fsx	same
@@ -604,7 +605,11 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/ocamlstyle_nested005.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/star01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Comments/star03.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/ConditionalCompilation01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/ExtendedIfGrammar.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InComment01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InStringLiteral01.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/InStringLiteral03.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/ConditionalCompilation/OCaml01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn01.fs	differ warnings(+FS0044)
 tests/FSharp.Compiler.ComponentTests/resources/tests/Conformance/LexicalAnalysis/Directives/multiple_nowarn01.fsx	differ warnings(+FS0044)
@@ -662,6 +667,8 @@ tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/Incomplet
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingIgnore.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingReturnBangForLoop01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/Diagnostics/async/MissingReturnBangForLoop02.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefinesCompiled.fs	same
+tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/DefinesInteractive.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/E_ErrorRanges01.fs	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/FieldName_record.fsx	same
 tests/FSharp.Compiler.ComponentTests/resources/tests/InteractiveSession/Misc/LoadFile01.fsx	same
@@ -677,14 +684,21 @@ tests/fsharp/core/fileorder/libfile1.fs	same
 tests/fsharp/core/fsi-reload/a1.fs	same
 tests/fsharp/core/fsi-reload/b1.fs	same
 tests/fsharp/core/large/lists/LargeList-500.fs	same
+tests/fsharp/core/lift/test.fsx	differ exprs
 tests/fsharp/core/load-script/1.fsx	same
+tests/fsharp/core/load-script/FlagCheck.fs	same
+tests/fsharp/core/load-script/FlagCheck.fsx	same
+tests/fsharp/core/math/numbers/test.fsx	differ exprs
+tests/fsharp/core/nested/test.fsx	same
 tests/fsharp/core/reflect/test.fs	same
 tests/fsharp/core/refnormalization/DependentAssembly.fs	same
 tests/fsharp/core/samename/folder1/a.fs	same
 tests/fsharp/core/samename/folder1/b.fs	same
 tests/fsharp/core/samename/folder2/a.fs	same
 tests/fsharp/core/samename/folder2/b.fs	same
+tests/fsharp/core/signedtests/test.fs	same
 tests/fsharp/core/span/common-pre.fsx	same
+tests/fsharp/core/tlr/test.fsx	differ uses exprs
 tests/fsharp/core/topinit/flag_deterministic_init1.fs	same
 tests/fsharp/core/topinit/flag_deterministic_init10.fs	same
 tests/fsharp/core/topinit/flag_deterministic_init11.fs	same
@@ -788,6 +802,7 @@ tests/fsharp/typecheck/sigs/pos3294.fs	same
 tests/fsharp/typecheck/sigs/pos33.fs	same
 tests/fsharp/typecheck/sigs/pos41.fs	same
 tests/service/data/SyntaxTree/Binding/ColonBeforeReturnTypeIsPartOfTrivia.fs	same
+tests/service/data/SyntaxTree/Binding/ConditionalDirectiveAroundInlineKeyword.fs	same
 tests/service/data/SyntaxTree/Binding/InlineKeywordInBinding.fs	same
 tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInLocalLetBinding.fs	same
 tests/service/data/SyntaxTree/Binding/RangeOfEqualSignShouldBePresentInLocalLetBindingTyped.fs	same
@@ -799,6 +814,11 @@ tests/service/data/SyntaxTree/CodeComment/BlockCommentInSourceCode.fs	same
 tests/service/data/SyntaxTree/CodeComment/TripleSlashCommentShouldNotBeCaptured.fs	same
 tests/service/data/SyntaxTree/ConditionalDirective/DirectivesInMultilineCommentAreNotReportedAsTrivia.fs	same
 tests/service/data/SyntaxTree/ConditionalDirective/DirectivesInMultilineStringAreNotReportedAsTrivia.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/IfElifElseEndif.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/NestedIfElseEndif.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/NestedIfEndifWithComplexExpressions.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/SingleIfElseEndif.fs	same
+tests/service/data/SyntaxTree/ConditionalDirective/SingleIfEndif.fs	same
 tests/service/data/SyntaxTree/Expression/Binary 01.fs	same
 tests/service/data/SyntaxTree/Expression/Binary 02.fs	same
 tests/service/data/SyntaxTree/Expression/Do 01.fs	same
