@@ -42,6 +42,7 @@ use borzoi_msbuild::{PropertyRead, RejectionCertainty};
 use borzoi_oracle_harness::hostile::{self, Dimension, coverage, value};
 use borzoi_oracle_harness::manifest::{self, Manifest};
 use common::{Oracle, SplitMix64, parse_fsproj_with_imports, soak_parameters};
+use proptest::strategy::Strategy;
 use tempfile::TempDir;
 
 /// A gate the walk cannot decide and that MSBuild evaluates, without
@@ -246,38 +247,491 @@ fn text(rng: &mut SplitMix64, names: &[&str]) -> String {
 /// name's value, which the walk does not know (#1051).
 const STRUCK_AS: &[&str] = &["", "x", "1", "1.2", "true", "false", "a;b", "-"];
 
-/// The ways `n` struck expressions can each take a value of [`STRUCK_AS`]:
-/// all of them, where there are few enough (`n` ≤ 3), else each value for
-/// all and each pair of values split in turn. None for no expression.
-fn assignments(n: usize) -> Vec<Vec<&'static str>> {
-    if n == 0 {
-        return Vec::new();
+/// The most places a search tries every assignment of: a text's (two pieces,
+/// each an [`operand`] reading at most two names) and a condition leaf's (a
+/// comparison of two such operands). [`STRUCK_AS`] to the fourth is 4096
+/// assignments.
+const MOST_PLACES: usize = 4;
+
+/// Every way `n` struck places can each take a value of [`STRUCK_AS`]; for
+/// no place, the one empty assignment.
+fn every_assignment(n: usize) -> Vec<Vec<&'static str>> {
+    assert!(
+        n <= MOST_PLACES,
+        "{n} places to strike in one text or leaf, more than the generator writes"
+    );
+    let mut all: Vec<Vec<&'static str>> = vec![Vec::new()];
+    for _ in 0..n {
+        all = all
+            .into_iter()
+            .flat_map(|prefix| {
+                STRUCK_AS.iter().map(move |value| {
+                    let mut next = prefix.clone();
+                    next.push(*value);
+                    next
+                })
+            })
+            .collect();
     }
-    if n <= 3 {
-        let mut all: Vec<Vec<&'static str>> = vec![Vec::new()];
-        for _ in 0..n {
-            all = all
+    all
+}
+
+/// `text` with each of `places` (a start in `text` and the expression there,
+/// in order, none inside another) replaced by its value in `values`.
+fn strike(text: &str, places: &[(usize, &str)], values: &[&str]) -> String {
+    assert_eq!(places.len(), values.len());
+    let mut struck = String::new();
+    let mut from = 0;
+    for ((at, expression), value) in places.iter().zip(values) {
+        struck.push_str(&text[from..*at]);
+        struck.push_str(value);
+        from = at + expression.len();
+    }
+    struck.push_str(&text[from..]);
+    struck
+}
+
+/// A generated condition's boolean structure: each leaf by its span in the
+/// condition, under the `!`, `And` and `Or` [`condition`] writes. MSBuild
+/// evaluates it left to right, and an `And` or `Or` stops at the operand that
+/// decides it.
+#[derive(Debug, Clone, PartialEq)]
+enum Skeleton {
+    Leaf(std::ops::Range<usize>),
+    Not(Box<Skeleton>),
+    And(Vec<Skeleton>),
+    Or(Vec<Skeleton>),
+}
+
+impl Skeleton {
+    /// `condition`'s structure. [`condition`] writes every `!` and every
+    /// chain of `And` or `Or` parenthesised, one connective to a chain, and
+    /// no parenthesis inside a string; this panics on a condition it does not
+    /// write.
+    fn of(condition: &str) -> Skeleton {
+        Skeleton::within(condition, 0..condition.len())
+    }
+
+    fn within(condition: &str, span: std::ops::Range<usize>) -> Skeleton {
+        let text = &condition[span.clone()];
+        if text.starts_with("!(") && closing_paren(text, 1) == text.len() {
+            return Skeleton::Not(Box::new(Skeleton::within(
+                condition,
+                span.start + 2..span.end - 1,
+            )));
+        }
+        if text.starts_with('(') && closing_paren(text, 0) == text.len() {
+            let inner = span.start + 1..span.end - 1;
+            let mut depth = 0usize;
+            let mut connective: Option<&str> = None;
+            let mut parts = Vec::new();
+            let mut from = inner.start;
+            for (i, c) in condition[inner.clone()].char_indices() {
+                let at = inner.start + i;
+                match c {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    ' ' if depth == 0 => {
+                        let rest = &condition[at..inner.end];
+                        let Some(found) = [" And ", " Or "]
+                            .into_iter()
+                            .find(|word| rest.starts_with(word))
+                        else {
+                            continue;
+                        };
+                        assert!(
+                            connective.is_none_or(|seen| seen == found),
+                            "a chain mixing `And` and `Or`, which the generator does not write: \
+                             {text}"
+                        );
+                        connective = Some(found);
+                        parts.push(Skeleton::within(condition, from..at));
+                        from = at + found.len();
+                    }
+                    _ => {}
+                }
+            }
+            let Some(connective) = connective else {
+                return Skeleton::within(condition, inner);
+            };
+            parts.push(Skeleton::within(condition, from..inner.end));
+            return if connective == " And " {
+                Skeleton::And(parts)
+            } else {
+                Skeleton::Or(parts)
+            };
+        }
+        assert!(
+            !text.starts_with('!') && !text.starts_with('('),
+            "a leaf the generator does not write: {text}"
+        );
+        Skeleton::Leaf(span)
+    }
+
+    /// The leaves' spans, in order.
+    fn leaves(&self) -> Vec<std::ops::Range<usize>> {
+        match self {
+            Skeleton::Leaf(span) => vec![span.clone()],
+            Skeleton::Not(inner) => inner.leaves(),
+            Skeleton::And(parts) | Skeleton::Or(parts) => {
+                parts.iter().flat_map(Skeleton::leaves).collect()
+            }
+        }
+    }
+
+    /// The condition this structure is of, its leaves read from `condition`.
+    fn render(&self, condition: &str) -> String {
+        match self {
+            Skeleton::Leaf(span) => condition[span.clone()].to_owned(),
+            Skeleton::Not(inner) => format!("!({})", inner.render(condition)),
+            Skeleton::And(parts) | Skeleton::Or(parts) => {
+                let connective = if matches!(self, Skeleton::And(_)) {
+                    " And "
+                } else {
+                    " Or "
+                };
+                let parts: Vec<String> = parts.iter().map(|p| p.render(condition)).collect();
+                format!("({})", parts.join(connective))
+            }
+        }
+    }
+}
+
+/// The index just past the `)` that closes the `(` at `open` in `text`.
+fn closing_paren(text: &str, open: usize) -> usize {
+    assert_eq!(text.as_bytes()[open], b'(');
+    let mut depth = 0usize;
+    for (i, c) in text[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + i + 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    panic!("unbalanced parentheses in a generated condition: {text}")
+}
+
+/// What one leaf of a condition can do, each by a witness (the values of its
+/// own places that do it): evaluate to true, evaluate to false, or parse, so
+/// that MSBuild may pass it unread. A leaf that evaluates parses.
+#[derive(Debug, Clone)]
+struct LeafWitnesses<W> {
+    truth: Option<W>,
+    falsity: Option<W>,
+    parses: Option<W>,
+}
+
+impl<W: Clone> LeafWitnesses<W> {
+    fn evaluating_to(&self, want: bool) -> Option<W> {
+        if want {
+            self.truth.clone()
+        } else {
+            self.falsity.clone()
+        }
+    }
+
+    fn passed_unread(&self) -> Option<W> {
+        self.truth
+            .clone()
+            .or_else(|| self.falsity.clone())
+            .or_else(|| self.parses.clone())
+    }
+}
+
+/// A witness for each leaf of `skeleton`, in order, under which MSBuild
+/// evaluates it to `want` without throwing, where each leaf does what one of
+/// its own witnesses in `leaves` does whatever the others do: or none, where
+/// no choice does. `leaves` is indexed by leaf, from `first`.
+fn reaching<W: Clone>(
+    skeleton: &Skeleton,
+    leaves: &[LeafWitnesses<W>],
+    first: usize,
+    want: bool,
+) -> Option<Vec<W>> {
+    match skeleton {
+        Skeleton::Leaf(_) => leaves[first].evaluating_to(want).map(|w| vec![w]),
+        Skeleton::Not(inner) => reaching(inner, leaves, first, !want),
+        Skeleton::And(parts) | Skeleton::Or(parts) => {
+            // The value that stops the chain where an operand takes it.
+            let stopping = matches!(skeleton, Skeleton::Or(_));
+            let mut starts = Vec::with_capacity(parts.len());
+            let mut next = first;
+            for part in parts {
+                starts.push(next);
+                next += part.leaves().len();
+            }
+            if want != stopping {
+                // Every operand is read, and none stops the chain.
+                let mut all = Vec::new();
+                for (part, start) in parts.iter().zip(&starts) {
+                    all.extend(reaching(part, leaves, *start, want)?);
+                }
+                return Some(all);
+            }
+            // The chain stops at some operand, those before it read and not
+            // stopping it, those after it passed unread.
+            (0..parts.len()).find_map(|stop| {
+                let mut all = Vec::new();
+                for (i, (part, start)) in parts.iter().zip(&starts).enumerate() {
+                    if i < stop {
+                        all.extend(reaching(part, leaves, *start, !stopping)?);
+                    } else if i == stop {
+                        all.extend(reaching(part, leaves, *start, stopping)?);
+                    } else {
+                        all.extend(passed_unread(part, leaves, *start)?);
+                    }
+                }
+                Some(all)
+            })
+        }
+    }
+}
+
+/// A witness for each leaf of `skeleton`, from `first`, under which each
+/// parses: so that MSBuild, passing the whole of it unread, does not throw.
+fn passed_unread<W: Clone>(
+    skeleton: &Skeleton,
+    leaves: &[LeafWitnesses<W>],
+    first: usize,
+) -> Option<Vec<W>> {
+    (first..first + skeleton.leaves().len())
+        .map(|leaf| leaves[leaf].passed_unread())
+        .collect()
+}
+
+/// A leaf MSBuild throws on wherever it reads it, and parses: a numeric
+/// comparison of a word (`the_throwing_leaf_throws_only_where_read`).
+const THROWS: &str = "'x' < 1";
+
+/// Values of [`STRUCK_AS`] for `places` (a start in `condition` and the
+/// expression there, in order) under which `evaluates`, MSBuild evaluating
+/// the project with the condition given at the site, holds: or none.
+///
+/// Found leaf by leaf, as the walk judges them. Each leaf, alone at the site,
+/// is asked what each assignment of its own places makes it do: evaluate to
+/// true (`(leaf) Or` [`THROWS`] evaluates), to false (`(leaf) And` it does),
+/// or at least parse (`false And (leaf)` does). A leaf's places are no other
+/// leaf's, so the leaves' witnesses combine freely, and [`reaching`] finds a
+/// combination under which the condition evaluates, if there is one: every
+/// assignment of every leaf's places, without trying every assignment of the
+/// whole condition's.
+fn leafwise_assignment(
+    condition: &str,
+    places: &[(usize, &str)],
+    evaluates: &mut dyn FnMut(&str) -> bool,
+) -> Option<Vec<&'static str>> {
+    let skeleton = Skeleton::of(condition);
+    let spans = skeleton.leaves();
+    let mut leaves = Vec::with_capacity(spans.len());
+    let mut placed = 0;
+    for span in &spans {
+        let leaf = &condition[span.clone()];
+        let own: Vec<(usize, &str)> = places
+            .iter()
+            .filter(|(at, expression)| span.start <= *at && at + expression.len() <= span.end)
+            .map(|(at, expression)| (at - span.start, *expression))
+            .collect();
+        placed += own.len();
+        let assignments = every_assignment(own.len());
+        let mut doing = |wrap: &dyn Fn(&str) -> String| {
+            assignments
+                .iter()
+                .find(|values| evaluates(&wrap(&strike(leaf, &own, values))))
+                .cloned()
+        };
+        let truth = doing(&|leaf| format!("({leaf}) Or {THROWS}"));
+        let falsity = doing(&|leaf| format!("({leaf}) And {THROWS}"));
+        let parses = if truth.is_none() && falsity.is_none() {
+            doing(&|leaf| format!("false And ({leaf})"))
+        } else {
+            None
+        };
+        leaves.push(LeafWitnesses {
+            truth,
+            falsity,
+            parses,
+        });
+    }
+    assert_eq!(
+        placed,
+        places.len(),
+        "a place to strike outside every leaf of {condition}: {places:?}"
+    );
+    let found =
+        reaching(&skeleton, &leaves, 0, true).or_else(|| reaching(&skeleton, &leaves, 0, false))?;
+    Some(found.into_iter().flatten().collect())
+}
+
+/// [`THROWS`] rejects a condition that reads it, and one that passes it
+/// unread evaluates, so that [`leafwise_assignment`]'s probes ask what they
+/// say they ask.
+#[test]
+fn the_throwing_leaf_throws_only_where_read() {
+    let mut oracle = Oracle::spawn();
+    assert_eq!(oracle.eval(THROWS, &[]), None);
+    assert_eq!(oracle.eval(&format!("(true) Or {THROWS}"), &[]), Some(true));
+    assert_eq!(oracle.eval(&format!("(false) Or {THROWS}"), &[]), None);
+    assert_eq!(
+        oracle.eval(&format!("(false) And {THROWS}"), &[]),
+        Some(false)
+    );
+    assert_eq!(oracle.eval(&format!("(true) And {THROWS}"), &[]), None);
+    assert_eq!(
+        oracle.eval(&format!("false And ({THROWS})"), &[]),
+        Some(false)
+    );
+}
+
+/// Every condition the generator draws, and every witness's, is its
+/// [`Skeleton`] rendered back, its leaves in order and apart, and each of its
+/// expressions inside one leaf: so that each place [`leafwise_assignment`]
+/// strikes is one leaf's.
+#[test]
+fn a_generated_condition_is_its_skeleton() {
+    let mut rng = SplitMix64(0x05ce_1e70);
+    let drawn = (0..20_000).map(|_| condition(&mut rng, &["A", "B", "U", "X"], 3));
+    let witnessed = WITNESSES
+        .iter()
+        .filter(|witness| witness.template.contains("{c}"))
+        .map(|witness| witness.gate.to_owned());
+    for condition in drawn.chain(witnessed) {
+        let skeleton = Skeleton::of(&condition);
+        assert_eq!(skeleton.render(&condition), condition);
+        let leaves = skeleton.leaves();
+        assert!(
+            leaves.windows(2).all(|pair| pair[0].end <= pair[1].start),
+            "{condition}: {leaves:?}"
+        );
+        let mut from = 0;
+        for expression in expressions(&condition) {
+            let at = from + condition[from..].find(expression).unwrap();
+            from = at + expression.len();
+            assert!(
+                leaves
+                    .iter()
+                    .any(|leaf| leaf.start <= at && from <= leaf.end),
+                "{expression} in {condition} straddles its leaves {leaves:?}"
+            );
+        }
+    }
+}
+
+/// What a leaf does where it is read, as [`reaching`]'s reference models it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Does {
+    True,
+    False,
+    Throws,
+}
+
+/// `skeleton` evaluated left to right with each leaf doing what `does` says,
+/// by leaf from `first`, each `And` and `Or` stopping at the operand that
+/// decides it: its value, or `None` where a leaf it reads throws.
+fn evaluated(skeleton: &Skeleton, does: &[Does], first: usize) -> Option<bool> {
+    match skeleton {
+        Skeleton::Leaf(_) => match does[first] {
+            Does::True => Some(true),
+            Does::False => Some(false),
+            Does::Throws => None,
+        },
+        Skeleton::Not(inner) => evaluated(inner, does, first).map(|b| !b),
+        Skeleton::And(parts) | Skeleton::Or(parts) => {
+            let stopping = matches!(skeleton, Skeleton::Or(_));
+            let mut start = first;
+            for part in parts {
+                if evaluated(part, does, start)? == stopping {
+                    return Some(stopping);
+                }
+                start += part.leaves().len();
+            }
+            Some(!stopping)
+        }
+    }
+}
+
+fn skeletons() -> impl Strategy<Value = Skeleton> {
+    use proptest::prelude::{Just, prop_oneof};
+    Just(Skeleton::Leaf(0..0)).prop_recursive(3, 9, 3, |inner| {
+        prop_oneof![
+            inner.clone().prop_map(|s| Skeleton::Not(Box::new(s))),
+            proptest::collection::vec(inner.clone(), 2..4).prop_map(Skeleton::And),
+            proptest::collection::vec(inner, 2..4).prop_map(Skeleton::Or),
+        ]
+    })
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig {
+        cases: 4096,
+        failure_persistence: None,
+        ..proptest::prelude::ProptestConfig::default()
+    })]
+
+    /// [`reaching`] finds witnesses under which a condition evaluates exactly
+    /// where some choice of what each leaf does, among what its witnesses
+    /// show it can, evaluates it, by every choice tried in turn; and what it
+    /// finds is a choice of each leaf's own witnesses, in leaf order, that
+    /// evaluates to what it was asked for. A leaf with only a witness
+    /// that it parses throws where it is read.
+    #[test]
+    fn reaching_is_every_choice_tried(
+        (skeleton, can) in skeletons().prop_flat_map(|skeleton| {
+            let n = skeleton.leaves().len();
+            (
+                proptest::strategy::Just(skeleton),
+                proptest::collection::vec(
+                    proptest::prelude::any::<(bool, bool, bool)>(),
+                    n,
+                ),
+            )
+        })
+    ) {
+        let leaves: Vec<LeafWitnesses<Does>> = can
+            .iter()
+            .map(|&(truth, falsity, parses)| LeafWitnesses {
+                truth: truth.then_some(Does::True),
+                falsity: falsity.then_some(Does::False),
+                parses: parses.then_some(Does::Throws),
+            })
+            .collect();
+        let choices: Vec<Vec<Does>> = leaves
+            .iter()
+            .map(|leaf| {
+                [leaf.truth, leaf.falsity, leaf.parses].into_iter().flatten().collect()
+            })
+            .collect();
+        let mut every: Vec<Vec<Does>> = vec![Vec::new()];
+        for options in &choices {
+            every = every
                 .into_iter()
                 .flat_map(|prefix| {
-                    STRUCK_AS.iter().map(move |value| {
+                    options.iter().map(move |does| {
                         let mut next = prefix.clone();
-                        next.push(*value);
+                        next.push(*does);
                         next
                     })
                 })
                 .collect();
         }
-        return all;
-    }
-    let mut some: Vec<Vec<&'static str>> = Vec::new();
-    for a in STRUCK_AS {
-        for b in STRUCK_AS {
-            for split in 0..n {
-                some.push((0..n).map(|i| if i == split { *b } else { *a }).collect());
+        for want in [true, false] {
+            let by_choice = every
+                .iter()
+                .any(|does| evaluated(&skeleton, does, 0) == Some(want));
+            let found = reaching(&skeleton, &leaves, 0, want);
+            proptest::prop_assert_eq!(found.is_some(), by_choice, "{:?}", skeleton);
+            if let Some(does) = found {
+                // Each leaf's own witness, in its own place: the search's
+                // witnesses are struck by position.
+                proptest::prop_assert!(every.contains(&does), "{:?}: {:?}", skeleton, does);
+                proptest::prop_assert_eq!(evaluated(&skeleton, &does, 0), Some(want));
             }
         }
     }
-    some
 }
 
 /// The innermost `$(…)` expressions of a generated `piece` that `reads`
@@ -390,9 +844,9 @@ fn unsure_names(parsed: &borzoi_msbuild::ParsedProject) -> Vec<&'static str> {
 /// The names the attribution strikes are those the walk is not sure of at
 /// the site, not after it: an import the walk cannot decide unsettles every
 /// name read after it, `A` and `B` among them, though the site's condition
-/// read them certain. Each name struck adds places to the bounded search over
-/// assignments, and striking names the condition read certain can put the
-/// one assignment that isolates a throw on an unsure name outside that bound.
+/// read them certain. A name the site read certain holds the value the walk
+/// judged it on: struck, it would excuse a throw on that value, and add
+/// places to each leaf's search ([`MOST_PLACES`]).
 #[test]
 fn the_names_struck_are_those_unsure_at_the_site() {
     let tmp = TempDir::new().unwrap();
@@ -1162,8 +1616,8 @@ const WITNESSES: &[Witness] = &[
     },
     // The first gap, at an import the walk cannot decide, after which every
     // name is unsure though only `U` and `X` are at the site: the rejection
-    // on `X`'s value shows by striking `$(X.Split(";")[9])` alone, out of
-    // reach of the bounded assignments over every name's expressions (soak
+    // on `X`'s value shows by striking `$(X.Split(";")[9])`, and the names
+    // the site read certain as they hold (soak
     // seed 1795204238191503702, which drew `$(X.Substring(2))` there: a
     // function the walk does not model, on which it now withdraws, #1352).
     // The strike stands for a value the expression returns: with a tenth
@@ -1174,6 +1628,20 @@ const WITNESSES: &[Witness] = &[
         template: "<Import Project=\"there.props\" Condition=\"{c}\" />",
         body: "",
         gate: "((('$([MSBuild]::VersionLessThan($(A).0, 2.0))' And $([System.String]::IsNullOrWhiteSpace('\u{a0}')) And $(B) <= '$([System.String]::IsNullOrEmpty(null))') And (HasTrailingSlash('x$([System.String]::IsNullOrWhiteSpace(\"\u{a0}\"))') Or true Or '$(B.Split(\";\")[1].Length)') And $([System.String]::IsNullOrWhiteSpace('\u{a0}'))) Or '$(X.Split(\";\")[9])' Or $([MSBuild]::VersionLessThan(`$(A)`, `2.0`)))",
+        gap: "uncertain-value",
+        both_strikes: false,
+    },
+    // The first gap again, shown only by a different value at each of four
+    // places in two leaves (soak seed 1797674943536414123): the first leaf is
+    // a boolean only where both of its `$(X)` are empty, and the second
+    // returns only where its `$(X)` is a version, beside a `$(U)` the walk
+    // is not sure of either. MSBuild rejects it whatever `X` holds, by one
+    // leaf or the other; the walk judges each leaf alone.
+    Witness {
+        values: ["abc", "2.0", "1", "1"],
+        template: "<Choose><When Condition=\"{c}\"><PropertyGroup><R>x</R></PropertyGroup></When></Choose>",
+        body: "",
+        gate: "((('$([System.String]::IsNullOrWhiteSpace(\"\u{a0}\"))$(X)$(X)' And $([MSBuild]::VersionLessThan('$(B)', '2.0'))) Or ('$([MSBuild]::VersionLessThan(`$(X)`, `2.0`))' And true And '$([MSBuild]::VersionLessThan(\"$(U)\", \"2.0\"))')) And $([System.String]::IsNullOrWhiteSpace('\u{a0}')))",
         gap: "uncertain-value",
         both_strikes: false,
     },
@@ -1515,8 +1983,8 @@ fn project_sweep(
             // values a name may hold (#1009's second stage), which the walk
             // leaves to them. So the rejection is the walk's to see only where
             // it survives with every part reading such a name struck from the
-            // site: a condition's leaf by a boolean (true for every one, then
-            // false), a text's expression by a value.
+            // site, each to a value of [`STRUCK_AS`]: a condition's leaf by
+            // leaf ([`leafwise_assignment`]), a text's places together.
             let unsure_names = unsure_names(parsed);
             let reads_unsure = |text: &str| {
                 property_references(text)
@@ -1581,23 +2049,21 @@ fn project_sweep(
                     .filter(|expression| returns_on_some_value(&mut oracle, expression))
                     .collect::<Vec<_>>()
             });
-            let mut shown = false;
-            for unsure_expressions in &strike_sets {
-                // The walk judges each leaf alone, and follows no correlation
-                // between two such expressions, nor between two places one
-                // stands: each place takes its own value, every assignment up
-                // to a bound.
-                let mut places: Vec<(usize, &str)> = Vec::new();
+            // The walk judges each leaf alone, and follows no correlation
+            // between two such expressions, nor between two places one
+            // stands: each place takes its own value.
+            let places_of = |unsure_expressions: &[String]| {
+                let mut places: Vec<(usize, String)> = Vec::new();
                 for expression in unsure_expressions {
                     for (at, _) in piece.match_indices(expression.as_str()) {
                         if !places.iter().any(|(seen, _)| *seen == at) {
-                            places.push((at, expression.as_str()));
+                            places.push((at, expression.clone()));
                         }
                     }
                 }
                 places.sort();
                 // Places nested in an earlier one are struck with it.
-                let mut outer: Vec<(usize, &str)> = Vec::new();
+                let mut outer: Vec<(usize, String)> = Vec::new();
                 for (at, expression) in places {
                     if outer
                         .last()
@@ -1606,26 +2072,73 @@ fn project_sweep(
                         outer.push((at, expression));
                     }
                 }
-                let struck_sites: Vec<String> = assignments(outer.len())
-                    .into_iter()
-                    .map(|assignment| {
-                        let mut struck = String::new();
-                        let mut from = 0;
-                        for ((at, expression), value) in outer.iter().zip(assignment) {
-                            struck.push_str(&piece[from..*at]);
-                            struck.push_str(value);
-                            from = at + expression.len();
-                        }
-                        struck.push_str(&piece[from..]);
-                        site.replace(&xml_attribute(piece), &xml_attribute(&struck))
+                outer
+            };
+            let at_site = |piece_struck: &str| {
+                site.replace(&xml_attribute(piece), &xml_attribute(piece_struck))
+            };
+            let is_condition = template.contains("{c}");
+            let mut shown = false;
+            for unsure_expressions in &strike_sets {
+                let outer = places_of(unsure_expressions);
+                if outer.is_empty() {
+                    continue;
+                }
+                let places: Vec<(usize, &str)> =
+                    outer.iter().map(|(at, e)| (*at, e.as_str())).collect();
+                let assignment = if is_condition {
+                    leafwise_assignment(piece, &places, &mut |condition| {
+                        evaluates(&mut oracle, &varied(""), &at_site(condition))
                     })
-                    .collect();
-                if struck_sites
-                    .iter()
-                    .any(|struck| evaluates(&mut oracle, &varied(""), struck))
-                {
+                } else {
+                    // A text is one value: MSBuild may reject the whole of
+                    // it, so its places are tried together.
+                    every_assignment(places.len()).into_iter().find(|values| {
+                        evaluates(
+                            &mut oracle,
+                            &varied(""),
+                            &at_site(&strike(piece, &places, values)),
+                        )
+                    })
+                };
+                if let Some(values) = assignment {
+                    let struck = at_site(&strike(piece, &places, &values));
+                    assert!(
+                        evaluates(&mut oracle, &varied(""), &struck),
+                        "each leaf, struck alone, does what its witness does, and the \
+                         condition with every leaf struck so is rejected:\n{struck}\n{}",
+                        describe()
+                    );
                     shown = true;
                     break;
+                }
+            }
+            // The leafwise search is held to the search of every assignment
+            // of the whole condition, its reference, where one is small
+            // enough to make: on a condition it shows no rejection of, which
+            // otherwise fails below.
+            if !shown && is_condition {
+                for unsure_expressions in &strike_sets {
+                    let outer = places_of(unsure_expressions);
+                    if outer.is_empty() || outer.len() > MOST_PLACES {
+                        continue;
+                    }
+                    let places: Vec<(usize, &str)> =
+                        outer.iter().map(|(at, e)| (*at, e.as_str())).collect();
+                    let found = every_assignment(places.len()).into_iter().find(|values| {
+                        evaluates(
+                            &mut oracle,
+                            &varied(""),
+                            &at_site(&strike(piece, &places, values)),
+                        )
+                    });
+                    assert_eq!(
+                        found,
+                        None,
+                        "the leafwise search misses an assignment of {places:?} under which \
+                         MSBuild evaluates the project\n{}",
+                        describe()
+                    );
                 }
             }
             if shown {
