@@ -71,4 +71,46 @@ pub const DIRECTED: &[DirectedScript] = &[
             ],
         ],
     },
+    // Making a record generic moves only its file's `PlacedTypes`: the
+    // record's path, and so every export index, stay as they were, and its
+    // arity is carried only by the placed type. The reader's `R0`, written
+    // with no type arguments, resolves against the placed type, arity
+    // included, so a cold fold answers it differently from a fold that reused
+    // the reader.
+    DirectedScript {
+        name: "record_made_generic_under_a_bare_type_use",
+        field: FoldField::PlacedTypes,
+        paths: &["/p/M0.fs", "/p/M1.fs"],
+        snapshots: &[
+            &[
+                "namespace Lib\ntype R0 = { F0 : int }\n",
+                "namespace Lib\nmodule M1 =\n    let f2 (px : R0) = 0\n",
+            ],
+            &[
+                "namespace Lib\ntype R0<'a> = { F0 : 'a }\n",
+                "namespace Lib\nmodule M1 =\n    let f2 (px : R0) = 0\n",
+            ],
+        ],
+    },
+    // Switching an abbreviation from `System.ObsoleteAttribute` to
+    // `Microsoft.FSharp.Core.StructAttribute` moves only its file's
+    // `Contributions`, the flag that it may alias `[<Struct>]`. After the
+    // switch the later record's `[<CLIMutable>]` may be `[<Struct>]`, so a
+    // cold fold no longer knows the record keeps its name out of the
+    // unqualified slot; a fold that reused the record's file still does.
+    DirectedScript {
+        name: "attribute_abbreviation_retargeted_to_struct",
+        field: FoldField::Contributions,
+        paths: &["/p/M0.fs", "/p/M1.fs"],
+        snapshots: &[
+            &[
+                "module M0\ntype T0 = System.ObsoleteAttribute\n",
+                "module M1\n[<CLIMutable>]\ntype R2 = { F2 : int }\n",
+            ],
+            &[
+                "module M0\ntype T0 = Microsoft.FSharp.Core.StructAttribute\n",
+                "module M1\n[<CLIMutable>]\ntype R2 = { F2 : int }\n",
+            ],
+        ],
+    },
 ];
