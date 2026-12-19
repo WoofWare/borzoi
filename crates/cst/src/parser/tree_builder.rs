@@ -192,71 +192,92 @@ mod tests {
         height
     }
 
+    /// Token texts: empty, one byte, a two-byte character, and two characters.
+    const TEXTS: &[&str] = &["", "a", "\u{e9}", "ab"];
+
     /// One builder operation, for driving the builder with arbitrary
     /// well-formed sequences.
     #[derive(Clone, Copy, Debug)]
     enum Op {
-        Token,
+        /// A token whose text is the `n`-th of [`TEXTS`] (modulo how many).
+        Token(usize),
         Start,
-        /// Wrap from the `n`-th live checkpoint (modulo how many there are).
+        /// Wrap from the `n`-th usable checkpoint (modulo how many there are).
         StartAt(usize),
         Finish,
         Checkpoint,
     }
 
-    /// Replay `ops` (skipping any that would be ill-formed) under a root node,
-    /// returning the builder.
-    fn replay(ops: &[Op]) -> TreeBuilder {
+    /// Replay `ops` (skipping any that would be ill-formed) on a fresh
+    /// builder, with no node open to begin with, returning it and a
+    /// checkpoint taken before the first operation.
+    ///
+    /// A wrap may use any checkpoint taken so far whose position lies between
+    /// the innermost open node's first child (the first pending element when
+    /// no node is open) and the last pending element, which is all rowan's
+    /// `start_node_at` requires, whatever depth it was taken at: so two wraps
+    /// from one checkpoint nest, as the parser's long identifiers do, and a
+    /// wrap may open with no node open around it.
+    fn replay(ops: &[Op]) -> (TreeBuilder, Checkpoint) {
         let mut b = TreeBuilder::new();
-        b.start_node(SyntaxKind::IMPL_FILE);
-        // Live checkpoints, each with the open depth it was taken at: rowan
-        // requires a wrap's checkpoint to lie within the innermost open node.
-        let mut checkpoints: Vec<(Checkpoint, usize)> = Vec::new();
+        let start = b.checkpoint();
+        let mut checkpoints: Vec<Checkpoint> = vec![start];
         for &op in ops {
             match op {
-                Op::Token => b.token(SyntaxKind::IDENT_TOK, "a"),
+                Op::Token(n) => b.token(SyntaxKind::IDENT_TOK, TEXTS[n % TEXTS.len()]),
                 Op::Start => b.start_node(SyntaxKind::PAREN_EXPR),
-                Op::Checkpoint => checkpoints.push((b.checkpoint(), b.open.len())),
+                Op::Checkpoint => checkpoints.push(b.checkpoint()),
                 Op::StartAt(n) => {
-                    checkpoints.retain(|(c, depth)| {
-                        *depth == b.open.len() && c.pending_len() <= b.pending.len()
-                    });
-                    if !checkpoints.is_empty() {
-                        let (cp, _) = checkpoints[n % checkpoints.len()];
-                        b.start_node_at(cp, SyntaxKind::APP_EXPR);
+                    let usable: Vec<Checkpoint> = checkpoints
+                        .iter()
+                        .copied()
+                        .filter(|c| (b.first_child()..=b.pending.len()).contains(&c.pending_len()))
+                        .collect();
+                    if !usable.is_empty() {
+                        b.start_node_at(usable[n % usable.len()], SyntaxKind::APP_EXPR);
                     }
                 }
                 Op::Finish => {
-                    if b.open.len() > 1 {
+                    if !b.open.is_empty() {
                         b.finish_node();
                     }
                 }
             }
-            checkpoints
-                .retain(|(c, depth)| *depth <= b.open.len() && c.pending_len() <= b.pending.len());
         }
-        b
+        (b, start)
+    }
+
+    /// Close every open node, then wrap whatever is pending (nothing, or one
+    /// or more finished elements) under one root from `start`, and finish.
+    fn close(mut b: TreeBuilder, start: Checkpoint) -> SyntaxNode {
+        while !b.open.is_empty() {
+            b.finish_node();
+        }
+        b.start_node_at(start, SyntaxKind::IMPL_FILE);
+        b.finish_node();
+        b.finish()
     }
 
     /// After every prefix of `ops`, the tracked height equals the height of
-    /// the tree that closing every open node would produce.
+    /// the tree that closing every open node would produce: the tallest
+    /// pending element, one level below the root [`close`] wraps them in.
     fn check(ops: &[Op]) {
         for end in 0..=ops.len() {
-            let mut b = replay(&ops[..end]);
+            let (mut b, start) = replay(&ops[..end]);
             let predicted = b.height_if_closed_now();
             while !b.open.is_empty() {
                 b.finish_node();
             }
             assert_eq!(b.height_if_closed_now(), predicted, "closing changed it");
-            let actual = height(&b.finish());
-            assert_eq!(predicted, actual, "after {:?}", &ops[..end]);
+            let actual = height(&close(b, start));
+            assert_eq!(predicted + 1, actual, "after {:?}", &ops[..end]);
         }
     }
 
     fn ops() -> impl proptest::strategy::Strategy<Value = Vec<Op>> {
         use proptest::prelude::*;
         let op = prop_oneof![
-            Just(Op::Token),
+            any::<usize>().prop_map(Op::Token),
             Just(Op::Start),
             any::<usize>().prop_map(Op::StartAt),
             Just(Op::Finish),
@@ -271,21 +292,48 @@ mod tests {
         proptest!(|(ops in ops())| check(&ops));
     }
 
-    /// For any well-formed operation sequence (empty nodes, and wraps from
-    /// every live checkpoint, included), the table the builder writes is
-    /// exactly the one flattening rowan's green tree for the same operations
-    /// gives: `Builder::finish` asserts that under `rowan-reference`, which
-    /// this crate's tests turn on.
+    /// For any well-formed operation sequence (empty nodes, empty and
+    /// multi-byte tokens, wraps with no node open, and wraps from every
+    /// usable checkpoint, included), the table the builder writes is exactly
+    /// the one flattening rowan's green tree for the same operations gives:
+    /// `Builder::finish` asserts that under `rowan-reference`, which this
+    /// crate's tests turn on.
     #[test]
     fn the_built_table_is_rowans_flattening() {
         use proptest::prelude::*;
         proptest!(|(ops in ops())| {
-            let mut b = replay(&ops);
-            while !b.open.is_empty() {
-                b.finish_node();
-            }
-            b.finish();
+            let (b, start) = replay(&ops);
+            close(b, start);
         });
+    }
+
+    /// The replay takes two wraps from one checkpoint, and they nest around
+    /// the token: two levels of nodes, each the only child of the one above.
+    #[test]
+    fn two_wraps_from_one_checkpoint_nest() {
+        let ops = [Op::Checkpoint, Op::Token(1), Op::StartAt(1), Op::StartAt(1)];
+        let (b, start) = replay(&ops);
+        assert_eq!(b.open.len(), 2, "both wraps are open");
+        assert_eq!(b.height_if_closed_now(), 2);
+        let only_child = |node: &SyntaxNode| {
+            let children: Vec<_> = node.children_with_tokens().collect();
+            assert_eq!(children.len(), 1, "{node:?} has one child");
+            children.into_iter().next().expect("one child")
+        };
+        let root = close(b, start);
+        let outer = only_child(&root).into_node().expect("the outer wrap");
+        let inner = only_child(&outer).into_node().expect("the inner wrap");
+        let token = only_child(&inner).into_token().expect("the token");
+        assert_eq!(
+            [outer.kind(), inner.kind(), token.kind()],
+            [
+                SyntaxKind::APP_EXPR,
+                SyntaxKind::APP_EXPR,
+                SyntaxKind::IDENT_TOK
+            ]
+        );
+        assert_eq!(token.text(), "a");
+        check(&ops);
     }
 
     #[test]
