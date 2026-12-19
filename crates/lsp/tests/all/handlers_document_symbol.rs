@@ -555,13 +555,18 @@ fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
         sequences.extend(last.iter().cloned());
     }
     let uri = Uri::parse("inmemory:///Sample.fs").unwrap();
+    // Each length's (header, line break, last line ended) combinations seen.
+    let mut seen = std::collections::BTreeSet::new();
     for (i, decls) in sequences.iter().enumerate() {
         for header in [true, false] {
             if decls.len() == 3 && header != (i % 2 == 0) {
                 continue;
             }
-            let eol = ["\n", "\r\n"][(i + usize::from(header)) % 2];
+            // The second bit of the index, apart from the first, which picks
+            // the header of a three-declaration sequence.
+            let eol = ["\n", "\r\n"][(i / 2) % 2];
             let final_break = i % 3 != 0;
+            seen.insert((decls.len(), header, eol, final_break));
             let (src, expected) = outline_source(decls, header, eol, final_break, i);
             let nested = match respond(Some(hierarchical_caps()), &uri, &src) {
                 DocumentSymbolResponse::Nested(syms) => syms,
@@ -600,6 +605,11 @@ fn the_outline_is_every_binding_in_source_order_at_its_utf16_span() {
                 .collect();
             assert_eq!(projected, nested, "{src:?}");
         }
+    }
+    // Every length of at least one declaration meets every combination.
+    for len in 1..=3 {
+        let combinations = seen.iter().filter(|(l, ..)| *l == len).count();
+        assert_eq!(combinations, 8, "length {len}: {seen:?}");
     }
 }
 
