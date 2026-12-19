@@ -93,26 +93,78 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    /// The mark, spelt here rather than read from [`BOM`], so the models
+    /// below do not share the subject's constant.
+    const MARK: char = '\u{feff}';
+
     /// Every character boundary of `text` with the FCS position that names it,
     /// computed the slow way: strip the mark, split the lines FCS splits, and
     /// count each line's prefix in UTF-16.
     fn positions(text: &str) -> Vec<(u32, u32, usize)> {
-        let skipped = if text.starts_with(BOM) { 3 } else { 0 };
+        let skipped = if text.starts_with(MARK) { 3 } else { 0 };
         let body = &text[skipped..];
         let mut out = Vec::new();
         let mut line_start = 0;
         for (n, line) in body.split('\n').enumerate() {
-            for (i, _) in line.char_indices().chain([(line.len(), ' ')]) {
-                let col = line[..i].encode_utf16().count();
-                out.push((
-                    u32::try_from(n + 1).unwrap(),
-                    u32::try_from(col).unwrap(),
-                    skipped + line_start + i,
-                ));
+            let line_number = u32::try_from(n + 1).unwrap();
+            // The UTF-16 length of the line's prefix before each character,
+            // summed as the walk goes, so a long line costs its length.
+            let mut col = 0;
+            for (i, c) in line.char_indices() {
+                out.push((line_number, col, skipped + line_start + i));
+                col += u32::try_from(c.len_utf16()).unwrap();
             }
+            out.push((line_number, col, skipped + line_start + line.len()));
             line_start += line.len() + 1;
         }
         out
+    }
+
+    /// The byte each line of `text` starts at, line 1 first: past a leading
+    /// mark, and after each line feed.
+    fn model_line_starts(text: &str) -> Vec<usize> {
+        let skipped = if text.starts_with(MARK) { 3 } else { 0 };
+        let mut starts = vec![skipped];
+        starts.extend(
+            text.char_indices()
+                .filter(|&(_, c)| c == '\n')
+                .map(|(i, _)| i + 1),
+        );
+        starts
+    }
+
+    /// The byte FCS position `(line, col)` names in `text` by the clamping
+    /// rules, computed the slow way: line 0 is the start, a line past the
+    /// last is the end, and otherwise the answer is the last character
+    /// boundary between the line's start and the next line's start (or the
+    /// end of the text) whose prefix of the line is at most `col` UTF-16
+    /// units long. `starts` is [`model_line_starts`] of `text`.
+    fn clamped(text: &str, starts: &[usize], line: u32, col: u32) -> usize {
+        if line == 0 {
+            return 0;
+        }
+        let line = usize::try_from(line).unwrap() - 1;
+        let Some(&start) = starts.get(line) else {
+            return text.len();
+        };
+        let end = starts.get(line + 1).copied().unwrap_or(text.len());
+        // Every boundary of the line with its prefix's UTF-16 length, the
+        // prefix summed as the walk goes; the last whose prefix fits.
+        let mut units = 0;
+        let mut last_fitting = start;
+        for (i, c) in text[start..end].char_indices() {
+            units += c.len_utf16();
+            if units <= usize::try_from(col).unwrap() {
+                last_fitting = start + i + c.len_utf8();
+            }
+        }
+        last_fitting
+    }
+
+    /// The longest line of `text`, in UTF-16 units.
+    fn widest_line(text: &str) -> u32 {
+        let widest = text.split('\n').map(|l| l.encode_utf16().count()).max();
+        u32::try_from(widest.unwrap_or(0)).unwrap()
     }
 
     fn text() -> impl Strategy<Value = String> {
@@ -127,7 +179,7 @@ mod tests {
         )
             .prop_map(|(bom, pieces)| {
                 let body: String = pieces.concat();
-                if bom { format!("{BOM}{body}") } else { body }
+                if bom { format!("{MARK}{body}") } else { body }
             })
     }
 
@@ -139,6 +191,7 @@ mod tests {
         assert_eq!(idx.offset(2, 4), 16);
         // Only a leading mark is stripped.
         let idx = LineIndex::new("a\n\u{feff}b");
+        assert_eq!(idx.offset(1, 0), 0);
         assert_eq!(idx.offset(2, 1), 5);
     }
 
@@ -147,10 +200,19 @@ mod tests {
         let text = "ab\ncd";
         let idx = LineIndex::new(text);
         assert_eq!(idx.offset(3, 0), text.len());
+        assert_eq!(idx.offset(4, 0), text.len());
+        assert_eq!(idx.offset(u32::MAX, 0), text.len());
         assert_eq!(idx.offset(0, 5), 0);
+        // Past a line's end: the start of the next line, or the end of the
+        // text on the last.
+        assert_eq!(idx.offset(1, 9), 3);
         assert_eq!(idx.offset(2, 9), text.len());
-        // Inside the surrogate pair of `🦀`.
+        assert_eq!(idx.offset(1, u32::MAX), 3);
+        assert_eq!(idx.offset(2, u32::MAX), text.len());
+        // Inside the surrogate pair of `🦀`: the boundary before it, at the
+        // start of the line and past it.
         assert_eq!(LineIndex::new("🦀x").offset(1, 1), 0);
+        assert_eq!(LineIndex::new("a🦀x").offset(1, 2), 1);
     }
 
     proptest! {
@@ -164,29 +226,189 @@ mod tests {
             }
         }
 
-        /// Every character boundary maps back to the position that names it.
+        /// The index agrees with the clamping model at every position, in
+        /// range or not: lines from 0 to two past the last, and columns from
+        /// 0 to two past the widest line.
+        #[test]
+        fn every_position_clamps_as_documented(text in text()) {
+            let idx = LineIndex::new(&text);
+            let starts = model_line_starts(&text);
+            let lines = u32::try_from(text.matches('\n').count()).unwrap() + 3;
+            for line in 0..=lines {
+                for col in 0..=widest_line(&text) + 2 {
+                    prop_assert_eq!(
+                        idx.offset(line, col),
+                        clamped(&text, &starts, line, col),
+                        "{:?} at {}:{}", text, line, col
+                    );
+                }
+            }
+        }
+
+        /// Every character boundary maps back to the position that names it,
+        /// and the start of a marked text, before its mark, is line 1, column 0.
+        /// Bytes 1 and 2 of a leading mark panic (#1652), so are not checked.
         #[test]
         fn every_byte_names_its_position(text in text()) {
             let idx = LineIndex::new(&text);
             for (line, col, byte) in positions(&text) {
                 prop_assert_eq!(idx.position(byte), (line, col), "{:?} at byte {}", text, byte);
             }
+            prop_assert_eq!(idx.position(0), (1, 0), "{:?} at byte 0", text);
         }
 
-        /// A leading byte-order mark moves every position three bytes and
-        /// changes nothing else, out-of-range positions included.
+        /// A leading byte-order mark moves the byte of every position on a
+        /// line from 1 on three bytes and changes nothing else, out-of-range
+        /// lines and columns included; line 0 is the text's start in both.
         #[test]
         fn a_byte_order_mark_moves_every_position_three_bytes(
-            text in text().prop_filter("no leading mark", |t| !t.starts_with(BOM)),
+            text in text().prop_filter("no leading mark", |t| !t.starts_with(MARK)),
         ) {
-            let marked = format!("{BOM}{text}");
+            let marked = format!("{MARK}{text}");
             let (plain, marked) = (LineIndex::new(&text), LineIndex::new(&marked));
-            let lines = u32::try_from(text.matches('\n').count()).unwrap() + 2;
-            for line in 1..=lines {
-                for col in 0..30 {
+            // Two lines past the last.
+            let lines = u32::try_from(text.matches('\n').count()).unwrap() + 3;
+            for col in 0..=widest_line(&text) + 2 {
+                prop_assert_eq!(plain.offset(0, col), 0);
+                prop_assert_eq!(marked.offset(0, col), 0);
+                for line in 1..=lines {
                     prop_assert_eq!(marked.offset(line, col), plain.offset(line, col) + 3);
                 }
             }
         }
+    }
+
+    /// The command that regenerates the `fcs_position_source` census's
+    /// manifest.
+    const REGENERATE: &str =
+        "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-oracle-harness --lib fcs_position::";
+
+    /// The texts each hostile source mutation is applied to: an empty one,
+    /// one line with no end, Windows line ends, and a marked text of
+    /// characters of every width with a lone carriage return.
+    const HOSTILE_BASES: &[&str] = &["", "a", "a\r\nb\r\n", "\u{feff}é中\n🦀\rx"];
+
+    /// How many columns from either end of a line are checked on every line.
+    /// The index walks a line from its start for each position, so every
+    /// column of the long-run dimension's line of tens of thousands of blanks
+    /// would cost the square of its length.
+    const EDGE: u32 = 64;
+
+    /// The index against the models over `text`: every character boundary
+    /// within [`EDGE`] columns of either end of its line maps to its position
+    /// and back (bytes 1 and 2 of a leading mark aside, #1652), byte 0 is
+    /// line 1, column 0, and line 0, the first two lines, the last two and
+    /// the three past them clamp as documented at columns 0 to 2, two either
+    /// side of the widest line's end, and `u32::MAX`.
+    fn agrees_at_every_edge(text: &str) {
+        let idx = LineIndex::new(text);
+        let all = positions(text);
+        let mut line_width = std::collections::HashMap::new();
+        for &(line, col, _) in &all {
+            line_width.insert(line, col);
+        }
+        for &(line, col, byte) in &all {
+            if col < EDGE || col + EDGE > line_width[&line] {
+                assert_eq!(idx.offset(line, col), byte, "{text:?} at {line}:{col}");
+                assert_eq!(idx.position(byte), (line, col), "{text:?} at byte {byte}");
+            }
+        }
+        assert_eq!(idx.position(0), (1, 0), "{text:?} at byte 0");
+        let last = u32::try_from(text.matches('\n').count()).unwrap() + 1;
+        let lines = std::collections::BTreeSet::from([
+            0,
+            1,
+            2,
+            last - 1,
+            last,
+            last + 1,
+            last + 2,
+            last + 3,
+        ]);
+        let widest = widest_line(text);
+        let cols = std::collections::BTreeSet::from([
+            0,
+            1,
+            2,
+            widest.saturating_sub(2),
+            widest.saturating_sub(1),
+            widest,
+            widest + 1,
+            widest + 2,
+            u32::MAX,
+        ]);
+        let starts = model_line_starts(text);
+        for &line in &lines {
+            for &col in &cols {
+                assert_eq!(
+                    idx.offset(line, col),
+                    clamped(text, &starts, line, col),
+                    "{text:?} at {line}:{col}"
+                );
+            }
+        }
+    }
+
+    /// How many texts of [`text`]'s the generated pass of
+    /// [`every_hostile_source_maps_as_the_models_do`] draws.
+    const GENERATED_CASES: usize = 256;
+
+    /// `base` with `mutation` applied, checked at every edge and recorded in
+    /// `census` as a draw of `mutation`'s dimension, which is returned; or,
+    /// when the mutation changes nothing or leaves no UTF-8 text, nothing.
+    fn check_mutated(
+        census: &crate::hostile::census::Census,
+        base: &str,
+        mutation: &crate::hostile::Entry<crate::hostile::source::Mutation>,
+    ) -> Option<crate::hostile::Dimension> {
+        if !mutation.value.varies(base) {
+            return None;
+        }
+        let text = String::from_utf8(mutation.value.apply(base)).ok()?;
+        agrees_at_every_edge(&text);
+        census.reached(
+            &std::collections::BTreeSet::from([mutation.dimension]),
+            "agrees",
+        );
+        Some(mutation.dimension)
+    }
+
+    /// Every hostile source mutation of each base that changes it, and each
+    /// base as it is, maps as the models say at every edge; and so do
+    /// [`text`]'s texts, a hostile mutation applied to one in
+    /// [`crate::hostile::RATE`]. `LineIndex` takes a `&str`, so a mutation
+    /// that leaves no UTF-8 text has no value to hand it and is no draw; the
+    /// not-text dimension reaches it through its NUL.
+    #[test]
+    fn every_hostile_source_maps_as_the_models_do() {
+        use crate::hostile::{coverage, source};
+        use proptest::strategy::ValueTree;
+        use proptest::test_runner::TestRunner;
+        let census = coverage::open(file!(), "fcs_position_source", &[]);
+        for base in HOSTILE_BASES {
+            agrees_at_every_edge(base);
+            census.reached(&std::collections::BTreeSet::new(), "agrees");
+            for entry in source::alphabet().entries() {
+                check_mutated(&census, base, entry);
+            }
+        }
+        let mut runner = TestRunner::deterministic();
+        let mut mixed = std::collections::BTreeSet::new();
+        for _ in 0..GENERATED_CASES {
+            let base = text().new_tree(&mut runner).expect("a text").current();
+            let entropy = runner.rng().next_u64();
+            if let Some(entry) = source::alphabet().sample(entropy) {
+                mixed.extend(check_mutated(&census, &base, entry));
+            } else {
+                agrees_at_every_edge(&base);
+                census.reached(&std::collections::BTreeSet::new(), "agrees");
+            }
+        }
+        // Not vacuous: the generated pass, not only the sweep over the fixed
+        // texts, checked a mutation of every source dimension.
+        let every: std::collections::BTreeSet<_> =
+            crate::hostile::Kind::SourceText.dimensions().collect();
+        assert_eq!(mixed, every, "the generated pass checked these dimensions");
+        census.finish(REGENERATE);
     }
 }
