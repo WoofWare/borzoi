@@ -33,6 +33,9 @@
 //! under directories named by their contents, so that the same question is
 //! asked under the same paths in every run.
 //!
+//! [`sandbox`] starts a child confined to a policy of what it may read and
+//! run, killed on anything else, for the oracle answer cache.
+//!
 //! [`temp_root`] checks that the temporary directory test trees are made in
 //! has no file in or above it that the .NET host, MSBuild or NuGet would
 //! read; the library unit tests of this crate and of each package that
@@ -66,6 +69,7 @@ pub mod par_map;
 pub mod project_graph;
 pub mod repetition_shapes;
 pub mod restore_globals;
+pub mod sandbox;
 #[cfg(unix)]
 pub mod sdk_layout;
 pub mod stack_probe;
@@ -244,8 +248,9 @@ impl BatchChild {
 
     /// Construct over an arbitrary command factory and bounds — the seam the
     /// recovery tests use to inject fake oracles (responder / wedge /
-    /// wedge-then-recover). `make_command` must yield a command *without* stdio
-    /// configured; the spawn sets the pipes itself. Nothing is spawned until the
+    /// wedge-then-recover). The spawn sets stdin and stdout to its own pipes;
+    /// stderr is `make_command`'s, which must be one that is drained (an
+    /// inherited stream, or a pipe something else reads). Nothing is spawned until the
     /// first request, so a child that cannot be started fails that request.
     pub fn with_factory(
         make_command: Box<dyn FnMut() -> Command + Send>,
@@ -267,13 +272,13 @@ impl BatchChild {
     /// The thread exits when the child closes stdout (EOF or kill) or the receiver
     /// is dropped, so it never outlives its child.
     ///
-    /// stderr is inherited: the oracles' diagnostics are worth seeing live, and an
-    /// inherited pipe is one that cannot fill and wedge the child.
+    /// stderr is the factory's, inherited unless it sets one: the oracles'
+    /// diagnostics are worth seeing live, and an inherited stream is one that
+    /// cannot fill and wedge the child. A sandboxed child's is a pipe the
+    /// sandbox drains ([`Sandbox::launch`](crate::sandbox::Sandbox::launch)).
     fn spawn_io(make_command: &mut dyn FnMut() -> Command) -> std::io::Result<ChildIo> {
         let mut cmd = make_command();
-        cmd.stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped());
         let mut child = spawn_serialised(&mut cmd)?;
         let stdin = child.stdin.take().expect("child stdin piped");
         let stdout = child.stdout.take().expect("child stdout piped");
