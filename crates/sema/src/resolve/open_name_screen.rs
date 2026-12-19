@@ -186,14 +186,18 @@ mod tests {
             })
     }
 
-    /// The items folding `folded` files, with `screens` in that order.
-    fn items(screens: Vec<(SigScreen, usize)>, folded: usize) -> ProjectItems {
+    /// The items folding `folded` files, with `screens` in that order. The
+    /// fold's file list has room for `spare` more files, as a list grown by
+    /// pushes does: the folded count is its length, not its capacity.
+    fn items(screens: Vec<(SigScreen, usize)>, folded: usize, spare: usize) -> ProjectItems {
+        let mut item_file_bases = Vec::with_capacity(folded + spare);
+        item_file_bases.resize(folded, 0);
         ProjectItems {
             sig_screens: screens
                 .into_iter()
                 .map(|(screen, rank)| (Arc::new(screen), rank))
                 .collect(),
-            item_file_bases: vec![0; folded],
+            item_file_bases,
             ..ProjectItems::default()
         }
     }
@@ -229,8 +233,9 @@ mod tests {
                 (Just(opened), screens)
             }),
             folded in 0usize..4,
+            spare in 0usize..3,
         ) {
-            assert_agree(&items(screens, folded), &opened)?;
+            assert_agree(&items(screens, folded, spare), &opened)?;
         }
     }
 
@@ -291,10 +296,39 @@ mod tests {
                 (veto.clone(), 4),
             ],
         ] {
-            let items = items(screens, 6);
+            let items = items(screens, 6, 0);
             assert!(!items.sig_screened_open_name(&opened, "b"));
             assert!(!items.open_name_screen(&opened).screens("b"));
             assert_agree(&items, &opened).unwrap();
         }
+    }
+
+    /// An export ranked at the folded file count is not yet published, so
+    /// it does not lift another screen's veto, however much room the fold's
+    /// file list has for later files.
+    #[test]
+    fn an_export_at_the_folded_count_is_unpublished() {
+        let opened = vec!["a".to_string()];
+        let veto = SigScreen {
+            roots: vec![SigRoot {
+                path: opened.clone(),
+                auto_open: false,
+                implicit: false,
+            }],
+            names: ["b".to_string()].into_iter().collect(),
+            ..bare()
+        };
+        for spare in [0, 1, 5] {
+            let items = items(vec![exporter(&opened, 3), (veto.clone(), 2)], 3, spare);
+            assert!(items.sig_screened_open_name(&opened, "b"), "spare {spare}");
+            assert!(
+                items.open_name_screen(&opened).screens("b"),
+                "spare {spare}"
+            );
+        }
+        // One more folded file publishes it.
+        let items = items(vec![exporter(&opened, 3), (veto, 2)], 4, 0);
+        assert!(!items.sig_screened_open_name(&opened, "b"));
+        assert!(!items.open_name_screen(&opened).screens("b"));
     }
 }
