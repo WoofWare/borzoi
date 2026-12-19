@@ -253,6 +253,149 @@ mod tests {
             .collect()
     }
 
+    /// `\U` values at every boundary the two scanners and FCS's
+    /// `unicodeGraphLong` draw, from both sides, with the wide units each owes
+    /// a regular byte string: none up to 0xFF, one through 0xFFFF (lone
+    /// surrogates included), two through U+10FFFF, none above it.
+    const LONG_VALUES: &[(u32, usize)] = &[
+        (0x0, 0),
+        (0x7F, 0),
+        (0x80, 0),
+        (0xFF, 0),
+        (0x100, 1),
+        (0xD800, 1),
+        (0xFFFF, 1),
+        (0x1_0000, 2),
+        (0x1_F600, 2),
+        (0x10_FFFF, 2),
+        (0x11_0000, 0),
+        (0x7FFF_FFFF, 0),
+        (0x8000_0000, 0),
+        (0xFFFF_FFFF, 0),
+    ];
+
+    /// One piece of a literal body, and what each scanner owes it.
+    struct Piece {
+        text: String,
+        /// The value of the `\U` escape the piece is, if it is one.
+        long: Option<u32>,
+        /// Its wide units in a regular `"…"B` string, escapes decoded.
+        wide: usize,
+        /// Its wide units in a verbatim or triple-quoted byte string, where
+        /// it is literal text.
+        wide_verbatim: usize,
+    }
+
+    fn piece(text: &str, long: Option<u32>, wide: usize, wide_verbatim: usize) -> Piece {
+        Piece {
+            text: text.to_string(),
+            long,
+            wide,
+            wide_verbatim,
+        }
+    }
+
+    /// Every piece a body is made of here, each read the same alone as beside
+    /// any other: an escape has a fixed width, and in a piece that starts
+    /// with a backslash but is no escape, the byte that breaks the escape lies
+    /// inside the piece. Literal characters span the one-, two- and four-byte
+    /// UTF-8 widths and the 0xFF and BMP boundaries.
+    fn pieces() -> Vec<Piece> {
+        let mut out = Vec::new();
+        for (c, wide) in [
+            ('a', 0),
+            ('U', 0),
+            ('u', 0),
+            ('x', 0),
+            ('0', 0),
+            ('F', 0),
+            ('\u{7F}', 0),
+            ('\u{80}', 0),
+            ('é', 0),
+            ('ÿ', 0),
+            ('Ā', 1),
+            ('\u{FFFF}', 1),
+            ('\u{1_0000}', 2),
+            ('😀', 2),
+            ('\u{10_FFFF}', 2),
+        ] {
+            out.push(piece(&c.to_string(), None, wide, wide));
+        }
+        for &(value, wide) in LONG_VALUES {
+            out.push(piece(&format!("\\U{value:08X}"), Some(value), wide, 0));
+            out.push(piece(&format!("\\U{value:08x}"), Some(value), wide, 0));
+        }
+        for (value, wide) in [(0x0, 0), (0xFF, 0), (0x100, 1), (0xD800, 1), (0xFFFF, 1)] {
+            out.push(piece(&format!("\\u{value:04X}"), None, wide, 0));
+        }
+        for value in [0x0, 0x7F, 0xFF] {
+            out.push(piece(&format!("\\x{value:02X}"), None, 0, 0));
+        }
+        // Escaped backslash, letter escapes, trigraphs, a line continuation
+        // and an unrecognised escape: a backslash and one byte, then text.
+        for text in [
+            "\\\\", "\\n", "\\\"", "\\'", "\\200", "\\999", "\\\n", "\\q",
+        ] {
+            out.push(piece(text, None, 0, 0));
+        }
+        // A fixed-width escape cut short by a byte that is not a hex digit,
+        // and a `\U` whose eight bytes `from_str_radix` would read but that are
+        // not eight hex digits.
+        for (lead, width) in [('U', 8), ('u', 4), ('x', 2)] {
+            for digits in 0..width {
+                out.push(piece(
+                    &format!("\\{lead}{}Z", "1".repeat(digits)),
+                    None,
+                    0,
+                    0,
+                ));
+            }
+        }
+        out.push(piece("\\U+0000001", None, 0, 0));
+        out
+    }
+
+    /// Every body of one or two pieces, and each of those followed by a lone
+    /// backslash at the very end, against the sum of what its pieces owe:
+    /// every adjacency a scanner's advance past one piece could get wrong,
+    /// and every running total of two contributions.
+    #[test]
+    fn the_scanners_read_every_pair_of_pieces_as_the_sum_of_their_parts() {
+        let pieces = pieces();
+        let empty = piece("", None, 0, 0);
+        let lone = piece("\\", None, 0, 0);
+        let mut bodies = 0;
+        for a in std::iter::once(&empty).chain(&pieces) {
+            for b in std::iter::once(&empty).chain(&pieces) {
+                for end in [&empty, &lone] {
+                    let parts = [a, b, end];
+                    let body: String = parts.iter().map(|p| p.text.as_str()).collect();
+                    let mut long = Vec::new();
+                    let mut at = 0;
+                    for p in parts {
+                        if let Some(value) = p.long {
+                            long.push((value, at..at + p.text.len()));
+                        }
+                        at += p.text.len();
+                    }
+                    assert_eq!(vals(&body), long, "long escapes of {body:?}");
+                    assert_eq!(
+                        byte_string_wide_unit_count(&body, true),
+                        parts.iter().map(|p| p.wide).sum::<usize>(),
+                        "wide units of regular {body:?}"
+                    );
+                    assert_eq!(
+                        byte_string_wide_unit_count(&body, false),
+                        parts.iter().map(|p| p.wide_verbatim).sum::<usize>(),
+                        "wide units of verbatim {body:?}"
+                    );
+                    bodies += 1;
+                }
+            }
+        }
+        assert_eq!(bodies, (pieces.len() + 1).pow(2) * 2);
+    }
+
     #[test]
     fn finds_long_escape_with_value_and_span() {
         assert_eq!(vals("\\U00110000"), vec![(0x0011_0000, 0..10)]);
@@ -290,6 +433,66 @@ mod tests {
             vals("\\U00110000\\U00110000"),
             vec![(0x0011_0000, 0..10), (0x0011_0000, 10..20)],
         );
+    }
+
+    /// `'…'B` around `body`.
+    fn byte_char(body: &str) -> ByteCharVerdict {
+        classify_byte_char(&format!("'{body}'B"))
+    }
+
+    /// Every form but the trigraph errors above 127 and is fine at or below
+    /// it, with no warning band: each plain character through U+02FF and at
+    /// the BMP and astral boundaries, every `\xHH` and `\uHHHH` value in both
+    /// cases of hex digit, and `\U` at every boundary of [`LONG_VALUES`] and
+    /// through 0x2FF.
+    #[test]
+    fn byte_char_non_trigraph_forms_error_above_127() {
+        let verdict = |value: u32| {
+            if value > 127 {
+                ByteCharVerdict::Error
+            } else {
+                ByteCharVerdict::Ok
+            }
+        };
+        let plain = (0..=0x2FF).chain([0xFFFF, 0x1_0000, 0x1_F600, 0x10_FFFF]);
+        for c in plain.filter_map(char::from_u32).filter(|&c| c != '\\') {
+            assert_eq!(byte_char(&c.to_string()), verdict(c as u32), "{c:?}");
+        }
+        for value in 0..=0xFF {
+            assert_eq!(byte_char(&format!("\\x{value:02X}")), verdict(value));
+            assert_eq!(byte_char(&format!("\\x{value:02x}")), verdict(value));
+        }
+        for value in 0..=0xFFFF {
+            assert_eq!(byte_char(&format!("\\u{value:04X}")), verdict(value));
+            assert_eq!(byte_char(&format!("\\u{value:04x}")), verdict(value));
+        }
+        let long = (0..=0x2FF).chain(LONG_VALUES.iter().map(|&(v, _)| v));
+        for value in long {
+            assert_eq!(byte_char(&format!("\\U{value:08X}")), verdict(value));
+            assert_eq!(byte_char(&format!("\\U{value:08x}")), verdict(value));
+        }
+    }
+
+    /// Every decimal trigraph `\000` to `\999`: fine through 127, a warning
+    /// through 255, an error above.
+    #[test]
+    fn byte_char_trigraph_bands() {
+        for value in 0..=999u32 {
+            let expected = match value {
+                0..=127 => ByteCharVerdict::Ok,
+                128..=255 => ByteCharVerdict::Warning,
+                _ => ByteCharVerdict::Error,
+            };
+            assert_eq!(byte_char(&format!("\\{value:03}")), expected, "{value}");
+        }
+    }
+
+    /// A letter escape is always one ASCII byte.
+    #[test]
+    fn byte_char_letter_escapes_are_fine() {
+        for letter in ["n", "t", "b", "r", "a", "f", "v", "\\", "\"", "'"] {
+            assert_eq!(byte_char(&format!("\\{letter}")), ByteCharVerdict::Ok);
+        }
     }
 
     #[test]
