@@ -765,10 +765,19 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
             _ => juxtaposition(func, arg)?,
         },
-        N::PrefixApp { op, arg } => Expr::Prefix {
-            op: PrefixOperator::new(op).map_err(|_| PREFIX_OPERATOR)?,
-            arg: b(arg)?,
-        },
+        N::PrefixApp { op, arg } => {
+            let op = PrefixOperator::new(op).map_err(|_| PREFIX_OPERATOR)?;
+            match &**arg {
+                // `!!{ … }` is a computation expression, whose builder is the
+                // value the operator applies, as FCS's checker reads an
+                // application to braces.
+                N::ComputationExpr(body) => Expr::Computation {
+                    builder: Box::new(Expr::OpValue(op.applies())),
+                    body: Box::new(comp(body)?),
+                },
+                _ => Expr::Prefix { op, arg: b(arg)? },
+            }
+        }
         N::App {
             is_infix: true,
             bracket_indexer: false,
