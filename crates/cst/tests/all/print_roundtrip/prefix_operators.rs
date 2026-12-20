@@ -521,6 +521,46 @@ fn an_operator_fsharp_refuses_before_an_operand_is_declined() {
     }
 }
 
+/// Files that apply a prefix operator to braces, which F#'s checker reads as
+/// a computation expression whose builder is the operator's value: one the
+/// grammar renames, beside the infix operator of its spelling, and one that
+/// is only ever prefix; each with the name of the operator it applies.
+const BUILDERS: &[(&str, &str)] = &[
+    (
+        "~-",
+        "let (~-) = async\nlet (-) (a: int) (b: int) = a\nlet x = -{ return 1 }\n",
+    ),
+    ("!!", "let (!!) = async\nlet x = !!{ return 1 }\n"),
+    ("~~", "let (~~) = async\nlet x = ~~{ return 1 }\n"),
+];
+
+/// A prefix operator applied to braces lowers to a computation expression
+/// whose builder is the value the operator applies, and its printing checks
+/// as the file does.
+#[test]
+fn a_prefix_operator_applied_to_braces_prints_as_its_builder() {
+    let lang = DefaultVersion::LANGUAGE;
+    for (applies, source) in BUILDERS {
+        let Check::Clean(original) = check(source, SourceKind::File) else {
+            panic!("FCS's checker rejects:\n{source}")
+        };
+        let root = our_tree(source, lang);
+        assert_eq!(root, fcs_tree(source, lang), "{source}");
+        let tree = lower_file_strict::<DefaultVersion>(&root)
+            .unwrap_or_else(|why| panic!("does not lower: {why:?}\n{source}"));
+        let printed = print_impl_file(&tree);
+        assert!(
+            printed.ends_with(&format!("let x = ((( {applies} )) {{ return (1) }})\n")),
+            "{printed}"
+        );
+        assert_eq!(
+            compare(&original, &check(&printed, SourceKind::File)).to_string(),
+            "same",
+            "{printed}--- of ---\n{source}"
+        );
+    }
+}
+
 /// A splice operator, and the definition of a `q` it splices into a typed
 /// quotation.
 const SPLICES: &[(&str, &str)] = &[("%", "let q = <@ 1 @>\n"), ("%%", "let q = <@@ 1 @@>\n")];
