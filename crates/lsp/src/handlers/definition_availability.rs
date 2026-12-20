@@ -27,7 +27,7 @@ use borzoi_sema::FcsRange as _;
 use borzoi_sema::{DeferredReason, InferredFile, Resolution, ResolvedFile};
 
 use super::served_resolution_with_range;
-use crate::semantic::ReferenceShortfall;
+use crate::semantic::{DeclinedReferences, ReferenceShortfall, ReferencesDeclined};
 
 /// Why go-to-definition produced no navigable location under the cursor. Each
 /// variant is a distinct, honest reason we declined — the closed set mirrors
@@ -49,6 +49,12 @@ pub enum UnavailableReason {
     /// opaque `open` could supply a type of this name
     /// ([`DeferredReason::ShadowableType`]) — so we decline rather than guess.
     ShadowableType,
+    /// [`Self::ShadowableType`] in a project whose references were not
+    /// resolved ([`ReferenceShortfall::Declined`]): any of them may declare a
+    /// type of this name, and an `open` still may, so neither alone is named
+    /// as the cause. [`classify`] never gives it;
+    /// [`DefinitionUnavailable::in_env`] does.
+    ShadowableByUnresolvedReferences,
     /// The name *did* resolve into a referenced assembly, but one of the
     /// project's referenced DLLs could not be read at all
     /// ([`DeferredReason::IncompleteAssemblies`]), so nothing read out of the
@@ -82,6 +88,11 @@ pub enum Analysis {
     /// With its evaluated project, so cross-file and referenced-assembly names
     /// were in reach.
     Project,
+    /// With its evaluated project, against none of its references: their
+    /// resolution declined ([`ReferenceShortfall::Declined`]), so cross-file
+    /// names were in reach and no referenced-assembly name was, and every
+    /// name one of them could declare is declined.
+    WithoutReferences(DeclinedReferences),
     /// On its own, because no evaluated project compiles it.
     SingleFile,
     /// On its own although an evaluated project compiles it: a signature file,
@@ -101,16 +112,29 @@ impl DefinitionUnavailable {
     /// This explanation where the env the file was resolved against is short
     /// for `shortfall`: an [`UnavailableReason::IncompleteAssemblies`] whose
     /// env lacks only unbuilt project references says so
-    /// ([`UnavailableReason::ReferencesNotBuilt`]), and every other
-    /// explanation stands.
+    /// ([`UnavailableReason::ReferencesNotBuilt`]); a file of a project whose
+    /// references were not resolved at all says why, whatever the reason
+    /// ([`Analysis::WithoutReferences`]), as any of its declines may be one a
+    /// reference would answer, and its shadowable type names a reference
+    /// beside an `open` ([`UnavailableReason::ShadowableByUnresolvedReferences`]);
+    /// and every other explanation stands.
     pub fn in_env(self, shortfall: Option<ReferenceShortfall>) -> Self {
         let reason = match (self.reason, shortfall) {
             (UnavailableReason::IncompleteAssemblies, Some(ReferenceShortfall::NotBuilt)) => {
                 UnavailableReason::ReferencesNotBuilt
             }
+            (UnavailableReason::ShadowableType, Some(ReferenceShortfall::Declined(_))) => {
+                UnavailableReason::ShadowableByUnresolvedReferences
+            }
             (reason, _) => reason,
         };
-        DefinitionUnavailable { reason, ..self }
+        let analysis = match (self.analysis, shortfall) {
+            (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
+                Analysis::WithoutReferences(declined)
+            }
+            (analysis, _) => analysis,
+        };
+        DefinitionUnavailable { reason, analysis }
     }
 
     /// A markdown explanation for a hover (or any client that renders markdown).
@@ -121,14 +145,70 @@ impl DefinitionUnavailable {
         let mut body = format!("**No definition available**\n\n{}", self.reason.sentence());
         let note = match self.analysis {
             Analysis::Project => None,
-            Analysis::SingleFile => Some(DEGRADED_NOTE),
-            Analysis::Signature => Some(SIGNATURE_NOTE),
+            Analysis::WithoutReferences(declined) => Some(unresolved_references_note(declined)),
+            Analysis::SingleFile => Some(DEGRADED_NOTE.to_string()),
+            Analysis::Signature => Some(SIGNATURE_NOTE.to_string()),
         };
         if let Some(note) = note {
             body.push_str("\n\n");
-            body.push_str(note);
+            body.push_str(&note);
         }
         body
+    }
+}
+
+/// The note for a file of a project whose references were not resolved: why,
+/// and what may clear it. Each sentence says what the analyzer read or could
+/// not establish, never what state the project is in, which it does not know.
+fn unresolved_references_note(declined: DeclinedReferences) -> String {
+    let also = if declined.also_unread {
+        " It also couldn't establish every reference the project's build has, or what each \
+         contributes."
+    } else {
+        ""
+    };
+    format!(
+        "_The analyzer didn't resolve this project's references, so it declines any name a \
+         package, framework or project reference could declare: {}{also}_",
+        declined_cause_sentence(declined.why)
+    )
+}
+
+/// Why the analyzer did not resolve a project's references, and what may
+/// clear it.
+fn declined_cause_sentence(why: ReferencesDeclined) -> &'static str {
+    match why {
+        ReferencesDeclined::NotRestored => {
+            "it reads restore output only from `obj/project.assets.json` beside the project, and \
+             found none there. If the project hasn't been restored, run `dotnet restore` on it; \
+             restore output the build writes elsewhere isn't read."
+        }
+        ReferencesDeclined::RestoreIncomplete => {
+            "it reads restore output only from `obj/project.assets.json` beside the project, \
+             found none there, and its own restore of the project didn't complete; it tries \
+             again on the next request. If the project hasn't been restored, run \
+             `dotnet restore` on it."
+        }
+        ReferencesDeclined::AssetsUnresolvable => {
+            "it couldn't resolve the project's references from `obj/project.assets.json` for \
+             the target framework it serves: the file didn't read or parse, or lacks an entry \
+             the analyzer looks up in it. If the file is out of date, `dotnet restore` on the \
+             project rewrites it."
+        }
+        ReferencesDeclined::NoDotnetRoot => {
+            "it couldn't tell which .NET installation builds the project (none was found, or \
+             the project's SDK resolves in a way the analyzer doesn't model), so it reads no \
+             framework's assemblies. If `dotnet` isn't on the `PATH` the analyzer starts with, \
+             set `DOTNET_ROOT` to the installation's directory; a restore won't clear this."
+        }
+        ReferencesDeclined::UntrustedTargetFramework => {
+            "it couldn't establish which target framework the build uses from how the project \
+             sets `TargetFramework`, so it reads no framework's assemblies. This is a limit of \
+             the analyzer, and a restore won't clear it."
+        }
+        ReferencesDeclined::NoProjectDirectory => {
+            "the project file's path has no parent directory, where it looks for restore output."
+        }
     }
 }
 
@@ -150,6 +230,11 @@ impl UnavailableReason {
             UnavailableReason::ShadowableType => {
                 "This type name could be shadowed by an `open` the analyzer can't see through, so \
                  it declines to guess which type it refers to."
+            }
+            UnavailableReason::ShadowableByUnresolvedReferences => {
+                "This type name could also name a type one of the project's references declares, \
+                 or one an opened module brings into scope, so the analyzer declines to guess \
+                 which type it refers to."
             }
             UnavailableReason::IncompleteAssemblies => {
                 "One of this project's referenced assemblies couldn't be read, so any name that \
@@ -524,11 +609,12 @@ mod tests {
 
     /// Every reason, each once: the match fails to compile on a variant this
     /// list lacks.
-    const REASONS: [UnavailableReason; 7] = {
+    const REASONS: [UnavailableReason; 8] = {
         let all = [
             UnavailableReason::UnboundName,
             UnavailableReason::QualifiedAccess,
             UnavailableReason::ShadowableType,
+            UnavailableReason::ShadowableByUnresolvedReferences,
             UnavailableReason::IncompleteAssemblies,
             UnavailableReason::ReferencesNotBuilt,
             UnavailableReason::Unresolved,
@@ -538,6 +624,7 @@ mod tests {
             UnavailableReason::UnboundName
             | UnavailableReason::QualifiedAccess
             | UnavailableReason::ShadowableType
+            | UnavailableReason::ShadowableByUnresolvedReferences
             | UnavailableReason::IncompleteAssemblies
             | UnavailableReason::ReferencesNotBuilt
             | UnavailableReason::Unresolved
@@ -545,34 +632,146 @@ mod tests {
         }
     };
 
-    /// The env's shortfall changes one explanation and no other: an
-    /// incomplete env that lacks only unbuilt project references says so.
+    /// Every declined resolution's shortfall, each once.
+    fn declined_shortfalls() -> impl Iterator<Item = DeclinedReferences> {
+        ReferencesDeclined::ALL.into_iter().flat_map(|why| {
+            [false, true]
+                .into_iter()
+                .map(move |also_unread| DeclinedReferences { why, also_unread })
+        })
+    }
+
+    /// The env's shortfall changes these explanations and no other: an
+    /// incomplete env that lacks only unbuilt project references says so,
+    /// and a file of a project whose references were not resolved says why,
+    /// whatever the reason, and names a reference beside an `open` where a
+    /// type name may be shadowed.
     #[test]
     fn only_an_incomplete_env_short_of_a_build_is_explained_as_unbuilt() {
+        let analyses = [Analysis::Project, Analysis::SingleFile, Analysis::Signature]
+            .into_iter()
+            .chain(declined_shortfalls().map(Analysis::WithoutReferences))
+            .collect::<Vec<_>>();
         for reason in REASONS {
-            for analysis in [Analysis::Project, Analysis::SingleFile, Analysis::Signature] {
+            for analysis in analyses.iter().copied() {
                 for shortfall in [
                     None,
                     Some(ReferenceShortfall::Unread),
                     Some(ReferenceShortfall::NotBuilt),
                     Some(ReferenceShortfall::UnreadAndNotBuilt),
-                ] {
+                ]
+                .into_iter()
+                .chain(declined_shortfalls().map(|d| Some(ReferenceShortfall::Declined(d))))
+                {
                     let want = match (reason, shortfall) {
                         (
                             UnavailableReason::IncompleteAssemblies,
                             Some(ReferenceShortfall::NotBuilt),
                         ) => UnavailableReason::ReferencesNotBuilt,
+                        (
+                            UnavailableReason::ShadowableType,
+                            Some(ReferenceShortfall::Declined(_)),
+                        ) => UnavailableReason::ShadowableByUnresolvedReferences,
                         _ => reason,
+                    };
+                    let want_analysis = match (analysis, shortfall) {
+                        (Analysis::Project, Some(ReferenceShortfall::Declined(declined))) => {
+                            Analysis::WithoutReferences(declined)
+                        }
+                        _ => analysis,
                     };
                     assert_eq!(
                         DefinitionUnavailable { reason, analysis }.in_env(shortfall),
                         DefinitionUnavailable {
                             reason: want,
-                            analysis
+                            analysis: want_analysis
                         },
                         "{reason:?} {analysis:?} {shortfall:?}"
                     );
                 }
+            }
+        }
+    }
+
+    /// A file of a project whose references were not resolved says why,
+    /// under every reason, each cause in its own words: a missing restore
+    /// output says to restore, and a cause a restore does not clear says so.
+    /// Where the graph walk also could not establish the project's references,
+    /// it says that too.
+    #[test]
+    fn a_declined_resolution_is_explained_by_its_cause() {
+        let mut notes = Vec::new();
+        for declined in declined_shortfalls() {
+            for reason in REASONS {
+                let body = DefinitionUnavailable {
+                    reason,
+                    analysis: Analysis::WithoutReferences(declined),
+                }
+                .explain();
+                assert!(body.contains(reason.sentence()), "{body}");
+                assert!(
+                    body.contains("didn't resolve this project's references"),
+                    "{body}"
+                );
+                // What the graph walk doubts is an unestablished list, not a
+                // read that failed: a conditional reference whose gate the
+                // evaluator cannot decide may not be in the build at all.
+                assert_eq!(
+                    body.contains("couldn't establish every reference"),
+                    declined.also_unread,
+                    "{body}"
+                );
+                assert!(
+                    !unresolved_references_note(declined).contains("couldn't be read"),
+                    "{body}"
+                );
+                let restores = body.contains("`dotnet restore`");
+                let wont = body.contains("a restore won't") || body.contains("A restore won't");
+                match declined.why {
+                    // The analyzer looks for restore output in one place; a
+                    // build may write it elsewhere, so the note says what the
+                    // analyzer did not find, not that the project has none.
+                    ReferencesDeclined::NotRestored | ReferencesDeclined::RestoreIncomplete => {
+                        assert!(restores && !wont, "{body}");
+                        assert!(
+                            body.contains("`obj/project.assets.json` beside the project"),
+                            "{body}"
+                        );
+                        assert!(
+                            !unresolved_references_note(declined).contains("has no restore output"),
+                            "{body}"
+                        );
+                    }
+                    ReferencesDeclined::NoDotnetRoot
+                    | ReferencesDeclined::UntrustedTargetFramework => {
+                        assert!(!restores && wont, "{body}");
+                    }
+                    // The assets resolver propagates only failures of the file
+                    // itself (unreadable, malformed, no target for the
+                    // framework, a package entry it lacks): a framework pack
+                    // it cannot find is skipped, not an error, so installing
+                    // one is no remedy here.
+                    ReferencesDeclined::AssetsUnresolvable => {
+                        assert!(restores && !wont, "{body}");
+                        assert!(!body.contains("targeting pack"), "{body}");
+                    }
+                    ReferencesDeclined::NoProjectDirectory => {}
+                }
+            }
+            let note = unresolved_references_note(declined);
+            // What the graph walk doubts can change with a restore (one may
+            // seed a multi-target reference's framework), so the note claims
+            // nothing about what is left after one.
+            assert!(!note.contains("after"), "{note}");
+            // The declines and the unread references are logged as `tracing`
+            // events, which the default build (no `otel` feature) installs no
+            // subscriber for: no log a user can read names them (#1584).
+            assert!(!note.contains("log"), "{note}");
+            notes.push(note);
+        }
+        for (i, a) in notes.iter().enumerate() {
+            for b in &notes[i + 1..] {
+                assert_ne!(a, b, "each cause is told in its own words");
             }
         }
     }
