@@ -736,39 +736,80 @@ const REGENERATE: &str =
 /// file and [`DECLS`] in three runs, each after a `module M` header and
 /// without one. A mutation is drawn only where it changes the source, and
 /// one whose result is not UTF-8 is no buffer a client can send, and is
-/// skipped; its dimension is reached by its other entries. Each source and
-/// each mutation of it gets a nested outline whose every symbol, children
+/// skipped; its dimension is reached by its other entries. Then
+/// [`GENERATED_CASES`] sources of the `panic_safe` properties' generators
+/// ([`panic_safe::generated_source`]), a hostile mutation applied to one in
+/// [`hostile::RATE`](borzoi_oracle_harness::hostile::RATE), drawn as above;
+/// that pass alone reaches every source dimension. Each source and each
+/// mutation of it gets a nested outline whose every symbol, children
 /// included, is [`in_bounds`] of its text. What the outline lists is not
 /// claimed here: a mutation may add declarations, or make a file F#
 /// rejects.
 #[test]
 fn every_hostile_mutation_of_a_source_gets_an_outline_inside_its_text() {
+    use proptest::prelude::Rng as _;
+    use proptest::strategy::{Strategy as _, ValueTree as _};
+    use proptest::test_runner::TestRunner;
     let census = coverage::open(file!(), "document_symbol_source", &[]);
+    let check = |hostile: BTreeSet<Dimension>, src: &str| {
+        let syms = run(src);
+        if let Err(why) = in_bounds(src, &syms) {
+            panic!("{hostile:?}, {src:?}: {why}");
+        }
+        census.reached(&hostile, "in bounds");
+    };
     let mut bases = vec![Vec::new()];
     bases.extend(DECLS.chunks(5).map(<[Decl]>::to_vec));
     for decls in &bases {
         for header in [false, true] {
             let (canonical, _) = outline_source(decls, header, 0);
-            let mut drawn = vec![(BTreeSet::<Dimension>::new(), canonical.clone())];
+            check(BTreeSet::new(), &canonical);
             for entry in source::alphabet().entries() {
-                if !entry.value.varies(&canonical) {
-                    continue;
+                if let Some(src) = mutated(entry.value, &canonical) {
+                    check(BTreeSet::from([entry.dimension]), &src);
                 }
-                let Ok(mutated) = String::from_utf8(entry.value.apply(&canonical)) else {
-                    continue;
-                };
-                drawn.push((BTreeSet::from([entry.dimension]), mutated));
-            }
-            for (hostile, src) in drawn {
-                let syms = run(&src);
-                if let Err(why) = in_bounds(&src, &syms) {
-                    panic!("{hostile:?} of {canonical:?}: {why}");
-                }
-                census.reached(&hostile, "in bounds");
             }
         }
     }
+    let generated = panic_safe::generated_source();
+    let mut runner = TestRunner::deterministic();
+    let mut mixed = BTreeSet::new();
+    for _ in 0..GENERATED_CASES {
+        let base = generated.new_tree(&mut runner).expect("a source").current();
+        let entropy = runner.rng().next_u64();
+        let drawn = source::alphabet()
+            .sample(entropy)
+            .and_then(|entry| Some((entry.dimension, mutated(entry.value, &base)?)));
+        match drawn {
+            Some((dimension, src)) => {
+                check(BTreeSet::from([dimension]), &src);
+                mixed.insert(dimension);
+            }
+            None => check(BTreeSet::new(), &base),
+        }
+    }
+    // Not vacuous: the generated pass, not only the fixed sources, reached
+    // every source dimension.
+    let every: BTreeSet<_> = source::alphabet()
+        .entries()
+        .iter()
+        .map(|e| e.dimension)
+        .collect();
+    assert_eq!(mixed, every, "the generated pass reached these dimensions");
     census.finish(REGENERATE);
+}
+
+/// How many sources [`panic_safe::generated_source`] gives the generated
+/// pass of [`every_hostile_mutation_of_a_source_gets_an_outline_inside_its_text`].
+const GENERATED_CASES: usize = 256;
+
+/// `base` with `mutation` applied, when that changes it and leaves UTF-8
+/// text: the draws a client can send.
+fn mutated(mutation: Mutation, base: &str) -> Option<String> {
+    if !mutation.varies(base) {
+        return None;
+    }
+    String::from_utf8(mutation.apply(base)).ok()
 }
 
 /// Whether every symbol of `syms` and of their children, at any depth, has a
@@ -861,11 +902,42 @@ mod panic_safe {
         prop::sample::select(&["", "\n ", "\r\n    "][..])
     }
 
+    /// A binding `y` whose body is a generated expression spread over lines,
+    /// between two complete bindings: `let x = 1`, then `let y = ` and an
+    /// atom followed by up to seven of an operator, a line break and an atom,
+    /// then `let z = 2`, each of its own lines ended by `\n`.
+    fn expression_source() -> impl Strategy<Value = String> {
+        (
+            atom(),
+            proptest::collection::vec((operator(), line_break(), atom()), 0..8),
+        )
+            .prop_map(|(first, rest)| {
+                let mut junk = first.to_string();
+                for (operator, line_break, atom) in rest {
+                    junk.push_str(operator);
+                    junk.push_str(line_break);
+                    junk.push_str(atom);
+                }
+                format!("let x = 1\nlet y = {junk}\nlet z = 2\n")
+            })
+    }
+
+    /// `let x = 1`, then `let y = ` and up to 80 arbitrary characters.
+    fn tail_source() -> impl Strategy<Value = String> {
+        "(?s).{0,80}".prop_map(|junk| format!("let x = 1\nlet y = {junk}"))
+    }
+
+    /// The sources [`expression_source`] and [`tail_source`] generate, either
+    /// at even odds.
+    pub(super) fn generated_source() -> impl Strategy<Value = String> {
+        prop_oneof![expression_source(), tail_source()]
+    }
+
     proptest! {
         /// For arbitrary short input the handler answers an open buffer
         /// with the nested shape, and any symbol it lists is [`in_bounds`]
-        /// of the text. Such input seldom binds a name, so the bounds are checked
-        /// on symbols that are there by the properties below.
+        /// of the text. Such input seldom binds a name, so the bounds are
+        /// checked on symbols that are there by the properties below.
         #[test]
         fn handler_never_panics(src in "(?s).{0,80}") {
             assert_in_bounds(&src, &run(&src))?;
@@ -880,16 +952,8 @@ mod panic_safe {
         /// line every break before it counts to, at its span.
         #[test]
         fn a_binding_after_a_generated_expression_is_listed_at_its_span(
-            first in atom(),
-            rest in proptest::collection::vec((operator(), line_break(), atom()), 0..8)
+            src in expression_source()
         ) {
-            let mut junk = first.to_string();
-            for (operator, line_break, atom) in rest {
-                junk.push_str(operator);
-                junk.push_str(line_break);
-                junk.push_str(atom);
-            }
-            let src = format!("let x = 1\nlet y = {junk}\nlet z = 2\n");
             let syms = run(&src);
             let line = u32::try_from(line_lengths(&src).len() - 2).unwrap();
             prop_assert_eq!(syms.last().map(|s| s.name.as_str()), Some("z"), "{:?}", src);
@@ -907,8 +971,7 @@ mod panic_safe {
         /// the complete binding is still listed first, at its span, and every
         /// symbol is [`in_bounds`] of the text.
         #[test]
-        fn a_complete_binding_survives_any_text_after_it(junk in "(?s).{0,80}") {
-            let src = format!("let x = 1\nlet y = {junk}");
+        fn a_complete_binding_survives_any_text_after_it(src in tail_source()) {
             let syms = run(&src);
             prop_assert!(!syms.is_empty(), "{src:?}");
             prop_assert_eq!(&syms[0].name, "x");
