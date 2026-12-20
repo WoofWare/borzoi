@@ -42,13 +42,13 @@ fn projection_survives_cache_round_trip_and_warm_is_faster() {
     let cache = AssemblyCache::at(tmp.path().to_path_buf());
 
     // Miss, then populate.
-    assert!(cache.get(&dll).is_none(), "fresh cache should miss");
+    assert!(cache.get(&dll, 0).is_none(), "fresh cache should miss");
     cache.put(&dll, &fresh, 0);
 
     // Warm: the hit must equal a fresh projection exactly (serde round-trip), and
     // be faster than the cold recompute.
     let t = Instant::now();
-    let hit = cache.get(&dll).expect("warm cache should hit");
+    let hit = cache.get(&dll, 0).expect("warm cache should hit");
     let warm_ms = t.elapsed().as_secs_f64() * 1e3;
 
     assert_eq!(hit, fresh, "cached projection differs from a fresh one");
