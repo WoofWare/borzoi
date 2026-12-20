@@ -1039,10 +1039,11 @@ mod tests {
     /// The model's `#Blob` heap and where its blobs start: the empty blob at
     /// index 0, blobs whose length takes one, two (`0x81` bytes) and four
     /// bytes, an empty blob, halves of a two-byte UTF-8 character and a byte
-    /// that is no UTF-8 anywhere, and last a blob whose length runs one past
+    /// that is no UTF-8 anywhere, a length with a reserved lead byte whose
+    /// four bytes would read as 0, and last a blob whose length runs one past
     /// the heap's end.
     fn model_heap() -> (Vec<u8>, Vec<u32>) {
-        let blobs: [(Vec<u8>, Vec<u8>); 10] = [
+        let blobs: [(Vec<u8>, Vec<u8>); 11] = [
             (enc_u32(0, 1), vec![]),
             (enc_u32(3, 1), b"src".to_vec()),
             (enc_u32(4, 2), b"F.fs".to_vec()),
@@ -1052,6 +1053,7 @@ mod tests {
             (enc_u32(1, 1), vec![0xC3]),
             (enc_u32(1, 1), vec![0xA9]),
             (enc_u32(1, 1), vec![0xFF]),
+            (vec![0xE0, 0, 0, 0], vec![]),
             (enc_u32(3, 1), b"zz".to_vec()),
         ];
         let mut heap = vec![];
@@ -1140,7 +1142,14 @@ mod tests {
             .iter()
             .flat_map(|&i| widths(i).into_iter().map(move |w| Part::Index(i, w)))
             .collect();
-        for bad in [&[0x80][..], &[0xC0, 0, 0], &[0xE0], &[0xFF, 1, 2, 3]] {
+        // A reserved lead whose four bytes would read as index 1.
+        for bad in [
+            &[0x80][..],
+            &[0xC0, 0, 0],
+            &[0xE0],
+            &[0xE0, 0, 0, 1],
+            &[0xFF, 1, 2, 3],
+        ] {
             parts.push(Part::Bad(bad));
         }
         let wire = |part: &Part| -> Vec<u8> {
@@ -1327,7 +1336,8 @@ mod tests {
     /// and not a document record; hidden points; document records naming no
     /// row, rows inside, at and past the table's end, and 2^16 past a row
     /// inside it; points whose ΔLines is 0 or not, whose signed ΔColumns
-    /// takes each width, and whose start takes each width), over methods
+    /// takes each width, whose start takes each width, and one whose
+    /// δILOffset and unsigned ΔColumns are past 14 and 8 bits), over methods
     /// whose `Document` column names a row inside, at the end of and past
     /// the table, or is 0 (so the header carries `InitialDocument`, from the
     /// same domain, at the end of a 2^16-row table too), with a one- or
@@ -1349,6 +1359,7 @@ mod tests {
             point(1, 0x4000, -8193, 1, 0x3FFF),
             point(1, 1, 0, 5, 6),
             point(2, 1, -65, 0x3FFF, 0x4000),
+            point(0x4000, 0, 0x100, 7, 8),
         ];
         let mut first = vec![Rec::Hidden(0), Rec::Hidden(5), point(0, 0, 1, 9, 9)];
         first.extend(points);
