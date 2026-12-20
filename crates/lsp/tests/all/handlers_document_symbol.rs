@@ -737,9 +737,10 @@ const REGENERATE: &str =
 /// without one. A mutation is drawn only where it changes the source, and
 /// one whose result is not UTF-8 is no buffer a client can send, and is
 /// skipped; its dimension is reached by its other entries. Each source and
-/// each mutation of it gets a nested outline whose every range lies inside
-/// its text. What the outline lists is not claimed here: a mutation may add
-/// declarations, or make a file F# rejects.
+/// each mutation of it gets a nested outline whose every symbol, children
+/// included, is [`in_bounds`] of its text. What the outline lists is not
+/// claimed here: a mutation may add declarations, or make a file F#
+/// rejects.
 #[test]
 fn every_hostile_mutation_of_a_source_gets_an_outline_inside_its_text() {
     let census = coverage::open(file!(), "document_symbol_source", &[]);
@@ -770,23 +771,35 @@ fn every_hostile_mutation_of_a_source_gets_an_outline_inside_its_text() {
     census.finish(REGENERATE);
 }
 
-/// Whether every symbol's range runs forwards and both its ends lie inside
-/// `src`: on one of its lines, at most that line's UTF-16 length in. `Err`
-/// names the first that does not.
+/// Whether every symbol of `syms` and of their children, at any depth, has a
+/// range and a selection range that each run forwards with both ends inside
+/// `src` (on one of its lines, at most that line's UTF-16 length in), and a
+/// selection range within its range, as the protocol requires. `Err` names
+/// the first that does not.
 fn in_bounds(src: &str, syms: &[DocumentSymbol]) -> Result<(), String> {
-    let lengths = line_lengths(src);
-    for s in syms {
-        if s.range.start > s.range.end {
-            return Err(format!("{s:?} runs backwards"));
-        }
-        for end in [s.range.start, s.range.end] {
-            let length = lengths.get(end.line as usize);
-            if !length.is_some_and(|&l| end.character <= l) {
-                return Err(format!("{s:?} has an end outside the text, {end:?}"));
+    fn check(lengths: &[u32], syms: &[DocumentSymbol]) -> Result<(), String> {
+        for s in syms {
+            for (what, range) in [("range", s.range), ("selection range", s.selection_range)] {
+                if range.start > range.end {
+                    return Err(format!("{s:?}: its {what} runs backwards"));
+                }
+                for end in [range.start, range.end] {
+                    let length = lengths.get(end.line as usize);
+                    if !length.is_some_and(|&l| end.character <= l) {
+                        return Err(format!("{s:?}: its {what} ends outside the text, {end:?}"));
+                    }
+                }
             }
+            if s.selection_range.start < s.range.start || s.range.end < s.selection_range.end {
+                return Err(format!(
+                    "{s:?}: its selection range is not within its range"
+                ));
+            }
+            check(lengths, s.children.as_deref().unwrap_or_default())?;
         }
+        Ok(())
     }
-    Ok(())
+    check(&line_lengths(src), syms)
 }
 
 /// The UTF-16 length of each line of `src`, under any of the three
@@ -850,8 +863,8 @@ mod panic_safe {
 
     proptest! {
         /// For arbitrary short input the handler answers an open buffer
-        /// with the nested shape, and any symbol it lists lies inside the
-        /// text. Such input seldom binds a name, so the bounds are checked
+        /// with the nested shape, and any symbol it lists is [`in_bounds`]
+        /// of the text. Such input seldom binds a name, so the bounds are checked
         /// on symbols that are there by the properties below.
         #[test]
         fn handler_never_panics(src in "(?s).{0,80}") {
@@ -892,7 +905,7 @@ mod panic_safe {
 
         /// Arbitrary text as the body of a binding after a complete one:
         /// the complete binding is still listed first, at its span, and every
-        /// symbol lies inside the text.
+        /// symbol is [`in_bounds`] of the text.
         #[test]
         fn a_complete_binding_survives_any_text_after_it(junk in "(?s).{0,80}") {
             let src = format!("let x = 1\nlet y = {junk}");
