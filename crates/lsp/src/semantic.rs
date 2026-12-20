@@ -615,8 +615,8 @@ pub struct SemanticState {
     /// the project's MSBuild targets (arbitrary code), so it is a *workspace
     /// trust* decision the host opts into explicitly (the server reads it from
     /// the `enableOnDemandRestore` initialization option). When off, an
-    /// assets-absent project degrades to today's empty env (single-file editing)
-    /// exactly as before.
+    /// assets-absent project's env is empty and incomplete
+    /// ([`ReferencesDeclined::NotRestored`]).
     on_demand_restore_enabled: bool,
     /// Whether a C# `<ProjectReference>` may be read through the C# sidecar.
     /// Off by default — the sidecar loads each referenced `.csproj` with a
@@ -735,7 +735,8 @@ impl SemanticState {
     /// Opt into on-demand `dotnet restore` for assets-absent projects (the
     /// `enableOnDemandRestore` initialization option). Off by [`Self::new`], so
     /// tests, library embeddings, and un-opted hosts never execute a project's
-    /// restore targets; the assets-absent path then degrades to an empty env.
+    /// restore targets; the assets-absent path then declines to an empty,
+    /// incomplete env ([`ReferencesDeclined::NotRestored`]).
     ///
     /// The assembly envs are not keyed on this flag, so changing it drops
     /// them, as [`Self::set_csharp_project_references_enabled`] does.
@@ -979,9 +980,11 @@ impl SemanticState {
     ///   root keeps cross-assembly resolution alive under partial restores.
     ///
     /// **Degradation rules** (D5: under-resolve, never wrong, never panic):
-    /// - No `project.assets.json` (un-restored project) → empty env, cached.
-    /// - `resolve_assemblies_root_only` fails (malformed assets, missing
-    ///   framework pack) → empty env, cached.
+    /// - No `project.assets.json` (un-restored project) → empty env, marked
+    ///   incomplete ([`ReferencesDeclined::NotRestored`]), cached.
+    /// - `resolve_assemblies_root_only` fails (malformed assets, no target
+    ///   for the framework) → empty env, marked incomplete
+    ///   ([`ReferencesDeclined::AssetsUnresolvable`]), cached.
     /// - A specific DLL fails to read, parse, or enumerate — or panics the
     ///   reader mid-parse — → skipped with a logged warning; the env still
     ///   contains every *other* DLL's types. One bad reference (an unsupported
@@ -3203,35 +3206,65 @@ pub const UNRECORDED_CSHARP: &str = "the C# sources the sidecar compiled";
 /// assets file rewritten) is resolved again, and kept when the resolution
 /// gives equal inputs ([`SemanticState::confirmed_env`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct EnvInputs {
-    /// The reference DLLs, in fold order: an assembly's identity in the env
-    /// is its position.
-    dlls: Vec<PathBuf>,
-    /// Some declared reference could not be read
-    /// ([`ReferenceOutcome::Unread`]), which marks the env incomplete.
-    incomplete: bool,
-    /// Some declared project reference has no built output
-    /// ([`ReferenceOutcome::NotBuilt`]), which marks the env incomplete too.
-    /// It is kept apart from `incomplete` because it decides the env's
-    /// [`ReferenceShortfall`], which is cached with the env.
-    not_built: bool,
+enum EnvInputs {
+    /// The resolution reached the project's references.
+    Resolved {
+        /// The reference DLLs, in fold order: an assembly's identity in the
+        /// env is its position.
+        dlls: Vec<PathBuf>,
+        /// Some declared reference could not be read
+        /// ([`ReferenceOutcome::Unread`]), which marks the env incomplete.
+        incomplete: bool,
+        /// Some declared project reference has no built output
+        /// ([`ReferenceOutcome::NotBuilt`]), which marks the env incomplete
+        /// too. It is kept apart from `incomplete` because it decides the
+        /// env's [`ReferenceShortfall`], which is cached with the env.
+        not_built: bool,
+    },
+    /// The resolution declined for `why` ([`ReferenceSet::declined`]): the
+    /// env holds no DLL, and every reference the build has is missing from
+    /// it, which marks it incomplete.
+    Declined {
+        why: ReferencesDeclined,
+        /// What the graph walk already knows its nodes lack
+        /// ([`graph_doubt_edges`]), whatever `why` is.
+        incomplete: bool,
+    },
 }
 
 impl EnvInputs {
     fn of(refs: &ReferenceSet) -> EnvInputs {
-        EnvInputs {
-            dlls: refs.dlls.clone(),
-            incomplete: refs.unread().next().is_some(),
-            not_built: refs.not_built().next().is_some(),
+        let incomplete = refs.unread().next().is_some();
+        match refs.declined {
+            Some(why) => {
+                assert!(
+                    refs.dlls.is_empty() && refs.not_built().next().is_none(),
+                    "a declined resolution reaches no DLL and no project-reference output"
+                );
+                EnvInputs::Declined { why, incomplete }
+            }
+            None => EnvInputs::Resolved {
+                dlls: refs.dlls.clone(),
+                incomplete,
+                not_built: refs.not_built().next().is_some(),
+            },
+        }
+    }
+
+    /// The reference DLLs the env folds, in fold order.
+    fn dlls(&self) -> &[PathBuf] {
+        match self {
+            EnvInputs::Resolved { dlls, .. } => dlls,
+            EnvInputs::Declined { .. } => &[],
         }
     }
 }
 
 /// Build the assembly env for `project` from its resolved references
-/// (`refs`). Always returns *some* env — empty if the resolution declined
-/// (D5 degrades to under-resolution) — with why its identity set is
-/// incomplete, where it is, and the DLLs it holds. It reads nothing of `refs`
-/// but its [`EnvInputs`].
+/// (`refs`). Always returns *some* env — empty and incomplete if the
+/// resolution declined (D5 degrades to under-resolution) — with why its
+/// identity set is incomplete, where it is, and the DLLs it holds. It reads
+/// nothing of `refs` but its [`EnvInputs`].
 fn build_assembly_env(
     project: &Path,
     refs: &ReferenceSet,
@@ -3282,10 +3315,90 @@ pub enum ReferenceShortfall {
     /// Some reference could not be read, and some declared project reference
     /// has no built output.
     UnreadAndNotBuilt,
+    /// The resolution declined, so the env holds none of the project's
+    /// references ([`DeclinedReferences`]). A declined resolution reaches no
+    /// project-reference output, so no reference is graded unbuilt beside it.
+    Declined(DeclinedReferences),
+}
+
+/// Why an env built from a declined reference resolution is incomplete: the
+/// cause of the decline, and whether the graph walk also knows some project's
+/// references are missing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeclinedReferences {
+    pub why: ReferencesDeclined,
+    /// Some project's reference list could not be trusted, or may lack
+    /// assemblies the build references (`graph_doubt_edges`).
+    pub also_unread: bool,
+}
+
+/// Why the reference resolution (`resolve_reference_dlls`) declined to
+/// resolve a project's references: one variant per place it declines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferencesDeclined {
+    /// The evaluation's target framework is one whose provenance is untrusted
+    /// ([`ServedTfm::Untrusted`]), so no assets target is provably the
+    /// build's. A restore does not change that.
+    UntrustedTargetFramework,
+    /// No .NET install root was found to read framework packs from. A
+    /// restore does not change that.
+    NoDotnetRoot,
+    /// The project path has no parent directory to hold its `obj/`.
+    NoProjectDirectory,
+    /// `obj/project.assets.json` exists, and resolving the project's
+    /// assemblies from it failed, for any error the assets resolver returns
+    /// (a valid file with several targets and no framework declared among
+    /// them). A framework pack it cannot find is not one: the resolver skips
+    /// that framework.
+    AssetsUnresolvable,
+    /// There is no `obj/project.assets.json`, and the on-demand restore is
+    /// off or declined.
+    NotRestored,
+    /// There is no `obj/project.assets.json`, and the on-demand restore did
+    /// not complete (a spawn failure or a timeout): the only cause that may
+    /// clear with no edit, so an env built for it is not cached.
+    RestoreIncomplete,
+}
+
+impl ReferencesDeclined {
+    /// Every cause, each once: the match fails to compile on a variant this
+    /// list lacks.
+    #[cfg(test)]
+    pub(crate) const ALL: [ReferencesDeclined; 6] = {
+        let all = [
+            ReferencesDeclined::UntrustedTargetFramework,
+            ReferencesDeclined::NoDotnetRoot,
+            ReferencesDeclined::NoProjectDirectory,
+            ReferencesDeclined::AssetsUnresolvable,
+            ReferencesDeclined::NotRestored,
+            ReferencesDeclined::RestoreIncomplete,
+        ];
+        match all[0] {
+            ReferencesDeclined::UntrustedTargetFramework
+            | ReferencesDeclined::NoDotnetRoot
+            | ReferencesDeclined::NoProjectDirectory
+            | ReferencesDeclined::AssetsUnresolvable
+            | ReferencesDeclined::NotRestored
+            | ReferencesDeclined::RestoreIncomplete => all,
+        }
+    };
+
+    /// Whether the decline may clear with no edit, so the env built from it
+    /// must not be cached.
+    fn retryable(self) -> bool {
+        match self {
+            ReferencesDeclined::RestoreIncomplete => true,
+            ReferencesDeclined::UntrustedTargetFramework
+            | ReferencesDeclined::NoDotnetRoot
+            | ReferencesDeclined::NoProjectDirectory
+            | ReferencesDeclined::AssetsUnresolvable
+            | ReferencesDeclined::NotRestored => false,
+        }
+    }
 }
 
 /// The env [`EnvInputs`] describe, why its identity set is incomplete (`Some`
-/// exactly when it is), and the DLLs it holds (those of `inputs.dlls` that
+/// exactly when it is), and the DLLs it holds (those of `inputs.dlls()` that
 /// could be read).
 fn build_env(
     inputs: &EnvInputs,
@@ -3293,10 +3406,34 @@ fn build_env(
     observer: &Observer,
 ) -> (AssemblyEnv, Option<ReferenceShortfall>, Vec<PathBuf>) {
     let (mut env, kept) =
-        build_env_from_dll_paths(inputs.dlls.iter().map(PathBuf::as_path), cache, observer);
-    // A DLL `build_env_from_dll_paths` could not name is unread too.
-    let unread = inputs.incomplete || env.identities_incomplete();
-    if inputs.incomplete || inputs.not_built {
+        build_env_from_dll_paths(inputs.dlls().iter().map(PathBuf::as_path), cache, observer);
+    let (shortfall, mark) = match *inputs {
+        EnvInputs::Resolved {
+            incomplete,
+            not_built,
+            ..
+        } => {
+            // A DLL `build_env_from_dll_paths` could not name is unread too.
+            let unread = incomplete || env.identities_incomplete();
+            let shortfall = match (unread, not_built) {
+                (false, false) => None,
+                (true, false) => Some(ReferenceShortfall::Unread),
+                (false, true) => Some(ReferenceShortfall::NotBuilt),
+                (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
+            };
+            (shortfall, incomplete || not_built)
+        }
+        // Every reference the build has is missing from the env, and any of
+        // them may declare anything.
+        EnvInputs::Declined { why, incomplete } => (
+            Some(ReferenceShortfall::Declined(DeclinedReferences {
+                why,
+                also_unread: incomplete,
+            })),
+            true,
+        ),
+    };
+    if mark {
         // Both marks, exactly as `build_env_from_dll_paths` applies them to the
         // equivalent whole-DLL loss. A reference that was not read, or has no
         // output to read, could carry an assembly-level `[<AutoOpen>]` reaching
@@ -3307,12 +3444,6 @@ fn build_env(
         env.mark_referenced_assemblies_incomplete();
         env.mark_extension_surface_unknowable();
     }
-    let shortfall = match (unread, inputs.not_built) {
-        (false, false) => None,
-        (true, false) => Some(ReferenceShortfall::Unread),
-        (false, true) => Some(ReferenceShortfall::NotBuilt),
-        (true, true) => Some(ReferenceShortfall::UnreadAndNotBuilt),
-    };
     assert_eq!(
         shortfall.is_some(),
         env.identities_incomplete(),
@@ -3395,25 +3526,29 @@ struct ReferenceSet {
     /// The package folders the assets file the packages came from names
     /// ([`crate::project_assets::ResolvedAssemblies::package_folders`]).
     package_folders: Vec<PathBuf>,
+    /// Why the resolution declined, where it did ([`Self::declined`]).
+    declined: Option<ReferencesDeclined>,
 }
 
 impl ReferenceSet {
-    /// The resolution declined before it reached the project-reference edges —
-    /// an untrusted TFM verdict, no dotnet root, no assets file, a failed
-    /// resolve. The env is empty. The edges it did not reach claim nothing;
-    /// what the graph walk already knows its nodes lack
-    /// ([`graph_doubt_edges`]) it still says, so the empty env does not claim
-    /// completeness over it — a reference the graph knows is missing, or a
-    /// suppressed list in one TFM of an unseeded multi-target node that masks
-    /// another TFM's inexact contribution. Whether a declined env is complete
-    /// at all is #1190.
-    fn declined(retryable: bool, ref_targets: &GraphRefTargets) -> Self {
+    /// The resolution declined for `why` before it reached the
+    /// project-reference edges. The env holds no DLL, and every package,
+    /// framework and project reference the build has is missing from it, so
+    /// it is incomplete ([`EnvInputs::Declined`]): an empty env would
+    /// otherwise provably lack every namespace. The edges it did not reach
+    /// are graded nothing; what the graph walk already knows its nodes lack
+    /// ([`graph_doubt_edges`]) it still says, as the walk knows it apart from
+    /// `why` — a reference the graph knows is missing, or a suppressed list
+    /// in one TFM of an unseeded multi-target node that masks another TFM's
+    /// inexact contribution.
+    fn declined(why: ReferencesDeclined, ref_targets: &GraphRefTargets) -> Self {
         ReferenceSet {
             dlls: Vec::new(),
             edges: graph_doubt_edges(ref_targets).collect(),
-            retryable,
+            retryable: why.retryable(),
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            declined: Some(why),
         }
     }
 
@@ -3580,8 +3715,8 @@ fn graph_ref_targets(graph: &ProjectGraph, entry: &Path, observer: &Observer) ->
 /// degrades each ref path to its pre-3.3c behaviour.
 ///
 /// Degradations follow [`build_assembly_env`]'s rules (D5): no root / no
-/// assets / a failed resolve → empty. The `bool` is the *retryable* flag
-/// ([`build_assembly_env`] documents it).
+/// assets / a failed resolve → [`ReferenceSet::declined`], for the
+/// [`ReferencesDeclined`] cause of each.
 #[allow(clippy::too_many_arguments)]
 fn resolve_reference_dlls(
     project: &Path,
@@ -3608,14 +3743,14 @@ fn resolve_reference_dlls(
             project = %project.display(),
             "entry TFM provenance is untrusted; assembly env defaults to empty"
         );
-        return ReferenceSet::declined(false, ref_targets);
+        return ReferenceSet::declined(ReferencesDeclined::UntrustedTargetFramework, ref_targets);
     }
     let Some(dotnet_root) = dotnet_root else {
         tracing::info!(
             project = %project.display(),
             "no dotnet_root; assembly env defaults to empty"
         );
-        return ReferenceSet::declined(false, ref_targets);
+        return ReferenceSet::declined(ReferencesDeclined::NoDotnetRoot, ref_targets);
     };
     let assets_path = match project.parent() {
         Some(dir) => dir.join("obj").join("project.assets.json"),
@@ -3624,7 +3759,7 @@ fn resolve_reference_dlls(
                 project = %project.display(),
                 "project path has no parent; assembly env defaults to empty"
             );
-            return ReferenceSet::declined(false, ref_targets);
+            return ReferenceSet::declined(ReferencesDeclined::NoProjectDirectory, ref_targets);
         }
     };
     // Assets file present → read restore output (the authoritative path).
@@ -3666,7 +3801,7 @@ fn resolve_reference_dlls(
                     error = %err,
                     "resolve_assemblies_root_only failed; assembly env defaults to empty"
                 );
-                return ReferenceSet::declined(false, ref_targets);
+                return ReferenceSet::declined(ReferencesDeclined::AssetsUnresolvable, ref_targets);
             }
         }
     } else {
@@ -3700,7 +3835,7 @@ fn resolve_reference_dlls(
                 );
                 return ReferenceSet {
                     unrecorded,
-                    ..ReferenceSet::declined(false, ref_targets)
+                    ..ReferenceSet::declined(ReferencesDeclined::NotRestored, ref_targets)
                 };
             }
             RestoreOutcome::TransientFailure => {
@@ -3713,7 +3848,7 @@ fn resolve_reference_dlls(
                 );
                 return ReferenceSet {
                     unrecorded,
-                    ..ReferenceSet::declined(true, ref_targets)
+                    ..ReferenceSet::declined(ReferencesDeclined::RestoreIncomplete, ref_targets)
                 };
             }
         }
@@ -3814,6 +3949,7 @@ fn resolve_reference_dlls(
         retryable,
         unrecorded,
         package_folders: resolved.package_folders,
+        declined: None,
     };
     ReferenceSet {
         retryable: set.retryable || set.has_transient_failure(),
@@ -7668,6 +7804,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            declined: None,
         };
         assert_eq!(set.unread().count(), 1);
         assert!(
@@ -7689,6 +7826,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            declined: None,
         };
         assert_eq!(set.unread().count(), 1);
         assert!(!set.has_transient_failure());
@@ -7916,6 +8054,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            declined: None,
         };
         assert_eq!(
             set.unread().collect::<Vec<_>>(),
@@ -7951,6 +8090,7 @@ mod tests {
             retryable: false,
             unrecorded: Vec::new(),
             package_folders: Vec::new(),
+            declined: None,
         };
 
         let unbuilt = set(vec![edge("A.fsproj", ReferenceOutcome::NotBuilt)]);
@@ -7977,16 +8117,24 @@ mod tests {
         );
 
         // The env inputs carry both grades apart.
-        let inputs = EnvInputs::of(&unbuilt);
-        assert!(inputs.not_built && !inputs.incomplete, "{inputs:?}");
-        let inputs = EnvInputs::of(&unread);
-        assert!(inputs.not_built && inputs.incomplete, "{inputs:?}");
-
-        // A declined resolution claims neither of the edges it did not reach.
-        let declined = ReferenceSet::declined(false, &GraphRefTargets::default());
-        assert_eq!(declined.unread().count(), 0);
-        assert_eq!(declined.not_built().count(), 0);
-        assert!(!EnvInputs::of(&declined).not_built);
+        let EnvInputs::Resolved {
+            incomplete,
+            not_built,
+            ..
+        } = EnvInputs::of(&unbuilt)
+        else {
+            panic!("a resolution that reached its edges");
+        };
+        assert!(not_built && !incomplete);
+        let EnvInputs::Resolved {
+            incomplete,
+            not_built,
+            ..
+        } = EnvInputs::of(&unread)
+        else {
+            panic!("a resolution that reached its edges");
+        };
+        assert!(not_built && incomplete);
 
         // Every combination of the two grades, built: either marks the
         // identity set incomplete, and the extension gate then answers for
@@ -7999,7 +8147,7 @@ mod tests {
             (true, false, Some(ReferenceShortfall::Unread)),
             (true, true, Some(ReferenceShortfall::UnreadAndNotBuilt)),
         ] {
-            let inputs = EnvInputs {
+            let inputs = EnvInputs::Resolved {
                 dlls: Vec::new(),
                 incomplete,
                 not_built,
@@ -8027,24 +8175,168 @@ mod tests {
             );
             assert!(kept.is_empty());
         }
+    }
 
-        // What the graph already knows is missing it still says, whichever
-        // kind: a node whose list was suppressed (in one TFM of an unseeded
-        // multi-target node, say, which masks another TFM's inexact
-        // contribution) and a node whose contribution is inexact.
-        for targets in [
-            GraphRefTargets {
-                suppressed: vec![PathBuf::from("/w/B/B.fsproj")],
-                ..GraphRefTargets::default()
-            },
-            GraphRefTargets {
-                incomplete: vec![PathBuf::from("/w/B/B.fsproj")],
-                ..GraphRefTargets::default()
-            },
-        ] {
-            let declined = ReferenceSet::declined(false, &targets);
-            assert_eq!(declined.unread().count(), 1, "{targets:?}");
-            assert!(EnvInputs::of(&declined).incomplete, "{targets:?}");
+    /// #1190: a declined resolution's env holds none of the references the
+    /// build has, any of which may declare anything, so it is incomplete for
+    /// every cause, and says which. What the graph already knows is missing
+    /// it says too, whichever kind: a node whose list was suppressed (in one
+    /// TFM of an unseeded multi-target node, say, which masks another TFM's
+    /// inexact contribution) and a node whose contribution is inexact.
+    #[test]
+    fn a_declined_resolution_is_incomplete_for_its_cause() {
+        let observer = borzoi_msbuild::observed::Observer::new();
+        let reached_nothing = EnvInputs::of(&ReferenceSet {
+            dlls: Vec::new(),
+            edges: Vec::new(),
+            retryable: false,
+            unrecorded: Vec::new(),
+            package_folders: Vec::new(),
+            declined: None,
+        });
+        let (env, shortfall, _) =
+            build_env(&reached_nothing, &AssemblyCache::disabled(), &observer);
+        assert!(
+            shortfall.is_none() && !env.identities_incomplete(),
+            "a resolution that reached its references and found none is complete"
+        );
+        for why in ReferencesDeclined::ALL {
+            for (targets, also_unread) in [
+                (GraphRefTargets::default(), false),
+                (
+                    GraphRefTargets {
+                        suppressed: vec![PathBuf::from("/w/B/B.fsproj")],
+                        ..GraphRefTargets::default()
+                    },
+                    true,
+                ),
+                (
+                    GraphRefTargets {
+                        incomplete: vec![PathBuf::from("/w/B/B.fsproj")],
+                        ..GraphRefTargets::default()
+                    },
+                    true,
+                ),
+            ] {
+                let row = format!("{why:?} {targets:?}");
+                let declined = ReferenceSet::declined(why, &targets);
+                // The edges it did not reach are graded nothing.
+                assert_eq!(declined.not_built().count(), 0, "{row}");
+                assert_eq!(declined.unread().count(), usize::from(also_unread), "{row}");
+                assert_eq!(
+                    declined.retryable,
+                    why == ReferencesDeclined::RestoreIncomplete,
+                    "{row}"
+                );
+                let inputs = EnvInputs::of(&declined);
+                assert_eq!(
+                    inputs,
+                    EnvInputs::Declined {
+                        why,
+                        incomplete: also_unread
+                    },
+                    "{row}"
+                );
+                // A cached env is confirmed against equal inputs only: one
+                // built for another cause, or for a resolution that reached
+                // nothing, is not this one.
+                assert_ne!(inputs, reached_nothing, "{row}");
+                for other in ReferencesDeclined::ALL.into_iter().filter(|o| *o != why) {
+                    assert_ne!(
+                        inputs,
+                        EnvInputs::of(&ReferenceSet::declined(other, &targets))
+                    );
+                }
+                let (env, shortfall, kept) =
+                    build_env(&inputs, &AssemblyCache::disabled(), &observer);
+                assert_eq!(
+                    shortfall,
+                    Some(ReferenceShortfall::Declined(DeclinedReferences {
+                        why,
+                        also_unread
+                    })),
+                    "{row}"
+                );
+                assert!(env.identities_incomplete(), "{row}");
+                assert!(
+                    borzoi_sema::test_support::extension_named_in_namespace(
+                        &env,
+                        &[],
+                        "NoAssemblyDeclaresThis",
+                        false
+                    ),
+                    "the extension gate answers as for an incomplete env: {row}"
+                );
+                assert!(kept.is_empty(), "{row}");
+            }
+        }
+    }
+
+    /// Each place [`resolve_reference_dlls`] declines, driven to it: it names
+    /// its own cause, and the env built from it is incomplete. A cause with
+    /// no row here fails to compile.
+    #[test]
+    fn each_decline_site_names_its_cause_and_its_env_is_incomplete() {
+        let tmp = TempDir::new().unwrap();
+        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+        let project = root.join("App/App.fsproj");
+        write(&project, "<Project />");
+        let dotnet = root.join("dotnet");
+        std::fs::create_dir_all(&dotnet).unwrap();
+        let resolve = |project: &Path, dotnet: Option<&Path>, tfm: &ServedTfm| {
+            resolve_reference_dlls(
+                project,
+                dotnet,
+                tfm,
+                CsharpReferences::Disabled,
+                &GraphRefTargets::default(),
+                &BTreeMap::new(),
+                None,
+                &Observer::new(),
+            )
+        };
+        for why in ReferencesDeclined::ALL {
+            let set = match why {
+                ReferencesDeclined::UntrustedTargetFramework => {
+                    resolve(&project, Some(&dotnet), &ServedTfm::Untrusted)
+                }
+                ReferencesDeclined::NoDotnetRoot => {
+                    resolve(&project, None, &ServedTfm::NoneDeclared)
+                }
+                ReferencesDeclined::NoProjectDirectory => {
+                    resolve(Path::new("/"), Some(&dotnet), &ServedTfm::NoneDeclared)
+                }
+                ReferencesDeclined::AssetsUnresolvable => {
+                    let assets = root.join("Unresolvable/obj/project.assets.json");
+                    write(&assets, "not an assets file");
+                    resolve(
+                        &root.join("Unresolvable/App.fsproj"),
+                        Some(&dotnet),
+                        &ServedTfm::NoneDeclared,
+                    )
+                }
+                ReferencesDeclined::NotRestored => {
+                    resolve(&project, Some(&dotnet), &ServedTfm::NoneDeclared)
+                }
+                // An on-demand restore that starts and does not finish needs
+                // a restore environment whose `dotnet` fails mid-run; the
+                // cause's env is held by `a_declined_resolution_is_incomplete_for_its_cause`.
+                ReferencesDeclined::RestoreIncomplete => continue,
+            };
+            assert_eq!(set.declined, Some(why));
+            let (env, shortfall, _) = build_env(
+                &EnvInputs::of(&set),
+                &AssemblyCache::disabled(),
+                &Observer::new(),
+            );
+            assert!(env.identities_incomplete(), "{why:?}");
+            assert_eq!(
+                shortfall,
+                Some(ReferenceShortfall::Declined(DeclinedReferences {
+                    why,
+                    also_unread: false
+                })),
+            );
         }
     }
 
@@ -8199,55 +8491,6 @@ mod tests {
             "a disabled sidecar reads nothing: {:?}",
             disabled.unrecorded
         );
-    }
-
-    /// An env kept across a resolution run again carries that resolution's
-    /// unrecorded readers, which decide what drops it besides its checks
-    /// ([`SemanticState::invalidate_assembly_state`]). The project has no
-    /// framework pack to resolve, so its assets file resolves to no DLL, and
-    /// so does the on-demand restore that runs, and declines, once the
-    /// assets file is deleted: the env is built from the same inputs, kept,
-    /// and must name the restore.
-    #[test]
-    fn a_kept_env_names_the_unrecorded_readers_of_the_resolution_that_kept_it() {
-        let tmp = TempDir::new().unwrap();
-        let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-        let project = root.join("App/App.fsproj");
-        write(&project, "<Project />");
-        write_app_assets(project.parent().unwrap(), false);
-        let dotnet = root.join("dotnet");
-        std::fs::create_dir_all(&dotnet).unwrap();
-        let mut ws = Workspace::with_env(crate::sdk_discovery::SdkDiscoveryEnv {
-            dotnet_root: Some(root.join("no-dotnet")),
-            ..crate::sdk_discovery::SdkDiscoveryEnv::default()
-        });
-        let mut sema = SemanticState::new();
-        sema.set_on_demand_restore_enabled(true);
-        let old = crate::vfs::Nanos(i128::MAX / 2);
-        let generation = |ws: &mut Workspace, sema: &mut SemanticState| {
-            ws.begin_generation(old);
-            sema.begin_generation();
-            let env = sema.assembly_env_for_project(
-                &project,
-                Some(&dotnet),
-                &ServedTfm::NoneDeclared,
-                ws,
-            );
-            let (reads, _) =
-                sema.env_reads_for_project(&project, Some(&dotnet), &ServedTfm::NoneDeclared, ws);
-            let counts = sema.end_generation();
-            ws.end_generation();
-            (env, reads.unrecorded.clone(), counts)
-        };
-        let (before, unrecorded, _) = generation(&mut ws, &mut sema);
-        assert!(unrecorded.is_empty(), "{unrecorded:?}");
-        std::fs::remove_file(project.parent().unwrap().join("obj/project.assets.json")).unwrap();
-        let (after, unrecorded, counts) = generation(&mut ws, &mut sema);
-        assert!(
-            Arc::ptr_eq(&before, &after) && counts.envs_resolved_again == 1,
-            "precondition: the env was kept by resolving again: {counts:?}"
-        );
-        assert_eq!(unrecorded, vec![UNRECORDED_RESTORE]);
     }
 
     /// An env whose references are resolved again after an edit to its
@@ -8505,9 +8748,8 @@ mod tests {
 
     /// #1181: the same project unrestored, with on-demand restore off, so the
     /// reference resolution declines and the env is empty. The graph still
-    /// knows the list may lack `Other`, and the empty env must not claim
-    /// completeness over it. (Whether a declined env is complete at all is
-    /// #1190.)
+    /// knows the list may lack `Other`, and the empty env says so beside the
+    /// decline's own cause.
     #[test]
     fn a_declined_resolution_keeps_the_graphs_incompleteness() {
         let dll_bytes = minilibfs_dll_bytes();
@@ -8546,8 +8788,18 @@ mod tests {
             !env.has_namespace(&["MiniLibFs".to_string()]),
             "the resolution declined, so nothing folds"
         );
-        assert!(
-            env.identities_incomplete(),
+        assert!(env.identities_incomplete());
+        assert_eq!(
+            sema.env_reference_shortfall_for_project(
+                &proj,
+                Some(&dotnet_root),
+                &ServedTfm::NoneDeclared,
+                &Workspace::default(),
+            ),
+            Some(ReferenceShortfall::Declined(DeclinedReferences {
+                why: ReferencesDeclined::NotRestored,
+                also_unread: true,
+            })),
             "the graph knows the list may lack `Other`"
         );
     }
