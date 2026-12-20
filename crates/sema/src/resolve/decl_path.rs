@@ -216,11 +216,12 @@ mod tests {
         /// Every operation on a [`DeclPath`] answers as the same operation on
         /// its segments does, whatever else the table holds and however the
         /// path was built: whole, under a container, or extended. Each build
-        /// runs on its own table, once holding every generated path and once
-        /// holding none at or under the whole path, so that an extension by a
-        /// non-empty tail has to intern what it adds. The queries intern
-        /// nothing, and run before the probes are interned and on a path the
-        /// table never held, so a key with no id is asked too.
+        /// runs on its own table, once holding the whole path beside every
+        /// generated path, and once holding none at or under it, so that an
+        /// extension by a non-empty tail has to intern what it adds. The
+        /// queries intern nothing, and run before the probes are interned
+        /// and on a path the table never held, so a key with no id is asked
+        /// too.
         #[test]
         fn a_declaration_path_answers_as_its_segments_do(
             interned in prop::collection::vec(path(), 0..6),
@@ -232,22 +233,26 @@ mod tests {
         ) {
             let text: Vec<String> = container.iter().chain(&tail).cloned().collect();
             let unseen = unseen();
+            let holding: Vec<Vec<String>> =
+                interned.iter().chain([&text]).cloned().collect();
             let apart: Vec<Vec<String>> = interned
                 .iter()
                 .filter(|path| !path.starts_with(&text))
                 .cloned()
                 .collect();
             let builds = [Build::Whole, Build::Under, Build::Extended];
-            // Each seed, and whether it holds nothing at or under the path.
-            let seeds = [(&interned, false), (&apart, true)];
-            for ((seed, holds_none), build) in seeds
+            // Each seed, and whether it holds the whole path: one does, and
+            // the other holds nothing at or under it.
+            let seeds = [(&holding, true), (&apart, false)];
+            for ((seed, holds_path), build) in seeds
                 .into_iter()
                 .flat_map(|seed| builds.map(|build| (seed, build)))
             {
                 let names = table(seed);
-                if holds_none && !text.is_empty() {
-                    prop_assert_eq!(names.lookup_path(&text), None);
-                }
+                prop_assert_eq!(
+                    names.lookup_path(&text).is_some(),
+                    holds_path || text.is_empty()
+                );
                 let decl = match build {
                     Build::Whole => DeclPath::new(&names, &text),
                     Build::Under => DeclPath::under(&names, names.intern_path(&container), &tail),
@@ -309,11 +314,14 @@ mod tests {
                 prop_assert_eq!(names.entry_count(), entries_built);
                 for probe in queried() {
                     let other = DeclPath::new(&names, probe);
-                    prop_assert_eq!(decl == other,*probe == text, "{:?}", probe);
+                    prop_assert_eq!(decl == other, *probe == text, "{:?}", probe);
                 }
                 for site_text in sites.iter().chain([&container, &text]) {
                     let mut site = ContainerPath::new(&names);
                     site.set(site_text.clone());
+                    // Setting the site interns its path; asking from it
+                    // interns nothing more.
+                    let entries_set = names.entry_count();
                     for root in std::iter::once(None).chain((0..=text.len()).map(Some)) {
                         prop_assert_eq!(
                             decl.accessible_from(&names, root, &site),
@@ -321,6 +329,7 @@ mod tests {
                             "{:?} from {:?}", root, site_text
                         );
                     }
+                    prop_assert_eq!(names.entry_count(), entries_set);
                 }
             }
         }
