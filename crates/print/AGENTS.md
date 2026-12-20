@@ -112,8 +112,9 @@ corpus has a second manifest, `print_check_level_corpus.txt`: for each file
 the lowering keeps whole and FCS checks with no error at F# 11.0, how FCS's
 check of the printing compares with its check of the file
 (`print_roundtrip::check_level`, whose table of text pairs holds the
-comparison to FCS). A file with a conditional-compilation directive has no
-line: the parser and the oracle are not given one set of symbols. The comparison is one-sided: a difference is one FCS's checker sees, and
+comparison to FCS). A file with a conditional-compilation directive is
+lowered under the symbols FCS checks it under, each asked of FCS
+(`print_roundtrip::symbols`), so its line is of the branch FCS checks. The comparison is one-sided: a difference is one FCS's checker sees, and
 `same` says only that no record the comparison holds differs (#1609 and
 #1594 list what the records leave out). The oracle refuses a text that
 declares an instance member that compiles as a static method and has two or
