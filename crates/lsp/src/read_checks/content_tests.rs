@@ -90,8 +90,9 @@ struct Fs {
     no_identity: bool,
     /// Subtrees removed, to be put back ([`Op::Restore`]).
     stash: Vec<Vec<(Vec<u8>, Name)>>,
-    /// A stealthy change no watch event has followed yet.
-    pending: bool,
+    /// The files a stealthy change was made to that no watch event has
+    /// followed yet.
+    pending: BTreeSet<Serial>,
 }
 
 fn failure(kind: io::ErrorKind) -> Failure {
@@ -138,7 +139,7 @@ impl Fs {
             granularity,
             no_identity,
             stash: Vec::new(),
-            pending: false,
+            pending: BTreeSet::new(),
         };
         fs.names
             .insert(b"/w".to_vec(), Name::Dir { searchable: true });
@@ -352,10 +353,10 @@ impl Fs {
                     let len = inode.bytes.len();
                     inode.bytes = vec![*byte; len];
                     inode.stealths += 1;
-                    self.pending = true;
+                    self.pending.insert(serial);
                 }
             }
-            Op::Hint(_) => self.pending = false,
+            Op::Hint(_) => self.pending.clear(),
             Op::Rename(from, to) => {
                 let (from, to) = (NAMES[*from], NAMES[*to]);
                 if at_or_below(to, from)
@@ -663,6 +664,10 @@ struct Holder {
     led_to: LedTo,
     /// A stealthy change was made between the read and its check.
     stealth_between: bool,
+    /// The file that last stood for the bytes the read saw, and its count
+    /// of stealthy changes then: the one read, or the one a confirmation
+    /// last read and found them in.
+    stood: Option<(Serial, u64)>,
     /// The checker's count of events, and whether the stamp the check rests
     /// on was racy, when the check was last confirmed (or handed out).
     last: (u64, bool),
@@ -739,7 +744,7 @@ fn run(
                         .is_ok_and(|serial| model.file_stamp(serial).racy);
                     (observation, model.led_to(path), racy)
                 };
-                let pending = fs.borrow().pending;
+                let nothing_pending = fs.borrow().pending.is_empty();
                 for op in between {
                     apply(op, &checker, &mut hard_linked);
                 }
@@ -751,13 +756,18 @@ fn run(
                     Kind::Bytes(basis) => *basis,
                     Kind::Identity => Basis::Content,
                 };
+                let stood = led_to
+                    .as_ref()
+                    .ok()
+                    .map(|(serial, .., stealths)| (*serial, *stealths));
                 holders[*holder] = Some(Holder {
                     check: issue(&checker, &read, epoch, basis),
                     path,
                     kind: *kind,
                     led_to,
-                    stealth_between: !pending
+                    stealth_between: nothing_pending
                         && between.iter().any(|op| matches!(op, Op::Stealth(..))),
+                    stood,
                     last: (epoch, racy),
                 });
             }
@@ -775,7 +785,7 @@ fn run(
                     let context = || {
                         format!(
                             "holder {index} ({:?} of {:?}): led to {:?}, now {now:?}, \
-                             pending {}, events {events}, last {:?}",
+                             pending {:?}, events {events}, last {:?}",
                             holder.kind,
                             OsStr::from_bytes(holder.path),
                             holder.led_to,
@@ -809,13 +819,18 @@ fn run(
                         _ => false,
                     };
                     let excused = match holder.kind {
-                        Kind::Bytes(Basis::Content) => model.pending,
+                        // A stealthy change to the file the path leads to
+                        // that its watch event has yet to follow.
+                        Kind::Bytes(Basis::Content) => now
+                            .as_ref()
+                            .is_ok_and(|(serial, ..)| model.pending.contains(serial)),
                         // Installed contents keep their bytes in place: a
-                        // change to them by stealth is outside the claim.
+                        // change by stealth to the file that stood for them
+                        // is outside the claim.
                         Kind::Bytes(Basis::Installed) => matches!(
-                            (&holder.led_to, &now),
-                            (Ok((serial, .., stealths)), Ok((serial_now, .., stealths_now)))
-                                if serial == serial_now && stealths != stealths_now
+                            (holder.stood, &now),
+                            (Some((serial, stealths)), Ok((serial_now, .., stealths_now)))
+                                if serial == *serial_now && stealths != *stealths_now
                         ),
                         // #1730: with no identities, an identity names any
                         // file.
@@ -912,6 +927,12 @@ fn run(
                             holder.last.1
                         };
                         holder.last = (events, racy);
+                        if opens > 0 {
+                            holder.stood = now
+                                .as_ref()
+                                .ok()
+                                .map(|(serial, .., stealths)| (*serial, *stealths));
+                        }
                     } else {
                         drop(model);
                         *slot = None;
@@ -1161,4 +1182,55 @@ fn an_identity_holds_across_events_while_its_file_does() {
     // `/w/l` retargeted to another file.
     fs.borrow_mut().apply(&Op::Symlink(2, 2));
     assert!(!confirm(&fs, &mut checker, &check).0);
+}
+
+/// A read checked on both bases, the file's stamp moved with its bytes
+/// kept, after an event: the check by content reads the file and holds on
+/// the stamp that read took, which is racy; the installed one rests on the
+/// stamp it stood on, which moved, and opens nothing, whichever is
+/// confirmed first. (Review finding F2 of round 1.)
+#[test]
+fn an_installed_check_costs_the_same_beside_a_check_by_content() {
+    for content_first in [true, false] {
+        let (fs, mut checker) = settled();
+        let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+        let content = issue(&checker, &read, hints(&checker), Basis::Content);
+        let installed = issue(&checker, &read, hints(&checker), Basis::Installed);
+        checker.hint([Path::new("/elsewhere")]);
+        fs.borrow_mut().apply(&Op::Touch(1));
+        fs.borrow_mut().clock += SECOND;
+        checker.begin_generation(Nanos(fs.borrow().clock));
+        let mut installed_opens = 0;
+        for confirm_content in [content_first, !content_first] {
+            if confirm_content {
+                assert!(checker.holds(&content), "the bytes are the ones read");
+            } else {
+                let before = checker.counts_so_far().opens;
+                checker.holds(&installed);
+                installed_opens = checker.counts_so_far().opens - before;
+            }
+        }
+        checker.end_generation();
+        assert_eq!(installed_opens, 0, "content first: {content_first}");
+    }
+}
+
+/// A check handed out by one checker, confirmed by another that has seen
+/// fewer events, after a stealthy change and an event the other saw: the
+/// first checker's count of events says nothing of the second's, so the
+/// file is read. (Review finding F4 of round 1.)
+#[test]
+fn a_check_confirmed_by_another_checker_is_in_doubt_after_its_event() {
+    let (fs, mut issuer) = settled();
+    for _ in 0..5 {
+        issuer.hint([Path::new("/elsewhere")]);
+    }
+    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+    let check = issue(&issuer, &read, hints(&issuer), Basis::Content);
+    assert_eq!(confirm(&fs, &mut issuer, &check), (true, 0));
+    let mut other = ReadChecks::with_disk(Rc::clone(&fs));
+    stealth(&fs, b"/w/b", b'z');
+    other.hint([Path::new("/w/b")]);
+    let (held, opens) = confirm(&fs, &mut other, &check);
+    assert!(!held && opens == 1, "held {held}, opened {opens}");
 }

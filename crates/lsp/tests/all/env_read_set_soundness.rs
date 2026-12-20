@@ -906,9 +906,8 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
             // back (as an extraction that keeps an archive's times does):
             // the cache keys on size and modification time, so it holds a
             // projection for them, but the change time is new and the stamp
-            // racy. A projection served under a racy stamp could never be
-            // confirmed again, so the DLL is read, and its stamp carries a
-            // digest.
+            // racy. The DLL is read whatever the cache holds, and its stamp
+            // carries the digest of what was read.
             let mtime = host_fs::metadata(&pack_dll).unwrap().modified().unwrap();
             std::fs::write(&pack_dll, &system_runtime).unwrap();
             host_fs::set_modified(&pack_dll, mtime).unwrap();

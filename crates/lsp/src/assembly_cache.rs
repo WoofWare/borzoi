@@ -1,8 +1,9 @@
 //! An on-disk cache of *projected* referenced assemblies, so a warm server
 //! restart skips the parse+project of every referenced DLL (the bulk of a cold
-//! project resolve — see `semantic::build_env_from_dll_paths`).
+//! project resolve — see `semantic::build_env_from_dll_paths`). The DLL is
+//! still read: an entry is served only for the bytes it was computed from.
 //!
-//! The cached value for a DLL is exactly what `semantic::enumerate_dll_type_defs`
+//! The cached value for a DLL is exactly what `semantic::project_dll`
 //! would compute for it: the projected `Vec<Entity>` (abbreviation markers
 //! included) plus the per-assembly abbreviation-visibility flag fed to
 //! [`borzoi_sema::AssemblyEnv`]. A hit returns that
@@ -24,7 +25,12 @@
 //! from a single near-free `stat`: a changed size or mtime is a miss, so a
 //! same-length rewrite that size alone would miss is still caught by the mtime.
 //! A benign mtime bump with unchanged content just recomputes once —
-//! correctness-preserving, only a little slower.
+//! correctness-preserving, only a little slower. Neither decides a hit: the
+//! entry also carries the **digest** of the bytes it was computed from, and is
+//! served only to a caller whose read of the DLL hashes to it, so a same-size
+//! rewrite with its mtime put back (an extraction that keeps an archive's
+//! times) is a miss too. Size and mtime only spare reading an entry that
+//! cannot match.
 //!
 //! The invalidation that *does* matter is a **projector change**: a stale entry
 //! would then misrepresent the DLL. That is covered by the validity `tag` —
@@ -111,28 +117,10 @@ struct Header {
     /// preserving, only a little slower.
     mtime: Option<u128>,
     /// The digest of the bytes the value was computed from
-    /// (`borzoi_msbuild::observed::bytes_digest`): what a hit stands for, so
-    /// that its reader records the whole-file read the computation made
-    /// ([`Served::Cached`]). The digest is the running binary's hash, which
-    /// the `tag` names.
+    /// (`borzoi_msbuild::observed::bytes_digest`, the running binary's hash,
+    /// which the `tag` names): the entry is served only for a read of the DLL
+    /// whose bytes hash to it.
     digest: u128,
-}
-
-/// What [`AssemblyCache::get_or_populate`] serves.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Served<T> {
-    /// A cached value, computed from bytes whose digest is `digest`.
-    Cached { value: T, digest: u128 },
-    /// A value the computation returned.
-    Computed(T),
-}
-
-impl<T> Served<T> {
-    pub fn value(self) -> T {
-        match self {
-            Served::Cached { value, .. } | Served::Computed(value) => value,
-        }
-    }
 }
 
 impl Default for AssemblyCache {
@@ -196,10 +184,11 @@ impl AssemblyCache {
         }
     }
 
-    /// The cached projection for `dll`, or `None` on a miss (disabled, absent,
-    /// stale tag, changed size, corrupt, or an IO error). Never fails.
-    pub fn get(&self, dll: &Path) -> Option<Vec<Entity>> {
-        self.read(dll)
+    /// The cached projection for `dll` whose bytes hash to `digest`, or
+    /// `None` on a miss (disabled, absent, stale tag, changed size, other
+    /// bytes, corrupt, or an IO error). Never fails.
+    pub fn get(&self, dll: &Path, digest: u128) -> Option<Vec<Entity>> {
+        self.read(dll, digest)
     }
 
     /// Store the projection for `dll`, computed from bytes whose digest is
@@ -209,9 +198,9 @@ impl AssemblyCache {
         self.write(dll, entities, digest);
     }
 
-    /// Return the cached value for `dll`, with the digest of the bytes it
-    /// was computed from, or run `compute` to produce it and that digest and
-    /// (best-effort) persist them for the next warm start.
+    /// Return the cached value for `dll`, whose bytes the caller read and
+    /// found to hash to `digest`, or run `compute` to produce it from them
+    /// and (best-effort) persist it for the next warm start.
     ///
     /// The staleness stat stored with a fresh entry is snapshotted *before*
     /// `compute` runs and the entry is persisted only if the DLL is still
@@ -228,22 +217,23 @@ impl AssemblyCache {
     pub fn get_or_populate<T: Serialize + DeserializeOwned>(
         &self,
         dll: &Path,
-        compute: impl FnOnce() -> Option<(T, u128)>,
-    ) -> Option<Served<T>> {
-        if let Some((value, digest)) = self.read_entry::<T>(dll) {
+        digest: u128,
+        compute: impl FnOnce() -> Option<T>,
+    ) -> Option<T> {
+        if let Some(hit) = self.read::<T>(dll, digest) {
             tracing::debug!(dll = %dll.display(), "assembly-cache hit");
-            return Some(Served::Cached { value, digest });
+            return Some(hit);
         }
         // Only snapshot when the cache is live, so a disabled cache pays for no
         // `stat`. `None` here (disabled, or an unstattable DLL) ⇒ skip the write.
         let before = self.dir.as_ref().and_then(|_| dll_stat(dll));
-        let (value, digest) = compute()?;
+        let value = compute()?;
         if let Some(before) = before
             && dll_stat(dll) == Some(before)
         {
             self.write_with_stat(dll, before, &value, digest);
         }
-        Some(Served::Computed(value))
+        Some(value)
     }
 
     /// The entry file path for a canonical DLL path — its hash under the cache
@@ -255,13 +245,8 @@ impl AssemblyCache {
         Some(dir.join(format!("{:016x}.bin", h.finish())))
     }
 
-    fn read<T: DeserializeOwned>(&self, dll: &Path) -> Option<T> {
-        self.read_entry(dll).map(|(value, _)| value)
-    }
-
-    /// The cached value for `dll`, and the digest of the bytes it was
-    /// computed from.
-    fn read_entry<T: DeserializeOwned>(&self, dll: &Path) -> Option<(T, u128)> {
+    /// The cached value for `dll`, computed from bytes that hash to `digest`.
+    fn read<T: DeserializeOwned>(&self, dll: &Path, digest: u128) -> Option<T> {
         // Disabled ⇒ miss without touching the filesystem: bail before
         // `canonical_string` (a `canonicalize` syscall per DLL) so the opt-out
         // path stays free, as the default for tests/embedders demands.
@@ -296,13 +281,13 @@ impl AssemblyCache {
         // *or* mtime ⇒ the DLL was overwritten in place ⇒ recompute. mtime
         // catches a same-length rewrite that size alone would miss.
         let cur = dll_stat(dll)?;
-        if header.size != cur.size || header.mtime != cur.mtime {
+        if header.size != cur.size || header.mtime != cur.mtime || header.digest != digest {
             return None;
         }
         let payload_len = usize::try_from(len - PREFIX_LEN - header_len).ok()?;
         let mut payload = Vec::with_capacity(payload_len);
         file.read_to_end(&mut payload).ok()?;
-        decode_exact(&payload).map(|value| (value, header.digest))
+        decode_exact(&payload)
     }
 
     /// Store `value` under `dll`, re-`stat`ing it now for the staleness header.
@@ -410,7 +395,7 @@ fn dll_stat(dll: &Path) -> Option<DllStat> {
 
 /// The canonical string form of a DLL path — symlink-resolved for a stable key,
 /// falling back to the lossy path if canonicalization fails (a missing file,
-/// which `enumerate_dll_type_defs` would also fail to read).
+/// which `semantic::read_dll` would also fail to read).
 fn canonical_string(dll: &Path) -> String {
     Unobserved::AssemblyCache
         .canonicalize(dll)
@@ -531,10 +516,7 @@ mod tests {
         let dll = dll_fixture(tmp.path(), "a.dll", b"some bytes");
 
         cache.write(&dll, &vec![1u32, 2, 3, 4], 7);
-        assert_eq!(
-            cache.read_entry::<Vec<u32>>(&dll),
-            Some((vec![1, 2, 3, 4], 7))
-        );
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 7), Some(vec![1, 2, 3, 4]));
     }
 
     #[test]
@@ -542,7 +524,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let cache = enabled_cache(tmp.path().join("cache"));
         let dll = dll_fixture(tmp.path(), "a.dll", b"bytes");
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
     }
 
     #[test]
@@ -553,10 +535,10 @@ mod tests {
         let cache = enabled_cache(tmp.path().join("cache"));
         let dll = dll_fixture(tmp.path(), "a.dll", b"original");
         cache.write(&dll, &vec![9u32], 0);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), Some(vec![9]));
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), Some(vec![9]));
 
         std::fs::write(&dll, b"a different length entirely").unwrap();
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
     }
 
     #[test]
@@ -570,11 +552,11 @@ mod tests {
         let dll = dll_fixture(tmp.path(), "a.dll", b"identical length");
         set_mtime(&dll, 1_000);
         cache.write(&dll, &vec![5u32], 0);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), Some(vec![5]));
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), Some(vec![5]));
 
         // Same size, new mtime ⇒ overwritten in place ⇒ recompute (a miss).
         set_mtime(&dll, 2_000);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
     }
 
     #[test]
@@ -586,17 +568,18 @@ mod tests {
 
         // Miss ⇒ compute runs and the result is persisted.
         assert_eq!(
-            cache.get_or_populate(&dll, || Some((vec![7u32], 3))),
-            Some(Served::Computed(vec![7]))
+            cache.get_or_populate(&dll, 3, || Some(vec![7u32])),
+            Some(vec![7])
         );
-        // Warm hit ⇒ compute must not run again (the file is unchanged), and
-        // the hit carries the digest the computation gave.
+        // Warm hit ⇒ compute must not run again (the file is unchanged).
         assert_eq!(
-            cache.get_or_populate::<Vec<u32>>(&dll, || panic!("should have hit the cache")),
-            Some(Served::Cached {
-                value: vec![7],
-                digest: 3
-            })
+            cache.get_or_populate::<Vec<u32>>(&dll, 3, || panic!("should have hit the cache")),
+            Some(vec![7])
+        );
+        // Other bytes behind the same size and mtime ⇒ a miss.
+        assert_eq!(
+            cache.get_or_populate(&dll, 4, || Some(vec![8u32])),
+            Some(vec![8])
         );
     }
 
@@ -612,23 +595,19 @@ mod tests {
         let dll = dll_fixture(tmp.path(), "a.dll", b"old contents..");
         set_mtime(&dll, 1_000);
 
-        let got = cache.get_or_populate(&dll, || {
+        let got = cache.get_or_populate(&dll, 0, || {
             // A concurrent restore rewrites the DLL (same length, new mtime)
             // during the read+parse this closure stands in for.
             std::fs::write(&dll, b"new contents..").unwrap();
             set_mtime(&dll, 2_000);
-            Some((vec![42u32], 0)) // "projected from the old bytes"
+            Some(vec![42u32]) // "projected from the old bytes"
         });
-        assert_eq!(
-            got,
-            Some(Served::Computed(vec![42])),
-            "the computed value is still returned"
-        );
+        assert_eq!(got, Some(vec![42]), "the computed value is still returned");
 
         // Nothing was persisted: a fresh read misses, so a warm start recomputes
         // rather than trusting an entry whose metadata never matched its value.
         assert_eq!(
-            cache.read::<Vec<u32>>(&dll),
+            cache.read::<Vec<u32>>(&dll, 0),
             None,
             "a mid-compute overwrite must not be cached"
         );
@@ -647,13 +626,13 @@ mod tests {
             tag: 111,
         };
         old.write(&dll, &vec![7u32], 0);
-        assert_eq!(old.read::<Vec<u32>>(&dll), Some(vec![7]));
+        assert_eq!(old.read::<Vec<u32>>(&dll, 0), Some(vec![7]));
 
         let new = AssemblyCache {
             dir: Some(dir),
             tag: 222,
         };
-        assert_eq!(new.read::<Vec<u32>>(&dll), None);
+        assert_eq!(new.read::<Vec<u32>>(&dll, 0), None);
     }
 
     #[test]
@@ -666,7 +645,7 @@ mod tests {
         // Truncate/garble the entry file.
         let entry = cache.entry_path(&canonical_string(&dll)).unwrap();
         std::fs::write(&entry, b"garbage").unwrap();
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
     }
 
     /// The postcard varint encoding of `u64::MAX`: an absurd length prefix.
@@ -695,13 +674,13 @@ mod tests {
         // allocation.
         let tmp = tempfile::tempdir().unwrap();
         let (cache, dll, bytes, header_end) = valid_entry(tmp.path());
-        assert_eq!(cache.read::<Vec<u32>>(&dll), Some(vec![1, 2]));
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), Some(vec![1, 2]));
 
         // The raw header length.
         let mut huge_header = bytes.clone();
         huge_header[4..8].copy_from_slice(&u32::MAX.to_le_bytes());
         overwrite_entry(&cache, &dll, &huge_header);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
 
         // The header's `path` string, after the varint `tag`.
         let mut huge_path = MAGIC.to_le_bytes().to_vec();
@@ -709,13 +688,13 @@ mod tests {
         huge_path.extend_from_slice(&(header.len() as u32).to_le_bytes());
         huge_path.extend_from_slice(&header);
         overwrite_entry(&cache, &dll, &huge_path);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
 
         // The payload `Vec`, behind a header that validates.
         let mut huge_vec = bytes[..header_end].to_vec();
         huge_vec.extend_from_slice(&HUGE_VARINT);
         overwrite_entry(&cache, &dll, &huge_vec);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
     }
 
     #[test]
@@ -724,12 +703,12 @@ mod tests {
         let (cache, dll, bytes, _) = valid_entry(tmp.path());
         for len in 0..bytes.len() {
             overwrite_entry(&cache, &dll, &bytes[..len]);
-            assert_eq!(cache.read::<Vec<u32>>(&dll), None, "truncated to {len}");
+            assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None, "truncated to {len}");
         }
         overwrite_entry(&cache, &dll, &[&bytes[..], &[0]].concat());
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None, "one trailing byte");
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None, "one trailing byte");
         overwrite_entry(&cache, &dll, &bytes);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), Some(vec![1, 2]));
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), Some(vec![1, 2]));
     }
 
     #[test]
@@ -738,7 +717,7 @@ mod tests {
         let (cache, dll, mut bytes, _) = valid_entry(tmp.path());
         bytes[..4].copy_from_slice(&0xDF5A_C0DEu32.to_le_bytes());
         overwrite_entry(&cache, &dll, &bytes);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
     }
 
     #[test]
@@ -767,7 +746,7 @@ mod tests {
         let dll = dll_fixture(tmp.path(), "a.dll", b"bytes");
         let cache = AssemblyCache::disabled();
         cache.write(&dll, &vec![1u32], 0);
-        assert_eq!(cache.read::<Vec<u32>>(&dll), None);
+        assert_eq!(cache.read::<Vec<u32>>(&dll, 0), None);
         assert!(cache.entry_path("anything").is_none());
     }
 

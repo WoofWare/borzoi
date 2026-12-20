@@ -5097,10 +5097,14 @@ confirm it by. It is its own observation (`Observation::Identity`), held
 while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
-**The assembly cache keeps the digest.** A projection served from the
-on-disk cache stands for the read that computed it, so the entry stores
-that read's digest (schema 4), and a hit records a stamp carrying it
-(`observed::record_cached_read`), taken before the cache is asked.
+**The assembly cache serves only the bytes it was computed from.** A
+projection served from the on-disk cache must stand for the read the
+checks confirm, so the DLL is read first (and the read recorded, digest
+and all, as without the cache), and an entry is a hit only when it was
+computed from bytes of that digest (schema 4). The cache saves the parse
+and projection, not the read. Its size and modification time key spares
+reading an entry that cannot match; it decides nothing, so a same-size
+rewrite with its modification time put back is a miss.
 
 **The epoch is taken before the reads.** `Workspace::reads_begin` returns the
 generation's time and the count of events together, read before an
