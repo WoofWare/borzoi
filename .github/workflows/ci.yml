@@ -1497,6 +1497,11 @@ jobs:
     - name: Install Nix
       uses: DeterminateSystems/nix-installer-action@ef8a148080ab6020fd15196c2084a2eea5ff2d25 # v22
 
+    - name: Read from Cachix
+      uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      with:
+        name: smaug123
+        skipPush: true
     - name: Build Nix package
       run: |
         nix build .#default --print-build-logs
