@@ -324,6 +324,7 @@ crates/sema/src/assembly_env.rs	pending	3
 crates/sema/src/assembly_env/type_index.rs	pending	3
 crates/sema/src/binders.rs	pending	3
 crates/sema/src/def.rs	pending	3
+crates/sema/src/infer/extension_scope.rs	not-applicable	generates the gate's inputs (project extension names of either shape or each reason none is known, an unenumerated open or none, in-scope paths from a closed set) and an assembly existence index of extension rows over closed alphabets of namespaces, enclosing types and plain and accessor spellings, or an unread or empty synthetic one, and holds the decline to the gate's order; the names and paths are opaque keys the gate's sets compare, so no source text, value or path on disk reaches it
 crates/sema/src/infer/solver.rs	pending	3
 crates/sema/src/infer/tests.rs	pending	3
 crates/sema/src/match_reach.rs	pending	3

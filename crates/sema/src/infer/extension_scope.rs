@@ -143,7 +143,12 @@ impl ExtensionScope {
 mod tests {
     use super::{ExtensionScope, GateInput};
     use crate::AssemblyEnv;
+    use crate::assembly_env::{AbbreviationVisibility, AssemblyProjectionInput, ExistenceInput};
     use crate::resolve::{ExtensionNames, NamesUnknowable};
+    use borzoi_assembly::{
+        ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer, PickledEntityKind, PickledEntityRow,
+    };
+    use proptest::prelude::*;
 
     #[test]
     fn extension_scope_decline_decision_logic() {
@@ -208,5 +213,384 @@ mod tests {
             unenumerated.decline(synthetic.extension_view(), "NoSourceDeclaresThis", false),
             Some(GateInput::OpenNotEnumerated)
         );
+    }
+
+    /// The names a project may declare an extension member of: each spelling
+    /// is its own name there, accessor prefix and all.
+    const PROJECT_NAMES: [&str; 3] = ["Alpha", "Beta", "get_Alpha"];
+
+    /// The spellings an assembly row may list: plain names and each accessor
+    /// spelling of them, each of which a call may reach by the others.
+    const ROW_NAMES: [&str; 6] = [
+        "Alpha",
+        "get_Alpha",
+        "set_Alpha",
+        "Beta",
+        "add_Beta",
+        "remove_Beta",
+    ];
+
+    /// The names a call asks about: each row spelling, and a name nothing
+    /// declares in any spelling.
+    const QUERIED: [&str; 7] = [
+        "Alpha",
+        "get_Alpha",
+        "set_Alpha",
+        "Beta",
+        "add_Beta",
+        "remove_Beta",
+        "Gamma",
+    ];
+
+    /// The accessor spellings F# compiles a property or event to.
+    const ACCESSORS: [&str; 4] = ["get_", "set_", "add_", "remove_"];
+
+    /// The namespaces an assembly row may declare its member in. None is one
+    /// of the FSharp.Core namespaces the env opens implicitly.
+    const ROW_NAMESPACES: [&[&str]; 4] = [&[], &["X"], &["X", "Y"], &["Z"]];
+
+    /// The enclosing entities a row's member may sit in: directly in a
+    /// namespace fragment, in an entity `T`, or in an entity `Inner` nested
+    /// in it, with `T` spelled plainly, as a module's compiled name
+    /// (`TModule`) or with a generic arity (``T`1``).
+    const ENCLOSINGS: [&[&str]; 5] = [
+        &[],
+        &["T"],
+        &["T", "Inner"],
+        &["TModule", "Inner"],
+        &["T`1"],
+    ];
+
+    /// The paths a scope may hold: every row namespace, the containers `T`
+    /// and `T.Inner` in `X` (each of which reaches only the rows inside it),
+    /// `T` by its compiled module name, and a namespace no row declares in.
+    const SCOPE_PATHS: [&[&str]; 8] = [
+        &[],
+        &["X"],
+        &["X", "Y"],
+        &["Z"],
+        &["X", "T"],
+        &["X", "TModule"],
+        &["X", "T", "Inner"],
+        &["W"],
+    ];
+
+    const REASONS: [NamesUnknowable; 6] = [
+        NamesUnknowable::AugmentationMemberName,
+        NamesUnknowable::AttributedMemberName,
+        NamesUnknowable::AttributeShape,
+        NamesUnknowable::AttributedAbbreviation,
+        NamesUnknowable::Recovered,
+        NamesUnknowable::HashReference,
+    ];
+
+    fn segments(path: &[&str]) -> Vec<String> {
+        path.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    /// `path` with each segment as the gate compares it: without a generic
+    /// arity, and a module's compiled name (`TModule`) read as its source
+    /// name.
+    fn canonical(path: &[String]) -> Vec<String> {
+        path.iter()
+            .map(|segment| {
+                let bare = segment.split('`').next().unwrap_or(segment);
+                match bare.strip_suffix("Module") {
+                    Some(stem) if !stem.is_empty() => stem.to_string(),
+                    _ => bare.to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// Every spelling a call of `name` may reach a member by: the name, the
+    /// name without an accessor prefix, and each accessor spelling of that.
+    fn spellings(name: &str) -> Vec<String> {
+        let bare = ACCESSORS
+            .iter()
+            .find_map(|p| name.strip_prefix(p))
+            .unwrap_or(name);
+        let mut all = vec![name.to_string(), bare.to_string()];
+        all.extend(ACCESSORS.iter().map(|p| format!("{p}{bare}")));
+        all
+    }
+
+    /// One member an assembly's index marks as a possible extension.
+    #[derive(Clone, Debug)]
+    struct Row {
+        namespace: &'static [&'static str],
+        enclosing: &'static [&'static str],
+        names: Vec<&'static str>,
+        /// `Some(true)` instance, `Some(false)` static, `None` C#-style.
+        instance: Option<bool>,
+    }
+
+    impl Row {
+        /// The namespace followed by the enclosing entities.
+        fn container(&self) -> Vec<String> {
+            let mut path = segments(self.namespace);
+            path.extend(segments(self.enclosing));
+            path
+        }
+
+        /// Whether a call of `name` and shape `is_static` may reach it.
+        fn joins(&self, name: &str, is_static: bool) -> bool {
+            let spellings = spellings(name);
+            self.names.iter().any(|n| spellings.iter().any(|s| s == n))
+                && self.instance.is_none_or(|i| i != is_static)
+        }
+
+        /// Whether `path` in a scope brings it: the namespace itself, or a
+        /// container under the namespace that holds the row, each compared
+        /// by its canonical spelling.
+        fn in_scope_through(&self, path: &[String]) -> bool {
+            let path = canonical(path);
+            let namespace = canonical(&segments(self.namespace));
+            path == namespace
+                || (path.len() > namespace.len() && canonical(&self.container()).starts_with(&path))
+        }
+    }
+
+    /// What the referenced assemblies are.
+    #[derive(Clone, Debug)]
+    enum Assemblies {
+        /// One F# assembly whose index reads, holding these rows.
+        Index(Vec<Row>),
+        /// One F# assembly whose metadata reads, holding these rows, but
+        /// whose signature does not: what it declares beyond them is
+        /// unknown, so it may hold anything.
+        SignatureUnread(Vec<Row>),
+        /// One assembly whose index could not be read: it may hold anything.
+        Unread,
+        /// A synthetic env with no entities: it may hold anything anywhere,
+        /// and nothing in scope.
+        Synthetic,
+    }
+
+    impl Assemblies {
+        fn build(&self) -> AssemblyEnv {
+            let existence = match self {
+                Assemblies::Synthetic => return AssemblyEnv::from_entities(Vec::new()),
+                Assemblies::Unread => ExistenceInput::Unread,
+                Assemblies::Index(rows) | Assemblies::SignatureUnread(rows) => {
+                    ExistenceInput::Read(ExistenceIndex {
+                        il: Vec::new(),
+                        pickle: match self {
+                            Assemblies::SignatureUnread(_) => {
+                                PickleLayer::Unreadable("no signature resource".to_string())
+                            }
+                            _ => PickleLayer::Read(Self::pickled_entities(rows)),
+                        },
+                        extensions: rows
+                            .iter()
+                            .map(|row| ExtensionRow {
+                                layer: IndexLayer::Pickle,
+                                namespace: segments(row.namespace),
+                                enclosing: segments(row.enclosing),
+                                names: {
+                                    let mut names = segments(&row.names);
+                                    names.sort();
+                                    names.dedup();
+                                    names
+                                },
+                                instance: row.instance,
+                            })
+                            .collect(),
+                    })
+                }
+            };
+            AssemblyEnv::from_assemblies_with_projection_knowability(vec![
+                AssemblyProjectionInput {
+                    existence,
+                    path: std::path::PathBuf::from("Lib.dll"),
+                    roots: Vec::new(),
+                    abbreviation_visibility: AbbreviationVisibility::Modelled,
+                    extension_index_unknowable: false,
+                    signature_non_authoritative: false,
+                    auto_opens: Vec::new(),
+                    manifest_identity: None,
+                    type_forwarders: Vec::new(),
+                    doc_id_dialect: None,
+                    has_assembly_references: None,
+                    qualified_names: None,
+                },
+            ])
+        }
+
+        /// The pickle's entities that declare the rows: each namespace
+        /// fragment and each enclosing entity (all modules, the gate reading
+        /// a row's container by its path alone), none of them an auto-open or
+        /// an abbreviation.
+        fn pickled_entities(rows: &[Row]) -> Vec<PickledEntityRow> {
+            let mut entities = Vec::new();
+            for row in rows {
+                for k in 1..=row.namespace.len() {
+                    entities.push(PickledEntityRow {
+                        namespace: segments(&row.namespace[..k - 1]),
+                        enclosing: Vec::new(),
+                        logical_name: row.namespace[k - 1].to_string(),
+                        compiled_name: row.namespace[k - 1].to_string(),
+                        kind: PickledEntityKind::Namespace,
+                        public: true,
+                        auto_open: false,
+                        extension: false,
+                    });
+                }
+                for k in 1..=row.enclosing.len() {
+                    entities.push(PickledEntityRow {
+                        namespace: segments(row.namespace),
+                        enclosing: segments(&row.enclosing[..k - 1]),
+                        logical_name: row.enclosing[k - 1].to_string(),
+                        compiled_name: row.enclosing[k - 1].to_string(),
+                        kind: PickledEntityKind::Module,
+                        public: true,
+                        auto_open: false,
+                        extension: false,
+                    });
+                }
+            }
+            entities.sort();
+            entities.dedup();
+            entities
+        }
+
+        /// Whether some assembly may declare an extension `name` of the
+        /// shape anywhere.
+        fn anywhere(&self, name: &str, is_static: bool) -> bool {
+            match self {
+                Assemblies::Index(rows) => rows.iter().any(|r| r.joins(name, is_static)),
+                Assemblies::SignatureUnread(_) | Assemblies::Unread | Assemblies::Synthetic => true,
+            }
+        }
+
+        /// Whether one is in scope through `paths`.
+        fn in_scope(&self, paths: &[Vec<String>], name: &str, is_static: bool) -> bool {
+            match self {
+                Assemblies::Index(rows) => rows.iter().any(|r| {
+                    r.joins(name, is_static) && paths.iter().any(|p| r.in_scope_through(p))
+                }),
+                Assemblies::SignatureUnread(_) | Assemblies::Unread => true,
+                Assemblies::Synthetic => false,
+            }
+        }
+    }
+
+    /// The gate's design: the first input, in the order project reasons,
+    /// project names, an unenumerated `open`, the assemblies in scope, that
+    /// declines a call of `name`.
+    fn expected(
+        scope: &ExtensionScope,
+        assemblies: &Assemblies,
+        name: &str,
+        is_static: bool,
+    ) -> Option<GateInput> {
+        match &scope.project {
+            ExtensionNames::Unknowable(why) => Some(GateInput::ProjectUnknowable(*why)),
+            ExtensionNames::Known { instance, statics } => {
+                let declared = if is_static { statics } else { instance };
+                if declared.contains(name) {
+                    Some(GateInput::ProjectName)
+                } else if scope.unenumerated_open && assemblies.anywhere(name, is_static) {
+                    Some(GateInput::OpenNotEnumerated)
+                } else if assemblies.in_scope(&scope.in_scope_namespaces, name, is_static) {
+                    Some(GateInput::AssemblyInScope)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    fn row() -> impl Strategy<Value = Row> {
+        (
+            proptest::sample::select(ROW_NAMESPACES.to_vec()),
+            proptest::sample::select(ENCLOSINGS.to_vec()),
+            proptest::sample::subsequence(ROW_NAMES.to_vec(), 1..=2),
+            proptest::sample::select(vec![Some(true), Some(false), None]),
+        )
+            .prop_map(|(namespace, enclosing, names, instance)| Row {
+                namespace,
+                enclosing,
+                names,
+                instance,
+            })
+    }
+
+    fn assemblies() -> impl Strategy<Value = Assemblies> {
+        prop_oneof![
+            8 => prop::collection::vec(row(), 0..4).prop_map(Assemblies::Index),
+            1 => prop::collection::vec(row(), 0..2).prop_map(Assemblies::SignatureUnread),
+            1 => Just(Assemblies::Unread),
+            1 => Just(Assemblies::Synthetic),
+        ]
+    }
+
+    fn project() -> impl Strategy<Value = ExtensionNames> {
+        let set = || {
+            proptest::sample::subsequence(PROJECT_NAMES.to_vec(), 0..=PROJECT_NAMES.len()).prop_map(
+                |n| {
+                    n.into_iter()
+                        .map(str::to_string)
+                        .collect::<crate::hash::HashSet<String>>()
+                },
+            )
+        };
+        prop_oneof![
+            3 => (set(), set()).prop_map(|(instance, statics)| ExtensionNames::Known {
+                instance,
+                statics,
+            }),
+            1 => proptest::sample::select(REASONS.to_vec()).prop_map(ExtensionNames::Unknowable),
+        ]
+    }
+
+    /// The fields of an [`ExtensionScope`], which has no `Debug` of its own.
+    fn scope() -> impl Strategy<Value = (ExtensionNames, bool, Vec<Vec<String>>)> {
+        (
+            project(),
+            any::<bool>(),
+            proptest::sample::subsequence(SCOPE_PATHS.to_vec(), 0..=SCOPE_PATHS.len())
+                .prop_map(|paths| paths.into_iter().map(segments).collect()),
+        )
+    }
+
+    proptest! {
+        /// [`ExtensionScope::decline`] names the first input, in the gate's
+        /// order, that declines a call of the name and shape asked, and
+        /// [`ExtensionScope::absent`] holds exactly when none does: over
+        /// every kind of project source (names of either shape, each reason
+        /// none is known), an unenumerated `open` or none, and assemblies
+        /// whose index holds extensions of each shape, by plain and every
+        /// accessor spelling, in and out of the scope's namespaces and the
+        /// entities nested in them (each spelled plainly, with a generic
+        /// arity or by a module's compiled name), or whose signature or
+        /// whole index is unread, or a synthetic env with no entities.
+        #[test]
+        fn the_gate_declines_on_the_first_input_that_may_hold_the_name(
+            (project, unenumerated_open, in_scope_namespaces) in scope(),
+            assemblies in assemblies(),
+        ) {
+            let scope = ExtensionScope {
+                project,
+                unenumerated_open,
+                in_scope_namespaces,
+            };
+            let env = assemblies.build();
+            for name in QUERIED {
+                for is_static in [false, true] {
+                    let want = expected(&scope, &assemblies, name, is_static);
+                    prop_assert_eq!(
+                        scope.decline(env.extension_view(), name, is_static),
+                        want,
+                        "{} (static: {})", name, is_static
+                    );
+                    prop_assert_eq!(
+                        scope.absent(env.extension_view(), name, is_static),
+                        want.is_none(),
+                        "{} (static: {})", name, is_static
+                    );
+                }
+            }
+        }
     }
 }
