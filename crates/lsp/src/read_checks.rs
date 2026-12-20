@@ -110,7 +110,14 @@
 //! identity ([`ReadChecks::hint`]), the stamp holds no more, and the read
 //! recorded after the event is a new check. A stamp handed out by no
 //! checker, or by another, never holds: nothing can tell it that it was
-//! named.
+//! named. An event is matched against each entry as the checker last saw
+//! it, so an entry the checker sees under another identity than it last
+//! saw is named then, as an event naming it would
+//! (`ReadChecks::name_moved`): every entry not named since a check took it
+//! is what the check took. And a racy stamp confirmed by its bytes holds
+//! only where they are the same file's: through a symlink retargeted to
+//! another file with the same bytes, its paths no longer name what it
+//! stands for.
 //!
 //! **Within a generation** an entry is `lstat`ed once, so a check holds as of
 //! the moment its entries were looked at in that generation, as a
@@ -441,6 +448,28 @@ struct Entry {
     hinted_entries: u64,
 }
 
+/// The (device, inode) of what a path names, not following it, and of what
+/// it leads to, following every symlink ([`Entry::identities`]).
+type Identities = (Option<(u64, u64)>, Option<(u64, u64)>);
+
+impl Entry {
+    /// What [`ReadChecks::hint`] matches this entry by besides its
+    /// spelling, as the checker last saw it: the identity of what the path
+    /// names, not following it, and of what it leads to, following every
+    /// symlink (for a symlink, as last followed).
+    fn identities(&self) -> Identities {
+        let lstat = self.lstat.ok();
+        let followed = match lstat {
+            Some(Lstat {
+                kind: Kind::Link, ..
+            }) => self.followed,
+            _ => lstat.map(|lstat| lstat.stamp),
+        };
+        let id = |stamp: Stamp| (stamp.dev, stamp.ino);
+        (lstat.map(|lstat| id(lstat.stamp)), followed.map(id))
+    }
+}
+
 /// Why an `lstat` found no entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Missing {
@@ -712,15 +741,7 @@ impl<D: Probe> ReadChecks<D> {
         let hints = self.hints.get() + 1;
         self.hints.set(hints);
         for entry in self.entries.borrow_mut().iter_mut() {
-            let lstat = entry.lstat.ok();
-            let itself = lstat.map(|lstat| (lstat.stamp.dev, lstat.stamp.ino));
-            let followed = match lstat {
-                Some(Lstat {
-                    kind: Kind::Link, ..
-                }) => entry.followed,
-                _ => lstat.map(|lstat| lstat.stamp),
-            }
-            .map(|stamp| (stamp.dev, stamp.ino));
+            let (itself, followed) = entry.identities();
             let key = crate::paths::path_dedup_key(&entry.path);
             // A path named, or below one: a directory moved into place moves
             // everything below it, which no other event may name. A path
@@ -871,6 +892,10 @@ impl<D: Probe> ReadChecks<D> {
         counts.opens += 1;
         self.counts.set(counts);
         match self.files.disk().racy_content(path, digest) {
+            // Another file with the same bytes is not the one the stamp's
+            // names name ([`StampNames`]): an event naming it would not
+            // fail the stamp.
+            Some(now) if (now.dev, now.ino) != (recorded.dev, recorded.ino) => false,
             Some(now) => {
                 if !now.racy {
                     check.shared.confirmed.set(Some(now));
@@ -1322,6 +1347,7 @@ impl<D: Probe> ReadChecks<D> {
         let entry = &mut entries[id];
         if entry.checked != generation {
             self.count_stat();
+            let was = (entry.checked != 0).then(|| entry.identities());
             entry.lstat = self
                 .files
                 .disk()
@@ -1331,6 +1357,9 @@ impl<D: Probe> ReadChecks<D> {
                     _ => Missing::Failed,
                 });
             entry.checked = generation;
+            if was.is_some_and(|was| was != entry.identities()) {
+                self.name_moved(entry);
+            }
         }
         entry.lstat
     }
@@ -1347,10 +1376,29 @@ impl<D: Probe> ReadChecks<D> {
         let entry = &mut entries[id];
         if entry.followed_checked != generation {
             self.count_stat();
+            let was = (entry.followed_checked != 0).then_some(entry.followed);
             entry.followed = self.files.disk().stat(&entry.path).ok();
             entry.followed_checked = generation;
+            let id = |stamp: Option<Stamp>| stamp.map(|stamp| (stamp.dev, stamp.ino));
+            if was.is_some_and(|was| id(was) != id(entry.followed)) {
+                self.name_moved(entry);
+            }
         }
         entry.followed
+    }
+
+    /// Name `entry`, as a watch event naming it would, because the checker
+    /// has seen it under other identities than it last had
+    /// ([`Entry::identities`]). [`Self::hint`] matches events against what
+    /// an entry is now, and what took the hint count before ([`Witness`],
+    /// [`StampNames`]) took the entry as it was then; so every entry not
+    /// named since a hint count is what it was at it, and an event matched
+    /// against it now is matched against what was taken.
+    fn name_moved(&self, entry: &mut Entry) {
+        let hints = self.hints.get() + 1;
+        self.hints.set(hints);
+        entry.hinted = hints;
+        entry.hinted_entries = hints;
     }
 
     /// The target of the symlink at the path `id` names, in `generation`,
