@@ -44,7 +44,7 @@ byte:
 | fcs-dump's build output | its own directory | content hash, in the key |
 | The .NET toolchain | 4 store paths read directly; 49 in its Nix closure (ICU, OpenSSL, zlib, …) | the closure's paths and a stat listing, in the key |
 | macOS system files (dyld cache, `/usr/share/icu`, `/System/Library/CoreServices/SystemVersion.plist`) | sealed system volume | OS build version, in the key; firmlinked subtrees excluded (below) |
-| The working directory | probes of `v4.5` … `v4.8.1`, `opt/corebreadcrumbs` relative to cwd | a fixed empty directory |
+| The working directory | probes of `v4.5` … `v4.8.1`, `opt/corebreadcrumbs` relative to cwd | an empty directory of the child's own |
 | Every ancestor's `global.json`, `/Applications/dotnet/dotnet` | existence probes | their absence, checked at start and in the key |
 | `/etc/localtime`, `/var/db/timezone` | read | the link target and the tz version, in the key |
 | `/Library/Preferences/Logging/com.apple.diagnosticd.filter.plist` | read | content hash, in the key |
@@ -76,13 +76,23 @@ Three things the prototype showed that the design must carry:
    failure. Unsandboxed, the corpus checkout pins an SDK the toolchain lacks,
    so `dotnet --version` fails there by design and every corpus answer is
    FCS's fallback one (#1677).
-2. **Paths match as spelled.** `/etc/localtime` and `/private/etc/localtime`
-   are separate rules, as are the root entries `/etc`, `/var`, `/tmp` and
-   `/Applications` themselves.
+2. **The sandbox judges the path an access resolves to.** A symlink needs
+   its node and its target granted (`/etc/localtime` reaches
+   `/private/etc/localtime`, then `/private/var/db/timezone/…`), and a
+   firmlinked spelling (`/System/Volumes/Data/…`) is judged as the path it
+   names. A path that does not exist is not judged at all: probing it
+   answers `ENOENT`, and once it exists the same probe kills. So a policy
+   names only paths that exist, and an input that is a file's absence (a
+   `global.json` above a fixture) is enforced by the kill when it appears.
 3. **Firmlinks put mutable data under allowed roots.** `/usr/local`,
-   `/System/Library/Caches`, `/System/Library/Assets*`,
-   `/System/Volumes/Data` and others (`/usr/share/firmlinks`) are on the data
-   volume. Each must be denied explicitly after the allow.
+   `/System/Library/Caches`, `/System/Library/Assets*` and others
+   (`/usr/share/firmlinks`) are on the data volume, under `/usr` and
+   `/System`, which a policy grants whole. Each is carved out, below any
+   deeper grant.
+
+`borzoi_oracle_harness::sandbox` holds these as a policy whose deepest
+covering entry decides, rendered so that the sandbox decides the same, and
+pins each fact with a test.
 
 `sandbox-exec` exists only on macOS, and is deprecated (but present on 27.2).
 Elsewhere, CI included, the cache is off and nothing changes.
@@ -115,19 +125,31 @@ Each is its own PR.
    store's own collection of what went a week unused. Graded answers must not
    move: certified by unchanged manifests. (The other crates' oracle
    fixtures are MSBuild and NuGet projects, out of scope below.)
-2. **The sandboxed child**, in two PRs.
+2. **The sandboxed child**, in four PRs.
    - 2a. **One script-resolution site.** Each oracle resolves every script
-     through one function, `scriptOptions`, so 2b's refusal is written once.
+     through one function, `scriptOptions`, so 2d's refusal is written once.
      No behaviour changes: certified by unchanged manifests, with a check
      that each oracle's source names `GetProjectOptionsFromScript` once.
-   - 2b. **The sandbox.** `BatchChild` gains a sandboxed spawn: fixed cwd,
-     private `TMPDIR`, closed environment, generated profile. The spawn tells
-     fcs-dump to refuse, in `scriptOptions`, any answer whose resolution
-     raised FS3384. Grader: a fake oracle that reads a path outside the
-     profile dies loudly, and one that runs a forbidden `exec` dies loudly;
-     a resolution failure reaches each caller as the refusal it reads,
-     through `BatchChild` and the suite's own readers; the sema grid groups
-     pass sandboxed.
+   - 2b. **The sandbox.** `borzoi_oracle_harness::sandbox`: a policy as data
+     (trees, files, stats, programs, carve-outs), the profile rendered from
+     it, and a blocking run of one child with an empty working directory and
+     a private `TMPDIR`, neither readable by another child of the sandbox,
+     and an environment of that `TMPDIR` alone. Grader: the real sandbox
+     kills exactly what the policy's model withholds, over generated policies
+     of reads, listings and stats; a forbidden `exec` dies; and each fact
+     above has a test.
+   - 2c. **fcs-dump sandboxed.** The policy for fcs-dump (the toolchain's
+     closure, its own build, the fixture store and the fixtures' assemblies,
+     the system), and the harnesses' fcs-dump children spawned in the
+     sandbox under an opt-in: a sandboxed `BatchChild` (#1735), where its
+     stderr goes (#1736), the environment it needs (#1737), and starting a
+     program outside the system (#1739). Grader: a resident fake oracle that
+     reads outside its policy dies loudly; the sema grid groups pass
+     sandboxed, their manifests unchanged.
+   - 2d. **The refusal.** The sandboxed spawn tells fcs-dump to refuse, in
+     `scriptOptions`, any answer whose resolution raised FS3384. Grader: a
+     resolution failure reaches each caller as the refusal it reads, through
+     `BatchChild` and the suite's own readers.
 3. **The cache.** Keyed lookup in front of a sandboxed child, the VERIFY mode,
    and property tests: a change to any key input misses; concurrent writers
    of one key agree; a torn or foreign entry is a miss, never an answer.
