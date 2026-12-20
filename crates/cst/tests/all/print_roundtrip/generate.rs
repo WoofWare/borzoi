@@ -10,8 +10,8 @@
 //! gated construct exactly where the version's gate has a witness.
 
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator, TyparName,
-    UnionCaseName, ValueName, VarName,
+    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
@@ -149,6 +149,24 @@ fn operator() -> BoxedStrategy<Operator> {
         2 => "[!$%&*+\\-./<=>@^|~:?]{1,4}",
     ]
     .prop_filter_map("not an operator", |s| Operator::new(&s).ok())
+    .boxed()
+}
+
+/// Spellings worth trying before an operand: each operator F# renames there,
+/// ones led by `!` that hold another prefix operator (`!-`, `!~`) or a
+/// character that ends another token (`!>`, `!.`, `!*`), and runs of `~`.
+const PREFIX_OPERATORS: &[&str] = &[
+    "-", "+", "-.", "+.", "%", "%%", "!", "!!", "!-", "!+", "!~", "!%", "!>", "!<", "!.", "!*",
+    "!@", "!|", "!==", "~~", "~~~",
+];
+
+fn prefix_operator() -> BoxedStrategy<PrefixOperator> {
+    prop_oneof![
+        3 => prop::sample::select(PREFIX_OPERATORS).prop_map(str::to_owned),
+        2 => "![!$%&*+\\-./<=>@^|~:?]{0,3}",
+        1 => "~{2,5}",
+    ]
+    .prop_filter_map("not a prefix operator", |s| PrefixOperator::new(&s).ok())
     .boxed()
 }
 
@@ -765,6 +783,7 @@ pub fn expr<V: Version>() -> BoxedStrategy<Expr<V>> {
             }),
             (b.clone(), args(inner.clone()))
                 .prop_map(|(func, args)| Expr::MethodApp { func, args }),
+            (prefix_operator(), b.clone()).prop_map(|(op, arg)| Expr::Prefix { op, arg }),
             (infix_operator(), b.clone(), b.clone()).prop_map(|(op, lhs, rhs)| Expr::Infix {
                 op,
                 lhs,

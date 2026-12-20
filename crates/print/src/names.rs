@@ -509,6 +509,128 @@ impl InfixOperator {
     }
 }
 
+/// An operator written before its operand: `-x`, `!x`, `~~~x`
+/// ([`crate::tree::Expr::Prefix`]).
+///
+/// These are the operators F# accepts before an operand (FCS's
+/// `IsValidPrefixOperatorUse` and its grammar's `mkSynPrefix`), less the ones
+/// the tree has no name for. F# refuses any other operator there (FS1208),
+/// the prefix names among them: `~-x` is an error, and `(~-) x` is how that
+/// name is applied as a function value. So this is not an [`Operator`]: the
+/// operator a prefix application applies is [`PrefixOperator::applies`],
+/// which for the first six is not the operator as it is written.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PrefixOperator {
+    /// `-x`, which applies `~-`.
+    Minus,
+    /// `+x`, which applies `~+`.
+    Plus,
+    /// `-.x`, which applies `~-.`.
+    MinusDot,
+    /// `+.x`, which applies `~+.`.
+    PlusDot,
+    /// `%x`, which applies `~%`; in a quotation, a splice.
+    Percent,
+    /// `%%x`, which applies `~%%`; in a quotation, an untyped splice.
+    PercentPercent,
+    /// An operator that is only ever prefix, applied by its own name.
+    PrefixOnly(PrefixOnlyOperator),
+}
+
+/// An operator that is only ever prefix: one whose name is led by `!` and not
+/// by `!=` (which lexes as an infix comparison), or is a run of two or more
+/// `~` (`~` alone is reserved). It is applied by its own name: `!x` applies
+/// `!`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PrefixOnlyOperator(Operator);
+
+impl PrefixOnlyOperator {
+    /// `op`, or `op` back if it is not only ever prefix.
+    pub fn new(op: Operator) -> Result<Self, Operator> {
+        let text = op.as_str();
+        let bang = text.starts_with('!') && !text.starts_with("!=");
+        let tildes = text.chars().all(|c| c == '~');
+        if !(bang || tildes) {
+            return Err(op);
+        }
+        debug_assert!(text.len() >= 2 || bang, "`~` alone is no operator");
+        Ok(PrefixOnlyOperator(op))
+    }
+
+    /// The operator.
+    pub fn operator(&self) -> &Operator {
+        &self.0
+    }
+}
+
+/// Why text is not a [`PrefixOperator`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrefixOperatorError {
+    /// `?+` or `?-`, which F# accepts before an operand: they apply `~?+` and
+    /// `~?-`, and no [`Operator`] holds a `?` (#1562).
+    Unnamed,
+    /// `&` or `&&`, which before an operand take its address: not an
+    /// application of an operator.
+    AddressOf,
+    /// The text is no [`Operator`]. A name led by `!` that holds a `?` is
+    /// one F# accepts before an operand, and the tree has no name for (#1562).
+    NotAnOperator(OperatorError),
+    /// An operator F# refuses before an operand (FS1208): an infix one other
+    /// than the six F# renames there, or the name such an operator applies
+    /// there (`~-`).
+    NotPrefix,
+}
+
+impl PrefixOperator {
+    /// `text`, as it is written before an operand, as a prefix operator.
+    pub fn new(text: &str) -> Result<Self, PrefixOperatorError> {
+        Ok(match text {
+            "-" => PrefixOperator::Minus,
+            "+" => PrefixOperator::Plus,
+            "-." => PrefixOperator::MinusDot,
+            "+." => PrefixOperator::PlusDot,
+            "%" => PrefixOperator::Percent,
+            "%%" => PrefixOperator::PercentPercent,
+            "?+" | "?-" => return Err(PrefixOperatorError::Unnamed),
+            "&" | "&&" => return Err(PrefixOperatorError::AddressOf),
+            _ => {
+                let op = Operator::new(text).map_err(PrefixOperatorError::NotAnOperator)?;
+                PrefixOperator::PrefixOnly(
+                    PrefixOnlyOperator::new(op).map_err(|_| PrefixOperatorError::NotPrefix)?,
+                )
+            }
+        })
+    }
+
+    /// The operator as it is written before an operand: `-`.
+    pub fn as_str(&self) -> &str {
+        match self {
+            PrefixOperator::Minus => "-",
+            PrefixOperator::Plus => "+",
+            PrefixOperator::MinusDot => "-.",
+            PrefixOperator::PlusDot => "+.",
+            PrefixOperator::Percent => "%",
+            PrefixOperator::PercentPercent => "%%",
+            PrefixOperator::PrefixOnly(op) => op.operator().as_str(),
+        }
+    }
+
+    /// The operator its application applies: `~-` for `-`, and a
+    /// [`PrefixOnlyOperator`] itself.
+    pub fn applies(&self) -> Operator {
+        let renamed = |name: &str| Operator::new(name).expect("a prefix operator's name");
+        match self {
+            PrefixOperator::Minus => renamed("~-"),
+            PrefixOperator::Plus => renamed("~+"),
+            PrefixOperator::MinusDot => renamed("~-."),
+            PrefixOperator::PlusDot => renamed("~+."),
+            PrefixOperator::Percent => renamed("~%"),
+            PrefixOperator::PercentPercent => renamed("~%%"),
+            PrefixOperator::PrefixOnly(op) => op.operator().clone(),
+        }
+    }
+}
+
 /// The name a binding gives a value: an identifier or an operator.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ValueName {
@@ -516,4 +638,68 @@ pub enum ValueName {
     Ident(Ident),
     /// `let ( +++ ) = …`
     Operator(Operator),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every text of at most three characters drawn from F#'s operator
+    /// characters (FCS's `op_char` and `ignored_op_char`).
+    fn short_operator_texts() -> Vec<String> {
+        const CHARS: &str = "!$%&*+-./<=>?@^|~:";
+        let mut texts = vec![String::new()];
+        let mut last = vec![String::new()];
+        for _ in 0..3 {
+            last = last
+                .iter()
+                .flat_map(|t| CHARS.chars().map(move |c| format!("{t}{c}")))
+                .collect();
+            texts.extend(last.iter().cloned());
+        }
+        texts
+    }
+
+    /// A prefix operator is written as the text it was made from, and is
+    /// exactly one of the table's rows: one of the six F# renames before an
+    /// operand, applying its `~` name, or an operator name led by `!` and
+    /// not `!=`, or a run of `~`, applying itself.
+    #[test]
+    fn a_prefix_operator_is_a_row_of_the_table_and_spelled_as_made() {
+        const RENAMED: &[&str] = &["-", "+", "-.", "+.", "%", "%%"];
+        let mut made = 0;
+        for text in short_operator_texts() {
+            let Ok(op) = PrefixOperator::new(&text) else {
+                continue;
+            };
+            made += 1;
+            assert_eq!(op.as_str(), text);
+            let applies = op.applies();
+            if RENAMED.contains(&text.as_str()) {
+                assert_eq!(applies.as_str(), format!("~{text}"));
+            } else {
+                assert_eq!(applies.as_str(), text);
+                assert_eq!(Operator::new(&text).as_ref(), Ok(&applies));
+                assert!(
+                    text.starts_with('!') && !text.starts_with("!=")
+                        || text.len() >= 2 && text.chars().all(|c| c == '~'),
+                    "{text:?}"
+                );
+            }
+            assert!(!applies.is_infix(), "{text:?} applies an infix operator");
+        }
+        assert!(made > RENAMED.len());
+        for text in ["?+", "?-"] {
+            assert_eq!(PrefixOperator::new(text), Err(PrefixOperatorError::Unnamed));
+        }
+        for text in ["&", "&&"] {
+            assert_eq!(
+                PrefixOperator::new(text),
+                Err(PrefixOperatorError::AddressOf)
+            );
+        }
+        for text in ["~-", "~&", "!=", "!==", "~", "*", "-+"] {
+            assert!(PrefixOperator::new(text).is_err(), "{text:?}");
+        }
+    }
 }

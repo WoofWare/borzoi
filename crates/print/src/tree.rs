@@ -17,8 +17,8 @@ use std::hash::Hash;
 use std::marker::PhantomData;
 
 use crate::names::{
-    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator, TyparName,
-    UnionCaseName, ValueName, VarName,
+    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use crate::vec::{Vec1, Vec2};
 use crate::version::{Available, Gate, LanguageFeature, Unavailable, Version};
@@ -1718,6 +1718,15 @@ pub enum Expr<V: Version> {
         func: Box<Expr<V>>,
         args: Args<V>,
     },
+    /// `-x`: an operator applied before its operand. It applies
+    /// [`PrefixOperator::applies`], `~-` for `-`, so it is not
+    /// `App { func: OpValue(-), arg }`, which subtracts from `arg`. The
+    /// literal `-1` is a [`Const`] of its own, not `-` applied to `1`: the two
+    /// differ where `~-` is defined anew.
+    Prefix {
+        op: PrefixOperator,
+        arg: Box<Expr<V>>,
+    },
     /// `a op b`
     Infix {
         op: InfixOperator,
@@ -2184,7 +2193,10 @@ pub fn needs_parentheses<V: Version, K: Context>(e: &Expr<V>) -> bool {
         Expr::Infix { op, .. } => K::BRACED && op.operator().as_str() == "=",
         // Printed `( * )`, which F# reads as a parenthesised wildcard.
         Expr::OpValue(op) => op.as_str() == "*",
-        Expr::Const(_)
+        // `-(x)` at the start of a line is a statement of its own, not the
+        // right operand of a `-` continuing the statement before it.
+        Expr::Prefix { .. }
+        | Expr::Const(_)
         | Expr::Null
         | Expr::Name(_)
         | Expr::App { .. }

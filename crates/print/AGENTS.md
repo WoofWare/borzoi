@@ -127,6 +127,15 @@ one. It pins the differences that stand, so a printer or
 lowering change that moves a file's line shows there: a line that becomes
 `same` is a fix, any other movement is to be explained.
 
+A prefix application, `-x` (`tree::Expr::Prefix`), takes a
+`names::PrefixOperator`, not an `Operator`: F# renames six operators before an
+operand (`-x` applies `~-`) and refuses the names they apply there (`~-x`,
+FS1208). `print_roundtrip::prefix_operators` holds the tree's alphabet to FCS
+on every short name of the open families, each operator's printing to FCS's
+checker against a file defining both of its names, and the printing to FCS's
+parse in each context that reads a prefix spelling otherwise (a literal
+operand, an argument, nested in itself), at every version.
+
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
 pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a

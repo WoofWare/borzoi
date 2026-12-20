@@ -272,6 +272,7 @@ fn expr_nodes<'a, V: Version>(e: &'a Expr<V>, f: Visit<'a, '_, V>) {
             expr_nodes(func, f);
             expr_nodes(arg, f);
         }
+        Expr::Prefix { arg, .. } => expr_nodes(arg, f),
         Expr::MethodApp { func, args } => {
             expr_nodes(func, f);
             args_nodes(args, f);
@@ -541,6 +542,7 @@ fn annotates<V: Version>(e: &Expr<V>, name: &Ident, ty: &Type) -> bool {
             false
         }
         Expr::App { func, arg } => at(func) || at(arg),
+        Expr::Prefix { arg, .. } => at(arg),
         Expr::MethodApp { func, args } => {
             at(func)
                 || match args {
