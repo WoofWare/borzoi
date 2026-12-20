@@ -476,9 +476,9 @@ mod tests {
     #[test]
     fn size_not_a_multiple_of_entry_is_malformed() {
         let img = image_with_directory(&[0u8; 28]);
-        // 29 and 30 are within the section but not a whole number of 28-byte
-        // entries.
-        for size in [29, 30] {
+        // 27, 29 and 30 are within the section but not a whole number of
+        // 28-byte entries.
+        for size in [27, 29, 30] {
             let err = find_embedded_pdb_payload(&img, &one_section(), 0x2000, size).unwrap_err();
             assert!(matches!(err, PdbError::MalformedDebugDirectory), "{size}");
         }
@@ -486,10 +486,12 @@ mod tests {
 
     #[test]
     fn directory_overrunning_its_section_is_malformed() {
-        let img = image_with_directory(&[0u8; 28]);
-        // The section backs only 0x200 bytes from RVA 0x2000; a 0x300-byte
-        // directory runs past it (and would otherwise read the next section).
-        let err = find_embedded_pdb_payload(&img, &one_section(), 0x2000, 0x300).unwrap_err();
+        let mut img = image_with_directory(&[0u8; 28]);
+        img.resize(0x500, 0);
+        // The section backs only 0x200 bytes from RVA 0x2000; a directory of
+        // 19 whole entries (0x214 bytes) runs past it, though not past the
+        // file (it would otherwise read the next section).
+        let err = find_embedded_pdb_payload(&img, &one_section(), 0x2000, 0x214).unwrap_err();
         assert!(matches!(err, PdbError::MalformedDebugDirectory));
     }
 
@@ -523,8 +525,8 @@ mod tests {
 
     #[test]
     fn embedded_entry_payload_overrunning_the_file_is_malformed() {
-        // PointerToRawData + SizeOfData runs off the end of the image.
-        let img = image_with_directory(&debug_entry(17, 0x100, 0, 0x3FF));
+        // PointerToRawData + SizeOfData runs one byte off the end of the image.
+        let img = image_with_directory(&debug_entry(17, 2, 0, 0x3FF));
         let err = find_embedded_pdb_payload(&img, &one_section(), 0x2000, 28).unwrap_err();
         assert!(matches!(err, PdbError::MalformedDebugDirectory));
     }
@@ -601,11 +603,13 @@ mod tests {
             id: [0u8; 20],
         };
         assert_eq!(trailing.file_name(), None);
-        let mixed = PdbReference {
-            path: r"C:\a/Foo.pdb".to_string(),
-            id: [0u8; 20],
-        };
-        assert_eq!(mixed.file_name(), Some("Foo.pdb"));
+        for path in [r"C:\a/Foo.pdb", r"C:/a\Foo.pdb"] {
+            let mixed = PdbReference {
+                path: path.to_string(),
+                id: [0u8; 20],
+            };
+            assert_eq!(mixed.file_name(), Some("Foo.pdb"), "{path:?}");
+        }
         for path in ["/x/y/", ""] {
             let reference = PdbReference {
                 path: path.to_string(),
@@ -617,9 +621,11 @@ mod tests {
 
     #[test]
     fn non_rsds_codeview_entry_is_none() {
-        // A legacy `NB10` CodeView record carries no portable-PDB id.
+        // A legacy `NB10` CodeView record carries no portable-PDB id, even
+        // one long enough to read as an `RSDS` record with a path.
         let mut payload = b"NB10".to_vec();
-        payload.extend_from_slice(&[0u8; 16]);
+        payload.extend_from_slice(&[0u8; 20]);
+        payload.extend_from_slice(b"C:\\x\\Foo.pdb\0");
         let mut img = image_with_directory(&codeview_entry(1, payload.len() as u32, 0x100));
         img[0x100..0x100 + payload.len()].copy_from_slice(&payload);
         let found = find_codeview_reference(&img, &one_section(), 0x2000, 28).unwrap();
@@ -645,8 +651,8 @@ mod tests {
     /// The model's image: one section, `VA` mapped from file offset
     /// `RAW_PTR` for `RAW_SIZE` bytes, inside an image that runs on past
     /// the section's raw data, so running past the section and running off
-    /// the file are different. Every image holds its section's raw data
-    /// whole, and no address the cases use comes near `u32::MAX`.
+    /// the file are different; some cases cut it shorter. No address the
+    /// cases use comes near `u32::MAX`.
     const IMAGE_LEN: usize = 0x600;
     const VA: u32 = 0x2000;
     const RAW_PTR: u32 = 0x200;
@@ -669,14 +675,18 @@ mod tests {
     /// The file bytes an RVA reaches, to the end of its section's raw
     /// data: an RVA inside the section's span (its virtual size, or its raw
     /// size where that is zero) whose offset into the section is inside the
-    /// raw data.
-    fn model_map(virtual_size: u32, rva: u32) -> Option<Range<usize>> {
+    /// raw data, in an image of `image_len` bytes that holds the raw data
+    /// whole.
+    fn model_map(image_len: usize, virtual_size: u32, rva: u32) -> Option<Range<usize>> {
         let span = if virtual_size == 0 {
             RAW_SIZE
         } else {
             virtual_size
         };
         if rva < VA || rva - VA >= span || rva - VA >= RAW_SIZE {
+            return None;
+        }
+        if image_len < (RAW_PTR + RAW_SIZE) as usize {
             return None;
         }
         let start = (RAW_PTR + (rva - VA)) as usize;
@@ -691,11 +701,16 @@ mod tests {
     /// bytes from where the RVA maps, refused when the RVA maps nowhere,
     /// when they run past the section's raw data, or when they are not a
     /// whole number of 28-byte entries.
-    fn model_directory(virtual_size: u32, rva: u32, size: u32) -> Result<Option<Range<usize>>, ()> {
+    fn model_directory(
+        image: &[u8],
+        virtual_size: u32,
+        rva: u32,
+        size: u32,
+    ) -> Result<Option<Range<usize>>, ()> {
         if rva == 0 || size == 0 {
             return Ok(None);
         }
-        let mapped = model_map(virtual_size, rva).ok_or(())?;
+        let mapped = model_map(image.len(), virtual_size, rva).ok_or(())?;
         let size = size as usize;
         if size > mapped.len() || !size.is_multiple_of(28) {
             return Err(());
@@ -714,7 +729,7 @@ mod tests {
         let start = if ptr != 0 {
             ptr
         } else {
-            let mapped = model_map(virtual_size, addr).ok_or(())?;
+            let mapped = model_map(image.len(), virtual_size, addr).ok_or(())?;
             if size > mapped.len() {
                 return Err(());
             }
@@ -741,7 +756,7 @@ mod tests {
         rva: u32,
         size: u32,
     ) -> Result<Option<Range<usize>>, ()> {
-        let Some(dir) = model_directory(virtual_size, rva, size)? else {
+        let Some(dir) = model_directory(image, virtual_size, rva, size)? else {
             return Ok(None);
         };
         match model_entries(image, dir)
@@ -764,7 +779,7 @@ mod tests {
         rva: u32,
         size: u32,
     ) -> Result<Option<(String, [u8; 20])>, ()> {
-        let Some(dir) = model_directory(virtual_size, rva, size)? else {
+        let Some(dir) = model_directory(image, virtual_size, rva, size)? else {
             return Ok(None);
         };
         let Some((at, _)) = model_entries(image, dir)
@@ -809,7 +824,7 @@ mod tests {
         let dir = answer(debug_directory(image, &sections, rva, size));
         assert_eq!(
             dir.map(|d| d.map(|d| offsets(image, d))),
-            model_directory(virtual_size, rva, size),
+            model_directory(image, virtual_size, rva, size),
             "debug_directory {what:?}"
         );
         let embedded = answer(find_embedded_pdb_payload(image, &sections, rva, size));
@@ -878,6 +893,8 @@ mod tests {
     /// whose types run through each pair of 2, 17 and another, each with
     /// its own `RSDS` data, so a scan that reads past the directory's
     /// size, stops at the wrong entry, or reads the wrong one, is seen.
+    /// Each image is also cut before the entries' data, and inside the
+    /// section's raw data (at its last byte, and inside the first entry).
     #[test]
     fn every_directory_matches_the_model() {
         let rvas = [
@@ -905,7 +922,7 @@ mod tests {
             for rva in rvas {
                 for kinds in &kinds {
                     let mut image = blank_image();
-                    if let Some(mapped) = model_map(virtual_size, rva) {
+                    if let Some(mapped) = model_map(IMAGE_LEN, virtual_size, rva) {
                         for (i, &kind) in kinds.iter().enumerate() {
                             let at = mapped.start + 28 * i;
                             if at + 28 > IMAGE_LEN {
@@ -924,14 +941,16 @@ mod tests {
                             put_entry(&mut image, at, e);
                         }
                     }
-                    for size in sizes {
-                        check(
-                            &image,
-                            virtual_size,
-                            rva,
-                            size,
-                            &(virtual_size, rva, size, kinds),
-                        );
+                    for len in [IMAGE_LEN, 0x400, 0x3FF, 0x21B] {
+                        for size in sizes {
+                            check(
+                                &image[..len],
+                                virtual_size,
+                                rva,
+                                size,
+                                &(len, virtual_size, rva, size, kinds),
+                            );
+                        }
                     }
                 }
             }
@@ -943,23 +962,25 @@ mod tests {
     enum Place {
         /// By file offset, with no RVA.
         Ptr(u32),
-        /// By file offset, with an RVA too, which maps to the decoy.
-        PtrAndAddr,
+        /// By file offset, with an RVA too, which maps to the RSDS decoy.
+        PtrAndAddr(u32),
         /// By RVA, with no file offset.
         Addr(u32),
     }
 
     /// Every entry's data from a grid, read through a directory at a fixed
-    /// RVA whose target entry (type 2 or 17) is first, after one or two of
-    /// other types, or after another of its own type; its data placed by
-    /// file offset (inside the file, ending at its end, one past it), by
-    /// both (the offset wins), or by RVA (inside the section, ending at
-    /// its raw data's end, one past it, past the section, unmapped); and
-    /// its data an `RSDS` record of a path with a NUL and bytes after it,
-    /// without a NUL, empty, of only a NUL, with a NUL inside it, not
-    /// UTF-8, or of more than one byte per character, or such a record
-    /// with `SizeOfData` cut at each of its fields' ends and on each side
-    /// of them, or another magic.
+    /// RVA over each section shape, whose target entry (type 2 or 17) is
+    /// first, after one or two of other types, or after another of its own
+    /// type whose data is an `RSDS` record or a legacy `NB10` one; its data
+    /// placed by file offset (inside the file, ending at its end, one past
+    /// it), by both (the offset wins, inside the file or one past it), or
+    /// by RVA (inside the section, ending at its raw data's end, one past
+    /// it, at its end, unmapped); and its data an `RSDS` record of a path
+    /// with a NUL and bytes after it, without a NUL, empty, of only a NUL,
+    /// with a NUL inside it, not UTF-8 before or after its NUL, or of more
+    /// than one byte per character, or such a record with `SizeOfData` cut
+    /// at each of its fields' ends and on each side of them, or another
+    /// magic.
     #[test]
     fn every_entry_data_matches_the_model() {
         let dir_rva = VA + 0x40;
@@ -973,6 +994,7 @@ mod tests {
             b"\0",
             b"a\0b\0",
             b"\xFF\0",
+            b"a\0\xFF",
             "C:\\é\\Fö.pdb\0".as_bytes(),
         ] {
             let r = rsds(7, path);
@@ -982,80 +1004,103 @@ mod tests {
         for size in [0, 3, 4, 5, 19, 20, 21, 23, 24, 25, 28, 29] {
             records.push((full.clone(), size));
         }
-        for magic in [b"NB10", b"rsds", b"RSDT", b"SDS\0"] {
+        for magic in [b"NB10", b"rsds", b"RSDT", b"SDS\0", b"XSDS"] {
             let mut r = full.clone();
             r[..4].copy_from_slice(magic);
             let n = r.len() as u32;
             records.push((r, n));
         }
+        // Entries before the target point at one of two decoys.
+        let decoy_at = RAW_PTR + 0x180;
         let decoy = rsds(3, b"decoy\0");
+        let legacy_at = RAW_PTR + 0x1A0;
+        let mut legacy = b"NB10".to_vec();
+        legacy.extend([0xB1; 20]);
+        legacy.extend(b"legacy\0");
         let mut cases = 0;
-        for target in [2, 17] {
-            for before in [&[][..], &[0], &[16, 18], &[target]] {
-                for (record, size) in &records {
-                    let n = *size as usize;
-                    let places = [
-                        Place::Ptr(0x480),
-                        Place::Ptr((IMAGE_LEN - n) as u32),
-                        Place::Ptr((IMAGE_LEN - n + 1) as u32),
-                        Place::PtrAndAddr,
-                        Place::Addr(VA + 0x100),
-                        Place::Addr(VA + RAW_SIZE - n as u32),
-                        Place::Addr(VA + RAW_SIZE - n as u32 + 1),
-                        Place::Addr(VA + RAW_SIZE),
-                        Place::Addr(0),
-                    ];
-                    for place in places {
-                        let mut image = blank_image();
-                        let (addr, ptr) = match place {
-                            Place::Ptr(ptr) => (0, ptr),
-                            Place::PtrAndAddr => (VA + 0x180, 0x480),
-                            Place::Addr(addr) => (addr, 0),
-                        };
-                        put(&mut image, (RAW_PTR + 0x180) as usize, &decoy);
-                        let at = match place {
-                            Place::Ptr(ptr) | Place::Addr(ptr @ 0) => Some(ptr as usize),
-                            Place::PtrAndAddr => Some(0x480),
-                            Place::Addr(addr) => model_map(RAW_SIZE, addr).map(|m| m.start),
-                        };
-                        if let Some(at) = at
-                            && at != 0
-                            && at + record.len().min(n) <= IMAGE_LEN
-                        {
-                            let len = record.len().min(IMAGE_LEN - at);
-                            put(&mut image, at, &record[..len]);
+        for virtual_size in VIRTUAL_SIZES {
+            for target in [2, 17] {
+                for before in [
+                    &[][..],
+                    &[(0, false)],
+                    &[(16, false), (18, false)],
+                    &[(target, false)],
+                    &[(target, true)],
+                ] {
+                    for (record, size) in &records {
+                        let n = *size as usize;
+                        let past_end = (IMAGE_LEN - n + 1) as u32;
+                        let places = [
+                            Place::Ptr(0x480),
+                            Place::Ptr((IMAGE_LEN - n) as u32),
+                            Place::Ptr(past_end),
+                            Place::PtrAndAddr(0x480),
+                            Place::PtrAndAddr(past_end),
+                            Place::Addr(VA + 0x100),
+                            Place::Addr(VA + RAW_SIZE - n as u32),
+                            Place::Addr(VA + RAW_SIZE - n as u32 + 1),
+                            Place::Addr(VA + RAW_SIZE),
+                            Place::Addr(0),
+                        ];
+                        for place in places {
+                            let mut image = blank_image();
+                            put(&mut image, decoy_at as usize, &decoy);
+                            put(&mut image, legacy_at as usize, &legacy);
+                            let (addr, ptr) = match place {
+                                Place::Ptr(ptr) => (0, ptr),
+                                Place::PtrAndAddr(ptr) => (VA + 0x180, ptr),
+                                Place::Addr(addr) => (addr, 0),
+                            };
+                            let at = match place {
+                                Place::Ptr(ptr) | Place::PtrAndAddr(ptr) => Some(ptr as usize),
+                                Place::Addr(addr) => {
+                                    model_map(IMAGE_LEN, RAW_SIZE, addr).map(|m| m.start)
+                                }
+                            };
+                            if let Some(at) = at
+                                && at + record.len().min(n) <= IMAGE_LEN
+                            {
+                                let len = record.len().min(IMAGE_LEN - at);
+                                put(&mut image, at, &record[..len]);
+                            }
+                            let mut entries: Vec<Entry> = before
+                                .iter()
+                                .enumerate()
+                                .map(|(i, &(kind, is_legacy))| {
+                                    let (ptr, data) = if is_legacy {
+                                        (legacy_at, &legacy)
+                                    } else {
+                                        (decoy_at, &decoy)
+                                    };
+                                    Entry {
+                                        kind,
+                                        stamp: 0x6000_0000 + i as u32,
+                                        size: data.len() as u32,
+                                        addr: 0,
+                                        ptr,
+                                    }
+                                })
+                                .collect();
+                            entries.push(Entry {
+                                kind: target,
+                                stamp: 0x7000_0000,
+                                size: *size,
+                                addr,
+                                ptr,
+                            });
+                            for (i, e) in entries.iter().enumerate() {
+                                put_entry(&mut image, dir_at + 28 * i, *e);
+                            }
+                            let dir_size = 28 * entries.len() as u32;
+                            let what = (virtual_size, target, before, place, size, record);
+                            check(&image, virtual_size, dir_rva, dir_size, &what);
+                            cases += 1;
                         }
-                        // Entries before the target point at the decoy.
-                        let mut entries: Vec<Entry> = before
-                            .iter()
-                            .enumerate()
-                            .map(|(i, &kind)| Entry {
-                                kind,
-                                stamp: 0x6000_0000 + i as u32,
-                                size: decoy.len() as u32,
-                                addr: 0,
-                                ptr: RAW_PTR + 0x180,
-                            })
-                            .collect();
-                        entries.push(Entry {
-                            kind: target,
-                            stamp: 0x7000_0000,
-                            size: *size,
-                            addr,
-                            ptr,
-                        });
-                        for (i, e) in entries.iter().enumerate() {
-                            put_entry(&mut image, dir_at + 28 * i, *e);
-                        }
-                        let dir_size = 28 * entries.len() as u32;
-                        let what = (target, before, place, size, record);
-                        check(&image, RAW_SIZE, dir_rva, dir_size, &what);
-                        cases += 1;
                     }
                 }
             }
         }
-        assert!(cases > 1000);
+        assert_eq!(cases, 4 * 2 * 5 * 25 * 10);
     }
 
     /// `file_name` on every path of up to five characters over a letter,
