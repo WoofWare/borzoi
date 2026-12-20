@@ -1038,12 +1038,13 @@ mod tests {
 
     /// The model's `#Blob` heap and where its blobs start: the empty blob at
     /// index 0, blobs whose length takes one, two (`0x81` bytes) and four
-    /// bytes, an empty blob, halves of a two-byte UTF-8 character and a byte
-    /// that is no UTF-8 anywhere, a length with a reserved lead byte whose
+    /// bytes, an empty blob, the first half of a two-byte UTF-8 character
+    /// (no blob starts with a byte that would complete it) and a byte that is
+    /// no UTF-8 anywhere, a length with a reserved lead byte whose
     /// four bytes would read as 0, and last a blob whose length runs one past
     /// the heap's end.
     fn model_heap() -> (Vec<u8>, Vec<u32>) {
-        let blobs: [(Vec<u8>, Vec<u8>); 11] = [
+        let blobs: [(Vec<u8>, Vec<u8>); 10] = [
             (enc_u32(0, 1), vec![]),
             (enc_u32(3, 1), b"src".to_vec()),
             (enc_u32(4, 2), b"F.fs".to_vec()),
@@ -1051,7 +1052,6 @@ mod tests {
             (enc_u32(2, 4), "é".as_bytes().to_vec()),
             (enc_u32(0, 1), vec![]),
             (enc_u32(1, 1), vec![0xC3]),
-            (enc_u32(1, 1), vec![0xA9]),
             (enc_u32(1, 1), vec![0xFF]),
             (vec![0xE0, 0, 0, 0], vec![]),
             (enc_u32(3, 1), b"zz".to_vec()),
@@ -1096,31 +1096,52 @@ mod tests {
         Bad(&'static [u8]),
     }
 
-    /// The document name a separator and parts describe: the parts' blobs
-    /// (index 0 the empty one) joined by the separator, or by nothing when it
-    /// is 0; refused at a part that is no integer or no blob of the heap, or
-    /// when the joined bytes are not UTF-8.
+    /// The document name an ASCII separator and parts describe, as
+    /// `System.Reflection.Metadata` reads it: the parts' blobs (index 0 the
+    /// empty one), each UTF-8 alone, joined by the separator, or by nothing
+    /// when it is 0. Refused at a part that is no integer or no blob of the
+    /// heap; a part that is not UTF-8 alone, which the reference decodes
+    /// with replacement characters, is declined.
+    ///
+    /// The cases hold no separator past 0x7F, which the reference refuses,
+    /// and no parts that are UTF-8 only when joined: the decoder answers
+    /// both (#1728).
     fn model_name(heap: &[u8], separator: u8, parts: &[Part]) -> Result<String, ()> {
-        let mut out = vec![];
+        assert!(
+            separator < 0x80,
+            "the reference refuses separator {separator:#x}"
+        );
+        let mut joined = vec![];
+        let mut each_utf8 = true;
         for (i, part) in parts.iter().enumerate() {
             let Part::Index(index, _) = *part else {
                 return Err(());
             };
             if i > 0 && separator != 0 {
-                out.push(separator);
+                joined.push(separator);
             }
             if index != 0 {
-                out.extend(&heap[model_blob(heap, index).ok_or(())?]);
+                let bytes = &heap[model_blob(heap, index).ok_or(())?];
+                each_utf8 &= std::str::from_utf8(bytes).is_ok();
+                joined.extend(bytes);
             }
         }
-        String::from_utf8(out).map_err(|_| ())
+        let name = String::from_utf8(joined);
+        if !each_utf8 {
+            assert!(
+                name.is_err(),
+                "the parts of {name:?} are UTF-8 only when joined"
+            );
+            return Err(());
+        }
+        Ok(name.expect("UTF-8 parts and an ASCII separator join to UTF-8"))
     }
 
     /// `decode_document_name` on every blob of a separator (none, `/`, `\`,
-    /// a UTF-8 continuation byte, a byte that is no UTF-8) and up to three
-    /// parts, each an index (every blob's start, inside a blob, at, one past
-    /// and far past the heap's end, 2^16 and 2^16 + 1) in each width it
-    /// fits, or a compressed integer cut short or with a reserved lead byte;
+    /// `:`) and up to three parts, each an index (every blob's start, inside
+    /// a blob, at, one past and far past the heap's end, 2^16 and 2^16 + 1)
+    /// in each width it fits, or a compressed integer cut short or with a
+    /// reserved lead byte;
     /// over the model's heap and the same heap with a reserved lead at
     /// offset 0, so part 0 reads as empty only if it is never looked up;
     /// and, under `/`, on each blob cut inside each of its parts.
@@ -1184,8 +1205,7 @@ mod tests {
             seqs.extend(longer);
         }
         for heap in [&heap, &odd] {
-            assert_eq!(decode(heap, &[]), Ok(String::new()));
-            for separator in [0, b'/', b'\\', 0xA9, 0xFF] {
+            for separator in [0, b'/', b'\\', b':'] {
                 for seq in &seqs {
                     let mut blob = vec![separator];
                     let mut inside = vec![];
@@ -1228,13 +1248,26 @@ mod tests {
         Doc(u32),
     }
 
+    /// What the decoder owes on a sequence-points blob.
+    #[derive(Debug)]
+    enum Want {
+        /// Exactly this.
+        Exactly(Result<Option<SequencePoint>, ()>),
+        /// A refusal, or none: `System.Reflection.Metadata` refuses a blob
+        /// that ends after its header or after a document record, and the
+        /// decoder answers none there (#1728).
+        NoneOrRefused,
+    }
+
     /// A sequence-points blob, what it decodes to, and where: its bytes;
-    /// where its header and each record end; where each integer starts; and
-    /// the answer with where it was decided (the end of the first point that
-    /// is not hidden), or none when the blob is read to its end.
+    /// where each point record ends, and where its header and each document
+    /// record end; where each integer starts; and the answer with where it
+    /// was decided (the end of the first point that is not hidden), or none
+    /// when the blob is read to its end.
     struct SpWire {
         bytes: Vec<u8>,
         ends: Vec<usize>,
+        open: Vec<usize>,
         ints: Vec<usize>,
         answer: Result<Option<SequencePoint>, ()>,
         decided: Option<usize>,
@@ -1254,10 +1287,20 @@ mod tests {
         /// The blob of a header (`LocalSignature`, and `InitialDocument` when
         /// the method's `Document` column is 0) and `recs`, for a `Document`
         /// table of `count` rows.
+        ///
+        /// The cases hold no document row id 0 and no point whose start or
+        /// end is out of range (a line from `0xFEEFEE`, a column from
+        /// `0x1_0000`), which `System.Reflection.Metadata` refuses and the
+        /// decoder answers (#1728).
         fn new(column: u32, count: u32, local: (u32, usize), initial: u32, recs: &[Rec]) -> Self {
+            assert!(
+                column != 0 || initial != 0,
+                "the reference refuses document 0"
+            );
             let mut w = SpWire {
                 bytes: vec![],
                 ends: vec![],
+                open: vec![],
                 ints: vec![],
                 answer: Ok(None),
                 decided: None,
@@ -1268,7 +1311,7 @@ mod tests {
                 w.u(initial);
                 document = initial;
             }
-            w.ends.push(w.bytes.len());
+            w.open.push(w.bytes.len());
             for &rec in recs {
                 match rec {
                     Rec::Hidden(il) => {
@@ -1277,11 +1320,14 @@ mod tests {
                         w.u(0);
                     }
                     Rec::Doc(d) => {
+                        assert!(d != 0, "the reference refuses document 0");
                         w.u(0);
                         w.u(d);
                         if w.decided.is_none() {
                             document = d;
                         }
+                        w.open.push(w.bytes.len());
+                        continue;
                     }
                     Rec::Point {
                         il,
@@ -1301,8 +1347,15 @@ mod tests {
                         w.u(line);
                         w.u(column);
                         if w.decided.is_none() {
+                            let end_column = i64::from(column) + i64::from(cols);
+                            assert!(
+                                line.checked_add(lines).is_some_and(|end| end < 0xFE_EFEE)
+                                    && column < 0x1_0000
+                                    && (0..0x1_0000).contains(&end_column),
+                                "the reference refuses {rec:?}"
+                            );
                             w.decided = Some(w.bytes.len());
-                            w.answer = if document == 0 || document > count {
+                            w.answer = if document > count {
                                 Err(())
                             } else {
                                 Ok(Some(SequencePoint {
@@ -1319,23 +1372,25 @@ mod tests {
             w
         }
 
-        /// The answer on the blob cut to `len` bytes: the whole blob's once
-        /// it is decided; none at a record's end before that, where every
-        /// record so far was hidden or a document record; else refused.
-        fn cut(&self, len: usize) -> Result<Option<SequencePoint>, ()> {
+        /// What the decoder owes on the blob cut to `len` bytes: the whole
+        /// blob's answer once it is decided; before that, none at the end of
+        /// a hidden point, a refusal or none at the end of the header or of
+        /// a document record, and else a refusal.
+        fn cut(&self, len: usize) -> Want {
             match self.decided {
-                Some(end) if len >= end => self.answer,
-                _ if self.ends.contains(&len) => Ok(None),
-                _ => Err(()),
+                Some(end) if len >= end => Want::Exactly(self.answer),
+                _ if self.ends.contains(&len) => Want::Exactly(Ok(None)),
+                _ if self.open.contains(&len) => Want::NoneOrRefused,
+                _ => Want::Exactly(Err(())),
             }
         }
     }
 
     /// `decode_first_sequence_point` on every blob of up to three records
     /// over a palette (a first record whose δILOffset is 0, which is a point
-    /// and not a document record; hidden points; document records naming no
-    /// row, rows inside, at and past the table's end, and 2^16 past a row
-    /// inside it; points whose ΔLines is 0 or not, whose signed ΔColumns
+    /// and not a document record; hidden points; document records naming
+    /// rows inside, at and past the table's end, and 2^16 past a row inside
+    /// it; points whose ΔLines is 0 or not, whose signed ΔColumns
     /// takes each width, whose start takes each width, and one whose
     /// δILOffset and unsigned ΔColumns are past 14 and 8 bits), over methods
     /// whose `Document` column names a row inside, at the end of and past
@@ -1355,7 +1410,7 @@ mod tests {
         let points = [
             point(3, 0, 10, 42, 7),
             point(0x3FFF, 1, -1, 0x4000, 0x80),
-            point(2, 0x80, 0, 0x1FFF_FFFF, 0),
+            point(2, 0x80, 0, 0x1FFFF, 0),
             point(1, 0x4000, -8193, 1, 0x3FFF),
             point(1, 1, 0, 5, 6),
             point(2, 1, -65, 0x3FFF, 0x4000),
@@ -1364,7 +1419,7 @@ mod tests {
         let mut first = vec![Rec::Hidden(0), Rec::Hidden(5), point(0, 0, 1, 9, 9)];
         first.extend(points);
         let mut rest = vec![Rec::Hidden(5), Rec::Hidden(0x80)];
-        rest.extend([0, 1, 7, 8, 0x4000, 0x1_0001].map(Rec::Doc));
+        rest.extend([1, 7, 8, 0x4000, 0x1_0001].map(Rec::Doc));
         rest.extend(points);
         let mut lists: Vec<Vec<Rec>> = vec![vec![]];
         lists.extend(first.iter().map(|&r| vec![r]));
@@ -1387,7 +1442,6 @@ mod tests {
             (8, 8, 0),
             (9, 8, 0),
             (0x10000, 0x10000, 0),
-            (0, 8, 0),
             (0, 8, 1),
             (0, 8, 8),
             (0, 8, 9),
@@ -1408,7 +1462,13 @@ mod tests {
                     let what = (column, count, initial, local, recs);
                     for len in 0..=w.bytes.len() {
                         let got = decode(&w.bytes[..len], column, count);
-                        assert_eq!(got, w.cut(len), "{what:?} cut {len}");
+                        let want = w.cut(len);
+                        match want {
+                            Want::Exactly(want) => assert_eq!(got, want, "{what:?} cut {len}"),
+                            Want::NoneOrRefused => {
+                                assert!(matches!(got, Ok(None) | Err(())), "{what:?} cut {len}")
+                            }
+                        }
                     }
                     // A byte after the blob is not read once it is decided,
                     // and is else a record cut after its δILOffset.
