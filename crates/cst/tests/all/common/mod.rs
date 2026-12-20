@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_cst::lexer::Token;
@@ -300,6 +301,41 @@ impl BatchPool {
         slot.get_or_insert_with(|| BatchChild::spawn(self.oracle.bin(), &[self.subcommand]))
             .request(line)
     }
+
+    /// Runs `f` with a child of this pool's oracle and subcommand that gives
+    /// each request `within` and one attempt, in place of the child of the
+    /// pool's last slot: the slot is locked while `f` runs, its own child is
+    /// ended first, and it is left empty, to spawn again at its next request.
+    /// A slot so accounts for one process at most, and the process-wide
+    /// budget ([`requested_fcs_children`]) holds.
+    ///
+    /// A panic of `f` is carried past the slot's release, so it does not
+    /// poison the slot for the pool's other callers.
+    fn lend_slot<T>(&self, within: Duration, f: impl FnOnce(&mut BatchChild) -> T) -> T {
+        const GRACE: Duration = Duration::from_secs(5);
+        let slot = self.slots.last().expect("a pool has a slot");
+        let mut held = slot
+            .lock()
+            .expect("fcs-dump batch mutex poisoned (a previous request failed)");
+        if let Some(own) = held.take() {
+            own.finish(GRACE);
+        }
+        let (bin, subcommand) = (self.oracle.bin(), self.subcommand);
+        let mut child = BatchChild::with_factory(
+            Box::new(move || {
+                let mut command = Command::new(&bin);
+                command.arg(subcommand);
+                command
+            }),
+            "fcs-dump, a bounded child in a pool's slot",
+            within,
+            1,
+        );
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut child)));
+        child.finish(GRACE);
+        drop(held);
+        result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
 }
 
 /// Run `source` through the shared `ast-batch` pool and return its JSONL line.
@@ -372,13 +408,32 @@ pub fn fcs_check_diagnostics_at(source: &Path, lang_text: &str) -> String {
 /// `check-currencies` record. The file is checked as
 /// [`fcs_check_diagnostics_at`] checks it.
 pub fn fcs_check_currencies(source: &Path) -> String {
-    let request = serde_json::json!({
-        "kind": "check-currencies",
+    file_batch_pool(Oracle::Current).request_line(&file_batch_request("check-currencies", source))
+}
+
+/// The `file-batch` request line for the kind `kind` of `source` at the
+/// default language version, with no reference.
+pub fn file_batch_request(kind: &str, source: &Path) -> String {
+    serde_json::json!({
+        "kind": kind,
         "path": source.display().to_string(),
         "refs": [],
         "langversion": LanguageVersion::DEFAULT.to_string(),
-    });
-    file_batch_pool(Oracle::Current).request_line(&request.to_string())
+    })
+    .to_string()
+}
+
+/// Runs `f` with a resident `file-batch` child of the current oracle that
+/// gives each request `within` and one attempt, for a caller that must learn
+/// soon that a request has no answer: a pool's child waits out the run's
+/// whole child bound, twice. The child stands in a slot of the oracle's
+/// `file-batch` pool ([`BatchPool::lend_slot`]), so `f` must not ask that
+/// pool, which may have no other slot.
+pub fn with_bounded_file_batch_child<T>(
+    within: Duration,
+    f: impl FnOnce(&mut BatchChild) -> T,
+) -> T {
+    file_batch_pool(Oracle::Current).lend_slot(within, f)
 }
 
 /// `oracle`'s `file-batch` pool.
