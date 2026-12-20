@@ -254,6 +254,10 @@ mod tests {
                     Build::Extended => DeclPath::new(&names, &container).extended(&names, &tail),
                 };
                 prop_assert_eq!(names.lookup_path(&text), Some(decl.id()), "{:?}", build);
+                // The table is append-only: every query below, rekeying into
+                // another table included, leaves its count of names and paths
+                // where the build left it.
+                let entries_built = names.entry_count();
                 prop_assert_eq!(decl.spell(&names), text.clone());
                 prop_assert_eq!(decl.last(&names), text.last().map(String::as_str));
                 prop_assert_eq!(
@@ -268,16 +272,7 @@ mod tests {
                 }
                 prop_assert_eq!(decl.rekey(&names, &fresh).spell(&fresh), text.clone());
                 let queried = || probes.iter().chain(&interned).chain([&container, &text, &unseen]);
-                let segments_queried = || segments.iter().chain([&unseen[0]]);
-                // Which queried paths and segments the table holds.
-                let held = |names: &NameTable| -> Vec<bool> {
-                    queried()
-                        .map(|probe| names.lookup_path(probe).is_some())
-                        .chain(segments_queried().map(|segment| names.lookup(segment).is_some()))
-                        .collect()
-                };
-                let held_before = held(&names);
-                for segment in segments_queried() {
+                for segment in segments.iter().chain([&unseen[0]]) {
                     prop_assert_eq!(
                         decl.has_segment(&names, segment),
                         text.contains(segment),
@@ -311,7 +306,7 @@ mod tests {
                         "{:?}", probe
                     );
                 }
-                prop_assert_eq!(held(&names), held_before);
+                prop_assert_eq!(names.entry_count(), entries_built);
                 for probe in queried() {
                     let other = DeclPath::new(&names, probe);
                     prop_assert_eq!(decl == other,*probe == text, "{:?}", probe);
