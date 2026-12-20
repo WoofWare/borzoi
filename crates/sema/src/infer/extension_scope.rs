@@ -146,7 +146,8 @@ mod tests {
     use crate::assembly_env::{AbbreviationVisibility, AssemblyProjectionInput, ExistenceInput};
     use crate::resolve::{ExtensionNames, NamesUnknowable};
     use borzoi_assembly::{
-        ExistenceIndex, ExtensionRow, IndexLayer, PickleLayer, PickledEntityKind, PickledEntityRow,
+        ExistenceIndex, ExtensionRow, IlTypeRow, IlVisibility, IndexLayer, PickleLayer,
+        PickledEntityKind, PickledEntityRow,
     };
     use proptest::prelude::*;
 
@@ -249,17 +250,17 @@ mod tests {
     /// of the FSharp.Core namespaces the env opens implicitly.
     const ROW_NAMESPACES: [&[&str]; 4] = [&[], &["X"], &["X", "Y"], &["Z"]];
 
-    /// The enclosing entities a row's member may sit in: directly in a
-    /// namespace fragment, in an entity `T`, or in an entity `Inner` nested
-    /// in it, with `T` spelled plainly, as a module's compiled name
-    /// (`TModule`) or with a generic arity (``T`1``).
-    const ENCLOSINGS: [&[&str]; 5] = [
-        &[],
-        &["T"],
-        &["T", "Inner"],
-        &["TModule", "Inner"],
-        &["T`1"],
-    ];
+    /// The enclosing entities, by logical name, a pickle row's val may sit
+    /// in: directly in a namespace fragment, in an entity `T`, in an entity
+    /// `Inner` nested in it, or in an `Inner` nested in a module whose source
+    /// name is `TModule`.
+    const PICKLE_ENCLOSINGS: [&[&str]; 4] = [&[], &["T"], &["T", "Inner"], &["TModule", "Inner"]];
+
+    /// The enclosing types, by metadata name, a `TypeDef` row's method may
+    /// sit in: `T`, `Inner` nested in it, `Inner` nested in a module's
+    /// compiled class `TModule`, or a generic ``T`1``.
+    const TYPEDEF_ENCLOSINGS: [&[&str]; 4] =
+        [&["T"], &["T", "Inner"], &["TModule", "Inner"], &["T`1"]];
 
     /// The paths a scope may hold: every row namespace, the containers `T`
     /// and `T.Inner` in `X` (each of which reaches only the rows inside it),
@@ -318,14 +319,29 @@ mod tests {
     /// One member an assembly's index marks as a possible extension.
     #[derive(Clone, Debug)]
     struct Row {
+        layer: IndexLayer,
         namespace: &'static [&'static str],
         enclosing: &'static [&'static str],
         names: Vec<&'static str>,
-        /// `Some(true)` instance, `Some(false)` static, `None` C#-style.
+        /// `Some(true)` instance, `Some(false)` static, `None` C#-style (and
+        /// every `TypeDef` row).
         instance: Option<bool>,
     }
 
     impl Row {
+        fn extension_row(&self) -> ExtensionRow {
+            let mut names = segments(&self.names);
+            names.sort();
+            names.dedup();
+            ExtensionRow {
+                layer: self.layer,
+                namespace: segments(self.namespace),
+                enclosing: segments(self.enclosing),
+                names,
+                instance: self.instance,
+            }
+        }
+
         /// The namespace followed by the enclosing entities.
         fn container(&self) -> Vec<String> {
             let mut path = segments(self.namespace);
@@ -354,11 +370,12 @@ mod tests {
     /// What the referenced assemblies are.
     #[derive(Clone, Debug)]
     enum Assemblies {
-        /// One F# assembly whose index reads, holding these rows.
+        /// One F# assembly whose index reads, holding these rows of either
+        /// layer.
         Index(Vec<Row>),
-        /// One F# assembly whose metadata reads, holding these rows, but
-        /// whose signature does not: what it declares beyond them is
-        /// unknown, so it may hold anything.
+        /// One F# assembly whose metadata reads, holding these `TypeDef`
+        /// rows, but whose signature does not: what it declares beyond them
+        /// is unknown, so it may hold anything.
         SignatureUnread(Vec<Row>),
         /// One assembly whose index could not be read: it may hold anything.
         Unread,
@@ -372,30 +389,18 @@ mod tests {
             let existence = match self {
                 Assemblies::Synthetic => return AssemblyEnv::from_entities(Vec::new()),
                 Assemblies::Unread => ExistenceInput::Unread,
-                Assemblies::Index(rows) | Assemblies::SignatureUnread(rows) => {
+                Assemblies::Index(rows) => ExistenceInput::Read(ExistenceIndex {
+                    il: Self::type_defs(rows),
+                    pickle: PickleLayer::Read(Self::pickled_entities(rows)),
+                    extensions: rows.iter().map(Row::extension_row).collect(),
+                }),
+                Assemblies::SignatureUnread(rows) => {
+                    assert!(rows.iter().all(|row| row.layer == IndexLayer::TypeDef));
+                    // An unreadable pickle contributes no rows.
                     ExistenceInput::Read(ExistenceIndex {
-                        il: Vec::new(),
-                        pickle: match self {
-                            Assemblies::SignatureUnread(_) => {
-                                PickleLayer::Unreadable("no signature resource".to_string())
-                            }
-                            _ => PickleLayer::Read(Self::pickled_entities(rows)),
-                        },
-                        extensions: rows
-                            .iter()
-                            .map(|row| ExtensionRow {
-                                layer: IndexLayer::Pickle,
-                                namespace: segments(row.namespace),
-                                enclosing: segments(row.enclosing),
-                                names: {
-                                    let mut names = segments(&row.names);
-                                    names.sort();
-                                    names.dedup();
-                                    names
-                                },
-                                instance: row.instance,
-                            })
-                            .collect(),
+                        il: Self::type_defs(rows),
+                        pickle: PickleLayer::Unreadable("no signature resource".to_string()),
+                        extensions: rows.iter().map(Row::extension_row).collect(),
                     })
                 }
             };
@@ -417,13 +422,39 @@ mod tests {
             ])
         }
 
-        /// The pickle's entities that declare the rows: each namespace
-        /// fragment and each enclosing entity (all modules, the gate reading
-        /// a row's container by its path alone), none of them an auto-open or
-        /// an abbreviation.
+        /// The `TypeDef` rows that declare the `TypeDef` layer's rows: each
+        /// enclosing type, public, the innermost marked `[<Extension>]`.
+        fn type_defs(rows: &[Row]) -> Vec<IlTypeRow> {
+            let mut types = Vec::new();
+            for row in rows.iter().filter(|row| row.layer == IndexLayer::TypeDef) {
+                for k in 1..=row.enclosing.len() {
+                    types.push(IlTypeRow {
+                        namespace: segments(row.namespace),
+                        enclosing: segments(&row.enclosing[..k - 1]),
+                        name: row.enclosing[k - 1].to_string(),
+                        visibility: if k == 1 {
+                            IlVisibility::Public
+                        } else {
+                            IlVisibility::NestedPublic
+                        },
+                        auto_open: false,
+                        extension: k == row.enclosing.len(),
+                        unreadable_attribute: false,
+                    });
+                }
+            }
+            types.sort();
+            types.dedup();
+            types
+        }
+
+        /// The pickle's entities that declare the pickle layer's rows: each
+        /// namespace fragment and each enclosing entity (all modules, the
+        /// gate reading a row's container by its path alone), none of them
+        /// an auto-open or an abbreviation.
         fn pickled_entities(rows: &[Row]) -> Vec<PickledEntityRow> {
             let mut entities = Vec::new();
-            for row in rows {
+            for row in rows.iter().filter(|row| row.layer == IndexLayer::Pickle) {
                 for k in 1..=row.namespace.len() {
                     entities.push(PickledEntityRow {
                         namespace: segments(&row.namespace[..k - 1]),
@@ -501,14 +532,16 @@ mod tests {
         }
     }
 
-    fn row() -> impl Strategy<Value = Row> {
+    /// A pickle row: a val of either shape, or C#-style, by logical names.
+    fn pickle_row() -> impl Strategy<Value = Row> {
         (
             proptest::sample::select(ROW_NAMESPACES.to_vec()),
-            proptest::sample::select(ENCLOSINGS.to_vec()),
+            proptest::sample::select(PICKLE_ENCLOSINGS.to_vec()),
             proptest::sample::subsequence(ROW_NAMES.to_vec(), 1..=2),
             proptest::sample::select(vec![Some(true), Some(false), None]),
         )
             .prop_map(|(namespace, enclosing, names, instance)| Row {
+                layer: IndexLayer::Pickle,
                 namespace,
                 enclosing,
                 names,
@@ -516,10 +549,28 @@ mod tests {
             })
     }
 
+    /// A `TypeDef` row: a method in a type, by metadata names, of no known
+    /// shape.
+    fn type_def_row() -> impl Strategy<Value = Row> {
+        (
+            proptest::sample::select(ROW_NAMESPACES.to_vec()),
+            proptest::sample::select(TYPEDEF_ENCLOSINGS.to_vec()),
+            proptest::sample::subsequence(ROW_NAMES.to_vec(), 1..=2),
+        )
+            .prop_map(|(namespace, enclosing, names)| Row {
+                layer: IndexLayer::TypeDef,
+                namespace,
+                enclosing,
+                names,
+                instance: None,
+            })
+    }
+
     fn assemblies() -> impl Strategy<Value = Assemblies> {
         prop_oneof![
-            8 => prop::collection::vec(row(), 0..4).prop_map(Assemblies::Index),
-            1 => prop::collection::vec(row(), 0..2).prop_map(Assemblies::SignatureUnread),
+            8 => prop::collection::vec(prop_oneof![pickle_row(), type_def_row()], 0..4)
+                .prop_map(Assemblies::Index),
+            1 => prop::collection::vec(type_def_row(), 0..3).prop_map(Assemblies::SignatureUnread),
             1 => Just(Assemblies::Unread),
             1 => Just(Assemblies::Synthetic),
         ]
@@ -560,11 +611,12 @@ mod tests {
         /// [`ExtensionScope::absent`] holds exactly when none does: over
         /// every kind of project source (names of either shape, each reason
         /// none is known), an unenumerated `open` or none, and assemblies
-        /// whose index holds extensions of each shape, by plain and every
-        /// accessor spelling, in and out of the scope's namespaces and the
-        /// entities nested in them (each spelled plainly, with a generic
-        /// arity or by a module's compiled name), or whose signature or
-        /// whole index is unread, or a synthetic env with no entities.
+        /// whose index holds pickle extensions of each shape and `TypeDef`
+        /// ones, by plain and every accessor spelling, in and out of the
+        /// scope's namespaces and the entities nested in them (each spelled
+        /// plainly, with a generic arity or by a module's compiled name), or
+        /// whose signature is unread beside readable `TypeDef` extensions, or
+        /// whose whole index is unread, or a synthetic env with no entities.
         #[test]
         fn the_gate_declines_on_the_first_input_that_may_hold_the_name(
             (project, unenumerated_open, in_scope_namespaces) in scope(),
