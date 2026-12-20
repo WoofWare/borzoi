@@ -155,7 +155,7 @@ fn operator() -> BoxedStrategy<Operator> {
 /// Spellings worth trying before an operand: each operator F# renames there,
 /// ones led by `!` that hold another prefix operator (`!-`, `!~`) or a
 /// character that ends another token (`!>`, `!.`, `!*`), and runs of `~`.
-const PREFIX_OPERATORS: &[&str] = &[
+pub(super) const PREFIX_OPERATORS: &[&str] = &[
     "-", "+", "-.", "+.", "%", "%%", "!", "!!", "!-", "!+", "!~", "!%", "!>", "!<", "!.", "!*",
     "!@", "!|", "!==", "~~", "~~~",
 ];

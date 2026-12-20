@@ -21,7 +21,7 @@
 //! graded apart: the checker must accept each in a builder, and in a list or
 //! an array may refuse one for the literal's type and for nothing else.
 
-use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, ValueName};
+use borzoi_print::names::{Ident, InfixOperator, LongIdent, Operator, PrefixOperator, ValueName};
 use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     AndBang, Args, Binding, BindingHead, Comp, CompClause, CompItem, Const, Context, Expr, Float64,
@@ -636,8 +636,8 @@ fn every_statement_nests_in_every_body_at_the_oldest_version() {
     every_statement_nests::<V4_6>();
 }
 
-/// One expression of each form, over plain names: each infix operator of the
-/// generator's, and every other [`Expr`] variant.
+/// One expression of each form, over plain names: each infix and each prefix
+/// operator of the generator's, and every other [`Expr`] variant.
 fn expression_forms<V: Version>() -> Vec<Expr<V>> {
     let n = || Box::new(name::<V>("a"));
     let ty = || Type::Name(LongIdent::single(ident("T")));
@@ -660,6 +660,12 @@ fn expression_forms<V: Version>() -> Vec<Expr<V>> {
             rhs: n(),
         })
         .collect();
+    out.extend(
+        super::generate::PREFIX_OPERATORS
+            .iter()
+            .filter_map(|op| PrefixOperator::new(op).ok())
+            .map(|op| Expr::Prefix { op, arg: n() }),
+    );
     out.extend([
         Expr::Const(Const::Int32(1)),
         Expr::Const(Const::Unit),
