@@ -633,6 +633,26 @@ mod tests {
     }
 
     #[test]
+    fn section_whose_span_overflows_the_address_space_maps_nothing() {
+        // A section at 0xFFFF_FF00 whose 0x200-byte span would end past
+        // u32::MAX backs no RVA, so a directory at its start is malformed.
+        let sections = [Section {
+            virtual_address: 0xFFFF_FF00,
+            virtual_size: 0x200,
+            raw_data_ptr: 0x200,
+            raw_data_size: 0x200,
+        }];
+        let img = image_with_directory(&debug_entry(17, 0, 0, 0));
+        let rva = 0xFFFF_FF00;
+        let dir = debug_directory(&img, &sections, rva, 28);
+        assert!(matches!(dir, Err(PdbError::MalformedDebugDirectory)));
+        let embedded = find_embedded_pdb_payload(&img, &sections, rva, 28);
+        assert!(matches!(embedded, Err(PdbError::MalformedDebugDirectory)));
+        let codeview = find_codeview_reference(&img, &sections, rva, 28);
+        assert!(matches!(codeview, Err(PdbError::MalformedDebugDirectory)));
+    }
+
+    #[test]
     fn directory_without_codeview_entry_is_none() {
         // Only an embedded-PDB (type 17) entry: no sidecar pointer to follow.
         let entry = debug_entry(17, 0, 0, 0);
@@ -889,8 +909,9 @@ mod tests {
     /// data's end, at its last byte, at its end and past the longer span;
     /// and sizes of zero, on each side of one, two and three entries, the
     /// most whole entries that fit from the section's start and one more,
-    /// and the largest. Four entries are laid from the RVA when it maps,
-    /// whose types run through each pair of 2, 17 and another, each with
+    /// one entry plus 2^16 bytes, and the largest. Four entries are laid
+    /// from the RVA when it maps, whose types run through each pair of 2,
+    /// 17, another, and 2 or 17 plus 2^16, each with
     /// its own `RSDS` data, so a scan that reads past the directory's
     /// size, stops at the wrong entry, or reads the wrong one, is seen.
     /// Each image is also cut before the entries' data, and inside the
@@ -910,9 +931,25 @@ mod tests {
             VA + RAW_SIZE,
             VA + 0x300,
         ];
-        let sizes = [0, 1, 27, 28, 29, 55, 56, 57, 83, 84, 85, 504, 532, u32::MAX];
+        let sizes = [
+            0,
+            1,
+            27,
+            28,
+            29,
+            55,
+            56,
+            57,
+            83,
+            84,
+            85,
+            504,
+            532,
+            0x1_001C,
+            u32::MAX,
+        ];
         let mut kinds = vec![];
-        for a in [2, 17, 16] {
+        for a in [2, 17, 16, 0x1_0002, 0x1_0011] {
             for b in [2, 17, 18] {
                 kinds.push([a, b, 17, 2]);
                 kinds.push([a, b, 0, 0]);
@@ -973,14 +1010,15 @@ mod tests {
     /// first, after one or two of other types, or after another of its own
     /// type whose data is an `RSDS` record or a legacy `NB10` one; its data
     /// placed by file offset (inside the file, ending at its end, one past
-    /// it), by both (the offset wins, inside the file or one past it), or
-    /// by RVA (inside the section, ending at its raw data's end, one past
-    /// it, at its end, unmapped); and its data an `RSDS` record of a path
-    /// with a NUL and bytes after it, without a NUL, empty, of only a NUL,
-    /// with a NUL inside it, not UTF-8 before or after its NUL, or of more
-    /// than one byte per character, or such a record with `SizeOfData` cut
-    /// at each of its fields' ends and on each side of them, or another
-    /// magic.
+    /// it, 2^16 past a place inside it), by both (the offset wins, inside
+    /// the file or one past it), or by RVA (inside the section, ending at
+    /// its raw data's end, one past it, at its end, 2^16 past a place
+    /// inside it, unmapped); and its data an `RSDS` record of a path with
+    /// a NUL and bytes after it, without a NUL, empty, of only a NUL, with
+    /// a NUL inside it, not UTF-8 before or after its NUL, or of more than
+    /// one byte per character, or such a record with `SizeOfData` cut at
+    /// each of its fields' ends and on each side of them, or set to 2^8 or
+    /// 2^16 + 16, or another magic.
     #[test]
     fn every_entry_data_matches_the_model() {
         let dir_rva = VA + 0x40;
@@ -1001,7 +1039,7 @@ mod tests {
             let n = r.len() as u32;
             records.push((r, n));
         }
-        for size in [0, 3, 4, 5, 19, 20, 21, 23, 24, 25, 28, 29] {
+        for size in [0, 3, 4, 5, 19, 20, 21, 23, 24, 25, 28, 29, 0x100, 0x1_0010] {
             records.push((full.clone(), size));
         }
         for magic in [b"NB10", b"rsds", b"RSDT", b"SDS\0", b"XSDS"] {
@@ -1010,10 +1048,11 @@ mod tests {
             let n = r.len() as u32;
             records.push((r, n));
         }
-        // Entries before the target point at one of two decoys.
-        let decoy_at = RAW_PTR + 0x180;
+        // Entries before the target point at one of two decoys, inside the
+        // shortest span the section takes.
+        let decoy_at = RAW_PTR + 0xC0;
         let decoy = rsds(3, b"decoy\0");
-        let legacy_at = RAW_PTR + 0x1A0;
+        let legacy_at = RAW_PTR + 0xE0;
         let mut legacy = b"NB10".to_vec();
         legacy.extend([0xB1; 20]);
         legacy.extend(b"legacy\0");
@@ -1029,26 +1068,35 @@ mod tests {
                 ] {
                     for (record, size) in &records {
                         let n = *size as usize;
-                        let past_end = (IMAGE_LEN - n + 1) as u32;
-                        let places = [
+                        // Offsets and addresses with bits past the low 16
+                        // that, cut to 16 bits, would land inside the file
+                        // or the section.
+                        let mut places = vec![
                             Place::Ptr(0x480),
-                            Place::Ptr((IMAGE_LEN - n) as u32),
-                            Place::Ptr(past_end),
+                            Place::Ptr(0x1_0480),
                             Place::PtrAndAddr(0x480),
-                            Place::PtrAndAddr(past_end),
                             Place::Addr(VA + 0x100),
-                            Place::Addr(VA + RAW_SIZE - n as u32),
-                            Place::Addr(VA + RAW_SIZE - n as u32 + 1),
+                            Place::Addr(0x1_0000 + VA + 0x100),
                             Place::Addr(VA + RAW_SIZE),
                             Place::Addr(0),
                         ];
+                        if n <= RAW_SIZE as usize {
+                            let past_end = (IMAGE_LEN - n + 1) as u32;
+                            places.extend([
+                                Place::Ptr((IMAGE_LEN - n) as u32),
+                                Place::Ptr(past_end),
+                                Place::PtrAndAddr(past_end),
+                                Place::Addr(VA + RAW_SIZE - n as u32),
+                                Place::Addr(VA + RAW_SIZE - n as u32 + 1),
+                            ]);
+                        }
                         for place in places {
                             let mut image = blank_image();
                             put(&mut image, decoy_at as usize, &decoy);
                             put(&mut image, legacy_at as usize, &legacy);
                             let (addr, ptr) = match place {
                                 Place::Ptr(ptr) => (0, ptr),
-                                Place::PtrAndAddr(ptr) => (VA + 0x180, ptr),
+                                Place::PtrAndAddr(ptr) => (VA + 0xC0, ptr),
                                 Place::Addr(addr) => (addr, 0),
                             };
                             let at = match place {
@@ -1100,7 +1148,8 @@ mod tests {
                 }
             }
         }
-        assert_eq!(cases, 4 * 2 * 5 * 25 * 10);
+        // Every record but the 2^16 + 16-byte one takes all twelve places.
+        assert_eq!(cases, 4 * 2 * 5 * (26 * 12 + 7));
     }
 
     /// `file_name` on every path of up to five characters over a letter,
