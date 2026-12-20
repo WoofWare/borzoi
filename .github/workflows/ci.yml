@@ -450,7 +450,10 @@ jobs:
         # which ones parse differently, and how
         # (`crates/cst/tests/manifests/version_dependence_census.txt`).
         # The fifth prints every file's `borzoi-print` tree and holds the text
-        # to FCS (`crates/cst/tests/manifests/print_roundtrip_corpus.txt`).
+        # to FCS (`crates/cst/tests/manifests/print_roundtrip_corpus.txt`), and
+        # pins, for every file it lowers whole and FCS checks with no error,
+        # how FCS's checks of the file and of its printing compare
+        # (`crates/cst/tests/manifests/print_check_level_corpus.txt`).
         # `lexfilter_corpus` is deliberately absent: its FCS side costs ~1.65 s
         # per file, hours over the corpus, and it is a histogram rather than an
         # assertion.

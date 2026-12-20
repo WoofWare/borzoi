@@ -53,8 +53,10 @@ use std::time::{Duration, Instant};
 
 pub mod frame;
 mod resident;
+mod timeout;
 
 pub use resident::{MOST_DEADLINE, ResidentChild, ResidentFailure};
+pub use timeout::default_timeout;
 
 /// The process-global spawn critical section. See the module docs: it must be the
 /// only one in the process, or it is not an exclusion at all.
@@ -216,7 +218,10 @@ pub struct BoundedCommand {
     cmd: Command,
     stdin: Vec<u8>,
     stderr: Stderr,
-    timeout: Duration,
+    /// The bound set by [`timeout`](BoundedCommand::timeout); `None` takes
+    /// [`default_timeout`] when the command runs, so a command given its own
+    /// bound never reads `BORZOI_CHILD_TIMEOUT_SECS`.
+    timeout: Option<Duration>,
 }
 
 impl BoundedCommand {
@@ -226,7 +231,7 @@ impl BoundedCommand {
             cmd,
             stdin: Vec::new(),
             stderr: Stderr::Capture,
-            timeout: default_timeout(),
+            timeout: None,
         }
     }
 
@@ -267,7 +272,7 @@ impl BoundedCommand {
     /// Override the [`default_timeout`] budget — for a child that is legitimately
     /// slow rather than wedged (a cold `dotnet build`, a whole-project type-check).
     pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = timeout;
+        self.timeout = Some(timeout);
         self
     }
 
@@ -276,7 +281,13 @@ impl BoundedCommand {
     /// A non-zero exit is *success* here: the child answered, and what its answer
     /// means is the caller's to judge (see [`run_ok`](BoundedCommand::run_ok) for
     /// the common "any failure is a bug" case).
+    ///
+    /// # Panics
+    ///
+    /// Given no [`timeout`](BoundedCommand::timeout), as [`default_timeout`]
+    /// does, before any child is started.
     pub fn run(mut self) -> Result<Output, ChildFailure> {
+        let timeout = self.timeout.unwrap_or_else(default_timeout);
         self.cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -291,10 +302,8 @@ impl BoundedCommand {
         // one draining stderr. Each owns its pipe and drops it (closing that end)
         // when done, and each reports over a channel so it can be collected under
         // the deadline rather than joined unconditionally.
-        let deadline = Instant::now() + self.timeout;
-        let wedged = || ChildFailure::Wedged {
-            after: self.timeout,
-        };
+        let deadline = Instant::now() + timeout;
+        let wedged = || ChildFailure::Wedged { after: timeout };
 
         let mut stdin = child.stdin.take().expect("stdin piped");
         let bytes = std::mem::take(&mut self.stdin);
@@ -348,8 +357,9 @@ impl BoundedCommand {
     /// successfully — the common case in tests and fixtures, where any failure of
     /// the child is a bug rather than a result. `what` names it in the panic.
     pub fn run_ok(self, what: impl fmt::Display) -> Output {
-        let timeout = self.timeout;
+        let timeout = self.timeout.unwrap_or_else(default_timeout);
         let out = self
+            .timeout(timeout)
             .run()
             .unwrap_or_else(|e| panic!("{what} failed (budget {timeout:?}): {e}"));
         assert!(
@@ -361,22 +371,6 @@ impl BoundedCommand {
         );
         out
     }
-}
-
-/// Default budget for one child interaction.
-///
-/// Overridable via `BORZOI_CHILD_TIMEOUT_SECS` for slow or heavily loaded
-/// machines (several test suites in sibling worktrees at once will do it).
-/// Deliberately enormous relative to a healthy interaction — a warm per-snippet
-/// FCS parse is milliseconds, a cold start paying JIT + FCS init is a few seconds.
-/// This is not a latency policy; it is the line past which we conclude the child is
-/// never going to answer.
-pub fn default_timeout() -> Duration {
-    std::env::var("BORZOI_CHILD_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map(Duration::from_secs)
-        .unwrap_or(Duration::from_secs(120))
 }
 
 /// Run `f` on its own thread, delivering its result over a channel.
