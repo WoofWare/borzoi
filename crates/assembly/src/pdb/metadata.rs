@@ -685,9 +685,11 @@ mod tests {
 
     #[test]
     fn empty_leading_part_yields_leading_separator() {
-        let heap = blob_heap();
+        let mut heap = blob_heap();
         // Part 0 (empty), then "src" → "/src" (the empty first part gives the
-        // leading separator).
+        // leading separator). Part 0 is empty without a heap lookup: the
+        // heap's first byte here is no blob length at all.
+        heap[0] = 0xE0;
         let name = decode_document_name(&heap, &name_blob(b'/', &[0, 1])).unwrap();
         assert_eq!(name, "/src");
     }
@@ -777,12 +779,13 @@ mod tests {
 
     #[test]
     fn first_record_non_hidden_is_absolute() {
-        // The very first record being non-hidden: its δIL=3 is the absolute IL
-        // offset (not a document record), and Start{Line,Column} are absolute.
+        // The very first record being non-hidden: its δIL (0 here, then 3) is
+        // the absolute IL offset (not a document record), and
+        // Start{Line,Column} are absolute.
         // So is a point whose ΔLines is 1 and whose signed ΔColumns is 0, and
         // one whose StartLine (128) takes two bytes.
         for (blob, start_line) in [
-            (&[0, /*point*/ 3, 0, 4, 100, 12][..], 100),
+            (&[0, /*point*/ 0, 0, 4, 100, 12][..], 100),
             (&[0, /*point*/ 3, 1, 0, 100, 12], 100),
             (&[0, /*point*/ 3, 0, 4, 0x80, 0x80, 12], 128),
         ] {
@@ -860,9 +863,10 @@ mod tests {
     #[test]
     fn document_switch_to_out_of_range_rid_is_malformed() {
         // Header InitialDocument=3 (valid), then a document-switch record moves
-        // to RID 8 which is past the 5-row table before the first real point.
+        // to RID 6, the first past the 5-row table, before the first real
+        // point.
         let blob = [
-            0, 3, /*hidden*/ 0, 0, 0, /*doc-record*/ 0, 8, /*point*/ 5, 0, 10, 42, 7,
+            0, 3, /*hidden*/ 0, 0, 0, /*doc-record*/ 0, 6, /*point*/ 5, 0, 10, 42, 7,
         ];
         assert!(matches!(
             decode_first_sequence_point(&blob, 0, 5),
@@ -1067,7 +1071,8 @@ mod tests {
         let (full, _) = model_heap();
         for cut in 0..=full.len() {
             let heap = &full[..cut];
-            let far = [cut as u32 + 1, 0x1FFF_FFFF, u32::MAX];
+            // Past the heap, and 2^16 past an index inside it.
+            let far = [cut as u32 + 1, 0x1_0000, 0x1_0001, 0x1FFF_FFFF, u32::MAX];
             for index in (0..=cut as u32).chain(far) {
                 let got = match blob_at(heap, index) {
                     Ok(blob) => Some(offsets(heap, blob)),
@@ -1112,15 +1117,25 @@ mod tests {
     /// `decode_document_name` on every blob of a separator (none, `/`, `\`,
     /// a UTF-8 continuation byte, a byte that is no UTF-8) and up to three
     /// parts, each an index (every blob's start, inside a blob, at, one past
-    /// and far past the heap's end) in each width it fits, or a compressed
-    /// integer cut short or with a reserved lead byte; and on each such blob
-    /// cut at every length.
+    /// and far past the heap's end, 2^16 and 2^16 + 1) in each width it
+    /// fits, or a compressed integer cut short or with a reserved lead byte;
+    /// over the model's heap and the same heap with a reserved lead at
+    /// offset 0, so part 0 reads as empty only if it is never looked up;
+    /// and, under `/`, on each blob cut inside each of its parts.
     #[test]
     fn every_document_name_matches_the_model() {
         let (heap, starts) = model_heap();
         let len = heap.len() as u32;
         let mut indices = starts.clone();
-        indices.extend([starts[1] + 1, len - 1, len, len + 1, 0x1FFF_FFFF]);
+        indices.extend([
+            starts[1] + 1,
+            len - 1,
+            len,
+            len + 1,
+            0x1_0000,
+            0x1_0000 + starts[1],
+            0x1FFF_FFFF,
+        ]);
         let mut parts: Vec<Part> = indices
             .iter()
             .flat_map(|&i| widths(i).into_iter().map(move |w| Part::Index(i, w)))
@@ -1128,21 +1143,19 @@ mod tests {
         for bad in [&[0x80][..], &[0xC0, 0, 0], &[0xE0], &[0xFF, 1, 2, 3]] {
             parts.push(Part::Bad(bad));
         }
-        let wire = |parts: &[Part]| -> Vec<u8> {
-            parts
-                .iter()
-                .flat_map(|p| match *p {
-                    Part::Index(i, w) => enc_u32(i, w),
-                    Part::Bad(b) => b.to_vec(),
-                })
-                .collect()
+        let wire = |part: &Part| -> Vec<u8> {
+            match *part {
+                Part::Index(i, w) => enc_u32(i, w),
+                Part::Bad(b) => b.to_vec(),
+            }
         };
-        let decode = |blob: &[u8]| {
-            decode_document_name(&heap, blob).map_err(|e| {
+        let decode = |heap: &[u8], blob: &[u8]| {
+            decode_document_name(heap, blob).map_err(|e| {
                 assert!(matches!(e, PdbError::MalformedDocumentName), "{e:?}");
             })
         };
-        assert_eq!(decode(&[]), Ok(String::new()));
+        let mut odd = heap.clone();
+        odd[0] = 0xE0;
         let mut seqs: Vec<Vec<Part>> = vec![vec![]];
         for _ in 0..3 {
             let longer: Vec<Vec<Part>> = seqs
@@ -1161,22 +1174,28 @@ mod tests {
                 .collect();
             seqs.extend(longer);
         }
-        for separator in [0, b'/', b'\\', 0xA9, 0xFF] {
-            for seq in &seqs {
-                let mut blob = vec![separator];
-                blob.extend(wire(seq));
-                let want = model_name(&heap, separator, seq);
-                assert_eq!(decode(&blob), want, "{separator:#x} {seq:?}");
-                if seq.len() > 1 {
-                    continue;
-                }
-                // Cut short of the one part: a compressed integer cut short.
-                for cut in 2..blob.len() {
-                    assert_eq!(
-                        decode(&blob[..cut]),
-                        Err(()),
-                        "{separator:#x} {seq:?} cut {cut}"
-                    );
+        for heap in [&heap, &odd] {
+            assert_eq!(decode(heap, &[]), Ok(String::new()));
+            for separator in [0, b'/', b'\\', 0xA9, 0xFF] {
+                for seq in &seqs {
+                    let mut blob = vec![separator];
+                    let mut inside = vec![];
+                    for part in seq {
+                        let bytes = wire(part);
+                        inside.extend(blob.len() + 1..blob.len() + bytes.len());
+                        blob.extend(bytes);
+                    }
+                    let want = model_name(heap, separator, seq);
+                    let what = format!("{:#x} {separator:#x} {seq:?}", heap[0]);
+                    assert_eq!(decode(heap, &blob), want, "{what}");
+                    if separator != b'/' {
+                        continue;
+                    }
+                    // A blob cut inside a part ends in a compressed integer
+                    // cut short.
+                    for cut in inside {
+                        assert_eq!(decode(heap, &blob[..cut]), Err(()), "{what} cut {cut}");
+                    }
                 }
             }
         }
@@ -1306,11 +1325,12 @@ mod tests {
     /// `decode_first_sequence_point` on every blob of up to three records
     /// over a palette (a first record whose δILOffset is 0, which is a point
     /// and not a document record; hidden points; document records naming no
-    /// row, rows inside, at and past the table's end; points whose ΔLines is
-    /// 0 or not, whose signed ΔColumns takes each width, and whose start
-    /// takes each width), over methods whose `Document` column names a row
-    /// inside, at the end of and past the table, or is 0 (so the header
-    /// carries `InitialDocument`, from the same domain), with a one- or
+    /// row, rows inside, at and past the table's end, and 2^16 past a row
+    /// inside it; points whose ΔLines is 0 or not, whose signed ΔColumns
+    /// takes each width, and whose start takes each width), over methods
+    /// whose `Document` column names a row inside, at the end of and past
+    /// the table, or is 0 (so the header carries `InitialDocument`, from the
+    /// same domain, at the end of a 2^16-row table too), with a one- or
     /// two-byte `LocalSignature`; on each blob whole, with a byte after it,
     /// cut at every length, and with a reserved lead byte at each integer.
     #[test]
@@ -1328,11 +1348,12 @@ mod tests {
             point(2, 0x80, 0, 0x1FFF_FFFF, 0),
             point(1, 0x4000, -8193, 1, 0x3FFF),
             point(1, 1, 0, 5, 6),
+            point(2, 1, -65, 0x3FFF, 0x4000),
         ];
         let mut first = vec![Rec::Hidden(0), Rec::Hidden(5), point(0, 0, 1, 9, 9)];
         first.extend(points);
         let mut rest = vec![Rec::Hidden(5), Rec::Hidden(0x80)];
-        rest.extend([0, 1, 7, 8, 0x4000].map(Rec::Doc));
+        rest.extend([0, 1, 7, 8, 0x4000, 0x1_0001].map(Rec::Doc));
         rest.extend(points);
         let mut lists: Vec<Vec<Rec>> = vec![vec![]];
         lists.extend(first.iter().map(|&r| vec![r]));
@@ -1360,6 +1381,8 @@ mod tests {
             (0, 8, 8),
             (0, 8, 9),
             (0, 0, 1),
+            (0, 0x1_0000, 0x1_0000),
+            (0, 8, 0x1_0001),
         ];
         let decode = |blob: &[u8], column, count| {
             decode_first_sequence_point(blob, column, count).map_err(|e| {
@@ -1376,11 +1399,16 @@ mod tests {
                         let got = decode(&w.bytes[..len], column, count);
                         assert_eq!(got, w.cut(len), "{what:?} cut {len}");
                     }
-                    if w.decided.is_some() {
-                        let mut longer = w.bytes.clone();
-                        longer.push(5);
-                        assert_eq!(decode(&longer, column, count), w.answer, "{what:?} +1");
-                    }
+                    // A byte after the blob is not read once it is decided,
+                    // and is else a record cut after its δILOffset.
+                    let mut longer = w.bytes.clone();
+                    longer.push(5);
+                    let want = if w.decided.is_some() {
+                        w.answer
+                    } else {
+                        Err(())
+                    };
+                    assert_eq!(decode(&longer, column, count), want, "{what:?} +1");
                     for &at in &w.ints {
                         let mut bytes = w.bytes.clone();
                         bytes[at] = 0xE0;
@@ -1400,12 +1428,14 @@ mod tests {
     /// The text an `Embedded Source` value of `format` and `content`
     /// decodes to: the content as it stands for format 0; for a positive
     /// format, the content inflated as one raw-deflate stream, which must
-    /// give exactly `format` bytes; refused for a negative format; then less
-    /// one leading UTF-8 BOM, refused unless UTF-8.
+    /// give exactly `format` bytes, refused past 64 MiB; refused for a
+    /// negative format; then less one leading UTF-8 BOM, refused unless
+    /// UTF-8.
     fn model_source(format: i32, content: &[u8]) -> Result<String, ()> {
         use std::io::Read as _;
         let bytes = match format {
             0 => content.to_vec(),
+            0x400_0001.. => return Err(()),
             1.. => {
                 let mut out = vec![];
                 flate2::read::DeflateDecoder::new(content)
