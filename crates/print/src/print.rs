@@ -397,6 +397,13 @@ impl Printer {
                 self.out.push(' ');
                 self.args(args);
             }
+            // The operand in parentheses, so the operator is adjacent to `(`:
+            // `-(1)` is no literal, `-(f x)` applies `-` to the application,
+            // and `-(-(x))` is no `--` (FS1208).
+            Expr::Prefix { op, arg } => {
+                self.out.push_str(op.as_str());
+                self.expr(arg);
+            }
             Expr::Infix { op, lhs, rhs } => {
                 self.expr(lhs);
                 self.out.push(' ');
@@ -1197,7 +1204,7 @@ fn one_line<V: Version>(e: &Expr<V>, budget: &mut usize) -> bool {
         | Expr::TypeTest { expr, .. }
         | Expr::Upcast { expr, .. }
         | Expr::Downcast { expr, .. } => one_line(expr, budget),
-        Expr::Set { value, .. } => one_line(value, budget),
+        Expr::Set { value, .. } | Expr::Prefix { arg: value, .. } => one_line(value, budget),
         Expr::Lambda { body, .. } | Expr::Lazy(body) | Expr::Assert(body) | Expr::Do(body) => {
             one_line(body, budget)
         }
@@ -1558,6 +1565,39 @@ mod tests {
     #[test]
     fn a_negative_literal_is_one_token() {
         assert_eq!(let_x(Expr::Const(Const::Int32(-1))), "let x = (-1)\n");
+    }
+
+    fn prefix(op: &str, arg: Expr) -> Expr {
+        Expr::Prefix {
+            op: crate::names::PrefixOperator::new(op).unwrap(),
+            arg: Box::new(arg),
+        }
+    }
+
+    #[test]
+    fn a_prefix_application_is_its_operator_before_its_parenthesised_operand() {
+        // Not the literal `-1`.
+        assert_eq!(
+            let_x(prefix("-", Expr::Const(Const::Int32(1)))),
+            "let x = (-(1))\n"
+        );
+        // Not `--`, one operator, nor `!!`, another.
+        assert_eq!(
+            let_x(prefix("-", prefix("-", name("p")))),
+            "let x = (-(-(p)))\n"
+        );
+        assert_eq!(
+            let_x(prefix("!", prefix("!", name("p")))),
+            "let x = (!(!(p)))\n"
+        );
+        // An argument, apart from its function.
+        assert_eq!(
+            let_x(Expr::App {
+                func: Box::new(name("f")),
+                arg: Box::new(prefix("~~~", name("p"))),
+            }),
+            "let x = (f (~~~(p)))\n"
+        );
     }
 
     #[test]
