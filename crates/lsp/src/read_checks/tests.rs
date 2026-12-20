@@ -1639,6 +1639,53 @@ fn a_failed_whole_file_read_holds_while_it_keeps_failing_on_the_host() {
     checker.end_generation();
 }
 
+/// An event naming a sibling of a stamped file, or the directory holding a
+/// symlink the walk to it passes, does not name the stamp: a directory's
+/// entries decide what a name in it is, not what the file it names holds,
+/// and an env must not be built again for a DLL's doc file
+/// (`env_validation::an_event_widens_the_next_confirmation_to_installed_contents`).
+/// The file, a directory above it on either spelling, or the file by
+/// another spelling does.
+#[test]
+fn a_stamp_is_named_by_its_path_and_not_by_its_siblings() {
+    // `/w/c/a` is a symlink to `/w/a`, so `/w/c/a/b/x` is `/w/a/b/x`.
+    let cases: [(&str, &str, bool); 9] = [
+        ("/w/a/b/x", "/w/a/b/y", false),
+        ("/w/a/b/x", "/w/a/y", false),
+        ("/w/c/a/b/x", "/w/c/y", false),
+        ("/w/c/a/b/x", "/w/a/b/y", false),
+        ("/w/a/b/x", "/w/a/b/x", true),
+        ("/w/a/b/x", "/w/a", true),
+        ("/w/c/a/b/x", "/w/a/b/x", true),
+        ("/w/c/a/b/x", "/w/a/b", true),
+        ("/w/a/b/x", "/w/c/a/b/x", true),
+    ];
+    for (recorded_as, named, fails) in cases {
+        let model = Rc::new(RefCell::new(Model::new(1)));
+        for op in base_tree() {
+            model.borrow_mut().apply(&op);
+        }
+        let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+        let stamp = Observation::Stamp(Ok(STAMP_QUERY));
+        let read = Read {
+            path: PathBuf::from(recorded_as),
+            observation: model.borrow().answer(Path::new(recorded_as), &stamp),
+        };
+        assert!(names_bytes(&read.observation), "precondition: {read:?}");
+        checker.begin_generation(Nanos(model.borrow().clock));
+        let check = checker.check(&read);
+        checker.end_generation();
+        checker.hint([Path::new(named)]);
+        checker.begin_generation(Nanos(model.borrow().clock + 1));
+        assert_eq!(
+            checker.holds(&check),
+            !fails,
+            "the stamp of {recorded_as}, an event naming {named}"
+        );
+        checker.end_generation();
+    }
+}
+
 /// A racy stamp with no digest of what was read never holds, in a
 /// generation or out of one, whatever the file now says: a same-size write
 /// within its tick leaves every field the same. The window is the `Vfs`'s.

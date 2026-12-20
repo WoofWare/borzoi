@@ -102,6 +102,16 @@
 //! absence is asked again in every generation, as is one whose resolution
 //! met anything but an answer the walk understands.
 //!
+//! **A stamp** a whole-file read took stands for the bytes it read, which a
+//! file system whose stamps do not move can change under it. So a check of
+//! one carries, from when its checker handed it out ([`ReadChecks::check`]),
+//! the paths that name the file: every entry the walk to it passes, and the
+//! file's own. Once a watch event names one of them, by any spelling or by
+//! identity ([`ReadChecks::hint`]), the stamp holds no more, and the read
+//! recorded after the event is a new check. A stamp handed out by no
+//! checker, or by another, never holds: nothing can tell it that it was
+//! named.
+//!
 //! **Within a generation** an entry is `lstat`ed once, so a check holds as of
 //! the moment its entries were looked at in that generation, as a
 //! [`DiskCache`] read holds as of its file's stamp; a change after that
@@ -263,16 +273,47 @@ struct Shared {
     /// While the file keeps it, the read holds with no read of the file
     /// ([`ReadChecks::racy_stamp_holds`]).
     confirmed: Cell<Option<FileStamp>>,
+    /// For a stamp of a file a whole-file read read ([`names_bytes`]): what
+    /// names it, or `None` where nothing could be taken, and the stamp then
+    /// never holds.
+    names: Option<StampNames>,
 }
 
 impl Shared {
-    fn new(read: Read) -> Shared {
+    fn new(read: Read, names: Option<StampNames>) -> Shared {
         Shared {
             read,
             witness: RefCell::new(None),
             confirmed: Cell::new(None),
+            names,
         }
     }
+}
+
+/// What a watch event names to say that a stamp's bytes may have moved under
+/// it, taken when the checker handed the check out ([`ReadChecks::check`]).
+#[derive(Debug)]
+struct StampNames {
+    /// The checker that took it ([`ReadChecks::id`]), whose entries `items`
+    /// indexes.
+    checker: u64,
+    /// The checker's [`ReadChecks::hints`] when it was taken.
+    hints: u64,
+    /// The walk to the file, following every symlink, as a `Kind` query's
+    /// witness holds it, less the stamps of the directories it looked names
+    /// up in, and the file's own path. A directory's entries decide what a
+    /// name in it is, not what the file it names holds, so an event naming
+    /// a sibling (a DLL's doc file) does not name the stamp; a directory on
+    /// the walk is named by an event naming it or a directory above it.
+    items: Vec<Item>,
+}
+
+/// Whether `observation` is the stamp of bytes a whole-file read read: what
+/// a watch event can say moved when the stamp did not. A failed `stat`, or
+/// a file that could not be read, has no bytes to stand for, and is asked
+/// again as itself.
+fn names_bytes(observation: &Observation) -> bool {
+    matches!(observation, Observation::Stamp(Ok(stamp)) if !stamp.unreadable)
 }
 
 impl Check {
@@ -281,7 +322,7 @@ impl Check {
     #[cfg(test)]
     pub fn new(read: Read) -> Check {
         Check {
-            shared: Rc::new(Shared::new(read)),
+            shared: Rc::new(Shared::new(read, None)),
         }
     }
 
@@ -435,6 +476,10 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     asked: Cell<u64>,
     /// How many watch events have hinted the checker ([`Self::hint`]).
     hints: Cell<u64>,
+    /// The generation the last walk outside one looked in
+    /// ([`Self::stamp_names`]): counted down from the top, so that no two
+    /// such walks, and no real generation, share an `lstat`.
+    unscoped: Cell<u64>,
     /// The checks this checker has handed out ([`Self::check`]), by a hash
     /// of their reads, while something holds them.
     shared: RefCell<HashMap<u64, Vec<Weak<Shared>>>>,
@@ -472,6 +517,7 @@ impl<D: Probe> ReadChecks<D> {
             counts: Cell::new(ReadCounts::default()),
             asked: Cell::new(0),
             hints: Cell::new(0),
+            unscoped: Cell::new(u64::MAX),
             shared: RefCell::new(HashMap::new()),
             shared_entries: Cell::new(0),
             shared_held: Cell::new(0),
@@ -492,6 +538,11 @@ impl<D: Probe> ReadChecks<D> {
     /// `read` exactly as far as it confirms the read it was taken for (see
     /// the module docs), so a read set recorded again starts with the
     /// witnesses of the reads it shares with any read set still held.
+    ///
+    /// A stamp a whole-file read took is handed out with the paths that name
+    /// its file, as of now (see the module docs): the read was just made, so
+    /// no event since can have been delivered. One a watch event has named
+    /// is not handed out again.
     pub fn check(&self, read: &Read) -> Check {
         let mut hasher = std::hash::DefaultHasher::new();
         read.hash(&mut hasher);
@@ -504,13 +555,16 @@ impl<D: Probe> ReadChecks<D> {
         if let Some(held) = bucket
             .iter()
             .filter_map(Weak::upgrade)
-            .find(|held| held.read == *read)
+            .find(|held| held.read == *read && !self.stamp_named(held))
         {
             self.shared_entries.set(entries);
             return Check { shared: held };
         }
+        let names = names_bytes(&read.observation)
+            .then(|| self.stamp_names(&read.path))
+            .flatten();
         let check = Check {
-            shared: Rc::new(Shared::new(read.clone())),
+            shared: Rc::new(Shared::new(read.clone(), names)),
         };
         bucket.push(Rc::downgrade(&check.shared));
         entries += 1;
@@ -612,7 +666,9 @@ impl<D: Probe> ReadChecks<D> {
     /// inode an `lstat` of it finds now (a `stat`, for the directory holding
     /// it), against those its last look found there or, through a final
     /// symlink, where it leads. A path that can no longer be
-    /// looked at under a witness's spelling fails that witness anyway.
+    /// looked at under a witness's spelling fails that witness anyway. The
+    /// stamp of a file's bytes is named the same way, by the paths it was
+    /// handed out with ([`Self::check`]), and holds no more once one is.
     pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
         let paths: Vec<&Path> = paths.into_iter().collect();
         self.files.hint(paths.iter().copied());
@@ -721,6 +777,9 @@ impl<D: Probe> ReadChecks<D> {
                 .disk()
                 .read_stamped(&read.path, &read.observation);
             return borzoi_msbuild::observed::same_unreadable(recorded, &now);
+        }
+        if self.stamp_named(&check.shared) {
+            return false;
         }
         if let Observation::Stamp(Ok(recorded)) = &read.observation
             && recorded.racy
@@ -922,6 +981,54 @@ impl<D: Probe> ReadChecks<D> {
                     entry.hinted.max(entry.hinted_entries) > epoch
                 }
             }
+        })
+    }
+
+    /// Whether `shared` is the stamp of a file's bytes ([`names_bytes`]) that
+    /// this checker cannot say no watch event has named since it was handed
+    /// out: one it has no names for, names another checker took, or names
+    /// an event has named ([`Self::named_since`]).
+    fn stamp_named(&self, shared: &Shared) -> bool {
+        names_bytes(&shared.read.observation)
+            && shared.names.as_ref().is_none_or(|names| {
+                names.checker != self.id || self.named_since(&names.items, names.hints)
+            })
+    }
+
+    /// The paths that name the file at `path` now, for its stamp
+    /// ([`StampNames::items`]): the walk to it, following every symlink, as a
+    /// `Kind` query's witness takes it ([`Self::resolution`]), with only what
+    /// it holds of each directory itself (its identity) and of each symlink,
+    /// and the file's own path, stamped following every symlink, which a
+    /// watch event naming the file by another spelling matches by identity.
+    /// Outside a generation the walk looks at every entry afresh. `None`
+    /// where the walk has no witness or the file no stamp.
+    fn stamp_names(&self, path: &Path) -> Option<StampNames> {
+        let generation = self.files.generation().unwrap_or_else(|| {
+            let unscoped = self.unscoped.get() - 1;
+            self.unscoped.set(unscoped);
+            unscoped
+        });
+        let mut items = self.resolution(path, true, false, generation)?;
+        items.retain(|item| {
+            !matches!(
+                item.seen,
+                Seen::Entry(Lstat {
+                    kind: Kind::Dir,
+                    ..
+                })
+            )
+        });
+        let id = self.entry_id(path);
+        items.push(Item {
+            id,
+            seen: Seen::Followed(self.followed(id, generation)?),
+            wide: false,
+        });
+        Some(StampNames {
+            checker: self.id,
+            hints: self.hints.get(),
+            items,
         })
     }
 
