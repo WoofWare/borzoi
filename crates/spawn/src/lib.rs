@@ -53,8 +53,10 @@ use std::time::{Duration, Instant};
 
 pub mod frame;
 mod resident;
+mod timeout;
 
 pub use resident::{MOST_DEADLINE, ResidentChild, ResidentFailure};
+pub use timeout::default_timeout;
 
 /// The process-global spawn critical section. See the module docs: it must be the
 /// only one in the process, or it is not an exclusion at all.
@@ -361,22 +363,6 @@ impl BoundedCommand {
         );
         out
     }
-}
-
-/// Default budget for one child interaction.
-///
-/// Overridable via `BORZOI_CHILD_TIMEOUT_SECS` for slow or heavily loaded
-/// machines (several test suites in sibling worktrees at once will do it).
-/// Deliberately enormous relative to a healthy interaction — a warm per-snippet
-/// FCS parse is milliseconds, a cold start paying JIT + FCS init is a few seconds.
-/// This is not a latency policy; it is the line past which we conclude the child is
-/// never going to answer.
-pub fn default_timeout() -> Duration {
-    std::env::var("BORZOI_CHILD_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse().ok())
-        .map(Duration::from_secs)
-        .unwrap_or(Duration::from_secs(120))
 }
 
 /// Run `f` on its own thread, delivering its result over a channel.
