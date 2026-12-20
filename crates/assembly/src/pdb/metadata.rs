@@ -1237,7 +1237,9 @@ mod tests {
         /// A hidden point: δILOffset, then ΔLines 0 and ΔColumns 0.
         Hidden(u32),
         /// A point: δILOffset, ΔLines, ΔColumns (unsigned and nonzero when
-        /// ΔLines is 0, else signed), StartLine, StartColumn.
+        /// ΔLines is 0, else signed), StartLine, StartColumn. The blob holds
+        /// the first point's start as it is and each later point's as a
+        /// signed delta from the point before.
         Point {
             il: u32,
             lines: u32,
@@ -1313,6 +1315,7 @@ mod tests {
                 document = initial;
             }
             w.open.push(w.bytes.len());
+            let mut previous: Option<(u32, u32)> = None;
             for &rec in recs {
                 match rec {
                     Rec::Hidden(il) => {
@@ -1345,8 +1348,19 @@ mod tests {
                         } else {
                             w.int(enc_i32(cols));
                         }
-                        w.u(line);
-                        w.u(column);
+                        // The first point's start is absolute; each later
+                        // one's is a signed delta from the point before.
+                        match previous {
+                            None => {
+                                w.u(line);
+                                w.u(column);
+                            }
+                            Some((l, c)) => {
+                                w.int(enc_i32(line as i32 - l as i32));
+                                w.int(enc_i32(column as i32 - c as i32));
+                            }
+                        }
+                        previous = Some((line, column));
                         if w.decided.is_none() {
                             let end_column = i64::from(column) + i64::from(cols);
                             assert!(
