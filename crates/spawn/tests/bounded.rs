@@ -237,3 +237,75 @@ fn a_failing_child_reports_its_exit_status_not_the_broken_pipe() {
     assert_eq!(out.status.code(), Some(7));
     assert_eq!(String::from_utf8_lossy(&out.stderr), "boom\n");
 }
+
+/// Names the case [`run_alone_under_an_unreadable_bound`] runs in a child copy
+/// of this binary; a case runs its body only in that copy.
+const CASE: &str = "BORZOI_SPAWN_TEST_CASE";
+
+/// The unreadable value of `BORZOI_CHILD_TIMEOUT_SECS` the copy runs under.
+const UNREADABLE: &str = "30s";
+
+/// Run the case `name` alone in a copy of this test binary, with
+/// `BORZOI_CHILD_TIMEOUT_SECS` unreadable: the variable is process-global, so
+/// a case that sets it in this process would set it for every case beside it.
+/// Returns whether the copy succeeded, and its stdout and stderr together.
+fn run_alone_under_an_unreadable_bound(name: &str) -> (bool, String) {
+    let mut cmd = Command::new(std::env::current_exe().expect("this test binary's path"));
+    cmd.args([name, "--exact", "--nocapture", "--test-threads=1"])
+        .env("BORZOI_CHILD_TIMEOUT_SECS", UNREADABLE)
+        .env(CASE, name);
+    let out = BoundedCommand::new(cmd)
+        .timeout(Duration::from_secs(60))
+        .run()
+        .expect("the copy of this test binary ran");
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        text.contains("running 1 test"),
+        "the copy ran no case named {name}:\n{text}"
+    );
+    (out.status.success(), text)
+}
+
+/// Whether this process is the copy [`run_alone_under_an_unreadable_bound`]
+/// started for the case `name`.
+fn is_the_copy_for(name: &str) -> bool {
+    std::env::var_os(CASE).is_some_and(|case| case == name)
+}
+
+/// A command given its own bound does not read `BORZOI_CHILD_TIMEOUT_SECS`,
+/// so an unreadable value of it does not stop the command.
+#[test]
+fn an_explicit_bound_runs_under_an_unreadable_variable() {
+    const NAME: &str = "an_explicit_bound_runs_under_an_unreadable_variable";
+    if is_the_copy_for(NAME) {
+        let out = BoundedCommand::new(sh("echo ran"))
+            .timeout(Duration::from_secs(30))
+            .run_ok("echo");
+        assert_eq!(out.stdout, b"ran\n");
+        return;
+    }
+    let (succeeded, text) = run_alone_under_an_unreadable_bound(NAME);
+    assert!(succeeded, "{text}");
+}
+
+/// A command that takes the default bound refuses an unreadable
+/// `BORZOI_CHILD_TIMEOUT_SECS`, naming it and its value, rather than run under
+/// a bound nobody chose.
+#[test]
+fn the_default_bound_refuses_an_unreadable_variable() {
+    const NAME: &str = "the_default_bound_refuses_an_unreadable_variable";
+    if is_the_copy_for(NAME) {
+        let _ = BoundedCommand::new(sh("echo ran")).run();
+        return;
+    }
+    let (succeeded, text) = run_alone_under_an_unreadable_bound(NAME);
+    assert!(!succeeded, "{text}");
+    assert!(
+        text.contains(&format!("BORZOI_CHILD_TIMEOUT_SECS is \"{UNREADABLE}\"")),
+        "{text}"
+    );
+}
