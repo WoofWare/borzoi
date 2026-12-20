@@ -258,6 +258,17 @@ impl Model {
             }
             Op::Remove(p) => self.remove(&path(*p)),
             Op::Write(p) => self.write(&path(*p), b"yy"),
+            Op::Rewrite(p) => {
+                let p = path(*p);
+                if let Some(Entry {
+                    node: Node::File(old),
+                    ..
+                }) = self.entries.get(&p)
+                {
+                    let new: Vec<u8> = old.iter().map(|byte| byte.wrapping_add(1)).collect();
+                    self.write(&p, &new);
+                }
+            }
             Op::Rename(from, to) => self.rename(&path(*from), &path(*to)),
             Op::MoveAndLink(from) => {
                 let (from, to) = (path(*from), PathBuf::from("/w/z"));
@@ -303,7 +314,7 @@ impl Model {
             }
             Op::Unreadable(on) => self.unreadable_entry = *on,
             Op::Generation => {}
-            Op::Stealth(op) => self.keeping_stamps(|model| model.apply(op)),
+            Op::Stealth(op, _) => self.keeping_stamps(|model| model.apply(op)),
         }
     }
 
@@ -336,6 +347,14 @@ impl Model {
         rest.reverse();
         let mut hops = 0;
         while let Some(name) = rest.pop() {
+            // `current` is where the walk is, every symlink followed, so its
+            // parent is the one the kernel takes `..` to.
+            if name == ".." {
+                current = current
+                    .parent()
+                    .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+                continue;
+            }
             let next = current.join(&name);
             match self.entries.get(&next).map(|e| &e.node) {
                 None => {
@@ -382,7 +401,18 @@ impl Model {
         let at = |follow: bool| self.resolve(path, follow).map_err(failure);
         match query {
             Observation::Text(_) => unreachable!("whole-file reads go through the DiskCache"),
-            Observation::Stamp(_) => unreachable!("an evaluation records no stamps"),
+            // As a whole-file read records it: a racy stamp carries a
+            // digest of the bytes read.
+            Observation::Stamp(_) => Observation::Stamp(at(true).map(|p| {
+                let stamp = self.file_stamp(&p);
+                let digest = match &self.entries[&p].node {
+                    Node::File(bytes) if stamp.racy => {
+                        Some(borzoi_msbuild::observed::bytes_digest(bytes))
+                    }
+                    _ => None,
+                };
+                FileStamp { digest, ..stamp }
+            })),
             Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {
@@ -410,6 +440,35 @@ impl Model {
                 }
                 Ok(listed)
             })),
+        }
+    }
+
+    /// What a `stat` of the entry at `p` (a path of [`Model::entries`])
+    /// finds, as `borzoi_msbuild::observed` records it, with no digest.
+    fn file_stamp(&self, p: &Path) -> FileStamp {
+        let stamp = Model::stamp_of(&self.entries[p]);
+        let window = borzoi_msbuild::observed::STAMP_RACY_WINDOW.as_nanos() as i128;
+        let ctime = stamp.ctime.map(|ctime| ctime.0);
+        FileStamp {
+            dev: stamp.dev,
+            ino: stamp.ino,
+            len: stamp.size,
+            mtime_ns: stamp.mtime.0,
+            ctime_ns: ctime,
+            racy: ctime.is_none_or(|ctime| {
+                self.clock - stamp.mtime.0 < window || self.clock - ctime < window
+            }),
+            digest: None,
+            unreadable: false,
+        }
+    }
+
+    /// The bytes of the file `path` leads to, or `None` where it leads to
+    /// no file: what a stamp of it stands for.
+    fn bytes(&self, path: &Path) -> Option<Vec<u8>> {
+        match &self.entries[&self.resolve(path, true).ok()?].node {
+            Node::File(bytes) => Some(bytes.clone()),
+            _ => None,
         }
     }
 
@@ -463,6 +522,17 @@ fn spelt_as_a_directory(path: &Path) -> bool {
 impl Probe for Rc<RefCell<Model>> {
     fn canonical_spells_as_asked(&self) -> bool {
         self.borrow().canonical_spells_as_asked
+    }
+
+    fn racy_content(&self, path: &Path, digest: u128) -> Option<FileStamp> {
+        let model = self.borrow();
+        let at = model.resolve(path, true).ok()?;
+        match &model.entries[&at].node {
+            Node::File(bytes) if borzoi_msbuild::observed::bytes_digest(bytes) == digest => {
+                Some(model.file_stamp(&at))
+            }
+            _ => None,
+        }
     }
 
     fn lstat(&self, path: &Path) -> io::Result<Lstat> {
@@ -549,6 +619,10 @@ enum Op {
     Link(usize, usize),
     Remove(usize),
     Write(usize),
+    /// Rewrite a file in place with other bytes of the same length: only its
+    /// times move, and on a file system whose stamps do not move
+    /// ([`Op::Stealth`]), nothing a `stat` sees.
+    Rewrite(usize),
     /// Move the first path to the second.
     Rename(usize, usize),
     /// Move a directory to `/w/z`, and leave a symlink to it where it was:
@@ -589,8 +663,9 @@ enum Op {
     /// Make this change on a file system whose stamps do not move (D1's
     /// "not covered"): every entry that was there keeps its stamps. Then
     /// hint the checker with the paths it changed, as a watch event naming
-    /// them does ([`ReadChecks::hint`]).
-    Stealth(Box<Op>),
+    /// them does ([`ReadChecks::hint`]), as [`Naming`] says
+    /// ([`Op::named_in`]).
+    Stealth(Box<Op>, Naming),
 }
 
 impl Op {
@@ -598,7 +673,12 @@ impl Op {
     /// removed, wrote or moved.
     fn named(&self) -> Vec<PathBuf> {
         match self {
-            Op::File(p) | Op::Dir(p) | Op::Link(p, _) | Op::Remove(p) | Op::Write(p) => {
+            Op::File(p)
+            | Op::Dir(p)
+            | Op::Link(p, _)
+            | Op::Remove(p)
+            | Op::Write(p)
+            | Op::Rewrite(p) => {
                 vec![path(*p)]
             }
             Op::Rename(from, to) => vec![path(*from), path(*to)],
@@ -610,6 +690,51 @@ impl Op {
             _ => Vec::new(),
         }
     }
+
+    /// The paths a watch event for this change, about to be made to
+    /// `model`, names, spelt as `naming` says: as [`Op::named`] spells them,
+    /// or with the directory holding each named entry spelt as where it
+    /// leads; and each entry, or the directory holding it, spelt as where it
+    /// leads. The entry itself is not followed: an event names a symlink,
+    /// not its target.
+    fn named_in(&self, model: &Model, naming: Naming) -> Vec<PathBuf> {
+        self.named()
+            .into_iter()
+            .map(|named| {
+                let (Some(parent), Some(name)) = (named.parent(), named.file_name()) else {
+                    return named;
+                };
+                let parent = match model.resolve(parent, true) {
+                    Ok(real) if naming.resolved || naming.holding => real,
+                    _ => parent.to_path_buf(),
+                };
+                if naming.holding {
+                    parent
+                } else {
+                    parent.join(name)
+                }
+            })
+            .collect()
+    }
+}
+
+/// How a watch event spells the paths a change named ([`Op::Stealth`]).
+#[derive(Clone, Copy, Debug)]
+struct Naming {
+    /// Each directory above the named entry spelt as where it leads, as a
+    /// watcher that reports an entry's real path does; otherwise as the
+    /// change spells it.
+    resolved: bool,
+    /// The directory holding the named entry, spelt as where it leads, as a
+    /// watcher that reports changes by directory does (FSEvents without
+    /// per-file events, which reports real paths). An event naming a
+    /// symlink names the link, not what is below its target
+    /// ([`ReadChecks::hint`]).
+    holding: bool,
+}
+
+fn naming() -> impl Strategy<Value = Naming> {
+    (any::<bool>(), any::<bool>()).prop_map(|(resolved, holding)| Naming { resolved, holding })
 }
 
 fn change() -> impl Strategy<Value = Op> {
@@ -620,6 +745,7 @@ fn change() -> impl Strategy<Value = Op> {
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Link(a, b)),
         2 => p.clone().prop_map(Op::Remove),
         1 => p.clone().prop_map(Op::Write),
+        1 => p.clone().prop_map(Op::Rewrite),
         2 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Rename(a, b)),
         2 => (1usize..4).prop_map(Op::MoveAndLink),
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Swap(a, b)),
@@ -635,7 +761,10 @@ fn op() -> impl Strategy<Value = Op> {
         6 => change(),
         1 => (after(), change()).prop_map(|(after, op)| Op::Interleave(after, Box::new(op))),
         1 => (after(), change()).prop_map(|(after, op)| Op::InterleaveAtStat(after, Box::new(op))),
-        2 => change().prop_map(|op| Op::Stealth(Box::new(op))),
+        2 => (change(), naming()).prop_map(|(op, naming)| Op::Stealth(Box::new(op), naming)),
+        // What only a watch event can tell a stamp: its file's bytes moved.
+        1 => (0..PATHS.len(), naming())
+            .prop_map(|(p, naming)| Op::Stealth(Box::new(Op::Rewrite(p)), naming)),
         4 => Just(Op::Generation),
     ]
 }
@@ -691,7 +820,24 @@ struct Seen {
     /// Checks that came into a generation with a narrowed witness and found
     /// the disk moved.
     narrow_moved: usize,
+    /// Stamps that failed though a `stat` answers as recorded: only a watch
+    /// event naming them can have failed them.
+    stamps_named: usize,
+    /// Of those, the ones whose file's bytes had moved.
+    stamps_named_moved: usize,
 }
+
+/// A stamp query, its answer to be replaced by the model's.
+const STAMP_QUERY: FileStamp = FileStamp {
+    dev: 0,
+    ino: 0,
+    len: 0,
+    mtime_ns: 0,
+    ctime_ns: None,
+    racy: false,
+    digest: None,
+    unreadable: false,
+};
 
 /// Every non-text query at every path, recorded against the model as it is.
 fn checks(model: &Model) -> Vec<Check> {
@@ -713,13 +859,77 @@ fn checks(model: &Model) -> Vec<Check> {
         .collect()
 }
 
+/// Spellings of paths of [`PATHS`] a reader may record and no watch event
+/// names: through a directory and back (`..`), through `.`, and with a
+/// doubled separator.
+const ALSO_RECORDED: [&str; 3] = ["/w/a/../x", "/w/./x", "/w//x"];
+
+/// Every query but a whole-file read's at every path, [`ALSO_RECORDED`]
+/// among them, a stamp's among them, recorded against the model as it is
+/// through `checker`, as an evaluation records its reads, each with the
+/// bytes of the file it leads to then, which a stamp stands for.
+fn checks_through(
+    model: &RefCell<Model>,
+    checker: &ReadChecks<Rc<RefCell<Model>>>,
+) -> Vec<(Check, Option<Vec<u8>>)> {
+    let queries = [
+        Observation::Kind(Ok(EntryKind::File)),
+        Observation::LinkKind(Ok(EntryKind::File)),
+        Observation::Listing(Ok(Vec::new())),
+        Observation::Canonical(Ok(PathBuf::new())),
+        Observation::Stamp(Ok(STAMP_QUERY)),
+    ];
+    let reads: Vec<(Read, Option<Vec<u8>>)> = {
+        let model = model.borrow();
+        PATHS
+            .iter()
+            .chain(&ALSO_RECORDED)
+            .flat_map(|p| {
+                let model = &model;
+                queries.iter().map(move |query| {
+                    let path = PathBuf::from(p);
+                    let observation = model.answer(&path, query);
+                    let bytes = model.bytes(&path);
+                    (Read { path, observation }, bytes)
+                })
+            })
+            .collect()
+    };
+    // The model is not borrowed while the checker looks at it.
+    reads
+        .into_iter()
+        .map(|(read, bytes)| {
+            let check = checker.check(&read);
+            assert_eq!(check.read(), &read, "a check of another read");
+            (check, bytes)
+        })
+        .collect()
+}
+
+/// Whether `read` is right where its query answers `now` and the file it
+/// leads to holds `bytes_now`, `recorded` when it was read. A stamp stands
+/// for its file's bytes as well as for itself; a racy one, for the bytes
+/// alone, which is all a check of it confirms.
+fn right(
+    read: &Read,
+    now: &Observation,
+    recorded: &Option<Vec<u8>>,
+    bytes_now: &Option<Vec<u8>>,
+) -> bool {
+    match &read.observation {
+        Observation::Stamp(Ok(stamp)) if stamp.racy => bytes_now == recorded,
+        Observation::Stamp(_) => *now == read.observation && bytes_now == recorded,
+        _ => *now == read.observation,
+    }
+}
+
 fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(), TestCaseError> {
     let model = Rc::new(RefCell::new(Model::new(granularity)));
     for op in setup {
         model.borrow_mut().apply(op);
     }
-    let checks = checks(&model.borrow());
     let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let checks = checks_through(&model, &checker);
     // Listings the checker made itself, as a reader that depends on them
     // does (`ReadChecks::list`): one more per generation, held to the same
     // property in every later generation.
@@ -728,9 +938,10 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     // generation, and whether any other change has.
     let (mut stealthy, mut seen_by_stamps) = (false, false);
     for op in ops {
-        if let Op::Stealth(change) = op {
+        if let Op::Stealth(change, naming) = op {
+            let named = change.named_in(&model.borrow(), *naming);
             model.borrow_mut().apply(op);
-            checker.hint(change.named().iter().map(PathBuf::as_path));
+            checker.hint(named.iter().map(PathBuf::as_path));
             stealthy = true;
             continue;
         }
@@ -748,12 +959,14 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
         // What every read answered as the generation began: a change the
         // generation makes (an interleaved one) may be seen or not within
         // it, but not after it.
-        let before: Vec<Observation> = checks
+        let before: Vec<(Observation, Option<Vec<u8>>)> = checks
             .iter()
-            .map(|check| {
-                model
-                    .borrow()
-                    .answer(&check.read().path, &check.read().observation)
+            .map(|(check, _)| {
+                let model = model.borrow();
+                (
+                    model.answer(&check.read().path, &check.read().observation),
+                    model.bytes(&check.read().path),
+                )
             })
             .collect();
         checker.begin_generation(Nanos(now));
@@ -766,20 +979,28 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
             listing.push("/");
         }
         let listed = checker.list(Path::new(&listing));
-        for (check, before) in checks.iter().zip(&before) {
+        for ((check, bytes), (before, bytes_before)) in checks.iter().zip(&before) {
             let narrow = check.wide() == Some(false);
             // Confirmed twice, as a check shared by two evaluations is: the
             // second finds its entries as the generation's first look did.
             let holds = checker.holds(check) && checker.holds(check);
-            let truth = model
-                .borrow()
-                .answer(&check.read().path, &check.read().observation);
+            let (truth, bytes_now) = {
+                let model = model.borrow();
+                (
+                    model.answer(&check.read().path, &check.read().observation),
+                    model.bytes(&check.read().path),
+                )
+            };
+            let stamp = matches!(check.read().observation, Observation::Stamp(_));
             if holds {
                 prop_assert!(
-                    truth == check.read().observation || *before == check.read().observation,
-                    "{:?} held, but the disk moved: {:?}",
+                    right(check.read(), &truth, bytes, &bytes_now)
+                        || right(check.read(), before, bytes, bytes_before),
+                    "{:?} held, but the disk moved: {:?}, bytes {:?} (recorded {:?})",
                     check.read().path,
-                    truth
+                    truth,
+                    bytes_now,
+                    bytes
                 );
             } else {
                 seen.moved += 1;
@@ -788,6 +1009,12 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
                 }
                 if after_stealth {
                     seen.hinted_moved += 1;
+                }
+                if stamp && truth == check.read().observation {
+                    seen.stamps_named += 1;
+                    if bytes_now != *bytes {
+                        seen.stamps_named_moved += 1;
+                    }
                 }
             }
         }
@@ -828,12 +1055,16 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
 
 fn setup() -> impl Strategy<Value = Vec<Op>> {
     // Most of the vocabulary exists, so most reads start answered; in half
-    // the runs, a removal's inodes are given out again.
-    any::<bool>().prop_map(|reuse| {
+    // the runs, a removal's inodes are given out again; and in half,
+    // `/w/c/x` is a symlink to the file `/w/a/b/x`, in another directory,
+    // whose stamp a read of `/w/c/x` takes.
+    (any::<bool>(), any::<bool>()).prop_map(|(reuse, linked)| {
+        let link = [Op::Link(7, 6), Op::Advance(10_000)];
         reuse
             .then_some(Op::ReuseInodes)
             .into_iter()
             .chain(base_tree())
+            .chain(link.into_iter().filter(|_| linked))
             .collect()
     })
 }
@@ -926,31 +1157,21 @@ struct Recorded {
     /// Checks that came into a generation with a witness, shared or taken
     /// for themselves, and found the disk moved.
     shared_moved: usize,
+    /// Stamps recorded after every event, in a run some event hinted, that
+    /// held exactly as a fresh `stat` did.
+    stamps_held_after_events: usize,
 }
 
-/// Every non-text query at every path, recorded against the model as it is,
-/// each as `checker`'s check of it, which must be a check of that read: a
-/// check shared with another read would confirm the other's answer.
-fn recorded(model: &Model, checker: &ReadChecks<Rc<RefCell<Model>>>) -> Vec<Check> {
-    let queries = [
-        Observation::Kind(Ok(EntryKind::File)),
-        Observation::LinkKind(Ok(EntryKind::File)),
-        Observation::Listing(Ok(Vec::new())),
-        Observation::Canonical(Ok(PathBuf::new())),
-    ];
-    PATHS
-        .iter()
-        .flat_map(|p| {
-            queries.iter().map(move |query| {
-                let path = PathBuf::from(p);
-                let observation = model.answer(&path, query);
-                let read = Read { path, observation };
-                let check = checker.check(&read);
-                assert_eq!(check.read(), &read, "a check of another read");
-                check
-            })
-        })
-        .collect()
+/// Every query but a whole-file read's at every path, recorded against the
+/// model as it is, each as `checker`'s check of it, which must be a check of
+/// that read: a check shared with another read would confirm the other's
+/// answer. Each comes with the bytes of the file it leads to then, which a
+/// stamp stands for.
+fn recorded(
+    model: &RefCell<Model>,
+    checker: &ReadChecks<Rc<RefCell<Model>>>,
+) -> Vec<(Check, Option<Vec<u8>>)> {
+    checks_through(model, checker)
 }
 
 /// The property behind [`ReadChecks::check`]: for all generated changes, and
@@ -972,21 +1193,29 @@ fn run_recording_again(
     }
     let mut checker = ReadChecks::with_disk(Rc::clone(&model));
     let mut other = ReadChecks::with_disk(Rc::clone(&model));
-    let mut holders: Vec<Vec<Check>> = (0..HOLDERS)
+    let mut holders: Vec<Vec<(Check, Option<Vec<u8>>)>> = (0..HOLDERS)
         .map(|holder| match holder {
             2 => Vec::new(),
-            _ => recorded(&model.borrow(), &checker),
+            _ => recorded(&model, &checker),
         })
         .collect();
     // Which holders were recorded since the last generation.
     let mut fresh = [false; HOLDERS];
+    // Which holders a watch event has hinted since they were recorded, and
+    // whether one has hinted at all.
+    let mut hinted_since = [false; HOLDERS];
+    let mut hinted = false;
     for step in steps {
         match step {
-            Step::Op(Op::Stealth(change)) => {
-                model.borrow_mut().apply(&Op::Stealth(change.clone()));
-                let named = change.named();
+            Step::Op(Op::Stealth(change, naming)) => {
+                let named = change.named_in(&model.borrow(), *naming);
+                model
+                    .borrow_mut()
+                    .apply(&Op::Stealth(change.clone(), *naming));
                 checker.hint(named.iter().map(PathBuf::as_path));
                 other.hint(named.iter().map(PathBuf::as_path));
+                hinted_since = [true; HOLDERS];
+                hinted = true;
             }
             Step::Op(op) => model.borrow_mut().apply(op),
             Step::Record {
@@ -1003,15 +1232,21 @@ fn run_recording_again(
                     holders[*holder].clear();
                     Vec::new()
                 };
-                let new = recorded(&model.borrow(), &checker);
-                let held: Vec<&Check> = holders.iter().flatten().chain(&old).collect();
+                let new = recorded(&model, &checker);
+                let held: Vec<&Check> = holders
+                    .iter()
+                    .flatten()
+                    .chain(&old)
+                    .map(|(check, _)| check)
+                    .collect();
                 seen.shared += new
                     .iter()
-                    .filter(|check| held.iter().any(|held| held.shares(check)))
+                    .filter(|(check, _)| held.iter().any(|held| held.shares(check)))
                     .count();
                 holders[*holder] = new;
                 drop(old);
                 fresh[*holder] = true;
+                hinted_since[*holder] = false;
                 if *inside {
                     checker.end_generation();
                 }
@@ -1024,19 +1259,23 @@ fn run_recording_again(
                     model.interleaved.is_some()
                 };
                 let truth = |check: &Check| {
-                    model
-                        .borrow()
-                        .answer(&check.read().path, &check.read().observation)
+                    let model = model.borrow();
+                    (
+                        model.answer(&check.read().path, &check.read().observation),
+                        model.bytes(&check.read().path),
+                    )
                 };
-                let before: Vec<Vec<Observation>> = holders
+                let before: Vec<Vec<(Observation, Option<Vec<u8>>)>> = holders
                     .iter()
-                    .map(|checks| checks.iter().map(truth).collect())
+                    .map(|checks| checks.iter().map(|(check, _)| truth(check)).collect())
                     .collect();
                 checker.begin_generation(Nanos(now));
                 other.begin_generation(Nanos(now));
                 for (holder, checks) in holders.iter().enumerate() {
                     let confirming = if holder == 2 { &other } else { &checker };
-                    for (check, before) in checks.iter().zip(&before[holder]) {
+                    for ((check, bytes), (before, bytes_before)) in
+                        checks.iter().zip(&before[holder])
+                    {
                         let shared = check.shared.witness.borrow().is_some();
                         let asked = |counts: ReadCounts| counts.listings + counts.canonicalizations;
                         let asked_before = asked(confirming.counts_so_far());
@@ -1051,9 +1290,46 @@ fn run_recording_again(
                         {
                             seen.reused += 1;
                         }
-                        let now = truth(check);
+                        let (now, bytes_now) = truth(check);
                         let recorded = &check.read().observation;
-                        if inside {
+                        if matches!(recorded, Observation::Stamp(Ok(stamp)) if !stamp.unreadable) {
+                            // A stamp stands for its file's bytes, which a
+                            // change no stamp saw can move, so it is held to
+                            // them, and accepts exactly when a fresh `stat`
+                            // would only where no watch event has hinted the
+                            // checker since it was recorded, and it was not
+                            // racy. Through a checker that did not hand it
+                            // out, it never holds.
+                            prop_assert!(
+                                !holds
+                                    || right(check.read(), &now, bytes, &bytes_now)
+                                    || right(check.read(), before, bytes, bytes_before),
+                                "the stamp of {:?} held, but the disk moved: {:?}, bytes {:?} \
+                                 (recorded {:?})",
+                                check.read().path,
+                                now,
+                                bytes_now,
+                                bytes
+                            );
+                            if holder == 2 {
+                                prop_assert!(!holds, "another checker's stamp held");
+                            } else if !inside && !hinted_since[holder] && !recorded.is_racy_stamp()
+                            {
+                                prop_assert_eq!(
+                                    holds,
+                                    now == *recorded,
+                                    "holder {}: the stamp of {:?}, recorded after every event, \
+                                     recorded {:?}, the disk answers {:?}",
+                                    holder,
+                                    check.read().path,
+                                    recorded,
+                                    now
+                                );
+                                if holds && hinted {
+                                    seen.stamps_held_after_events += 1;
+                                }
+                            }
+                        } else if inside {
                             prop_assert!(
                                 !holds || now == *recorded || before == recorded,
                                 "{:?} held, but the disk moved: {:?}",
@@ -1103,7 +1379,8 @@ proptest! {
 
 /// The generator reaches what [`run_recording_again`] is about: records that
 /// share checks, generations after a record confirmed by shared witnesses
-/// alone, and shared witnesses that found the disk moved.
+/// alone, shared witnesses that found the disk moved, and stamps recorded
+/// after watch events that hold.
 #[test]
 fn the_record_generator_reaches_shared_and_moved_witnesses() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
@@ -1118,13 +1395,17 @@ fn the_record_generator_reaches_shared_and_moved_witnesses() {
         run_recording_again(granularity, &setup, &steps, &mut seen).unwrap();
     }
     assert!(
-        seen.shared > 500 && seen.reused > 200 && seen.shared_moved > 50,
+        seen.shared > 500
+            && seen.reused > 200
+            && seen.shared_moved > 50
+            && seen.stamps_held_after_events > 500,
         "{seen:?}"
     );
 }
 
 /// The generator reaches what the property is about: checks held on their
-/// witness alone, and checks that found the disk moved.
+/// witness alone, checks that found the disk moved, and stamps failed by a
+/// watch event alone, over bytes that had moved.
 #[test]
 fn the_generator_reaches_witnessed_and_moved_checks() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
@@ -1144,6 +1425,7 @@ fn the_generator_reaches_witnessed_and_moved_checks() {
             && seen.born_witnessed > 50
             && seen.born_moved > 50
             && seen.hinted_moved > 50
+            && seen.stamps_named_moved > 50
             && seen.narrow_moved > 50,
         "{seen:?}"
     );
@@ -1236,9 +1518,9 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     let observer = borzoi_msbuild::observed::Observer::new();
     borzoi_msbuild::observed::read_stamped(&observer, &path).unwrap();
     let (reads, _) = observer.finish();
-    let check = Check::new(reads.reads()[0].clone());
-    assert!(check.read().observation.is_racy_stamp(), "precondition");
     let mut checker: ReadChecks = ReadChecks::default();
+    let check = checker.check(&reads.reads()[0]);
+    assert!(check.read().observation.is_racy_stamp(), "precondition");
     assert!(checker.holds(&check), "outside a generation");
     checker.begin_generation(Nanos(i128::MAX / 2));
     assert!(checker.holds(&check), "inside a generation");
