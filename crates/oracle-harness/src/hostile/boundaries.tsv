@@ -139,6 +139,7 @@ crates/lsp/src/project_assets/tfm.rs	pending	3
 crates/lsp/src/project_deferral/tests.rs	pending	3
 crates/lsp/src/project_graph.rs	pending	3
 crates/lsp/src/read_checks.rs	pending	3
+crates/lsp/src/read_checks/content_tests.rs	pending	3
 crates/lsp/src/read_checks/tests.rs	pending	3
 crates/lsp/src/restore.rs	pending	3
 crates/lsp/src/restore/exact.rs	pending	3
