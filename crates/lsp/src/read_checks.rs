@@ -102,6 +102,25 @@
 //! absence is asked again in every generation, as is one whose resolution
 //! met anything but an answer the walk understands.
 //!
+//! **Whole-file reads recorded as stamps** ([`Observation::Stamp`], the
+//! *bytes-stamps* of large binary files) rest on the bytes the read saw,
+//! which the stamp carries a digest of. A check of one is handed out with
+//! the count of watch events that had reached the checker when its read
+//! was taken, or fewer ([`ReadChecks::check`]), and holds in a generation
+//! only if the file its path leads to has the recorded device and inode,
+//! and either no watch event has reached the checker since and its stamp is
+//! the one recorded, or its bytes hash to the recorded digest. A file whose
+//! stamps do not move (D1's "not covered") is covered by its watch event,
+//! whatever path that names and whatever has become of the names since: an
+//! event puts every such stamp in doubt, and a stamp in doubt is confirmed
+//! by reading the file, which then stands for it at the event's count. Only
+//! the read's device and inode are held to the path. The stamp of
+//! installed contents ([`Basis::Installed`]) is trusted to stand for its
+//! bytes, by D3's axiom (`Evaluation::checks_and_exempt` in the workspace),
+//! so no event puts it in doubt. A racy stamp is in doubt always. A read
+//! recorded as the file's identity alone ([`Observation::Identity`]) holds
+//! while a `stat` finds that identity.
+//!
 //! **Within a generation** an entry is `lstat`ed once, so a check holds as of
 //! the moment its entries were looked at in that generation, as a
 //! [`DiskCache`] read holds as of its file's stamp; a change after that
@@ -143,7 +162,8 @@ use std::rc::{Rc, Weak};
 #[cfg(test)]
 use borzoi_msbuild::observed::EntryKind;
 use borzoi_msbuild::observed::{
-    Failure, FileStamp, HostfxrResolved, Listed, Observation, Read, ReadCounts,
+    Failure, FileStamp, HostfxrResolved, Listed, Observation, Read, ReadCounts, ReadStamp,
+    StampedRead,
 };
 
 use crate::observed::HostDisk;
@@ -173,8 +193,11 @@ pub fn a_fact(observation: &Observation) -> bool {
         Observation::Stamp(answer) => {
             answered_or_absent(answer)
                 && !observation.is_racy_stamp()
-                && !answer.as_ref().is_ok_and(|stamp| stamp.unreadable)
+                && !answer
+                    .as_ref()
+                    .is_ok_and(|recorded| recorded.read == StampedRead::Unreadable)
         }
+        Observation::Identity(answer) => answered_or_absent(answer),
         Observation::Hostfxr { .. } => false,
     }
 }
@@ -222,9 +245,12 @@ pub trait Probe: Disk {
     /// `query`'s query asked at `path` now, with its answer, as
     /// `borzoi_msbuild::observed` would record it.
     fn answer(&self, path: &Path, query: &Observation) -> Observation;
+    /// The stamp of the file at `path` now, following symlinks (a `stat`),
+    /// as `borzoi_msbuild::observed` would record it.
+    fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure>;
     /// The file at `path`, read whole now: its stamp, taken before the read,
-    /// if its bytes are the ones `digest` names ([`FileStamp::digest`]), and
-    /// `None` otherwise. A disk that cannot say confirms nothing.
+    /// if its bytes are the ones `digest` names ([`StampedRead::Bytes`]),
+    /// and `None` otherwise. A disk that cannot say confirms nothing.
     fn racy_content(&self, _path: &Path, _digest: u128) -> Option<FileStamp> {
         None
     }
@@ -251,6 +277,32 @@ pub trait Probe: Disk {
 #[derive(Clone, Debug)]
 pub struct Check {
     shared: Rc<Shared>,
+    basis: Basis,
+}
+
+/// What confirms a check of a whole-file read's stamp beside the stamp
+/// itself (see the module docs).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Basis {
+    /// The bytes the read saw, once a watch event has put the stamp in
+    /// doubt.
+    Content,
+    /// Nothing: the read is of installed contents, which D3's axiom trusts
+    /// never to change in place.
+    Installed,
+}
+
+/// How many watch events had reached a checker ([`ReadChecks::epoch`]).
+/// A check is handed out with the count as of its read, or an earlier one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Epoch(u64);
+
+/// A stamp of a file known to stand for the bytes a whole-file read saw,
+/// and the count of watch events as of which it was known.
+#[derive(Clone, Copy, Debug)]
+struct Standing {
+    stamp: FileStamp,
+    epoch: Epoch,
 }
 
 /// What a checker knows about one distinct read.
@@ -258,11 +310,10 @@ pub struct Check {
 struct Shared {
     read: Read,
     witness: RefCell<Option<Witness>>,
-    /// For a racy stamp a whole-file read took: a stamp of the file, not
-    /// racy, taken before a read that found the bytes the racy one saw.
-    /// While the file keeps it, the read holds with no read of the file
-    /// ([`ReadChecks::racy_stamp_holds`]).
-    confirmed: Cell<Option<FileStamp>>,
+    /// For a whole-file read's stamp: the latest stamp of the file known to
+    /// stand for the bytes it saw, the recorded one or one taken before a
+    /// read that found them ([`ReadChecks::stamp_holds`]).
+    standing: Cell<Option<Standing>>,
 }
 
 impl Shared {
@@ -270,7 +321,7 @@ impl Shared {
         Shared {
             read,
             witness: RefCell::new(None),
-            confirmed: Cell::new(None),
+            standing: Cell::new(None),
         }
     }
 }
@@ -280,8 +331,28 @@ impl Check {
     /// the query again.
     #[cfg(test)]
     pub fn new(read: Read) -> Check {
-        Check {
+        let check = Check {
             shared: Rc::new(Shared::new(read)),
+            basis: Basis::Content,
+        };
+        check.stand(Epoch(0));
+        check
+    }
+
+    /// For a whole-file read's stamp, that the recorded stamp stands for
+    /// the bytes the read saw as of `epoch`, unless a later stamp is known.
+    fn stand(&self, epoch: Epoch) {
+        if let Observation::Stamp(Ok(recorded)) = &self.shared.read.observation
+            && self
+                .shared
+                .standing
+                .get()
+                .is_none_or(|standing| standing.epoch < epoch)
+        {
+            self.shared.standing.set(Some(Standing {
+                stamp: recorded.stamp,
+                epoch,
+            }));
         }
     }
 
@@ -485,14 +556,42 @@ impl<D: Probe> ReadChecks<D> {
         self.hostfxr = asker;
     }
 
-    /// The check of `read`: the one this checker already handed out for an
-    /// equal read (the same path, spelt the same, and the same answer), if
-    /// something still holds it, and otherwise a new one. A held check
-    /// carries the witness its last confirmation took, which confirms
-    /// `read` exactly as far as it confirms the read it was taken for (see
-    /// the module docs), so a read set recorded again starts with the
-    /// witnesses of the reads it shares with any read set still held.
-    pub fn check(&self, read: &Read) -> Check {
+    /// How many watch events have reached the checker: what a reader takes
+    /// before its reads, to hand their checks out with ([`Self::check`]).
+    pub fn epoch(&self) -> Epoch {
+        Epoch(self.hints.get())
+    }
+
+    /// The check of `read`, confirmed on `basis`, as a read taken when
+    /// `epoch` watch events, or more, had reached the checker: the one this
+    /// checker already handed out for an equal read (the same path, spelt
+    /// the same, and the same answer), if something still holds it, and
+    /// otherwise a new one. A held check carries the witness its last
+    /// confirmation took, which confirms `read` exactly as far as it
+    /// confirms the read it was taken for (see the module docs), so a read
+    /// set recorded again starts with the witnesses of the reads it shares
+    /// with any read set still held; and, for a whole-file read's stamp,
+    /// the latest stamp known to stand for its bytes.
+    ///
+    /// `epoch` must be no later than the count when `read` was taken: an
+    /// event between the two is then one the check counts as since.
+    pub fn check(&self, read: &Read, epoch: Epoch, basis: Basis) -> Check {
+        assert!(
+            epoch <= self.epoch(),
+            "a check handed out as of {epoch:?}, after the checker's {:?}",
+            self.epoch()
+        );
+        let check = Check {
+            shared: self.shared_check(read),
+            basis,
+        };
+        check.stand(epoch);
+        check
+    }
+
+    /// What this checker holds for `read`, shared with every held check of
+    /// an equal read.
+    fn shared_check(&self, read: &Read) -> Rc<Shared> {
         let mut hasher = std::hash::DefaultHasher::new();
         read.hash(&mut hasher);
         let hash = hasher.finish();
@@ -507,12 +606,10 @@ impl<D: Probe> ReadChecks<D> {
             .find(|held| held.read == *read)
         {
             self.shared_entries.set(entries);
-            return Check { shared: held };
+            return held;
         }
-        let check = Check {
-            shared: Rc::new(Shared::new(read.clone())),
-        };
-        bucket.push(Rc::downgrade(&check.shared));
+        let check = Rc::new(Shared::new(read.clone()));
+        bucket.push(Rc::downgrade(&check));
         entries += 1;
         if entries > 2 * self.shared_held.get().max(64) {
             shared.retain(|_, bucket| {
@@ -704,28 +801,36 @@ impl<D: Probe> ReadChecks<D> {
                 .hostfxr_answer(&read.path, Path::new(exe_dir), Path::new(working_dir))
                 .is_some_and(|now| now == *answer);
         }
-        // A racy stamp speaks for the file only when it was taken; what it
-        // saw is confirmed by the file's contents, when it says what they were.
-        // The stamp of a file a whole-file read could not read is asked
-        // again as that read: asked as a `stat`, it would succeed, and never
-        // hold again with nothing changing. The read is what it rests on, so
-        // whether the stamp was racy then or is now does not enter into it.
-        if let Observation::Stamp(Ok(recorded)) = &read.observation
-            && recorded.unreadable
-        {
-            let mut counts = self.counts.get();
-            counts.opens += 1;
-            self.counts.set(counts);
-            let now = self
-                .files
-                .disk()
-                .read_stamped(&read.path, &read.observation);
-            return borzoi_msbuild::observed::same_unreadable(recorded, &now);
-        }
-        if let Observation::Stamp(Ok(recorded)) = &read.observation
-            && recorded.racy
-        {
-            return self.racy_stamp_holds(check, recorded);
+        match &read.observation {
+            // The stamp of a file a whole-file read could not read is asked
+            // again as that read: asked as a `stat`, it would succeed, and
+            // never hold again with nothing changing. The read is what it
+            // rests on, so whether the stamp was racy then or is now does
+            // not enter into it.
+            Observation::Stamp(Ok(ReadStamp {
+                stamp: recorded,
+                read: StampedRead::Unreadable,
+            })) => {
+                let mut counts = self.counts.get();
+                counts.opens += 1;
+                self.counts.set(counts);
+                let now = self
+                    .files
+                    .disk()
+                    .read_stamped(&read.path, &read.observation);
+                return borzoi_msbuild::observed::same_unreadable(recorded, &now);
+            }
+            Observation::Stamp(Ok(ReadStamp {
+                stamp: recorded,
+                read: StampedRead::Bytes(digest),
+            })) => return self.stamp_holds(check, recorded, *digest),
+            // A read that found no file to stamp holds while a `stat` finds
+            // none, failing as it did.
+            Observation::Stamp(Err(recorded)) => {
+                self.count_stat();
+                return self.files.disk().file_stamp(&read.path).as_ref() == Err(recorded);
+            }
+            _ => {}
         }
         if let Observation::Text(recorded) = &read.observation {
             return self.files.text_answer(&read.path) == *recorded;
@@ -785,40 +890,49 @@ impl<D: Probe> ReadChecks<D> {
         Some(answer)
     }
 
-    /// Whether the file a racy stamp `recorded` was taken of still holds the
-    /// bytes the read that took it saw (git's rule for a racy index entry):
-    /// never, when the stamp carries no digest of them; otherwise, by a
-    /// stamp of the file confirmed so earlier (a `stat`), or by reading the
-    /// file again (an open). A read that finds them, under a stamp no longer
-    /// racy, leaves that stamp to confirm the next check by: a write after
-    /// it moves it.
-    fn racy_stamp_holds(&self, check: &Check, recorded: &FileStamp) -> bool {
-        let Some(digest) = recorded.digest else {
+    /// Whether the file a whole-file read took the stamp `recorded` of, the
+    /// bytes of which hash to `digest`, is still where its path leads, with
+    /// those bytes (see the module docs): a `stat` finds its device and
+    /// inode, and the stamp standing for its bytes, unless that stamp is in
+    /// doubt (racy, or, on [`Basis::Content`], with a watch event since it
+    /// was known); a stamp in doubt is confirmed by reading the file (git's
+    /// rule for a racy index entry), whose stamp before the read then stands
+    /// for the bytes as of now. A stamp not in doubt that has moved fails,
+    /// with no read: its file changed.
+    fn stamp_holds(&self, check: &Check, recorded: &FileStamp, digest: u128) -> bool {
+        let path = &check.shared.read.path;
+        let standing = check
+            .shared
+            .standing
+            .get()
+            .expect("a check of a whole-file read's stamp knows a stamp standing for it");
+        self.count_stat();
+        let Ok(now) = self.files.disk().file_stamp(path) else {
             return false;
         };
-        let path = &check.shared.read.path;
-        if let Some(confirmed) = check.shared.confirmed.get() {
-            self.count_stat();
-            let now = self
-                .files
-                .disk()
-                .answer(path, &check.shared.read.observation);
-            if now == Observation::Stamp(Ok(confirmed)) {
-                return true;
-            }
-            check.shared.confirmed.set(None);
+        if now.id() != recorded.id() {
+            return false;
+        }
+        let in_doubt = standing.stamp.racy
+            || match check.basis {
+                Basis::Content => self.epoch() > standing.epoch,
+                Basis::Installed => false,
+            };
+        if !in_doubt {
+            return now == standing.stamp;
         }
         let mut counts = self.counts.get();
         counts.opens += 1;
         self.counts.set(counts);
         match self.files.disk().racy_content(path, digest) {
-            Some(now) => {
-                if !now.racy {
-                    check.shared.confirmed.set(Some(now));
-                }
+            Some(before) if before.id() == recorded.id() => {
+                check.shared.standing.set(Some(Standing {
+                    stamp: before,
+                    epoch: self.epoch(),
+                }));
                 true
             }
-            None => false,
+            _ => false,
         }
     }
 
@@ -858,7 +972,7 @@ impl<D: Probe> ReadChecks<D> {
                 taken,
                 hints: self.hints.get(),
             });
-        let check = self.check(&read);
+        let check = self.check(&read, self.epoch(), Basis::Content);
         // A witness the check already carries confirms this read as well
         // as the one just taken would, so only a new one replaces it.
         if witness.is_some() {
@@ -979,6 +1093,7 @@ impl<D: Probe> ReadChecks<D> {
             // (and no fact, so it never reaches here).
             Observation::Text(_)
             | Observation::Stamp(_)
+            | Observation::Identity(_)
             | Observation::Prefix { .. }
             | Observation::Hostfxr { .. } => None,
         }
@@ -1171,11 +1286,14 @@ impl<D: Probe> ReadChecks<D> {
         let mut counts = self.counts.get();
         match read.observation {
             Observation::Text(_) | Observation::Prefix { .. } => counts.opens += 1,
-            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Stamp(_) => {
+            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Identity(_) => {
                 counts.stats += 1;
             }
             Observation::Listing(_) => counts.listings += 1,
             Observation::Canonical(_) => counts.canonicalizations += 1,
+            Observation::Stamp(_) => {
+                unreachable!("Self::holds confirms a whole-file read's stamp by Self::stamp_holds")
+            }
             Observation::Hostfxr { .. } => {
                 unreachable!("Self::holds asks a hostfxr answer through Self::hostfxr_answer")
             }

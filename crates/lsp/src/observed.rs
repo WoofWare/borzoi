@@ -299,6 +299,13 @@ impl crate::read_checks::Probe for HostDisk {
         borzoi_msbuild::observed::read_stamped_now(path)
     }
 
+    fn file_stamp(
+        &self,
+        path: &Path,
+    ) -> Result<borzoi_msbuild::observed::FileStamp, borzoi_msbuild::observed::Failure> {
+        borzoi_msbuild::observed::stamp_now(path)
+    }
+
     fn racy_content(
         &self,
         path: &Path,

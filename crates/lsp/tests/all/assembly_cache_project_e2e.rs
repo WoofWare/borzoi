@@ -124,7 +124,7 @@ fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
 /// the stamp). A racy DLL is read whatever the cache holds.
 fn assert_no_racy_stamp(dlls: &[PathBuf]) {
     for dll in dlls {
-        let stamp = borzoi_msbuild::observed::stamp(&Observer::new(), dll).unwrap();
+        let stamp = borzoi_msbuild::observed::stat(&Observer::new(), dll).unwrap();
         assert!(
             !stamp.racy,
             "precondition: {} changed within {STAMP_RACY_WINDOW:?}, where the cache is bypassed; rerun later",

@@ -109,13 +109,16 @@ fn refused_read() {
         panic!("one read: {reads:#?}")
     };
     assert_eq!(read.path, path);
-    let Observation::Stamp(Ok(stamp)) = read.observation else {
+    let Observation::Stamp(Ok(recorded)) = read.observation else {
         panic!("a stamp: {read:#?}")
     };
-    assert!(stamp.unreadable, "{stamp:?}");
-    assert_eq!((stamp.len, stamp.digest), (SIZE, None), "{stamp:?}");
+    assert_eq!(
+        (recorded.read, recorded.stamp.len),
+        (observed::StampedRead::Unreadable, SIZE),
+        "{recorded:?}"
+    );
     assert!(
-        observed::same_unreadable(&stamp, &asked_again),
+        observed::same_unreadable(&recorded.stamp, &asked_again),
         "asked again under the limit, the read was not the same: {asked_again:?}"
     );
     assert!(

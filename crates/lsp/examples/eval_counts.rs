@@ -690,6 +690,7 @@ fn main() {
         ("link_kind", |o| matches!(o, Observation::LinkKind(_))),
         ("listing", |o| matches!(o, Observation::Listing(_))),
         ("stamp", |o| matches!(o, Observation::Stamp(_))),
+        ("identity", |o| matches!(o, Observation::Identity(_))),
     ] {
         let of_kind: Vec<_> = others
             .iter()

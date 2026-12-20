@@ -49,8 +49,10 @@ pub fn one_query_per_read(reads: &ReadSet) -> ReadCounts {
     let mut counts = ReadCounts::default();
     for read in reads.reads() {
         match read.observation {
-            Observation::Text(_) | Observation::Prefix { .. } => counts.opens += 1,
-            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Stamp(_) => {
+            Observation::Text(_) | Observation::Prefix { .. } | Observation::Stamp(_) => {
+                counts.opens += 1;
+            }
+            Observation::Kind(_) | Observation::LinkKind(_) | Observation::Identity(_) => {
                 counts.stats += 1;
             }
             Observation::Listing(_) => counts.listings += 1,

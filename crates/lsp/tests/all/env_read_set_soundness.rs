@@ -45,7 +45,7 @@ use borzoi::semantic::SemanticState;
 use borzoi::vfs::Nanos;
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::observed::soundness::{Edit, Perturbation, Tally, Why, sweep_with};
-use borzoi_msbuild::observed::{Observation, ReadSet};
+use borzoi_msbuild::observed::{Observation, ReadSet, StampedRead};
 use proptest::prelude::*;
 use tempfile::TempDir;
 
@@ -859,7 +859,9 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
                 .reads()
                 .iter()
                 .all(|read| match &read.observation {
-                    Observation::Stamp(Ok(stamp)) if stamp.racy => stamp.digest.is_some(),
+                    Observation::Stamp(Ok(recorded)) if recorded.stamp.racy => {
+                        matches!(recorded.read, StampedRead::Bytes(_))
+                    }
                     _ => true,
                 }),
             "a racy DLL stamp carries no digest of what was read (cached: {cached})"
@@ -916,16 +918,16 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
                 .reads()
                 .iter()
                 .find_map(|read| match &read.observation {
-                    Observation::Stamp(Ok(stamp)) if read.path == pack_dll => Some(*stamp),
+                    Observation::Stamp(Ok(recorded)) if read.path == pack_dll => Some(*recorded),
                     _ => None,
                 })
                 .expect("the env stamps the pack's DLL");
             assert!(
-                pack_stamp.racy,
+                pack_stamp.stamp.racy,
                 "precondition: the rewrite left a racy stamp"
             );
             assert!(
-                pack_stamp.digest.is_some(),
+                matches!(pack_stamp.read, StampedRead::Bytes(_)),
                 "a racy DLL stamp a cache hit rests on carries no digest"
             );
         }
