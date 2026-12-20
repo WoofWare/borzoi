@@ -2073,6 +2073,67 @@ fn a_racy_stamp_through_a_link_retargeted_to_the_same_bytes_does_not_hold() {
     );
 }
 
+/// A narrowed witness through a symlink that is replaced in place, keeping
+/// its inode and times (a file system whose stamps do not move, reusing
+/// the freed inode), by one to another target, named by a spelling through
+/// another symlink: only the link's own identity matches the event. The
+/// directory holding it was looked a name up in on the way, so the
+/// narrowed witness no longer holds that directory's stamp, and its
+/// `lstat` of the link finds what it found.
+#[test]
+fn a_narrowed_witness_through_a_symlink_relinked_in_place_is_named_by_an_alias() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    model.borrow_mut().apply(&Op::ReuseInodes);
+    for op in base_tree() {
+        model.borrow_mut().apply(&op);
+    }
+    // `/w/c` moves to `/w/z` and becomes a symlink to it: `/w/c/a` is the
+    // symlink `/w/z/a`, to `/w/a`.
+    model.borrow_mut().apply(&Op::MoveAndLink(3));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let at = Path::new("/w/z/a/b");
+    let read = Read {
+        path: at.to_path_buf(),
+        observation: model
+            .borrow()
+            .answer(at, &Observation::Kind(Ok(EntryKind::File))),
+    };
+    assert_eq!(read.observation, Observation::Kind(Ok(EntryKind::Dir)));
+    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let check = checker.check(&read);
+    for _ in 0..3 {
+        model.borrow_mut().apply(&Op::Advance(10_000));
+        checker.begin_generation(Nanos(model.borrow().clock));
+        assert!(checker.holds(&check), "precondition");
+        checker.end_generation();
+    }
+    assert_eq!(check.wide(), Some(false), "precondition: narrowed");
+    let link = Path::new("/w/z/a");
+    let ino = |model: &Model| model.entries[link].ino;
+    let before = ino(&model.borrow());
+    model.borrow_mut().keeping_stamps(|model| {
+        model.remove(link);
+        model.create(link, Node::Link(PathBuf::from("/w/a/b")));
+    });
+    assert_eq!(
+        ino(&model.borrow()),
+        before,
+        "precondition: the inode reused"
+    );
+    assert_ne!(
+        model.borrow().answer(at, &read.observation),
+        read.observation,
+        "precondition: the answer moved"
+    );
+    checker.hint([Path::new("/w/c/a")]);
+    checker.begin_generation(Nanos(model.borrow().clock + 1));
+    assert!(
+        !checker.holds(&check),
+        "the witness held through the relinked symlink"
+    );
+    checker.end_generation();
+}
+
 /// A racy stamp with no digest of what was read never holds, in a
 /// generation or out of one, whatever the file now says: a same-size write
 /// within its tick leaves every field the same. The window is the `Vfs`'s.
