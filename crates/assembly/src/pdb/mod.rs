@@ -1017,8 +1017,9 @@ mod tests {
     /// a NUL and bytes after it, without a NUL, empty, of only a NUL, with
     /// a NUL inside it, not UTF-8 before or after its NUL, or of more than
     /// one byte per character, or such a record with `SizeOfData` cut at
-    /// each of its fields' ends and on each side of them, or set to 2^8 or
-    /// 2^16 + 16, or another magic.
+    /// each of its fields' ends and on each side of them, or set to 2^8, or
+    /// to 2^16 past its length (so a size cut to 16 bits reads the whole
+    /// record), or another magic.
     #[test]
     fn every_entry_data_matches_the_model() {
         let dir_rva = VA + 0x40;
@@ -1039,7 +1040,23 @@ mod tests {
             let n = r.len() as u32;
             records.push((r, n));
         }
-        for size in [0, 3, 4, 5, 19, 20, 21, 23, 24, 25, 28, 29, 0x100, 0x1_0010] {
+        let past_16_bits = 0x1_0000 + full.len() as u32;
+        for size in [
+            0,
+            3,
+            4,
+            5,
+            19,
+            20,
+            21,
+            23,
+            24,
+            25,
+            28,
+            29,
+            0x100,
+            past_16_bits,
+        ] {
             records.push((full.clone(), size));
         }
         for magic in [b"NB10", b"rsds", b"RSDT", b"SDS\0", b"XSDS"] {
@@ -1148,7 +1165,7 @@ mod tests {
                 }
             }
         }
-        // Every record but the 2^16 + 16-byte one takes all twelve places.
+        // Every record but the one past 16 bits takes all twelve places.
         assert_eq!(cases, 4 * 2 * 5 * (26 * 12 + 7));
     }
 
