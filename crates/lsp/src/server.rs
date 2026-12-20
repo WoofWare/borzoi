@@ -468,8 +468,10 @@ impl State {
     /// Stage 7), so an event is a **hint**, not an invalidation: whatever its
     /// class, each path it names is asked again by the next read that
     /// depends on it, whatever its stamp says ([`Vfs::hint`],
-    /// [`Workspace::hint`]), and an env that read the stamp of a DLL it
-    /// names is dropped, since a stamp cannot be asked again
+    /// [`Workspace::hint`]); every whole-file read's stamp outside the
+    /// installed contents, whatever path it names, is confirmed by the
+    /// file's bytes ([`crate::read_checks`]); and an env that read the stamp
+    /// of a DLL it names is dropped at once
     /// ([`crate::semantic::SemanticState::hint_assembly_paths`]). What is left
     /// here is what the event owes the client, and the inputs nothing records:
     ///
@@ -2344,6 +2346,7 @@ pub(crate) fn grouped_for_uri_linked(
         }
         Some("fsproj") => {
             let path: PathBuf = uri.to_file_path().ok()?;
+            let began = workspace.reads_begin();
             let build_properties = workspace.build_properties();
             let buffer = fsproj_diagnostics::buffer_diagnostics(
                 text,
@@ -2391,7 +2394,7 @@ pub(crate) fn grouped_for_uri_linked(
                 }
                 diagnostics.extend(graph_diagnostics);
             }
-            let reads = workspace.buffer_reads(&reads.finish().0, buffer.discovery.as_ref());
+            let reads = workspace.buffer_reads(&reads.finish().0, buffer.discovery.as_ref(), began);
             Some(Diagnosed {
                 groups: vec![FileDiagnostics {
                     file: None,

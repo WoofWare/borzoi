@@ -382,7 +382,9 @@ impl Model {
         let at = |follow: bool| self.resolve(path, follow).map_err(failure);
         match query {
             Observation::Text(_) => unreachable!("whole-file reads go through the DiskCache"),
-            Observation::Stamp(_) => unreachable!("an evaluation records no stamps"),
+            Observation::Stamp(_) | Observation::Identity(_) => {
+                unreachable!("an evaluation records no stamps")
+            }
             Observation::Prefix { .. } => unreachable!("the model's evaluations read no prefixes"),
             Observation::Hostfxr { .. } => unreachable!("a checker asks hostfxr, never the disk"),
             Observation::Kind(_) => {
@@ -461,6 +463,10 @@ fn spelt_as_a_directory(path: &Path) -> bool {
 }
 
 impl Probe for Rc<RefCell<Model>> {
+    fn file_stamp(&self, _path: &Path) -> Result<FileStamp, Failure> {
+        unreachable!("the model's evaluations record no stamps")
+    }
+
     fn canonical_spells_as_asked(&self) -> bool {
         self.borrow().canonical_spells_as_asked
     }
@@ -945,7 +951,7 @@ fn recorded(model: &Model, checker: &ReadChecks<Rc<RefCell<Model>>>) -> Vec<Chec
                 let path = PathBuf::from(p);
                 let observation = model.answer(&path, query);
                 let read = Read { path, observation };
-                let check = checker.check(&read);
+                let check = checker.check(&read, checker.epoch(), Basis::Content);
                 assert_eq!(check.read(), &read, "a check of another read");
                 check
             })
@@ -1227,7 +1233,8 @@ fn a_listing_with_a_failed_entry_is_asked_every_time() {
 /// holds the bytes that read saw, in a generation or out of one, and not
 /// once a same-size rewrite within the window changes them. Once a read that
 /// finds them takes a stamp no longer racy, that stamp confirms the check
-/// by a `stat`, with no read, until a write moves it.
+/// by a `stat`, with no read, until a write moves it, which fails it with no
+/// read, or a watch event puts it in doubt, which reads the file again.
 #[test]
 fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     let tmp = tempfile::TempDir::new().unwrap();
@@ -1265,8 +1272,14 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     std::fs::write(&path, b"wxyz").unwrap();
     checker.begin_generation(Nanos(i128::MAX / 2 + 3));
     assert!(!checker.holds(&check), "a rewrite left it standing");
-    checker.end_generation();
+    let moved = checker.end_generation();
+    assert_eq!(
+        moved.opens, 0,
+        "a moved stamp with no event since fails without a read"
+    );
+    // An event puts the stamp in doubt, and the file is read.
     std::fs::write(&path, b"abcd").unwrap();
+    checker.hint([tmp.path().join("elsewhere").as_path()]);
     checker.begin_generation(Nanos(i128::MAX / 2 + 4));
     assert!(
         checker.holds(&check),
@@ -1310,7 +1323,10 @@ fn a_failed_whole_file_read_holds_while_it_keeps_failing_on_the_host() {
     }
     let read = observer.finish().0.reads()[0].clone();
     assert!(
-        matches!(&read.observation, Observation::Stamp(Ok(stamp)) if stamp.unreadable),
+        matches!(
+            &read.observation,
+            Observation::Stamp(Ok(recorded)) if recorded.read == StampedRead::Unreadable
+        ),
         "precondition: {read:?}"
     );
     assert!(read.still_holds(), "an unchanged failed read was stale");
@@ -1357,36 +1373,27 @@ fn a_failed_whole_file_read_holds_while_it_keeps_failing_on_the_host() {
     checker.end_generation();
 }
 
-/// A racy stamp with no digest of what was read never holds, in a
-/// generation or out of one, whatever the file now says: a same-size write
-/// within its tick leaves every field the same. The window is the `Vfs`'s.
+/// A racy stamp is no fact: a same-size write within its tick leaves every
+/// field the same. The window is the `Vfs`'s.
 #[test]
-fn a_racy_stamp_never_holds() {
+fn a_racy_stamp_is_no_fact() {
     assert_eq!(
         borzoi_msbuild::observed::STAMP_RACY_WINDOW,
         crate::vfs::RACY_WINDOW
     );
-    let model = Rc::new(RefCell::new(Model::new(1)));
-    let stamp = borzoi_msbuild::observed::FileStamp {
+    let stamp = FileStamp {
         dev: 1,
         ino: 1,
         len: 3,
         mtime_ns: 0,
         ctime_ns: Some(0),
         racy: true,
-        digest: None,
-        unreadable: false,
     };
-    let check = Check::new(Read {
-        path: path(0),
-        observation: Observation::Stamp(Ok(stamp)),
-    });
-    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
-    assert!(!checker.holds(&check));
-    checker.begin_generation(Nanos(model.borrow().clock));
-    assert!(!checker.holds(&check));
-    checker.end_generation();
-    assert!(!crate::read_checks::a_fact(&check.read().observation));
+    let observation = Observation::Stamp(Ok(ReadStamp {
+        stamp,
+        read: StampedRead::Bytes(0),
+    }));
+    assert!(!crate::read_checks::a_fact(&observation));
 }
 
 /// A witness must say what the disk held when its query was asked, which is

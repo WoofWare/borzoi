@@ -277,8 +277,6 @@ impl Fs {
                 mtime_ns: inode.mtime,
                 ctime_ns: None,
                 racy: true,
-                digest: None,
-                unreadable: false,
             };
         }
         FileStamp {
@@ -288,8 +286,6 @@ impl Fs {
             mtime_ns: inode.mtime,
             ctime_ns: Some(inode.ctime),
             racy: self.clock - inode.mtime < WINDOW || self.clock - inode.ctime < WINDOW,
-            digest: None,
-            unreadable: false,
         }
     }
 
@@ -444,32 +440,21 @@ impl Fs {
 /// The observation a whole-file read records, given the stamp the open
 /// file had and the bytes read, or the failure.
 fn whole_file_read(read: Result<(FileStamp, &[u8]), Failure>) -> Observation {
-    Observation::Stamp(read.map(|(stamp, bytes)| FileStamp {
-        digest: stamp.racy.then(|| bytes_digest(bytes)),
-        ..stamp
+    Observation::Stamp(read.map(|(stamp, bytes)| ReadStamp {
+        stamp,
+        read: StampedRead::Bytes(bytes_digest(bytes)),
     }))
 }
 
 /// The observation a `stat` for a file's identity records.
 fn identity_read(stat: Result<FileStamp, Failure>) -> Observation {
-    Observation::Stamp(stat)
-}
-
-/// What a check rests on, as its issuer knows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Basis {
-    /// A read confirmed by its own content.
-    Confirmed,
-    /// A read of installed contents, trusted to keep its bytes in place
-    /// (`Evaluation::checks_and_exempt`'s exempt reads).
-    Installed,
+    Observation::Identity(stat.map(|stamp| stamp.id()))
 }
 
 /// The check of `read` its issuer takes, as a read taken when `epoch`
 /// events, or more, had reached the checker.
 fn issue<D: Probe>(checker: &ReadChecks<D>, read: &Read, epoch: u64, basis: Basis) -> Check {
-    let _ = (epoch, basis);
-    checker.check(read)
+    checker.check(read, Epoch(epoch), basis)
 }
 
 /// How many watch events have reached the checker.
@@ -520,9 +505,16 @@ impl Probe for Rc<RefCell<Fs>> {
 
     fn answer(&self, path: &Path, query: &Observation) -> Observation {
         match query {
-            Observation::Stamp(_) => self.borrow().identity(bytes_of(path)),
-            _ => unreachable!("the model records stamps alone: {query:?}"),
+            Observation::Identity(_) => self.borrow().identity(bytes_of(path)),
+            _ => unreachable!("a checker asks a whole-file read's stamp by its parts: {query:?}"),
         }
+    }
+
+    fn file_stamp(&self, path: &Path) -> Result<FileStamp, Failure> {
+        let fs = self.borrow();
+        fs.resolve(bytes_of(path))
+            .map(|serial| fs.file_stamp(serial))
+            .map_err(failure)
     }
 
     fn racy_content(&self, path: &Path, digest: u128) -> Option<FileStamp> {
@@ -634,7 +626,7 @@ const HOLDERS: usize = 4;
 
 fn step() -> impl Strategy<Value = Step> {
     let kind = prop_oneof![
-        3 => Just(Kind::Bytes(Basis::Confirmed)),
+        3 => Just(Kind::Bytes(Basis::Content)),
         1 => Just(Kind::Bytes(Basis::Installed)),
         1 => Just(Kind::Identity),
     ];
@@ -757,7 +749,7 @@ fn run(
                 };
                 let basis = match kind {
                     Kind::Bytes(basis) => *basis,
-                    Kind::Identity => Basis::Confirmed,
+                    Kind::Identity => Basis::Content,
                 };
                 holders[*holder] = Some(Holder {
                     check: issue(&checker, &read, epoch, basis),
@@ -817,7 +809,7 @@ fn run(
                         _ => false,
                     };
                     let excused = match holder.kind {
-                        Kind::Bytes(Basis::Confirmed) => model.pending,
+                        Kind::Bytes(Basis::Content) => model.pending,
                         // Installed contents keep their bytes in place: a
                         // change to them by stealth is outside the claim.
                         Kind::Bytes(Basis::Installed) => matches!(
@@ -844,7 +836,7 @@ fn run(
                     }
                     let in_doubt = events > holder.last.0;
                     let may_open = match holder.kind {
-                        Kind::Bytes(Basis::Confirmed) => in_doubt || holder.last.1,
+                        Kind::Bytes(Basis::Content) => in_doubt || holder.last.1,
                         Kind::Bytes(Basis::Installed) => holder.last.1,
                         Kind::Identity => false,
                     };
@@ -877,7 +869,7 @@ fn run(
                         }
                     } else {
                         match holder.kind {
-                            Kind::Bytes(Basis::Confirmed) if in_doubt => {
+                            Kind::Bytes(Basis::Content) if in_doubt => {
                                 reached.held_after_event += 1;
                             }
                             Kind::Bytes(Basis::Installed) if in_doubt => {
@@ -1029,8 +1021,8 @@ fn stealth(fs: &Rc<RefCell<Fs>>, path: &[u8], byte: u8) {
 #[test]
 fn a_stealthy_change_fails_a_stamp_after_an_unrelated_event() {
     let (fs, mut checker) = settled();
-    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Confirmed));
-    let check = issue(&checker, &read, hints(&checker), Basis::Confirmed);
+    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     stealth(&fs, b"/w/b", b'z');
     checker.hint([Path::new("/elsewhere")]);
@@ -1045,9 +1037,9 @@ fn a_stealthy_change_fails_a_stamp_after_an_unrelated_event() {
 fn a_racy_stamp_through_a_link_retargeted_to_the_same_bytes_does_not_hold() {
     let (fs, mut checker) = settled();
     fs.borrow_mut().apply(&Op::Write(0, b'q'));
-    let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Confirmed));
+    let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Content));
     assert!(read.observation.is_racy_stamp(), "precondition: {read:?}");
-    let check = issue(&checker, &read, hints(&checker), Basis::Confirmed);
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
     // `/w/l` now leads to `/w/b`, which holds the bytes `/w/a` does.
     fs.borrow_mut().apply(&Op::Write(1, b'q'));
     fs.borrow_mut()
@@ -1067,8 +1059,8 @@ fn a_racy_stamp_through_a_link_retargeted_to_the_same_bytes_does_not_hold() {
 #[test]
 fn a_stamp_through_a_link_gone_and_back_does_not_hold_over_new_bytes() {
     let (fs, mut checker) = settled();
-    let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Confirmed));
-    let check = issue(&checker, &read, hints(&checker), Basis::Confirmed);
+    let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Content));
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
     assert!(confirm(&fs, &mut checker, &check).0, "precondition");
     fs.borrow_mut().apply(&Op::Remove(2));
     stealth(&fs, b"/w/a", b'z');
@@ -1084,11 +1076,11 @@ fn a_stamp_through_a_link_gone_and_back_does_not_hold_over_new_bytes() {
 fn a_stamp_whose_link_moved_before_its_check_does_not_hold_over_new_bytes() {
     let (fs, mut checker) = settled();
     let epoch = hints(&checker);
-    let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Confirmed));
+    let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Content));
     fs.borrow_mut()
         .names
         .insert(b"/w/l".to_vec(), Name::Link(b"b".to_vec()));
-    let check = issue(&checker, &read, epoch, Basis::Confirmed);
+    let check = issue(&checker, &read, epoch, Basis::Content);
     fs.borrow_mut()
         .names
         .insert(b"/w/l".to_vec(), Name::Link(b"a".to_vec()));
@@ -1102,8 +1094,8 @@ fn a_stamp_whose_link_moved_before_its_check_does_not_hold_over_new_bytes() {
 #[test]
 fn a_stamp_does_not_hold_over_new_bytes_named_while_its_directory_was_away() {
     let (fs, mut checker) = settled();
-    let read = read_now(&fs, b"/w/d/x", Kind::Bytes(Basis::Confirmed));
-    let check = issue(&checker, &read, hints(&checker), Basis::Confirmed);
+    let read = read_now(&fs, b"/w/d/x", Kind::Bytes(Basis::Content));
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
     assert!(confirm(&fs, &mut checker, &check).0, "precondition");
     stealth(&fs, b"/w/d/x", b'z');
     fs.borrow_mut().apply(&Op::Rename(3, 5));
@@ -1119,10 +1111,10 @@ fn a_stamp_does_not_hold_over_new_bytes_named_while_its_directory_was_away() {
 fn an_event_between_a_read_and_its_check_puts_the_check_in_doubt() {
     let (fs, mut checker) = settled();
     let epoch = hints(&checker);
-    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Confirmed));
+    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     stealth(&fs, b"/w/b", b'z');
     checker.hint([Path::new("/elsewhere")]);
-    let check = issue(&checker, &read, epoch, Basis::Confirmed);
+    let check = issue(&checker, &read, epoch, Basis::Content);
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
@@ -1132,8 +1124,8 @@ fn an_event_between_a_read_and_its_check_puts_the_check_in_doubt() {
 #[test]
 fn a_stamp_confirmed_by_its_bytes_opens_nothing_until_the_next_event() {
     let (fs, mut checker) = settled();
-    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Confirmed));
-    let check = issue(&checker, &read, hints(&checker), Basis::Confirmed);
+    let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
     checker.hint([Path::new("/elsewhere")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
@@ -1160,12 +1152,13 @@ fn an_identity_holds_across_events_while_its_file_does() {
     let (fs, mut checker) = settled();
     fs.borrow_mut().apply(&Op::Touch(0));
     let read = read_now(&fs, b"/w/l", Kind::Identity);
-    let check = issue(&checker, &read, hints(&checker), Basis::Confirmed);
+    let check = issue(&checker, &read, hints(&checker), Basis::Content);
     checker.hint([Path::new("/w/a")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     fs.borrow_mut().apply(&Op::Write(0, b'q'));
     checker.hint([Path::new("/w/a")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
-    fs.borrow_mut().apply(&Op::Recreate(0));
+    // `/w/l` retargeted to another file.
+    fs.borrow_mut().apply(&Op::Symlink(2, 2));
     assert!(!confirm(&fs, &mut checker, &check).0);
 }

@@ -5,3 +5,6 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 33fc11d918b5415e9f07b0c9d95eb9505ecd1398a2224b0b18f4e3df94a382b3 # shrinks to granularity = 1, no_identity = false, steps = [Read { path: 0, holder: 0, kind: Bytes(Confirmed), lag: 0, between: [Write(0, 0)] }, Read { path: 0, holder: 0, kind: Identity, lag: 0, between: [] }, Generation]
+cc 8271da6311f79f0fa3b67d5377702a891820cd81f78fd70cd7f1acd1acee5c81 # shrinks to granularity = 1, no_identity = false, steps = [Read { path: 3, holder: 0, kind: Bytes(Content), lag: 0, between: [] }, Change(Stealth(4, 0)), Change(Hint(0)), Generation]
+cc 09565f5f8c41a47311b5850a9b4e2b0a07df11579055f5ee95bfc56b25131b68 # shrinks to granularity = 1, no_identity = false, steps = [Read { path: 0, holder: 0, kind: Bytes(Installed), lag: 0, between: [Hint(0)] }, Generation]
+cc cefd45fbc1cfc502fd9ee5e229a5450abfe3461aaeb1a22ccc91140c10714732 # shrinks to granularity = 1, no_identity = false, steps = [Change(Write(7, 0)), Read { path: 5, holder: 0, kind: Bytes(Content), lag: 0, between: [] }, Change(Rename(1, 0)), Change(Recreate(7)), Generation]

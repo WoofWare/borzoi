@@ -5053,6 +5053,100 @@ tests):
 | a `.` or `..` held only while wide | `a_directory_a_dot_is_looked_up_in_is_witnessed` |
 | a hint matching only the path it names, not those below | `the_generator_reaches_witnessed_and_moved_checks` |
 
+### Follow-up: a whole-file read's stamp rests on its bytes after any event
+
+**Dependencies**: Stage 6b's digest rule.
+
+A whole-file read (a DLL's bytes) is recorded as the file's stamp, and was
+confirmed by a `stat` once the stamp was no longer racy: a check held while
+the stamp did. On a file system whose stamps do not move (D1's "not
+covered") a same-size rewrite keeps the stamp, so the check held over bytes
+the read never saw. Such a file is covered by its watch event, but the
+event names whatever path the watcher saw, not necessarily the one the read
+was spelt as (a symlink, a hard link, a directory renamed away and back),
+so matching the event's path to the stamp cannot cover it.
+
+**The rule.** Every whole-file read records a digest of the bytes it read
+(`StampedRead::Bytes`); one that could not read the file records that
+(`StampedRead::Unreadable`). A check of it is handed out with an *epoch*,
+the count of watch events that had reached the checker before the read
+began, and holds in a generation only if:
+
+- the file its path leads to has the recorded device and inode, and
+- either no watch event has reached the checker since the epoch and its
+  stamp is the one recorded, or its bytes hash to the recorded digest.
+
+A stamp *in doubt* (any event since its epoch, or racy) is confirmed by
+reading the file; a confirmed digest stands for the stamp then taken, at the
+checker's current count, shared by every check of the read. So a generation
+with no event since a stamp's last confirmation opens nothing for it. An
+event, whatever path it names, puts every such stamp in doubt. No path is
+matched and no walk is held: the device and inode are the only identity
+rule, and an event is the only trigger.
+
+**Installed contents are excepted.** A stamp of a file inside a trusted
+version directory (`Evaluation::checks_and_exempt`, D3's install-content
+axiom) is checked on `Basis::Installed`: an event puts it in no doubt, and
+it is confirmed by a `stat` after any event, as before. Only a racy one is
+read. On the WoofWare.Incremental measurement every one of the 157 DLL
+stamps is installed, so the rule costs that project nothing.
+
+**An identity is not a stamp.** SDK discovery records the identity of the
+`dotnet` host it resolves (`observed::identity`), which has no bytes to
+confirm it by. It is its own observation (`Observation::Identity`), held
+while a `stat` finds that device and inode, across any event. A bytes-stamp
+cannot be recorded without its digest.
+
+**The assembly cache keeps the digest.** A projection served from the
+on-disk cache stands for the read that computed it, so the entry stores
+that read's digest (schema 4), and a hit records a stamp carrying it
+(`observed::record_cached_read`), taken before the cache is asked.
+
+**The epoch is taken before the reads.** `Workspace::reads_begin` returns the
+generation's time and the count of events together, read before an
+evaluation, an env's resolution or a `.fsproj` buffer's diagnostics begin;
+`ReadChecks::check` asserts that the epoch it is given is no later than
+the current count. An event after it puts the read's check in doubt at
+once, whether it arrived during the read or after.
+
+**Cost.** The first generation after an event reads each whole-file read
+outside the installed contents once (a project-reference output DLL, say),
+where it `stat`ed it; the generations after it, with no event, `stat` it
+as before. An installed one costs what it did.
+
+**The guarantee.** A check of a whole-file read outside the installed
+contents holds only if its path leads to the file read, and that file holds
+the bytes read or no watch event has reached the checker since the stamp
+was last confirmed against them. Installed contents keep D3's axiom.
+
+Oracle:
+
+- `read_checks::content_tests::a_stamp_check_is_sound_exact_and_cheap`: a
+  model file system and an adversary that may rewrite a file keeping its
+  stamp, owing only some watch event, on any path, possibly late. Between a
+  read and its check, and between generations: renames, symlinks made and
+  retargeted, hard links, removals and files made again (an inode number
+  reused), directories made unsearchable; relative and non-UTF-8 paths; a
+  volume that reports no identity. Graded: a check that holds is right
+  (soundness), a check fails only where something it recorded moved (no
+  rebuild loop), and a check opens nothing in a generation with no event
+  since its last confirmation, and an installed one nothing unless racy
+  (cost). `the_generator_reaches_every_dimension` asks for each.
+- The review's repros, as unit tests: a stealthy change after an unrelated
+  event, a racy stamp through a link retargeted to the same bytes, a link
+  gone and back, a link moved before the check, a directory away while new
+  bytes were named, an event between a read and its check, the cost of a
+  confirmed stamp, an installed stamp after an event, an identity across
+  events.
+- `workspace::tests::an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp`:
+  a project-reference output DLL and a reference-pack DLL read through the
+  workspace's partition; after an unrelated event, the installed one holds
+  opening nothing and the built one, its recorded digest forged, fails on
+  its one read.
+- `assembly_cache_project_e2e`: a warm build served from the cache records
+  the same reads as a cold one.
+
+
 ## Non-goals
 
 - **Semantic diagnostics.** The server publishes syntactic diagnostics only.
