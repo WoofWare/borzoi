@@ -1578,17 +1578,18 @@ impl Workspace {
         );
         let checker = &self.checker;
         let reads = reads.reads();
-        // The commit markers' stamps are the env's to pay for, not the
-        // evaluations'.
+        // The commit markers' stamps, and the walks that name the stamps
+        // its checks hold ([`ReadChecks::check`]), are the env's to pay
+        // for, not the evaluations'.
         let before = checker.counts_so_far();
         let partition = partition_reads(reads, &immutable, |version| {
             nuget_committed_before(checker, version, started)
         });
+        let (checks, exempt) = partition.checks(checker);
         if checker.generation().is_some() {
             let spent = minus(checker.counts_so_far(), before);
             self.env_counts.set(self.env_counts.get() + spent);
         }
-        let (checks, exempt) = partition.checks(checker);
         EnvChecks {
             checker: checker.id(),
             exempt,
@@ -5648,6 +5649,31 @@ mod tests {
             !checks.named_by(&tmp.path().join("New.dll")),
             "an entry of a directory the env listed"
         );
+    }
+
+    /// What confirming an env's reads costs is the env's, handing its checks
+    /// out included: the walk that names each stamp it holds
+    /// ([`ReadChecks::check`]) is charged to the env, and nothing to the
+    /// evaluations, which this generation does not touch.
+    #[test]
+    fn an_env_pays_for_the_walks_that_name_its_stamps() {
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("Lib.dll");
+        write_file(&dll, "not an assembly");
+        let observer = Observer::new();
+        msbuild_observed::stamp(&observer, &dll).unwrap();
+        let (reads, _) = observer.finish();
+        let mut ws = Workspace::default();
+        ws.begin_generation(Nanos(i128::MAX / 2));
+        let project = ProjectId::new(&tmp.path().join("Lib.fsproj"));
+        let _checks = ws.env_checks(&project, None, &[], &reads, None);
+        let counts = ws.end_generation();
+        assert_eq!(
+            counts.evaluations.validation,
+            ReadCounts::default(),
+            "{counts:?}"
+        );
+        assert!(counts.envs.stats > 0, "{counts:?}");
     }
 
     /// A watch event names a path whose directory's stamp may not have moved
