@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, Served};
+use crate::assembly_cache::AssemblyCache;
 use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
@@ -4906,14 +4906,13 @@ pub fn build_env_from_dll_paths<'a>(
     (env, kept)
 }
 
-/// [`enumerate_dll_type_defs`] through the on-disk cache: a hit returns the
-/// stored projection (skipping the read+parse+project); a miss computes it and
-/// (best-effort) stores the result for the next warm start. A disabled cache
-/// (the default) always misses and never writes, so this is exactly
-/// [`enumerate_dll_type_defs`] plus an off-by-default fast path. The cached value
-/// is identical to a fresh computation, so the env is byte-identical either way.
-/// [`AssemblyCache::get_or_populate`] brackets the read+parse with a `stat` so a
-/// DLL overwritten mid-compute is never persisted with mismatched metadata.
+/// Read one referenced DLL ([`read_dll`], which records the read with its
+/// digest) and enumerate its type definitions ([`project_dll`]) through the
+/// on-disk cache: a hit for those bytes returns the stored projection,
+/// skipping the parse+project; a miss computes it and (best-effort) stores the
+/// result for the next warm start. A disabled cache always misses and never
+/// writes. The cached value is identical to a fresh computation for the same
+/// bytes, so the env and the reads recorded are byte-identical either way.
 ///
 /// Only a *projection* is cached, so a cache hit is always a success and the
 /// [`SkipCause`] is only ever produced by a live computation.
@@ -4922,71 +4921,51 @@ fn enumerate_dll_type_defs_cached(
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    // A cache hit stands for the bytes the read that computed it saw, as of
-    // this stamp, taken before the cache is asked: the hit is the projection
-    // of the DLL at the stamp the cache checks, and a write after this one
-    // moves the stamp recorded. It is recorded as that read, with the digest
-    // the entry kept. A miss reads the DLL, and records its own stamp and
-    // digest; the stamp taken here was a `stat` all the same.
-    let stamp = match msbuild_observed::stat(observer, path) {
-        Ok(stamp) if !stamp.racy => stamp,
-        // A racy stamp speaks for the DLL only when it was taken, so the
-        // cache's check, by size and modification time, cannot rest on it:
-        // read the DLL.
-        _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
-    };
+    let (bytes, digest) = read_dll(path, observer)?;
     let mut cause = None;
-    let served = cache.get_or_populate(path, || match enumerate_dll_type_defs(path, observer) {
-        Ok(computed) => Some(computed),
+    let served = cache.get_or_populate(path, digest, || match project_dll(path, &bytes) {
+        Ok(projection) => Some(projection),
         Err(why) => {
             cause = Some(why);
             None
         }
     });
-    match served {
-        Some(Served::Cached { value, digest }) => {
-            msbuild_observed::record_cached_read(observer, path, stamp, digest);
-            Ok(value)
-        }
-        Some(Served::Computed(value)) => Ok(value),
-        // A miss runs the closure, which sets `cause` on every failing path; a
-        // hit returns `Some`. So `None` here implies the closure ran and failed.
-        None => Err(cause.expect("a cache miss runs the computation")),
-    }
+    // A miss runs the closure, which sets `cause` on every failing path; a hit
+    // returns `Some`. So `None` here implies the closure ran and failed.
+    served.ok_or_else(|| cause.expect("a cache miss runs the computation"))
 }
 
-/// Read, parse, and enumerate the type definitions of one referenced DLL,
-/// with the digest of the bytes read.
-/// Errs — with a logged warning — on *any* failure (unreadable file,
-/// unparseable PE, an `enumerate_type_defs` error, or a reader panic at either
-/// stage) so the caller skips just this DLL and keeps the others. Never
-/// propagates an error or a panic into the env build.
-///
-/// The [`SkipCause`] separates the one refusal that is a fact about the *input*
-/// — the file is not a managed assembly — from every refusal that is a fact
-/// about *this reader*. Only the latter leaves anything unknown.
+/// Read, parse, and enumerate the type definitions of one referenced DLL.
+#[cfg(test)]
 fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
-) -> Result<(ReferencedAssemblyProjection, u128), SkipCause> {
-    let (bytes, digest) = match msbuild_observed::read_stamped_digest(observer, path) {
-        Ok(read) => read,
-        Err(err) => {
-            tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
-            return Err(SkipCause::UnknownIdentity);
-        }
-    };
+) -> Result<ReferencedAssemblyProjection, SkipCause> {
+    let (bytes, _) = read_dll(path, observer)?;
+    project_dll(path, &bytes)
+}
+
+/// The bytes of the DLL at `path`, and their digest, read through
+/// `observer`, which records the read.
+fn read_dll(path: &Path, observer: &Observer) -> Result<(Vec<u8>, u128), SkipCause> {
+    msbuild_observed::read_stamped_digest(observer, path).map_err(|err| {
+        tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
+        SkipCause::UnknownIdentity
+    })
+}
+
+/// Parse and enumerate the type definitions of the DLL at `path`, whose
+/// bytes are `bytes`.
+fn project_dll(path: &Path, bytes: &[u8]) -> Result<ReferencedAssemblyProjection, SkipCause> {
     // `parse` drives the owned ECMA-335 reader over arbitrary
     // external bytes; a malformed-enough DLL (corrupt package cache, native
     // image, truncated download) can make it panic on an out-of-range table
     // index rather than return `Err`, so it runs panic-safely — the same
     // policy the CST parser path uses (see [`crate::cst_panic_safe`]).
-    let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(&bytes))
+    let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(bytes))
         .ok_or(SkipCause::UnknownIdentity)?;
     match parsed {
-        Ok(view) => enumerate_view_catching(path, &view)
-            .map(|projection| (projection, digest))
-            .ok_or(SkipCause::UnknownIdentity),
+        Ok(view) => enumerate_view_catching(path, &view).ok_or(SkipCause::UnknownIdentity),
         // Not an assembly at all: logged at `debug`, not `warn`, because native
         // files ride along in NuGet packages routinely and nothing is lost.
         Err(ImportError::NotAManagedAssembly) => {
@@ -10106,6 +10085,88 @@ mod tests {
         assert!(
             !same_env,
             "past the cap after an inference the env is rebuilt"
+        );
+    }
+
+    /// An assembly-cache entry is served only for the bytes it was computed
+    /// from: a DLL rewritten with other bytes of the same size, its
+    /// modification time put back (as an extraction that keeps an archive's
+    /// times does), and read again once its stamp has settled, is
+    /// projected afresh, and its read records the digest of the bytes now
+    /// there. (Review finding F1 of round 1.)
+    #[test]
+    fn the_assembly_cache_serves_an_entry_only_for_the_bytes_it_was_computed_from() {
+        let Some(installed) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) else {
+            panic!("DOTNET_ROOT unset: run under `nix develop`");
+        };
+        let packs = installed.join("packs/Microsoft.NETCore.App.Ref");
+        let runtime = crate::observed::host_fs::read_dir(&packs)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path().join("ref/net10.0/System.Runtime.dll"))
+            .find(|dll| dll.host_exists())
+            .expect("a net10.0 System.Runtime.dll in an installed ref pack");
+        let bytes = crate::observed::host_fs::read(&runtime).unwrap();
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("Lib.dll");
+        fs::write(&dll, &bytes).unwrap();
+        let cache = AssemblyCache::at(tmp.path().join("cache"));
+        let settle = || {
+            std::thread::sleep(
+                borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+            );
+        };
+        let names = |projection: &ReferencedAssemblyProjection| {
+            projection
+                .entities
+                .iter()
+                .map(|entity| format!("{entity:?}"))
+                .collect::<Vec<_>>()
+        };
+        settle();
+        enumerate_dll_type_defs_cached(&cache, &dll, &Observer::new()).unwrap();
+
+        // `IDisposable` renamed `JDisposable`, in place.
+        let at = bytes
+            .windows(13)
+            .position(|window| window == b"\0IDisposable\0")
+            .expect("System.Runtime names IDisposable")
+            + 1;
+        let mut renamed = bytes.clone();
+        renamed[at] = b'J';
+        let mtime = crate::observed::host_fs::metadata(&dll)
+            .unwrap()
+            .modified()
+            .unwrap();
+        fs::write(&dll, &renamed).unwrap();
+        crate::observed::host_fs::open_with(fs::File::options().write(true), &dll)
+            .unwrap()
+            .set_modified(mtime)
+            .unwrap();
+        settle();
+
+        let observer = Observer::new();
+        let served = enumerate_dll_type_defs_cached(&cache, &dll, &observer).unwrap();
+        let fresh = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
+        assert_eq!(
+            names(&served),
+            names(&fresh),
+            "a stale projection was served"
+        );
+        let (reads, _) = observer.finish();
+        let digests: Vec<_> = reads
+            .reads()
+            .iter()
+            .filter_map(|read| match &read.observation {
+                borzoi_msbuild::observed::Observation::Stamp(Ok(recorded)) => Some(recorded.read),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            digests,
+            [borzoi_msbuild::observed::StampedRead::Bytes(
+                borzoi_msbuild::observed::bytes_digest(&renamed)
+            )]
         );
     }
 
