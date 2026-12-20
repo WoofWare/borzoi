@@ -1264,6 +1264,9 @@ impl<D: Probe> ReadChecks<D> {
 mod tests;
 
 #[cfg(all(test, unix))]
+mod content_tests;
+
+#[cfg(all(test, unix))]
 mod host_tests {
     use super::*;
     use crate::observed::host_fs;
