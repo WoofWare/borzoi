@@ -735,9 +735,10 @@ mod tests {
         // Header: LocalSig=0.
         // Record 1 (first, hidden): δIL=0, ΔLines=0, ΔColumns=0.
         // Record 2 (non-hidden): δIL=5, ΔLines=0, ΔColumns=10, StartLine=42, StartColumn=7.
-        // Record 3 (non-hidden, after the first): δIL=1, ΔLines=0, ΔColumns=1.
+        // Record 3 (non-hidden, after the first): δIL=1, ΔLines=0, ΔColumns=1,
+        // then signed deltas +1 (encoded 2) and 0, so it starts at (43, 7).
         let blob = [
-            0, /*hidden*/ 0, 0, 0, /*point*/ 5, 0, 10, 42, 7, /*point*/ 1, 0, 1, 0,
+            0, /*hidden*/ 0, 0, 0, /*point*/ 5, 0, 10, 42, 7, /*point*/ 1, 0, 1, 2,
             0,
         ];
         let sp = decode_first_sequence_point(&blob, 5, 8).unwrap().unwrap();
