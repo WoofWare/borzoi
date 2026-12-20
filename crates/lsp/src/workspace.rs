@@ -5650,6 +5650,94 @@ mod tests {
         );
     }
 
+    /// `read`, a whole-file read's stamp, recorded as if the read had seen
+    /// bytes other than those the file holds: the file rewritten after the
+    /// read where no stamp moves (D1's "not covered").
+    fn rewritten_unstamped(read: &Read) -> Read {
+        let Observation::Stamp(Ok(stamp)) = &read.observation else {
+            panic!("not a whole-file read's stamp: {read:?}");
+        };
+        // A settled stamp records no digest of the bytes read.
+        assert_eq!(stamp.digest, None);
+        read.clone()
+    }
+
+    /// The env checks of `reads` resolved against the dotnet root `root`.
+    fn env_checks_of(ws: &Workspace, project: &Path, root: &Path, reads: &[Read]) -> EnvChecks {
+        let reads: ReadSet = reads.iter().cloned().collect();
+        ws.env_checks(&ProjectId::new(project), Some(root), &[], &reads, None)
+    }
+
+    /// The stamp of a DLL no installed version holds (a project reference's
+    /// output) rests on the bytes its read saw: once any watch event has
+    /// arrived, whatever it names, it is confirmed by them, so a rewrite
+    /// that moved no stamp is seen. The stamp of an installed DLL rests on
+    /// D3's axiom, which trusts an installed version's contents: an event
+    /// confirms it by a `stat`, opening nothing.
+    #[test]
+    fn an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("dotnet");
+        let installed =
+            root.join("packs/Microsoft.NETCore.App.Ref/10.0.0/ref/net10.0/System.Runtime.dll");
+        let built = tmp.path().join("Lib/bin/Debug/net10.0/Lib.dll");
+        let project = tmp.path().join("App/App.fsproj");
+        write_file(&installed, "installed");
+        write_file(&built, "built");
+        // Settled, so that neither stamp is racy.
+        std::thread::sleep(
+            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let observer = Observer::new();
+        msbuild_observed::read_stamped(&observer, &installed).unwrap();
+        msbuild_observed::read_stamped(&observer, &built).unwrap();
+        let (reads, _) = observer.finish();
+        let [installed_read, built_read] = [&installed, &built].map(|path| {
+            rewritten_unstamped(
+                reads
+                    .reads()
+                    .iter()
+                    .find(|read| read.path == *path)
+                    .unwrap(),
+            )
+        });
+        let mut ws = Workspace::default();
+        let installed_checks = env_checks_of(&ws, &project, &root, &[installed_read]);
+        let built_checks = env_checks_of(&ws, &project, &root, &[built_read]);
+        assert_eq!(
+            (installed_checks.exempt.len(), built_checks.exempt.len()),
+            (1, 0),
+            "precondition: the installed DLL's read is exempt, the built one's is not"
+        );
+        let now = || {
+            Nanos(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos() as i128,
+            )
+        };
+        ws.begin_generation(now());
+        assert!(ws.confirm_env(&built_checks, false), "no event yet");
+        assert!(ws.confirm_env(&installed_checks, false), "no event yet");
+        ws.end_generation();
+        ws.hint([tmp.path().join("elsewhere").as_path()]);
+        ws.begin_generation(now());
+        let installed_held = ws.confirm_env(&installed_checks, true);
+        let installed_cost = ws.end_generation().envs;
+        ws.begin_generation(now());
+        let built_held = ws.confirm_env(&built_checks, true);
+        let built_cost = ws.end_generation().envs;
+        assert!(
+            installed_held && installed_cost.opens == 0,
+            "the installed DLL: held {installed_held}, at {installed_cost:?}"
+        );
+        assert!(
+            !built_held && built_cost.opens == 1,
+            "the built DLL's stamp held ({built_held}) over other bytes, at {built_cost:?}"
+        );
+    }
+
     /// A watch event names a path whose directory's stamp may not have moved
     /// (D1's "not covered"): the next generation asks again what the
     /// ownership walk and the evaluation read there, whatever the stamps say.

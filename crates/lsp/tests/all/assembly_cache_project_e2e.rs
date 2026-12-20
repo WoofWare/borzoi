@@ -14,9 +14,10 @@
 //! each DLL alone, a build into an empty cache directory opens one file per
 //! DLL and writes one entry per DLL. A second build that shares only that
 //! directory then opens no file through its observer, rewrites no entry, and
-//! keeps the DLLs and builds the entities and implicit opens that a cacheless
-//! build does. "Opens" counts what the build's observer sees, which is every
-//! read of a DLL's bytes; the cache's own `stat` of each DLL is outside it.
+//! keeps the DLLs, builds the entities and implicit opens, and records the
+//! reads that a cacheless build does. "Opens" counts what the build's
+//! observer sees, which is every read of a DLL's bytes; the cache's own
+//! `stat` of each DLL is outside it.
 //! This is not "a warm build reads no DLL": a DLL with a racy stamp, or one
 //! that does not project, is read whatever the cache holds, and the test has
 //! neither. With two or more cores `build_env_from_dll_paths` projects the
@@ -37,7 +38,7 @@ use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{SemanticState, build_env_from_dll_paths};
 use borzoi_assembly::Entity;
-use borzoi_msbuild::observed::{Observer, STAMP_RACY_WINDOW};
+use borzoi_msbuild::observed::{Observer, ReadSet, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
 
 fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usize, f64) {
@@ -132,14 +133,15 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
     }
 }
 
-/// One env build over `dlls` through `cache`: the env, the DLLs it kept, and
-/// how many files the build opened through its observer, which every read of
-/// a DLL's bytes goes through. (The cache's staleness check `stat`s each DLL
-/// outside it.)
-fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64) {
+/// One env build over `dlls` through `cache`: the env, the DLLs it kept, how
+/// many files the build opened through its observer, which every read of a
+/// DLL's bytes goes through, and what it recorded. (The cache's staleness
+/// check `stat`s each DLL outside it.)
+fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
     let observer = Observer::new();
     let (env, kept) = build_env_from_dll_paths(dlls.iter().map(PathBuf::as_path), cache, &observer);
-    (env, kept, observer.finish().1.opens)
+    let (reads, counts) = observer.finish();
+    (env, kept, counts.opens, reads)
 }
 
 /// For the pair of fixture DLLs and for each alone: a build into an empty
@@ -213,6 +215,13 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
         assert!(
             contents(&warm.0) == contents(&reference.0),
             "a warm build of {set:?} built other entities or implicit opens"
+        );
+        // A hit stands for the bytes the cold build read, so it records the
+        // read a cacheless build records: their stamp, and what was read.
+        assert_eq!(
+            warm.3.reads(),
+            reference.3.reads(),
+            "a warm build of {set:?} recorded other reads"
         );
         assert_eq!(
             entries(&dir),
