@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 33fc11d918b5415e9f07b0c9d95eb9505ecd1398a2224b0b18f4e3df94a382b3 # shrinks to granularity = 1, no_identity = false, steps = [Read { path: 0, holder: 0, kind: Bytes(Confirmed), lag: 0, between: [Write(0, 0)] }, Read { path: 0, holder: 0, kind: Identity, lag: 0, between: [] }, Generation]
