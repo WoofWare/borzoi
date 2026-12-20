@@ -69,6 +69,8 @@ struct Model {
     /// name differs from it only in ASCII case, as on a case-insensitive
     /// volume ([`Op::CaseInsensitive`]).
     case_insensitive: bool,
+    /// What [`Op::Stash`] took away, to be put back by [`Op::Unstash`].
+    stashed: Vec<(PathBuf, Node)>,
 }
 
 fn failure(kind: io::ErrorKind) -> Failure {
@@ -88,6 +90,7 @@ impl Model {
             unreadable_entry: false,
             canonical_spells_as_asked: true,
             case_insensitive: false,
+            stashed: Vec::new(),
         };
         model.entries.insert(
             PathBuf::from("/"),
@@ -309,6 +312,37 @@ impl Model {
                 }
             }
             Op::Replace(p, without) => self.replace(&path(*p), &path(*without)),
+            Op::Stash(p) => {
+                let p = path(*p);
+                if self.stashed.is_empty() && self.entries.contains_key(&p) {
+                    self.stashed = self
+                        .entries
+                        .iter()
+                        .filter(|(q, _)| q.starts_with(&p))
+                        .map(|(q, e)| (q.clone(), e.node.clone()))
+                        .collect();
+                    self.remove(&p);
+                }
+            }
+            Op::Unstash => {
+                for (p, node) in std::mem::take(&mut self.stashed) {
+                    self.create(&p, node);
+                }
+            }
+            Op::Retarget(p, to) => {
+                let (p, to) = (path(*p), path(*to));
+                if let Some(Entry {
+                    node: Node::Link(_),
+                    ..
+                }) = self.entries.get(&p)
+                    && let Some(bytes) = self.bytes(&p)
+                    && !self.entries.contains_key(&to)
+                    && self.create(&to, Node::File(bytes))
+                {
+                    self.remove(&p);
+                    self.create(&p, Node::Link(to));
+                }
+            }
             Op::ReuseInodes => self.reuse = true,
             Op::CaseInsensitive => {
                 self.case_insensitive = true;
@@ -672,6 +706,17 @@ enum Op {
     /// them) sticky and world-writable, or not ([`Entry::protected`]): its
     /// mode changes, and none of its entries.
     Protect(usize, bool),
+    /// Take the path and everything below it away, kept to be put back by
+    /// [`Op::Unstash`] ([`Model::stashed`]); nothing, while something is
+    /// kept already.
+    Stash(usize),
+    /// Put back, made anew (new stamps, and inodes new or reused), what
+    /// [`Op::Stash`] took away, where nothing has been made since.
+    Unstash,
+    /// Make a new file at the second path with the bytes the symlink at the
+    /// first leads to, then replace the symlink with one to it: what the
+    /// link leads to has the bytes it had, and a new identity.
+    Retarget(usize, usize),
     /// From now on, give a new entry an inode a removal freed
     /// ([`Model::reuse`]).
     ReuseInodes,
@@ -720,6 +765,8 @@ impl Op {
             // A directory moved into place is one event, naming it.
             Op::Relink(p, _) | Op::Replace(p, _) => vec![path(*p)],
             Op::Protect(dir, _) => vec![PathBuf::from(CHURNED[*dir])],
+            Op::Stash(p) => vec![path(*p)],
+            Op::Retarget(p, to) => vec![path(*p), path(*to)],
             _ => Vec::new(),
         }
     }
@@ -796,8 +843,62 @@ fn change() -> impl Strategy<Value = Op> {
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Swap(a, b)),
         1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Relink(a, b)),
         1 => (0..CHURNED.len(), any::<bool>()).prop_map(|(dir, on)| Op::Protect(dir, on)),
-        1 => (p.clone(), p).prop_map(|(a, b)| Op::Replace(a, b)),
+        1 => (p.clone(), p.clone()).prop_map(|(a, b)| Op::Replace(a, b)),
+        1 => (p.clone(), p).prop_map(|(a, b)| Op::Retarget(a, b)),
     ]
+}
+
+/// A change that a generation sees and that is then undone: a path taken
+/// away with no event ([`Op::Stash`]), a generation that finds it gone, a
+/// few more changes, and the path put back with no event
+/// ([`Op::Unstash`]). Each entry a check names is back where it was, but
+/// the checker looked at it while it was not. The path is most often one of
+/// the setup's symlinks (`/w/c/x`, `/w/c/a`, `/l`), and the changes most
+/// often a rewrite no stamp sees of a file one leads to (`/w/a/x`,
+/// `/w/a/b/x`): what a check through the link stands for moves while the
+/// link is gone. The changes, then the generation, as `step` makes each.
+fn undone<S: std::fmt::Debug + Clone>(
+    generation: S,
+    step: fn(Op) -> S,
+) -> impl Strategy<Value = Vec<S>> {
+    let p = 0..PATHS.len();
+    (
+        prop_oneof![Just(7), Just(9), Just(13), p.clone()],
+        prop::collection::vec(
+            prop_oneof![
+                2 => (prop_oneof![Just(5), Just(6), p], naming())
+                    .prop_map(|(p, naming)| Op::Stealth(Box::new(Op::Rewrite(p)), naming)),
+                1 => op().prop_filter("a generation is its own step", |op| {
+                    !matches!(op, Op::Generation)
+                }),
+            ],
+            0..4,
+        ),
+    )
+        .prop_map(move |(p, between)| {
+            [
+                step(Op::Stash(p)),
+                step(Op::Advance(10)),
+                generation.clone(),
+            ]
+            .into_iter()
+            .chain(between.into_iter().map(step))
+            .chain([step(Op::Unstash)])
+            .collect()
+        })
+}
+
+/// Changes, generations and the rest ([`op`]), and among them changes a
+/// generation sees that are then undone ([`undone`]).
+fn ops() -> impl Strategy<Value = Vec<Op>> {
+    prop::collection::vec(
+        prop_oneof![
+            3 => op().prop_map(|op| vec![op]),
+            1 => undone(Op::Generation, |op| op),
+        ],
+        1..40,
+    )
+    .prop_map(|runs| runs.into_iter().flatten().collect())
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -870,6 +971,75 @@ struct Seen {
     stamps_named: usize,
     /// Of those, the ones whose file's bytes had moved.
     stamps_named_moved: usize,
+    /// Entries the checker found under another identity than at an
+    /// earlier generation's end ([`entry_identities`]).
+    identities_moved: usize,
+}
+
+/// What [`ReadChecks::hint`] matches an entry by besides its spelling, as
+/// the checker last saw it: the identity of what the path names, not
+/// following it, and of what it leads to, following it (`None` for a
+/// symlink never followed, which no hint matches by where it leads). `None`
+/// for an entry no generation has looked at.
+type Identities = (Option<(u64, u64)>, Option<Option<(u64, u64)>>);
+
+fn entry_identities(entry: &super::Entry) -> Option<Identities> {
+    if entry.checked == 0 {
+        return None;
+    }
+    let lstat = entry.lstat.ok();
+    let id = |stamp: Stamp| (stamp.dev, stamp.ino);
+    let followed = match lstat {
+        Some(Lstat {
+            kind: Kind::Link, ..
+        }) => (entry.followed_checked != 0).then(|| entry.followed.map(id)),
+        _ => Some(lstat.map(|lstat| id(lstat.stamp))),
+    };
+    Some((lstat.map(|lstat| id(lstat.stamp)), followed))
+}
+
+/// Whether `now` is what `was` was, by everything `was` saw: a symlink first
+/// followed since moves nothing a hint matched by.
+fn kept(was: &Identities, now: &Identities) -> bool {
+    was.0 == now.0 && was.1.is_none_or(|followed| now.1 == Some(followed))
+}
+
+/// The invariant that lets [`ReadChecks::hint`] match an event against
+/// what an entry is now, not what it was when a check took it: every entry
+/// no event has named since the checker's hint count stood at an earlier
+/// generation's end ([`ReadChecks::named_since`]) is what it was then, by
+/// the identities a hint matches. `epochs` holds each earlier end's hint
+/// count and identities; this generation's end is pushed.
+fn unnamed_entries_kept_their_identities(
+    checker: &ReadChecks<Rc<RefCell<Model>>>,
+    epochs: &mut Vec<(u64, Vec<Option<Identities>>)>,
+    seen: &mut Seen,
+) -> Result<(), TestCaseError> {
+    let entries = checker.entries.borrow();
+    for (epoch, then) in epochs.iter() {
+        for (entry, was) in entries.iter().zip(then) {
+            let (Some(was), Some(now)) = (was, entry_identities(entry)) else {
+                continue;
+            };
+            if !kept(was, &now) {
+                seen.identities_moved += 1;
+                prop_assert!(
+                    entry.hinted > *epoch,
+                    "{:?} was {:?} at hint count {}, and is {:?}, named last at {}",
+                    entry.path,
+                    was,
+                    epoch,
+                    now,
+                    entry.hinted
+                );
+            }
+        }
+    }
+    epochs.push((
+        checker.hints.get(),
+        entries.iter().map(entry_identities).collect(),
+    ));
+    Ok(())
 }
 
 /// A stamp query, its answer to be replaced by the model's.
@@ -980,6 +1150,7 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     // does (`ReadChecks::list`): one more per generation, held to the same
     // property in every later generation.
     let mut born: Vec<Check> = Vec::new();
+    let mut epochs = Vec::new();
     // Whether a change no stamp saw has been made since the last
     // generation, and whether any other change has.
     let (mut stealthy, mut seen_by_stamps) = (false, false);
@@ -1095,6 +1266,7 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
             }
         }
         born.push(listed);
+        unnamed_entries_kept_their_identities(&checker, &mut epochs, seen)?;
     }
     Ok(())
 }
@@ -1153,7 +1325,7 @@ proptest! {
     fn a_check_that_holds_is_right(
         granularity in granularity(),
         setup in any_volume_setup(),
-        ops in prop::collection::vec(op(), 1..40),
+        ops in ops(),
     ) {
         run(granularity, &setup, &ops, &mut Seen::default())?;
     }
@@ -1204,6 +1376,19 @@ fn step() -> impl Strategy<Value = Step> {
     ]
 }
 
+/// Steps ([`step`]), and among them changes a generation sees that are
+/// then undone ([`undone`]).
+fn steps() -> impl Strategy<Value = Vec<Step>> {
+    prop::collection::vec(
+        prop_oneof![
+            3 => step().prop_map(|step| vec![step]),
+            1 => undone(Step::Generation, Step::Op),
+        ],
+        1..48,
+    )
+    .prop_map(|runs| runs.into_iter().flatten().collect())
+}
+
 /// What a run whose reads are recorded again saw, for the non-vacuity check.
 #[derive(Default, Debug)]
 struct Recorded {
@@ -1220,6 +1405,15 @@ struct Recorded {
     /// Stamps recorded after every event, in a run some event hinted, that
     /// held exactly as a fresh `stat` did.
     stamps_held_after_events: usize,
+    /// Stamps held to accepting exactly when a fresh `stat` would.
+    stamps_exact: usize,
+    /// Stamps recorded after every event that were not, because the walk
+    /// that names them found no file (a change interleaved with the
+    /// record), so they never hold.
+    stamps_unnamed: usize,
+    /// Stamps recorded after every event, not held to exactness because
+    /// the checker has since seen some entry move.
+    stamps_seen_moving: usize,
 }
 
 /// Every query but a whole-file read's at every path, recorded against the
@@ -1265,6 +1459,12 @@ fn run_recording_again(
     // whether one has hinted at all.
     let mut hinted_since = [false; HOLDERS];
     let mut hinted = false;
+    // The checker's hint count as each holder's record began: one that has
+    // moved since counts a watch event, or an entry the checker saw move
+    // ([`ReadChecks::name_moved`]), which names what took the count before,
+    // a check the record shared among them; the record's own walks can see
+    // one.
+    let mut hints_at_record = [checker.hints.get(); HOLDERS];
     for step in steps {
         match step {
             Step::Op(Op::Stealth(change, naming)) => {
@@ -1283,6 +1483,7 @@ fn run_recording_again(
                 retain,
                 inside,
             } => {
+                let hints_before = checker.hints.get();
                 if *inside {
                     checker.begin_generation(Nanos(model.borrow().clock));
                 }
@@ -1307,6 +1508,7 @@ fn run_recording_again(
                 drop(old);
                 fresh[*holder] = true;
                 hinted_since[*holder] = false;
+                hints_at_record[*holder] = hints_before;
                 if *inside {
                     checker.end_generation();
                 }
@@ -1357,9 +1559,13 @@ fn run_recording_again(
                             // change no stamp saw can move, so it is held to
                             // them, and accepts exactly when a fresh `stat`
                             // would only where no watch event has hinted the
-                            // checker since it was recorded, and it was not
-                            // racy. Through a checker that did not hand it
-                            // out, it never holds.
+                            // checker since it was recorded, nor has the
+                            // checker seen an entry move (either names what
+                            // took the hint count before), it was not racy,
+                            // and the walk that names it found its file (a
+                            // change interleaved with the record can hide
+                            // it; then it never holds). Through a checker
+                            // that did not hand it out, it never holds.
                             prop_assert!(
                                 !holds
                                     || right(check.read(), &now, bytes, &bytes_now)
@@ -1371,10 +1577,18 @@ fn run_recording_again(
                                 bytes_now,
                                 bytes
                             );
+                            let exact =
+                                !inside && !hinted_since[holder] && !recorded.is_racy_stamp();
+                            let seen_moving = checker.hints.get() != hints_at_record[holder];
                             if holder == 2 {
                                 prop_assert!(!holds, "another checker's stamp held");
-                            } else if !inside && !hinted_since[holder] && !recorded.is_racy_stamp()
-                            {
+                            } else if exact && check.shared.names.is_none() {
+                                prop_assert!(!holds, "a stamp with no names held");
+                                seen.stamps_unnamed += 1;
+                            } else if exact && seen_moving {
+                                seen.stamps_seen_moving += 1;
+                            } else if exact {
+                                seen.stamps_exact += 1;
                                 prop_assert_eq!(
                                     holds,
                                     now == *recorded,
@@ -1431,7 +1645,7 @@ proptest! {
     fn a_shared_witness_accepts_exactly_when_a_fresh_confirmation_would(
         granularity in granularity(),
         setup in any_volume_setup(),
-        steps in prop::collection::vec(step(), 1..48),
+        steps in steps(),
     ) {
         run_recording_again(granularity, &setup, &steps, &mut Recorded::default())?;
     }
@@ -1448,17 +1662,16 @@ fn the_record_generator_reaches_shared_and_moved_witnesses() {
     for _ in 0..256 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let setup = any_volume_setup().new_tree(&mut runner).unwrap().current();
-        let steps = prop::collection::vec(step(), 1..48)
-            .new_tree(&mut runner)
-            .unwrap()
-            .current();
+        let steps = steps().new_tree(&mut runner).unwrap().current();
         run_recording_again(granularity, &setup, &steps, &mut seen).unwrap();
     }
     assert!(
         seen.shared > 500
             && seen.reused > 200
             && seen.shared_moved > 50
-            && seen.stamps_held_after_events > 500,
+            && seen.stamps_held_after_events > 500
+            && seen.stamps_exact > 2_000
+            && seen.stamps_exact > 20 * seen.stamps_unnamed,
         "{seen:?}"
     );
 }
@@ -1473,10 +1686,7 @@ fn the_generator_reaches_witnessed_and_moved_checks() {
     for _ in 0..256 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let setup = any_volume_setup().new_tree(&mut runner).unwrap().current();
-        let ops = prop::collection::vec(op(), 1..40)
-            .new_tree(&mut runner)
-            .unwrap()
-            .current();
+        let ops = ops().new_tree(&mut runner).unwrap().current();
         run(granularity, &setup, &ops, &mut seen).unwrap();
     }
     assert!(
@@ -1486,6 +1696,7 @@ fn the_generator_reaches_witnessed_and_moved_checks() {
             && seen.born_moved > 50
             && seen.hinted_moved > 50
             && seen.stamps_named_moved > 50
+            && seen.identities_moved > 50
             && seen.narrow_moved > 50,
         "{seen:?}"
     );
@@ -1621,7 +1832,9 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     std::fs::write(&fresh, b"abcd").unwrap();
     let observer = borzoi_msbuild::observed::Observer::new();
     borzoi_msbuild::observed::read_stamped(&observer, &fresh).unwrap();
-    let check = Check::new(observer.finish().0.reads()[0].clone());
+    let check = checker.check(&observer.finish().0.reads()[0]);
+    assert!(check.read().observation.is_racy_stamp(), "precondition");
+    assert!(checker.holds(&check), "the bytes it saw");
     std::fs::write(&fresh, b"wxyz").unwrap();
     assert!(
         !checker.holds(&check),
@@ -1744,6 +1957,120 @@ fn a_stamp_is_named_by_its_path_and_not_by_its_siblings() {
         );
         checker.end_generation();
     }
+}
+
+/// A stamp through a symlink the checker saw gone, while it was gone, and
+/// then back: the entry of the link's path no longer leads to the file, so
+/// an event naming the file by its own path cannot name it there, and the
+/// stamp must not hold over the bytes that event moved. (Review finding F2
+/// of round 1 on the stamps' names.)
+#[test]
+fn a_stamp_through_a_link_seen_gone_and_back_is_named() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    for op in base_tree() {
+        model.borrow_mut().apply(&op);
+    }
+    model.borrow_mut().apply(&Op::Link(7, 6));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let at = Path::new("/w/c/x");
+    let read = |query: &Observation| Read {
+        path: at.to_path_buf(),
+        observation: model.borrow().answer(at, query),
+    };
+    let stamp = read(&Observation::Stamp(Ok(STAMP_QUERY)));
+    assert!(names_bytes(&stamp.observation), "precondition: {stamp:?}");
+    checker.begin_generation(Nanos(model.borrow().clock));
+    let check = checker.check(&stamp);
+    checker.end_generation();
+    // The link goes, with no event, and a `Kind` query sees it gone.
+    model.borrow_mut().apply(&Op::Remove(7));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    let kind = read(&Observation::Kind(Ok(EntryKind::File)));
+    checker.begin_generation(Nanos(model.borrow().clock));
+    let kind = checker.check(&kind);
+    assert!(checker.holds(&kind), "precondition");
+    checker.end_generation();
+    // The file is rewritten where no stamp moves, and named by its path.
+    let naming = Naming {
+        resolved: false,
+        holding: false,
+        upper: false,
+    };
+    model
+        .borrow_mut()
+        .apply(&Op::Stealth(Box::new(Op::Rewrite(6)), naming));
+    checker.hint([Path::new("/w/a/b/x")]);
+    // The link comes back, with no event.
+    model.borrow_mut().apply(&Op::Link(7, 6));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    checker.begin_generation(Nanos(model.borrow().clock));
+    assert!(
+        !checker.holds(&check),
+        "the stamp of /w/c/x held over rewritten bytes"
+    );
+    checker.end_generation();
+}
+
+/// A racy stamp through a symlink retargeted, with no event, to another
+/// file with the bytes it saw: the bytes are the ones the stamp saw, but
+/// the file is not the one its names name, so an event naming the new file
+/// could not fail it, and it must not hold. (Review finding F1 of round 1
+/// on the stamps' names.)
+#[test]
+fn a_racy_stamp_through_a_link_retargeted_to_the_same_bytes_does_not_hold() {
+    let model = Rc::new(RefCell::new(Model::new(1)));
+    for op in base_tree() {
+        model.borrow_mut().apply(&op);
+    }
+    model.borrow_mut().apply(&Op::Link(7, 6));
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    model.borrow_mut().apply(&Op::Write(6));
+    let mut checker = ReadChecks::with_disk(Rc::clone(&model));
+    let at = Path::new("/w/c/x");
+    let stamp = Read {
+        path: at.to_path_buf(),
+        observation: model
+            .borrow()
+            .answer(at, &Observation::Stamp(Ok(STAMP_QUERY))),
+    };
+    assert!(
+        names_bytes(&stamp.observation) && stamp.observation.is_racy_stamp(),
+        "precondition: {stamp:?}"
+    );
+    checker.begin_generation(Nanos(model.borrow().clock));
+    let check = checker.check(&stamp);
+    checker.end_generation();
+    // `/w/z` is made with the same bytes, and the link replaced by one to
+    // it, with no event; it settles.
+    model.borrow_mut().apply(&Op::Retarget(7, 12));
+    assert_eq!(
+        model.borrow().bytes(at),
+        Some(b"yy".to_vec()),
+        "precondition"
+    );
+    model.borrow_mut().apply(&Op::Advance(10_000));
+    checker.begin_generation(Nanos(model.borrow().clock));
+    let confirmed = checker.holds(&check);
+    checker.end_generation();
+    // It is rewritten where no stamp moves, and named by its path.
+    let naming = Naming {
+        resolved: false,
+        holding: false,
+        upper: false,
+    };
+    model
+        .borrow_mut()
+        .apply(&Op::Stealth(Box::new(Op::Rewrite(12)), naming));
+    checker.hint([Path::new("/w/z")]);
+    checker.begin_generation(Nanos(model.borrow().clock + 1));
+    let held = checker.holds(&check);
+    checker.end_generation();
+    assert!(
+        !confirmed && !held,
+        "the racy stamp of /w/c/x held through another file: {confirmed}, then over its \
+         rewritten bytes: {held}"
+    );
 }
 
 /// A racy stamp with no digest of what was read never holds, in a
