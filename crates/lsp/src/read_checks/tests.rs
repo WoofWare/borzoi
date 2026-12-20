@@ -65,6 +65,10 @@ struct Model {
     /// ([`Probe::canonical_spells_as_asked`]); the model's does, wherever it
     /// runs.
     canonical_spells_as_asked: bool,
+    /// Whether a lookup that finds no entry spelt as asked finds one whose
+    /// name differs from it only in ASCII case, as on a case-insensitive
+    /// volume ([`Op::CaseInsensitive`]).
+    case_insensitive: bool,
 }
 
 fn failure(kind: io::ErrorKind) -> Failure {
@@ -83,6 +87,7 @@ impl Model {
             interleaved: None,
             unreadable_entry: false,
             canonical_spells_as_asked: true,
+            case_insensitive: false,
         };
         model.entries.insert(
             PathBuf::from("/"),
@@ -305,6 +310,10 @@ impl Model {
             }
             Op::Replace(p, without) => self.replace(&path(*p), &path(*without)),
             Op::ReuseInodes => self.reuse = true,
+            Op::CaseInsensitive => {
+                self.case_insensitive = true;
+                self.canonical_spells_as_asked = false;
+            }
             Op::Interleave(after, change) | Op::InterleaveAtStat(after, change) => {
                 self.interleaved = Some(Interleaved {
                     at_stat: matches!(op, Op::InterleaveAtStat(..)),
@@ -355,7 +364,7 @@ impl Model {
                     .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
                 continue;
             }
-            let next = current.join(&name);
+            let next = self.entry_named(&current, &name);
             match self.entries.get(&next).map(|e| &e.node) {
                 None => {
                     return Err(match self.entries.get(&current).map(|e| &e.node) {
@@ -387,6 +396,26 @@ impl Model {
             }
         }
         Ok(current)
+    }
+
+    /// The path of the entry `name` names in the directory `dir`: spelt as
+    /// asked, or, on a case-insensitive volume, as the entry whose name
+    /// differs from it only in ASCII case is spelt. Spelt as asked when
+    /// there is none.
+    fn entry_named(&self, dir: &Path, name: &std::ffi::OsStr) -> PathBuf {
+        let asked = dir.join(name);
+        if !self.case_insensitive || self.entries.contains_key(&asked) {
+            return asked;
+        }
+        self.entries
+            .keys()
+            .find(|p| {
+                p.parent() == Some(dir)
+                    && p.file_name()
+                        .is_some_and(|stored| stored.eq_ignore_ascii_case(name))
+            })
+            .cloned()
+            .unwrap_or(asked)
     }
 
     fn kind_of(node: &Node) -> EntryKind {
@@ -646,6 +675,10 @@ enum Op {
     /// From now on, give a new entry an inode a removal freed
     /// ([`Model::reuse`]).
     ReuseInodes,
+    /// From now on, look names up as a case-insensitive volume does
+    /// ([`Model::case_insensitive`]), whose canonical paths spell each name
+    /// as it is stored, not as asked.
+    CaseInsensitive,
     /// Make this change at a query a check asks, after this many more: at
     /// the first one, or between the walk of a later check and its query.
     Interleave(usize, Box<Op>),
@@ -708,10 +741,15 @@ impl Op {
                     Ok(real) if naming.resolved || naming.holding => real,
                     _ => parent.to_path_buf(),
                 };
-                if naming.holding {
+                let named = if naming.holding {
                     parent
                 } else {
                     parent.join(name)
+                };
+                if naming.upper && model.case_insensitive {
+                    PathBuf::from(named.as_os_str().to_ascii_uppercase())
+                } else {
+                    named
                 }
             })
             .collect()
@@ -731,10 +769,17 @@ struct Naming {
     /// symlink names the link, not what is below its target
     /// ([`ReadChecks::hint`]).
     holding: bool,
+    /// On a case-insensitive volume, every name in upper case, as a watcher
+    /// reporting the spelling a writer used does.
+    upper: bool,
 }
 
 fn naming() -> impl Strategy<Value = Naming> {
-    (any::<bool>(), any::<bool>()).prop_map(|(resolved, holding)| Naming { resolved, holding })
+    (any::<bool>(), any::<bool>(), any::<bool>()).prop_map(|(resolved, holding, upper)| Naming {
+        resolved,
+        holding,
+        upper,
+    })
 }
 
 fn change() -> impl Strategy<Value = Op> {
@@ -860,9 +905,10 @@ fn checks(model: &Model) -> Vec<Check> {
 }
 
 /// Spellings of paths of [`PATHS`] a reader may record and no watch event
-/// names: through a directory and back (`..`), through `.`, and with a
-/// doubled separator.
-const ALSO_RECORDED: [&str; 3] = ["/w/a/../x", "/w/./x", "/w//x"];
+/// names: through a directory and back (`..`), through `.`, with a doubled
+/// separator, and in other ASCII cases (on a case-insensitive volume the
+/// same file; elsewhere, nothing).
+const ALSO_RECORDED: [&str; 5] = ["/w/a/../x", "/w/./x", "/w//x", "/W/X", "/w/C/a/B/x"];
 
 /// Every query but a whole-file read's at every path, [`ALSO_RECORDED`]
 /// among them, a stamp's among them, recorded against the model as it is
@@ -1069,6 +1115,20 @@ fn setup() -> impl Strategy<Value = Vec<Op>> {
     })
 }
 
+/// [`setup`], and in half the runs a case-insensitive volume
+/// ([`Op::CaseInsensitive`]), on which a canonical path is not spelt as
+/// asked, so no witness of one narrows: for the properties that do not
+/// count narrowing.
+fn any_volume_setup() -> impl Strategy<Value = Vec<Op>> {
+    (setup(), any::<bool>()).prop_map(|(setup, insensitive)| {
+        insensitive
+            .then_some(Op::CaseInsensitive)
+            .into_iter()
+            .chain(setup)
+            .collect()
+    })
+}
+
 /// The tree every run starts from, old enough that no stamp in it is racy.
 fn base_tree() -> Vec<Op> {
     vec![
@@ -1092,7 +1152,7 @@ proptest! {
     #[test]
     fn a_check_that_holds_is_right(
         granularity in granularity(),
-        setup in setup(),
+        setup in any_volume_setup(),
         ops in prop::collection::vec(op(), 1..40),
     ) {
         run(granularity, &setup, &ops, &mut Seen::default())?;
@@ -1370,7 +1430,7 @@ proptest! {
     #[test]
     fn a_shared_witness_accepts_exactly_when_a_fresh_confirmation_would(
         granularity in granularity(),
-        setup in setup(),
+        setup in any_volume_setup(),
         steps in prop::collection::vec(step(), 1..48),
     ) {
         run_recording_again(granularity, &setup, &steps, &mut Recorded::default())?;
@@ -1387,7 +1447,7 @@ fn the_record_generator_reaches_shared_and_moved_witnesses() {
     let mut seen = Recorded::default();
     for _ in 0..256 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
-        let setup = setup().new_tree(&mut runner).unwrap().current();
+        let setup = any_volume_setup().new_tree(&mut runner).unwrap().current();
         let steps = prop::collection::vec(step(), 1..48)
             .new_tree(&mut runner)
             .unwrap()
@@ -1412,7 +1472,7 @@ fn the_generator_reaches_witnessed_and_moved_checks() {
     let mut seen = Seen::default();
     for _ in 0..256 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
-        let setup = setup().new_tree(&mut runner).unwrap().current();
+        let setup = any_volume_setup().new_tree(&mut runner).unwrap().current();
         let ops = prop::collection::vec(op(), 1..40)
             .new_tree(&mut runner)
             .unwrap()
