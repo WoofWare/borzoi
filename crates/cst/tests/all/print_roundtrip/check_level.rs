@@ -141,14 +141,14 @@ pub enum Check {
 /// A `check-currencies` record of a text with errors.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
-struct RejectedRecord {
-    errors: Vec<i64>,
+pub(super) struct RejectedRecord {
+    pub(super) errors: Vec<i64>,
 }
 
 /// A `check-currencies` record of a text with no error.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "PascalCase")]
-struct CleanRecord {
+pub(super) struct CleanRecord {
     warnings: Vec<i64>,
     uses: Vec<Value>,
     definitions: Vec<Value>,
@@ -159,7 +159,7 @@ struct CleanRecord {
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Record {
+pub(super) enum Record {
     Rejected(RejectedRecord),
     Clean(CleanRecord),
 }
@@ -167,7 +167,7 @@ enum Record {
 /// Whether a text is checked as a source file or as a script, which FCS
 /// reads differently: a script may discard an expression's value where a
 /// file is warned (FS0020), and holds directives a file may not.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SourceKind {
     /// A `.fs` file.
     File,
@@ -819,7 +819,7 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
         let printing = match pair.printing {
             Printing::Text(text) => text.to_owned(),
             Printing::Printer => {
-                let tree = lower_whole(pair.original)
+                let tree = lower_whole(pair.original, SourceKind::File)
                     .unwrap_or_else(|| panic!("{}: the original does not lower whole", pair.name));
                 print_impl_file(&tree)
             }

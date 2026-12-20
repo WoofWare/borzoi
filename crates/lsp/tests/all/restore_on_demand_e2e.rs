@@ -184,6 +184,68 @@ fn the_workspace_entry_point_restores_on_its_own() {
     std::fs::remove_dir_all(&root).ok();
 }
 
+/// An env kept across a resolution run again carries that resolution's
+/// unrecorded readers, which decide what drops it besides its checks
+/// (`SemanticState::invalidate_assembly_state`). The project is restored in
+/// place, so its env is resolved from its own assets file and reads nothing
+/// unrecorded; once that file is deleted, the on-demand restore resolves the
+/// same packages and framework, so the env is built from the same inputs,
+/// kept, and must name the restore.
+#[test]
+fn a_kept_env_names_the_unrecorded_readers_of_the_resolution_that_kept_it() {
+    let root = write_unrestored_project("kept");
+    let fsproj = root.join("App.fsproj");
+    let mut restore = std::process::Command::new("dotnet");
+    restore.arg("restore").arg(&fsproj);
+    borzoi_spawn::BoundedCommand::new(restore)
+        .timeout(std::time::Duration::from_secs(600))
+        .run_ok(format_args!(
+            "`dotnet restore` of {} (run under `nix develop`)",
+            fsproj.display()
+        ));
+    let assets = root.join("obj").join("project.assets.json");
+    assert!(assets.host_exists(), "precondition: restored in place");
+
+    let mut state = restoring_state();
+    let dotnet_root = state.workspace.dotnet_root_for_project(&fsproj);
+    let tfm = state.workspace.served_tfm_for_project(&fsproj);
+    let old = borzoi::vfs::Nanos(i128::MAX / 2);
+    let generation = |state: &mut State| {
+        state.workspace.begin_generation(old);
+        state.semantic.begin_generation();
+        let env = state.semantic.assembly_env_for_project(
+            &fsproj,
+            dotnet_root.as_deref(),
+            &tfm,
+            &state.workspace,
+        );
+        let (reads, _) = state.semantic.env_reads_for_project(
+            &fsproj,
+            dotnet_root.as_deref(),
+            &tfm,
+            &state.workspace,
+        );
+        let counts = state.semantic.end_generation();
+        state.workspace.end_generation();
+        (env, reads.unrecorded.clone(), counts)
+    };
+    let (before, unrecorded, _) = generation(&mut state);
+    assert!(unrecorded.is_empty(), "{unrecorded:?}");
+    assert!(
+        before.has_namespace(&namespace(&["Microsoft", "FSharp", "Core"])),
+        "precondition: the assets file resolves the package"
+    );
+    std::fs::remove_file(&assets).unwrap();
+    let (after, unrecorded, counts) = generation(&mut state);
+    assert!(
+        std::sync::Arc::ptr_eq(&before, &after) && counts.envs_resolved_again == 1,
+        "precondition: the env was kept by resolving again: {counts:?}"
+    );
+    assert_eq!(unrecorded, vec![borzoi::semantic::UNRECORDED_RESTORE]);
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
 #[test]
 fn on_demand_restore_is_off_by_default() {
     // The trust gate: without opting in, an assets-absent project must NOT be

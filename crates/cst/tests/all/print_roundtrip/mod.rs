@@ -32,6 +32,7 @@
 mod binds_once;
 mod check;
 mod check_level;
+mod check_refusal;
 mod compiled_name;
 mod compiled_name_wildcard;
 mod corpus;
@@ -46,6 +47,7 @@ mod prefix_operators;
 mod reach;
 mod sections;
 mod statements;
+mod symbols;
 mod typed;
 mod unit_parameter;
 
