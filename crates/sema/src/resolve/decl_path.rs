@@ -189,10 +189,39 @@ mod tests {
         prop::collection::vec(segment(), 0..5)
     }
 
+    /// How a [`DeclPath`] is built.
+    #[derive(Clone, Copy, Debug)]
+    enum Build {
+        Whole,
+        Under,
+        Extended,
+    }
+
+    /// A table holding `interned`, each path interned in order.
+    fn table(interned: &[Vec<String>]) -> NameTable {
+        let names = NameTable::default();
+        for path in interned {
+            names.intern_path(path);
+        }
+        names
+    }
+
+    /// A segment the generators never draw, so a path holding it is never
+    /// in a table the generators fill.
+    fn unseen() -> Vec<String> {
+        vec!["Unseen".to_string()]
+    }
+
     proptest! {
         /// Every operation on a [`DeclPath`] answers as the same operation on
         /// its segments does, whatever else the table holds and however the
-        /// path was built: whole, under a container, or extended.
+        /// path was built: whole, under a container, or extended. Each build
+        /// runs on its own table, once holding the whole path beside every
+        /// generated path, and once holding none at or under it, so that an
+        /// extension by a non-empty tail has to intern what it adds. The
+        /// queries intern nothing, and run before the probes are interned
+        /// and on a path the table never held, so a key with no id is asked
+        /// too.
         #[test]
         fn a_declaration_path_answers_as_its_segments_do(
             interned in prop::collection::vec(path(), 0..6),
@@ -202,43 +231,74 @@ mod tests {
             segments in prop::collection::vec(segment(), 0..4),
             sites in prop::collection::vec(path(), 0..4),
         ) {
-            let names = NameTable::default();
-            for path in &interned {
-                names.intern_path(path);
-            }
             let text: Vec<String> = container.iter().chain(&tail).cloned().collect();
-            let whole = DeclPath::new(&names, &text);
-            let under = DeclPath::under(&names, names.intern_path(&container), &tail);
-            let extended = DeclPath::new(&names, &container).extended(&names, &tail);
-            for decl in [&whole, &under, &extended] {
+            let unseen = unseen();
+            let holding: Vec<Vec<String>> =
+                interned.iter().chain([&text]).cloned().collect();
+            let apart: Vec<Vec<String>> = interned
+                .iter()
+                .filter(|path| !path.starts_with(&text))
+                .cloned()
+                .collect();
+            let builds = [Build::Whole, Build::Under, Build::Extended];
+            // Each seed, and whether it holds the whole path: one does, and
+            // the other holds nothing at or under it.
+            let seeds = [(&holding, true), (&apart, false)];
+            for ((seed, holds_path), build) in seeds
+                .into_iter()
+                .flat_map(|seed| builds.map(|build| (seed, build)))
+            {
+                let names = table(seed);
+                prop_assert_eq!(
+                    names.lookup_path(&text).is_some(),
+                    holds_path || text.is_empty()
+                );
+                let decl = match build {
+                    Build::Whole => DeclPath::new(&names, &text),
+                    Build::Under => DeclPath::under(&names, names.intern_path(&container), &tail),
+                    Build::Extended => DeclPath::new(&names, &container).extended(&names, &tail),
+                };
+                prop_assert_eq!(names.lookup_path(&text), Some(decl.id()), "{:?}", build);
+                // The table is append-only: every query below, rekeying into
+                // another table included, leaves its count of names and paths
+                // where the build left it.
+                let entries_built = names.entry_count();
                 prop_assert_eq!(decl.spell(&names), text.clone());
                 prop_assert_eq!(decl.last(&names), text.last().map(String::as_str));
                 prop_assert_eq!(
                     decl.parent(&names).map(|p| p.spell(&names)),
                     text.split_last().map(|(_, parent)| parent.to_vec())
                 );
-                prop_assert!(decl == &whole);
-                for probe in probes.iter().chain(&interned).chain([&container, &text]) {
-                    prop_assert_eq!(decl.spells(&names, probe), *probe == text, "{:?}", probe);
-                    prop_assert_eq!(
-                        decl.starts_with(&names, probe),
-                        text.starts_with(probe),
-                        "{:?}", probe
-                    );
-                    let other = DeclPath::new(&names, probe);
-                    prop_assert_eq!(decl == &other, *probe == text, "{:?}", probe);
+                prop_assert_eq!(&DeclPath::interned(decl.id()), &decl);
+                let fresh = NameTable::default();
+                fresh.intern_path(&unseen);
+                for path in interned.iter().rev() {
+                    fresh.intern_path(path);
                 }
-                for segment in &segments {
+                prop_assert_eq!(decl.rekey(&names, &fresh).spell(&fresh), text.clone());
+                let queried = || probes.iter().chain(&interned).chain([&container, &text, &unseen]);
+                for segment in segments.iter().chain([&unseen[0]]) {
                     prop_assert_eq!(
                         decl.has_segment(&names, segment),
                         text.contains(segment),
                         "{:?}", segment
                     );
                 }
-                // The questions a lookup asks of an export's value path,
-                // each against the expression it replaced.
-                for probe in probes.iter().chain(&interned).chain([&container, &text]) {
+                // The queries first, while a probe is in the table only if
+                // something above interned it.
+                for probe in queried() {
+                    prop_assert_eq!(decl.spells(&names, probe), *probe == text, "{:?}", probe);
+                    prop_assert_eq!(
+                        decl.starts_with(&names, probe),
+                        text.starts_with(probe),
+                        "{:?}", probe
+                    );
+                    // The questions a lookup asks of an export's value path,
+                    // each against the expression it replaced.
                     let key = PathKey::of(&names, probe);
+                    if *probe == unseen {
+                        prop_assert!(key.id.is_none());
+                    }
                     prop_assert_eq!(decl.is(key), *probe == text, "{:?}", probe);
                     prop_assert_eq!(
                         decl.is_child_of(&names, key),
@@ -251,9 +311,17 @@ mod tests {
                         "{:?}", probe
                     );
                 }
+                prop_assert_eq!(names.entry_count(), entries_built);
+                for probe in queried() {
+                    let other = DeclPath::new(&names, probe);
+                    prop_assert_eq!(decl == other, *probe == text, "{:?}", probe);
+                }
                 for site_text in sites.iter().chain([&container, &text]) {
                     let mut site = ContainerPath::new(&names);
                     site.set(site_text.clone());
+                    // Setting the site interns its path; asking from it
+                    // interns nothing more.
+                    let entries_set = names.entry_count();
                     for root in std::iter::once(None).chain((0..=text.len()).map(Some)) {
                         prop_assert_eq!(
                             decl.accessible_from(&names, root, &site),
@@ -261,6 +329,7 @@ mod tests {
                             "{:?} from {:?}", root, site_text
                         );
                     }
+                    prop_assert_eq!(names.entry_count(), entries_set);
                 }
             }
         }
@@ -287,5 +356,29 @@ mod tests {
             }
             prop_assert_eq!(name.rekey(&names, &fresh).text(&fresh), text.as_str());
         }
+    }
+
+    /// An access root longer than the path is a caller's error, and it
+    /// panics from one segment past the path's length, even at a site too
+    /// short to hold a root of that length.
+    #[test]
+    #[should_panic(expected = "an access root of 2 segments on a path of 1")]
+    fn an_access_root_past_the_path_panics() {
+        let names = NameTable::default();
+        let decl = DeclPath::new(&names, &["A"]);
+        let mut site = ContainerPath::new(&names);
+        site.set(vec!["A".to_string()]);
+        decl.accessible_from(&names, Some(2), &site);
+    }
+
+    /// The empty path is no exception: a root of one segment on it panics,
+    /// even at the root site.
+    #[test]
+    #[should_panic(expected = "an access root of 1 segments on a path of 0")]
+    fn an_access_root_on_the_empty_path_panics() {
+        let names = NameTable::default();
+        let decl = DeclPath::new(&names, &[] as &[&str]);
+        let site = ContainerPath::new(&names);
+        decl.accessible_from(&names, Some(1), &site);
     }
 }
