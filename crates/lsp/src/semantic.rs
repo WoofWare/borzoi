@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::AssemblyCache;
+use crate::assembly_cache::{AssemblyCache, Served};
 use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
@@ -849,7 +849,8 @@ impl SemanticState {
     /// Every other env stands, and its next confirmation inside a generation
     /// covers the installed contents it trusts too, whatever the events
     /// named: an event is what covers an in-place change to an installed
-    /// version (D3).
+    /// version (D3); and that confirmation reads every DLL outside them, an
+    /// event being what covers a rewrite its stamp does not show.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
         for entry in self.assembly_envs.values_mut() {
             entry.event_since = true;
@@ -1358,7 +1359,7 @@ impl SemanticState {
         }
         // A package the resolution reads is trusted as installed only if it
         // was complete before the resolution began.
-        let started = workspace.generation_time();
+        let began = workspace.reads_begin();
         let refs = self.resolve_references(
             project,
             dotnet_root,
@@ -1376,7 +1377,7 @@ impl SemanticState {
                 &refs,
                 resolution_reads.clone(),
                 counts,
-                started,
+                began,
                 workspace,
             )
         {
@@ -1392,15 +1393,14 @@ impl SemanticState {
             &refs,
             resolution_reads,
             counts,
-            started,
+            began,
             workspace,
         ))
     }
 
     /// Build the env `refs` describe (resolved under `key`, reading
-    /// `resolution_reads`, from the generation time `started`), and cache
-    /// it under `key` unless a transient C# sidecar failure makes it
-    /// retryable.
+    /// `resolution_reads`, since `began`), and cache it under `key` unless a
+    /// transient C# sidecar failure makes it retryable.
     #[allow(clippy::too_many_arguments)]
     fn build_and_cache(
         &mut self,
@@ -1409,7 +1409,7 @@ impl SemanticState {
         refs: &ReferenceSet,
         resolution_reads: ReadSet,
         counts: msbuild_observed::ReadCounts,
-        started: Option<crate::vfs::Nanos>,
+        began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
     ) -> (CachedAssemblyEnv, bool) {
         let id = key.0.clone();
@@ -1450,14 +1450,14 @@ impl SemanticState {
                 dotnet_root,
                 &refs.package_folders,
                 &resolution_reads,
-                started,
+                began,
             );
             let contents = workspace.env_checks(
                 &id,
                 dotnet_root,
                 &refs.package_folders,
                 &contents_reads,
-                started,
+                began,
             );
             self.assembly_envs.insert(
                 key,
@@ -1492,7 +1492,7 @@ impl SemanticState {
         refs: &ReferenceSet,
         reads: ReadSet,
         counts: msbuild_observed::ReadCounts,
-        started: Option<crate::vfs::Nanos>,
+        began: crate::workspace::ReadsBegan,
         workspace: &Workspace,
     ) -> Option<CachedAssemblyEnv> {
         let _span =
@@ -1509,7 +1509,7 @@ impl SemanticState {
             return None;
         }
         entry.resolution =
-            workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads, started);
+            workspace.env_checks(&key.0, dotnet_root, &refs.package_folders, &reads, began);
         let reads = EnvReads {
             reads: reads.union(entry.contents_reads.clone()),
             unrecorded: refs.unrecorded.clone(),
@@ -1625,7 +1625,7 @@ impl SemanticState {
                         watch.check()?;
                         let workspace: &Workspace = workspace;
                         let restore_env = self.restore_env(workspace);
-                        let started = workspace.generation_time();
+                        let began = workspace.reads_begin();
                         let refs = self.resolve_references(
                             key.0.as_path(),
                             dotnet_root.as_deref(),
@@ -1643,7 +1643,7 @@ impl SemanticState {
                                 &refs,
                                 reads.clone(),
                                 counts,
-                                started,
+                                began,
                                 workspace,
                             )
                             .is_some();
@@ -1667,7 +1667,7 @@ impl SemanticState {
                                 &refs,
                                 reads,
                                 counts,
-                                started,
+                                began,
                                 workspace,
                             );
                             replaced = Some((rebuilt, retryable));
@@ -4922,49 +4922,41 @@ fn enumerate_dll_type_defs_cached(
     path: &Path,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    // A cache hit depends on the DLL as of this stamp, taken before the cache
-    // is asked: the hit is the projection of the DLL at the stamp the cache
-    // checks, and a write after this one moves the stamp recorded here. A miss
-    // reads the DLL, and depends on the bytes that read saw, which it records
-    // with its own stamp (and, for a racy one, their digest); the stamp taken
-    // here would only add a racy stamp no digest confirms.
-    let before = Observer::new();
-    let stamp = msbuild_observed::stamp(&before, path);
-    // A racy stamp speaks for the DLL only when it was taken, so a cache
-    // answer resting on it could never be confirmed again: read the DLL,
-    // whose racy stamp carries a digest of what was read.
-    if stamp.is_ok_and(|stamp| stamp.racy) {
-        observer.absorb((std::iter::empty().collect(), before.finish().1));
-        return enumerate_dll_type_defs(path, observer);
-    }
+    // A cache hit stands for the bytes the read that computed it saw, as of
+    // this stamp, taken before the cache is asked: the hit is the projection
+    // of the DLL at the stamp the cache checks, and a write after this one
+    // moves the stamp recorded. It is recorded as that read, with the digest
+    // the entry kept. A miss reads the DLL, and records its own stamp and
+    // digest; the stamp taken here was a `stat` all the same.
+    let stamp = match msbuild_observed::stat(observer, path) {
+        Ok(stamp) if !stamp.racy => stamp,
+        // A racy stamp speaks for the DLL only when it was taken, so the
+        // cache's check, by size and modification time, cannot rest on it:
+        // read the DLL.
+        _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
+    };
     let mut cause = None;
-    let mut read = false;
-    let hit = cache.get_or_populate(path, || {
-        read = true;
-        match enumerate_dll_type_defs(path, observer) {
-            Ok(projection) => Some(projection),
-            Err(why) => {
-                cause = Some(why);
-                None
-            }
+    let served = cache.get_or_populate(path, || match enumerate_dll_type_defs(path, observer) {
+        Ok(computed) => Some(computed),
+        Err(why) => {
+            cause = Some(why);
+            None
         }
     });
-    let (stamped, counts) = before.finish();
-    if read {
-        // The `stat` was made all the same.
-        observer.absorb((std::iter::empty().collect(), counts));
-    } else {
-        observer.absorb((stamped, counts));
-    }
-    match hit {
-        Some(projection) => Ok(projection),
+    match served {
+        Some(Served::Cached { value, digest }) => {
+            msbuild_observed::record_cached_read(observer, path, stamp, digest);
+            Ok(value)
+        }
+        Some(Served::Computed(value)) => Ok(value),
         // A miss runs the closure, which sets `cause` on every failing path; a
         // hit returns `Some`. So `None` here implies the closure ran and failed.
         None => Err(cause.expect("a cache miss runs the computation")),
     }
 }
 
-/// Read, parse, and enumerate the type definitions of one referenced DLL.
+/// Read, parse, and enumerate the type definitions of one referenced DLL,
+/// with the digest of the bytes read.
 /// Errs — with a logged warning — on *any* failure (unreadable file,
 /// unparseable PE, an `enumerate_type_defs` error, or a reader panic at either
 /// stage) so the caller skips just this DLL and keeps the others. Never
@@ -4976,9 +4968,9 @@ fn enumerate_dll_type_defs_cached(
 fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
-) -> Result<ReferencedAssemblyProjection, SkipCause> {
-    let bytes = match msbuild_observed::read_stamped(observer, path) {
-        Ok(b) => b,
+) -> Result<(ReferencedAssemblyProjection, u128), SkipCause> {
+    let (bytes, digest) = match msbuild_observed::read_stamped_digest(observer, path) {
+        Ok(read) => read,
         Err(err) => {
             tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
             return Err(SkipCause::UnknownIdentity);
@@ -4992,7 +4984,9 @@ fn enumerate_dll_type_defs(
     let parsed = catch_reader_panic(path, "parse", || Ecma335Assembly::parse(&bytes))
         .ok_or(SkipCause::UnknownIdentity)?;
     match parsed {
-        Ok(view) => enumerate_view_catching(path, &view).ok_or(SkipCause::UnknownIdentity),
+        Ok(view) => enumerate_view_catching(path, &view)
+            .map(|projection| (projection, digest))
+            .ok_or(SkipCause::UnknownIdentity),
         // Not an assembly at all: logged at `debug`, not `warn`, because native
         // files ride along in NuGet packages routinely and nothing is lost.
         Err(ImportError::NotAManagedAssembly) => {

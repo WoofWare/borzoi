@@ -1752,7 +1752,8 @@ fn two_spellings_of_a_question_are_two_questions() {
     checker.begin_generation(Nanos::of(SystemTime::now()));
     let before = asker.asks();
     for read in reads.reads() {
-        assert!(checker.holds(&checker.check(read)), "{read:?}");
+        let check = checker.check(read, checker.epoch(), borzoi::read_checks::Basis::Content);
+        assert!(checker.holds(&check), "{read:?}");
     }
     assert_eq!(asker.asks() - before, 2, "each spelling is asked once");
     checker.end_generation();

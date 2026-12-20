@@ -45,7 +45,7 @@
 
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::observed::EvaluationCounts;
-use crate::read_checks::{Check, ReadChecks, a_fact};
+use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
 use crate::vfs::Nanos;
 use borzoi_msbuild::observed::{
     self as msbuild_observed, ImportDocuments, Listed, Observation, Observer, Read, ReadCounts,
@@ -632,7 +632,8 @@ impl Evaluation {
     /// The confirming half of [`Self::checks_and_exempt`].
     #[cfg(test)]
     fn checks(&self, checker: &ReadChecks, committed: impl Fn(&Path) -> bool) -> Vec<Check> {
-        self.checks_and_exempt(checker, committed).0
+        self.checks_and_exempt(checker, checker.epoch(), committed)
+            .0
     }
 
     /// The reads a cached copy must confirm: every read, except those
@@ -649,15 +650,19 @@ impl Evaluation {
     /// complete before the evaluation began ([`nuget_committed_before`]).
     ///
     /// Beside them, the reads it trusts instead, which a structural watch
-    /// event makes the next confirmation cover too. Each is `checker`'s
-    /// check of the read ([`ReadChecks::check`]), so a read some held check
-    /// shares starts with its witness.
+    /// event makes the next confirmation cover too: a whole-file read's
+    /// stamp among them is checked on [`Basis::Installed`], since the axiom
+    /// trusts the bytes it stands for. Each is `checker`'s check of the read
+    /// ([`ReadChecks::check`]) as of `epoch`, the checker's count of watch
+    /// events before the reads began, so a read some held check shares
+    /// starts with its witness.
     fn checks_and_exempt(
         &self,
         checker: &ReadChecks,
+        epoch: Epoch,
         committed: impl Fn(&Path) -> bool,
     ) -> (Vec<Check>, Vec<Check>) {
-        partition_reads(self.reads.reads(), &self.immutable, committed).checks(checker)
+        partition_reads(self.reads.reads(), &self.immutable, committed).checks(checker, epoch)
     }
 }
 
@@ -675,16 +680,21 @@ struct Partition<'r> {
 
 impl Partition<'_> {
     /// The confirmed reads with the version directories', and the exempt
-    /// reads, each as `checker`'s check of it.
-    fn checks(&self, checker: &ReadChecks) -> (Vec<Check>, Vec<Check>) {
+    /// reads, each as `checker`'s check of it as of `epoch` (the confirmed
+    /// ones on [`Basis::Content`], the exempt ones on [`Basis::Installed`]).
+    fn checks(&self, checker: &ReadChecks, epoch: Epoch) -> (Vec<Check>, Vec<Check>) {
         let confirmed = self
             .confirmed
             .iter()
             .copied()
             .chain(&self.versions)
-            .map(|read| checker.check(read))
+            .map(|read| checker.check(read, epoch, Basis::Content))
             .collect();
-        let exempt = self.exempt.iter().map(|read| checker.check(read)).collect();
+        let exempt = self
+            .exempt
+            .iter()
+            .map(|read| checker.check(read, epoch, Basis::Installed))
+            .collect();
         (confirmed, exempt)
     }
 }
@@ -748,6 +758,17 @@ fn partition_reads<'r>(
     }
 }
 
+/// When a computation's reads began ([`Workspace::reads_begin`]): the open
+/// generation's time, or `None` between generations, by which a package it
+/// read is trusted only if it was complete before then; and how many watch
+/// events had reached the workspace's checker, after which an event puts
+/// each whole-file read's stamp in doubt.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadsBegan {
+    time: Option<Nanos>,
+    epoch: Epoch,
+}
+
 /// What a cached assembly env confirms before it is served again
 /// ([`Workspace::env_checks`], [`Workspace::confirm_env`]), and what a
 /// watch event must name to drop it at once ([`EnvChecks::named_by`]).
@@ -775,16 +796,14 @@ impl EnvChecks {
 
     /// Whether a watch event naming `path`, as spelt, names a file whose
     /// stamp the env's resolution read: a DLL. What drops the env at once,
-    /// inside a generation or out of one; it is the cover for a file system
-    /// whose stamps do not move (D1's "not covered"), for which it can only
-    /// match the spelling the reads used. A stamp is the one observation an
-    /// event cannot have asked again: confirming it is a `stat`, which on
-    /// such a file system answers as before. Every other read an event names
-    /// is asked again in the next confirmation ([`Workspace::hint`]): a file
-    /// is read again and compared, and a path's kind, canonical spelling and
-    /// directory listing are asked again. Correctness elsewhere rests on
-    /// confirmation, which an event widens to the installed contents
-    /// ([`Workspace::confirm_env`]), whatever path it names.
+    /// inside a generation or out of one, rather than at its next
+    /// confirmation. Correctness rests on that confirmation, not on this
+    /// match of spellings: an event, whatever path it names, puts every
+    /// whole-file read's stamp outside the installed contents in doubt, and
+    /// the next confirmation reads its file ([`ReadChecks`]); every other
+    /// read an event names is asked again ([`Workspace::hint`]); and an event
+    /// widens the confirmation to the installed contents
+    /// ([`Workspace::confirm_env`]).
     pub fn named_by(&self, path: &Path) -> bool {
         self.stamped.contains(&path_key(path))
     }
@@ -837,6 +856,7 @@ fn answered(observation: &Observation) -> bool {
         Observation::Listing(answer) => answer.is_ok(),
         Observation::Canonical(answer) => answer.is_ok(),
         Observation::Stamp(answer) => answer.is_ok(),
+        Observation::Identity(answer) => answer.is_ok(),
         Observation::Hostfxr { .. } => false,
     }
 }
@@ -1370,20 +1390,25 @@ impl Workspace {
         self.projects_generation.0 += 1;
     }
 
-    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`),
-    /// evaluated through `discovery`, to carry with them to the client: every
+    /// What diagnostics just computed for a `.fsproj` buffer read (`reads`,
+    /// since `began`, [`Self::reads_begin`]), evaluated through `discovery`,
+    /// to carry with them to the client: every
     /// read but the installed contents the discovery's roots hold, by the
     /// rule a cached evaluation follows (`Evaluation::checks_and_exempt`), is
     /// confirmed in each generation once the client shows them
     /// ([`Self::show_buffer_diagnostics`], [`Self::moved_buffer_diagnostics`]).
-    pub fn buffer_reads(&self, reads: &ReadSet, discovery: Option<&SdkDiscovery>) -> BufferReads {
+    pub fn buffer_reads(
+        &self,
+        reads: &ReadSet,
+        discovery: Option<&SdkDiscovery>,
+        began: ReadsBegan,
+    ) -> BufferReads {
         let immutable = discovery.map_or_else(ImmutableRoots::default, ImmutableRoots::of);
         let checker = &self.checker;
-        let started = checker.now();
         let partition = partition_reads(reads.reads(), &immutable, |version| {
-            nuget_committed_before(checker, version, started)
+            nuget_committed_before(checker, version, began.time)
         });
-        let (checks, exempt) = partition.checks(checker);
+        let (checks, exempt) = partition.checks(checker, began.epoch);
         BufferReads {
             checks,
             exempt,
@@ -1535,17 +1560,18 @@ impl Workspace {
         self.checker.generation()
     }
 
-    /// The open generation's time, or `None` between generations. Read
-    /// before a computation whose reads [`Self::env_checks`] will turn into
-    /// checks: a package it read is trusted only if it was complete before
-    /// then.
-    pub fn generation_time(&self) -> Option<Nanos> {
-        self.checker.now()
+    /// When reads begin, taken before a computation whose reads
+    /// [`Self::env_checks`] or [`Self::buffer_reads`] will turn into checks.
+    pub fn reads_begin(&self) -> ReadsBegan {
+        ReadsBegan {
+            time: self.checker.now(),
+            epoch: self.checker.epoch(),
+        }
     }
 
     /// What an assembly env resolved for `project` must confirm before it is
-    /// served again, given what resolving it read (`reads`) from the
-    /// generation time `started` ([`Self::generation_time`]): every read
+    /// served again, given what resolving it read (`reads`) since `began`
+    /// ([`Self::reads_begin`]): every read
     /// except the contents of the installed versions it trusts, by the rule
     /// a cached evaluation follows (`Evaluation::checks_and_exempt`). The installed
     /// versions are those under the dotnet root the env was resolved
@@ -1560,7 +1586,7 @@ impl Workspace {
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
         reads: &ReadSet,
-        started: Option<Nanos>,
+        began: ReadsBegan,
     ) -> EnvChecks {
         let mut immutable = self
             .projects
@@ -1582,13 +1608,13 @@ impl Workspace {
         // evaluations'.
         let before = checker.counts_so_far();
         let partition = partition_reads(reads, &immutable, |version| {
-            nuget_committed_before(checker, version, started)
+            nuget_committed_before(checker, version, began.time)
         });
         if checker.generation().is_some() {
             let spent = minus(checker.counts_so_far(), before);
             self.env_counts.set(self.env_counts.get() + spent);
         }
-        let (checks, exempt) = partition.checks(checker);
+        let (checks, exempt) = partition.checks(checker, began.epoch);
         EnvChecks {
             checker: checker.id(),
             exempt,
@@ -2425,8 +2451,10 @@ impl Workspace {
         let evaluated = &self.evaluated;
         let documents = &self.documents;
         let generation = self.checker.generation();
-        // Read before the evaluation starts, as the generation's time is.
+        // Read before the evaluation starts, as the generation's time and
+        // the count of watch events are.
         let started = self.checker.now();
+        let epoch = self.checker.epoch();
         let checker = &self.checker;
         let next_evaluation = &self.next_evaluation;
         let retired = &mut self.retired;
@@ -2445,7 +2473,7 @@ impl Workspace {
                 // The dropped evaluation's checks are held until the new
                 // one's are made, so that the reads the two share keep
                 // their witnesses.
-                let (checks, exempt) = evaluation.checks_and_exempt(checker, |version| {
+                let (checks, exempt) = evaluation.checks_and_exempt(checker, epoch, |version| {
                     nuget_committed_before(checker, version, started)
                 });
                 retired.remove(project);
@@ -5636,12 +5664,12 @@ mod tests {
         write_file(&dll, "not an assembly");
         write_file(&props, "<Project />");
         let observer = Observer::new();
-        msbuild_observed::stamp(&observer, &dll).unwrap();
+        msbuild_observed::read_stamped(&observer, &dll).unwrap();
         msbuild_observed::read_to_string(&observer, &props).unwrap();
         msbuild_observed::read_dir(&observer, tmp.path()).unwrap();
         let (reads, _) = observer.finish();
         let ws = Workspace::default();
-        let checks = ws.env_checks(&ProjectId::new(&props), None, &[], &reads, None);
+        let checks = ws.env_checks(&ProjectId::new(&props), None, &[], &reads, ws.reads_begin());
         assert!(checks.named_by(&dll), "a DLL whose stamp the env read");
         assert!(!checks.named_by(&props), "a file the env read whole");
         assert!(
@@ -5654,18 +5682,31 @@ mod tests {
     /// bytes other than those the file holds: the file rewritten after the
     /// read where no stamp moves (D1's "not covered").
     fn rewritten_unstamped(read: &Read) -> Read {
-        let Observation::Stamp(Ok(stamp)) = &read.observation else {
+        let Observation::Stamp(Ok(recorded)) = &read.observation else {
             panic!("not a whole-file read's stamp: {read:?}");
         };
-        // A settled stamp records no digest of the bytes read.
-        assert_eq!(stamp.digest, None);
-        read.clone()
+        let msbuild_observed::StampedRead::Bytes(digest) = recorded.read else {
+            panic!("not a read of bytes: {read:?}");
+        };
+        Read {
+            path: read.path.clone(),
+            observation: Observation::Stamp(Ok(msbuild_observed::ReadStamp {
+                stamp: recorded.stamp,
+                read: msbuild_observed::StampedRead::Bytes(!digest),
+            })),
+        }
     }
 
     /// The env checks of `reads` resolved against the dotnet root `root`.
     fn env_checks_of(ws: &Workspace, project: &Path, root: &Path, reads: &[Read]) -> EnvChecks {
         let reads: ReadSet = reads.iter().cloned().collect();
-        ws.env_checks(&ProjectId::new(project), Some(root), &[], &reads, None)
+        ws.env_checks(
+            &ProjectId::new(project),
+            Some(root),
+            &[],
+            &reads,
+            ws.reads_begin(),
+        )
     }
 
     /// The stamp of a DLL no installed version holds (a project reference's
@@ -8935,7 +8976,9 @@ mod tests {
                 },
                 extra,
                 &|read| match read.observation {
-                    Observation::Hostfxr { .. } => checker.holds(&checker.check(read)),
+                    Observation::Hostfxr { .. } => {
+                        checker.holds(&checker.check(read, checker.epoch(), Basis::Content))
+                    }
                     _ => read.still_holds(),
                 },
             )

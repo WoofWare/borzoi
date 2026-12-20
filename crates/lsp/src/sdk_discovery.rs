@@ -155,12 +155,11 @@ impl SettingsFs for ObservedSettings<'_> {
         })
     }
 
-    /// Recorded as the file's stamp, which holds only while its device and
-    /// inode do (and, being taken with no read, never while it is racy: an
-    /// identity has no contents to confirm it by).
+    /// Recorded as the file's identity, which holds while its device and
+    /// inode do.
     fn identity(&self, path: &Path) -> std::io::Result<(u64, u64)> {
-        let stamp = borzoi_msbuild::observed::stamp(self.0, path).map_err(io_error)?;
-        Ok((stamp.dev, stamp.ino))
+        let id = borzoi_msbuild::observed::identity(self.0, path).map_err(io_error)?;
+        Ok((id.dev, id.ino))
     }
 
     /// Recorded as the text it reads, so the record holds while the bytes do

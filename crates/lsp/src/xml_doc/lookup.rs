@@ -101,7 +101,7 @@ impl DocFileCache {
             Err(e) => return Err(LoadError::Io(e.to_string())),
         }
         let observer = Unobserved::XmlDoc.msbuild_observer();
-        let stamp = msbuild_observed::stamp(&observer, path)
+        let stamp = msbuild_observed::stat(&observer, path)
             .map_err(|failure| LoadError::Io(format!("{failure:?}")))?;
         if let Some((cached, parsed)) = self.files.get(path)
             && *cached == stamp
