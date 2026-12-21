@@ -5175,11 +5175,18 @@ Oracle:
   installed contents whose read and whose file now are not racy opens
   nothing, whatever the events. The oracle models nothing of what checks
   share: exactness asks only that a check whose path led, after every
-  change since its read, to what it led to then holds, and the reach
-  counters read the model's own record of events. Two checkers confirm the
-  checks, one with more events than the other. Installed contents are never changed by stealth (the axiom, as the
-  adversary's constraint). `the_generator_reaches_every_dimension` asks for
-  each dimension, counted on the graded check's own file.
+  change since its read, to what it led to then holds (for an identity,
+  to the same inode, whatever its bytes and stamp), and the reach counters
+  read the model's own record of events. Two checkers confirm the checks,
+  one with more events than the other. The axiom, as accepted, is the
+  adversary's constraint: a version directory holds what it shipped, so
+  no file that sits, or has sat, at a path a check of installed contents
+  was read through is changed by stealth, whatever file sat there at the
+  read. Writes that move its stamp are the adversary's to make.
+  `the_generator_reaches_every_dimension` asks for each dimension, counted
+  on the graded check's own file, among them an identity graded after its
+  file was touched or rewritten and an installed check graded after an
+  event with its file's stamp moved.
 - The review's repros, as unit tests: a stealthy change after an unrelated
   event, a racy stamp through a link retargeted to the same bytes, a link
   gone and back, a link moved before the check, a directory away while new
