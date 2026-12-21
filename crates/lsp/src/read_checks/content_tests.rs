@@ -6,7 +6,10 @@
 //! (a same-size rewrite on a file system whose stamps do not move, D1's "not
 //! covered"), and is then bound only to deliver *some* watch event before
 //! the next check is graded: one naming any path at all, delayed past other
-//! changes, before or after the check is handed out. The namespace it may
+//! changes, before or after the check is handed out. It never does so to
+//! shipped contents, a file that sits, or has sat, at a path a check of
+//! installed contents was read through: D3's axiom, as accepted, that a
+//! version directory holds what it shipped ([`Fs::installed_now`]). The namespace it may
 //! change freely, with no event: renames, symlinks made and retargeted, hard
 //! links, files removed and put back, files made again with the same bytes
 //! (and, sometimes, the inode number a removal freed), and directories that
@@ -95,10 +98,17 @@ struct Fs {
     /// The files a stealthy change was made to that no watch event has
     /// followed yet.
     pending: BTreeSet<Serial>,
-    /// The files a check of installed contents stands on, which the
-    /// adversary never changes by stealth: D3's axiom, that installed
-    /// contents keep their bytes in place, is its contract.
-    installed: BTreeSet<Serial>,
+    /// The paths a check of installed contents was read through. D3's
+    /// axiom, as accepted, is that a version directory holds what it
+    /// shipped: whatever file sits at one of them holds the bytes it
+    /// shipped with.
+    installed_paths: BTreeSet<Vec<u8>>,
+    /// Every file that has sat at one of [`Self::installed_paths`] since it
+    /// was read through: shipped contents, which the adversary never
+    /// changes by stealth ([`Self::installed_now`]). A file that sits there
+    /// now is one, whatever file sat there when the read was taken; and so
+    /// is one moved away, which may be moved back.
+    shipped: BTreeSet<Serial>,
     /// How many times a file's bytes were read through the checkers'
     /// disk: what the cost properties count, whatever the checkers count.
     opens: u64,
@@ -154,7 +164,8 @@ impl Fs {
             no_identity,
             stash: Vec::new(),
             pending: BTreeSet::new(),
-            installed: BTreeSet::new(),
+            installed_paths: BTreeSet::new(),
+            shipped: BTreeSet::new(),
             opens: 0,
             events: 0,
             changes: 0,
@@ -377,7 +388,30 @@ impl Fs {
         self.collect();
     }
 
+    /// Whether the file `path` leads to is shipped contents: it sits now,
+    /// or has sat, at a path a check of installed contents was read
+    /// through. The adversary's contract forbids a stealthy change to it.
+    fn installed_now(&self, path: &[u8]) -> bool {
+        self.resolve(path)
+            .is_ok_and(|serial| self.shipped.contains(&serial))
+    }
+
+    /// Record the files that sit now at the installed paths as shipped.
+    fn ship(&mut self) {
+        let now: Vec<Serial> = self
+            .installed_paths
+            .iter()
+            .filter_map(|path| self.resolve(path).ok())
+            .collect();
+        self.shipped.extend(now);
+    }
+
     fn apply(&mut self, op: &Op) {
+        self.apply_one(op);
+        self.ship();
+    }
+
+    fn apply_one(&mut self, op: &Op) {
         match op {
             Op::Advance(_) | Op::Hint(_) | Op::Announced(..) => {}
             _ => self.changes += 1,
@@ -413,7 +447,7 @@ impl Fs {
             }
             Op::Stealth(name, byte) => {
                 if let Ok(serial) = self.resolve(NAMES[*name])
-                    && !self.installed.contains(&serial)
+                    && !self.installed_now(NAMES[*name])
                 {
                     let inode = self.inodes.get_mut(&serial).unwrap();
                     let len = inode.bytes.len();
@@ -778,6 +812,13 @@ struct Reached {
     /// The same for an identity; and an identity held with its stamp moved.
     identity_held_after_event: u64,
     identity_held_moved: u64,
+    /// An identity graded with its file the one read, and the file touched
+    /// or rewritten since: where exactness says it must hold.
+    identity_graded_moved: u64,
+    /// A check of installed contents graded after an event, with its file
+    /// the one read and its stamp moved since by a write: the checker's
+    /// `stat` is what must see it.
+    installed_moved_after_event: u64,
     /// Checks of reads of a path not UTF-8, relative, through a directory
     /// that cannot be searched or is no directory, held.
     held_not_utf8: u64,
@@ -826,13 +867,24 @@ fn run(
             }
         }
     };
-    let still = |path: &[u8], led_to: &LedTo| fs.borrow().led_to(path) == *led_to;
+    // Whether nothing a read of `kind` records has moved: an identity
+    // records the file alone, by its inode number (by nothing on a volume
+    // with no identities); a bytes-stamp the file, its bytes and its stamp.
+    let still = |path: &[u8], kind: Kind, led_to: &LedTo| {
+        let now = fs.borrow().led_to(path);
+        match (kind, led_to, &now) {
+            (Kind::Identity, Ok((_, ino, ..)), Ok((_, ino_now, ..))) => {
+                no_identity || ino == ino_now
+            }
+            _ => now == *led_to,
+        }
+    };
     for step in steps {
         match step {
             Step::Change(op) => {
                 apply(op, &checkers);
                 for holder in holders.iter_mut().flatten() {
-                    holder.intact &= still(holder.path, &holder.led_to);
+                    holder.intact &= still(holder.path, holder.kind, &holder.led_to);
                 }
             }
             Step::Read {
@@ -853,18 +905,17 @@ fn run(
                     };
                     (observation, model.led_to(path), model.events)
                 };
-                let read_serial = led_to.as_ref().ok().map(|led| led.0);
-                if *kind == Kind::Bytes(Basis::Installed)
-                    && let Some(serial) = read_serial
-                {
-                    fs.borrow_mut().installed.insert(serial);
+                if *kind == Kind::Bytes(Basis::Installed) {
+                    let mut model = fs.borrow_mut();
+                    model.installed_paths.insert(path.to_vec());
+                    model.ship();
                 }
                 let mut intact = true;
                 for op in between {
                     apply(op, &checkers);
-                    intact &= still(path, &led_to);
+                    intact &= still(path, *kind, &led_to);
                     for holder in holders.iter_mut().flatten() {
-                        holder.intact &= still(holder.path, &holder.led_to);
+                        holder.intact &= still(holder.path, holder.kind, &holder.led_to);
                     }
                 }
                 let stealth_between = led_to.as_ref().is_ok_and(|&(serial, .., stealths)| {
@@ -994,6 +1045,28 @@ fn run(
                             }
                         }
                         _ => {}
+                    }
+                    if graded {
+                        let same_file_changed = matches!(
+                            (&holder.led_to, &now),
+                            (Ok((serial, _, _, moves, stealths)), Ok((serial_now, _, _, moves_now, stealths_now)))
+                                if serial == serial_now
+                                    && (moves != moves_now || stealths != stealths_now)
+                        );
+                        let stamp_moved = matches!(
+                            (&holder.led_to, &now),
+                            (Ok((serial, _, _, moves, _)), Ok((serial_now, _, _, moves_now, _)))
+                                if serial == serial_now && moves != moves_now
+                        );
+                        match holder.kind {
+                            Kind::Identity if same_file_changed => {
+                                reached.identity_graded_moved += 1;
+                            }
+                            Kind::Bytes(Basis::Installed) if event_since && stamp_moved => {
+                                reached.installed_moved_after_event += 1;
+                            }
+                            _ => {}
+                        }
                     }
                     if graded && !held {
                         let stealth_caught = opens > 0
@@ -1132,6 +1205,8 @@ fn the_generator_reaches_every_dimension() {
         reached.installed_held_after_event,
         reached.identity_held_after_event,
         reached.identity_held_moved,
+        reached.identity_graded_moved,
+        reached.installed_moved_after_event,
         reached.held_not_utf8,
         reached.held_relative,
         reached.held_unwalkable,
@@ -1513,4 +1588,61 @@ fn a_check_confirmed_by_another_checker_is_in_doubt_after_its_event() {
     other.hint(&other.event(), [Path::new("/w/b")]);
     let (held, opens) = confirm(&fs, &mut other, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");
+}
+
+/// A check of installed contents whose file was made again in place, with
+/// the inode number and bytes it had, before the check was handed out, and
+/// then a stealthy change announced: the new file sits at the installed
+/// path, so it is shipped contents, which the adversary never changes by
+/// stealth. The grader once protected only the file the read found, and
+/// failed the checker here. (Review finding P2 of round 6.)
+#[test]
+fn a_file_made_again_at_an_installed_path_is_shipped_contents() {
+    let steps = [
+        Step::Change(Op::Touch(0)),
+        Step::Read {
+            path: 0,
+            holder: 0,
+            kind: Kind::Bytes(Basis::Installed),
+            lag: 0,
+            between: vec![Op::Recreate(0), Op::Advance(2100)],
+        },
+        Step::Generation(0),
+        Step::Change(Op::Announced(0, b'z', 0)),
+        Step::Generation(0),
+    ];
+    run(1, false, &steps, &mut Reached::default()).unwrap();
+    let (fs, _) = settled();
+    fs.borrow_mut().installed_paths.insert(b"/w/a".to_vec());
+    fs.borrow_mut().apply(&Op::Recreate(0));
+    assert!(
+        fs.borrow().installed_now(b"/w/a"),
+        "the new file is shipped"
+    );
+}
+
+/// A check of installed contents whose directory was moved away, its file
+/// changed by stealth there with an event, and moved back: the file sits
+/// at the installed path when the check is confirmed, so it is shipped
+/// contents, which the adversary never changes by stealth, wherever the
+/// file sits when it writes.
+#[test]
+fn a_file_moved_away_from_an_installed_path_and_back_is_shipped_contents() {
+    let steps = [
+        Step::Change(Op::Advance(2100)),
+        Step::Read {
+            path: 3,
+            holder: 0,
+            kind: Kind::Bytes(Basis::Installed),
+            lag: 0,
+            between: vec![],
+        },
+        Step::Generation(0),
+        Step::Change(Op::Remove(5)),
+        Step::Change(Op::Rename(3, 5)),
+        Step::Change(Op::Announced(6, b'z', 3)),
+        Step::Change(Op::Rename(5, 3)),
+        Step::Generation(0),
+    ];
+    run(1, false, &steps, &mut Reached::default()).unwrap();
 }
