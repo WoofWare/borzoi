@@ -1725,15 +1725,19 @@ impl Workspace {
         );
         // What a hit records: a settled stamp the read answered. A DLL the
         // build could not read shows nothing of its version, as it does in
-        // the partition.
+        // the partition. Asserted in every build: a DLL the cache served
+        // and the checks confirm by its bytes is a hit that outlives a
+        // rewrite.
+        let exempt: HashSet<&Path> = checks
+            .exempt
+            .iter()
+            .map(|check| check.read().path.as_path())
+            .collect();
         for read in reads.reads() {
             let served = answered(&read.observation) && a_fact(&read.observation);
             assert!(
                 !(installed.dlls.contains(&read.path) && served)
-                    || checks
-                        .exempt
-                        .iter()
-                        .any(|check| check.read().path == read.path),
+                    || exempt.contains(read.path.as_path()),
                 "a DLL the env build trusted is confirmed by its bytes: {read:?}"
             );
         }
