@@ -809,6 +809,18 @@ impl EnvChecks {
     }
 }
 
+/// What a value cached from reads of referenced assemblies' files (a PDB
+/// image) confirms before it is served again ([`Workspace::cache_checks`],
+/// [`Workspace::confirm_cache`]): every read, on [`Basis::Content`], so a
+/// whole-file read's stamp speaks for its bytes only until a watch event,
+/// after which its file is read again. It trusts no installed contents.
+#[derive(Debug)]
+pub struct CacheChecks {
+    /// The [`ReadChecks`] the checks belong to.
+    checker: u64,
+    checks: Vec<Check>,
+}
+
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
 fn path_key(path: &Path) -> crate::paths::PathKey {
@@ -1652,6 +1664,38 @@ impl Workspace {
             && (!after_event || checks.exempt.iter().all(|check| self.checker.holds(check)));
         let spent = minus(self.checker.counts_so_far(), before);
         self.env_counts.set(self.env_counts.get() + spent);
+        holds
+    }
+
+    /// What a value computed from `reads`, read since `began`
+    /// ([`Self::reads_begin`]), confirms before it is served again
+    /// ([`Self::confirm_cache`]).
+    pub fn cache_checks(&self, reads: &ReadSet, began: ReadsBegan) -> CacheChecks {
+        CacheChecks {
+            checker: self.checker.id(),
+            checks: reads
+                .reads()
+                .iter()
+                .map(|read| self.checker.check(read, began.epoch, Basis::Content))
+                .collect(),
+        }
+    }
+
+    /// Whether every read `checks` names still gets its recorded answer,
+    /// confirmed through the checker the evaluations' reads are, inside a
+    /// generation or out of one. Checks this workspace did not make never
+    /// hold. What confirming them costs a generation counts as confirming
+    /// envs.
+    pub fn confirm_cache(&self, checks: &CacheChecks) -> bool {
+        if checks.checker != self.checker.id() {
+            return false;
+        }
+        let before = self.checker.counts_so_far();
+        let holds = checks.checks.iter().all(|check| self.checker.holds(check));
+        if self.checker.generation().is_some() {
+            let spent = minus(self.checker.counts_so_far(), before);
+            self.env_counts.set(self.env_counts.get() + spent);
+        }
         holds
     }
 
