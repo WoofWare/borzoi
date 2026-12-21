@@ -93,6 +93,10 @@ struct Fs {
     /// The files a stealthy change was made to that no watch event has
     /// followed yet.
     pending: BTreeSet<Serial>,
+    /// The files a check of installed contents stands on, which the
+    /// adversary never changes by stealth: D3's axiom, that installed
+    /// contents keep their bytes in place, is its contract.
+    installed: BTreeSet<Serial>,
 }
 
 fn failure(kind: io::ErrorKind) -> Failure {
@@ -140,6 +144,7 @@ impl Fs {
             no_identity,
             stash: Vec::new(),
             pending: BTreeSet::new(),
+            installed: BTreeSet::new(),
         };
         fs.names
             .insert(b"/w".to_vec(), Name::Dir { searchable: true });
@@ -255,6 +260,14 @@ impl Fs {
         Err(io::ErrorKind::IsADirectory)
     }
 
+    /// How many names lead straight to the file `serial`.
+    fn names_of(&self, serial: Serial) -> usize {
+        self.names
+            .values()
+            .filter(|name| **name == Name::File(serial))
+            .count()
+    }
+
     fn led_to(&self, path: &[u8]) -> LedTo {
         self.resolve(path).map(|serial| {
             let inode = &self.inodes[&serial];
@@ -348,7 +361,9 @@ impl Fs {
                 }
             }
             Op::Stealth(name, byte) => {
-                if let Ok(serial) = self.resolve(NAMES[*name]) {
+                if let Ok(serial) = self.resolve(NAMES[*name])
+                    && !self.installed.contains(&serial)
+                {
                     let inode = self.inodes.get_mut(&serial).unwrap();
                     let len = inode.bytes.len();
                     inode.bytes = vec![*byte; len];
@@ -357,6 +372,10 @@ impl Fs {
                 }
             }
             Op::Hint(_) => self.pending.clear(),
+            Op::Announced(name, byte, at) => {
+                self.apply(&Op::Stealth(*name, *byte));
+                self.apply(&Op::Hint(*at));
+            }
             Op::Rename(from, to) => {
                 let (from, to) = (NAMES[*from], NAMES[*to]);
                 if at_or_below(to, from)
@@ -563,6 +582,9 @@ enum Op {
     Touch(usize),
     /// Rewrite the file a name leads to with as many bytes, its stamp kept.
     Stealth(usize, u8),
+    /// [`Op::Stealth`], and at once a watch event naming one of
+    /// [`HINTED`]: the adversary keeping its contract.
+    Announced(usize, u8, usize),
     /// A watch event naming one of [`HINTED`].
     Hint(usize),
     Rename(usize, usize),
@@ -584,11 +606,13 @@ fn change() -> impl Strategy<Value = Op> {
         3 => (0u16..3_000).prop_map(Op::Advance),
         2 => (name.clone(), any::<u8>()).prop_map(|(n, b)| Op::Write(n, b)),
         1 => name.clone().prop_map(Op::Touch),
-        3 => (name.clone(), any::<u8>()).prop_map(|(n, b)| Op::Stealth(n, b)),
+        2 => (name.clone(), any::<u8>()).prop_map(|(n, b)| Op::Stealth(n, b)),
+        3 => (name.clone(), any::<u8>(), 0..HINTED.len())
+            .prop_map(|(n, b, at)| Op::Announced(n, b, at)),
         3 => (0..HINTED.len()).prop_map(Op::Hint),
         1 => (name.clone(), name.clone()).prop_map(|(a, b)| Op::Rename(a, b)),
         1 => (name.clone(), 0..TARGETS.len()).prop_map(|(a, t)| Op::Symlink(a, t)),
-        1 => (name.clone(), name.clone()).prop_map(|(a, b)| Op::HardLink(a, b)),
+        3 => (name.clone(), name.clone()).prop_map(|(a, b)| Op::HardLink(a, b)),
         1 => name.clone().prop_map(Op::Remove),
         1 => Just(Op::Restore),
         1 => name.prop_map(Op::Recreate),
@@ -619,8 +643,10 @@ enum Step {
         lag: u64,
         between: Vec<Op>,
     },
-    /// A generation, which confirms every holder's check.
-    Generation,
+    /// A generation of one of the two checkers (the second has seen more
+    /// watch events than the first), which confirms every holder's check:
+    /// a check is handed out by the first, and may be confirmed by either.
+    Generation(usize),
 }
 
 const HOLDERS: usize = 4;
@@ -647,7 +673,8 @@ fn step() -> impl Strategy<Value = Step> {
                 lag,
                 between,
             }),
-        3 => Just(Step::Generation),
+        3 => Just(Step::Generation(0)),
+        1 => Just(Step::Generation(1)),
     ]
 }
 
@@ -662,25 +689,50 @@ struct Holder {
     path: &'static [u8],
     kind: Kind,
     led_to: LedTo,
-    /// A stealthy change was made between the read and its check.
+    /// A stealthy change was made, between the read and its check, to the
+    /// file read.
     stealth_between: bool,
-    /// The file that last stood for the bytes the read saw, and its count
-    /// of stealthy changes then: the one read, or the one a confirmation
-    /// last read and found them in.
-    stood: Option<(Serial, u64)>,
-    /// The checker's count of events, and whether the stamp the check rests
-    /// on was racy, when the check was last confirmed (or handed out).
-    last: (u64, bool),
+    /// The file that last stood for the bytes the read saw, to each checker
+    /// (a check of installed contents: to both), with its counts of stamp
+    /// moves and stealthy changes then: the one read, or the one that
+    /// checker's confirmation last read and found them in.
+    stood: [Option<Stood>; 2],
+    /// The checker that last confirmed the check (or handed it out), its
+    /// count of events then, and whether the stamp the check rests on was
+    /// racy.
+    last: (usize, u64, bool),
 }
 
-/// What runs reached, for [`the_generator_reaches_every_dimension`].
+#[derive(Clone, Copy, Debug)]
+struct Stood {
+    serial: Serial,
+    moves: u64,
+    stealths: u64,
+}
+
+fn stood(led_to: &LedTo) -> Option<Stood> {
+    led_to
+        .as_ref()
+        .ok()
+        .map(|&(serial, _, _, moves, stealths)| Stood {
+            serial,
+            moves,
+            stealths,
+        })
+}
+
+/// What runs reached, for [`the_generator_reaches_every_dimension`]: each
+/// counted in a graded generation, of the graded check's own file.
 #[derive(Debug, Default)]
 struct Reached {
-    /// A stealthy change, after its event, failed a check by content.
+    /// A check by content failed, opening its file, because the file that
+    /// stood for its bytes was changed by stealth: its stamp unmoved, its
+    /// bytes not the ones read.
     stealth_caught: u64,
-    /// The same, for a change made between a read and its check.
+    /// The same, for a stealthy change made between the read and its
+    /// check.
     stealth_between_caught: u64,
-    /// The same, in a run that made a hard link.
+    /// The same, for a file with two names or more.
     hard_link_caught: u64,
     /// A check failed because the path leads to another file.
     other_file_caught: u64,
@@ -701,7 +753,9 @@ struct Reached {
 }
 
 /// Run `steps`, grading every check each generation confirms by the three
-/// properties of the module docs.
+/// properties of the module docs. Soundness and exactness are graded in a
+/// generation that meets the adversary's contract (every stealthy change
+/// has had its watch event); cost in every generation.
 #[allow(clippy::too_many_lines)]
 fn run(
     granularity: i128,
@@ -710,20 +764,25 @@ fn run(
     reached: &mut Reached,
 ) -> Result<(), TestCaseError> {
     let fs = Rc::new(RefCell::new(Fs::new(granularity, no_identity)));
-    let mut checker = ReadChecks::with_disk(Rc::clone(&fs));
+    let mut checkers = [
+        ReadChecks::with_disk(Rc::clone(&fs)),
+        ReadChecks::with_disk(Rc::clone(&fs)),
+    ];
+    for _ in 0..3 {
+        checkers[1].hint([Path::new("/elsewhere")]);
+    }
     let mut holders: Vec<Option<Holder>> = (0..HOLDERS).map(|_| None).collect();
-    let mut hard_linked = false;
-    let apply = |op: &Op, checker: &ReadChecks<Rc<RefCell<Fs>>>, hard_linked: &mut bool| {
+    let apply = |op: &Op, checkers: &[ReadChecks<Rc<RefCell<Fs>>>; 2]| {
         fs.borrow_mut().apply(op);
-        match op {
-            Op::Hint(at) => checker.hint([path_of(HINTED[*at])]),
-            Op::HardLink(..) => *hard_linked = true,
-            _ => {}
+        if let Op::Hint(at) | Op::Announced(.., at) = op {
+            for checker in checkers {
+                checker.hint([path_of(HINTED[*at])]);
+            }
         }
     };
     for step in steps {
         match step {
-            Step::Change(op) => apply(op, &checker, &mut hard_linked),
+            Step::Change(op) => apply(op, &checkers),
             Step::Read {
                 path,
                 holder,
@@ -732,7 +791,7 @@ fn run(
                 between,
             } => {
                 let path = READ_PATHS[*path];
-                let epoch = hints(&checker).saturating_sub(*lag);
+                let epoch = hints(&checkers[0]).saturating_sub(*lag);
                 let (observation, led_to, racy) = {
                     let model = fs.borrow();
                     let observation = match kind {
@@ -744,10 +803,21 @@ fn run(
                         .is_ok_and(|serial| model.file_stamp(serial).racy);
                     (observation, model.led_to(path), racy)
                 };
-                let nothing_pending = fs.borrow().pending.is_empty();
-                for op in between {
-                    apply(op, &checker, &mut hard_linked);
+                let stood = stood(&led_to);
+                if *kind == Kind::Bytes(Basis::Installed)
+                    && let Some(stood) = stood
+                {
+                    fs.borrow_mut().installed.insert(stood.serial);
                 }
+                for op in between {
+                    apply(op, &checkers);
+                }
+                let stealth_between = stood.is_some_and(|stood| {
+                    fs.borrow()
+                        .inodes
+                        .get(&stood.serial)
+                        .is_some_and(|inode| inode.stealths != stood.stealths)
+                });
                 let read = Read {
                     path: path_of(path).to_path_buf(),
                     observation,
@@ -756,24 +826,23 @@ fn run(
                     Kind::Bytes(basis) => *basis,
                     Kind::Identity => Basis::Content,
                 };
-                let stood = led_to
-                    .as_ref()
-                    .ok()
-                    .map(|(serial, .., stealths)| (*serial, *stealths));
                 holders[*holder] = Some(Holder {
-                    check: issue(&checker, &read, epoch, basis),
+                    check: issue(&checkers[0], &read, epoch, basis),
                     path,
                     kind: *kind,
                     led_to,
-                    stealth_between: nothing_pending
-                        && between.iter().any(|op| matches!(op, Op::Stealth(..))),
-                    stood,
-                    last: (epoch, racy),
+                    stealth_between,
+                    stood: [stood; 2],
+                    last: (0, epoch, racy),
                 });
             }
-            Step::Generation => {
+            Step::Generation(by) => {
+                let checker = &mut checkers[*by];
                 fs.borrow_mut().clock += 1;
                 checker.begin_generation(Nanos(fs.borrow().clock));
+                // The adversary's contract: every change to a file's bytes
+                // moved its stamp or has had its watch event.
+                let graded = fs.borrow().pending.is_empty();
                 for (index, slot) in holders.iter_mut().enumerate() {
                     let Some(holder) = slot else { continue };
                     let before = checker.counts_so_far().opens;
@@ -781,18 +850,21 @@ fn run(
                     let opens = checker.counts_so_far().opens - before;
                     let model = fs.borrow();
                     let now = model.led_to(holder.path);
-                    let events = hints(&checker);
+                    let events = hints(checker);
                     let context = || {
                         format!(
-                            "holder {index} ({:?} of {:?}): led to {:?}, now {now:?}, \
-                             pending {:?}, events {events}, last {:?}",
+                            "holder {index} ({:?} of {:?}): led to {:?}, stood {:?}, now {now:?}, \
+                             events {events}, last {:?}",
                             holder.kind,
                             OsStr::from_bytes(holder.path),
                             holder.led_to,
-                            model.pending,
+                            holder.stood[*by],
                             holder.last
                         )
                     };
+                    let recorded_bytes = holder.led_to.as_ref().ok().map(|led| &led.2);
+                    let now_bytes = now.as_ref().ok().map(|now| &now.2);
+                    let now_serial = now.as_ref().ok().map(|now| now.0);
                     // The answer the check stands for: the file, by what the
                     // check can see of it (its inode number, where the
                     // volume has one), and for a bytes-stamp its bytes.
@@ -804,55 +876,40 @@ fn run(
                         (Err(was), Err(is)) => was == is,
                         _ => false,
                     };
-                    // Nothing the read records has moved: the same file, and
-                    // for a bytes-stamp its bytes and its stamp.
-                    let unmoved = match (&holder.led_to, &now) {
-                        (
-                            Ok((serial, _, bytes, moves, _)),
-                            Ok((serial_now, _, bytes_now, moves_now, _)),
-                        ) => {
-                            serial == serial_now
+                    // Nothing the check stands on has moved: the file that
+                    // stood for it, and for a bytes-stamp its stamp and the
+                    // bytes read.
+                    let unmoved = match (&holder.stood[*by], &now) {
+                        (Some(stood), Ok((serial_now, _, bytes_now, moves_now, _))) => {
+                            stood.serial == *serial_now
                                 && (holder.kind == Kind::Identity
-                                    || (bytes == bytes_now && moves == moves_now))
+                                    || (Some(bytes_now) == recorded_bytes
+                                        && stood.moves == *moves_now))
                         }
-                        (Err(was), Err(is)) => was == is,
+                        (None, Err(is)) => holder.led_to.as_ref().err() == Some(is),
                         _ => false,
                     };
-                    let excused = match holder.kind {
-                        // A stealthy change to the file the path leads to
-                        // that its watch event has yet to follow.
-                        Kind::Bytes(Basis::Content) => now
-                            .as_ref()
-                            .is_ok_and(|(serial, ..)| model.pending.contains(serial)),
-                        // Installed contents keep their bytes in place: a
-                        // change by stealth to the file that stood for them
-                        // is outside the claim.
-                        Kind::Bytes(Basis::Installed) => matches!(
-                            (holder.stood, &now),
-                            (Some((serial, stealths)), Ok((serial_now, .., stealths_now)))
-                                if serial == *serial_now && stealths != *stealths_now
-                        ),
-                        // #1730: with no identities, an identity names any
-                        // file.
-                        Kind::Identity => no_identity,
-                    };
-                    if held {
-                        prop_assert!(
-                            same_answer || excused,
-                            "unsound: a check held over a moved answer; {}",
-                            context()
-                        );
-                    } else {
-                        prop_assert!(
-                            !unmoved,
-                            "inexact: a check failed with nothing it records moved; {}",
-                            context()
-                        );
+                    if graded {
+                        if held {
+                            prop_assert!(
+                                same_answer,
+                                "unsound: a check held over a moved answer; {}",
+                                context()
+                            );
+                        } else {
+                            prop_assert!(
+                                !unmoved,
+                                "inexact: a check failed with nothing it records moved; {}",
+                                context()
+                            );
+                        }
                     }
-                    let in_doubt = events > holder.last.0;
+                    // Another checker's count of events says nothing of this
+                    // one's: a check it confirmed last is in doubt here.
+                    let in_doubt = holder.last.0 != *by || events > holder.last.1;
                     let may_open = match holder.kind {
-                        Kind::Bytes(Basis::Content) => in_doubt || holder.last.1,
-                        Kind::Bytes(Basis::Installed) => holder.last.1,
+                        Kind::Bytes(Basis::Content) => in_doubt || holder.last.2,
+                        Kind::Bytes(Basis::Installed) => holder.last.2,
                         Kind::Identity => false,
                     };
                     prop_assert!(
@@ -861,28 +918,30 @@ fn run(
                          confirmed and no racy stamp; {}",
                         context()
                     );
-                    let bytes_moved = matches!(
-                        (&holder.led_to, &now),
-                        (Ok((s, _, b, ..)), Ok((s_now, _, b_now, ..))) if s == s_now && b != b_now
-                    );
-                    let other_file = matches!(
-                        (&holder.led_to, &now),
-                        (Ok((s, ..)), Ok((s_now, ..))) if s != s_now
-                    );
-                    if !held {
-                        if bytes_moved && opens > 0 {
+                    if graded && !held {
+                        let stealth_caught = opens > 0
+                            && matches!(
+                                (&holder.stood[*by], &now),
+                                (Some(stood), Ok((serial_now, _, _, moves_now, stealths_now)))
+                                    if stood.serial == *serial_now
+                                        && stood.moves == *moves_now
+                                        && stood.stealths != *stealths_now
+                            )
+                            && now_bytes != recorded_bytes;
+                        if stealth_caught {
                             reached.stealth_caught += 1;
                             if holder.stealth_between {
                                 reached.stealth_between_caught += 1;
                             }
-                            if hard_linked {
+                            if now_serial.is_some_and(|serial| model.names_of(serial) >= 2) {
                                 reached.hard_link_caught += 1;
                             }
                         }
-                        if other_file {
+                        if matches!((&holder.stood[*by], now_serial), (Some(stood), Some(serial)) if stood.serial != serial)
+                        {
                             reached.other_file_caught += 1;
                         }
-                    } else {
+                    } else if graded {
                         match holder.kind {
                             Kind::Bytes(Basis::Content) if in_doubt => {
                                 reached.held_after_event += 1;
@@ -919,19 +978,25 @@ fn run(
                     }
                     if held {
                         // A confirmation that read the file rests on the
-                        // stamp it took before the read.
+                        // stamp it took before the read, and the file it
+                        // found the bytes in stands for them.
                         let racy = if opens > 0 {
-                            now.as_ref()
-                                .is_ok_and(|(serial, ..)| model.file_stamp(*serial).racy)
+                            now_serial.is_some_and(|serial| model.file_stamp(serial).racy)
                         } else {
-                            holder.last.1
+                            holder.last.2
                         };
-                        holder.last = (events, racy);
+                        holder.last = (*by, events, racy);
+                        let installed = holder.kind == Kind::Bytes(Basis::Installed);
                         if opens > 0 {
-                            holder.stood = now
-                                .as_ref()
-                                .ok()
-                                .map(|(serial, .., stealths)| (*serial, *stealths));
+                            if installed {
+                                holder.stood = [stood(&now); 2];
+                            } else {
+                                holder.stood[*by] = stood(&now);
+                            }
+                        }
+                        drop(model);
+                        if installed && let Some(stood) = holder.stood[*by] {
+                            fs.borrow_mut().installed.insert(stood.serial);
                         }
                     } else {
                         drop(model);
@@ -970,7 +1035,7 @@ proptest! {
 fn the_generator_reaches_every_dimension() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut reached = Reached::default();
-    for _ in 0..512 {
+    for _ in 0..1024 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let no_identity = prop::bool::weighted(0.15)
             .new_tree(&mut runner)
