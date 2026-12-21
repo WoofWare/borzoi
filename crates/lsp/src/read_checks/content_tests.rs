@@ -81,6 +81,22 @@ struct Inode {
     stealths: u64,
 }
 
+impl Inode {
+    /// `bytes` written at `now`, the tick a write stamps: a move of the
+    /// stamp only where a field of it changed (a write within the tick the
+    /// stamp shows, of as many bytes, moves none, and is a change only to
+    /// the bytes, which the stamp being racy covers).
+    fn restamp(&mut self, now: i128, bytes: Vec<u8>) {
+        let moved = (self.mtime, self.ctime, self.bytes.len()) != (now, now, bytes.len());
+        self.bytes = bytes;
+        self.mtime = now;
+        self.ctime = now;
+        if moved {
+            self.moves += 1;
+        }
+    }
+}
+
 /// A file system whose clock and adversary the test drives.
 #[derive(Debug)]
 struct Fs {
@@ -425,10 +441,7 @@ impl Fs {
                     Ok(serial) => {
                         let now = self.tick();
                         let inode = self.inodes.get_mut(&serial).unwrap();
-                        inode.bytes = bytes;
-                        inode.mtime = now;
-                        inode.ctime = now;
-                        inode.moves += 1;
+                        inode.restamp(now, bytes);
                     }
                     Err(io::ErrorKind::NotFound) if self.may_make_in(path) => {
                         self.make(path, bytes);
@@ -440,9 +453,8 @@ impl Fs {
                 if let Ok(serial) = self.resolve(NAMES[*name]) {
                     let now = self.tick();
                     let inode = self.inodes.get_mut(&serial).unwrap();
-                    inode.mtime = now;
-                    inode.ctime = now;
-                    inode.moves += 1;
+                    let bytes = inode.bytes.clone();
+                    inode.restamp(now, bytes);
                 }
             }
             Op::Stealth(name, byte) => {
@@ -450,10 +462,12 @@ impl Fs {
                     && !self.installed_now(NAMES[*name])
                 {
                     let inode = self.inodes.get_mut(&serial).unwrap();
-                    let len = inode.bytes.len();
-                    inode.bytes = vec![*byte; len];
-                    inode.stealths += 1;
-                    self.pending.insert(serial);
+                    let bytes = vec![*byte; inode.bytes.len()];
+                    if inode.bytes != bytes {
+                        inode.bytes = bytes;
+                        inode.stealths += 1;
+                        self.pending.insert(serial);
+                    }
                 }
             }
             Op::Hint(_) => {
@@ -1645,4 +1659,44 @@ fn a_file_moved_away_from_an_installed_path_and_back_is_shipped_contents() {
         Step::Generation(0),
     ];
     run(1, false, &steps, &mut Reached::default()).unwrap();
+}
+
+/// A touch within the tick its file's stamp already shows moves no field of
+/// the stamp, and a stealthy rewrite with the bytes already there changes
+/// nothing: neither is a change the grader may count, so a check over the
+/// file stays intact, and neither reaches a counter of moved stamps or
+/// stealthy changes. (Review finding P3 of round 7.)
+#[test]
+fn a_change_that_moves_nothing_observable_is_not_counted() {
+    let mut fs = Fs::new(SECOND, false);
+    let stamp = |fs: &Fs| fs.file_stamp(fs.resolve(b"/w/b").unwrap());
+    fs.apply(&Op::Touch(1));
+    let before = (fs.led_to(b"/w/b"), stamp(&fs));
+    fs.apply(&Op::Touch(1));
+    assert_eq!(
+        stamp(&fs),
+        before.1,
+        "precondition: the touch is within the stamp's tick"
+    );
+    assert_eq!(
+        fs.led_to(b"/w/b"),
+        before.0,
+        "a touch that moved no stamp field counted"
+    );
+    fs.apply(&Op::Stealth(1, b'b'));
+    assert_eq!(
+        fs.led_to(b"/w/b"),
+        before.0,
+        "a rewrite with the same bytes counted"
+    );
+    assert!(
+        fs.pending.is_empty(),
+        "a rewrite with the same bytes awaits an event"
+    );
+    fs.apply(&Op::Stealth(1, b'z'));
+    assert_ne!(
+        fs.led_to(b"/w/b"),
+        before.0,
+        "a stealthy change was not counted"
+    );
 }
