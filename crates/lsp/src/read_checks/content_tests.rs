@@ -1733,7 +1733,11 @@ fn a_file_made_again_at_an_installed_path_is_shipped_contents() {
 /// A check of installed contents whose directory was moved away, its file
 /// changed by stealth there with an event, and moved back: the move back
 /// would leave the installed path showing the stamp it showed with other
-/// bytes, so the adversary may not make it, whatever op it uses.
+/// bytes, so the adversary may not make it, whatever op it uses. Away from
+/// the installed path the file is no shipped contents, so the stealthy
+/// change there is the adversary's to make: a grader that protected every
+/// file that ever sat at an installed path refused it. (Review finding P3
+/// of round 9.)
 #[test]
 fn a_file_moved_away_from_an_installed_path_and_back_is_shipped_contents() {
     let steps = [
@@ -1753,6 +1757,31 @@ fn a_file_moved_away_from_an_installed_path_and_back_is_shipped_contents() {
         Step::Generation(0),
     ];
     run(1, false, &steps, &mut Reached::default()).unwrap();
+    // The same ops, step by step, on the model `run` drives.
+    let fs = Rc::new(RefCell::new(Fs::new(1, false)));
+    fs.borrow_mut().apply(&Op::Advance(2100));
+    let read = read_now(&fs, b"/w/d/x", Kind::Bytes(Basis::Installed));
+    assert_state(&fs, b"/w/d/x", Expect::SettledRead(&read));
+    {
+        let mut model = fs.borrow_mut();
+        model.installed_paths.insert(b"/w/d/x".to_vec());
+        model.ship();
+    }
+    fs.borrow_mut().apply(&Op::Remove(5));
+    fs.borrow_mut().apply(&Op::Rename(3, 5));
+    assert_state(&fs, b"/w/d/x", Expect::Absent);
+    let (stamp, digest) = recorded(&read);
+    let (away, away_digest) = recorded(&read_now(&fs, b"/w/e/x", Kind::Bytes(Basis::Installed)));
+    assert_eq!(
+        (stamp_parts(&away), away_digest),
+        (stamp_parts(&stamp), digest),
+        "precondition: the file moved away is the one read, unchanged"
+    );
+    fs.borrow_mut().apply(&Op::Announced(6, b'z', 3));
+    assert_state(&fs, b"/w/e/x", Expect::StampKeptBytesChanged(&read));
+    fs.borrow_mut().apply(&Op::Rename(5, 3));
+    assert_state(&fs, b"/w/d/x", Expect::Absent);
+    assert_state(&fs, b"/w/e/x", Expect::StampKeptBytesChanged(&read));
 }
 
 /// A touch within the tick its file's stamp already shows moves no field of
