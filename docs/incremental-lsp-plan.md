@@ -5115,14 +5115,21 @@ cannot be recorded without its digest.
 **The assembly cache serves only the dotnet root's installed contents.**
 An entry is found by the DLL's size and modification time, so it speaks
 for the bytes only where the stamp does: inside the installed contents,
-under D3's axiom. An env build asks the workspace which of its DLLs lie in
-an installed version under the dotnet root, outside every package folder
-(`Workspace::installed_dlls`), and serves only those from the cache, as
-before: a hit opens nothing, and records the read the entry was computed
-from, its digest kept in the entry (schema 4). The checks of what the
-build read (`Workspace::contents_checks`) assert that every settled read of
-such a DLL is exempt, which needs no verdict: a version under the dotnet
-root is trusted wherever a read shows it. A package version is trusted only
+under D3's axiom. An env build asks the workspace which of its DLLs it may
+serve from the cache (`Workspace::installed_dlls`), which judges each by
+its own path: strictly inside `packs/<pack>/<version>` of a dotnet root once
+`..` is resolved, matched exactly, and under no package folder, matched
+with the platform's case folded. Reference packs are the only installed
+contents an env reads. It serves only those from the cache, as before: a
+hit opens nothing, and records the read the entry was computed from, its
+digest kept in the entry (schema 4). The checks of what the build read
+(`Workspace::contents_checks`) assert that every settled read of such a
+DLL is exempt, which needs no verdict: the partition places it in its
+pack's version, which lies under no package folder since the DLL does
+not, so it is trusted wherever a read shows it. Which version directory
+the partition places any other read in is its own question: a package
+folder nested in the dotnet root's layouts is taken for SDK contents
+there, as on main (#1771). A package version is trusted only
 once its commit marker shows its extraction complete, a verdict the checks
 take after the reads, too late for a hit already served; so a package's
 DLL, like a project-reference output, neither asks nor writes the cache,
@@ -5224,6 +5231,15 @@ Oracle:
   not installed is projected afresh after a rewrite that keeps its size and
   modification time, though the cache holds an entry that stamp matches,
   and no entry is written for it.
+- `workspace::installed_dlls_tests`: `installed_dlls` equals a naive
+  reference over path components, crossed over where a package folder lies
+  (a sibling of the dotnet root, the root, an ancestor, inside the root
+  outside a version, `packs`, `packs/<pack>`, inside each version layout at
+  depth one to three, a root inside a package version), how the folder and
+  the DLL are spelt (`..`, a trailing slash, another case) and where the
+  DLL lies; every cached DLL's read is exempt with a package verdict that
+  panics if asked; beside a sibling folder every pack DLL is cached; and on
+  a real directory, symlinks leave the verdict lexical.
 - `env_read_set_soundness::only_pack_dlls_touch_the_assembly_cache`:
   through the workspace's wiring, over a fixture resolving a pack's, a
   committed package's and a sibling's DLL, in a generation and out of one:

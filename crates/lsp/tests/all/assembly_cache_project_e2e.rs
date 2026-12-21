@@ -8,15 +8,18 @@
 //! unification leaves whole (no same-named assembly dropped for a higher
 //! version), so that every DLL the env keeps is one its resolution named
 //! from an installed version. The test asserts both and fails on a project
-//! outside that shape. Over such a project the cold build writes an entry
-//! for every DLL of the reference set under the dotnet root (the reference
-//! packs'), and none for a package's; the warm build serves every pack DLL
-//! from its entry, opening only the packages' DLLs and rewriting no entry,
-//! and produces the same-sized env, faster where it served any. A project
-//! whose reference pack is a NuGet package, as one targeting a framework the
-//! installed SDK does not ship, has no DLL under the dotnet root: the test
-//! asserts that nothing is cached and every build opens every DLL, and
-//! claims no speed-up. It claims nothing of a project of another shape.
+//! outside that shape. It also asks that no package folder its assets file
+//! names lies in the dotnet root or holds it. The DLLs the cache may serve
+//! are then found on disk: every `.dll` under a `packs/<pack>/<version>` of
+//! the dotnet root, met with the reference set. Over such a project the
+//! cold build writes one entry per such DLL and opens every DLL; the warm
+//! build opens exactly the others and rewrites no entry, and produces the
+//! same-sized env, faster where it served any; and probed one DLL at a
+//! time, the entries serve exactly those. A project whose reference pack is
+//! a NuGet package, as one targeting a framework the installed SDK does not
+//! ship, has none: the test asserts that nothing is cached and every build
+//! opens every DLL, and claims no speed-up. It claims nothing of a project
+//! of another shape.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -147,10 +150,11 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     assert_no_racy_stamp(&dlls);
     let (len_warm, warm_ms, warm_opens, _, _) = build_env_len(&project, &cache_dir);
     let dotnet_root = dotnet_root.expect("precondition: the project resolved a dotnet root");
-    let packs = dlls
-        .iter()
-        .filter(|dll| dll.starts_with(&dotnet_root))
-        .count();
+    assert_no_package_folder_overlaps(&project, &dotnet_root);
+    // The DLLs the cache may serve, found on disk: the reference packs'.
+    let on_disk = pack_dlls(&dotnet_root);
+    let expected: HashSet<&PathBuf> = dlls.iter().filter(|dll| on_disk.contains(*dll)).collect();
+    let packs = expected.len();
 
     println!(
         "{}: env types cold={len_cold} warm={len_warm} | DLLs {} opened cold={cold_opens} \
@@ -162,12 +166,12 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     );
     assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
     assert!(len_cold > 0, "empty env — project not restored?");
-    // Every DLL of the reference set under the dotnet root is installed
-    // contents, so each has an entry, and the warm build serves each from
-    // it, rewriting nothing; a package's DLL has none, and is opened by
-    // every build. A project whose reference pack is a package (a target
-    // framework the SDK does not ship) has no DLL under the dotnet root, so
-    // nothing is cached and the warm build is no faster.
+    // Every DLL of the reference set in a reference pack under the dotnet
+    // root is installed contents, so each has an entry, and the warm build
+    // serves each from it, rewriting nothing; any other DLL has none, and is
+    // opened by every build. A project whose reference pack is a package (a
+    // target framework the SDK does not ship) reads no DLL under the dotnet
+    // root, so nothing is cached and the warm build is no faster.
     assert_eq!(
         written.len(),
         packs,
@@ -181,17 +185,113 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     assert_eq!(
         warm_opens,
         (dlls.len() - packs) as u64,
-        "a warm build opens exactly the DLLs outside the dotnet root"
+        "a warm build opens exactly the DLLs outside the reference packs"
     );
     assert_eq!(
         entries(&cache_dir),
         written,
         "a warm build rewrote an entry"
     );
+    // Which DLLs the entries serve, one at a time: each expected one is a
+    // hit, opening nothing, and every other a miss. The misses come last, as
+    // each writes an entry.
+    let probe = AssemblyCache::at(cache_dir.clone());
+    let served: HashSet<&PathBuf> = dlls
+        .iter()
+        .filter(|dll| expected.contains(dll))
+        .chain(dlls.iter().filter(|dll| !expected.contains(dll)))
+        .filter(|dll| {
+            let installed = HashSet::from([(*dll).clone()]);
+            let observer = Observer::new();
+            build_env_from_dll_paths(
+                std::iter::once(dll.as_path()),
+                DllCache::Installed {
+                    cache: &probe,
+                    installed: &installed,
+                },
+                &observer,
+            );
+            observer.finish().1.opens == 0
+        })
+        .collect();
+    assert_eq!(
+        served, expected,
+        "the entries serve other DLLs than the reference packs'"
+    );
     if packs > 0 {
         assert!(
             warm_ms < cold_ms,
             "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
+        );
+    }
+}
+
+/// Every `.dll` under a `packs/<pack>/<version>` directory of
+/// `dotnet_root`, a version being a name that starts with a digit.
+fn pack_dlls(dotnet_root: &Path) -> HashSet<PathBuf> {
+    fn walk(dir: &Path, out: &mut HashSet<PathBuf>) {
+        for entry in crate::common::host_fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            let kind = entry.file_type().unwrap();
+            if kind.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "dll") {
+                out.insert(path);
+            }
+        }
+    }
+    let mut out = HashSet::new();
+    for pack in crate::common::host_fs::read_dir(dotnet_root.join("packs"))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        for version in crate::common::host_fs::read_dir(pack.path())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            if version
+                .file_name()
+                .as_encoded_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_digit)
+            {
+                walk(&version.path(), &mut out);
+            }
+        }
+    }
+    out
+}
+
+/// The measurement's precondition on the package folders `project`'s
+/// assets file names: none lies inside the dotnet root or holds it, so the
+/// packs found on disk are the DLLs the cache may serve.
+fn assert_no_package_folder_overlaps(project: &Path, dotnet_root: &Path) {
+    let assets = project.parent().unwrap().join("obj/project.assets.json");
+    let text = crate::common::host_fs::read_to_string(&assets)
+        .unwrap_or_else(|e| panic!("precondition: {} is readable: {e}", assets.display()));
+    let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+    let folders = json["packageFolders"]
+        .as_object()
+        .expect("precondition: the assets file names its package folders");
+    let key = |path: &Path| {
+        borzoi::paths::path_dedup_key(&borzoi::paths::lexically_normalize(path))
+            .as_path()
+            .to_path_buf()
+    };
+    let root = key(dotnet_root);
+    for folder in folders.keys() {
+        let folder = key(Path::new(folder));
+        assert!(
+            !folder.starts_with(&root) && !root.starts_with(&folder),
+            "precondition: the package folder {} overlaps the dotnet root {}",
+            folder.display(),
+            root.display()
         );
     }
 }

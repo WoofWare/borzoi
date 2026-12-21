@@ -865,6 +865,33 @@ impl InstalledDlls {
     }
 }
 
+/// Whether `path`, lexically normal, lies strictly inside a
+/// `packs/<pack>/<version>` directory of one of `roots`, every component
+/// matched exactly: a reference pack's contents.
+fn in_pack_version(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        path.strip_prefix(root).is_ok_and(|rest| {
+            let names: Vec<&std::ffi::OsStr> = rest
+                .components()
+                .map_while(|component| match component {
+                    Component::Normal(name) => Some(name),
+                    _ => None,
+                })
+                .collect();
+            names.len() == rest.components().count()
+                && matches!(
+                    names[..],
+                    [packs, _, version, _, ..]
+                        if packs == "packs"
+                            && version
+                                .as_encoded_bytes()
+                                .first()
+                                .is_some_and(u8::is_ascii_digit)
+                )
+        })
+    })
+}
+
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
 fn path_key(path: &Path) -> crate::paths::PathKey {
@@ -1695,8 +1722,20 @@ impl Workspace {
 
     /// The DLLs of `dlls`, to be read to build an env for `project` against
     /// `dotnet_root` and `package_folders`, that the env build may serve
-    /// from the assembly cache: those inside an installed version under the
-    /// dotnet root, outside every package folder ([`InstalledDlls`]).
+    /// from the assembly cache ([`InstalledDlls`]): each judged by its own
+    /// path, which must lie strictly inside `packs/<pack>/<version>` of a
+    /// dotnet root once `..` is resolved, matched exactly, and must not lie
+    /// under any package folder, matched with the platform's case folded.
+    /// Reference packs are the only installed contents an env reads
+    /// (`project_assets::framework`), so no other layout is eligible.
+    ///
+    /// Why the checks then trust every cached read without asking for a
+    /// package verdict ([`Self::contents_checks`]' assert): the partition
+    /// places the DLL in the version directory `ImmutableRoots::versions`
+    /// finds, which, the dotnet roots being tried first, is its
+    /// `packs/<pack>/<version>`, an ancestor of the DLL; the DLL lies under
+    /// no package folder even case folded, so nor does that ancestor, so the
+    /// version is no package and is trusted wherever a read shows it.
     pub fn installed_dlls(
         &self,
         project: &ProjectId,
@@ -1705,17 +1744,30 @@ impl Workspace {
         dlls: &[PathBuf],
     ) -> InstalledDlls {
         let immutable = self.env_roots(project, dotnet_root, package_folders);
+        let folders: Vec<crate::paths::PathKey> = immutable
+            .nuget
+            .iter()
+            .map(|folder| path_key(folder))
+            .collect();
         let versions = immutable.versions(std::iter::empty());
         let installed = dlls
             .iter()
             .filter(|dll| {
-                versions.containing(dll).is_some_and(|version| {
-                    immutable
-                        .dotnet
+                let eligible = in_pack_version(&lexically_normalize(dll), &immutable.dotnet) && {
+                    let key = path_key(dll);
+                    !folders
                         .iter()
-                        .any(|root| version.starts_with(root))
-                        && !immutable.nuget.iter().any(|root| version.starts_with(root))
-                })
+                        .any(|folder| key.as_path().starts_with(folder.as_path()))
+                };
+                debug_assert!(
+                    !eligible
+                        || versions.containing(dll).is_some_and(|version| {
+                            !immutable.nuget.iter().any(|root| version.starts_with(root))
+                        }),
+                    "a cache-eligible DLL lies in a package version: {}",
+                    dll.display()
+                );
+                eligible
             })
             .cloned()
             .collect();
@@ -4078,6 +4130,9 @@ fn project_contains(items: &[ResolvedItem], file: &Path) -> bool {
         .iter()
         .any(|item| paths_equal(&lexically_normalize(&item.include), &target))
 }
+
+#[cfg(test)]
+mod installed_dlls_tests;
 
 #[cfg(test)]
 mod tests {
