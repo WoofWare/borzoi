@@ -634,6 +634,8 @@ pub struct SemanticState {
     name_table_cap: NameTableCap,
     /// Envs built in the open generation ([`Self::end_generation`]).
     envs_built: u64,
+    /// What [`SemanticCounts::env_contents_opens`] counts.
+    env_contents_opens: u64,
     /// Cached envs kept in the open generation by resolving their
     /// references again to the inputs they were built from
     /// ([`Self::keep_if_resolved_alike`]).
@@ -659,6 +661,9 @@ pub struct SemanticCounts {
     pub parses: crate::parses::ParseCounts,
     /// Assembly envs built.
     pub envs_built: u64,
+    /// Files opened reading the DLLs of the envs built (a cache hit opens
+    /// none).
+    pub env_contents_opens: u64,
     /// Cached assembly envs kept by resolving their references again to the
     /// inputs they were built from.
     pub envs_resolved_again: u64,
@@ -750,6 +755,7 @@ impl SemanticState {
     pub fn begin_generation(&mut self) {
         self.parses.begin_generation();
         self.envs_built = 0;
+        self.env_contents_opens = 0;
         self.envs_resolved_again = 0;
         self.env_resolutions = 0;
         self.folds = 0;
@@ -761,6 +767,7 @@ impl SemanticState {
         SemanticCounts {
             parses: self.parses.end_generation(),
             envs_built: std::mem::take(&mut self.envs_built),
+            env_contents_opens: std::mem::take(&mut self.env_contents_opens),
             envs_resolved_again: std::mem::take(&mut self.envs_resolved_again),
             env_resolutions: std::mem::take(&mut self.env_resolutions),
             folds: std::mem::take(&mut self.folds),
@@ -1423,6 +1430,7 @@ impl SemanticState {
         };
         crate::observed::report_env_resolution(counts + contents_counts, &reads);
         self.envs_built += 1;
+        self.env_contents_opens += contents_counts.opens;
         let cached = CachedAssemblyEnv {
             env: Arc::new(env),
             shortfall,

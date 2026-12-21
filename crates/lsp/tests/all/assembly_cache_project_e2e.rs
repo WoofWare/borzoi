@@ -1,7 +1,10 @@
 //! End-to-end: two independent `SemanticState`s (a cold start, then a simulated
-//! warm restart) sharing one on-disk cache directory. The second build must read
-//! the cache instead of re-parsing every DLL, so its env build is faster while
-//! producing the same-sized env.
+//! warm restart) sharing one on-disk cache directory. Each builds inside a
+//! generation, as the server does: outside one, no install is known to be
+//! complete, and no DLL reaches the cache. The cold build writes an entry for
+//! every DLL of the reference set, packages' included; the warm build serves
+//! every one from its entry, opening no DLL and rewriting no entry, so it is
+//! faster while producing the same-sized env.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -42,17 +45,30 @@ use borzoi_assembly::Entity;
 use borzoi_msbuild::observed::{Observer, ReadSet, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
 
-fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usize, f64) {
+/// One env build for `project` through a cache over `cache_dir`, by a fresh
+/// state and workspace, inside a generation, as the server builds one: the
+/// env's size, how long the build took, how many files reading its DLLs
+/// opened, and the DLLs of its reference set. Outside a generation no
+/// package version is known to be complete, so no package DLL would reach
+/// the cache.
+fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
     let mut sema = SemanticState::new();
     sema.set_assembly_cache(AssemblyCache::at(cache_dir.to_path_buf()));
-    // Prime the parses cache so the timing isolates the assembly-env build.
     let docs = borzoi::vfs::Vfs::new();
     let mut workspace2 = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
+    let now = borzoi::vfs::Nanos(
+        SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos() as i128,
+    );
+    workspace2.begin_generation(now);
+    // Prime the parses cache so the timing isolates the assembly-env build.
     let _ = sema.parses_for_project(project, &mut workspace2, &docs);
-
     let target_framework = workspace2.served_tfm_for_project(project);
+    sema.begin_generation();
     let t = Instant::now();
     let env = sema.assembly_env_for_project(
         project,
@@ -61,7 +77,16 @@ fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usi
         &workspace2,
     );
     let ms = t.elapsed().as_secs_f64() * 1e3;
-    (env.len(), ms)
+    let counts = sema.end_generation();
+    let (dlls, _) = sema.env_reference_dlls_for_project(
+        project,
+        dotnet_root.as_deref(),
+        &target_framework,
+        &workspace2,
+    );
+    workspace2.end_generation();
+    assert_eq!(counts.envs_built, 1, "one env built");
+    (env.len(), ms, counts.env_contents_opens, dlls)
 }
 
 #[test]
@@ -76,17 +101,36 @@ fn warm_restart_reads_cache_and_is_faster() {
     let cache_dir = tmp.path().join("entities");
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
-    let (len_cold, cold_ms) = build_env_len(&project, &cache_dir);
+    let (len_cold, cold_ms, cold_opens, dlls) = build_env_len(&project, &cache_dir);
+    let written = entries(&cache_dir);
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
-    let (len_warm, warm_ms) = build_env_len(&project, &cache_dir);
+    assert_no_racy_stamp(&dlls);
+    let (len_warm, warm_ms, warm_opens, _) = build_env_len(&project, &cache_dir);
 
     println!(
-        "{}: env types cold={len_cold} warm={len_warm} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
+        "{}: env types cold={len_cold} warm={len_warm} | DLLs {} opened cold={cold_opens} \
+         warm={warm_opens} | entries {} | build cold {cold_ms:.1}ms → warm {warm_ms:.1}ms | {:.1}x",
         project.display(),
+        dlls.len(),
+        written.len(),
         cold_ms / warm_ms.max(0.001),
     );
     assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
     assert!(len_cold > 0, "empty env — project not restored?");
+    // Every DLL of the reference set, the packages' included, is installed
+    // contents inside a generation, so each has an entry; and the warm
+    // build serves each from it, opening nothing and rewriting nothing.
+    assert_eq!(
+        written.len(),
+        dlls.len(),
+        "the cold build wrote an entry for other than every DLL: {dlls:#?}"
+    );
+    assert_eq!(warm_opens, 0, "a warm build opened a DLL");
+    assert_eq!(
+        entries(&cache_dir),
+        written,
+        "a warm build rewrote an entry"
+    );
     assert!(
         warm_ms < cold_ms,
         "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
