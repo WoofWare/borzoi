@@ -958,25 +958,24 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
     }
 }
 
-/// Only installed contents touch the assembly cache, and an entry, once
-/// written, serves every later build untouched.
+/// Only the dotnet root's installed contents touch the assembly cache, and
+/// an entry, once written, serves every later build untouched. A package's
+/// DLL never does, inside a generation or out of one, even where its
+/// version was committed long before.
 ///
 /// The fixture's reference set holds a reference pack's
-/// `System.Runtime.dll`, a package's DLL in the NuGet folder and a sibling
-/// project's built output, each a real assembly of its own (its entities
-/// differ from every other's) whose stamp has settled.
-/// Inside a generation the pack's and the committed package's DLLs are
-/// installed contents; outside one only the pack's is, since no package is
-/// known to be committed; the sibling's output never is. For each, a cold
-/// build writes one entry per installed DLL and opens every DLL; a warm build
-/// by a fresh state over the same cache directory opens only the DLLs not
-/// installed, so it serves each installed one from its entry, and leaves
-/// every entry as it was, the same file (inode) with the same modification
-/// time. Which DLL each entry serves is then probed one DLL at a time: an
-/// installed one is a hit that opens nothing and builds its own entities,
-/// and any other is a miss.
+/// `System.Runtime.dll`, a committed package's DLL in the NuGet folder and a
+/// sibling project's built output, each a real assembly of its own (its
+/// entities differ from every other's) whose stamp has settled. For each of
+/// a build inside a generation and one outside, a cold build writes one
+/// entry, the pack's, and opens every DLL; a warm build by a fresh state
+/// over the same cache directory opens every DLL but the pack's, so it
+/// serves the pack's from its entry, and leaves the entry as it was, the
+/// same file (inode) with the same modification time. Which DLL each entry
+/// serves is then probed one DLL at a time: the pack's is a hit that opens
+/// nothing and builds its own entities, and every other is a miss.
 #[test]
-fn only_installed_dlls_touch_the_assembly_cache() {
+fn only_pack_dlls_touch_the_assembly_cache() {
     use std::os::unix::fs::MetadataExt as _;
     let world = World {
         packages: vec![Folder::Primary],
@@ -1121,7 +1120,8 @@ fn only_installed_dlls_touch_the_assembly_cache() {
         "precondition: every DLL is a pack's, a package's or a sibling's: {dlls:?}"
     );
 
-    for (generation, installed) in [(false, packs), (true, packs + package_dlls)] {
+    for generation in [false, true] {
+        let installed = packs;
         let cache_dir = root.join(format!("cache-{generation}"));
         let (cold_dlls, cold_opens) = run(Some(&cache_dir), generation);
         assert_eq!(cold_dlls, dlls);
@@ -1151,8 +1151,7 @@ fn only_installed_dlls_touch_the_assembly_cache() {
         // Which DLL each entry serves: each installed DLL, alone, is a hit
         // that opens nothing and builds its own entities; every other is a
         // miss. The misses come last, as each writes an entry.
-        let is_installed =
-            |dll: &PathBuf| dll.starts_with(&pack) || (generation && dll.starts_with(&nuget));
+        let is_installed = |dll: &PathBuf| dll.starts_with(&pack);
         let probe = AssemblyCache::at(cache_dir.clone());
         let order: Vec<usize> = (0..dlls.len())
             .filter(|&i| is_installed(&dlls[i]))
@@ -1209,9 +1208,8 @@ fn an_installed_dll_that_cannot_be_read_is_recorded_absent() {
             Some(&dotnet),
             &[],
             &dlls,
-            ws.reads_begin(),
         )
-        .dlls
+        .dlls()
         .contains(&pack_dll),
         "precondition: the pack's DLL is installed contents, which the cache serves"
     );

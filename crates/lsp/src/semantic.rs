@@ -1415,12 +1415,11 @@ impl SemanticState {
             dotnet_root,
             &refs.package_folders,
             EnvInputs::of(refs).dlls(),
-            began,
         );
         let contents = Observer::new();
         let cache = DllCache::Installed {
             cache: &self.assembly_cache,
-            installed: &installed.dlls,
+            installed: installed.dlls(),
         };
         let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
         let (contents_reads, contents_counts) = contents.finish();

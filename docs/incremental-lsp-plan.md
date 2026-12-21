@@ -5112,19 +5112,22 @@ confirm it by. It is its own observation (`Observation::Identity`), held
 while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
-**The assembly cache serves only installed contents.** An entry is found
-by the DLL's size and modification time, so it speaks for the bytes only
-where the stamp does: inside the installed contents, under D3's axiom. An
-env build asks the workspace which of its DLLs its checks will trust
-(`Workspace::installed_dlls`, the partition's rule over the DLL paths, with
-each package version's verdict kept for the checks of what the build read,
-which assert that every settled read of a DLL it trusted is exempt), and
-serves only those
-from the cache, as before: a hit opens nothing, and records the read the
-entry was computed from, its digest kept in the entry (schema 4). Every
-other DLL (a project-reference output, a package's DLL outside a
-generation) neither asks nor writes the cache, and is read, parsed and
-projected on every build.
+**The assembly cache serves only the dotnet root's installed contents.**
+An entry is found by the DLL's size and modification time, so it speaks
+for the bytes only where the stamp does: inside the installed contents,
+under D3's axiom. An env build asks the workspace which of its DLLs lie in
+an installed version under the dotnet root, outside every package folder
+(`Workspace::installed_dlls`), and serves only those from the cache, as
+before: a hit opens nothing, and records the read the entry was computed
+from, its digest kept in the entry (schema 4). The checks of what the
+build read (`Workspace::contents_checks`) assert that every settled read of
+such a DLL is exempt, which needs no verdict: a version under the dotnet
+root is trusted wherever a read shows it. A package version is trusted only
+once its commit marker shows its extraction complete, a verdict the checks
+take after the reads, too late for a hit already served; so a package's
+DLL, like a project-reference output, neither asks nor writes the cache,
+and is read, parsed and projected on every build. Caching it needs the
+marker checked before and after the reads (#1770).
 
 **Every confirmer goes through a checker.** Besides `ReadChecks`, two
 things confirm a recorded whole-file read. The PDB-image cache that
@@ -5209,18 +5212,19 @@ Oracle:
   as a measurement over one restored project inside a generation
   (`MEASURE_FSPROJ`), which must have no project references and a reference
   set unification leaves whole (the test asserts both, and claims nothing
-  of another shape), the cold build writes an entry for every DLL,
-  packages' included, and the warm one opens none and rewrites none.
+  of another shape), the cold build writes an entry for every DLL under
+  the dotnet root, and the warm one opens only the packages' DLLs and
+  rewrites no entry.
 - `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
   not installed is projected afresh after a rewrite that keeps its size and
   modification time, though the cache holds an entry that stamp matches,
   and no entry is written for it.
-- `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`:
+- `env_read_set_soundness::only_pack_dlls_touch_the_assembly_cache`:
   through the workspace's wiring, over a fixture resolving a pack's, a
-  package's and a sibling's DLL, in a generation and out of one: a cold
-  build writes one entry per installed DLL, and a warm build opens exactly
-  the DLLs not installed and leaves every entry the same file with the same
-  modification time.
+  committed package's and a sibling's DLL, in a generation and out of one:
+  a cold build writes one entry, the pack's, and a warm build opens exactly
+  the other DLLs and leaves the entry the same file with the same
+  modification time; probed one DLL at a time, only the pack's is a hit.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.

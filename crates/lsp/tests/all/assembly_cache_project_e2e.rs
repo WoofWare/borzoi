@@ -1,8 +1,7 @@
 //! End-to-end, a measurement over one restored project of a fixed shape: two
 //! independent `SemanticState`s (a cold start, then a simulated warm restart)
 //! sharing one on-disk cache directory. Each builds inside a generation, as
-//! the server does: outside one, no install is known to be complete, and no
-//! DLL reaches the cache.
+//! the server does.
 //!
 //! The project must have no project references, whose built output is never
 //! installed contents and is read by every build, and a reference set that
@@ -10,10 +9,11 @@
 //! version), so that every DLL the env keeps is one its resolution named
 //! from an installed version. The test asserts both and fails on a project
 //! outside that shape. Over such a project the cold build writes an entry
-//! for every DLL of the reference set, packages' included; the warm build
-//! serves every one from its entry, opening no DLL and rewriting no entry, so
-//! it is faster while producing the same-sized env. It claims nothing of a
-//! project of another shape.
+//! for every DLL of the reference set under the dotnet root (the reference
+//! packs'), and none for a package's; the warm build serves every pack DLL
+//! from its entry, opening only the packages' DLLs and rewriting no entry,
+//! so it is faster while producing the same-sized env. It claims nothing of
+//! a project of another shape.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -57,12 +57,15 @@ use borzoi_sema::AssemblyEnv;
 /// One env build for `project` through a cache over `cache_dir`, by a fresh
 /// state and workspace, inside a generation, as the server builds one: the
 /// env's size, how long the build took, how many files reading its DLLs
-/// opened, and the DLLs the env kept. Outside a generation no package
-/// version is known to be complete, so no package DLL would reach the cache.
+/// opened, the DLLs the env kept, and the dotnet root they were resolved
+/// against.
 ///
 /// Asserts the shape the measurement claims for: the project has no project
 /// references, and the env kept every DLL its references resolved to.
-fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<PathBuf>) {
+fn build_env_len(
+    project: &Path,
+    cache_dir: &Path,
+) -> (usize, f64, u64, Vec<PathBuf>, Option<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
     let mut sema = SemanticState::new();
@@ -120,7 +123,7 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<Path
         project.display()
     );
     assert_eq!(counts.envs_built, 1, "one env built");
-    (env.len(), ms, counts.env_contents_opens, dlls)
+    (env.len(), ms, counts.env_contents_opens, dlls, dotnet_root)
 }
 
 #[test]
@@ -135,11 +138,16 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     let cache_dir = tmp.path().join("entities");
 
     // Cold: empty cache → parses+projects every DLL, populating the cache.
-    let (len_cold, cold_ms, cold_opens, dlls) = build_env_len(&project, &cache_dir);
+    let (len_cold, cold_ms, cold_opens, dlls, dotnet_root) = build_env_len(&project, &cache_dir);
     let written = entries(&cache_dir);
     // Warm restart: fresh SemanticState, same cache dir → reads the cache.
     assert_no_racy_stamp(&dlls);
-    let (len_warm, warm_ms, warm_opens, _) = build_env_len(&project, &cache_dir);
+    let (len_warm, warm_ms, warm_opens, _, _) = build_env_len(&project, &cache_dir);
+    let dotnet_root = dotnet_root.expect("precondition: the project resolved a dotnet root");
+    let packs = dlls
+        .iter()
+        .filter(|dll| dll.starts_with(&dotnet_root))
+        .count();
 
     println!(
         "{}: env types cold={len_cold} warm={len_warm} | DLLs {} opened cold={cold_opens} \
@@ -151,15 +159,29 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     );
     assert_eq!(len_cold, len_warm, "warm env differs in size from cold");
     assert!(len_cold > 0, "empty env — project not restored?");
-    // Every DLL of the reference set, the packages' included, is installed
-    // contents inside a generation, so each has an entry; and the warm
-    // build serves each from it, opening nothing and rewriting nothing.
+    // Every DLL of the reference set under the dotnet root is installed
+    // contents, so each has an entry, and the warm build serves each from
+    // it, rewriting nothing; a package's DLL has none, and is opened by
+    // every build.
+    assert!(
+        packs > 0,
+        "precondition: some DLL lies under the dotnet root: {dlls:#?}"
+    );
     assert_eq!(
         written.len(),
-        dlls.len(),
-        "the cold build wrote an entry for other than every DLL: {dlls:#?}"
+        packs,
+        "the cold build wrote an entry for other than every pack DLL: {dlls:#?}"
     );
-    assert_eq!(warm_opens, 0, "a warm build opened a DLL");
+    assert_eq!(
+        cold_opens,
+        dlls.len() as u64,
+        "a cold build opens every DLL"
+    );
+    assert_eq!(
+        warm_opens,
+        (dlls.len() - packs) as u64,
+        "a warm build opens exactly the DLLs outside the dotnet root"
+    );
     assert_eq!(
         entries(&cache_dir),
         written,
