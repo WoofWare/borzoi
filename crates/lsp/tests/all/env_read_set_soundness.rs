@@ -963,7 +963,8 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
 ///
 /// The fixture's reference set holds a reference pack's
 /// `System.Runtime.dll`, a package's DLL in the NuGet folder and a sibling
-/// project's built output, each a real assembly whose stamp has settled.
+/// project's built output, each a real assembly of its own (its entities
+/// differ from every other's) whose stamp has settled.
 /// Inside a generation the pack's and the committed package's DLLs are
 /// installed contents; outside one only the pack's is, since no package is
 /// known to be committed; the sibling's output never is. For each, a cold
@@ -971,7 +972,9 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
 /// by a fresh state over the same cache directory opens only the DLLs not
 /// installed, so it serves each installed one from its entry, and leaves
 /// every entry as it was, the same file (inode) with the same modification
-/// time.
+/// time. Which DLL each entry serves is then probed one DLL at a time: an
+/// installed one is a hit that opens nothing and builds its own entities,
+/// and any other is a miss.
 #[test]
 fn only_installed_dlls_touch_the_assembly_cache() {
     use std::os::unix::fs::MetadataExt as _;
@@ -1050,9 +1053,47 @@ fn only_installed_dlls_touch_the_assembly_cache() {
     };
 
     let (dlls, _) = run(None, false);
-    for dll in &dlls {
-        std::fs::write(dll, &system_runtime).unwrap();
+    // Each DLL a real assembly of its own: `System.Runtime` with
+    // `IDisposable` renamed, in place, to a name of its own.
+    let disposable = system_runtime
+        .windows(13)
+        .position(|window| window == b"\0IDisposable\0")
+        .expect("System.Runtime names IDisposable")
+        + 1;
+    for (i, dll) in dlls.iter().enumerate() {
+        let mut bytes = system_runtime.clone();
+        bytes[disposable] = b'J' + u8::try_from(i).unwrap();
+        std::fs::write(dll, &bytes).unwrap();
     }
+    // The entities a build of `dll` alone builds through `cache`, and how
+    // many files it opened: through no cache, they are the DLL's own.
+    let alone = |dll: &PathBuf, cache: &AssemblyCache| {
+        let observer = borzoi_msbuild::observed::Observer::new();
+        let installed = std::collections::HashSet::from([dll.clone()]);
+        let (env, _) = borzoi::semantic::build_env_from_dll_paths(
+            std::iter::once(dll.as_path()),
+            borzoi::semantic::DllCache::Installed {
+                cache,
+                installed: &installed,
+            },
+            &observer,
+        );
+        let entities: Vec<String> = env
+            .all_handles()
+            .map(|handle| format!("{:?}", env.entity(handle)))
+            .collect();
+        (entities, observer.finish().1.opens)
+    };
+    let own: Vec<Vec<String>> = dlls
+        .iter()
+        .map(|dll| alone(dll, &AssemblyCache::disabled()).0)
+        .collect();
+    assert!(
+        own.iter()
+            .enumerate()
+            .all(|(i, a)| own[..i].iter().all(|b| a != b)),
+        "precondition: every DLL projects entities of its own"
+    );
     std::thread::sleep(
         borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
     );
@@ -1107,6 +1148,27 @@ fn only_installed_dlls_touch_the_assembly_cache() {
             written,
             "a warm build (generation: {generation}) wrote an entry"
         );
+        // Which DLL each entry serves: each installed DLL, alone, is a hit
+        // that opens nothing and builds its own entities; every other is a
+        // miss. The misses come last, as each writes an entry.
+        let is_installed =
+            |dll: &PathBuf| dll.starts_with(&pack) || (generation && dll.starts_with(&nuget));
+        let probe = AssemblyCache::at(cache_dir.clone());
+        let order: Vec<usize> = (0..dlls.len())
+            .filter(|&i| is_installed(&dlls[i]))
+            .chain((0..dlls.len()).filter(|&i| !is_installed(&dlls[i])))
+            .collect();
+        for i in order {
+            let dll = &dlls[i];
+            let (entities, opens) = alone(dll, &probe);
+            assert_eq!(
+                (opens == 0, entities == own[i]),
+                (is_installed(dll), true),
+                "(generation: {generation}) {} is served from the cache exactly when \
+                 installed, and as itself",
+                dll.display()
+            );
+        }
     }
 }
 
