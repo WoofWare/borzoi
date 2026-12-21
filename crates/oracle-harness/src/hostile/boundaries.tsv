@@ -167,7 +167,7 @@ crates/lsp/tests/all/evaluation_cutoff.rs	pending	3
 crates/lsp/tests/all/fcs_dump_request_lines.rs	not-applicable	handwritten regression lines for the fixes the fcs_dump_wire census found; the generated wire values are crates/corpus-diff/tests/project_resolution/fcs_dump_boundary.rs's
 crates/lsp/tests/all/fcs_dump_special_files.rs	not-applicable	handwritten regression cases for the fixes the fcs_dump_project census found; the generated file states are crates/corpus-diff/tests/project_resolution/fcs_dump_boundary.rs's
 crates/lsp/tests/all/fsharp_name_lexes_back.rs	pending	3
-crates/lsp/tests/all/handlers_document_symbol.rs	pending	3
+crates/lsp/tests/all/handlers_document_symbol.rs	draws	document_symbol_source=source
 crates/lsp/tests/all/handlers_references_corpus_diff.rs	pending	3
 crates/lsp/tests/all/handlers_workspace_symbol.rs	pending	3
 crates/lsp/tests/all/hover_served_exhaustive.rs	not-applicable	sweeps every cursor byte of the closed table of fixture projects find-references is graded over, holding what hover describes there to the serving precedence; the fixtures are the dimension, and positions under hostile source text are the handler differential's perturbed run (crates/corpus-diff/src/handler_diff.rs)
