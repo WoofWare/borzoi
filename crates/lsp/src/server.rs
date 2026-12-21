@@ -3694,15 +3694,17 @@ mod tests {
         let (server, _client) = Connection::memory();
         let state = std::cell::RefCell::new(State::default());
         let at = std::cell::Cell::new(i128::MAX / 2);
+        let computed = std::cell::Cell::new(0);
         // How many files confirming the cached PDB image of `dll` opened.
         let lookup = |state: &mut State| {
             at.set(at.get() + 1);
             state
                 .workspace
                 .begin_generation(crate::vfs::Nanos(at.get()));
-            let image = state
-                .semantic
-                .pdb_image(&dll, &state.workspace, |_, _| Some(Arc::from(vec![1u8])));
+            let image = state.semantic.pdb_image(&dll, &state.workspace, |_, _| {
+                computed.set(computed.get() + 1);
+                Some(Arc::from(vec![1u8]))
+            });
             assert!(image.is_some());
             state.workspace.end_generation().envs.opens
         };
@@ -3767,6 +3769,9 @@ mod tests {
                      stamp was not confirmed by the file's bytes",
                     params
                 );
+                // The open was the cached entry's confirmation, not a
+                // miss's computation.
+                prop_assert_eq!(computed.get(), 1, "the cached entry was lost");
                 Ok(())
             })
             .unwrap();

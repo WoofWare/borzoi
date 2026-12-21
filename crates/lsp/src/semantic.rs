@@ -10244,10 +10244,29 @@ mod tests {
             .set_modified(mtime)
             .unwrap();
         settle();
+        let meta = crate::observed::host_fs::metadata(&dll).unwrap();
+        assert_eq!(
+            (meta.len(), meta.modified().unwrap()),
+            (bytes.len() as u64, mtime),
+            "precondition: the rewrite kept the size and modification time"
+        );
+        let (fresh, digest) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
+        assert_ne!(
+            names(&fresh),
+            names(&cold),
+            "precondition: the rewrite changed the projection"
+        );
+        // The entry still matches the DLL's stamp: asked as installed, the
+        // cache serves the projection of the bytes it was written from.
+        let stale = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
+        assert_eq!(
+            names(&stale),
+            names(&cold),
+            "precondition: the cache holds an entry the rewritten DLL's stamp matches"
+        );
 
         let observer = Observer::new();
         let served = enumerate_dll_type_defs_cached(through(&none), &dll, &observer).unwrap();
-        let (fresh, digest) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
         assert_eq!(
             names(&served),
             names(&fresh),
@@ -10834,6 +10853,10 @@ mod tests {
 
         // Freshly written, the stamp is racy: the entry is confirmed by the
         // DLL's bytes.
+        assert!(
+            msbuild_observed::stat(&Observer::new(), &dll).unwrap().racy,
+            "precondition: the DLL's stamp is racy"
+        );
         count(&mut s, &dll, Some(img.clone()));
         let second = s.pdb_image(&dll, &ws, |_, _| panic!("cache hit should not recompute"));
         assert_eq!(second.as_deref(), Some(&[1u8, 2, 3][..]));
@@ -10850,7 +10873,13 @@ mod tests {
         assert_eq!(calls.get(), 2);
 
         // A rewritten DLL is computed again.
+        let before = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
         write(&dll, "a rebuilt dll");
+        assert_ne!(
+            msbuild_observed::stat(&Observer::new(), &dll).unwrap().len,
+            before.len,
+            "precondition: the rewrite moved the stamp"
+        );
         count(&mut s, &dll, None);
         assert_eq!(calls.get(), 3, "a rewritten DLL was served its old image");
 

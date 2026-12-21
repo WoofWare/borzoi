@@ -838,15 +838,18 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
             if cached {
                 semantic.set_assembly_cache(AssemblyCache::at(cache_dir.clone()));
             }
+            semantic.begin_generation();
             let (dlls, _) =
                 semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
             let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
-            (dlls, reads)
+            let counts = semantic.end_generation();
+            assert_eq!(counts.envs_built, 1, "precondition: one env built");
+            (dlls, reads, counts.env_contents_opens)
         };
         // Built straight after the fixture was written, every DLL's stamp is
         // racy: it carries a digest of the bytes read, and holds while they
         // stand, and no longer.
-        let (_, racy) = run();
+        let (_, racy, _) = run();
         let racy_stamps = racy
             .reads
             .reads()
@@ -881,7 +884,7 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
         std::thread::sleep(
             borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
         );
-        let (dlls, reads) = if cached {
+        let (dlls, reads, opens) = if cached {
             run();
             assert!(
                 host_fs::read_dir(&cache_dir).unwrap().count() > 0,
@@ -892,6 +895,12 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
             run()
         };
         assert_eq!(dlls.len(), 3, "{dlls:?}");
+        // The pack's DLL is the one installed: a hit opens it not at all.
+        assert_eq!(
+            opens,
+            if cached { 2 } else { 3 },
+            "precondition: the build was a hit on the pack's DLL exactly when cached"
+        );
         assert!(dlls.contains(&pack_dll), "{dlls:?}");
         for dll in &dlls {
             assert!(
@@ -908,10 +917,21 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
             // projection for them, but the change time is new and the stamp
             // racy. The DLL is read whatever the cache holds, and its stamp
             // carries the digest of what was read.
-            let mtime = host_fs::metadata(&pack_dll).unwrap().modified().unwrap();
+            let before = host_fs::metadata(&pack_dll).unwrap();
+            let mtime = before.modified().unwrap();
             std::fs::write(&pack_dll, &system_runtime).unwrap();
             host_fs::set_modified(&pack_dll, mtime).unwrap();
-            let (_, again) = run();
+            let after = host_fs::metadata(&pack_dll).unwrap();
+            assert_eq!(
+                (after.len(), after.modified().unwrap()),
+                (before.len(), mtime),
+                "precondition: the size and modification time the cache keys on are kept"
+            );
+            let (_, again, again_opens) = run();
+            assert_eq!(
+                again_opens, 3,
+                "the racy pack DLL was served from the cache"
+            );
             let pack_stamp = again
                 .reads
                 .reads()
@@ -938,13 +958,23 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
     }
 }
 
-/// Only installed contents touch the assembly cache. The pack's
-/// `System.Runtime.dll` is served from it; every other DLL the env folds
-/// (a sibling's built output, a package's DLL outside a generation, which
-/// trusts no package) is read, parsed and projected by every build, and no
-/// entry is written for it, though each is a real assembly here.
+/// Only installed contents touch the assembly cache, and an entry, once
+/// written, serves every later build untouched.
+///
+/// The fixture's reference set holds a reference pack's
+/// `System.Runtime.dll`, a package's DLL in the NuGet folder and a sibling
+/// project's built output, each a real assembly whose stamp has settled.
+/// Inside a generation the pack's and the committed package's DLLs are
+/// installed contents; outside one only the pack's is, since no package is
+/// known to be committed; the sibling's output never is. For each, a cold
+/// build writes one entry per installed DLL and opens every DLL; a warm build
+/// by a fresh state over the same cache directory opens only the DLLs not
+/// installed, so it serves each installed one from its entry, and leaves
+/// every entry as it was, the same file (inode) with the same modification
+/// time.
 #[test]
 fn only_installed_dlls_touch_the_assembly_cache() {
+    use std::os::unix::fs::MetadataExt as _;
     let world = World {
         packages: vec![Folder::Primary],
         pack_versions: vec![(1, true)],
@@ -962,42 +992,120 @@ fn only_installed_dlls_touch_the_assembly_cache() {
     let system_runtime = host_fs::read(crate::common::ensure_system_runtime_dll()).unwrap();
     let tmp = TempDir::new().unwrap();
     let root = host_fs::canonicalize(tmp.path()).unwrap();
-    let entry = lay_down(&root, &world).entry;
+    let laid = lay_down(&root, &world);
+    let entry = laid.entry;
     let dotnet = root.join("dotnet");
-    let cache_dir = root.join("cache");
-    let run = |cache: Option<&Path>| {
-        let mut ws = workspace(&root);
+    // The package committed, in the NuGet folder the workspace is told of;
+    // NuGet reads its user settings from a home that exists.
+    let nuget = root.join("nuget");
+    write(&nuget.join("pkg0/1.0.0/.nupkg.metadata"), "{}");
+    std::fs::create_dir_all(root.join("home")).unwrap();
+    let now = || {
+        Nanos(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as i128,
+        )
+    };
+    // One build by a fresh workspace and state: the DLLs the references
+    // resolved to, and how many files reading them opened.
+    let run = |cache: Option<&Path>, generation: bool| {
+        let mut ws = crate::common::workspace(SdkDiscoveryEnv {
+            dotnet_root: Some(root.join("no-dotnet")),
+            nuget_packages_dir: Some(nuget.clone()),
+            home_dir: Some(root.join("home")),
+            ..SdkDiscoveryEnv::default()
+        });
         let tfm = ws.served_tfm_for_project(&entry);
         let mut semantic = SemanticState::new();
         if let Some(cache) = cache {
             semantic.set_assembly_cache(AssemblyCache::at(cache.to_path_buf()));
         }
+        if generation {
+            ws.begin_generation(now());
+        }
+        semantic.begin_generation();
         let (dlls, _) = semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
         semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
-        dlls
+        let counts = semantic.end_generation();
+        if generation {
+            ws.end_generation();
+        }
+        assert_eq!(counts.envs_built, 1, "precondition: one env built");
+        (dlls, counts.env_contents_opens)
     };
-    let dlls = run(None);
-    assert!(dlls.len() >= 2, "precondition: {dlls:?}");
+    let entries = |dir: &Path| {
+        let mut entries: Vec<(PathBuf, u64, std::time::SystemTime)> = host_fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .map(|entry| {
+                let path = entry.unwrap().path();
+                let meta = host_fs::metadata(&path).unwrap();
+                (path, meta.ino(), meta.modified().unwrap())
+            })
+            .collect();
+        entries.sort();
+        entries
+    };
+
+    let (dlls, _) = run(None, false);
     for dll in &dlls {
         std::fs::write(dll, &system_runtime).unwrap();
     }
     std::thread::sleep(
         borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
     );
-    let installed = dotnet.join("packs");
+    for dll in &dlls {
+        let stamp = borzoi_msbuild::observed::stat(&borzoi_msbuild::observed::Observer::new(), dll)
+            .unwrap();
+        assert!(!stamp.racy, "precondition: {} has settled", dll.display());
+    }
+    let pack = dotnet.join("packs");
+    let count = |under: &Path| dlls.iter().filter(|dll| dll.starts_with(under)).count();
+    let (packs, package_dlls) = (count(&pack), count(&nuget));
+    let built = dlls
+        .iter()
+        .filter(|dll| {
+            dll.starts_with(&laid.base) && dll.components().any(|c| c.as_os_str() == "bin")
+        })
+        .count();
     assert!(
-        dlls.iter().any(|dll| dll.starts_with(&installed)),
-        "precondition: {dlls:?}"
+        packs >= 1 && package_dlls >= 1 && built >= 1,
+        "precondition: a pack's, a package's and a sibling's DLL among {dlls:?}"
     );
-    for _ in 0..2 {
-        assert_eq!(run(Some(&cache_dir)), dlls);
-        let entries = host_fs::read_dir(&cache_dir).map_or(0, Iterator::count);
+    assert_eq!(
+        packs + package_dlls + built,
+        dlls.len(),
+        "precondition: every DLL is a pack's, a package's or a sibling's: {dlls:?}"
+    );
+
+    for (generation, installed) in [(false, packs), (true, packs + package_dlls)] {
+        let cache_dir = root.join(format!("cache-{generation}"));
+        let (cold_dlls, cold_opens) = run(Some(&cache_dir), generation);
+        assert_eq!(cold_dlls, dlls);
         assert_eq!(
-            entries,
-            dlls.iter()
-                .filter(|dll| dll.starts_with(&installed))
-                .count(),
-            "a DLL not installed touched the cache: {dlls:?}"
+            cold_opens,
+            dlls.len() as u64,
+            "a cold build (generation: {generation}) opens every DLL"
+        );
+        let written = entries(&cache_dir);
+        assert_eq!(
+            written.len(),
+            installed,
+            "a cold build (generation: {generation}) writes one entry per installed DLL: {dlls:?}"
+        );
+        let (warm_dlls, warm_opens) = run(Some(&cache_dir), generation);
+        assert_eq!(warm_dlls, dlls);
+        assert_eq!(
+            warm_opens,
+            (dlls.len() - installed) as u64,
+            "a warm build (generation: {generation}) opens the DLLs not installed, and no other"
+        );
+        assert_eq!(
+            entries(&cache_dir),
+            written,
+            "a warm build (generation: {generation}) wrote an entry"
         );
     }
 }
@@ -1029,6 +1137,22 @@ fn an_installed_dll_that_cannot_be_read_is_recorded_absent() {
     semantic.set_assembly_cache(AssemblyCache::at(root.join("cache")));
     let (dlls, _) = semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
     assert!(dlls.contains(&pack_dll), "precondition: {dlls:?}");
+    assert!(
+        host_fs::symlink_metadata(&pack_dll).is_ok() && host_fs::metadata(&pack_dll).is_err(),
+        "precondition: the pack's DLL is a dangling link"
+    );
+    assert!(
+        ws.installed_dlls(
+            &borzoi::semantic::ProjectId::new(&entry),
+            Some(&dotnet),
+            &[],
+            &dlls,
+            ws.reads_begin(),
+        )
+        .dlls
+        .contains(&pack_dll),
+        "precondition: the pack's DLL is installed contents, which the cache serves"
+    );
     let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
     assert!(
         reads.reads.reads().iter().any(|read| read.path == pack_dll

@@ -350,6 +350,33 @@ impl Fs {
                 && !matches!(self.names.get(path), Some(Name::Dir { .. }))
     }
 
+    /// Rename `from`, and everything below it, to `to`, replacing what is
+    /// there, as `rename(2)` does where it may: not into itself, not onto
+    /// a directory, and only into a searchable directory.
+    fn rename(&mut self, from: &[u8], to: &[u8]) {
+        if at_or_below(to, from)
+            || at_or_below(from, to)
+            || !self.names.contains_key(from)
+            || !self.may_make_in(to)
+        {
+            return;
+        }
+        self.names.retain(|path, _| !at_or_below(path, to));
+        let moved: Vec<(Vec<u8>, Name)> = self
+            .names
+            .iter()
+            .filter(|(path, _)| at_or_below(path, from))
+            .map(|(path, name)| (path.clone(), name.clone()))
+            .collect();
+        for (path, name) in moved {
+            self.names.remove(&path);
+            let mut renamed = to.to_vec();
+            renamed.extend_from_slice(&path[from.len()..]);
+            self.names.insert(renamed, name);
+        }
+        self.collect();
+    }
+
     fn apply(&mut self, op: &Op) {
         match op {
             Op::Advance(_) | Op::Hint(_) | Op::Announced(..) => {}
@@ -403,30 +430,7 @@ impl Fs {
                 self.apply(&Op::Stealth(*name, *byte));
                 self.apply(&Op::Hint(*at));
             }
-            Op::Rename(from, to) => {
-                let (from, to) = (NAMES[*from], NAMES[*to]);
-                if at_or_below(to, from)
-                    || at_or_below(from, to)
-                    || !self.names.contains_key(from)
-                    || !self.may_make_in(to)
-                {
-                    return;
-                }
-                self.names.retain(|path, _| !at_or_below(path, to));
-                let moved: Vec<(Vec<u8>, Name)> = self
-                    .names
-                    .iter()
-                    .filter(|(path, _)| at_or_below(path, from))
-                    .map(|(path, name)| (path.clone(), name.clone()))
-                    .collect();
-                for (path, name) in moved {
-                    self.names.remove(&path);
-                    let mut renamed = to.to_vec();
-                    renamed.extend_from_slice(&path[from.len()..]);
-                    self.names.insert(renamed, name);
-                }
-                self.collect();
-            }
+            Op::Rename(from, to) => self.rename(NAMES[*from], NAMES[*to]),
             Op::Symlink(name, target) => {
                 let path = NAMES[*name];
                 if self.may_make_in(path) {
@@ -1178,6 +1182,113 @@ fn stealth(fs: &Rc<RefCell<Fs>>, path: &[u8], byte: u8) {
     fs.borrow_mut().apply(&Op::Stealth(name, byte));
 }
 
+/// What a repro's scenario needs the model to hold at a moment, asserted by
+/// [`assert_state`] so that a scenario that did not happen fails rather than
+/// passes.
+enum Expect<'a> {
+    /// The path leads nowhere.
+    Absent,
+    /// The path leads to the file `other` leads to.
+    SameFileAs(&'a [u8]),
+    /// The path leads to a file other than the one `other` leads to.
+    OtherFileThan(&'a [u8]),
+    /// The path's file has the stamp `read` recorded and other bytes: a
+    /// rewrite no stamp shows.
+    StampKeptBytesChanged(&'a Read),
+    /// The path's file has the bytes `read` saw and another stamp.
+    StampMovedBytesKept(&'a Read),
+    /// `read` recorded a whole-file stamp that is not racy.
+    SettledRead(&'a Read),
+    /// `read` recorded a racy stamp.
+    RacyRead(&'a Read),
+}
+
+/// The stamp and digest a whole-file read recorded.
+fn recorded(read: &Read) -> (FileStamp, u128) {
+    match &read.observation {
+        Observation::Stamp(Ok(ReadStamp {
+            stamp,
+            read: StampedRead::Bytes(digest),
+        })) => (*stamp, *digest),
+        other => panic!("precondition: a whole-file read of a file, not {other:?}"),
+    }
+}
+
+/// A stamp's parts a check compares: whether it is racy is the reader's
+/// judgement, not the file's.
+fn stamp_parts(stamp: &FileStamp) -> (u64, u64, u64, i128, Option<i128>) {
+    (
+        stamp.dev,
+        stamp.ino,
+        stamp.len,
+        stamp.mtime_ns,
+        stamp.ctime_ns,
+    )
+}
+
+/// Assert that the model holds `expect` at `path` now.
+fn assert_state(fs: &Rc<RefCell<Fs>>, path: &[u8], expect: Expect<'_>) {
+    let model = fs.borrow();
+    let shown = OsStr::from_bytes(path);
+    match expect {
+        Expect::Absent => assert_eq!(
+            model.resolve(path),
+            Err(io::ErrorKind::NotFound),
+            "precondition: {shown:?} is absent"
+        ),
+        Expect::SameFileAs(other) => assert_eq!(
+            model.resolve(path).ok(),
+            Some(
+                model
+                    .resolve(other)
+                    .expect("precondition: the other path leads to a file")
+            ),
+            "precondition: {shown:?} leads to the file {:?} does",
+            OsStr::from_bytes(other)
+        ),
+        Expect::OtherFileThan(other) => {
+            let at = model
+                .resolve(path)
+                .expect("precondition: the path leads to a file");
+            assert_ne!(
+                Ok(at),
+                model.resolve(other),
+                "precondition: {shown:?} leads to another file than {:?}",
+                OsStr::from_bytes(other)
+            );
+        }
+        Expect::StampKeptBytesChanged(read) | Expect::StampMovedBytesKept(read) => {
+            let kept = matches!(expect, Expect::StampKeptBytesChanged(_));
+            let (stamp, digest) = recorded(read);
+            let (now_stamp, now_digest) = recorded(&Read {
+                path: read.path.clone(),
+                observation: model.read_stamped(path),
+            });
+            assert_eq!(
+                (
+                    stamp_parts(&now_stamp) == stamp_parts(&stamp),
+                    now_digest == digest
+                ),
+                (kept, !kept),
+                "precondition: {shown:?} {}",
+                if kept {
+                    "kept its stamp with other bytes"
+                } else {
+                    "moved its stamp with its bytes kept"
+                }
+            );
+        }
+        Expect::SettledRead(read) => assert!(
+            !recorded(read).0.racy,
+            "precondition: the read of {shown:?} is not racy"
+        ),
+        Expect::RacyRead(read) => assert!(
+            recorded(read).0.racy,
+            "precondition: the read of {shown:?} is racy"
+        ),
+    }
+}
+
 /// A file rewritten where no stamp moves, and an event naming some other
 /// path: the stamp a read of it took is confirmed by its bytes, and fails.
 #[test]
@@ -1185,8 +1296,10 @@ fn a_stealthy_change_fails_a_stamp_after_an_unrelated_event() {
     let (fs, mut checker) = settled();
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
+    assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     stealth(&fs, b"/w/b", b'z');
+    assert_state(&fs, b"/w/b", Expect::StampKeptBytesChanged(&read));
     checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     let (held, opens) = confirm(&fs, &mut checker, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");
@@ -1200,17 +1313,19 @@ fn a_racy_stamp_through_a_link_retargeted_to_the_same_bytes_does_not_hold() {
     let (fs, mut checker) = settled();
     fs.borrow_mut().apply(&Op::Write(0, b'q'));
     let read = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Content));
-    assert!(read.observation.is_racy_stamp(), "precondition: {read:?}");
+    assert_state(&fs, b"/w/l", Expect::RacyRead(&read));
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
     // `/w/l` now leads to `/w/b`, which holds the bytes `/w/a` does.
     fs.borrow_mut().apply(&Op::Write(1, b'q'));
     fs.borrow_mut()
         .names
         .insert(b"/w/l".to_vec(), Name::Link(b"b".to_vec()));
+    assert_state(&fs, b"/w/l", Expect::SameFileAs(b"/w/b"));
+    assert_state(&fs, b"/w/l", Expect::OtherFileThan(b"/w/a"));
     assert_eq!(
         fs.borrow().led_to(b"/w/l").unwrap().2,
         fs.borrow().led_to(b"/w/a").unwrap().2,
-        "precondition"
+        "precondition: the same bytes"
     );
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
@@ -1226,8 +1341,11 @@ fn a_stamp_through_a_link_gone_and_back_does_not_hold_over_new_bytes() {
     assert!(confirm(&fs, &mut checker, &check).0, "precondition");
     fs.borrow_mut().apply(&Op::Remove(2));
     stealth(&fs, b"/w/a", b'z');
+    assert_state(&fs, b"/w/l", Expect::Absent);
     checker.hint(&checker.event(), [Path::new("/w/a")]);
     fs.borrow_mut().apply(&Op::Restore);
+    assert_state(&fs, b"/w/l", Expect::SameFileAs(b"/w/a"));
+    assert_state(&fs, b"/w/l", Expect::StampKeptBytesChanged(&read));
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
@@ -1242,11 +1360,13 @@ fn a_stamp_whose_link_moved_before_its_check_does_not_hold_over_new_bytes() {
     fs.borrow_mut()
         .names
         .insert(b"/w/l".to_vec(), Name::Link(b"b".to_vec()));
+    assert_state(&fs, b"/w/l", Expect::SameFileAs(b"/w/b"));
     let check = issue(&checker, &read, epoch, Basis::Content);
     fs.borrow_mut()
         .names
         .insert(b"/w/l".to_vec(), Name::Link(b"a".to_vec()));
     stealth(&fs, b"/w/a", b'z');
+    assert_state(&fs, b"/w/l", Expect::StampKeptBytesChanged(&read));
     checker.hint(&checker.event(), [Path::new("/w/./a")]);
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
@@ -1260,9 +1380,12 @@ fn a_stamp_does_not_hold_over_new_bytes_named_while_its_directory_was_away() {
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
     assert!(confirm(&fs, &mut checker, &check).0, "precondition");
     stealth(&fs, b"/w/d/x", b'z');
-    fs.borrow_mut().apply(&Op::Rename(3, 5));
+    assert_state(&fs, b"/w/away", Expect::Absent);
+    fs.borrow_mut().rename(b"/w/d", b"/w/away");
+    assert_state(&fs, b"/w/d/x", Expect::Absent);
     checker.hint(&checker.event(), [Path::new("/w/d/x")]);
-    fs.borrow_mut().apply(&Op::Rename(5, 3));
+    fs.borrow_mut().rename(b"/w/away", b"/w/d");
+    assert_state(&fs, b"/w/d/x", Expect::StampKeptBytesChanged(&read));
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
@@ -1274,7 +1397,9 @@ fn an_event_between_a_read_and_its_check_puts_the_check_in_doubt() {
     let (fs, mut checker) = settled();
     let epoch = hints(&checker);
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+    assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     stealth(&fs, b"/w/b", b'z');
+    assert_state(&fs, b"/w/b", Expect::StampKeptBytesChanged(&read));
     checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     let check = issue(&checker, &read, epoch, Basis::Content);
     assert!(!confirm(&fs, &mut checker, &check).0);
@@ -1287,6 +1412,7 @@ fn an_event_between_a_read_and_its_check_puts_the_check_in_doubt() {
 fn a_stamp_confirmed_by_its_bytes_opens_nothing_until_the_next_event() {
     let (fs, mut checker) = settled();
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
+    assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
     checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
@@ -1301,6 +1427,7 @@ fn a_stamp_confirmed_by_its_bytes_opens_nothing_until_the_next_event() {
 fn an_installed_stamp_opens_nothing_after_an_event() {
     let (fs, mut checker) = settled();
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Installed));
+    assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
     let check = issue(&checker, &read, hints(&checker), Basis::Installed);
     checker.hint(&checker.event(), [Path::new("/w/b")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
@@ -1313,15 +1440,24 @@ fn an_installed_stamp_opens_nothing_after_an_event() {
 fn an_identity_holds_across_events_while_its_file_does() {
     let (fs, mut checker) = settled();
     fs.borrow_mut().apply(&Op::Touch(0));
+    let stamped = read_now(&fs, b"/w/l", Kind::Bytes(Basis::Content));
+    assert_state(&fs, b"/w/l", Expect::RacyRead(&stamped));
     let read = read_now(&fs, b"/w/l", Kind::Identity);
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
     checker.hint(&checker.event(), [Path::new("/w/a")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
+    let before = fs.borrow().led_to(b"/w/l").unwrap();
     fs.borrow_mut().apply(&Op::Write(0, b'q'));
+    let after = fs.borrow().led_to(b"/w/l").unwrap();
+    assert!(
+        after.0 == before.0 && after.3 != before.3,
+        "precondition: the same file, its stamp moved"
+    );
     checker.hint(&checker.event(), [Path::new("/w/a")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     // `/w/l` retargeted to another file.
     fs.borrow_mut().apply(&Op::Symlink(2, 2));
+    assert_state(&fs, b"/w/l", Expect::OtherFileThan(b"/w/a"));
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
@@ -1337,8 +1473,10 @@ fn an_installed_check_costs_the_same_beside_a_check_by_content() {
         let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
         let content = issue(&checker, &read, hints(&checker), Basis::Content);
         let installed = issue(&checker, &read, hints(&checker), Basis::Installed);
+        assert_state(&fs, b"/w/b", Expect::SettledRead(&read));
         checker.hint(&checker.event(), [Path::new("/elsewhere")]);
         fs.borrow_mut().apply(&Op::Touch(1));
+        assert_state(&fs, b"/w/b", Expect::StampMovedBytesKept(&read));
         fs.borrow_mut().clock += SECOND;
         checker.begin_generation(Nanos(fs.borrow().clock));
         let mut installed_opens = 0;
@@ -1371,6 +1509,7 @@ fn a_check_confirmed_by_another_checker_is_in_doubt_after_its_event() {
     assert_eq!(confirm(&fs, &mut issuer, &check), (true, 0));
     let mut other = ReadChecks::with_disk(Rc::clone(&fs));
     stealth(&fs, b"/w/b", b'z');
+    assert_state(&fs, b"/w/b", Expect::StampKeptBytesChanged(&read));
     other.hint(&other.event(), [Path::new("/w/b")]);
     let (held, opens) = confirm(&fs, &mut other, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");

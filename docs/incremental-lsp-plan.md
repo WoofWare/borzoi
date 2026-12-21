@@ -5185,7 +5185,11 @@ Oracle:
   gone and back, a link moved before the check, a directory away while new
   bytes were named, an event between a read and its check, the cost of a
   confirmed stamp, an installed stamp after an event, an identity across
-  events.
+  events. Each asserts, through the model's `assert_state`, the state its
+  scenario needs at the moment it needs it (a path absent while its event
+  is delivered, a link leading to the file it must, a rewrite that kept the
+  stamp), so a scenario the model did not play out fails rather than
+  passes.
 - `workspace::tests::an_event_confirms_a_built_dll_by_its_bytes_and_an_installed_one_by_its_stamp`:
   a project-reference output DLL and a reference-pack DLL read through the
   workspace's partition; after an unrelated event, the installed one holds
@@ -5193,14 +5197,21 @@ Oracle:
   its one read.
 - `assembly_cache_project_e2e`: a warm build of installed DLLs served from
   the cache opens nothing and records the same reads as a cold one; and,
-  over a restored project inside a generation (`MEASURE_FSPROJ`), the cold
-  build writes an entry for every DLL, packages' included, and the warm
-  one opens none and rewrites none.
-- `semantic::tests::the_assembly_cache_serves_installed_dlls_only` and
-  `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`: a
-  DLL not installed is projected afresh after a rewrite that keeps its
-  size and modification time, and no entry is written for it, through the
-  env build and through the workspace's wiring.
+  as a measurement over one restored project inside a generation
+  (`MEASURE_FSPROJ`), which must have no project references and a reference
+  set unification leaves whole (the test asserts both, and claims nothing
+  of another shape), the cold build writes an entry for every DLL,
+  packages' included, and the warm one opens none and rewrites none.
+- `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
+  not installed is projected afresh after a rewrite that keeps its size and
+  modification time, though the cache holds an entry that stamp matches,
+  and no entry is written for it.
+- `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`:
+  through the workspace's wiring, over a fixture resolving a pack's, a
+  package's and a sibling's DLL, in a generation and out of one: a cold
+  build writes one entry per installed DLL, and a warm build opens exactly
+  the DLLs not installed and leaves every entry the same file with the same
+  modification time.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.
