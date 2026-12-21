@@ -1256,6 +1256,16 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     assert_eq!(racy.opens, 1, "{racy:?}");
 
     std::thread::sleep(RACY_WINDOW + std::time::Duration::from_millis(200));
+    let settled_stamp = |path: &Path| {
+        let observer = borzoi_msbuild::observed::Observer::new();
+        borzoi_msbuild::observed::read_stamped(&observer, path).unwrap();
+        let (reads, _) = observer.finish();
+        reads.reads()[0].observation.clone()
+    };
+    assert!(
+        !settled_stamp(&path).is_racy_stamp(),
+        "precondition: the file's stamp has settled"
+    );
     checker.begin_generation(Nanos(i128::MAX / 2 + 1));
     assert!(checker.holds(&check));
     assert_eq!(
@@ -1272,7 +1282,13 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
         "a settled stamp confirms by a `stat`"
     );
 
+    let before = settled_stamp(&path);
     std::fs::write(&path, b"wxyz").unwrap();
+    assert_ne!(
+        settled_stamp(&path),
+        before,
+        "precondition: the rewrite moved the stamp"
+    );
     checker.begin_generation(Nanos(i128::MAX / 2 + 3));
     assert!(!checker.holds(&check), "a rewrite left it standing");
     let moved = checker.end_generation();
@@ -1288,7 +1304,11 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
         checker.holds(&check),
         "the same bytes written back are what it saw"
     );
-    checker.end_generation();
+    assert_eq!(
+        checker.end_generation().opens,
+        1,
+        "the event's doubt read the file"
+    );
 
     // A same-size rewrite within the window, with no settled stamp to lean on.
     let fresh = tmp.path().join("B.dll");
@@ -1296,6 +1316,10 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     let observer = borzoi_msbuild::observed::Observer::new();
     borzoi_msbuild::observed::read_stamped(&observer, &fresh).unwrap();
     let check = Check::new(observer.finish().0.reads()[0].clone());
+    assert!(
+        check.read().observation.is_racy_stamp(),
+        "precondition: the read's stamp is racy"
+    );
     std::fs::write(&fresh, b"wxyz").unwrap();
     assert!(
         !checker.holds(&check),

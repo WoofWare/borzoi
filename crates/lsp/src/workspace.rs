@@ -5950,6 +5950,10 @@ mod tests {
         let observer = Observer::new();
         msbuild_observed::read_stamped(&observer, &built).unwrap();
         let (reads, _) = observer.finish();
+        assert!(
+            !reads.reads()[0].observation.is_racy_stamp(),
+            "precondition: the read's stamp has settled"
+        );
         ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
         let env = ws.env_checks(&project, Some(&root), &[], &reads, began);
         let now = Nanos(
@@ -5973,6 +5977,10 @@ mod tests {
         let observer = Observer::new();
         msbuild_observed::read_stamped(&observer, &built).unwrap();
         let (reads, _) = observer.finish();
+        assert!(
+            !reads.reads()[0].observation.is_racy_stamp(),
+            "precondition: the read's stamp has settled"
+        );
         ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
         let cache = ws.cache_checks(&reads, began);
         ws.begin_generation(now);
@@ -6009,6 +6017,13 @@ mod tests {
         msbuild_observed::read_stamped(&observer, &installed).unwrap();
         msbuild_observed::read_stamped(&observer, &built).unwrap();
         let (reads, _) = observer.finish();
+        assert!(
+            reads
+                .reads()
+                .iter()
+                .all(|read| !read.observation.is_racy_stamp()),
+            "precondition: both stamps have settled"
+        );
         let [installed_read, built_read] = [&installed, &built].map(|path| {
             rewritten_unstamped(
                 reads

@@ -1,10 +1,19 @@
-//! End-to-end: two independent `SemanticState`s (a cold start, then a simulated
-//! warm restart) sharing one on-disk cache directory. Each builds inside a
-//! generation, as the server does: outside one, no install is known to be
-//! complete, and no DLL reaches the cache. The cold build writes an entry for
-//! every DLL of the reference set, packages' included; the warm build serves
-//! every one from its entry, opening no DLL and rewriting no entry, so it is
-//! faster while producing the same-sized env.
+//! End-to-end, a measurement over one restored project of a fixed shape: two
+//! independent `SemanticState`s (a cold start, then a simulated warm restart)
+//! sharing one on-disk cache directory. Each builds inside a generation, as
+//! the server does: outside one, no install is known to be complete, and no
+//! DLL reaches the cache.
+//!
+//! The project must have no project references, whose built output is never
+//! installed contents and is read by every build, and a reference set that
+//! unification leaves whole (no same-named assembly dropped for a higher
+//! version), so that every DLL the env keeps is one its resolution named
+//! from an installed version. The test asserts both and fails on a project
+//! outside that shape. Over such a project the cold build writes an entry
+//! for every DLL of the reference set, packages' included; the warm build
+//! serves every one from its entry, opening no DLL and rewriting no entry, so
+//! it is faster while producing the same-sized env. It claims nothing of a
+//! project of another shape.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -48,9 +57,11 @@ use borzoi_sema::AssemblyEnv;
 /// One env build for `project` through a cache over `cache_dir`, by a fresh
 /// state and workspace, inside a generation, as the server builds one: the
 /// env's size, how long the build took, how many files reading its DLLs
-/// opened, and the DLLs of its reference set. Outside a generation no
-/// package version is known to be complete, so no package DLL would reach
-/// the cache.
+/// opened, and the DLLs the env kept. Outside a generation no package
+/// version is known to be complete, so no package DLL would reach the cache.
+///
+/// Asserts the shape the measurement claims for: the project has no project
+/// references, and the env kept every DLL its references resolved to.
 fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<PathBuf>) {
     let mut workspace = crate::common::workspace(SdkDiscoveryEnv::from_process_env());
     let dotnet_root = workspace.dotnet_root_for_project(project);
@@ -65,6 +76,17 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<Path
             .as_nanos() as i128,
     );
     workspace2.begin_generation(now);
+    assert!(
+        matches!(
+            workspace2.project_evaluation(project),
+            borzoi::project_deferral::ProjectEvaluation::Evaluated {
+                references: borzoi_verdict::Verdict::Certain(refs),
+                ..
+            } if refs.is_empty()
+        ),
+        "precondition: {} has no project references",
+        project.display()
+    );
     // Prime the parses cache so the timing isolates the assembly-env build.
     let _ = sema.parses_for_project(project, &mut workspace2, &docs);
     let target_framework = workspace2.served_tfm_for_project(project);
@@ -84,14 +106,26 @@ fn build_env_len(project: &Path, cache_dir: &Path) -> (usize, f64, u64, Vec<Path
         &target_framework,
         &workspace2,
     );
+    let (resolved, _) = sema.reference_resolution_for_project(
+        project,
+        dotnet_root.as_deref(),
+        &target_framework,
+        &workspace2,
+    );
     workspace2.end_generation();
+    assert_eq!(
+        dlls,
+        resolved,
+        "precondition: unification dropped or replaced none of the DLLs {} resolved",
+        project.display()
+    );
     assert_eq!(counts.envs_built, 1, "one env built");
     (env.len(), ms, counts.env_contents_opens, dlls)
 }
 
 #[test]
 #[ignore = "needs a restored .fsproj via MEASURE_FSPROJ; run --ignored --nocapture"]
-fn warm_restart_reads_cache_and_is_faster() {
+fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     let Some(fsproj) = std::env::var_os("MEASURE_FSPROJ") else {
         eprintln!("MEASURE_FSPROJ unset; skipping.");
         return;
