@@ -227,41 +227,55 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
 }
 
 /// Every `.dll` under a `packs/<pack>/<version>` directory of
-/// `dotnet_root`, a version being a name that starts with a digit.
+/// `dotnet_root`, a version being a name that starts with a digit,
+/// following directory links as the reference resolution does. Any error
+/// listing or inspecting an entry fails the test, rather than leaving a DLL
+/// out; so does a walk deeper than a pack's layout goes (a link loop).
 fn pack_dlls(dotnet_root: &Path) -> HashSet<PathBuf> {
-    fn walk(dir: &Path, out: &mut HashSet<PathBuf>) {
-        for entry in crate::common::host_fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let path = entry.path();
-            let kind = entry.file_type().unwrap();
-            if kind.is_dir() {
-                walk(&path, out);
+    use crate::common::host_fs;
+    fn listing(dir: &Path) -> Vec<PathBuf> {
+        host_fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("listing {}: {e}", dir.display()))
+            .map(|entry| {
+                entry
+                    .unwrap_or_else(|e| panic!("listing {}: {e}", dir.display()))
+                    .path()
+            })
+            .collect()
+    }
+    fn is_dir(path: &Path) -> bool {
+        host_fs::metadata(path)
+            .unwrap_or_else(|e| panic!("inspecting {}: {e}", path.display()))
+            .is_dir()
+    }
+    fn walk(dir: &Path, depth: usize, out: &mut HashSet<PathBuf>) {
+        assert!(
+            depth < 16,
+            "a pack's layout nests deeper than 16 at {}",
+            dir.display()
+        );
+        for path in listing(dir) {
+            if is_dir(&path) {
+                walk(&path, depth + 1, out);
             } else if path.extension().is_some_and(|ext| ext == "dll") {
                 out.insert(path);
             }
         }
     }
     let mut out = HashSet::new();
-    for pack in crate::common::host_fs::read_dir(dotnet_root.join("packs"))
-        .into_iter()
-        .flatten()
-        .flatten()
-    {
-        for version in crate::common::host_fs::read_dir(pack.path())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            if version
-                .file_name()
-                .as_encoded_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_digit)
-            {
-                walk(&version.path(), &mut out);
+    let packs = dotnet_root.join("packs");
+    if host_fs::metadata(&packs).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+        return out;
+    }
+    for pack in listing(&packs).into_iter().filter(|pack| is_dir(pack)) {
+        for version in listing(&pack) {
+            let numbered = version.file_name().is_some_and(|name| {
+                name.as_encoded_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_digit)
+            });
+            if numbered && is_dir(&version) {
+                walk(&version, 0, &mut out);
             }
         }
     }
