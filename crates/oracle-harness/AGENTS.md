@@ -90,7 +90,10 @@ or it is refused when added; only an absent firmlink is carved out as spelt.
 A file with more than one name (a hard link) is refused too: the kernel
 reports it by whichever name was looked up last. Each child has a directory
 of its own, its working directory and `TMPDIR`, which no other child of the
-sandbox may read, and an environment of that `TMPDIR` alone. A child is
+sandbox may read, and an environment of that `TMPDIR` and the variables its
+caller gives it. Those are a closed list, `sandbox::Variable`: the names
+`fcs-dump` reads, which `the_variables_are_those_fcs_dump_reads` holds to its
+sources; the .NET host, launched by its full path, needs no variable. A child is
 started only by `Sandbox::run`, which waits for it and captures its output.
 That a `Program` entry lets a child start a program is held for system
 programs only (#1739). Off macOS a `Sandbox` cannot be made. Writes, the
