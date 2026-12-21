@@ -5078,8 +5078,10 @@ began, and holds in a generation only if:
 
 A stamp *in doubt* (any event since its epoch, or racy) is confirmed by
 reading the file; a confirmed digest stands for the stamp then taken, at the
-checker's current count, shared by every check of the read. So a generation
-with no event since a stamp's last confirmation opens nothing for it. An
+checker's current count, shared by every check of the read that checker
+confirms. So a generation with no event since a stamp's last confirmation
+opens nothing for it. A checker knows nothing of another's events, so a
+stamp another checker confirmed is in doubt to it. An
 event, whatever path it names, puts every such stamp in doubt. No path is
 matched and no walk is held: the device and inode are the only identity
 rule, and an event is the only trigger.
@@ -5097,14 +5099,29 @@ confirm it by. It is its own observation (`Observation::Identity`), held
 while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
-**The assembly cache serves only the bytes it was computed from.** A
-projection served from the on-disk cache must stand for the read the
-checks confirm, so the DLL is read first (and the read recorded, digest
-and all, as without the cache), and an entry is a hit only when it was
-computed from bytes of that digest (schema 4). The cache saves the parse
-and projection, not the read. Its size and modification time key spares
-reading an entry that cannot match; it decides nothing, so a same-size
-rewrite with its modification time put back is a miss.
+**The assembly cache serves only installed contents.** An entry is found
+by the DLL's size and modification time, so it speaks for the bytes only
+where the stamp does: inside the installed contents, under D3's axiom. An
+env build asks the workspace which of its DLLs its checks will trust
+(`Workspace::installed_dlls`, the partition's rule over the DLL paths, with
+each package version's verdict kept for the checks of what the build read,
+which assert that every settled read of a DLL it trusted is exempt), and
+serves only those
+from the cache, as before: a hit opens nothing, and records the read the
+entry was computed from, its digest kept in the entry (schema 4). Every
+other DLL (a project-reference output, a package's DLL outside a
+generation) neither asks nor writes the cache, and is read, parsed and
+projected on every build.
+
+**Every confirmer goes through a checker.** Besides `ReadChecks`, two
+things confirm a recorded whole-file read. The PDB-image cache that
+go-to-definition and hover read (`SemanticState::pdb_image`) confirms its
+DLL and sidecar reads through the workspace's checker
+(`Workspace::cache_checks`, `confirm_cache`), all on `Basis::Content`.
+`Read::still_holds` (and `ReadSet::first_stale`), which knows no watch
+events, confirms every whole-file read by its bytes; it is left to tests
+and the MSBuild crate's soundness sweep. The XML-doc file cache keys by its
+own `stat`, recording no read, and is out of this rule's scope.
 
 **The epoch is taken before the reads.** `Workspace::reads_begin` returns the
 generation's time and the count of events together, read before an
@@ -5133,9 +5150,14 @@ Oracle:
   reused), directories made unsearchable; relative and non-UTF-8 paths; a
   volume that reports no identity. Graded: a check that holds is right
   (soundness), a check fails only where something it recorded moved (no
-  rebuild loop), and a check opens nothing in a generation with no event
-  since its last confirmation, and an installed one nothing unless racy
-  (cost). `the_generator_reaches_every_dimension` asks for each.
+  rebuild loop), graded in each generation that meets the adversary's
+  contract (every stealthy change has had its event), and a check opens
+  nothing in a generation with no event since its last confirmation by that
+  checker, and an installed one nothing unless racy (cost), graded in every
+  generation. Two checkers confirm the checks, one with more events than the
+  other. Installed contents are never changed by stealth (the axiom, as the
+  adversary's constraint). `the_generator_reaches_every_dimension` asks for
+  each dimension, counted on the graded check's own file.
 - The review's repros, as unit tests: a stealthy change after an unrelated
   event, a racy stamp through a link retargeted to the same bytes, a link
   gone and back, a link moved before the check, a directory away while new
@@ -5147,8 +5169,16 @@ Oracle:
   workspace's partition; after an unrelated event, the installed one holds
   opening nothing and the built one, its recorded digest forged, fails on
   its one read.
-- `assembly_cache_project_e2e`: a warm build served from the cache records
-  the same reads as a cold one.
+- `assembly_cache_project_e2e`: a warm build of installed DLLs served from
+  the cache opens nothing and records the same reads as a cold one.
+- `semantic::tests::the_assembly_cache_serves_installed_dlls_only` and
+  `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`: a
+  DLL not installed is projected afresh after a rewrite that keeps its
+  size and modification time, and no entry is written for it, through the
+  env build and through the workspace's wiring.
+- `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
+  and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
+  the two other confirmers.
 
 
 ## Non-goals

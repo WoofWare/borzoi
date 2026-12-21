@@ -821,6 +821,17 @@ pub struct CacheChecks {
     checks: Vec<Check>,
 }
 
+/// The DLLs an env build may serve from the assembly cache
+/// ([`Workspace::installed_dlls`]): those inside an installed version whose
+/// contents the env's checks will trust (D3's axiom), and the verdict on
+/// each package version they lie in, which the checks of what the build
+/// read reuse ([`Workspace::contents_checks`]), so that the two agree.
+#[derive(Debug)]
+pub struct InstalledDlls {
+    pub dlls: HashSet<PathBuf>,
+    committed: RefCell<HashMap<PathBuf, bool>>,
+}
+
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
 /// where the platform folds case ([`crate::vfs`]'s buffer key).
 fn path_key(path: &Path) -> crate::paths::PathKey {
@@ -1600,6 +1611,105 @@ impl Workspace {
         reads: &ReadSet,
         began: ReadsBegan,
     ) -> EnvChecks {
+        let committed = RefCell::new(HashMap::new());
+        self.env_checks_with(
+            project,
+            dotnet_root,
+            package_folders,
+            reads,
+            began,
+            &committed,
+        )
+    }
+
+    /// The DLLs of `dlls`, read since `began` to build an env for `project`
+    /// against `dotnet_root` and `package_folders`, that the env's checks
+    /// will trust as installed contents ([`Self::env_checks`]): those an
+    /// env build may serve from the assembly cache.
+    pub fn installed_dlls(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        dlls: &[PathBuf],
+        began: ReadsBegan,
+    ) -> InstalledDlls {
+        let immutable = self.env_roots(project, dotnet_root, package_folders);
+        let versions = immutable.versions(std::iter::empty());
+        let checker = &self.checker;
+        let before = checker.counts_so_far();
+        let mut committed = HashMap::new();
+        let installed = dlls
+            .iter()
+            .filter(|dll| {
+                versions.containing(dll).is_some_and(|version| {
+                    !immutable.nuget.iter().any(|root| version.starts_with(root))
+                        || *committed.entry(version.to_path_buf()).or_insert_with(|| {
+                            nuget_committed_before(checker, &version, began.time)
+                        })
+                })
+            })
+            .cloned()
+            .collect();
+        if checker.generation().is_some() {
+            let spent = minus(checker.counts_so_far(), before);
+            self.env_counts.set(self.env_counts.get() + spent);
+        }
+        InstalledDlls {
+            dlls: installed,
+            committed: RefCell::new(committed),
+        }
+    }
+
+    /// [`Self::env_checks`] of what building an env from `installed`'s
+    /// DLLs read (`reads`): the same package versions are trusted as
+    /// [`Self::installed_dlls`] trusted. A settled read of one of
+    /// `installed`'s DLLs must be trusted, since the build may have served
+    /// it from the assembly cache, which no check by content can stand for.
+    pub fn contents_checks(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        reads: &ReadSet,
+        began: ReadsBegan,
+        installed: &InstalledDlls,
+    ) -> EnvChecks {
+        let checks = self.env_checks_with(
+            project,
+            dotnet_root,
+            package_folders,
+            reads,
+            began,
+            &installed.committed,
+        );
+        // What a hit records: a settled stamp the read answered. A DLL the
+        // build could not read shows nothing of its version, as it does in
+        // the partition.
+        for read in reads.reads() {
+            let served = answered(&read.observation) && a_fact(&read.observation);
+            assert!(
+                !(installed.dlls.contains(&read.path) && served)
+                    || checks
+                        .exempt
+                        .iter()
+                        .any(|check| check.read().path == read.path),
+                "a DLL the env build trusted is confirmed by its bytes: {read:?}"
+            );
+        }
+        checks
+    }
+
+    /// The installed roots an env for `project` trusts: the dotnet root it
+    /// was resolved against, every package folder its assets file names,
+    /// and every root and the NuGet folder `project`'s cached evaluation
+    /// names, if there is one.
+    fn env_roots(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+    ) -> ImmutableRoots {
         let mut immutable = self
             .projects
             .get(project)
@@ -1614,13 +1724,36 @@ impl Workspace {
                 .filter(|folder| folder.is_absolute())
                 .map(|folder| lexically_normalize(folder)),
         );
+        immutable
+    }
+
+    /// [`Self::env_checks`], asking whether each package version was
+    /// committed before `began` once, and recording the verdict in
+    /// `committed`.
+    fn env_checks_with(
+        &self,
+        project: &ProjectId,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+        reads: &ReadSet,
+        began: ReadsBegan,
+        committed: &RefCell<HashMap<PathBuf, bool>>,
+    ) -> EnvChecks {
+        let immutable = self.env_roots(project, dotnet_root, package_folders);
         let checker = &self.checker;
         let reads = reads.reads();
         // The commit markers' stamps are the env's to pay for, not the
         // evaluations'.
         let before = checker.counts_so_far();
         let partition = partition_reads(reads, &immutable, |version| {
-            nuget_committed_before(checker, version, began.time)
+            let known = committed.borrow().get(version).copied();
+            known.unwrap_or_else(|| {
+                let verdict = nuget_committed_before(checker, version, began.time);
+                committed
+                    .borrow_mut()
+                    .insert(version.to_path_buf(), verdict);
+                verdict
+            })
         });
         if checker.generation().is_some() {
             let spent = minus(checker.counts_so_far(), before);

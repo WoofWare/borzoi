@@ -71,7 +71,7 @@ use std::sync::OnceLock;
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi::handlers::served_resolution_with_range;
-use borzoi::semantic::build_env_from_dll_paths;
+use borzoi::semantic::{DllCache, build_env_from_dll_paths};
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile};
 use borzoi_cst::syntax::{TextRange, TextSize};
@@ -1084,9 +1084,13 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 }
             }
         }
+        let installed: std::collections::HashSet<PathBuf> = ours_refs.iter().cloned().collect();
         let (env, kept) = build_env_from_dll_paths(
             ours_refs.iter().map(PathBuf::as_path),
-            &cache,
+            DllCache::Installed {
+                cache: &cache,
+                installed: &installed,
+            },
             &borzoi_msbuild::observed::Observer::new(),
         );
         // FCS reads exactly what the env was built from, plus what the chain

@@ -9,16 +9,18 @@
 //!
 //! Beside that measurement, `a_warm_cache_serves_each_dll_alone_and_together`
 //! runs in the default suite over two fixture DLLs, a reference-pack
-//! `System.Runtime.dll` and FSharp.Core, both of which project. For the pair,
-//! and for each DLL alone, a build into an empty cache directory opens one
-//! file per DLL and writes one entry per DLL. A second build that shares only
-//! that directory then opens one file per DLL too (an entry is served only
-//! for the bytes it was computed from, so the DLL is read), rewrites no
-//! entry, and keeps the DLLs, builds the entities and implicit opens, and
-//! records the reads that a cacheless build does. "Opens" counts what the
-//! build's observer sees, which is every read of a DLL's bytes; the cache's
-//! own `stat` of each DLL is outside it.
-//! With two or more cores `build_env_from_dll_paths` projects the
+//! `System.Runtime.dll` and FSharp.Core, both of which project and neither of
+//! which has a racy stamp (the test asserts the second). For the pair, and for
+//! each DLL alone, a build into an empty cache directory opens one file per
+//! DLL and writes one entry per DLL. A second build that shares only that
+//! directory then opens no file through its observer, rewrites no entry, and
+//! keeps the DLLs, builds the entities and implicit opens, and records the
+//! reads that a cacheless build does. "Opens" counts what the build's
+//! observer sees, which is every read of a DLL's bytes; the cache's own
+//! `stat` of each DLL is outside it.
+//! This is not "a warm build reads no DLL": a DLL with a racy stamp, or one
+//! that does not project, is read whatever the cache holds, and the test has
+//! neither. With two or more cores `build_env_from_dll_paths` projects the
 //! pair on worker threads and a lone DLL on the calling thread, but the test
 //! does not observe which path ran.
 
@@ -28,15 +30,16 @@
 // reads the cache aren't run against a disabled cache on a non-POSIX host.
 #![cfg(unix)]
 
+use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
 use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
-use borzoi::semantic::{SemanticState, build_env_from_dll_paths};
+use borzoi::semantic::{DllCache, SemanticState, build_env_from_dll_paths};
 use borzoi_assembly::Entity;
-use borzoi_msbuild::observed::{Observer, ReadSet};
+use borzoi_msbuild::observed::{Observer, ReadSet, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
 
 fn build_env_len(project: &std::path::Path, cache_dir: &std::path::Path) -> (usize, f64) {
@@ -117,23 +120,44 @@ fn contents(env: &AssemblyEnv) -> (Vec<&Entity>, &[Vec<String>]) {
     )
 }
 
-/// One env build over `dlls` through `cache`: the env, the DLLs it kept, how
-/// many files the build opened through its observer, which every read of a
-/// DLL's bytes goes through, and what it recorded. (The cache's staleness
-/// check `stat`s each DLL outside it.)
+/// Precondition: no DLL of `dlls` has a racy stamp, by the product's own
+/// predicate (a modification or change time within [`STAMP_RACY_WINDOW`] of
+/// the stamp). A racy DLL is read whatever the cache holds.
+fn assert_no_racy_stamp(dlls: &[PathBuf]) {
+    for dll in dlls {
+        let stamp = borzoi_msbuild::observed::stat(&Observer::new(), dll).unwrap();
+        assert!(
+            !stamp.racy,
+            "precondition: {} changed within {STAMP_RACY_WINDOW:?}, where the cache is bypassed; rerun later",
+            dll.display()
+        );
+    }
+}
+
+/// One env build over `dlls`, every one installed, through `cache`: the
+/// env, the DLLs it kept, how many files the build opened through its
+/// observer, which every read of a DLL's bytes goes through, and what it
+/// recorded. (The cache's staleness check `stat`s each DLL outside it.)
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
     let observer = Observer::new();
-    let (env, kept) = build_env_from_dll_paths(dlls.iter().map(PathBuf::as_path), cache, &observer);
+    let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
+    let (env, kept) = build_env_from_dll_paths(
+        dlls.iter().map(PathBuf::as_path),
+        DllCache::Installed {
+            cache,
+            installed: &installed,
+        },
+        &observer,
+    );
     let (reads, counts) = observer.finish();
     (env, kept, counts.opens, reads)
 }
 
 /// For the pair of fixture DLLs and for each alone: a build into an empty
 /// cache directory opens one file per DLL and writes one entry per DLL; a
-/// second build that shares only that directory opens one file per DLL too
-/// (an entry is served only for the bytes it was computed from, which it
-/// reads), rewrites no entry, and keeps the DLLs and builds the entities and
-/// implicit opens a cacheless build does. FSharp.Core declares implicit opens, so that
+/// second build that shares only that directory opens no file, rewrites no
+/// entry, and keeps the DLLs and builds the entities and implicit opens a
+/// cacheless build does. FSharp.Core declares implicit opens, so that
 /// comparison is not between two empty lists.
 #[test]
 fn a_warm_cache_serves_each_dll_alone_and_together() {
@@ -141,6 +165,7 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
         crate::common::ensure_system_runtime_dll(),
         crate::common::ensure_netstandard_fsharp_core_dll(),
     ];
+    assert_no_racy_stamp(&dlls);
     let sets: [&[PathBuf]; 3] = [&dlls, &dlls[..1], &dlls[1..]];
     // A path FSharp.Core's manifest declares, rather than the `Microsoft` the
     // env adds for any FSharp.Core.
@@ -191,11 +216,7 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
 
         // A warm restart: a cache value of its own over the same directory.
         let warm = build(set, &AssemblyCache::at(dir.clone()));
-        assert_eq!(
-            warm.2,
-            set.len() as u64,
-            "a warm build of {set:?} opens one file per DLL"
-        );
+        assert_eq!(warm.2, 0, "a warm build of {set:?} opened a file");
         assert_eq!(
             warm.1, reference.1,
             "a warm build of {set:?} kept other DLLs"
@@ -204,7 +225,7 @@ fn a_warm_cache_serves_each_dll_alone_and_together() {
             contents(&warm.0) == contents(&reference.0),
             "a warm build of {set:?} built other entities or implicit opens"
         );
-        // A hit is served for the bytes the warm build read, so it records the
+        // A hit stands for the bytes the cold build read, so it records the
         // read a cacheless build records: their stamp, and what was read.
         assert_eq!(
             warm.3.reads(),
