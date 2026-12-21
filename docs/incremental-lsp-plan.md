@@ -5180,9 +5180,11 @@ Oracle:
   read the model's own record of events. Two checkers confirm the checks,
   one with more events than the other. The axiom, as accepted, is the
   adversary's constraint: a version directory holds what it shipped, so
-  no file that sits, or has sat, at a path a check of installed contents
-  was read through is changed by stealth, whatever file sat there at the
-  read. Writes that move its stamp are the adversary's to make.
+  no op may leave a path a check of installed contents was read through
+  showing a stamp it has shown before over other bytes (the model undoes
+  any that would). A file away from such a path may be changed by
+  stealth, and may not come back; writes that move the stamp are the
+  adversary's to make.
   `the_generator_reaches_every_dimension` asks for each dimension, counted
   on the graded check's own file, among them an identity graded after its
   file was touched or rewritten and an installed check graded after an

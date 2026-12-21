@@ -6,10 +6,12 @@
 //! (a same-size rewrite on a file system whose stamps do not move, D1's "not
 //! covered"), and is then bound only to deliver *some* watch event before
 //! the next check is graded: one naming any path at all, delayed past other
-//! changes, before or after the check is handed out. It never does so to
-//! shipped contents, a file that sits, or has sat, at a path a check of
-//! installed contents was read through: D3's axiom, as accepted, that a
-//! version directory holds what it shipped ([`Fs::installed_now`]). The namespace it may
+//! changes, before or after the check is handed out. D3's axiom, as
+//! accepted, is that a version directory holds what it shipped: no op of
+//! the adversary may leave a path a check of installed contents was read
+//! through showing a stamp it has shown before with other bytes than it
+//! showed then ([`Fs::apply`] undoes any that would). A file away from such
+//! a path may be changed by stealth; it may not come back. The namespace it may
 //! change freely, with no event: renames, symlinks made and retargeted, hard
 //! links, files removed and put back, files made again with the same bytes
 //! (and, sometimes, the inode number a removal freed), and directories that
@@ -98,7 +100,7 @@ impl Inode {
 }
 
 /// A file system whose clock and adversary the test drives.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Fs {
     /// Every name but the root's, by its absolute path's bytes.
     names: BTreeMap<Vec<u8>, Name>,
@@ -114,17 +116,14 @@ struct Fs {
     /// The files a stealthy change was made to that no watch event has
     /// followed yet.
     pending: BTreeSet<Serial>,
-    /// The paths a check of installed contents was read through. D3's
-    /// axiom, as accepted, is that a version directory holds what it
-    /// shipped: whatever file sits at one of them holds the bytes it
-    /// shipped with.
+    /// The paths a check of installed contents was read through.
     installed_paths: BTreeSet<Vec<u8>>,
-    /// Every file that has sat at one of [`Self::installed_paths`] since it
-    /// was read through: shipped contents, which the adversary never
-    /// changes by stealth ([`Self::installed_now`]). A file that sits there
-    /// now is one, whatever file sat there when the read was taken; and so
-    /// is one moved away, which may be moved back.
-    shipped: BTreeSet<Serial>,
+    /// What each of [`Self::installed_paths`] has shown since it was read
+    /// through, after every op: the bytes behind each stamp it showed. D3's
+    /// axiom, as accepted, is that a version directory holds what it
+    /// shipped, so a stamp an installed path shows again stands for these
+    /// bytes ([`Self::shipped_broken`]).
+    shipped: BTreeMap<Shown, Vec<u8>>,
     /// How many times a file's bytes were read through the checkers'
     /// disk: what the cost properties count, whatever the checkers count.
     opens: u64,
@@ -181,7 +180,7 @@ impl Fs {
             stash: Vec::new(),
             pending: BTreeSet::new(),
             installed_paths: BTreeSet::new(),
-            shipped: BTreeSet::new(),
+            shipped: BTreeMap::new(),
             opens: 0,
             events: 0,
             changes: 0,
@@ -404,27 +403,46 @@ impl Fs {
         self.collect();
     }
 
-    /// Whether the file `path` leads to is shipped contents: it sits now,
-    /// or has sat, at a path a check of installed contents was read
-    /// through. The adversary's contract forbids a stealthy change to it.
-    fn installed_now(&self, path: &[u8]) -> bool {
-        self.resolve(path)
-            .is_ok_and(|serial| self.shipped.contains(&serial))
-    }
-
-    /// Record the files that sit now at the installed paths as shipped.
-    fn ship(&mut self) {
-        let now: Vec<Serial> = self
-            .installed_paths
+    /// What each installed path shows now: its file's stamp, and bytes.
+    fn shown(&self) -> Vec<(Shown, Vec<u8>)> {
+        self.installed_paths
             .iter()
-            .filter_map(|path| self.resolve(path).ok())
-            .collect();
-        self.shipped.extend(now);
+            .filter_map(|path| {
+                let serial = self.resolve(path).ok()?;
+                let stamp = stamp_parts(&self.file_stamp(serial));
+                Some(((path.clone(), stamp), self.inodes[&serial].bytes.clone()))
+            })
+            .collect()
     }
 
+    /// Whether some installed path shows a stamp it has shown before with
+    /// other bytes than it showed then: a version directory that no longer
+    /// holds what it shipped.
+    fn shipped_broken(&self) -> bool {
+        self.shown().into_iter().any(|(key, bytes)| {
+            self.shipped
+                .get(&key)
+                .is_some_and(|shipped| *shipped != bytes)
+        })
+    }
+
+    /// Record what each installed path shows now.
+    fn ship(&mut self) {
+        let shown = self.shown();
+        self.shipped.extend(shown);
+    }
+
+    /// Apply `op` as the adversary may: an op that would leave an installed
+    /// path showing a stamp it showed before over other bytes is undone,
+    /// counted as nothing.
     fn apply(&mut self, op: &Op) {
+        let before = self.clone();
         self.apply_one(op);
-        self.ship();
+        if self.shipped_broken() {
+            *self = before;
+        } else {
+            self.ship();
+        }
     }
 
     fn apply_one(&mut self, op: &Op) {
@@ -458,9 +476,7 @@ impl Fs {
                 }
             }
             Op::Stealth(name, byte) => {
-                if let Ok(serial) = self.resolve(NAMES[*name])
-                    && !self.installed_now(NAMES[*name])
-                {
+                if let Ok(serial) = self.resolve(NAMES[*name]) {
                     let inode = self.inodes.get_mut(&serial).unwrap();
                     let bytes = vec![*byte; inode.bytes.len()];
                     if inode.bytes != bytes {
@@ -1305,7 +1321,13 @@ fn recorded(read: &Read) -> (FileStamp, u128) {
 
 /// A stamp's parts a check compares: whether it is racy is the reader's
 /// judgement, not the file's.
-fn stamp_parts(stamp: &FileStamp) -> (u64, u64, u64, i128, Option<i128>) {
+type StampParts = (u64, u64, u64, i128, Option<i128>);
+
+/// An installed path, and a stamp it shows.
+type Shown = (Vec<u8>, StampParts);
+
+/// The [`StampParts`] of `stamp`.
+fn stamp_parts(stamp: &FileStamp) -> StampParts {
     (
         stamp.dev,
         stamp.ino,
@@ -1628,18 +1650,21 @@ fn a_file_made_again_at_an_installed_path_is_shipped_contents() {
     run(1, false, &steps, &mut Reached::default()).unwrap();
     let (fs, _) = settled();
     fs.borrow_mut().installed_paths.insert(b"/w/a".to_vec());
+    fs.borrow_mut().ship();
     fs.borrow_mut().apply(&Op::Recreate(0));
-    assert!(
-        fs.borrow().installed_now(b"/w/a"),
-        "the new file is shipped"
+    let before = fs.borrow().led_to(b"/w/a");
+    stealth(&fs, b"/w/a", b'z');
+    assert_eq!(
+        fs.borrow().led_to(b"/w/a"),
+        before,
+        "the new file at the installed path was changed by stealth"
     );
 }
 
 /// A check of installed contents whose directory was moved away, its file
-/// changed by stealth there with an event, and moved back: the file sits
-/// at the installed path when the check is confirmed, so it is shipped
-/// contents, which the adversary never changes by stealth, wherever the
-/// file sits when it writes.
+/// changed by stealth there with an event, and moved back: the move back
+/// would leave the installed path showing the stamp it showed with other
+/// bytes, so the adversary may not make it, whatever op it uses.
 #[test]
 fn a_file_moved_away_from_an_installed_path_and_back_is_shipped_contents() {
     let steps = [
