@@ -5141,7 +5141,11 @@ generation's time and the count of events together, read before an
 evaluation, an env's resolution or a `.fsproj` buffer's diagnostics begin;
 `ReadChecks::check` asserts that the epoch it is given is no later than
 the current count. An event after it puts the read's check in doubt at
-once, whether it arrived during the read or after.
+once, whether it arrived during the read or after. Nothing ties the epoch
+to the reads it dates, so an epoch taken after the reads would go
+unnoticed; dispatch is single-threaded and applies events between
+handlers, so no event can fall between a handler's reads and its epoch
+either way. #1768 makes the date part of the read set's type.
 
 **Cost.** The first generation after an event reads each whole-file read
 outside the installed contents once (a project-reference output DLL, say),
@@ -5198,6 +5202,9 @@ Oracle:
   rejects, events missing a field) is delivered through the notification
   handler, and the next confirmation of a settled stamp outside the
   installed contents reads the file.
+- `workspace::tests::an_event_between_reads_and_their_checks_puts_the_stamps_in_doubt`:
+  an env's and a cache's checks made after an event, of reads taken before
+  it, read the file on their first confirmation.
 
 
 ## Non-goals

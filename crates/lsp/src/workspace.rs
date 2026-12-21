@@ -5930,6 +5930,61 @@ mod tests {
         )
     }
 
+    /// A watch event between a read and the checks made of it puts the
+    /// read's stamp in doubt: the checks are dated by when the reads began
+    /// ([`Workspace::reads_begin`]), not by when they were made, so their
+    /// first confirmation reads the file's bytes.
+    #[test]
+    fn an_event_between_reads_and_their_checks_puts_the_stamps_in_doubt() {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path().join("dotnet");
+        let built = tmp.path().join("Lib/bin/Debug/net10.0/Lib.dll");
+        let project = ProjectId::new(&tmp.path().join("App/App.fsproj"));
+        write_file(&built, "built");
+        // Settled, so that the stamp is not racy.
+        std::thread::sleep(
+            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let mut ws = Workspace::default();
+        let began = ws.reads_begin();
+        let observer = Observer::new();
+        msbuild_observed::read_stamped(&observer, &built).unwrap();
+        let (reads, _) = observer.finish();
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        let env = ws.env_checks(&project, Some(&root), &[], &reads, began);
+        let now = Nanos(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos() as i128,
+        );
+        ws.begin_generation(now);
+        let env_held = ws.confirm_env(&env, false);
+        let env_cost = ws.end_generation().envs;
+        assert!(
+            env_held && env_cost.opens == 1,
+            "an env's check of a read before an event was not confirmed by its bytes: \
+             held {env_held}, at {env_cost:?}"
+        );
+        // Another workspace: a check of the same read through the same
+        // checker would share the stamp the env's confirmation stood.
+        let mut ws = Workspace::default();
+        let began = ws.reads_begin();
+        let observer = Observer::new();
+        msbuild_observed::read_stamped(&observer, &built).unwrap();
+        let (reads, _) = observer.finish();
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
+        let cache = ws.cache_checks(&reads, began);
+        ws.begin_generation(now);
+        let cache_held = ws.confirm_cache(&cache);
+        let cache_cost = ws.end_generation().envs;
+        assert!(
+            cache_held && cache_cost.opens == 1,
+            "a cache's check of a read before an event was not confirmed by its bytes: \
+             held {cache_held}, at {cache_cost:?}"
+        );
+    }
+
     /// The stamp of a DLL no installed version holds (a project reference's
     /// output) rests on the bytes its read saw: once any watch event has
     /// arrived, whatever it names, it is confirmed by them, so a rewrite
