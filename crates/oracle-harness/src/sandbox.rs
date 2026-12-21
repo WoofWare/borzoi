@@ -32,13 +32,14 @@
 //!   to a file for writing) is judged by its file's path, and `bash` inspects
 //!   its standard streams as it starts. So a child gets streams of the
 //!   sandbox's own, never the parent's.
+//! - Starting a program reads the program. The first start of a file since
+//!   it was written also reads the metadata of the link at the root through
+//!   which its path is reached too (`/tmp` for a file under `/private/tmp`).
+//!   A script also starts its interpreter, and a binary's loader reads what
+//!   it loads; neither is the program's entry's to grant.
 //!
 //! A sandbox starts a child only through [`Sandbox::run`], which waits for
 //! it, so a child never outlives its directory, and sets each of its streams.
-//!
-//! That a [`Program`](Policy::program) entry lets a child start a program is
-//! held for system programs only: for a script or a binary elsewhere, the
-//! sandbox has been seen to disagree with [`Policy::may_start`] (#1739).
 //!
 //! A firmlink puts the data volume's mutable directories (`/usr/local`,
 //! `/System/Library/Caches`, …) under system trees a policy grants whole;
@@ -200,6 +201,32 @@ fn checked(path: &Path, grant: Grant) -> Result<PathBuf, PolicyError> {
     Ok(owned)
 }
 
+/// The links at the root whose target, as the link spells it, is `path` or
+/// holds it: `/tmp`, for a path under `/private/tmp`. No target is opened: a
+/// root link may name what cannot be (`/home`, an automount). `path` is as
+/// judged, so a link spelt otherwise than its target is judged holds
+/// nothing here, and a program reached through one dies at its first start.
+fn root_links_to(path: &Path) -> Result<Vec<PathBuf>, PolicyError> {
+    let root = Path::new("/");
+    let uninspectable = |p: &Path| {
+        let p = p.to_path_buf();
+        move |e| PolicyError::Uninspectable(p, e)
+    };
+    let mut links = Vec::new();
+    for entry in std::fs::read_dir(root).map_err(uninspectable(root))? {
+        let link = entry.map_err(uninspectable(root))?.path();
+        let node = std::fs::symlink_metadata(&link).map_err(uninspectable(&link))?;
+        if !node.file_type().is_symlink() {
+            continue;
+        }
+        let target = std::fs::read_link(&link).map_err(uninspectable(&link))?;
+        if path.starts_with(root.join(target)) {
+            links.push(link);
+        }
+    }
+    Ok(links)
+}
+
 /// `path`, checked to be one a profile can carry and spelt in normal form,
 /// whether or not it exists.
 fn spelt(path: &Path) -> Result<PathBuf, PolicyError> {
@@ -317,9 +344,16 @@ impl Policy {
         self.with(path, Grant::Stat)
     }
 
-    /// Grant `path` as a program: it may be read and started.
+    /// Grant `path` as a program: it may be read and started, and the
+    /// metadata read of each link at the root through which it is reached
+    /// too, which its first start after it is written reads.
     pub fn program(self, path: impl AsRef<Path>) -> Result<Self, PolicyError> {
-        self.with(path, Grant::Program)
+        let path = path.as_ref();
+        let mut policy = self.with(path, Grant::Program)?;
+        for link in root_links_to(path)? {
+            policy = policy.with(link, Grant::Stat)?;
+        }
+        Ok(policy)
     }
 
     /// Withhold every path at or under `dir` that no deeper entry grants.
@@ -363,7 +397,9 @@ impl Policy {
             .is_some_and(Rule::grants)
     }
 
-    /// Whether a child under this policy may start `program`.
+    /// Whether a child under this policy may start `program`: an entry grants
+    /// it as a program. A script's interpreter needs its own, and what a
+    /// program reads as it loads, the policy grants as any other read.
     pub fn may_start(&self, program: &Path) -> bool {
         self.rules
             .iter()

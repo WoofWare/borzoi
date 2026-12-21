@@ -92,9 +92,13 @@ reports it by whichever name was looked up last. Each child has a directory
 of its own, its working directory and `TMPDIR`, which no other child of the
 sandbox may read, and an environment of that `TMPDIR` alone. A child is
 started only by `Sandbox::run`, which waits for it and captures its output.
-That a `Program` entry lets a child start a program is held for system
-programs only (#1739). Off macOS a `Sandbox` cannot be made. Writes, the
-network and inter-process communication are not confined.
+A `Program` entry lets a child start its program, a script of a test's own
+included: the entry also grants the metadata of the link at the root
+through which the program is reached too (`/tmp`), which a file's first
+start after it is written reads. A script's interpreter needs an entry of
+its own, and what a binary's loader reads the policy grants as any read.
+Off macOS a `Sandbox` cannot be made. Writes, the network and inter-process
+communication are not confined.
 
 ## The temporary directory
 
