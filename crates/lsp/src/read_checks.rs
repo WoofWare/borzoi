@@ -113,8 +113,9 @@
 //! stamps do not move (D1's "not covered") is covered by its watch event,
 //! whatever path that names and whatever has become of the names since: an
 //! event puts every such stamp in doubt, and a stamp in doubt is confirmed
-//! by reading the file, which then stands for it at the event's count. Only
-//! the read's device and inode are held to the path. The stamp of
+//! by reading the file, which then stands for it at the event's count, to
+//! the checker that read it. Only the read's device and inode are held to
+//! the path. The stamp of
 //! installed contents ([`Basis::Installed`]) is trusted to stand for its
 //! bytes, by D3's axiom (`Evaluation::checks_and_exempt` in the workspace),
 //! so no event puts it in doubt. A racy stamp is in doubt always. A read
@@ -298,14 +299,35 @@ pub enum Basis {
 pub struct Epoch(u64);
 
 /// A stamp of a file known to stand for the bytes a whole-file read saw,
-/// and the count of watch events as of which it was known, by the checker
-/// that knew it ([`ReadChecks::id`]): another checker's count says nothing
-/// of the events this one has seen.
+/// for a check on one [`Basis`], so that what one basis's confirmation
+/// reads costs the other nothing. On [`Basis::Content`] it is known to one
+/// checker ([`ReadChecks::id`]), as of that checker's count of watch events:
+/// another checker's count says nothing of the events this one has seen.
+/// On [`Basis::Installed`] no event puts it in doubt, so it is every
+/// checker's, and its `epoch` is unread.
 #[derive(Clone, Copy, Debug)]
 struct Standing {
     stamp: FileStamp,
     epoch: Epoch,
-    checker: u64,
+    known: Knower,
+}
+
+/// Who knows a [`Standing`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Knower {
+    /// The checker of this id, on [`Basis::Content`].
+    Content(u64),
+    /// Every checker, on [`Basis::Installed`].
+    Installed,
+}
+
+impl Knower {
+    fn of(checker: u64, basis: Basis) -> Knower {
+        match basis {
+            Basis::Content => Knower::Content(checker),
+            Basis::Installed => Knower::Installed,
+        }
+    }
 }
 
 /// What a checker knows about one distinct read.
@@ -313,12 +335,12 @@ struct Standing {
 struct Shared {
     read: Read,
     witness: RefCell<Option<Witness>>,
-    /// For a whole-file read's stamp, on each [`Basis`]: the latest stamp
-    /// of the file known to stand for the bytes it saw, the recorded one or
-    /// one taken before a read that found them
-    /// ([`ReadChecks::stamp_holds`]). A basis keeps its own, so what one
-    /// basis's confirmation reads costs the other nothing.
-    standing: [Cell<Option<Standing>>; 2],
+    /// For a whole-file read's stamp: the latest stamp of the file known to
+    /// stand for the bytes it saw, the recorded one or one taken before a
+    /// read that found them ([`ReadChecks::stamp_holds`]), for each checker
+    /// and basis that knows one: an entry per checker that has confirmed
+    /// the check, which at run time is the workspace's one.
+    standing: RefCell<Vec<Standing>>,
 }
 
 impl Shared {
@@ -326,15 +348,24 @@ impl Shared {
         Shared {
             read,
             witness: RefCell::new(None),
-            standing: [Cell::new(None), Cell::new(None)],
+            standing: RefCell::new(Vec::new()),
         }
     }
 
-    fn standing(&self, basis: Basis) -> &Cell<Option<Standing>> {
-        match basis {
-            Basis::Content => &self.standing[0],
-            Basis::Installed => &self.standing[1],
-        }
+    /// The stamp `knower` knows to stand for the read's bytes.
+    fn standing(&self, knower: Knower) -> Option<Standing> {
+        self.standing
+            .borrow()
+            .iter()
+            .find(|standing| standing.known == knower)
+            .copied()
+    }
+
+    /// Know `standing`, in place of what its knower knew.
+    fn stand(&self, standing: Standing) {
+        let mut known = self.standing.borrow_mut();
+        known.retain(|known| known.known != standing.known);
+        known.push(standing);
     }
 }
 
@@ -343,29 +374,28 @@ impl Check {
     /// the query again.
     #[cfg(test)]
     pub fn new(read: Read) -> Check {
-        let check = Check {
+        Check {
             shared: Rc::new(Shared::new(read)),
             basis: Basis::Content,
-        };
-        check.stand(Epoch(0), u64::MAX);
-        check
+        }
     }
 
     /// For a whole-file read's stamp, that the recorded stamp stands for
-    /// the bytes the read saw as of `epoch`, `checker`'s count, unless a
-    /// later stamp is known to `checker`.
+    /// the bytes the read saw as of `epoch`, `checker`'s count, unless
+    /// `checker` knows a later stamp on the check's basis.
     fn stand(&self, epoch: Epoch, checker: u64) {
-        let standing = self.shared.standing(self.basis);
+        let known = Knower::of(checker, self.basis);
         if let Observation::Stamp(Ok(recorded)) = &self.shared.read.observation
-            && standing
-                .get()
-                .is_none_or(|known| known.checker != checker || known.epoch < epoch)
+            && self
+                .shared
+                .standing(known)
+                .is_none_or(|standing| known == Knower::Content(checker) && standing.epoch < epoch)
         {
-            standing.set(Some(Standing {
+            self.shared.stand(Standing {
                 stamp: recorded.stamp,
                 epoch,
-                checker,
-            }));
+                known,
+            });
         }
     }
 
@@ -907,18 +937,17 @@ impl<D: Probe> ReadChecks<D> {
     /// bytes of which hash to `digest`, is still where its path leads, with
     /// those bytes (see the module docs): a `stat` finds its device and
     /// inode, and the stamp standing for its bytes, unless that stamp is in
-    /// doubt (racy, or, on [`Basis::Content`], with a watch event since it
-    /// was known); a stamp in doubt is confirmed by reading the file (git's
+    /// doubt (none this checker knows on the check's basis, racy, or, on
+    /// [`Basis::Content`], with a watch event since it was known); a stamp
+    /// in doubt is confirmed by reading the file (git's
     /// rule for a racy index entry), whose stamp before the read then stands
     /// for the bytes as of now. A stamp not in doubt that has moved fails,
     /// with no read: its file changed.
     fn stamp_holds(&self, check: &Check, recorded: &FileStamp, digest: u128) -> bool {
         let path = &check.shared.read.path;
-        let standing = check
-            .shared
-            .standing(check.basis)
-            .get()
-            .expect("a check of a whole-file read's stamp knows a stamp standing for it");
+        // A stamp this checker knows nothing of (a check another handed
+        // out) is in doubt.
+        let standing = check.shared.standing(Knower::of(self.id, check.basis));
         self.count_stat();
         let Ok(now) = self.files.disk().file_stamp(path) else {
             return false;
@@ -926,12 +955,14 @@ impl<D: Probe> ReadChecks<D> {
         if now.id() != recorded.id() {
             return false;
         }
-        let in_doubt = standing.stamp.racy
-            || match check.basis {
-                Basis::Content => standing.checker != self.id || self.epoch() > standing.epoch,
-                Basis::Installed => false,
-            };
-        if !in_doubt {
+        let settled = standing.filter(|standing| {
+            !standing.stamp.racy
+                && match check.basis {
+                    Basis::Content => self.epoch() <= standing.epoch,
+                    Basis::Installed => true,
+                }
+        });
+        if let Some(standing) = settled {
             return now == standing.stamp;
         }
         let mut counts = self.counts.get();
@@ -939,11 +970,11 @@ impl<D: Probe> ReadChecks<D> {
         self.counts.set(counts);
         match self.files.disk().racy_content(path, digest) {
             Some(before) if before.id() == recorded.id() => {
-                check.shared.standing(check.basis).set(Some(Standing {
+                check.shared.stand(Standing {
                     stamp: before,
                     epoch: self.epoch(),
-                    checker: self.id,
-                }));
+                    known: Knower::of(self.id, check.basis),
+                });
                 true
             }
             _ => false,
