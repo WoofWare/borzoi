@@ -5168,11 +5168,16 @@ Oracle:
   volume that reports no identity. Graded: a check that holds is right
   (soundness), a check fails only where something it recorded moved (no
   rebuild loop), graded in each generation that meets the adversary's
-  contract (every stealthy change has had its event), and a check opens
-  nothing in a generation with no event since its last confirmation by that
-  checker, and an installed one nothing unless racy (cost), graded in every
-  generation. Two checkers confirm the checks, one with more events than the
-  other. Installed contents are never changed by stealth (the axiom, as the
+  contract (every stealthy change has had its event); and cost, counted at
+  the model disk and graded in every generation: a generation opens
+  nothing when nothing was changed, read or announced since its checker's
+  last generation and no stamp, then or now, is racy, and a check of
+  installed contents whose read and whose file now are not racy opens
+  nothing, whatever the events. The oracle models nothing of what checks
+  share: exactness asks only that a check whose path led, after every
+  change since its read, to what it led to then holds, and the reach
+  counters read the model's own record of events. Two checkers confirm the
+  checks, one with more events than the other. Installed contents are never changed by stealth (the axiom, as the
   adversary's constraint). `the_generator_reaches_every_dimension` asks for
   each dimension, counted on the graded check's own file.
 - The review's repros, as unit tests: a stealthy change after an unrelated
