@@ -129,6 +129,12 @@ struct Fs {
     opens: u64,
     /// How many watch events were delivered ([`Op::Hint`]).
     events: u64,
+    /// The path each delivered event named, made absolute, in order.
+    event_paths: Vec<Vec<u8>>,
+    /// For each file, how many delivered events named it: a path that led
+    /// to it when the event was delivered, or a directory one of its names
+    /// lies under.
+    named: BTreeMap<Serial, u64>,
     /// How many ops other than the clock's and events were applied, each
     /// counted whether or not it changed anything.
     changes: u64,
@@ -158,6 +164,15 @@ fn components(path: &[u8]) -> impl Iterator<Item = &[u8]> {
     path.split(|&b| b == b'/').filter(|c| !c.is_empty())
 }
 
+/// `path` made absolute against [`CWD`], lexically.
+fn absolute(path: &[u8]) -> Vec<u8> {
+    if path.starts_with(b"/") {
+        path.to_vec()
+    } else {
+        join(CWD, path)
+    }
+}
+
 /// Whether `path` is `under` or below it.
 fn at_or_below(path: &[u8], under: &[u8]) -> bool {
     path == under || (path.starts_with(under) && path.get(under.len()) == Some(&b'/'))
@@ -183,6 +198,8 @@ impl Fs {
             shipped: BTreeMap::new(),
             opens: 0,
             events: 0,
+            event_paths: Vec::new(),
+            named: BTreeMap::new(),
             changes: 0,
         };
         fs.names
@@ -486,7 +503,24 @@ impl Fs {
                     }
                 }
             }
-            Op::Hint(_) => {
+            Op::Hint(at) => {
+                let hinted = absolute(HINTED[*at]);
+                let resolved = self.resolve(HINTED[*at]).ok();
+                let named: Vec<Serial> = self
+                    .inodes
+                    .keys()
+                    .copied()
+                    .filter(|serial| {
+                        resolved == Some(*serial)
+                            || self.names.iter().any(|(name, at)| {
+                                *at == Name::File(*serial) && at_or_below(name, &hinted)
+                            })
+                    })
+                    .collect();
+                for serial in named {
+                    *self.named.entry(serial).or_default() += 1;
+                }
+                self.event_paths.push(hinted);
                 self.events += 1;
                 self.pending.clear();
             }
@@ -804,6 +838,8 @@ struct Holder {
     /// How many watch events had been delivered at the read, and at each
     /// checker's last graded confirmation of the check, if any.
     read_events: u64,
+    /// How many delivered events had named the file read, at the read.
+    named_at_read: u64,
     confirmed_events: [Option<u64>; 2],
 }
 
@@ -825,12 +861,17 @@ struct Moment {
 struct Reached {
     /// A check by content failed, opening its file, because the file read
     /// was changed by stealth: its stamp unmoved, its bytes not the ones
-    /// read.
+    /// read; its read settled, and no event since it named the file, a
+    /// directory over one of its names, or the path read or a directory
+    /// over it.
     stealth_caught: u64,
     /// The same, for a stealthy change made between the read and its
     /// check.
     stealth_between_caught: u64,
-    /// The same, for a file with two names or more.
+    /// A stealthy change caught by its bytes from a settled read, in a file
+    /// with two names or more, where no event since the read named the path
+    /// read or a directory over it: any that named the file named another
+    /// of its names.
     hard_link_caught: u64,
     /// A check failed because the path leads to another file.
     other_file_caught: u64,
@@ -927,13 +968,19 @@ fn run(
                 reads += 1;
                 let path = READ_PATHS[*path];
                 let epoch = hints(&checkers[0]).saturating_sub(*lag);
-                let (observation, led_to, read_events) = {
+                let (observation, led_to, read_events, named_at_read) = {
                     let model = fs.borrow();
                     let observation = match kind {
                         Kind::Bytes(_) => model.read_stamped(path),
                         Kind::Identity => model.identity(path),
                     };
-                    (observation, model.led_to(path), model.events)
+                    let led_to = model.led_to(path);
+                    let named = led_to
+                        .as_ref()
+                        .ok()
+                        .and_then(|led| model.named.get(&led.0).copied())
+                        .unwrap_or(0);
+                    (observation, led_to, model.events, named)
                 };
                 if *kind == Kind::Bytes(Basis::Installed) {
                     let mut model = fs.borrow_mut();
@@ -973,6 +1020,7 @@ fn run(
                     stealth_between,
                     intact,
                     read_events,
+                    named_at_read,
                     confirmed_events: [None, None],
                 });
             }
@@ -1099,7 +1147,10 @@ fn run(
                         }
                     }
                     if graded && !held {
-                        let stealth_caught = opens > 0
+                        // The file read, changed by stealth and caught by
+                        // its bytes, from a settled read.
+                        let caught = opens > 0
+                            && holder.settled_read
                             && matches!(
                                 (&holder.led_to, &now),
                                 (Ok((serial, _, _, moves, stealths)), Ok((serial_now, _, _, moves_now, stealths_now)))
@@ -1108,14 +1159,30 @@ fn run(
                                         && stealths != stealths_now
                             )
                             && now_bytes != recorded_bytes;
-                        if stealth_caught {
+                        // No event since the read named the path it was read
+                        // by, or a directory over it; and none named the
+                        // file, by a path that led to it or a directory over
+                        // one of its names.
+                        assert_eq!(model.event_paths.len() as u64, model.events);
+                        let read_as = absolute(holder.path);
+                        let spelling_unnamed = model.event_paths
+                            [usize::try_from(holder.read_events).unwrap()..]
+                            .iter()
+                            .all(|hinted| !at_or_below(&read_as, hinted));
+                        let file_unnamed = read_serial.is_some_and(|serial| {
+                            model.named.get(&serial).copied().unwrap_or(0) == holder.named_at_read
+                        });
+                        if caught && spelling_unnamed && file_unnamed {
                             reached.stealth_caught += 1;
                             if holder.stealth_between {
                                 reached.stealth_between_caught += 1;
                             }
-                            if now_serial.is_some_and(|serial| model.names_of(serial) >= 2) {
-                                reached.hard_link_caught += 1;
-                            }
+                        }
+                        if caught
+                            && spelling_unnamed
+                            && now_serial.is_some_and(|serial| model.names_of(serial) >= 2)
+                        {
+                            reached.hard_link_caught += 1;
                         }
                         if matches!((read_serial, now_serial), (Some(read), Some(now)) if read != now)
                         {
@@ -1206,15 +1273,17 @@ proptest! {
 }
 
 /// The generator reaches every dimension [`run`] grades: stealthy changes
-/// caught by content after an unrelated event (made between a read and its
-/// check, and in runs with hard links), checks failed by another file, and
+/// caught by content, from a settled read, after events none of which named
+/// the file or the path read (for a change made between a read and its
+/// check too, and, in a file with hard links, after events none of which
+/// named the path read), checks failed by another file, and
 /// checks held after events, through paths not UTF-8, relative, and through
 /// directories that cannot be walked, and on a volume with no identities.
 #[test]
 fn the_generator_reaches_every_dimension() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
     let mut reached = Reached::default();
-    for _ in 0..1024 {
+    for _ in 0..8192 {
         let granularity = granularity().new_tree(&mut runner).unwrap().current();
         let no_identity = prop::bool::weighted(0.15)
             .new_tree(&mut runner)

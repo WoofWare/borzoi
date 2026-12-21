@@ -5189,7 +5189,10 @@ Oracle:
   stealth, and may not come back; writes that move the stamp are the
   adversary's to make.
   `the_generator_reaches_every_dimension` asks for each dimension, counted
-  on the graded check's own file, among them an identity graded after its
+  on the graded check's own file, among them a stealthy change caught from
+  a settled read after events none of which named the file or the path
+  read (the model records each event's path and, at delivery, which files
+  it named), an identity graded after its
   file was touched or rewritten and an installed check graded after an
   event with its file's stamp moved.
 - The review's repros, as unit tests: a stealthy change after an unrelated
