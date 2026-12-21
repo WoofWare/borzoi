@@ -3,10 +3,11 @@
 //! rests on.
 //!
 //! Every confined process here is a system program (`/bin/cat`, `/bin/ls`,
-//! `/bin/bash`), each with one name (a hard-linked file cannot be an entry), so
+//! `/bin/bash`, `/bin/echo`), each with one name (a hard-linked file cannot be
+//! an entry), or a script of the test's own that `/bin/echo` interprets, so
 //! what it touches is known: `cat` reads the file it is given, `ls` lists the
-//! directory it is given without reading its entries, and `ls -d` reads the
-//! path's metadata and nothing else.
+//! directory it is given without reading its entries, `ls -d` reads the
+//! path's metadata and nothing else, and `echo` reads nothing.
 
 #[cfg(not(target_os = "macos"))]
 #[test]
@@ -47,6 +48,7 @@ mod macos {
         for program in [
             "/bin/bash",
             "/bin/cat",
+            "/bin/echo",
             "/bin/ls",
             "/bin/pwd",
             "/usr/bin/env",
@@ -75,7 +77,8 @@ mod macos {
     }
 
     /// The tree the generated policies speak of, made once: each node by its
-    /// path relative to the root, directories first.
+    /// path relative to the root, directories first. Each file is a script
+    /// `/bin/echo` interprets, which prints its own path when started.
     struct Tree {
         _dir: tempfile::TempDir,
         root: PathBuf,
@@ -83,8 +86,8 @@ mod macos {
         files: Vec<PathBuf>,
     }
 
-    /// A tree of directories and files, each file holding its own path,
-    /// removed when dropped.
+    /// A tree of directories and files, each file a script naming its own
+    /// path ([`script`]), removed when dropped.
     fn tree() -> Tree {
         let (dir, root) = canonical_tempdir();
         let dirs: Vec<PathBuf> = ["a", "a/b", "c"].iter().map(|d| root.join(d)).collect();
@@ -96,7 +99,10 @@ mod macos {
             std::fs::create_dir_all(d).expect("a directory");
         }
         for f in &files {
-            std::fs::write(f, f.to_string_lossy().as_bytes()).expect("a file");
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(f, script(f)).expect("a file");
+            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o755))
+                .expect("an executable file");
         }
         let mut all_dirs = vec![root.clone()];
         all_dirs.extend(dirs);
@@ -108,12 +114,29 @@ mod macos {
         }
     }
 
+    /// A tree file's contents: a script that `/bin/echo` interprets, so that
+    /// starting it prints its path, and that holds its path, so that reading
+    /// it tells it from the other files.
+    fn script(path: &Path) -> String {
+        format!("#!/bin/echo\n{}\n", path.display())
+    }
+
     #[derive(Clone, Copy, Debug)]
     enum Entry {
         Tree,
         File,
         Stat,
+        Program,
         CarveOut,
+    }
+
+    /// What a generated case does to its node.
+    #[derive(Clone, Copy, Debug)]
+    enum Probe {
+        Read,
+        Stat,
+        /// Start a file as a program.
+        Start,
     }
 
     fn any_entry() -> impl Strategy<Value = Option<Entry>> {
@@ -127,7 +150,16 @@ mod macos {
     }
 
     fn point_entry() -> impl Strategy<Value = Option<Entry>> {
-        prop_oneof![Just(None), Just(Some(Entry::File)), Just(Some(Entry::Stat)),]
+        prop_oneof![
+            Just(None),
+            Just(Some(Entry::File)),
+            Just(Some(Entry::Stat)),
+            Just(Some(Entry::Program)),
+        ]
+    }
+
+    fn any_probe() -> impl Strategy<Value = Probe> {
+        prop_oneof![Just(Probe::Read), Just(Probe::Stat), Just(Probe::Start)]
     }
 
     fn with_entry(policy: Policy, path: &Path, entry: Option<Entry>) -> Policy {
@@ -136,14 +168,16 @@ mod macos {
             Some(Entry::Tree) => policy.tree(path).expect("a tree"),
             Some(Entry::File) => policy.file(path).expect("a file"),
             Some(Entry::Stat) => policy.stat(path).expect("a stat"),
+            Some(Entry::Program) => policy.program(path).expect("a program"),
             Some(Entry::CarveOut) => policy.carve_out(path).expect("a carve-out"),
         }
     }
 
     /// For a policy over the tree's nodes and any one access to a node, the
     /// real sandbox kills the program making it exactly when the model
-    /// withholds it, and otherwise the access succeeds. One tree serves
-    /// every case.
+    /// withholds it, and otherwise the access succeeds: a read, a listing or
+    /// a stat ([`Policy::permits`]), or the start of a file as a program
+    /// ([`Policy::may_start`]). One tree serves every case.
     #[test]
     fn the_sandbox_decides_as_the_model_does() {
         let t = tree();
@@ -152,7 +186,7 @@ mod macos {
             proptest::collection::vec((any_entry(), point_entry()), 4),
             any::<bool>(),
             0usize..4,
-            any::<bool>(),
+            any_probe(),
         );
         let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
             cases: 96,
@@ -160,7 +194,7 @@ mod macos {
         });
         let result = runner.run(
             &cases,
-            |(dir_entries, file_entries, probe_file, index, read)| {
+            |(dir_entries, file_entries, probe_file, index, probe)| {
                 let mut policy = base();
                 // Two entries a node, so a grant and a carve-out can meet at
                 // one depth.
@@ -175,35 +209,89 @@ mod macos {
                 } else {
                     &t.dirs[index]
                 };
-                let access = if read { Access::Read } else { Access::Stat };
-                let expected = policy.permits(path, access);
+                // A directory is not started; its probe is a listing.
+                let probe = match probe {
+                    Probe::Start if !probe_file => Probe::Read,
+                    probe => probe,
+                };
+                let expected = match probe {
+                    Probe::Read => policy.permits(path, Access::Read),
+                    Probe::Stat => policy.permits(path, Access::Stat),
+                    Probe::Start => policy.may_start(path),
+                };
                 let path_text = path.to_str().expect("UTF-8");
-                let out = match (access, probe_file) {
-                    (Access::Read, true) => run(policy, "/bin/cat", &[path_text]),
-                    (Access::Read, false) => run(policy, "/bin/ls", &[path_text]),
-                    (Access::Stat, _) => run(policy, "/bin/ls", &["-d", path_text]),
+                let out = match (probe, probe_file) {
+                    (Probe::Read, true) => run(policy, "/bin/cat", &[path_text]),
+                    (Probe::Read, false) => run(policy, "/bin/ls", &[path_text]),
+                    (Probe::Stat, _) => run(policy, "/bin/ls", &["-d", path_text]),
+                    (Probe::Start, _) => run(
+                        policy,
+                        "/bin/bash",
+                        &["-c", r#"exec "$1""#, "bash", path_text],
+                    ),
                 };
                 if expected {
                     prop_assert!(
                         out.status.success(),
-                        "{access:?} {path:?} permitted, yet {:?}",
-                        out.status
+                        "{probe:?} {path:?} permitted, yet {:?}",
+                        out
                     );
-                    if access == Access::Read && probe_file {
-                        prop_assert_eq!(out.stdout, path_text.as_bytes());
+                    match (probe, probe_file) {
+                        (Probe::Read, true) => {
+                            prop_assert_eq!(out.stdout, script(path).into_bytes());
+                        }
+                        (Probe::Start, _) => {
+                            prop_assert_eq!(out.stdout, format!("{path_text}\n").into_bytes());
+                        }
+                        _ => {}
                     }
                 } else {
-                    prop_assert!(
-                        killed(&out),
-                        "{access:?} {path:?} withheld, yet {:?}",
-                        out.status
-                    );
+                    prop_assert!(killed(&out), "{probe:?} {path:?} withheld, yet {:?}", out);
                 }
                 Ok(())
             },
         );
         if let Err(e) = result {
             panic!("{e}");
+        }
+    }
+
+    /// A program's first start after it is written reads the metadata of the
+    /// link at the root its path is also reached through, which its entry
+    /// grants: each script here starts the first time it is run, and again.
+    /// The temporary directory is under `/private`, reached through such a
+    /// link, or the case would not need one.
+    #[test]
+    fn a_program_starts_the_first_time_it_is_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, root) = canonical_tempdir();
+        assert!(
+            root.starts_with("/private"),
+            "{root:?} is reached through no link at the root"
+        );
+        for n in 0..4 {
+            let program = root.join(format!("p{n}"));
+            std::fs::write(&program, script(&program)).expect("a script");
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))
+                .expect("an executable file");
+            let text = program.to_str().expect("UTF-8");
+            // The entry grants one root entry's metadata the base does not.
+            let granted = base().program(&program).expect("a program");
+            let extra: Vec<PathBuf> = std::fs::read_dir("/")
+                .expect("the root's entries")
+                .map(|e| e.expect("a root entry").path())
+                .filter(|p| granted.permits(p, Access::Stat) && !base().permits(p, Access::Stat))
+                .collect();
+            assert_eq!(extra.len(), 1, "{extra:?}");
+            for run_number in 0..2 {
+                let policy = base().program(&program).expect("a program");
+                let out = run(policy, "/bin/bash", &["-c", r#"exec "$1""#, "bash", text]);
+                assert!(
+                    out.status.success(),
+                    "start {run_number} of {program:?}: {out:?}"
+                );
+                assert_eq!(out.stdout, format!("{text}\n").into_bytes());
+            }
         }
     }
 
@@ -288,7 +376,7 @@ mod macos {
         for alias in &aliases {
             assert_eq!(
                 run(granted(), "/bin/cat", &[alias]).stdout,
-                file.to_str().unwrap().as_bytes(),
+                script(&file).as_bytes(),
                 "{alias}"
             );
             assert!(killed(&run(base(), "/bin/cat", &[alias])), "{alias}");
@@ -392,14 +480,14 @@ mod macos {
     /// to start one itself, unstarted.
     #[test]
     fn a_program_outside_the_policy_is_not_started() {
-        let readable = || base().file("/bin/echo").expect("a file");
-        let read = run(readable(), "/bin/cat", &["/bin/echo"]);
+        let readable = || base().file("/bin/date").expect("a file");
+        let read = run(readable(), "/bin/cat", &["/bin/date"]);
         assert!(read.status.success() && !read.stdout.is_empty(), "{read:?}");
-        let out = run(readable(), "/bin/bash", &["-c", "exec /bin/echo hi"]);
+        let out = run(readable(), "/bin/bash", &["-c", "exec /bin/date"]);
         assert!(killed(&out), "{:?}", out.status);
         let mut sandbox = Sandbox::new(readable()).expect("a sandbox");
         assert!(matches!(
-            sandbox.run(Path::new("/bin/echo"), &["hi"], default_timeout()),
+            sandbox.run(Path::new("/bin/date"), &[] as &[&str], default_timeout()),
             Err(SandboxError::NotAProgram(_))
         ));
     }
@@ -458,7 +546,7 @@ mod macos {
             let granted = t.root.join("i");
             let policy = base().file(&granted).expect("a file");
             // The child's stdin is empty: its first read finds its end.
-            let script = r#"if IFS= read -r stdin; then printf 'stdin:%s\n' "$stdin"; else printf 'stdin-empty\n'; fi; IFS= read -r line < "$1"; printf 'out:%s\n' "$line"; printf 'err:%s\n' "$line" >&2"#;
+            let script = r#"if IFS= read -r stdin; then printf 'stdin:%s\n' "$stdin"; else printf 'stdin-empty\n'; fi; { IFS= read -r _; IFS= read -r line; } < "$1"; printf 'out:%s\n' "$line"; printf 'err:%s\n' "$line" >&2"#;
             let out = Sandbox::new(policy)
                 .expect("a sandbox")
                 .run(

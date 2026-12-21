@@ -138,14 +138,20 @@ Each is its own PR.
      kills exactly what the policy's model withholds, over generated policies
      of reads, listings and stats; a forbidden `exec` dies; and each fact
      above has a test.
-   - 2c. **fcs-dump sandboxed.** The policy for fcs-dump (the toolchain's
-     closure, its own build, the fixture store and the fixtures' assemblies,
-     the system), and the harnesses' fcs-dump children spawned in the
-     sandbox under an opt-in: a sandboxed `BatchChild` (#1735), where its
-     stderr goes (#1736), the environment it needs (#1737), and starting a
-     program outside the system (#1739). Grader: a resident fake oracle that
-     reads outside its policy dies loudly; the sema grid groups pass
-     sandboxed, their manifests unchanged.
+   - 2c. **fcs-dump sandboxed**, in three PRs:
+     - **A program outside the system.** A `Program` entry starts a script
+       the test wrote, its first start included, which reads the metadata
+       of the root link (`/tmp`) its path is also reached through (#1739).
+       Grader: the generated differential starts its tree's files, held to
+       `Policy::may_start` both ways.
+     - **The child's environment** (#1737).
+     - **fcs-dump's policy and child.** The policy (the toolchain's closure,
+       its own build, the fixture store and the fixtures' assemblies, the
+       system), and the harnesses' fcs-dump children spawned in the sandbox
+       under an opt-in: a sandboxed `BatchChild` (#1735) and where its
+       stderr goes (#1736). Grader: a resident fake oracle that reads
+       outside its policy dies loudly; the sema grid groups pass sandboxed,
+       their manifests unchanged.
    - 2d. **The refusal.** The sandboxed spawn tells fcs-dump to refuse, in
      `scriptOptions`, any answer whose resolution raised FS3384. Grader: a
      resolution failure reaches each caller as the refusal it reads, through
