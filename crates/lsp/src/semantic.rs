@@ -51,6 +51,8 @@ use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
 use borzoi_verdict::Verdict;
 
+#[cfg(test)]
+mod commit_marker_tests;
 mod file_folds;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 
@@ -1410,32 +1412,67 @@ impl SemanticState {
     ) -> (CachedAssemblyEnv, bool) {
         let id = key.0.clone();
         let project = id.as_path();
-        let installed = workspace.installed_dlls(
-            &id,
-            dotnet_root,
-            &refs.package_folders,
-            EnvInputs::of(refs).dlls(),
-            began,
-        );
-        let contents = Observer::new();
-        let cache = DllCache::Installed {
-            cache: &self.assembly_cache,
-            installed: &installed.dlls,
-        };
-        let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
-        let (contents_reads, contents_counts) = contents.finish();
-        let reads = EnvReads {
-            reads: resolution_reads.clone().union(contents_reads.clone()),
-            unrecorded: refs.unrecorded.clone(),
-        };
-        crate::observed::report_env_resolution(counts + contents_counts, &reads);
-        self.envs_built += 1;
-        self.env_contents_opens += contents_counts.opens;
-        let cached = CachedAssemblyEnv {
-            env: Arc::new(env),
-            shortfall,
-            dlls: dlls.into(),
-            reads: Arc::new(reads),
+        let inputs = EnvInputs::of(refs);
+        // The package versions whose commit marker moved across an earlier
+        // build's reads, held uncommitted. Each build that finds a marker
+        // moved adds a version not yet held, so the builds end.
+        let mut pinned: HashSet<PathBuf> = HashSet::new();
+        let (cached, contents_reads, contents) = loop {
+            let installed = workspace.installed_dlls(
+                &id,
+                dotnet_root,
+                &refs.package_folders,
+                inputs.dlls(),
+                began,
+                &pinned,
+            );
+            let contents = Observer::new();
+            let cache = DllCache::Installed {
+                cache: &self.assembly_cache,
+                installed: &installed.dlls,
+            };
+            let (env, shortfall, dlls) = build_assembly_env(project, refs, cache, &contents);
+            let (contents_reads, contents_counts) = contents.finish();
+            self.envs_built += 1;
+            self.env_contents_opens += contents_counts.opens;
+            match workspace.contents_checks(
+                &id,
+                dotnet_root,
+                &refs.package_folders,
+                &contents_reads,
+                began,
+                installed,
+            ) {
+                Ok(checks) => {
+                    let reads = EnvReads {
+                        reads: resolution_reads.clone().union(contents_reads.clone()),
+                        unrecorded: refs.unrecorded.clone(),
+                    };
+                    crate::observed::report_env_resolution(counts + contents_counts, &reads);
+                    let cached = CachedAssemblyEnv {
+                        env: Arc::new(env),
+                        shortfall,
+                        dlls: dlls.into(),
+                        reads: Arc::new(reads),
+                    };
+                    break (cached, contents_reads, checks);
+                }
+                Err(moved) => {
+                    tracing::info!(
+                        project = %project.display(),
+                        versions = ?moved.versions(),
+                        "a package version's commit marker moved while its DLLs were read; \
+                         building the assembly env again with it held uncommitted"
+                    );
+                    let before = pinned.len();
+                    pinned.extend(moved.versions().iter().cloned());
+                    assert!(
+                        pinned.len() > before && pinned.len() <= inputs.dlls().len(),
+                        "a held version moved again, or more versions moved than the \
+                         env's DLLs lie in: {pinned:?}"
+                    );
+                }
+            }
         };
         // A *transient* C# sidecar transport failure (`retryable`) is the only
         // reason not to cache: the handle was dropped for respawn, so the next
@@ -1459,19 +1496,11 @@ impl SemanticState {
                 &resolution_reads,
                 began,
             );
-            let contents = workspace.contents_checks(
-                &id,
-                dotnet_root,
-                &refs.package_folders,
-                &contents_reads,
-                began,
-                &installed,
-            );
             self.assembly_envs.insert(
                 key,
                 EnvEntry {
                     cached: cached.clone(),
-                    inputs: EnvInputs::of(refs),
+                    inputs,
                     resolution,
                     contents,
                     contents_reads,

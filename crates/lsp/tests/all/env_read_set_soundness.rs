@@ -1210,6 +1210,7 @@ fn an_installed_dll_that_cannot_be_read_is_recorded_absent() {
             &[],
             &dlls,
             ws.reads_begin(),
+            &std::collections::HashSet::new(),
         )
         .dlls
         .contains(&pack_dll),

@@ -1443,7 +1443,14 @@ dozen, and the counts report it.
   package version is trusted only when that file was written before the
   evaluation began, outside the racy window (`nuget_committed_before`;
   Codex: an evaluation racing an extraction would otherwise keep a half
-  package). An SDK, pack or workload manifest installed *while* an
+  package). An assembly env's build trusts a package version's contents,
+  and serves its DLLs from the assembly cache, only where the marker
+  showed it committed before the build's reads and its stamp, taken again
+  after them, has not moved (`Workspace::contents_checks`): a version
+  removed and extracted again while its DLLs were read would otherwise
+  keep a half one, or pair a cache entry with a stamp no read observed.
+  A build that finds a marker moved is made again with that version held
+  uncommitted, so it reads the version's DLLs and trusts none of them. An SDK, pack or workload manifest installed *while* an
   evaluation reads it has no such marker; that race is the axiom's
   boundary, as an in-place rewrite of a version is, and a watch event or a
   restart covers it.
