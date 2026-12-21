@@ -938,6 +938,105 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
     }
 }
 
+/// Only installed contents touch the assembly cache. The pack's
+/// `System.Runtime.dll` is served from it; every other DLL the env folds
+/// (a sibling's built output, a package's DLL outside a generation, which
+/// trusts no package) is read, parsed and projected by every build, and no
+/// entry is written for it, though each is a real assembly here.
+#[test]
+fn only_installed_dlls_touch_the_assembly_cache() {
+    let world = World {
+        packages: vec![Folder::Primary],
+        pack_versions: vec![(1, true)],
+        siblings: vec![Sibling {
+            built: vec![TFM],
+            in_assets: true,
+            names_output: true,
+            multi: false,
+            bin_linked: false,
+            dangling_output: false,
+        }],
+        layout: Layout::Plain,
+        absolute_links: false,
+    };
+    let system_runtime = host_fs::read(crate::common::ensure_system_runtime_dll()).unwrap();
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let entry = lay_down(&root, &world).entry;
+    let dotnet = root.join("dotnet");
+    let cache_dir = root.join("cache");
+    let run = |cache: Option<&Path>| {
+        let mut ws = workspace(&root);
+        let tfm = ws.served_tfm_for_project(&entry);
+        let mut semantic = SemanticState::new();
+        if let Some(cache) = cache {
+            semantic.set_assembly_cache(AssemblyCache::at(cache.to_path_buf()));
+        }
+        let (dlls, _) = semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
+        dlls
+    };
+    let dlls = run(None);
+    assert!(dlls.len() >= 2, "precondition: {dlls:?}");
+    for dll in &dlls {
+        std::fs::write(dll, &system_runtime).unwrap();
+    }
+    std::thread::sleep(
+        borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+    );
+    let installed = dotnet.join("packs");
+    assert!(
+        dlls.iter().any(|dll| dll.starts_with(&installed)),
+        "precondition: {dlls:?}"
+    );
+    for _ in 0..2 {
+        assert_eq!(run(Some(&cache_dir)), dlls);
+        let entries = host_fs::read_dir(&cache_dir).map_or(0, Iterator::count);
+        assert_eq!(
+            entries,
+            dlls.iter()
+                .filter(|dll| dll.starts_with(&installed))
+                .count(),
+            "a DLL not installed touched the cache: {dlls:?}"
+        );
+    }
+}
+
+/// An installed DLL the env cannot read (a reference pack's DLL that is a
+/// dangling link) is built over, and recorded absent, like any other: the
+/// env build trusts no read of it that the cache could have served.
+#[test]
+fn an_installed_dll_that_cannot_be_read_is_recorded_absent() {
+    let world = World {
+        packages: vec![],
+        pack_versions: vec![(1, true)],
+        siblings: vec![],
+        layout: Layout::Plain,
+        absolute_links: false,
+    };
+    let tmp = TempDir::new().unwrap();
+    let root = host_fs::canonicalize(tmp.path()).unwrap();
+    let entry = lay_down(&root, &world).entry;
+    let dotnet = root.join("dotnet");
+    let pack_dll = dotnet.join(format!(
+        "packs/Microsoft.NETCore.App.Ref/1.0.0/ref/{TFM}/System.Runtime.dll"
+    ));
+    std::fs::remove_file(&pack_dll).unwrap();
+    std::os::unix::fs::symlink(root.join("nowhere.dll"), &pack_dll).unwrap();
+    let mut ws = workspace(&root);
+    let tfm = ws.served_tfm_for_project(&entry);
+    let mut semantic = SemanticState::new();
+    semantic.set_assembly_cache(AssemblyCache::at(root.join("cache")));
+    let (dlls, _) = semantic.reference_resolution_for_project(&entry, Some(&dotnet), &tfm, &ws);
+    assert!(dlls.contains(&pack_dll), "precondition: {dlls:?}");
+    let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);
+    assert!(
+        reads.reads.reads().iter().any(|read| read.path == pack_dll
+            && matches!(&read.observation, Observation::Stamp(Err(failure)) if failure.is_absent())),
+        "{reads:?}"
+    );
+}
+
 /// For every layout that reaches the entry through a symlink, retargeting
 /// the link to an identical copy of what it led to, one directory deeper,
 /// fails validation: the assets file reads the same under the spelling the

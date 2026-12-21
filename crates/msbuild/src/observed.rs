@@ -494,9 +494,10 @@ pub enum Observation {
     /// The path with every symlink resolved (`realpath`).
     Canonical(Result<PathBuf, Failure>),
     /// A whole-file read, for a reader of a large binary file that keeps
-    /// neither its bytes nor its text ([`read_stamped`]): the stamp the open
-    /// file had before it was read, and the digest of the bytes read, or
-    /// that they could not be read.
+    /// neither its bytes nor its text ([`read_stamped`]), or that reads it
+    /// through a cache of what such a read computed ([`record_cached_read`]):
+    /// the stamp the open file had before it was read, and the digest of the
+    /// bytes read, or that they could not be read.
     Stamp(Result<ReadStamp, Failure>),
     /// The device and inode of the file the path leads to, following
     /// symlinks (`stat`), for a reader that keeps nothing else of the file
@@ -1282,13 +1283,32 @@ pub fn identity(observer: &Observer, path: &Path) -> Result<FileId, Failure> {
 }
 
 /// The file's [`FileStamp`] ([`std::fs::metadata`]), counted as a `stat`
-/// and recorded as nothing: for a reader that no read set observes, which
-/// keys a cache of its own by the stamp.
+/// and recorded as nothing: for a reader that records what it then depends
+/// on under the stamp itself ([`record_cached_read`]), or that no read set
+/// observes, which keys a cache of its own by the stamp.
 pub fn stat(observer: &Observer, path: &Path) -> Result<FileStamp, Failure> {
     let mut counts = observer.counts.get();
     counts.stats += 1;
     observer.counts.set(counts);
     stamp_of(path)
+}
+
+/// Record that a whole-file read of `path`, which `stat` found at `stamp`
+/// ([`stat`]), read bytes whose digest is `digest`, as [`read_stamped`]
+/// would: for a reader that serves what such a read computed from a cache
+/// keyed by the stamp, which kept the digest of the bytes it was computed
+/// from. The stamp speaks for those bytes only where the file is trusted
+/// to keep its bytes while its stamp stands; the read recorded holds only
+/// while the file holds them ([`Read::still_holds`]). Nothing is counted:
+/// the `stat` was.
+pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, digest: u128) {
+    observer.push(
+        path,
+        Observation::Stamp(Ok(ReadStamp {
+            stamp,
+            read: StampedRead::Bytes(digest),
+        })),
+    );
 }
 
 /// [`std::fs::read`], recorded as the stamp the open file had before it was
