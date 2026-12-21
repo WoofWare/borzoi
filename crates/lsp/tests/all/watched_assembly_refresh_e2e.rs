@@ -71,10 +71,13 @@ fn sibling_rebuild_refreshes_the_assembly_env_after_watched_dll_change() {
     );
 
     // The client reports the rewritten DLL.
-    let republish = state.apply_watched_changes(&[FileEvent {
-        uri: Uri::from_file_path(&lib_dll).expect("dll path to URI"),
-        typ: FileChangeType::CHANGED,
-    }]);
+    let republish = state.apply_watched_changes(
+        state.workspace.watch_event(),
+        &[FileEvent {
+            uri: Uri::from_file_path(&lib_dll).expect("dll path to URI"),
+            typ: FileChangeType::CHANGED,
+        }],
+    );
     assert!(
         republish.republish.is_empty(),
         "a DLL change republishes nothing"

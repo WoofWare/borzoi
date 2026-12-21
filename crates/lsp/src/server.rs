@@ -53,7 +53,7 @@ use crate::project_deferral;
 use crate::publish::PublishState;
 use crate::semantic::{ProjectId, SemanticState};
 use crate::vfs::{Clock, Vfs};
-use crate::workspace::{ProjectsGeneration, ShownBuffers, Workspace};
+use crate::workspace::{ProjectsGeneration, ShownBuffers, WatchEvent, Workspace};
 use crate::{diagnostics, fsproj_diagnostics};
 
 /// Worker threads servicing deferred SourceLink fetches, and the depth of the
@@ -457,7 +457,8 @@ impl State {
         self.semantic.owe_token_refresh();
     }
 
-    /// Apply a batch of `workspace/didChangeWatchedFiles` changes and return
+    /// Apply a batch of `workspace/didChangeWatchedFiles` changes, the
+    /// paths of the watch event `event` ([`Workspace::watch_event`]), and return
     /// the open-document URIs whose diagnostics the shell must republish —
     /// empty unless a **structural** file changed. Structural and
     /// source-content changes also record a global pull-diagnostic refresh
@@ -495,7 +496,11 @@ impl State {
     ///
     /// Pure of IO beyond cache mutation, so it is testable without a
     /// [`Connection`]; the shell does the actual publishing.
-    pub fn apply_watched_changes(&mut self, changes: &[FileEvent]) -> WatchedChangeEffect {
+    pub fn apply_watched_changes(
+        &mut self,
+        event: WatchEvent,
+        changes: &[FileEvent],
+    ) -> WatchedChangeEffect {
         let mut structural = false;
         let mut assembly_input = false;
         // Whatever its class, each event names a path the disk moved at: a
@@ -505,7 +510,8 @@ impl State {
             .filter_map(|change| change.uri.to_file_path().ok())
             .collect();
         self.docs.hint(hinted.iter().map(PathBuf::as_path));
-        self.workspace.hint(hinted.iter().map(PathBuf::as_path));
+        self.workspace
+            .hint(&event, hinted.iter().map(PathBuf::as_path));
         self.semantic.hint_assembly_paths(&hinted);
         for change in changes {
             match classify_change(&change.uri, change.typ) {
@@ -1903,27 +1909,44 @@ fn apply_text_sync(state: &mut State, conn: &Connection, sync: TextSync, diagnos
 /// `exit`.
 fn handle_other_notification(state: &mut State, conn: &Connection, not: Notification) {
     let _span = tracing::info_span!("lsp.notification", method = %not.method).entered();
-    if not.method == DidChangeWatchedFiles::METHOD
-        && let Ok(params) = extract_notification::<DidChangeWatchedFiles>(not)
-    {
-        // Hint the caches, then refresh every open buffer through the
-        // negotiated delivery path. Push clients receive new notifications;
-        // pull clients read the fresh project context on their next request.
-        let effect = state.apply_watched_changes(&params.changes);
-        for uri in &effect.republish {
-            publish_diagnostics(conn, state, uri);
+    if not.method != DidChangeWatchedFiles::METHOD {
+        return;
+    }
+    // The notification is an event whatever its params say, before they are
+    // read: one URI the parser rejects fails the whole batch, and a write
+    // the batch reported, which its stamp may not show, is then in doubt
+    // all the same.
+    let event = state.workspace.watch_event();
+    match extract_notification::<DidChangeWatchedFiles>(not) {
+        Ok(params) => {
+            // Hint the caches, then refresh every open buffer through the
+            // negotiated delivery path. Push clients receive new
+            // notifications; pull clients read the fresh project context on
+            // their next request.
+            let effect = state.apply_watched_changes(event, &params.changes);
+            for uri in &effect.republish {
+                publish_diagnostics(conn, state, uri);
+            }
+            // Only a *structural* change can move which project compiles a
+            // file (a new `<Compile>` entry, a deleted `.fsproj`). The batch
+            // also carries ordinary `.fs`/`.dll`/`.csproj` events — every
+            // save, every build — and recomputing on those would walk every
+            // open buffer's ancestors for nothing.
+            //
+            // After `apply_watched_changes`, which is what hints the
+            // workspace: recomputing first would trust the pre-change
+            // listings and Compile lists and record the old owner.
+            if effect.structural {
+                recompute_deferral_scope(state);
+            }
         }
-        // Only a *structural* change can move which project compiles a file
-        // (a new `<Compile>` entry, a deleted `.fsproj`). The batch also
-        // carries ordinary `.fs`/`.dll`/`.csproj` events — every save, every
-        // build — and recomputing on those would walk every open buffer's
-        // ancestors for nothing.
-        //
-        // After `apply_watched_changes`, which is what hints the workspace:
-        // recomputing first would trust the pre-change listings and Compile
-        // lists and record the old owner.
-        if effect.structural {
-            recompute_deferral_scope(state);
+        Err(error) => {
+            // The paths it named are unread: no hint, no class.
+            tracing::warn!(
+                %error,
+                "a watched-files notification's params did not deserialise; \
+                 every whole-file stamp is in doubt, but the paths it named are not hinted"
+            );
         }
     }
 }
@@ -3648,6 +3671,106 @@ mod tests {
 
     // ----- workspace/didChangeWatchedFiles -----
 
+    /// Whatever a `workspace/didChangeWatchedFiles` notification carries
+    /// (no change, a URI that names no file, params that do not deserialise),
+    /// it is an event: the next confirmation of a whole-file read's stamp
+    /// that had settled reads the file's bytes again. A change the stamp
+    /// cannot see is then seen whatever the client managed to say about it.
+    #[test]
+    fn every_watched_files_notification_puts_a_settled_content_stamp_in_doubt() {
+        use proptest::prelude::*;
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("A.dll");
+        fs::write(&dll, "a").unwrap();
+        std::thread::sleep(
+            borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let dll_uri = Uri::from_file_path(&dll).unwrap().as_str().to_string();
+        let elsewhere = Uri::from_file_path(tmp.path().join("elsewhere.fs"))
+            .unwrap()
+            .as_str()
+            .to_string();
+        let (server, _client) = Connection::memory();
+        let state = std::cell::RefCell::new(State::default());
+        let at = std::cell::Cell::new(i128::MAX / 2);
+        // How many files confirming the cached PDB image of `dll` opened.
+        let lookup = |state: &mut State| {
+            at.set(at.get() + 1);
+            state
+                .workspace
+                .begin_generation(crate::vfs::Nanos(at.get()));
+            let image = state
+                .semantic
+                .pdb_image(&dll, &state.workspace, |_, _| Some(Arc::from(vec![1u8])));
+            assert!(image.is_some());
+            state.workspace.end_generation().envs.opens
+        };
+        let uri = prop_oneof![
+            Just(serde_json::json!(dll_uri)),
+            Just(serde_json::json!(elsewhere)),
+            Just(serde_json::json!("file:///p/App.fsproj")),
+            Just(serde_json::json!("file:///p/bin/Lib.dll")),
+            Just(serde_json::json!("untitled:Untitled-1")),
+            Just(serde_json::json!("http://example.com/A.dll")),
+            Just(serde_json::json!("file://host/share/A.dll")),
+            // What the URI parser rejects.
+            Just(serde_json::json!("file:///p/A b.dll")),
+            Just(serde_json::json!("file:///p/%zz.dll")),
+            Just(serde_json::json!("")),
+            Just(serde_json::json!(7)),
+        ];
+        let typ = prop_oneof![
+            Just(serde_json::json!(1)),
+            Just(serde_json::json!(2)),
+            Just(serde_json::json!(3)),
+            Just(serde_json::json!(0)),
+            Just(serde_json::json!("changed")),
+        ];
+        let event = (uri, typ, 0..4u8).prop_map(|(uri, typ, shape)| match shape {
+            0 => serde_json::json!({ "uri": uri }),
+            1 => serde_json::json!({ "type": typ }),
+            _ => serde_json::json!({ "uri": uri, "type": typ }),
+        });
+        let params = prop_oneof![
+            Just(serde_json::Value::Null),
+            Just(serde_json::json!({})),
+            Just(serde_json::json!({ "changes": "x" })),
+            Just(serde_json::json!([])),
+            prop::collection::vec(event, 0..4)
+                .prop_map(|changes| serde_json::json!({ "changes": changes })),
+        ];
+        let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig {
+            cases: 256,
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        });
+        runner
+            .run(&params, |params| {
+                let mut state = state.borrow_mut();
+                // Settle the stamp: the first lookup may read the file (an
+                // earlier case's event), the second must not.
+                lookup(&mut state);
+                prop_assert_eq!(lookup(&mut state), 0, "a settled stamp opened the file");
+                handle_notification(
+                    &mut state,
+                    &server,
+                    Notification {
+                        method: DidChangeWatchedFiles::METHOD.to_string(),
+                        params: params.clone(),
+                    },
+                );
+                prop_assert_eq!(
+                    lookup(&mut state),
+                    1,
+                    "after a watched-files notification carrying {}, a settled \
+                     stamp was not confirmed by the file's bytes",
+                    params
+                );
+                Ok(())
+            })
+            .unwrap();
+    }
+
     #[test]
     fn classify_change_buckets_by_name_and_extension() {
         use ChangeClass::*;
@@ -4068,7 +4191,10 @@ mod tests {
         // Deliver the watched-file change for the project.
         state.begin_generation();
         let republish = state
-            .apply_watched_changes(&[changed(Uri::from_file_path(&proj).unwrap())])
+            .apply_watched_changes(
+                state.workspace.watch_event(),
+                &[changed(Uri::from_file_path(&proj).unwrap())],
+            )
             .republish;
         assert!(republish.is_empty(), "no open buffers to republish here");
 
@@ -4087,7 +4213,10 @@ mod tests {
         state.docs.insert(open.clone(), "let x = 1\n".to_string());
 
         let republish = state
-            .apply_watched_changes(&[changed(url("file:///p/App.fsproj"))])
+            .apply_watched_changes(
+                state.workspace.watch_event(),
+                &[changed(url("file:///p/App.fsproj"))],
+            )
             .republish;
         assert_eq!(
             republish,
@@ -4109,7 +4238,7 @@ mod tests {
         for (uri, typ, expected) in cases {
             let mut state = State::default();
             let republish = state
-                .apply_watched_changes(&[event(url(uri), typ)])
+                .apply_watched_changes(state.workspace.watch_event(), &[event(url(uri), typ)])
                 .republish;
             assert!(republish.is_empty(), "the test keeps every state unopened");
             assert_eq!(
@@ -4129,7 +4258,10 @@ mod tests {
         // An unopened source file changing on disk can't alter an open buffer's
         // lexer/parser diagnostics, so nothing is republished.
         let republish = state
-            .apply_watched_changes(&[changed(url("file:///p/Other.fs"))])
+            .apply_watched_changes(
+                state.workspace.watch_event(),
+                &[changed(url("file:///p/Other.fs"))],
+            )
             .republish;
         assert!(republish.is_empty());
     }
@@ -4143,7 +4275,10 @@ mod tests {
         // A *created* source file changes glob-expanded Compile sets, so it
         // takes the structural path (and republishes open buffers).
         let republish = state
-            .apply_watched_changes(&[event(url("file:///p/New.fs"), FileChangeType::CREATED)])
+            .apply_watched_changes(
+                state.workspace.watch_event(),
+                &[event(url("file:///p/New.fs"), FileChangeType::CREATED)],
+            )
             .republish;
         assert_eq!(republish, vec![open], "source create is structural");
     }
@@ -4182,10 +4317,13 @@ mod tests {
         let new = tmp.path().join("New.fs");
         fs::write(&new, "let y = 2\n").unwrap();
         state.begin_generation();
-        state.apply_watched_changes(&[event(
-            Uri::from_file_path(&new).unwrap(),
-            FileChangeType::CREATED,
-        )]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[event(
+                Uri::from_file_path(&new).unwrap(),
+                FileChangeType::CREATED,
+            )],
+        );
 
         let after: Vec<PathBuf> = state
             .workspace
@@ -4232,7 +4370,10 @@ mod tests {
         );
 
         let republish = state
-            .apply_watched_changes(&[changed(url("file:///p/sibling/bin/Debug/net10.0/Lib.dll"))])
+            .apply_watched_changes(
+                state.workspace.watch_event(),
+                &[changed(url("file:///p/sibling/bin/Debug/net10.0/Lib.dll"))],
+            )
             .republish;
         assert!(
             republish.is_empty(),
@@ -4245,7 +4386,10 @@ mod tests {
         );
 
         state.begin_generation();
-        state.apply_watched_changes(&[changed(url("file:///p/App.fsproj"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///p/App.fsproj"))],
+        );
         let second = env(&mut state);
         state.end_generation();
         assert!(
@@ -4257,7 +4401,10 @@ mod tests {
         // event naming one is a structural event like any other, which
         // drops no env whose reads are all recorded.
         state.begin_generation();
-        state.apply_watched_changes(&[changed(url("file:///elsewhere/NuGet.Config"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///elsewhere/NuGet.Config"))],
+        );
         let third = env(&mut state);
         state.end_generation();
         assert!(
@@ -4281,9 +4428,12 @@ mod tests {
         let mut state = State::default();
         let evaluated_after = |state: &mut State, event: &str| {
             state.begin_generation();
-            state.apply_watched_changes(&[changed(
-                Uri::from_file_path(tmp.path().join(event)).unwrap(),
-            )]);
+            state.apply_watched_changes(
+                state.workspace.watch_event(),
+                &[changed(
+                    Uri::from_file_path(tmp.path().join(event)).unwrap(),
+                )],
+            );
             assert!(state.workspace.symbols_for(&file).contains("ALPHA"));
             state.end_generation().evaluations.evaluated
         };
@@ -4306,7 +4456,10 @@ mod tests {
         state.docs.insert(open.clone(), "<Project />".to_string());
 
         let republish = state
-            .apply_watched_changes(&[event(url("file:///p/Lib.csproj"), FileChangeType::CREATED)])
+            .apply_watched_changes(
+                state.workspace.watch_event(),
+                &[event(url("file:///p/Lib.csproj"), FileChangeType::CREATED)],
+            )
             .republish;
         assert_eq!(
             republish,
@@ -4334,7 +4487,10 @@ mod tests {
         // dropped nothing.
         fs::write(&proj, fsproj_define_compile("BETA", "Lib.fs")).unwrap();
 
-        state.apply_watched_changes(&[changed(url("file:///p/bin/Lib.dll"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///p/bin/Lib.dll"))],
+        );
         assert!(
             state.workspace.symbols_for(&file).contains("ALPHA"),
             "a DLL change must not clear the project-evaluation cache"
@@ -4459,7 +4615,10 @@ mod tests {
         let mut state = State::default();
         state.set_client_capabilities(caps_with_both_refreshes());
 
-        state.apply_watched_changes(&[changed(url("file:///p/App.fsproj"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///p/App.fsproj"))],
+        );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
         let diagnostic_id = match client
             .receiver
@@ -4500,7 +4659,10 @@ mod tests {
         let mut state = State::default();
         state.set_client_capabilities(caps_with_diagnostic_refresh(true, Some(true)));
 
-        state.apply_watched_changes(&[changed(url("file:///p/App.fsproj"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///p/App.fsproj"))],
+        );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
         let first_id = match client
             .receiver
@@ -4511,7 +4673,10 @@ mod tests {
             other => panic!("expected a diagnostic refresh request, got {other:?}"),
         };
 
-        state.apply_watched_changes(&[changed(url("file:///p/Directory.Build.props"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///p/Directory.Build.props"))],
+        );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
         assert!(
             client.receiver.try_recv().is_err(),
@@ -4540,7 +4705,10 @@ mod tests {
         let mut state = State::default();
         state.set_client_capabilities(caps_with_both_refreshes());
 
-        state.apply_watched_changes(&[changed(url("file:///p/App.fsproj"))]);
+        state.apply_watched_changes(
+            state.workspace.watch_event(),
+            &[changed(url("file:///p/App.fsproj"))],
+        );
         maybe_send_refresh(&mut state, &server, SweepStatus::Idle);
         let first_id = match client
             .receiver

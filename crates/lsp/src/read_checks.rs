@@ -298,6 +298,17 @@ pub enum Basis {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Epoch(u64);
 
+/// A watch event that has reached one checker ([`ReadChecks::event`]): what
+/// the paths it names are hinted under ([`ReadChecks::hint`]). Only
+/// [`ReadChecks::event`] makes one, so a path is never hinted under an
+/// event that has not put every settled stamp in doubt.
+#[derive(Debug)]
+#[must_use = "an event names its paths through `ReadChecks::hint`"]
+pub struct Event {
+    checker: u64,
+    count: u64,
+}
+
 /// A stamp of a file known to stand for the bytes a whole-file read saw,
 /// for a check on one [`Basis`], so that what one basis's confirmation
 /// reads costs the other nothing. On [`Basis::Content`] it is known to one
@@ -547,7 +558,7 @@ pub struct ReadChecks<D: Probe = HostDisk> {
     counts: Cell<ReadCounts>,
     /// How many queries [`Self::ask`] has asked, ever.
     asked: Cell<u64>,
-    /// How many watch events have hinted the checker ([`Self::hint`]).
+    /// How many watch events have reached the checker ([`Self::event`]).
     hints: Cell<u64>,
     /// The checks this checker has handed out ([`Self::check`]), by a hash
     /// of their reads, while something holds them.
@@ -731,7 +742,20 @@ impl<D: Probe> ReadChecks<D> {
         self.counts.set(counts);
     }
 
-    /// Watch events named `paths`: forget what the files there held, so the
+    /// A watch event has arrived: every stamp of a whole-file read outside
+    /// the installed contents is in doubt until the file's bytes are read
+    /// again ([`Basis::Content`]), whatever paths the event names, if any.
+    /// What it names is hinted under the event returned ([`Self::hint`]).
+    pub fn event(&self) -> Event {
+        let count = self.hints.get() + 1;
+        self.hints.set(count);
+        Event {
+            checker: self.id,
+            count,
+        }
+    }
+
+    /// The watch event `event` named `paths`: forget what the files there held, so the
     /// next check reads them again whatever their stamps say, and stop
     /// trusting every witness taken before now that holds anything of one of
     /// the paths or a path below one (a directory moved into place moves
@@ -753,7 +777,11 @@ impl<D: Probe> ReadChecks<D> {
     /// it), against those its last look found there or, through a final
     /// symlink, where it leads. A path that can no longer be
     /// looked at under a witness's spelling fails that witness anyway.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
+    pub fn hint<'a>(&self, event: &Event, paths: impl IntoIterator<Item = &'a Path>) {
+        assert_eq!(
+            event.checker, self.id,
+            "a path was hinted under another checker's event"
+        );
         let paths: Vec<&Path> = paths.into_iter().collect();
         self.files.hint(paths.iter().copied());
         let named: Vec<PathBuf> = paths.iter().map(|path| lexically_normalize(path)).collect();
@@ -793,8 +821,7 @@ impl<D: Probe> ReadChecks<D> {
             })
             .map(|stamp| (stamp.dev, stamp.ino))
             .collect();
-        let hints = self.hints.get() + 1;
-        self.hints.set(hints);
+        let hints = event.count;
         for entry in self.entries.borrow_mut().iter_mut() {
             let lstat = entry.lstat.ok();
             let itself = lstat.map(|lstat| (lstat.stamp.dev, lstat.stamp.ino));

@@ -5086,6 +5086,19 @@ event, whatever path it names, puts every such stamp in doubt. No path is
 matched and no walk is held: the device and inode are the only identity
 rule, and an event is the only trigger.
 
+**An event is any watched-files notification.** Every
+`workspace/didChangeWatchedFiles` notification the server receives reaches
+the workspace's checkers (`Workspace::watch_event`, `ReadChecks::event`)
+before its params are read: one that names no file, names only non-`file`
+URIs, or does not deserialise at all (lsp-types rejects the whole batch for
+one URI its parser refuses, or one malformed event) is still an event. The
+paths a readable one names are then hinted under it (`Workspace::hint`),
+which is all a path does. An assembly env's "event since its last
+confirmation" is the same count (`EnvEntry::confirmed_at` against
+`Workspace::epoch`), so there is one record that an event arrived. The
+watcher globs include `*.pdb`, so a PDB written beside an unchanged DLL has
+an event of its own.
+
 **Installed contents are excepted.** A stamp of a file inside a trusted
 version directory (`Evaluation::checks_and_exempt`, D3's install-content
 axiom) is checked on `Basis::Installed`: an event puts it in no doubt, and
@@ -5179,6 +5192,12 @@ Oracle:
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.
+- `server::tests::every_watched_files_notification_puts_a_settled_content_stamp_in_doubt`:
+  a watched-files notification with generated params (none, an empty
+  batch, `file` and other-scheme URIs, URIs and change types the parser
+  rejects, events missing a field) is delivered through the notification
+  handler, and the next confirmation of a settled stamp outside the
+  installed contents reads the file.
 
 
 ## Non-goals

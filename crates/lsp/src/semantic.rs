@@ -846,13 +846,12 @@ impl SemanticState {
     /// every fold against it.
     /// Every other env stands, and its next confirmation inside a generation
     /// covers the installed contents it trusts too, whatever the events
-    /// named: an event is what covers an in-place change to an installed
-    /// version (D3); and that confirmation reads every DLL outside them, an
-    /// event being what covers a rewrite its stamp does not show.
+    /// named, as the workspace's epoch has moved past the one it was last
+    /// confirmed at ([`Workspace::watch_event`]): an event is what covers an
+    /// in-place change to an installed version (D3); and that confirmation
+    /// reads every DLL outside them, an event being what covers a rewrite
+    /// its stamp does not show.
     pub fn hint_assembly_paths(&mut self, paths: &[PathBuf]) {
-        for entry in self.assembly_envs.values_mut() {
-            entry.event_since = true;
-        }
         let named: Vec<Arc<AssemblyEnv>> = self
             .assembly_envs
             .values()
@@ -1468,9 +1467,10 @@ impl SemanticState {
                     resolution,
                     contents,
                     contents_reads,
-                    // Read in this generation, so confirmed for it.
+                    // Read in this generation, so confirmed for it, as of
+                    // the events that had arrived when its reads began.
                     confirmed_in: workspace.generation(),
-                    event_since: false,
+                    confirmed_at: began.epoch(),
                 },
             );
         }
@@ -1519,7 +1519,7 @@ impl SemanticState {
         entry.cached.reads = Arc::new(reads);
         if workspace.generation().is_some() {
             entry.confirmed_in = workspace.generation();
-            entry.event_since = false;
+            entry.confirmed_at = workspace.epoch();
         }
         self.envs_resolved_again += 1;
         Some(entry.cached.clone())
@@ -1544,14 +1544,15 @@ impl SemanticState {
         };
         // A generation number is this workspace's: one under another
         // workspace says nothing about these checks.
+        let event_since = workspace.epoch() > entry.confirmed_at;
         let confirmed = generation.is_some()
             && entry.confirmed_in == generation
-            && !entry.event_since
+            && !event_since
             && workspace.owns(&entry.contents);
         if confirmed {
             return EnvLookup::Served(entry.cached.clone());
         }
-        if !workspace.confirm_env(&entry.contents, entry.event_since) {
+        if !workspace.confirm_env(&entry.contents, event_since) {
             let env = Arc::clone(&entry.cached.env);
             tracing::info!(
                 project = %key.0.as_path().display(),
@@ -1560,14 +1561,14 @@ impl SemanticState {
             self.drop_env(&env);
             return EnvLookup::Absent;
         }
-        if !workspace.confirm_env(&entry.resolution, entry.event_since) {
+        if !workspace.confirm_env(&entry.resolution, event_since) {
             return EnvLookup::ResolutionMoved;
         }
         // Outside a generation nothing was confirmed: the record of the
         // last generation that did stands.
         if generation.is_some() {
             entry.confirmed_in = generation;
-            entry.event_since = false;
+            entry.confirmed_at = workspace.epoch();
         }
         EnvLookup::Served(entry.cached.clone())
     }
@@ -3129,10 +3130,12 @@ struct EnvEntry {
     /// The generation that last confirmed `checks` (or that built the env);
     /// `None` when it was built outside a generation.
     confirmed_in: Option<u64>,
-    /// A watch event arrived since the env was last confirmed inside a
-    /// generation, so the next confirmation covers the installed contents
-    /// it trusts too ([`Workspace::confirm_env`]'s `after_event`).
-    event_since: bool,
+    /// How many watch events had reached the workspace when the env was
+    /// last confirmed inside a generation (or when the reads building it
+    /// began): once the workspace's [`Workspace::epoch`] is later, the next
+    /// confirmation covers the installed contents it trusts too
+    /// ([`Workspace::confirm_env`]'s `after_event`).
+    confirmed_at: crate::read_checks::Epoch,
 }
 
 /// What became of the env a cached fold was folded against
@@ -10893,7 +10896,7 @@ mod tests {
             0,
             "a hit with no event since opened the DLL"
         );
-        ws.hint([tmp.path().join("elsewhere").as_path()]);
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
         assert_eq!(
             lookup(&mut ws, &mut s, false),
             1,
