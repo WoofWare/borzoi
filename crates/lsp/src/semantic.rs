@@ -51,6 +51,8 @@ use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
 use borzoi_verdict::Verdict;
 
+#[cfg(test)]
+mod commit_marker_tests;
 mod file_folds;
 pub use file_folds::{FileInference, FileResolution, LocatedFile};
 

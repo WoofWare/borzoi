@@ -5225,6 +5225,14 @@ Oracle:
   a cold build writes one entry, the pack's, and a warm build opens exactly
   the other DLLs and leaves the entry the same file with the same
   modification time; probed one DLL at a time, only the pack's is a hit.
+- `semantic::commit_marker_tests`: an env build's seam on the host file
+  system, two package versions, each marker removed, rewritten, put back
+  with its old modification time, or appearing with an old one, before,
+  between or after the reads: no package DLL may be served from the cache,
+  a read is exempt only if its version's marker stood across the span, and
+  every present DLL of a version whose marker stood is exempt. The marker
+  put back with its old modification time after the reads is a test of its
+  own: its change time moved, so it is not trusted.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.

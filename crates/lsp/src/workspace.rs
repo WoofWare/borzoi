@@ -806,6 +806,12 @@ pub struct EnvChecks {
 }
 
 impl EnvChecks {
+    /// The paths of the reads the env trusts rather than confirms.
+    #[cfg(test)]
+    pub(crate) fn exempt_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.exempt.iter().map(|check| check.read().path.clone())
+    }
+
     /// The reads confirmed before the env is served again.
     pub fn reads(&self) -> impl Iterator<Item = &Read> {
         self.checks.iter().map(Check::read)
