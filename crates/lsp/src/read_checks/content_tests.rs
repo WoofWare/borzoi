@@ -697,10 +697,19 @@ struct Holder {
     /// moves and stealthy changes then: the one read, or the one that
     /// checker's confirmation last read and found them in.
     stood: [Option<Stood>; 2],
-    /// The checker that last confirmed the check (or handed it out), its
-    /// count of events then, and whether the stamp the check rests on was
-    /// racy.
-    last: (usize, u64, bool),
+    /// What each checker last knew of the stamp the check rests on: when
+    /// it last confirmed the check (or handed it out), or, for a check of
+    /// installed contents, when either did, which both share; `None` while
+    /// it knows nothing.
+    last: [Option<Last>; 2],
+}
+
+/// A checker's count of events when it last stood the check's stamp, and
+/// whether that stamp was racy.
+#[derive(Clone, Copy, Debug)]
+struct Last {
+    events: u64,
+    racy: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -833,10 +842,32 @@ fn run(
                     led_to,
                     stealth_between,
                     stood: [stood; 2],
-                    last: (0, epoch, racy),
+                    last: match kind {
+                        Kind::Bytes(Basis::Installed) => {
+                            let other = hints(&checkers[1]);
+                            [
+                                Some(Last {
+                                    events: epoch,
+                                    racy,
+                                }),
+                                Some(Last {
+                                    events: other,
+                                    racy,
+                                }),
+                            ]
+                        }
+                        _ => [
+                            Some(Last {
+                                events: epoch,
+                                racy,
+                            }),
+                            None,
+                        ],
+                    },
                 });
             }
             Step::Generation(by) => {
+                let other_events = hints(&checkers[1 - *by]);
                 let checker = &mut checkers[*by];
                 fs.borrow_mut().clock += 1;
                 checker.begin_generation(Nanos(fs.borrow().clock));
@@ -859,7 +890,7 @@ fn run(
                             OsStr::from_bytes(holder.path),
                             holder.led_to,
                             holder.stood[*by],
-                            holder.last
+                            holder.last[*by]
                         )
                     };
                     let recorded_bytes = holder.led_to.as_ref().ok().map(|led| &led.2);
@@ -904,12 +935,15 @@ fn run(
                             );
                         }
                     }
-                    // Another checker's count of events says nothing of this
-                    // one's: a check it confirmed last is in doubt here.
-                    let in_doubt = holder.last.0 != *by || events > holder.last.1;
+                    // What another checker knows says nothing of this one's
+                    // count of events: a check this one never stood is in
+                    // doubt here.
+                    let last = holder.last[*by];
+                    let in_doubt = last.is_none_or(|last| events > last.events);
+                    let racy_last = last.is_none_or(|last| last.racy);
                     let may_open = match holder.kind {
-                        Kind::Bytes(Basis::Content) => in_doubt || holder.last.2,
-                        Kind::Bytes(Basis::Installed) => holder.last.2,
+                        Kind::Bytes(Basis::Content) => in_doubt || racy_last,
+                        Kind::Bytes(Basis::Installed) => racy_last,
                         Kind::Identity => false,
                     };
                     prop_assert!(
@@ -983,10 +1017,16 @@ fn run(
                         let racy = if opens > 0 {
                             now_serial.is_some_and(|serial| model.file_stamp(serial).racy)
                         } else {
-                            holder.last.2
+                            racy_last
                         };
-                        holder.last = (*by, events, racy);
                         let installed = holder.kind == Kind::Bytes(Basis::Installed);
+                        holder.last[*by] = Some(Last { events, racy });
+                        if installed {
+                            holder.last[1 - *by] = Some(Last {
+                                events: other_events,
+                                racy,
+                            });
+                        }
                         if opens > 0 {
                             if installed {
                                 holder.stood = [stood(&now); 2];
