@@ -33,6 +33,9 @@
 //! under directories named by their contents, so that the same question is
 //! asked under the same paths in every run.
 //!
+//! [`sandbox`] runs a child confined to a policy of what it may read and
+//! run, killed on anything else, for the oracle answer cache.
+//!
 //! [`temp_root`] checks that the temporary directory test trees are made in
 //! has no file in or above it that the .NET host, MSBuild or NuGet would
 //! read; the library unit tests of this crate and of each package that
@@ -66,6 +69,7 @@ pub mod par_map;
 pub mod project_graph;
 pub mod repetition_shapes;
 pub mod restore_globals;
+pub mod sandbox;
 #[cfg(unix)]
 pub mod sdk_layout;
 pub mod stack_probe;

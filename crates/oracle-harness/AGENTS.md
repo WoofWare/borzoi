@@ -68,6 +68,34 @@ time it is handed out, and a mismatch panics. Fixtures are shared, so a test
 never deletes one; an open store holds a shared lock, and opening one while no
 other is open removes what no one has asked for in a week.
 
+## The sandbox
+
+`sandbox` starts a child under macOS's `sandbox-exec`, confined to a
+`Policy`: trees, files, metadata-only paths and programs it may read, and
+carve-outs it may not. The deepest entry that covers a path decides
+(`Policy::permits`), and `Policy::profile` renders the rules shallowest
+first so that the sandbox, which applies the last rule that matches, decides
+the same. `tests/sandbox.rs` holds the real sandbox to `permits` over
+generated policies, and pins each fact about the sandbox that rests on: it
+judges the path an access resolves to (a link's node and target both, a
+firmlinked or recased spelling as the path it names), it does not judge a
+path that does not exist, though a rule written for it applies once it does,
+and it kills the process that makes the access, which that process's parent
+may survive. It also judges a descriptor that cannot read (a stream
+redirected to a file for writing) by its file's path, and `bash` inspects
+its streams as it starts, so a child gets streams of the sandbox's own. A
+policy entry must exist and be spelt as the sandbox judges it
+(`sandbox::judged`, the kernel's own spelling, which `canonicalize` is not),
+or it is refused when added; only an absent firmlink is carved out as spelt.
+A file with more than one name (a hard link) is refused too: the kernel
+reports it by whichever name was looked up last. Each child has a directory
+of its own, its working directory and `TMPDIR`, which no other child of the
+sandbox may read, and an environment of that `TMPDIR` alone. A child is
+started only by `Sandbox::run`, which waits for it and captures its output.
+That a `Program` entry lets a child start a program is held for system
+programs only (#1739). Off macOS a `Sandbox` cannot be made. Writes, the
+network and inter-process communication are not confined.
+
 ## The temporary directory
 
 `temp_root` checks that the temporary directory has none of the names in
