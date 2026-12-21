@@ -424,11 +424,13 @@ impl Read {
     /// Whether the query, asked of the host's file system now, gets the
     /// answer recorded.
     ///
-    /// A whole-file read's stamp ([`Observation::Stamp`]) holds while a
-    /// `stat` of the file finds it; a racy one ([`FileStamp::racy`]) only
-    /// while the file, the same device and inode, holds the bytes the read
-    /// saw: the file may have changed since within the same timestamp tick.
-    /// The stamp of a file a whole-file read could not read
+    /// A whole-file read's stamp ([`Observation::Stamp`]) holds while the
+    /// file, the same device and inode, holds the bytes the read saw, read
+    /// again: with no record of the watch events since the read, nothing
+    /// lets a stamp speak for the bytes, since a change may leave it where
+    /// it was (within the same timestamp tick, or on a volume whose stamps
+    /// do not move). A caller that knows the events confirms through its
+    /// own checker instead. The stamp of a file a whole-file read could not read
     /// ([`StampedRead::Unreadable`]) is asked again as that read
     /// ([`read_stamped_now`]): asked as a `stat`, it would succeed, and never
     /// hold. A hostfxr answer ([`Observation::Hostfxr`]) is no file-system
@@ -440,13 +442,10 @@ impl Read {
                 StampedRead::Unreadable => {
                     same_unreadable(&recorded.stamp, &read_stamped_now(&self.path))
                 }
-                StampedRead::Bytes(digest) if recorded.stamp.racy => {
-                    match racy_content_now(&self.path, digest) {
-                        (true, Ok(now)) => now.id() == recorded.stamp.id(),
-                        _ => false,
-                    }
-                }
-                StampedRead::Bytes(_) => stamp_of(&self.path) == Ok(recorded.stamp),
+                StampedRead::Bytes(digest) => match racy_content_now(&self.path, digest) {
+                    (true, Ok(now)) => now.id() == recorded.stamp.id(),
+                    _ => false,
+                },
             },
             Observation::Stamp(Err(failure)) => stamp_of(&self.path).as_ref() == Err(failure),
             _ => answer_now(&self.path, &self.observation).as_ref() == Some(&self.observation),
@@ -629,7 +628,8 @@ pub const STAMP_RACY_WINDOW: std::time::Duration = std::time::Duration::from_sec
 /// the file only at the moment it was taken. A whole-file read's stamp
 /// ([`ReadStamp`]) carries a digest of the bytes the read saw, and a racy
 /// one holds again exactly while the file's bytes are those (git's rule for
-/// a racy index entry: compare the contents; [`Read::still_holds`]).
+/// a racy index entry: compare the contents). [`Read::still_holds`], which
+/// knows no watch events, confirms every whole-file read so.
 ///
 /// Off Unix, `std` exposes no device, inode or change time: every stamp
 /// there is `(0, 0)` and racy.
@@ -1510,6 +1510,34 @@ mod tests {
         assert_eq!(reads.first_stale(), None);
         std::fs::write(&path, b"wxyz").unwrap();
         assert!(reads.first_stale().is_some_and(|read| read.path == path));
+    }
+
+    /// A whole-file read's stamp, settled or not, holds only while the file
+    /// holds the bytes the read saw: [`Read::still_holds`] knows nothing of
+    /// the watch events since the read, so a stamp cannot speak for them.
+    /// Forged here as a settled stamp the file has now over bytes it does not
+    /// hold: the shape a change the stamp cannot see leaves.
+    #[test]
+    fn a_settled_whole_file_read_holds_only_while_its_bytes_do() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let path = tmp.path().join("A.dll");
+        std::fs::write(&path, b"abcd").unwrap();
+        std::thread::sleep(STAMP_RACY_WINDOW + std::time::Duration::from_millis(200));
+        let observer = Observer::new();
+        let stamp = stat(&observer, &path).unwrap();
+        assert!(!stamp.racy, "precondition: the stamp is settled");
+        let read = |bytes: &[u8]| Read {
+            path: path.clone(),
+            observation: Observation::Stamp(Ok(ReadStamp {
+                stamp,
+                read: StampedRead::Bytes(bytes_digest(bytes)),
+            })),
+        };
+        assert!(read(b"abcd").still_holds(), "unchanged bytes were stale");
+        assert!(
+            !read(b"wxyz").still_holds(),
+            "a stamp the file has now held over bytes it does not hold"
+        );
     }
 
     /// A racy stamp a whole-file read took carries a digest of the bytes it

@@ -603,7 +603,8 @@ fn definition_document_reports_where_member_and_entity_live() {
 
     // The PDB-image cache (shared with go-to-definition) lives on `SemanticState`.
     let mut semantic = SemanticState::default();
-    let member_doc = member_definition_document(&mut semantic, &env, module, printfn)
+    let workspace = crate::common::workspace(SdkDiscoveryEnv::default());
+    let member_doc = member_definition_document(&mut semantic, &workspace, &env, module, printfn)
         .expect("printfn has a location");
     assert!(
         member_doc.document.ends_with("fslib-extra-pervasives.fs"),
@@ -612,8 +613,8 @@ fn definition_document_reports_where_member_and_entity_live() {
     );
     assert!(member_doc.line >= 1);
 
-    let entity_doc =
-        entity_definition_document(&mut semantic, &env, module).expect("the module has a location");
+    let entity_doc = entity_definition_document(&mut semantic, &workspace, &env, module)
+        .expect("the module has a location");
     assert!(
         entity_doc.document.ends_with("fslib-extra-pervasives.fs"),
         "got {}",

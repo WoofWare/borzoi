@@ -197,13 +197,13 @@ fn the_pdb_image_cache_sees_its_sidecar_move_without_an_event() {
             borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
         );
     };
-    // A stamp within the racy window is never cached under.
     past_the_racy_window();
     let mut semantic = borzoi::semantic::SemanticState::new();
+    let workspace = crate::common::workspace(borzoi::sdk_discovery::SdkDiscoveryEnv::default());
     let computed = std::cell::Cell::new(0);
     let lookup = |semantic: &mut borzoi::semantic::SemanticState| {
         semantic
-            .pdb_image(&dll_path, |bytes, observer| {
+            .pdb_image(&dll_path, &workspace, |bytes, observer| {
                 computed.set(computed.get() + 1);
                 Some(std::sync::Arc::<[u8]>::from(pdb_image_for(
                     &dll_path, bytes, observer,

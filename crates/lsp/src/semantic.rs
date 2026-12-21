@@ -43,7 +43,9 @@ use crate::restore::{RestoreOutcome, restore_to_scratch_assemblies};
 use crate::sdk_discovery::SdkDiscoveryEnv;
 use crate::sdk_language::{FeatureSwitchRoute, LangVersionDoubt};
 use crate::sidecar_manager::SidecarManager;
-use crate::workspace::{EnvChecks, EvaluationId, ProjectsGeneration, ServedTfm, Workspace};
+use crate::workspace::{
+    CacheChecks, EnvChecks, EvaluationId, ProjectsGeneration, ServedTfm, Workspace,
+};
 use crate::xml_doc::inherit::{Expansion, expand};
 use crate::xml_doc::key::DocTarget;
 use crate::xml_doc::lookup::{DocLookup, DocSources};
@@ -577,13 +579,9 @@ pub struct SemanticState {
     ///
     /// Without this, every go-to-definition into a referenced member re-reads
     /// the whole owning DLL (FSharp.Core is ~2.4 MB) and re-extracts its PDB.
-    /// An entry answers only while the DLL's stamp is the one recorded, and
-    /// one recorded within the racy window of the DLL's last change is never
-    /// served ([`Self::pdb_image`]). A sidecar `.pdb` is used only when it
-    /// matches the DLL's debug directory, but its presence is not in the key:
-    /// one added beside an unchanged DLL is seen after a referenced-assembly
-    /// or structural watch event, or a moved evaluation, which clear the map
-    /// ([`Self::invalidate_assembly_state`]).
+    /// An entry answers only while what finding it read still holds,
+    /// confirmed through the workspace's checker ([`Self::pdb_image`]): the
+    /// DLL's bytes, and the sidecar `.pdb` beside it, present or absent.
     pdb_images: HashMap<PathBuf, PdbImage>,
     /// What XML-documentation lookup caches: the parsed sidecar `.xml` files
     /// hover has read, each validated against the file's `(size, mtime)` on
@@ -906,23 +904,24 @@ impl SemanticState {
     /// through the observer it is handed: the sidecar `.pdb`'s stamp, its
     /// absence included. The result is cached, a `None` too, so a DLL with no
     /// usable PDB isn't re-read on every go-to-definition, and is served again
-    /// only while every read stands
-    /// ([`borzoi_msbuild::observed::ReadSet::first_stale`]): a sidecar that
-    /// appears, changes or disappears beside an unchanged DLL is seen with no
-    /// watch event. An image found while the DLL's or the sidecar's stamp is
-    /// within the racy window of its last change is not cached: confirming it
-    /// would read the whole file again on every lookup. A DLL that cannot be
-    /// read is not cached.
+    /// only while every read holds, confirmed through `workspace`'s checker
+    /// ([`Workspace::confirm_cache`]): a whole-file read's stamp speaks for
+    /// its bytes until a watch event, and the file is read again after one,
+    /// so a sidecar that appears, changes or disappears beside an unchanged
+    /// DLL is seen, and a change the DLL's stamp cannot see is seen after its
+    /// event. A DLL that cannot be read is not cached.
     pub fn pdb_image(
         &mut self,
         dll: &Path,
+        workspace: &Workspace,
         compute: impl FnOnce(&[u8], &Observer) -> Option<Arc<[u8]>>,
     ) -> Option<Arc<[u8]>> {
-        if let Some((reads, image)) = self.pdb_images.get(dll)
-            && reads.first_stale().is_none()
+        if let Some((checks, image)) = self.pdb_images.get(dll)
+            && workspace.confirm_cache(checks)
         {
             return image.clone();
         }
+        let began = workspace.reads_begin();
         let observer = Observer::new();
         let Ok(bytes) = msbuild_observed::read_stamped(&observer, dll) else {
             self.pdb_images.remove(dll);
@@ -930,19 +929,10 @@ impl SemanticState {
         };
         let image = compute(&bytes, &observer);
         let (reads, _) = observer.finish();
-        // A racy stamp is confirmed by reading the whole file again, for as
-        // long as the entry lives; an image found within the window is served
-        // uncached, and cached once a lookup finds every stamp settled.
-        if reads
-            .reads()
-            .iter()
-            .any(|read| read.observation.is_racy_stamp())
-        {
-            self.pdb_images.remove(dll);
-        } else {
-            self.pdb_images
-                .insert(dll.to_path_buf(), (reads, image.clone()));
-        }
+        self.pdb_images.insert(
+            dll.to_path_buf(),
+            (workspace.cache_checks(&reads, began), image.clone()),
+        );
         image
     }
 
@@ -3099,10 +3089,10 @@ struct CachedAssemblyEnv {
     reads: Arc<EnvReads>,
 }
 
-/// A cached portable-PDB image ([`SemanticState::pdb_images`]): what finding
-/// it read (the DLL's stamp, and the sidecar `.pdb` the DLL names, absent or
-/// not), and the image, or `None` for a DLL with none.
-type PdbImage = (ReadSet, Option<Arc<[u8]>>);
+/// A cached portable-PDB image ([`SemanticState::pdb_images`]): the checks
+/// of what finding it read (the DLL's stamp, and the sidecar `.pdb` the DLL
+/// names, absent or not), and the image, or `None` for a DLL with none.
+type PdbImage = (CacheChecks, Option<Arc<[u8]>>);
 
 /// One cached env and what it depends on
 /// ([`SemanticState::assembly_envs`]): what it was built from, what
@@ -10716,55 +10706,99 @@ mod tests {
         let other = tmp.path().join("B.dll");
         write(&dll, "a");
         write(&other, "b");
+        let ws = Workspace::default();
         let mut s = SemanticState::default();
         let calls = std::cell::Cell::new(0);
         let img: Arc<[u8]> = Arc::from(vec![1u8, 2, 3]);
         let count = |s: &mut SemanticState, dll: &Path, image: Option<Arc<[u8]>>| {
-            s.pdb_image(dll, |_, _| {
+            s.pdb_image(dll, &ws, |_, _| {
                 calls.set(calls.get() + 1);
                 image
             })
         };
 
-        // Freshly written, the stamp is racy: nothing is cached.
+        // Freshly written, the stamp is racy: the entry is confirmed by the
+        // DLL's bytes.
         count(&mut s, &dll, Some(img.clone()));
-        count(&mut s, &dll, Some(img.clone()));
-        assert_eq!(calls.get(), 2, "a racy stamp was cached under");
-
-        std::thread::sleep(
-            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
-        );
-        let first = count(&mut s, &dll, Some(img.clone()));
-        assert_eq!(first.as_deref(), Some(&[1u8, 2, 3][..]));
-        // A second lookup is served from the cache — `compute` must not run.
-        let second = s.pdb_image(&dll, |_, _| panic!("cache hit should not recompute"));
+        let second = s.pdb_image(&dll, &ws, |_, _| panic!("cache hit should not recompute"));
         assert_eq!(second.as_deref(), Some(&[1u8, 2, 3][..]));
-        assert_eq!(calls.get(), 3);
+        assert_eq!(calls.get(), 1);
 
         // A DLL with no PDB caches the `None` so it isn't re-read each time.
         assert!(count(&mut s, &other, None).is_none());
         assert!(
-            s.pdb_image(&other, |_, _| panic!("negative result should be cached"))
-                .is_none()
+            s.pdb_image(&other, &ws, |_, _| panic!(
+                "negative result should be cached"
+            ))
+            .is_none()
         );
-        assert_eq!(calls.get(), 4);
+        assert_eq!(calls.get(), 2);
 
         // A rewritten DLL is computed again.
         write(&dll, "a rebuilt dll");
         count(&mut s, &dll, None);
-        assert_eq!(calls.get(), 5, "a rewritten DLL was served its old image");
+        assert_eq!(calls.get(), 3, "a rewritten DLL was served its old image");
 
         // A DLL that cannot be read is never computed for, nor cached.
         let missing = tmp.path().join("missing.dll");
         assert!(count(&mut s, &missing, Some(img.clone())).is_none());
-        assert_eq!(calls.get(), 5);
+        assert_eq!(calls.get(), 3);
         write(&missing, "m");
         assert!(count(&mut s, &missing, Some(img.clone())).is_some());
-        assert_eq!(calls.get(), 6, "a DLL that appeared was served its absence");
+        assert_eq!(calls.get(), 4, "a DLL that appeared was served its absence");
 
         // A referenced-assembly watch event changes nothing the cache rests
         // on, which it confirms itself.
         s.invalidate_assembly_state();
-        assert!(s.pdb_image(&other, |_, _| panic!("still cached")).is_none());
+        assert!(
+            s.pdb_image(&other, &ws, |_, _| panic!("still cached"))
+                .is_none()
+        );
+    }
+
+    /// The PDB image cache confirms what finding an image read through the
+    /// workspace's checker: a hit opens nothing while no watch event has
+    /// arrived since the DLL's bytes were last known, and reads the DLL once
+    /// one has, whatever path it names, since a change the stamp cannot see
+    /// is covered only by its event.
+    #[test]
+    fn pdb_image_cache_reads_the_dll_again_only_after_an_event() {
+        let tmp = TempDir::new().unwrap();
+        let dll = tmp.path().join("A.dll");
+        write(&dll, "a");
+        std::thread::sleep(
+            msbuild_observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+        let mut ws = Workspace::default();
+        let mut s = SemanticState::default();
+        let img: Arc<[u8]> = Arc::from(vec![1u8]);
+        let mut at = i128::MAX / 2;
+        let mut lookup = |ws: &mut Workspace, s: &mut SemanticState, miss: bool| {
+            at += 1;
+            ws.begin_generation(crate::vfs::Nanos(at));
+            let image = s.pdb_image(&dll, ws, |_, _| {
+                assert!(miss, "a hit recomputed");
+                Some(img.clone())
+            });
+            assert!(image.is_some());
+            ws.end_generation().envs.opens
+        };
+        lookup(&mut ws, &mut s, true);
+        assert_eq!(
+            lookup(&mut ws, &mut s, false),
+            0,
+            "a hit with no event since opened the DLL"
+        );
+        ws.hint([tmp.path().join("elsewhere").as_path()]);
+        assert_eq!(
+            lookup(&mut ws, &mut s, false),
+            1,
+            "a hit after an event did not read the DLL"
+        );
+        assert_eq!(
+            lookup(&mut ws, &mut s, false),
+            0,
+            "a hit confirmed by the DLL's bytes read it again"
+        );
     }
 }
