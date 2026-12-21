@@ -5192,7 +5192,10 @@ Oracle:
   opening nothing and the built one, its recorded digest forged, fails on
   its one read.
 - `assembly_cache_project_e2e`: a warm build of installed DLLs served from
-  the cache opens nothing and records the same reads as a cold one.
+  the cache opens nothing and records the same reads as a cold one; and,
+  over a restored project inside a generation (`MEASURE_FSPROJ`), the cold
+  build writes an entry for every DLL, packages' included, and the warm
+  one opens none and rewrites none.
 - `semantic::tests::the_assembly_cache_serves_installed_dlls_only` and
   `env_read_set_soundness::only_installed_dlls_touch_the_assembly_cache`: a
   DLL not installed is projected afresh after a rewrite that keeps its
