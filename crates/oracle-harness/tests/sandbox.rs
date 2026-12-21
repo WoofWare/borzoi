@@ -27,7 +27,7 @@ mod macos {
 
     use borzoi_oracle_harness::default_timeout;
     use borzoi_oracle_harness::sandbox::{
-        self, Access, Policy, PolicyError, Sandbox, SandboxError,
+        self, Access, Environment, Policy, PolicyError, Sandbox, SandboxError, Variable,
     };
     use proptest::prelude::*;
 
@@ -62,7 +62,12 @@ mod macos {
     fn run(policy: Policy, program: &str, args: &[&str]) -> Output {
         Sandbox::new(policy)
             .expect("a sandbox")
-            .run(Path::new(program), args, default_timeout())
+            .run(
+                Path::new(program),
+                args,
+                &Environment::new(),
+                default_timeout(),
+            )
             .expect("the sandboxed program ran")
     }
 
@@ -494,7 +499,12 @@ mod macos {
         assert!(started.status.success(), "{started:?}");
         let mut sandbox = Sandbox::new(readable()).expect("a sandbox");
         assert!(matches!(
-            sandbox.run(Path::new("/bin/sleep"), &["0"], default_timeout()),
+            sandbox.run(
+                Path::new("/bin/sleep"),
+                &["0"],
+                &Environment::new(),
+                default_timeout()
+            ),
             Err(SandboxError::NotAProgram(_))
         ));
     }
@@ -559,6 +569,7 @@ mod macos {
                 .run(
                     Path::new("/bin/bash"),
                     &["-c", script, "sh", granted.to_str().unwrap()],
+                    &Environment::new(),
                     default_timeout(),
                 )
                 .expect("ran");
@@ -601,7 +612,12 @@ mod macos {
         let root = sandbox.root().to_path_buf();
         let mut out = |program: &str, args: &[&str]| {
             let out = sandbox
-                .run(Path::new(program), args, default_timeout())
+                .run(
+                    Path::new(program),
+                    args,
+                    &Environment::new(),
+                    default_timeout(),
+                )
                 .expect("ran");
             assert!(out.status.success(), "{program}: {:?}", out.status);
             String::from_utf8(out.stdout).expect("UTF-8")
@@ -619,6 +635,156 @@ mod macos {
         assert_eq!(pwd.trim_end(), root.join("2/cwd").to_str().unwrap());
         drop(sandbox);
         assert!(!root.exists());
+    }
+
+    /// A value of `variable` as its oracle is given one.
+    fn plain(variable: Variable) -> &'static str {
+        match variable {
+            Variable::FcsLangVersion => "preview",
+            Variable::FcsDefines => "DEBUG;TRACE",
+            Variable::FcsExtraRefs => "/nonexistent/A.dll",
+            Variable::FcsExclusiveRefs => "1",
+            Variable::FcsDumpPlant => "referenced-cache",
+        }
+    }
+
+    /// The name `fcs-dump` reads `variable` by, spelt here apart from
+    /// [`Variable::name`], so a misspelt or shared name there fails the
+    /// delivery test.
+    fn read_as(variable: Variable) -> &'static str {
+        match variable {
+            Variable::FcsLangVersion => "BORZOI_FCS_LANGVERSION",
+            Variable::FcsDefines => "BORZOI_FCS_DEFINES",
+            Variable::FcsExtraRefs => "BORZOI_FCS_EXTRA_REFS",
+            Variable::FcsExclusiveRefs => "BORZOI_FCS_EXCLUSIVE_REFS",
+            Variable::FcsDumpPlant => "BORZOI_FCS_DUMP_PLANT",
+        }
+    }
+
+    /// The environment `/usr/bin/env` sees in a child of `sandbox` under
+    /// `environment`, by name.
+    fn child_environment(
+        sandbox: &mut Sandbox,
+        environment: &Environment,
+    ) -> std::collections::BTreeMap<String, String> {
+        let out = sandbox
+            .run(
+                Path::new("/usr/bin/env"),
+                &["-0"],
+                environment,
+                default_timeout(),
+            )
+            .expect("ran");
+        assert!(out.status.success(), "{out:?}");
+        let text = String::from_utf8(out.stdout).expect("UTF-8");
+        text.split_terminator('\0')
+            .map(|line| {
+                let (name, value) = line.split_once('=').expect("NAME=value");
+                (name.to_owned(), value.to_owned())
+            })
+            .collect()
+    }
+
+    /// The name and value of each variable of `set`, and `TMPDIR` the `n`th
+    /// child's, as `/usr/bin/env` reports them.
+    fn expected(
+        sandbox: &Sandbox,
+        n: usize,
+        set: &[(Variable, String)],
+    ) -> std::collections::BTreeMap<String, String> {
+        let tmp = sandbox.root().join(format!("{n}/tmp"));
+        set.iter()
+            .map(|(v, value)| (read_as(*v).to_owned(), value.clone()))
+            .chain([("TMPDIR".to_owned(), tmp.to_str().unwrap().to_owned())])
+            .collect()
+    }
+
+    /// A child sees exactly the variables it is given, each with its value,
+    /// and its own `TMPDIR`: for every set of [`Variable`]s, some of them
+    /// with hostile values (`hostile::value`) mixed in, and for each hostile
+    /// value given to every variable at once. A value a later write replaces
+    /// is seen as the later one.
+    #[test]
+    fn a_child_sees_exactly_the_variables_it_is_given() {
+        use borzoi_oracle_harness::hostile::{self, coverage, value};
+        use std::collections::BTreeSet;
+        const REGENERATE: &str = "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-oracle-harness \
+             --test sandbox macos::a_child_sees_exactly_the_variables_it_is_given";
+        let census = coverage::open(file!(), "sandbox_environment", &[]);
+        let mut sandbox = Sandbox::new(base()).expect("a sandbox");
+        let mut n = 0;
+        let mut check =
+            |sandbox: &mut Sandbox, environment: Environment, set: Vec<(Variable, String)>| {
+                let seen = child_environment(sandbox, &environment);
+                assert_eq!(seen, expected(sandbox, n, &set), "{environment:?}");
+                n += 1;
+            };
+        // `variable` given `entry`'s value in `environment`, and the value the
+        // child should see: a value a later write replaces is seen as the
+        // later one.
+        let give = |environment: Environment, variable: Variable, entry: &value::Value| {
+            let hostile = entry.render(plain(variable));
+            let environment = environment
+                .set(variable, hostile.as_str())
+                .expect("a value");
+            match entry.write {
+                value::Write::Final => (environment, hostile),
+                value::Write::ThenPlain => (
+                    environment.set(variable, plain(variable)).expect("a value"),
+                    plain(variable).to_owned(),
+                ),
+            }
+        };
+        // Every set of variables, plain; one case in `hostile::RATE` gives
+        // each variable it sets a hostile value instead.
+        let alphabet = value::alphabet();
+        for subset in 0u64..1 << Variable::ALL.len() {
+            let entropy = subset.wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(17);
+            let mixes = hostile::mixes(entropy);
+            let mut environment = Environment::new();
+            let mut set = Vec::new();
+            let mut reached = BTreeSet::new();
+            for (i, v) in Variable::ALL.into_iter().enumerate() {
+                if subset & (1 << i) == 0 {
+                    continue;
+                }
+                if mixes {
+                    let entry = alphabet.pick(entropy.rotate_left(8 * i as u32 + 8));
+                    let (given, seen) = give(environment, v, &entry.value);
+                    environment = given;
+                    set.push((v, seen));
+                    reached.insert(entry.dimension);
+                } else {
+                    environment = environment.set(v, plain(v)).expect("a value");
+                    set.push((v, plain(v).to_owned()));
+                }
+            }
+            check(&mut sandbox, environment, set);
+            census.reached(&reached, "delivered");
+        }
+        // Each hostile value, given to every variable at once.
+        for entry in alphabet.entries() {
+            let mut environment = Environment::new();
+            let mut set = Vec::new();
+            for v in Variable::ALL {
+                let (given, seen) = give(environment, v, &entry.value);
+                environment = given;
+                set.push((v, seen));
+            }
+            check(&mut sandbox, environment, set);
+            census.reached(&BTreeSet::from([entry.dimension]), "delivered");
+        }
+        census.finish(REGENERATE);
+    }
+
+    /// No environment holds a NUL, so a value holding one is refused, naming
+    /// its variable.
+    #[test]
+    fn a_value_holding_a_nul_is_refused() {
+        for v in Variable::ALL {
+            let refused = Environment::new().set(v, "a\0b").expect_err("a NUL");
+            assert_eq!(refused.variable, v);
+        }
     }
 
     /// What one child leaves behind, a later child of the same sandbox
@@ -642,7 +808,12 @@ mod macos {
             assert!(root.starts_with(&above), "{label}: {root:?}");
             let mut run_here = |program: &str, args: &[&str]| {
                 sandbox
-                    .run(Path::new(program), args, default_timeout())
+                    .run(
+                        Path::new(program),
+                        args,
+                        &Environment::new(),
+                        default_timeout(),
+                    )
                     .expect("ran")
             };
             let wrote = run_here(

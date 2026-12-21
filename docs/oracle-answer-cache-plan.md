@@ -144,7 +144,10 @@ Each is its own PR.
        of the root link (`/tmp`) its path is also reached through (#1739).
        Grader: the generated differential starts its tree's files, held to
        `Policy::may_start` both ways.
-     - **The child's environment** (#1737).
+     - **The child's environment** (#1737). A closed list of variables, the
+       five `fcs-dump` reads for its callers' inputs; any other is unset in
+       every child. Grader: the real sandbox delivers exactly each subset of
+       the list, with hostile values mixed in, and the child's `TMPDIR`.
      - **fcs-dump's policy and child.** The policy (the toolchain's closure,
        its own build, the fixture store and the fixtures' assemblies, the
        system), and the harnesses' fcs-dump children spawned in the sandbox

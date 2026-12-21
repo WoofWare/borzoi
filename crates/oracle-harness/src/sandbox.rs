@@ -41,6 +41,13 @@
 //! A sandbox starts a child only through [`Sandbox::run`], which waits for
 //! it, so a child never outlives its directory, and sets each of its streams.
 //!
+//! A child's environment is its own `TMPDIR` and the [`Variable`]s its
+//! caller gives it ([`Environment`]), and nothing else: a closed list of the
+//! names the oracles the sandbox runs read for their callers' inputs, so a
+//! name outside it is unset in every child. An open list could not be
+//! delivered as given (`sandbox-exec`, a protected program, loses each
+//! `DYLD_*`).
+//!
 //! A firmlink puts the data volume's mutable directories (`/usr/local`,
 //! `/System/Library/Caches`, …) under system trees a policy grants whole;
 //! [`Policy::carve_out_firmlinks`] withholds each.
@@ -54,6 +61,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
+
+use std::collections::BTreeMap;
 
 use crate::{BoundedCommand, ChildFailure};
 
@@ -441,6 +450,88 @@ impl Policy {
     }
 }
 
+/// A variable a sandboxed child may be given: those `fcs-dump` reads for its
+/// callers' inputs. One it reads that is not here is unset in every child,
+/// so no answer takes its value from outside the sandbox. The .NET host,
+/// launched by its full path, needs none to start or to answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Variable {
+    /// `BORZOI_FCS_LANGVERSION`: the language version a file is read at.
+    FcsLangVersion,
+    /// `BORZOI_FCS_DEFINES`: the conditional symbols, `;`-separated.
+    FcsDefines,
+    /// `BORZOI_FCS_EXTRA_REFS`: assemblies to reference beside the default
+    /// set.
+    FcsExtraRefs,
+    /// `BORZOI_FCS_EXCLUSIVE_REFS`: reference the extra assemblies alone.
+    FcsExclusiveRefs,
+    /// `BORZOI_FCS_DUMP_PLANT`: a defect a test plants in the oracle.
+    FcsDumpPlant,
+}
+
+impl Variable {
+    /// Every variable.
+    pub const ALL: [Variable; 5] = [
+        Variable::FcsLangVersion,
+        Variable::FcsDefines,
+        Variable::FcsExtraRefs,
+        Variable::FcsExclusiveRefs,
+        Variable::FcsDumpPlant,
+    ];
+
+    /// The variable's name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Variable::FcsLangVersion => "BORZOI_FCS_LANGVERSION",
+            Variable::FcsDefines => "BORZOI_FCS_DEFINES",
+            Variable::FcsExtraRefs => "BORZOI_FCS_EXTRA_REFS",
+            Variable::FcsExclusiveRefs => "BORZOI_FCS_EXCLUSIVE_REFS",
+            Variable::FcsDumpPlant => "BORZOI_FCS_DUMP_PLANT",
+        }
+    }
+}
+
+/// The variables a sandboxed child is given beside its `TMPDIR`, each with
+/// its value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Environment {
+    vars: BTreeMap<Variable, String>,
+}
+
+impl Environment {
+    /// No variable.
+    pub fn new() -> Self {
+        Environment::default()
+    }
+
+    /// This environment with `variable` set to `value`, in place of any value
+    /// it had. Refused for a value holding a NUL, which no environment
+    /// carries.
+    pub fn set(mut self, variable: Variable, value: impl Into<String>) -> Result<Self, NulInValue> {
+        let value = value.into();
+        if value.contains('\0') {
+            return Err(NulInValue { variable });
+        }
+        self.vars.insert(variable, value);
+        Ok(self)
+    }
+}
+
+/// A value given to [`Environment::set`] held a NUL.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NulInValue {
+    /// The variable it was given for.
+    pub variable: Variable,
+}
+
+impl fmt::Display for NulInValue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "a value of {} holds a NUL", self.variable.name())
+    }
+}
+
+impl std::error::Error for NulInValue {}
+
 /// Why a [`Sandbox`] cannot be made, or cannot start a program.
 #[derive(Debug)]
 pub enum SandboxError {
@@ -481,7 +572,7 @@ impl std::error::Error for SandboxError {}
 /// Starts children under one [`Policy`], each in a directory of its own,
 /// `<root>/<n>`, that the sandbox makes empty for it: its working directory
 /// is `<n>/cwd`, its `TMPDIR` `<n>/tmp`, and its environment that `TMPDIR`
-/// alone. Each child's profile grants
+/// and the variables its caller gives it. Each child's profile grants
 /// it that directory and no other child's, so what one child leaves behind
 /// no later child can read. The directories go when the sandbox is dropped.
 pub struct Sandbox {
@@ -530,15 +621,17 @@ impl Sandbox {
         &self.policy
     }
 
-    /// Run `program args` in this sandbox, in a directory of its own, to its
-    /// end or `timeout`, whichever is first: stdin empty, and stdout and
-    /// stderr captured into the [`Output`]. Refused, unstarted, unless the
-    /// policy lets the child start `program`. A descendant the child leaves
-    /// running is not waited for once it has closed the child's streams.
+    /// Run `program args` in this sandbox, in a directory of its own, under
+    /// `environment` and its own `TMPDIR`, to its end or `timeout`, whichever
+    /// is first: stdin empty, and stdout and stderr captured into the
+    /// [`Output`]. Refused, unstarted, unless the policy lets the child start
+    /// `program`. A descendant the child leaves running is not waited for
+    /// once it has closed the child's streams.
     pub fn run<A: AsRef<OsStr>>(
         &mut self,
         program: &Path,
         args: &[A],
+        environment: &Environment,
         timeout: Duration,
     ) -> Result<Output, SandboxError> {
         if !self.policy.may_start(program) {
@@ -567,6 +660,7 @@ impl Sandbox {
             .arg(program)
             .args(args)
             .env_clear()
+            .envs(environment.vars.iter().map(|(v, value)| (v.name(), value)))
             .env("TMPDIR", &tmp)
             .current_dir(&cwd);
         BoundedCommand::new(command)
