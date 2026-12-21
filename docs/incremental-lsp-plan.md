@@ -5217,7 +5217,9 @@ Oracle:
   set unification leaves whole (the test asserts both, and claims nothing
   of another shape), the cold build writes an entry for every DLL under
   the dotnet root, and the warm one opens only the packages' DLLs and
-  rewrites no entry.
+  rewrites no entry. On WoofWare.Incremental (net5.0, whose reference pack
+  is a NuGet package) no DLL is under the dotnet root, so nothing is cached
+  and a warm build costs what a cold one does until #1770.
 - `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
   not installed is projected afresh after a rewrite that keeps its size and
   modification time, though the cache holds an entry that stamp matches,

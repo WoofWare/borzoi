@@ -12,8 +12,11 @@
 //! for every DLL of the reference set under the dotnet root (the reference
 //! packs'), and none for a package's; the warm build serves every pack DLL
 //! from its entry, opening only the packages' DLLs and rewriting no entry,
-//! so it is faster while producing the same-sized env. It claims nothing of
-//! a project of another shape.
+//! and produces the same-sized env, faster where it served any. A project
+//! whose reference pack is a NuGet package, as one targeting a framework the
+//! installed SDK does not ship, has no DLL under the dotnet root: the test
+//! asserts that nothing is cached and every build opens every DLL, and
+//! claims no speed-up. It claims nothing of a project of another shape.
 //!
 //! `#[ignore]`d; drive with `MEASURE_FSPROJ=/abs/path/to/restored.fsproj
 //! cargo test --release -p borzoi --test all assembly_cache_project_e2e:: --
@@ -162,11 +165,9 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
     // Every DLL of the reference set under the dotnet root is installed
     // contents, so each has an entry, and the warm build serves each from
     // it, rewriting nothing; a package's DLL has none, and is opened by
-    // every build.
-    assert!(
-        packs > 0,
-        "precondition: some DLL lies under the dotnet root: {dlls:#?}"
-    );
+    // every build. A project whose reference pack is a package (a target
+    // framework the SDK does not ship) has no DLL under the dotnet root, so
+    // nothing is cached and the warm build is no faster.
     assert_eq!(
         written.len(),
         packs,
@@ -187,10 +188,12 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
         written,
         "a warm build rewrote an entry"
     );
-    assert!(
-        warm_ms < cold_ms,
-        "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
-    );
+    if packs > 0 {
+        assert!(
+            warm_ms < cold_ms,
+            "warm build ({warm_ms:.1}ms) should beat cold ({cold_ms:.1}ms)"
+        );
+    }
 }
 
 /// The cache's entry files under `dir`, each with its inode and mtime: a
