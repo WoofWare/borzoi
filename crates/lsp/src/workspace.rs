@@ -758,6 +758,16 @@ fn partition_reads<'r>(
     }
 }
 
+/// A watch event that has reached the workspace's checkers
+/// ([`Workspace::watch_event`]), under which the paths it names are hinted
+/// ([`Workspace::hint`]).
+#[derive(Debug)]
+#[must_use = "an event names its paths through `Workspace::hint`"]
+pub struct WatchEvent {
+    checker: crate::read_checks::Event,
+    listings: crate::read_checks::Event,
+}
+
 /// When a computation's reads began ([`Workspace::reads_begin`]): the open
 /// generation's time, or `None` between generations, by which a package it
 /// read is trusted only if it was complete before then; and how many watch
@@ -767,6 +777,13 @@ fn partition_reads<'r>(
 pub struct ReadsBegan {
     time: Option<Nanos>,
     epoch: Epoch,
+}
+
+impl ReadsBegan {
+    /// How many watch events had reached the workspace when the reads began.
+    pub fn epoch(&self) -> Epoch {
+        self.epoch
+    }
 }
 
 /// What a cached assembly env confirms before it is served again
@@ -1507,14 +1524,37 @@ impl Workspace {
         moved
     }
 
-    /// Watch events named `paths`: ask what the evaluations, the envs and the
-    /// ownership walks read at each again, whatever the stamps say
-    /// ([`ReadChecks::hint`]). That covers, for the paths an event names, a
-    /// file system whose stamps do not move.
-    pub fn hint<'a>(&self, paths: impl IntoIterator<Item = &'a Path>) {
+    /// A watch event has arrived, whatever it names: every stamp of a
+    /// whole-file read the workspace's checkers confirm, outside the
+    /// installed contents, is in doubt until the file's bytes are read
+    /// again ([`ReadChecks::event`]), and every env's next confirmation
+    /// covers the installed contents it trusts
+    /// ([`Self::epoch`], [`Self::confirm_env`]). What it names is hinted
+    /// under the event returned ([`Self::hint`]).
+    pub fn watch_event(&self) -> WatchEvent {
+        WatchEvent {
+            checker: self.checker.event(),
+            listings: self.dir_listings.checks.event(),
+        }
+    }
+
+    /// How many watch events have reached the workspace
+    /// ([`Self::watch_event`]): a value confirmed at one epoch has seen an
+    /// event since when the workspace's is later.
+    pub fn epoch(&self) -> Epoch {
+        self.checker.epoch()
+    }
+
+    /// The watch event `event` named `paths`: ask what the evaluations, the
+    /// envs and the ownership walks read at each again, whatever the stamps
+    /// say ([`ReadChecks::hint`]). That covers, for the paths an event
+    /// names, a file system whose stamps do not move.
+    pub fn hint<'a>(&self, event: &WatchEvent, paths: impl IntoIterator<Item = &'a Path>) {
         let paths: Vec<&Path> = paths.into_iter().collect();
-        self.checker.hint(paths.iter().copied());
-        self.dir_listings.checks.hint(paths.iter().copied());
+        self.checker.hint(&event.checker, paths.iter().copied());
+        self.dir_listings
+            .checks
+            .hint(&event.listings, paths.iter().copied());
     }
 
     /// The identity of the evaluation of `project` the workspace serves now,
@@ -5939,7 +5979,7 @@ mod tests {
         assert!(ws.confirm_env(&built_checks, false), "no event yet");
         assert!(ws.confirm_env(&installed_checks, false), "no event yet");
         ws.end_generation();
-        ws.hint([tmp.path().join("elsewhere").as_path()]);
+        ws.hint(&ws.watch_event(), [tmp.path().join("elsewhere").as_path()]);
         ws.begin_generation(now());
         let installed_held = ws.confirm_env(&installed_checks, true);
         let installed_cost = ws.end_generation().envs;
@@ -5990,13 +6030,16 @@ mod tests {
         assert_eq!(settled.ownership.listings, 0, "{settled:?}");
         assert_eq!(settled.evaluations.validation.opens, 0, "{settled:?}");
 
-        ws.hint([dir.join("sub").join("New.fs").as_path()]);
+        ws.hint(
+            &ws.watch_event(),
+            [dir.join("sub").join("New.fs").as_path()],
+        );
         let hinted = generation(&mut ws);
         assert_eq!(hinted.ownership.listings, 1, "{hinted:?}");
         assert_eq!(hinted.evaluations.validation.opens, 0, "{hinted:?}");
         assert_eq!(generation(&mut ws).ownership.listings, 0);
 
-        ws.hint([root.as_path()]);
+        ws.hint(&ws.watch_event(), [root.as_path()]);
         let hinted = generation(&mut ws);
         assert_eq!(hinted.ownership.listings, 1, "{hinted:?}");
         assert_eq!(hinted.evaluations.validation.opens, 1, "{hinted:?}");

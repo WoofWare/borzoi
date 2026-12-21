@@ -156,10 +156,13 @@ fn a_cs_edit_and_its_event_rebuild_only_the_env_with_a_csharp_edge() {
             + "}\n"
     );
     std::fs::write(&source, edited).expect("rewrite Lib.cs");
-    state.apply_watched_changes(&[FileEvent {
-        uri: Uri::from_file_path(&source).expect("an absolute path"),
-        typ: FileChangeType::CHANGED,
-    }]);
+    state.apply_watched_changes(
+        state.workspace.watch_event(),
+        &[FileEvent {
+            uri: Uri::from_file_path(&source).expect("an absolute path"),
+            typ: FileChangeType::CHANGED,
+        }],
+    );
 
     let fsharp_only_after = env_of(&mut state, &other);
     let app_after = env_of(&mut state, &fsproj);

@@ -736,7 +736,10 @@ fn run(granularity: i128, setup: &[Op], ops: &[Op], seen: &mut Seen) -> Result<(
     for op in ops {
         if let Op::Stealth(change) = op {
             model.borrow_mut().apply(op);
-            checker.hint(change.named().iter().map(PathBuf::as_path));
+            checker.hint(
+                &checker.event(),
+                change.named().iter().map(PathBuf::as_path),
+            );
             stealthy = true;
             continue;
         }
@@ -991,8 +994,8 @@ fn run_recording_again(
             Step::Op(Op::Stealth(change)) => {
                 model.borrow_mut().apply(&Op::Stealth(change.clone()));
                 let named = change.named();
-                checker.hint(named.iter().map(PathBuf::as_path));
-                other.hint(named.iter().map(PathBuf::as_path));
+                checker.hint(&checker.event(), named.iter().map(PathBuf::as_path));
+                other.hint(&other.event(), named.iter().map(PathBuf::as_path));
             }
             Step::Op(op) => model.borrow_mut().apply(op),
             Step::Record {
@@ -1279,7 +1282,7 @@ fn a_racy_stamp_holds_while_its_bytes_do_on_the_host() {
     );
     // An event puts the stamp in doubt, and the file is read.
     std::fs::write(&path, b"abcd").unwrap();
-    checker.hint([tmp.path().join("elsewhere").as_path()]);
+    checker.hint(&checker.event(), [tmp.path().join("elsewhere").as_path()]);
     checker.begin_generation(Nanos(i128::MAX / 2 + 4));
     assert!(
         checker.holds(&check),
@@ -1805,7 +1808,7 @@ fn run_ancestor_changes(
             Change::Sibling(churn) => {
                 let named = churn.apply(&mut model.borrow_mut());
                 if churn.stealthy {
-                    checker.hint(named.iter().map(PathBuf::as_path));
+                    checker.hint(&checker.event(), named.iter().map(PathBuf::as_path));
                 }
                 churned.push(PathBuf::from(CHURNED[churn.dir]));
             }
@@ -1822,7 +1825,7 @@ fn run_ancestor_changes(
                             model.apply(op);
                         }
                     });
-                    checker.hint(named.iter().map(PathBuf::as_path));
+                    checker.hint(&checker.event(), named.iter().map(PathBuf::as_path));
                 } else {
                     for op in ops {
                         model.borrow_mut().apply(op);

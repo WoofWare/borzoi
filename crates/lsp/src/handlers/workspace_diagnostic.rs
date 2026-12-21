@@ -1225,7 +1225,7 @@ mod tests {
             write_tree(&root, &after);
             let changed = root.join("P.fsproj");
             state.begin_generation();
-            state.apply_watched_changes(&[lsp_types::FileEvent {
+            state.apply_watched_changes(state.workspace.watch_event(), &[lsp_types::FileEvent {
                 uri: <lsp_types::Uri as crate::uri::UriExt>::from_file_path(&changed).unwrap(),
                 typ: lsp_types::FileChangeType::CHANGED,
             }]);

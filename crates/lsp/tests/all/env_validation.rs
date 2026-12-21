@@ -227,7 +227,7 @@ fn a_watched_rebuild_rebuilds_only_the_env_that_reads_it() {
         &fixture.lib_dll,
         b"a rebuilt Lib.dll that is not an assembly",
     );
-    state.apply_watched_changes(&[changed(&fixture.lib_dll)]);
+    state.apply_watched_changes(state.workspace.watch_event(), &[changed(&fixture.lib_dll)]);
 
     let other_after = env_of(&mut state, &fixture.other);
     let app_after = env_of(&mut state, &fixture.app);
@@ -336,7 +336,10 @@ fn an_event_widens_the_next_confirmation_to_installed_contents() {
         .root
         .join(format!("nuget/bar/2.0.0/lib/{TFM}/Bar.dll"));
     write(&elsewhere, b"not an assembly");
-    state.apply_watched_changes(&[changed(&elsewhere), changed(&fixture.foo_doc)]);
+    state.apply_watched_changes(
+        state.workspace.watch_event(),
+        &[changed(&elsewhere), changed(&fixture.foo_doc)],
+    );
     let (app_again, other_again) = generation(&mut state);
     assert!(Arc::ptr_eq(&app, &app_again) && Arc::ptr_eq(&other, &other_again));
 
@@ -351,7 +354,10 @@ fn an_event_widens_the_next_confirmation_to_installed_contents() {
     );
 
     // Then any event, under a spelling that names nothing App read.
-    state.apply_watched_changes(&[changed(&fixture.root.join("Elsewhere/NOTHING.dll"))]);
+    state.apply_watched_changes(
+        state.workspace.watch_event(),
+        &[changed(&fixture.root.join("Elsewhere/NOTHING.dll"))],
+    );
     let (app_after, other_after) = generation(&mut state);
     assert!(
         !Arc::ptr_eq(&app, &app_after),
@@ -486,7 +492,7 @@ fn a_watched_change_to_an_installed_import_reaches_the_env() {
         "precondition: App folds Lib through the installed import"
     );
     write(&fixture.refs, b"<Project />\n");
-    state.apply_watched_changes(&[changed(&fixture.refs)]);
+    state.apply_watched_changes(state.workspace.watch_event(), &[changed(&fixture.refs)]);
     assert!(
         !dlls(&mut state).contains(&fixture.lib_dll),
         "App's env kept a reference its installed import no longer makes"

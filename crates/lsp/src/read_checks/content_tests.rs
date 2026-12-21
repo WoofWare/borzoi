@@ -769,14 +769,14 @@ fn run(
         ReadChecks::with_disk(Rc::clone(&fs)),
     ];
     for _ in 0..3 {
-        checkers[1].hint([Path::new("/elsewhere")]);
+        checkers[1].hint(&checkers[1].event(), [Path::new("/elsewhere")]);
     }
     let mut holders: Vec<Option<Holder>> = (0..HOLDERS).map(|_| None).collect();
     let apply = |op: &Op, checkers: &[ReadChecks<Rc<RefCell<Fs>>>; 2]| {
         fs.borrow_mut().apply(op);
         if let Op::Hint(at) | Op::Announced(.., at) = op {
             for checker in checkers {
-                checker.hint([path_of(HINTED[*at])]);
+                checker.hint(&checker.event(), [path_of(HINTED[*at])]);
             }
         }
     };
@@ -1111,7 +1111,7 @@ fn a_stealthy_change_fails_a_stamp_after_an_unrelated_event() {
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     stealth(&fs, b"/w/b", b'z');
-    checker.hint([Path::new("/elsewhere")]);
+    checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     let (held, opens) = confirm(&fs, &mut checker, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");
 }
@@ -1150,7 +1150,7 @@ fn a_stamp_through_a_link_gone_and_back_does_not_hold_over_new_bytes() {
     assert!(confirm(&fs, &mut checker, &check).0, "precondition");
     fs.borrow_mut().apply(&Op::Remove(2));
     stealth(&fs, b"/w/a", b'z');
-    checker.hint([Path::new("/w/a")]);
+    checker.hint(&checker.event(), [Path::new("/w/a")]);
     fs.borrow_mut().apply(&Op::Restore);
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
@@ -1171,7 +1171,7 @@ fn a_stamp_whose_link_moved_before_its_check_does_not_hold_over_new_bytes() {
         .names
         .insert(b"/w/l".to_vec(), Name::Link(b"a".to_vec()));
     stealth(&fs, b"/w/a", b'z');
-    checker.hint([Path::new("/w/./a")]);
+    checker.hint(&checker.event(), [Path::new("/w/./a")]);
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
 
@@ -1185,7 +1185,7 @@ fn a_stamp_does_not_hold_over_new_bytes_named_while_its_directory_was_away() {
     assert!(confirm(&fs, &mut checker, &check).0, "precondition");
     stealth(&fs, b"/w/d/x", b'z');
     fs.borrow_mut().apply(&Op::Rename(3, 5));
-    checker.hint([Path::new("/w/d/x")]);
+    checker.hint(&checker.event(), [Path::new("/w/d/x")]);
     fs.borrow_mut().apply(&Op::Rename(5, 3));
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
@@ -1199,7 +1199,7 @@ fn an_event_between_a_read_and_its_check_puts_the_check_in_doubt() {
     let epoch = hints(&checker);
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     stealth(&fs, b"/w/b", b'z');
-    checker.hint([Path::new("/elsewhere")]);
+    checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     let check = issue(&checker, &read, epoch, Basis::Content);
     assert!(!confirm(&fs, &mut checker, &check).0);
 }
@@ -1212,10 +1212,10 @@ fn a_stamp_confirmed_by_its_bytes_opens_nothing_until_the_next_event() {
     let (fs, mut checker) = settled();
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
-    checker.hint([Path::new("/elsewhere")]);
+    checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
-    checker.hint([Path::new("/elsewhere")]);
+    checker.hint(&checker.event(), [Path::new("/elsewhere")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 1));
 }
 
@@ -1226,7 +1226,7 @@ fn an_installed_stamp_opens_nothing_after_an_event() {
     let (fs, mut checker) = settled();
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Installed));
     let check = issue(&checker, &read, hints(&checker), Basis::Installed);
-    checker.hint([Path::new("/w/b")]);
+    checker.hint(&checker.event(), [Path::new("/w/b")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
 }
 
@@ -1239,10 +1239,10 @@ fn an_identity_holds_across_events_while_its_file_does() {
     fs.borrow_mut().apply(&Op::Touch(0));
     let read = read_now(&fs, b"/w/l", Kind::Identity);
     let check = issue(&checker, &read, hints(&checker), Basis::Content);
-    checker.hint([Path::new("/w/a")]);
+    checker.hint(&checker.event(), [Path::new("/w/a")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     fs.borrow_mut().apply(&Op::Write(0, b'q'));
-    checker.hint([Path::new("/w/a")]);
+    checker.hint(&checker.event(), [Path::new("/w/a")]);
     assert_eq!(confirm(&fs, &mut checker, &check), (true, 0));
     // `/w/l` retargeted to another file.
     fs.borrow_mut().apply(&Op::Symlink(2, 2));
@@ -1261,7 +1261,7 @@ fn an_installed_check_costs_the_same_beside_a_check_by_content() {
         let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
         let content = issue(&checker, &read, hints(&checker), Basis::Content);
         let installed = issue(&checker, &read, hints(&checker), Basis::Installed);
-        checker.hint([Path::new("/elsewhere")]);
+        checker.hint(&checker.event(), [Path::new("/elsewhere")]);
         fs.borrow_mut().apply(&Op::Touch(1));
         fs.borrow_mut().clock += SECOND;
         checker.begin_generation(Nanos(fs.borrow().clock));
@@ -1288,14 +1288,14 @@ fn an_installed_check_costs_the_same_beside_a_check_by_content() {
 fn a_check_confirmed_by_another_checker_is_in_doubt_after_its_event() {
     let (fs, mut issuer) = settled();
     for _ in 0..5 {
-        issuer.hint([Path::new("/elsewhere")]);
+        issuer.hint(&issuer.event(), [Path::new("/elsewhere")]);
     }
     let read = read_now(&fs, b"/w/b", Kind::Bytes(Basis::Content));
     let check = issue(&issuer, &read, hints(&issuer), Basis::Content);
     assert_eq!(confirm(&fs, &mut issuer, &check), (true, 0));
     let mut other = ReadChecks::with_disk(Rc::clone(&fs));
     stealth(&fs, b"/w/b", b'z');
-    other.hint([Path::new("/w/b")]);
+    other.hint(&other.event(), [Path::new("/w/b")]);
     let (held, opens) = confirm(&fs, &mut other, &check);
     assert!(!held && opens == 1, "held {held}, opened {opens}");
 }
