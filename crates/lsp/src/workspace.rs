@@ -865,31 +865,35 @@ impl InstalledDlls {
     }
 }
 
-/// Whether `path`, lexically normal, lies strictly inside a
-/// `packs/<pack>/<version>` directory of one of `roots`, every component
-/// matched exactly: a reference pack's contents.
-fn in_pack_version(path: &Path, roots: &[PathBuf]) -> bool {
-    roots.iter().any(|root| {
-        path.strip_prefix(root).is_ok_and(|rest| {
-            let names: Vec<&std::ffi::OsStr> = rest
-                .components()
-                .map_while(|component| match component {
-                    Component::Normal(name) => Some(name),
-                    _ => None,
-                })
-                .collect();
-            names.len() == rest.components().count()
-                && matches!(
-                    names[..],
-                    [packs, _, version, _, ..]
-                        if packs == "packs"
-                            && version
-                                .as_encoded_bytes()
-                                .first()
-                                .is_some_and(u8::is_ascii_digit)
-                )
+/// [`Workspace::installed_dlls`]' rule over `immutable`'s roots.
+fn cache_eligible(immutable: &ImmutableRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
+    let folders: Vec<crate::paths::PathKey> = immutable
+        .nuget
+        .iter()
+        .map(|folder| path_key(folder))
+        .collect();
+    let versions = immutable.versions(std::iter::empty());
+    dlls.iter()
+        .filter(|dll| {
+            let in_pack = matches!(versions.placing(dll), Some((_, Some(Layout::Pack))));
+            let eligible = in_pack && {
+                let key = path_key(dll);
+                !folders
+                    .iter()
+                    .any(|folder| key.as_path().starts_with(folder.as_path()))
+            };
+            debug_assert!(
+                !eligible
+                    || versions.containing(dll).is_some_and(|version| {
+                        !immutable.nuget.iter().any(|root| version.starts_with(root))
+                    }),
+                "a cache-eligible DLL lies in a package version: {}",
+                dll.display()
+            );
+            eligible
         })
-    })
+        .cloned()
+        .collect()
 }
 
 /// `path` as [`EnvChecks`] compares paths: lexically normal, and folded
@@ -999,6 +1003,30 @@ struct BufferChecks {
     event_since: bool,
 }
 
+/// Which layout a version directory lies in ([`ImmutableRoots::version_of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    /// `<dotnet>/sdk/<version>`.
+    Sdk,
+    /// `<dotnet>/packs/<pack>/<version>`.
+    Pack,
+    /// `<dotnet>/sdk-manifests/<band>/<manifest>/<version>`.
+    Manifest,
+    /// `<nuget>/<id>/<version>`.
+    Package,
+}
+
+impl Layout {
+    /// How many names below its root the version directory takes.
+    fn depth(self) -> usize {
+        match self {
+            Layout::Sdk | Layout::Package => 2,
+            Layout::Pack => 3,
+            Layout::Manifest => 4,
+        }
+    }
+}
+
 impl ImmutableRoots {
     /// The installs an evaluation through `disc` trusts: its dotnet roots,
     /// the user-local one, and the NuGet folder.
@@ -1018,18 +1046,18 @@ impl ImmutableRoots {
         }
     }
 
-    /// The version directory `path` lies in or names, and how many
-    /// components of `path` lie below it. The version directories are
+    /// The version directory `path` lies in or names, its layout, and how
+    /// many components of `path` lie below it. The version directories are
     /// `<dotnet>/sdk/<version>`, `<dotnet>/packs/<pack>/<version>` and
     /// `<dotnet>/sdk-manifests/<band>/<manifest>/<version>` under a .NET
     /// install root, and `<id>/<version>` under the NuGet global packages
     /// folder; a version starts with an ASCII digit. `path` is taken
     /// lexically normal ([`lexically_normalize`]).
-    fn version_of(&self, path: &Path) -> Option<(PathBuf, usize)> {
+    fn version_of(&self, path: &Path) -> Option<(PathBuf, Layout, usize)> {
         // The names of `path` below `root`: the first four, and how many in
         // all; `None` unless `path` lies under `root` and every component
         // below it is a name.
-        let (root, names, depth, below) = self.version_layout(|root| {
+        let (root, names, layout, below) = self.version_layout(|root| {
             let mut names = [std::ffi::OsStr::new(""); 4];
             let mut count = 0;
             for component in path.strip_prefix(root).ok()?.components() {
@@ -1043,10 +1071,10 @@ impl ImmutableRoots {
             }
             Some((names, count))
         })?;
-        let dir = names[..depth]
+        let dir = names[..layout.depth()]
             .iter()
             .fold(root.to_path_buf(), |dir, name| dir.join(name));
-        Some((dir, below))
+        Some((dir, layout, below))
     }
 
     /// [`Self::version_of`] for a path spelt as its components
@@ -1054,8 +1082,8 @@ impl ImmutableRoots {
     /// found by comparing bytes, with no component parsed. The version
     /// directory is then a leading part of `path`, which is returned as the
     /// length of its spelling.
-    fn version_of_spelt(&self, path: &[u8]) -> Option<(usize, usize)> {
-        let (root, names, depth, below) = self.version_layout(|root| {
+    fn version_of_spelt(&self, path: &[u8]) -> Option<(usize, Layout, usize)> {
+        let (root, names, layout, below) = self.version_layout(|root| {
             let rest = below_spelt(path, root.as_os_str().as_encoded_bytes())?;
             let mut names = [std::ffi::OsStr::new(""); 4];
             let mut count = 0;
@@ -1072,19 +1100,23 @@ impl ImmutableRoots {
         })?;
         let root = root.as_os_str().len();
         // Each name with the separator before it; the root `/` ends in one.
-        let names: usize = names[..depth].iter().map(|name| name.len() + 1).sum();
-        Some((if root == 1 { names } else { root + names }, below))
+        let names: usize = names[..layout.depth()]
+            .iter()
+            .map(|name| name.len() + 1)
+            .sum();
+        Some((if root == 1 { names } else { root + names }, layout, below))
     }
 
     /// The version directory a path lies in or names, given `below`, which
     /// says for a root the first four names of the path below it and how
     /// many there are ([`Self::version_of`]): the root it lies under, the
-    /// names below the root, how many of them the version directory takes,
-    /// and how many of the path's lie below it.
+    /// names below the root, the layout, and how many of the path's names lie
+    /// below the version directory. The first root to match wins, the dotnet
+    /// roots before the NuGet folders.
     fn version_layout<'p>(
         &self,
         below: impl Fn(&Path) -> Option<([&'p std::ffi::OsStr; 4], usize)>,
-    ) -> Option<(&Path, [&'p std::ffi::OsStr; 4], usize, usize)> {
+    ) -> Option<(&Path, [&'p std::ffi::OsStr; 4], Layout, usize)> {
         let version = |name: &std::ffi::OsStr| {
             name.as_encoded_bytes()
                 .first()
@@ -1094,24 +1126,25 @@ impl ImmutableRoots {
             let Some((names, count)) = below(root) else {
                 continue;
             };
-            let depth = match names {
-                [sdk, v, ..] if count >= 2 && sdk == "sdk" && version(v) => 2,
-                [packs, _, v, _] if count >= 3 && packs == "packs" && version(v) => 3,
+            let layout = match names {
+                [sdk, v, ..] if count >= 2 && sdk == "sdk" && version(v) => Layout::Sdk,
+                [packs, _, v, _] if count >= 3 && packs == "packs" && version(v) => Layout::Pack,
                 [manifests, _, _, v]
                     if count >= 4 && manifests == "sdk-manifests" && version(v) =>
                 {
-                    4
+                    Layout::Manifest
                 }
                 _ => continue,
             };
-            return Some((root, names, depth, count - depth));
+            return Some((root, names, layout, count - layout.depth()));
         }
         for root in &self.nuget {
             let Some((names, count)) = below(root) else {
                 continue;
             };
             if count >= 2 && version(names[1]) {
-                return Some((root, names, 2, count - 2));
+                let layout = Layout::Package;
+                return Some((root, names, layout, count - layout.depth()));
             }
         }
         None
@@ -1140,9 +1173,9 @@ impl ImmutableRoots {
                     return None;
                 };
                 let bytes = read.path.as_os_str().as_encoded_bytes();
-                let (dir, below) = if roots_spelt && spelt_as_components(bytes) {
-                    let (len, below) = self.version_of_spelt(bytes)?;
-                    (PathBuf::from(name_of(&bytes[..len])), below)
+                let (dir, _, below) = if roots_spelt && spelt_as_components(bytes) {
+                    let (len, layout, below) = self.version_of_spelt(bytes)?;
+                    (PathBuf::from(name_of(&bytes[..len])), layout, below)
                 } else {
                     self.version_of(&lexically_normalize(&read.path))?
                 };
@@ -1185,16 +1218,28 @@ impl VersionDirs<'_> {
     /// directories of `sdk-manifests`, which a workload update writes into,
     /// and a version directory's canonical spelling, which an alias rests on.
     fn containing<'p>(&'p self, path: &'p Path) -> Option<std::borrow::Cow<'p, Path>> {
+        self.placing(path).map(|(version, _)| version)
+    }
+
+    /// [`Self::containing`]'s version directory with the layout it lies in;
+    /// `None` for one named by an alias, which lies in no root's layout.
+    fn placing<'p>(
+        &'p self,
+        path: &'p Path,
+    ) -> Option<(std::borrow::Cow<'p, Path>, Option<Layout>)> {
         use std::borrow::Cow;
         // Most reads are spelt as their components, and placing those by
         // their bytes saves parsing every root's and alias's components for
         // each; the version directory is then a leading part of the path.
         let bytes = path.as_os_str().as_encoded_bytes();
         if self.bytes && spelt_as_components(bytes) {
-            if let Some((len, below)) = self.roots.version_of_spelt(bytes)
+            if let Some((len, layout, below)) = self.roots.version_of_spelt(bytes)
                 && below > 0
             {
-                return Some(Cow::Borrowed(Path::new(name_of(&bytes[..len]))));
+                return Some((
+                    Cow::Borrowed(Path::new(name_of(&bytes[..len]))),
+                    Some(layout),
+                ));
             }
             return self
                 .aliases
@@ -1203,7 +1248,7 @@ impl VersionDirs<'_> {
                     below_spelt(bytes, alias.as_os_str().as_encoded_bytes())
                         .is_some_and(|rest| !rest.is_empty())
                 })
-                .map(|alias| Cow::Borrowed(alias.as_path()));
+                .map(|alias| (Cow::Borrowed(alias.as_path()), None));
         }
         // Without a `..`, a path compares by its components as its lexically
         // normal spelling does, so only a path with one is spelt again.
@@ -1214,15 +1259,15 @@ impl VersionDirs<'_> {
         } else {
             path
         };
-        if let Some((version, below)) = self.roots.version_of(path)
+        if let Some((version, layout, below)) = self.roots.version_of(path)
             && below > 0
         {
-            return Some(Cow::Owned(version));
+            return Some((Cow::Owned(version), Some(layout)));
         }
         self.aliases
             .iter()
             .find(|alias| path.starts_with(alias) && path != alias.as_path())
-            .map(|alias| Cow::Borrowed(alias.as_path()))
+            .map(|alias| (Cow::Borrowed(alias.as_path()), None))
     }
 }
 
@@ -1723,19 +1768,19 @@ impl Workspace {
     /// The DLLs of `dlls`, to be read to build an env for `project` against
     /// `dotnet_root` and `package_folders`, that the env build may serve
     /// from the assembly cache ([`InstalledDlls`]): each judged by its own
-    /// path, which must lie strictly inside `packs/<pack>/<version>` of a
-    /// dotnet root once `..` is resolved, matched exactly, and must not lie
-    /// under any package folder, matched with the platform's case folded.
+    /// path, which the partition of the build's reads must place strictly
+    /// inside a `packs/<pack>/<version>` of a dotnet root, and which must not
+    /// lie under any package folder, matched with the platform's case folded.
     /// Reference packs are the only installed contents an env reads
     /// (`project_assets::framework`), so no other layout is eligible.
     ///
     /// Why the checks then trust every cached read without asking for a
-    /// package verdict ([`Self::contents_checks`]' assert): the partition
-    /// places the DLL in the version directory `ImmutableRoots::versions`
-    /// finds, which, the dotnet roots being tried first, is its
-    /// `packs/<pack>/<version>`, an ancestor of the DLL; the DLL lies under
-    /// no package folder even case folded, so nor does that ancestor, so the
-    /// version is no package and is trusted wherever a read shows it.
+    /// package verdict ([`Self::contents_checks`]' assert): the version is
+    /// the one the partition itself finds (`VersionDirs::placing`), whichever
+    /// root it chose among several that hold the DLL, so the read lies in a
+    /// version as far as the partition goes; and since the DLL lies under no
+    /// package folder, nor does that version, an ancestor of it, so it is no
+    /// package and is trusted wherever a read shows it.
     pub fn installed_dlls(
         &self,
         project: &ProjectId,
@@ -1744,34 +1789,9 @@ impl Workspace {
         dlls: &[PathBuf],
     ) -> InstalledDlls {
         let immutable = self.env_roots(project, dotnet_root, package_folders);
-        let folders: Vec<crate::paths::PathKey> = immutable
-            .nuget
-            .iter()
-            .map(|folder| path_key(folder))
-            .collect();
-        let versions = immutable.versions(std::iter::empty());
-        let installed = dlls
-            .iter()
-            .filter(|dll| {
-                let eligible = in_pack_version(&lexically_normalize(dll), &immutable.dotnet) && {
-                    let key = path_key(dll);
-                    !folders
-                        .iter()
-                        .any(|folder| key.as_path().starts_with(folder.as_path()))
-                };
-                debug_assert!(
-                    !eligible
-                        || versions.containing(dll).is_some_and(|version| {
-                            !immutable.nuget.iter().any(|root| version.starts_with(root))
-                        }),
-                    "a cache-eligible DLL lies in a package version: {}",
-                    dll.display()
-                );
-                eligible
-            })
-            .cloned()
-            .collect();
-        InstalledDlls { dlls: installed }
+        InstalledDlls {
+            dlls: cache_eligible(&immutable, dlls),
+        }
     }
 
     /// [`Self::env_checks`] of what building an env from `installed`'s

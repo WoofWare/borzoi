@@ -15,13 +15,20 @@
 //! they are, through `..`, with a trailing slash, in another case); and
 //! where the DLL lies (in a pack version at each depth, in a package
 //! version under the folder, or in neither).
+//!
+//! Where dotnet roots overlap (one inside another's layouts, in either
+//! order, or one root spelt twice), which version a path lies in is
+//! whichever the partition chooses, so there the grader asks only that the
+//! two agree: every cached DLL's read is exempt with no verdict asked, and
+//! lies strictly inside the version the partition chose, a
+//! `packs/<pack>/<version>` of one of the roots.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use borzoi_msbuild::observed::{FileStamp, Observation, Read, ReadStamp, StampedRead};
 
-use super::{ImmutableRoots, Workspace, partition_reads};
+use super::{ImmutableRoots, Workspace, cache_eligible, lexically_normalize, partition_reads};
 use crate::semantic::ProjectId;
 
 const ROOT: &str = "/r/dotnet";
@@ -163,8 +170,8 @@ fn read_of(path: &Path) -> Read {
     }
 }
 
-/// One configuration: the DLLs `installed_dlls` returns, held to the
-/// reference, and each one's read exempt with no verdict asked.
+/// One configuration of one dotnet root: the DLLs `installed_dlls` returns,
+/// held to the reference and to the partition ([`assert_agrees`]).
 fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeSet<PathBuf> {
     let ws = Workspace::default();
     let project = ProjectId::new(Path::new("/w/App/App.fsproj"));
@@ -186,20 +193,7 @@ fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeSet<PathBuf> {
         "root {root}, folders {folders:?}, DLLs {dlls:#?}"
     );
     let immutable: ImmutableRoots = ws.env_roots(&project, Some(Path::new(root)), &folder_paths);
-    let reads: Vec<Read> = installed.iter().map(|dll| read_of(dll)).collect();
-    let partition = partition_reads(&reads, &immutable, |version| {
-        panic!(
-            "a package verdict was asked for {}, a cached DLL's version; root {root}, \
-             folders {folders:?}",
-            version.display()
-        )
-    });
-    assert_eq!(
-        partition.exempt.len(),
-        reads.len(),
-        "a cached DLL's read is confirmed by content; root {root}, folders {folders:?}: {:?}",
-        partition.confirmed
-    );
+    assert_eq!(assert_agrees(&immutable, &dll_paths), installed);
     installed
 }
 
@@ -280,4 +274,117 @@ fn symlinks_leave_the_verdict_lexical() {
         &dlls.iter().map(|dll| as_str(dll)).collect::<Vec<_>>(),
     );
     assert_eq!(installed, BTreeSet::from([dlls[0].clone()]));
+}
+
+/// Each cached DLL agrees with the partition: its read is exempt with no
+/// package verdict asked, and the version the partition places it in is a
+/// `packs/<pack>/<version>` of one of the roots that holds it strictly.
+fn assert_agrees(immutable: &ImmutableRoots, dlls: &[PathBuf]) -> BTreeSet<PathBuf> {
+    let cached: BTreeSet<PathBuf> = cache_eligible(immutable, dlls).into_iter().collect();
+    let reads: Vec<Read> = cached.iter().map(|dll| read_of(dll)).collect();
+    let partition = partition_reads(&reads, immutable, |version| {
+        panic!(
+            "a package verdict was asked for {}, a cached DLL's version; {immutable:?}",
+            version.display()
+        )
+    });
+    assert_eq!(
+        partition.exempt.len(),
+        reads.len(),
+        "a cached DLL's read is confirmed by content; {immutable:?}: {:?}",
+        partition.confirmed
+    );
+    let versions = immutable.versions(&reads);
+    let roots: Vec<Vec<String>> = immutable
+        .dotnet
+        .iter()
+        .map(|root| components(root.to_str().unwrap()))
+        .collect();
+    for dll in &cached {
+        let version = versions.containing(dll).unwrap_or_else(|| {
+            panic!(
+                "{} is cached, and the partition places it in no version; {immutable:?}",
+                dll.display()
+            )
+        });
+        let version = components(version.to_str().unwrap());
+        let dll_components = components(dll.to_str().unwrap());
+        let n = version.len();
+        assert!(
+            dll_components.len() > n
+                && dll_components.starts_with(&version)
+                && n >= 3
+                && version[n - 3] == "packs"
+                && version[n - 1].starts_with(|c: char| c.is_ascii_digit())
+                && roots.iter().any(|root| *root == version[..n - 3]),
+            "{} is cached in {version:?}, which is no pack version of a root holding it; \
+             {immutable:?}",
+            dll.display()
+        );
+    }
+    cached
+}
+
+/// The roots of one overlapping configuration: a second dotnet root inside
+/// each of the first's layouts and outside them, in both orders; one root
+/// spelt twice, through `.` or `..`; and a relative root inside `.`.
+fn overlapping_roots() -> Vec<Vec<String>> {
+    let inner = [
+        format!("{ROOT}/packs/P.Ref/1.0.0/Lib/bin"),
+        format!("{ROOT}/packs/P.Ref/1.0.0"),
+        format!("{ROOT}/packs/P.Ref"),
+        format!("{ROOT}/packs"),
+        format!("{ROOT}/sdk/1.0.100/x"),
+        format!("{ROOT}/sdk-manifests/m/x/1.0.0/y"),
+        format!("{ROOT}/other"),
+    ];
+    let mut configurations = Vec::new();
+    for second in inner {
+        configurations.push(vec![ROOT.to_string(), second.clone()]);
+        configurations.push(vec![second, ROOT.to_string()]);
+    }
+    configurations.push(vec![format!("{ROOT}/."), ROOT.to_string()]);
+    configurations.push(vec![ROOT.to_string(), format!("{ROOT}/./")]);
+    configurations.push(vec!["/r/x/../dotnet".to_string(), ROOT.to_string()]);
+    let relative = "packs/P.Ref/1.0.0/Lib/bin".to_string();
+    configurations.push(vec![relative.clone(), ".".to_string()]);
+    configurations.push(vec![".".to_string(), relative]);
+    configurations
+}
+
+#[test]
+fn where_dotnet_roots_overlap_the_cache_agrees_with_the_partition() {
+    let mut cached = 0;
+    for roots in overlapping_roots() {
+        let mut dlls: Vec<PathBuf> = dll_positions(ROOT, "/r/nuget")
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        for root in &roots {
+            for below in [
+                "packs/net8.0/2.dll",
+                "packs/Q.Ref/2.0.0/ref/net8.0/X.dll",
+                "packs/Q.Ref/2.0.0/2.dll",
+            ] {
+                dlls.push(lexically_normalize(&Path::new(root).join(below)));
+            }
+        }
+        // An evaluation's roots are kept as it spelt them, the env's own
+        // are lexically normal ([`Workspace::env_roots`]).
+        let as_spelt: Vec<PathBuf> = roots.iter().map(PathBuf::from).collect();
+        let normal = as_spelt
+            .iter()
+            .map(|root| lexically_normalize(root))
+            .collect();
+        for dotnet in [as_spelt, normal] {
+            let immutable = ImmutableRoots {
+                dotnet,
+                nuget: vec![PathBuf::from("/r/nuget")],
+            };
+            let here = assert_agrees(&immutable, &dlls).len();
+            assert!(here > 0, "nothing is cached under {immutable:?}");
+            cached += here;
+        }
+    }
+    assert!(cached > 200, "{cached} cached");
 }
