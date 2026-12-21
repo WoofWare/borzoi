@@ -589,9 +589,10 @@ fn watched_files_registration_entry() -> Registration {
             watcher(
                 "**/{global.json,project.assets.json,packages.lock.json,nuget.config,NuGet.config,NuGet.Config}",
             ),
-            // Referenced-assembly inputs: sibling rebuild / restore outputs,
-            // and the C# sources the sidecar compiles.
-            watcher("**/*.{dll,cs,csproj}"),
+            // Referenced-assembly inputs: sibling rebuild / restore outputs
+            // and the PDBs beside them, and the C# sources the sidecar
+            // compiles.
+            watcher("**/*.{dll,pdb,cs,csproj}"),
         ],
     };
     Registration {
@@ -4556,6 +4557,14 @@ mod tests {
         assert!(globs.iter().any(|g| g.contains("fsx")), "{globs:?}");
         assert!(globs.iter().any(|g| g.contains("global.json")), "{globs:?}");
         assert!(globs.iter().any(|g| g.contains("dll")), "{globs:?}");
+        // A PDB written beside an unchanged DLL changes what
+        // go-to-definition reads from it, and only its own event says so.
+        assert!(
+            globs.iter().any(|g| ["{pdb,", ",pdb,", ",pdb}"]
+                .iter()
+                .any(|item| g.contains(item))),
+            "no watcher names .pdb: {globs:?}"
+        );
         // Every spelling of a config file NuGet's settings walk reads (which
         // chooses the folder restore and versioned SDKs read packages from):
         // a client matching case-sensitively reports only the spellings named.
