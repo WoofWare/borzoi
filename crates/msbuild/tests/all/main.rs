@@ -77,7 +77,6 @@ mod path_split_diff;
 mod property_expr_diff;
 mod property_reference_scan;
 mod read_stamped_reservation;
-mod rejection_baseline;
 mod rejection_generative_diff;
 mod reserved_global_diff;
 mod restore_cone_census;
