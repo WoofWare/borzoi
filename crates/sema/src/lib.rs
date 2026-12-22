@@ -81,7 +81,7 @@ pub use overload::{ArityWindow, arity_window};
 pub use qnof::{QualifiedNameOfFile, qualified_names};
 pub use recovery::SyntaxRecovery;
 pub use resolve::{
-    ActivePatternShape, CaseKind, DeclineCause, DeclineSite, DeclineTier, DeferredReason,
+    ActivePatternShape, CaseKind, ContributorKind, DeclineCause, DeclineSite, DeferredReason,
     ExportedItem, ExportedItems, ExtensionNames, FieldLabel, FileSurface, ItemId, NamesUnknowable,
     OpaqueRegion, OpenOpacity, OpenTrace, ProjectFile, ProjectItems, ProjectSurfaces, Resolution,
     ResolutionTrace, ResolvedFile, ResolvedProject, SourceFile, TargetResolution, resolve_file,
