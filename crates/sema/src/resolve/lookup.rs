@@ -4051,7 +4051,7 @@ impl<'a> Resolver<'a> {
                     .collect::<Vec<_>>(),
             )
         {
-            self.record_qualified_item(segments, id);
+            self.record_answered_path(segments, Resolution::Item(id), None);
             return;
         }
         if (!head_is_definite_value || matches!(head_slot, HeadSlot::Evicted))
@@ -4101,7 +4101,7 @@ impl<'a> Resolver<'a> {
             let written_path: Vec<String> = read.iter().map(|t| id_text(t).to_string()).collect();
             let sig_screened = self.sig_screens_reading_of(rooting, &written_path);
 
-            if let Some((value_seg, prefix_segs)) = segments.split_last()
+            if let Some((value_seg, _)) = segments.split_last()
                 && let Some((_, read_prefix)) = read.split_last()
             {
                 let prefix: Vec<String> =
@@ -4137,21 +4137,22 @@ impl<'a> Resolver<'a> {
                     && let found @ (QualifiedMember::Bound(_) | QualifiedMember::Declined) =
                         self.qualified_value_in(&module_path, &id_text(value_seg))
                 {
-                    let whole =
-                        TextRange::new(first.fcs_range().start(), value_seg.fcs_range().end());
                     match found {
-                        QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
-                        _ => self.defer_with_cause(
-                            whole,
-                            segments,
-                            DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
-                        ),
-                    }
-                    for seg in prefix_segs {
-                        self.record(
-                            seg.fcs_range(),
-                            Resolution::Deferred(DeferredReason::QualifiedAccess),
-                        );
+                        QualifiedMember::Bound(id) => {
+                            self.record_answered_path(segments, Resolution::Item(id), None);
+                        }
+                        _ => {
+                            let whole = TextRange::new(
+                                first.fcs_range().start(),
+                                value_seg.fcs_range().end(),
+                            );
+                            self.defer_with_cause(
+                                whole,
+                                segments,
+                                DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
+                            );
+                            self.record_qualifiers_deferred(segments);
+                        }
                     }
                     return;
                 }
@@ -4174,20 +4175,20 @@ impl<'a> Resolver<'a> {
                 && let found @ (QualifiedMember::Bound(_) | QualifiedMember::Declined) =
                     self.earlier_file_qualified_member(&written_path)
             {
-                let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
                 match found {
-                    QualifiedMember::Bound(id) => self.record(whole, Resolution::Item(id)),
-                    _ => self.defer_with_cause(
-                        whole,
-                        segments,
-                        DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
-                    ),
-                }
-                for seg in segments.iter().take(segments.len() - 1) {
-                    self.record(
-                        seg.fcs_range(),
-                        Resolution::Deferred(DeferredReason::QualifiedAccess),
-                    );
+                    QualifiedMember::Bound(id) => {
+                        self.record_answered_path(segments, Resolution::Item(id), None);
+                    }
+                    _ => {
+                        let whole =
+                            TextRange::new(first.fcs_range().start(), last.fcs_range().end());
+                        self.defer_with_cause(
+                            whole,
+                            segments,
+                            DeclineSite::pre_walk(DeclineCause::QualifiedNameDeclaredTwice),
+                        );
+                        self.record_qualifiers_deferred(segments);
+                    }
                 }
                 return;
             }
@@ -4243,17 +4244,7 @@ impl<'a> Resolver<'a> {
                     }
                     return;
                 };
-                let whole = TextRange::new(
-                    first.fcs_range().start(),
-                    segments.last().expect("non-empty path").fcs_range().end(),
-                );
-                self.record(whole, Resolution::Item(id));
-                for seg in segments.iter().take(segments.len() - 1) {
-                    self.record(
-                        seg.fcs_range(),
-                        Resolution::Deferred(DeferredReason::QualifiedAccess),
-                    );
-                }
+                self.record_answered_path(segments, Resolution::Item(id), None);
                 return;
             }
 
@@ -5922,22 +5913,10 @@ impl<'a> Resolver<'a> {
     ) -> bool {
         match self.classify_same_file_module_qualified_case(segments, in_pattern) {
             SameFileQualified::Emit { type_id, case_res } => {
-                let [qualifier @ .., type_seg, case_seg] = segments else {
+                if segments.len() < 3 {
                     return false;
-                };
-                let Some(head_seg) = qualifier.first() else {
-                    return false;
-                };
-                let whole =
-                    TextRange::new(head_seg.fcs_range().start(), case_seg.fcs_range().end());
-                self.record(whole, case_res);
-                self.record(type_seg.fcs_range(), Resolution::Local(type_id));
-                for seg in qualifier {
-                    self.record(
-                        seg.fcs_range(),
-                        Resolution::Deferred(DeferredReason::QualifiedAccess),
-                    );
                 }
+                self.record_answered_path(segments, case_res, Some(Resolution::Local(type_id)));
                 true
             }
             SameFileQualified::DeferStop => {
@@ -5990,7 +5969,7 @@ impl<'a> Resolver<'a> {
             if matches!(split_root(segs), Ok((Rooting::Relative, _))) {
                 let written: Vec<String> = segs.iter().map(|t| id_text(t).to_string()).collect();
                 if let Some(id) = self.type_qualified_case_past_project_opens(&written) {
-                    self.record_qualified_item(segs, id);
+                    self.record_answered_path(segs, Resolution::Item(id), None);
                     return false;
                 }
             }
@@ -6139,20 +6118,7 @@ impl<'a> Resolver<'a> {
             };
             let nothing_bound = winner.is_none();
             match winner {
-                Some(Ok(id)) => {
-                    let (first, last) = (
-                        segs.first().expect("non-empty"),
-                        segs.last().expect("non-empty"),
-                    );
-                    let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
-                    self.record(whole, Resolution::Item(id));
-                    for seg in &segs[..segs.len() - 1] {
-                        self.record(
-                            seg.fcs_range(),
-                            Resolution::Deferred(DeferredReason::QualifiedAccess),
-                        );
-                    }
-                }
+                Some(Ok(id)) => self.record_answered_path(segs, Resolution::Item(id), None),
                 Some(Err(asm)) => {
                     for (range, res) in asm {
                         self.record(range, res);
@@ -6434,15 +6400,36 @@ impl<'a> Resolver<'a> {
         .then_some(id)
     }
 
-    /// Record `id` as the reading of the whole dotted path `segments`, its
-    /// qualifier segments deferred (no module- or type-as-def model).
-    fn record_qualified_item(&mut self, segments: &[SyntaxToken], id: ItemId) {
+    /// Record `answer` as the reading of the whole dotted path `segments`,
+    /// the one place a path that commits to a project item is recorded.
+    /// `owner`, when given, is the answer at the segment before the last (the
+    /// type of a `Mod.Type.Case`); every other qualifier segment is recorded
+    /// by [`Self::record_qualifiers_deferred`].
+    fn record_answered_path(
+        &mut self,
+        segments: &[SyntaxToken],
+        answer: Resolution,
+        owner: Option<Resolution>,
+    ) {
         let (Some(first), Some(last)) = (segments.first(), segments.last()) else {
             return;
         };
         let whole = TextRange::new(first.fcs_range().start(), last.fcs_range().end());
-        self.record(whole, Resolution::Item(id));
-        for seg in &segments[..segments.len() - 1] {
+        self.record(whole, answer);
+        match (owner, segments) {
+            (Some(owner), [up_to_owner @ .., _]) => {
+                let owner_seg = up_to_owner.last().expect("an owner has a segment");
+                self.record(owner_seg.fcs_range(), owner);
+                self.record_qualifiers_deferred(up_to_owner);
+            }
+            _ => self.record_qualifiers_deferred(segments),
+        }
+    }
+
+    /// Record each segment of `segments` but its last as deferred: the
+    /// qualifiers of a dotted path, which no answer reaches.
+    fn record_qualifiers_deferred(&mut self, segments: &[SyntaxToken]) {
+        for seg in segments.iter().take(segments.len().saturating_sub(1)) {
             self.record(
                 seg.fcs_range(),
                 Resolution::Deferred(DeferredReason::QualifiedAccess),
@@ -6587,9 +6574,11 @@ impl<'a> Resolver<'a> {
         type_id: DefId,
         case_res: Resolution,
     ) {
-        self.record(type_seg.fcs_range(), Resolution::Local(type_id));
-        let whole = TextRange::new(type_seg.fcs_range().start(), case_seg.fcs_range().end());
-        self.record(whole, case_res);
+        self.record_answered_path(
+            &[type_seg.clone(), case_seg.clone()],
+            case_res,
+            Some(Resolution::Local(type_id)),
+        );
     }
 
     /// The in-file definition range behind a value-frame resolution: where a
