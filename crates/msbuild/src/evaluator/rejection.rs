@@ -2470,13 +2470,14 @@ fn property_read_forms_no_item_list(state: &State<'_>, name: &str) -> bool {
 
 /// Whether `text`, a metadatum's value, lies in the closed grammar of
 /// metadata text MSBuild evaluates without throwing: literal text holding no
-/// `@` and no `%(`, property references `$(Name)` whose read
+/// `@` and no other `%(`, property references `$(Name)` whose read
 /// `property_is_inert` passes, and, in an item's metadatum (`of`), plain
 /// item-list references `@(Type)` and `@(Type, 'sep')` (a name of ASCII
 /// letters, digits, `_` and `-`, not starting with a digit or `-`; a
 /// separator of literal text, quoted with `'`, holding no `$`, `%`, `@` or
-/// quote, after a comma and at most one space), concatenated. A metadata
-/// reference, a transform or an item function, a property function, any other
+/// quote, after a comma and at most one space), and, in an item definition's,
+/// `%(Identity)`, `%(Filename)` and `%(Extension)`, concatenated. Any other
+/// metadata reference, a transform or an item function, a property function, any other
 /// spacing or separator, and a `$(` or `@(` the grammar does not close are
 /// outside it, and so is any item list in an item definition's metadatum,
 /// which MSBuild refuses however it is spelt (`&#64;(I)` too).
@@ -2488,8 +2489,18 @@ fn property_read_forms_no_item_list(state: &State<'_>, name: &str) -> bool {
 /// value may form an item list, which is what `property_is_inert` is asked.
 /// With every `@` the text's own lists', whose names and separators no
 /// expansion touches, the item lists MSBuild expands are those lists.
+///
+/// A definition has no item to read a name off. MSBuild leaves its
+/// `%(Filename)` as text while it expands the rest, and expands it for each item
+/// that reads the metadatum, nothing after it, so it forms no expression
+/// (`$%(Filename)(P[9])` is text) and the item's name, whatever it is, is never
+/// expanded. The other modifiers computed from a path may throw on one, so stay
+/// outside. A definition's reference to a custom metadatum is expanded there
+/// and then, as an item's is (`<A>$</A><M>%(A)(P[9])</M>` throws).
 /// `the_metadata_grid_declines_exactly_outside_the_no_throw_grammar` grades
-/// every production and every form outside it against each SDK's MSBuild, and
+/// every production and every form outside it against each SDK's MSBuild,
+/// `an_item_s_name_never_makes_a_definition_s_metadatum_throw` a definition's
+/// references on items of every hostile name, and
 /// `property_values_never_make_the_grammar_throw` the reads of every hostile
 /// property value.
 fn metadata_cannot_throw(
@@ -2503,7 +2514,10 @@ fn metadata_cannot_throw(
         let opens = bytes.get(at + 1) == Some(&b'(');
         match byte {
             b'@' if !opens || of == MetadataOf::Definition => return false,
-            b'%' if opens => return false,
+            b'%' if opens => match own_name_reference(&text[at..]) {
+                Some(len) if of == MetadataOf::Definition => at += len,
+                _ => return false,
+            },
             b'$' | b'@' if opens => {
                 let rest = &bytes[at + 2..];
                 let len = rest
@@ -2532,6 +2546,16 @@ fn metadata_cannot_throw(
         }
     }
     true
+}
+
+/// The length of the reference `text` starts with, where it is an unqualified,
+/// unpadded one to a part of the item's own name ([`metadata_cannot_throw`]).
+fn own_name_reference(text: &str) -> Option<usize> {
+    let name = text.strip_prefix("%(")?.split_once(')')?.0;
+    ["Identity", "Filename", "Extension"]
+        .iter()
+        .any(|own| own.eq_ignore_ascii_case(name))
+        .then_some("%(".len() + name.len() + ")".len())
 }
 
 /// The length of a plain item list's separator and its closing quote, after

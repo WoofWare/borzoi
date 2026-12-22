@@ -72,6 +72,8 @@ use std::path::{Path, PathBuf};
 use crate::common::compile_order;
 
 use borzoi_msbuild::RejectionCertainty;
+use borzoi_msbuild::test_support::escape;
+use borzoi_oracle_harness::hostile;
 use compile_order::{
     Boundary, Commits, Cond, Expect, FILES, Fixture, Graded, Group, IncludeSpec, ItemDecl,
     ItemType, ORDERS, OrderMeta, OrderValue, PROP_NAMES, PropValue, PropWrite, SdkOracle, Spelling,
@@ -1053,6 +1055,20 @@ struct MetadataText {
     read_in_attributes: bool,
 }
 
+/// The texts of [`METADATA_TEXTS`] that lie in the grammar in an item
+/// definition's metadatum alone: an unqualified reference to a modifier that is
+/// a part of the item's own name. MSBuild keeps one there as text while it
+/// expands the definition, and reads it off each item later, so it completes no
+/// expression with the text around it.
+const DEFINITION_ONLY_TEXTS: &[&str] = &[
+    "%(Identity)",
+    "%(Filename)",
+    "%(Extension)",
+    "a%(Filename)$(Plain)b",
+    "$(Plain)\\%(filename).ilc.rsp",
+    "$%(Filename)(Plain[9])",
+];
+
 /// The properties [`METADATA_TEXTS`] read: `Plain`, certain; `Flip`, which
 /// the walk is not certain of ([`Group::Flip`]); `Refused`, which it does
 /// not evaluate.
@@ -1206,6 +1222,20 @@ const METADATA_TEXTS: &[MetadataText] = &[
     },
     MetadataText {
         text: "a%(Filename)$(Plain)b",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$(Plain)\\%(filename).ilc.rsp",
+        in_grammar: false,
+        throws: false,
+        malformed: false,
+        read_in_attributes: true,
+    },
+    MetadataText {
+        text: "$%(Filename)(Plain[9])",
         in_grammar: false,
         throws: false,
         malformed: false,
@@ -1495,7 +1525,8 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             sdk_targets: Vec::new(),
                         }
                     };
-                    let in_grammar = meta.in_grammar
+                    let in_definition = index == 3 && DEFINITION_ONLY_TEXTS.contains(&meta.text);
+                    let in_grammar = (meta.in_grammar || in_definition)
                         && (meta.read_in_attributes || !ATTRIBUTE_PLACEMENTS.contains(&index))
                         && !definition_reads_a_list
                         && index != NAMESPACE_PLACEMENT
@@ -1781,6 +1812,79 @@ fn a_metadata_read_may_complete_a_property_expression() {
             "SDK {version}'s walk does not withdraw the project"
         );
     }
+}
+
+/// An item definition's metadatum naming the item it is read off
+/// ([`DEFINITION_ONLY_TEXTS`]'s references) makes no SDK's MSBuild throw,
+/// whatever the item is called: each hostile file name as an identity spelt
+/// with escapes and as written, under every text below, evaluates wherever the
+/// project with a literal in the metadatum's place does, and the walk
+/// withdraws neither.
+#[test]
+fn an_item_s_name_never_makes_a_definition_s_metadatum_throw() {
+    const TEXTS: &[&str] = &[
+        "%(Identity)",
+        "%(Filename)",
+        "%(Extension)",
+        "$(Plain)\\%(Filename)$(Plain)",
+        "$%(Filename)(Plain[9])",
+        "$%(Identity)(Plain[9])",
+        "%(Extension)%(Filename)",
+    ];
+    let project = |identity: &str, text: &str| {
+        let identity = identity
+            .replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('"', "&quot;");
+        project_fixture(&format!(
+            "{METADATA_PROPERTIES}\n  </ItemGroup>\n  <ItemDefinitionGroup><Other><Meta>{text}</Meta></Other></ItemDefinitionGroup>\n  <ItemGroup>\n    <Other Include=\"{identity}\" />"
+        ))
+    };
+    let mut names: Vec<String> = hostile::name::as_text("Stem", ".fs")
+        .into_iter()
+        .map(|entry| entry.value)
+        // XML holds no control character but these three.
+        .filter(|name| !name.contains(|c: char| c.is_control() && !matches!(c, '\t' | '\n' | '\r')))
+        .collect();
+    names.extend(names.clone().iter().map(|name| escape(name)));
+    // A name that would complete an expression with the text around it, as
+    // written and across the two parts of it, and one holding a NUL.
+    names.extend(["(Plain[9]).$", "b$.fs", "%24(Plain[9]).fs", "abc%00def.fs"].map(str::to_owned));
+    names.sort();
+    names.dedup();
+    let mut evaluated = 0;
+    let mut failures = Vec::new();
+    for name in &names {
+        let literal = msbuild_rejects(&project(name, "literal"));
+        for text in TEXTS {
+            for ((version, without, plain), (_, with, ours)) in
+                literal.iter().zip(msbuild_rejects(&project(name, text)))
+            {
+                // A name MSBuild or the walk stops on by itself says nothing
+                // of the metadatum.
+                if without.is_some() || plain.is_some() {
+                    continue;
+                }
+                evaluated += 1;
+                if with.is_some() || ours.is_some() {
+                    failures.push(format!(
+                        "SDK {version}, {text:?} of {name:?}: MSBuild {with:?}, the walk {ours:?}"
+                    ));
+                }
+            }
+        }
+    }
+    eprintln!(
+        "definition name metadata: {evaluated} evaluated, {} names",
+        names.len()
+    );
+    assert!(
+        failures.is_empty(),
+        "{} failures:\n{}",
+        failures.len(),
+        failures[..failures.len().min(20)].join("\n")
+    );
+    assert!(evaluated >= 500, "too few names evaluate: {evaluated}");
 }
 
 /// The spellings a Compile `Update` declines on (`item_spec`'s
