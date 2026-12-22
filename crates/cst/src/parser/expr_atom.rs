@@ -775,15 +775,22 @@ impl<'src> Parser<'src> {
     /// `in` is a real *filtered* `Raw(In)` token, so it is consumed with
     /// `bump_into` (advancing both cursors) — otherwise the filtered cursor would
     /// stall on it and the body parse would see `in` instead of the body.
-    fn close_binder_binding(&mut self) {
+    ///
+    /// Returns whether the binding was terminated: by an `in` (filtered or
+    /// swallowed) or by the binder's `Virtual::DeclEnd`. FCS's grammar has no
+    /// production for a binding followed directly by its body
+    /// (`hardwhiteLetBindings` is closed by `IN` or `ODECLEND`), so an
+    /// unterminated binding with a body after it is a parse error there.
+    fn close_binder_binding(&mut self) -> bool {
         self.eat_zero_width_virtual(Virtual::BlockEnd);
         if matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::In)), _))) {
             self.bump_into(SyntaxKind::IN_TOK);
             self.eat_zero_width_virtual(Virtual::DeclEnd);
-            return;
+            return true;
         }
-        self.claim_swallowed_in();
-        self.eat_zero_width_virtual(Virtual::DeclEnd);
+        let swallowed_in = self.claim_swallowed_in();
+        let decl_end = self.eat_zero_width_virtual(Virtual::DeclEnd);
+        swallowed_in || decl_end
     }
 
     /// If a LexFilter-swallowed `in` — a raw `Token::In` behind a binding's
@@ -1354,10 +1361,10 @@ impl<'src> Parser<'src> {
     /// A *non-block* `let … in` — one that is a mid-expression operand (an infix
     /// RHS `a && let x = e in b`, a tuple element, a `lazy`/`assert`/`fixed`
     /// operand) — surfaces instead as a *raw* `Token::Let` with an explicit
-    /// `Raw(In)` (or, the offside-body form, the body directly after the
-    /// binding-RHS `BlockEnd`). Both forms share everything below: the binding's
+    /// `Raw(In)`. Both forms share everything below: the binding's
     /// RHS still gets a `BlockBegin…BlockEnd` block, [`Self::close_binder_binding`]
-    /// claims the explicit `in` (and tolerates its absence), and the body goes
+    /// claims the explicit `in`, a body with no terminator before it is
+    /// reported as an error, and the body goes
     /// through [`Self::parse_bare_seq_body`]. Only the head-keyword emission
     /// differs — a virtual needs [`Self::emit_let_keyword`]'s raw-realignment, a
     /// raw keyword is a plain `bump_into`. (Only the block form reaches here with
@@ -1376,12 +1383,35 @@ impl<'src> Parser<'src> {
         // Close the final binding (RHS `BlockEnd` + optional `in` + `DeclEnd`),
         // then the body-separator `BlockSep` (offside form only — the
         // explicit-`in` form has none), then the body.
-        self.close_binder_binding();
+        //
+        // A body with neither an `in` nor the lex filter's `ODECLEND` before
+        // it is FCS's FS0010 at the body's first token (#951: a body line
+        // right of the `let`, or a `let` as a tuple element after a comma),
+        // whether or not a `BlockSep` of the block around the `let` comes
+        // first. The message asks only for an `in`: a `let` that is an operand
+        // needs one whatever the body's column.
+        // We keep the body either way, so the error is an in-place one
+        // (`Self::in_place_recoveries`). A `let` that the enclosing `)` or `}`
+        // closes has no body: the lex filter swallows the closer, so `peek`
+        // sees the token past it.
+        let terminated = self.close_binder_binding();
+        let closed = self.at_swallowed_seq_closer();
         if matches!(
             self.peek(),
             Some((Ok(FilteredToken::Virtual(Virtual::BlockSep)), _))
         ) {
             self.bump_into(SyntaxKind::ERROR);
+        }
+        if !terminated && !closed && self.peek_is_expr_start() {
+            let span = self
+                .peek()
+                .map(|(_, s)| s.clone())
+                .unwrap_or_else(|| self.source.len()..self.source.len());
+            self.push_in_place_recovery_error(ParseError {
+                message: "expected `in` between this body and the `let` or `use` before it"
+                    .to_string(),
+                span,
+            });
         }
         self.parse_bare_seq_body("expected expression after `let` binding");
 
