@@ -3283,3 +3283,234 @@ fn signed_cons_field_number_is_not_a_field_get() {
         assert_lossless(source, &parse);
     }
 }
+
+/// #951: an expression `let` whose body line is right of the `let` gets no
+/// `ODECLEND` from the lex filter, so FCS's parser sees the body straight
+/// after the binding with no `in`: FS0010 at the `x` (and FS3118 at the
+/// `let`). We report an error at the body's first token and keep the tree
+/// FCS recovers.
+#[test]
+fn let_body_right_of_its_let_is_an_error_with_the_same_tree() {
+    let source = "let a = (f (e) (let x = 1\n                 x))\n";
+    let parse = parse(source);
+    let x = source.rfind('x').unwrap();
+    assert_eq!(
+        parse
+            .errors
+            .iter()
+            .map(|e| e.span.clone())
+            .collect::<Vec<_>>(),
+        vec![x..x + 1],
+        "errors: {:?}",
+        parse.errors
+    );
+    let expected = "\
+IMPL_FILE@0..47
+  MODULE_OR_NAMESPACE@0..47
+    LET_DECL@0..47
+      LET_TOK@0..3 \"let\"
+      BINDING@3..47
+        NAMED_PAT@3..5
+          WHITESPACE@3..4 \" \"
+          IDENT_TOK@4..5 \"a\"
+        WHITESPACE@5..6 \" \"
+        EQUALS_TOK@6..7 \"=\"
+        WHITESPACE@7..8 \" \"
+        ERROR@8..8 \"\"
+        PAREN_EXPR@8..46
+          LPAREN_TOK@8..9 \"(\"
+          APP_EXPR@9..45
+            APP_EXPR@9..14
+              IDENT_EXPR@9..10
+                IDENT_TOK@9..10 \"f\"
+              PAREN_EXPR@10..14
+                WHITESPACE@10..11 \" \"
+                LPAREN_TOK@11..12 \"(\"
+                IDENT_EXPR@12..13
+                  IDENT_TOK@12..13 \"e\"
+                RPAREN_TOK@13..14 \")\"
+            PAREN_EXPR@14..45
+              WHITESPACE@14..15 \" \"
+              LPAREN_TOK@15..16 \"(\"
+              LET_OR_USE_EXPR@16..44
+                LET_TOK@16..19 \"let\"
+                BINDING@19..25
+                  NAMED_PAT@19..21
+                    WHITESPACE@19..20 \" \"
+                    IDENT_TOK@20..21 \"x\"
+                  WHITESPACE@21..22 \" \"
+                  EQUALS_TOK@22..23 \"=\"
+                  WHITESPACE@23..24 \" \"
+                  ERROR@24..24 \"\"
+                  CONST_EXPR@24..25
+                    INT32_LIT@24..25 \"1\"
+                ERROR@25..25 \"\"
+                IDENT_EXPR@25..44
+                  NEWLINE@25..26 \"\\n\"
+                  WHITESPACE@26..43 \"                 \"
+                  IDENT_TOK@43..44 \"x\"
+              RPAREN_TOK@44..45 \")\"
+          RPAREN_TOK@45..46 \")\"
+        NEWLINE@46..47 \"\\n\"
+        ERROR@47..47 \"\"
+    ERROR@47..47 \"\"
+    ERROR@47..47 \"\"
+";
+    assert_eq!(debug_tree(&parse.root), expected);
+    assert_lossless(source, &parse);
+}
+
+/// A `let` operand with no body, closed by the `)` or `}` around it, has no
+/// body to be missing an `in` before: the lex filter swallows the closer, so
+/// the next filtered token is the outer application's `y`, which is not the
+/// `let`'s body. The error is at the closer, as FCS's FS0010 is, not at the
+/// `y`.
+#[test]
+fn a_bodyless_let_operand_reports_nothing_past_its_closer() {
+    for (source, closer) in [
+        ("let a = f (e, let x = 1) y\n", ')'),
+        ("let a = f { e, let x = 1 } y\n", '}'),
+    ] {
+        let parse = parse(source);
+        let at = source.find(closer).unwrap();
+        assert!(
+            parse.errors.iter().any(|e| e.span == (at..at + 1)),
+            "{source:?}: no error at the closer: {:?}",
+            parse.errors
+        );
+        let y = source.rfind('y').unwrap();
+        assert!(
+            parse.errors.iter().all(|e| e.span != (y..y + 1)),
+            "{source:?}: an error at the `y`: {:?}",
+            parse.errors
+        );
+        assert_lossless(source, &parse);
+    }
+}
+
+/// #951: a `let` as a tuple element after a comma, its body on the next
+/// line: FCS's FS0010 "Expected 'in'" at the body. FCS drops the `let` from
+/// the tuple; we keep it, with its body.
+#[test]
+fn let_tuple_element_with_a_next_line_body_is_an_error() {
+    let source = "let a = e, let x = 1\n           x\n";
+    let parse = parse(source);
+    let x = source.rfind('x').unwrap();
+    assert_eq!(
+        parse
+            .errors
+            .iter()
+            .map(|e| e.span.clone())
+            .collect::<Vec<_>>(),
+        vec![x..x + 1],
+        "errors: {:?}",
+        parse.errors
+    );
+    let expected = "\
+IMPL_FILE@0..34
+  MODULE_OR_NAMESPACE@0..34
+    LET_DECL@0..33
+      LET_TOK@0..3 \"let\"
+      BINDING@3..33
+        NAMED_PAT@3..5
+          WHITESPACE@3..4 \" \"
+          IDENT_TOK@4..5 \"a\"
+        WHITESPACE@5..6 \" \"
+        EQUALS_TOK@6..7 \"=\"
+        WHITESPACE@7..8 \" \"
+        ERROR@8..8 \"\"
+        TUPLE_EXPR@8..33
+          IDENT_EXPR@8..9
+            IDENT_TOK@8..9 \"e\"
+          COMMA_TOK@9..10 \",\"
+          LET_OR_USE_EXPR@10..33
+            WHITESPACE@10..11 \" \"
+            LET_TOK@11..14 \"let\"
+            BINDING@14..20
+              NAMED_PAT@14..16
+                WHITESPACE@14..15 \" \"
+                IDENT_TOK@15..16 \"x\"
+              WHITESPACE@16..17 \" \"
+              EQUALS_TOK@17..18 \"=\"
+              WHITESPACE@18..19 \" \"
+              ERROR@19..19 \"\"
+              CONST_EXPR@19..20
+                INT32_LIT@19..20 \"1\"
+            ERROR@20..20 \"\"
+            IDENT_EXPR@20..33
+              NEWLINE@20..21 \"\\n\"
+              WHITESPACE@21..32 \"           \"
+              IDENT_TOK@32..33 \"x\"
+    NEWLINE@33..34 \"\\n\"
+    ERROR@34..34 \"\"
+    ERROR@34..34 \"\"
+";
+    assert_eq!(debug_tree(&parse.root), expected);
+    assert_lossless(source, &parse);
+}
+
+/// A block `let` in an infix right-hand side whose body is at the `let`'s
+/// column gets its `ODECLEND`, so it stays accepted, as FCS accepts it
+/// (`diff_ast_infix_rhs_let_offside_body`).
+#[test]
+fn let_body_at_its_let_column_in_an_infix_rhs_stays_accepted() {
+    let source = "let f a x =\n    a &&\n    let y = x\n    y\n";
+    let parse = parse(source);
+    assert!(parse.errors.is_empty(), "errors: {:?}", parse.errors);
+    let expected = "\
+IMPL_FILE@0..41
+  MODULE_OR_NAMESPACE@0..41
+    LET_DECL@0..40
+      LET_TOK@0..3 \"let\"
+      BINDING@3..40
+        LONG_IDENT_PAT@3..9
+          LONG_IDENT@3..5
+            WHITESPACE@3..4 \" \"
+            IDENT_TOK@4..5 \"f\"
+          NAMED_PAT@5..7
+            WHITESPACE@5..6 \" \"
+            IDENT_TOK@6..7 \"a\"
+          NAMED_PAT@7..9
+            WHITESPACE@7..8 \" \"
+            IDENT_TOK@8..9 \"x\"
+        WHITESPACE@9..10 \" \"
+        EQUALS_TOK@10..11 \"=\"
+        NEWLINE@11..12 \"\\n\"
+        WHITESPACE@12..16 \"    \"
+        ERROR@16..16 \"\"
+        APP_EXPR@16..40
+          INFIX_APP_EXPR@16..20
+            IDENT_EXPR@16..17
+              IDENT_TOK@16..17 \"a\"
+            LONG_IDENT_EXPR@17..20
+              LONG_IDENT@17..20
+                WHITESPACE@17..18 \" \"
+                IDENT_TOK@18..20 \"&&\"
+          LET_OR_USE_EXPR@20..40
+            NEWLINE@20..21 \"\\n\"
+            WHITESPACE@21..25 \"    \"
+            LET_TOK@25..28 \"let\"
+            BINDING@28..34
+              NAMED_PAT@28..30
+                WHITESPACE@28..29 \" \"
+                IDENT_TOK@29..30 \"y\"
+              WHITESPACE@30..31 \" \"
+              EQUALS_TOK@31..32 \"=\"
+              WHITESPACE@32..33 \" \"
+              ERROR@33..33 \"\"
+              IDENT_EXPR@33..34
+                IDENT_TOK@33..34 \"x\"
+            ERROR@34..34 \"\"
+            ERROR@34..34 \"\"
+            NEWLINE@34..35 \"\\n\"
+            WHITESPACE@35..39 \"    \"
+            ERROR@39..39 \"\"
+            IDENT_EXPR@39..40
+              IDENT_TOK@39..40 \"y\"
+    NEWLINE@40..41 \"\\n\"
+    ERROR@41..41 \"\"
+    ERROR@41..41 \"\"
+";
+    assert_eq!(debug_tree(&parse.root), expected);
+    assert_lossless(source, &parse);
+}
