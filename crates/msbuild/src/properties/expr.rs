@@ -619,7 +619,10 @@ pub(super) fn evaluate(
     // — and this used to be a wholesale decline of any escape-bearing expression.
     let expr = parse(inner).ok_or(Unsupported)?;
     let mut issues = Vec::new();
-    let value = eval(&expr, props, fs_observer, &mut issues, 0)?;
+    let value = match PathCall::of(&expr) {
+        Some(call) => call.evaluate(props)?,
+        None => eval(&expr, props, fs_observer, &mut issues, 0)?,
+    };
     // A `Char` (from a string indexer) is the one result MSBuild hands back
     // *raw*; every other result is already escaped (a re-escaped function return,
     // a spliced property value, or an escape-neutral number/version render), so
@@ -1027,24 +1030,6 @@ fn eval_static(
             file_name_without_extension(&s)
                 .map(str_result)
                 .ok_or(Unsupported)
-        }
-        "System.IO.Path"
-            if member_name.eq_ignore_ascii_case("GetFileName")
-                || member_name.eq_ignore_ascii_case("GetDirectoryName") =>
-        {
-            let [arg] = args else { return Err(Unsupported) };
-            if !is_path_operand(arg) {
-                return Err(Unsupported);
-            }
-            let s = eval_string_arg(arg, props, issues, depth)?;
-            let (directory, name) = split_absolute_path(&s).ok_or(Unsupported)?;
-            Ok(str_result(
-                if member_name.eq_ignore_ascii_case("GetFileName") {
-                    name
-                } else {
-                    directory
-                },
-            ))
         }
         "System.IO.Path" if member_name.eq_ignore_ascii_case("IsPathRooted") => {
             let [arg] = args else { return Err(Unsupported) };
@@ -1460,33 +1445,80 @@ fn version_lt(a: &[i64], b: &[i64]) -> bool {
     false
 }
 
-/// The one `$(…)` that `arg` is, parsed, or `None` for any other argument.
-fn lone_expression(arg: &str) -> Option<Expr<'_>> {
-    let after = arg.trim().strip_prefix("$(")?;
-    let close = find_close(after)?;
-    after[close + 1..]
-        .is_empty()
-        .then(|| parse(&after[..close]))?
+/// `[System.IO.Path]::GetDirectoryName` or `GetFileName`.
+#[derive(Clone, Copy)]
+enum PathPart {
+    Directory,
+    File,
 }
 
-/// Whether `arg` is an operand [`split_absolute_path`]'s two functions take:
-/// `$(Name)`, or one of the two calls on a `$(Name)`, as the packages write
-/// it. Any other expression declines, since the functions would read whatever
-/// it commits to as a path.
-fn is_path_operand(arg: &str) -> bool {
-    let is_property = |arg: &str| {
-        lone_expression(arg)
-            .is_some_and(|expr| matches!(expr.root, Root::Property(_)) && expr.links.is_empty())
-    };
-    is_property(arg)
-        || lone_expression(arg).is_some_and(|expr| {
-            expr.links.is_empty()
-                && matches!(expr.root, Root::Static { type_name, member }
-                    if type_name.eq_ignore_ascii_case("System.IO.Path")
-                        && (member.name.eq_ignore_ascii_case("GetFileName")
-                            || member.name.eq_ignore_ascii_case("GetDirectoryName"))
-                        && matches!(member.args.as_deref(), Some([inner]) if is_property(inner)))
-        })
+/// A whole `$(…)` that takes a part of a property's path: `outer` of `$(name)`,
+/// or of `inner` of it. The one shape the two functions are evaluated in, which
+/// is the one the packages write. Nothing is chained on the result and no
+/// other function takes or gives it, so no gap of another function's reaches
+/// a value these two commit, nor one of theirs another's.
+struct PathCall<'a> {
+    outer: PathPart,
+    inner: Option<PathPart>,
+    name: &'a str,
+}
+
+impl<'a> PathCall<'a> {
+    fn of(expr: &Expr<'a>) -> Option<PathCall<'a>> {
+        let (outer, operand) = PathCall::part(expr)?;
+        let (inner, property) = match PathCall::part(&operand) {
+            Some((inner, property)) => (Some(inner), property),
+            None => (None, operand),
+        };
+        match property {
+            Expr {
+                root: Root::Property(name),
+                links,
+            } if links.is_empty() => Some(PathCall { outer, inner, name }),
+            _ => None,
+        }
+    }
+
+    /// The function `expr` calls and the one `$(…)` it is given, where `expr`
+    /// is a call of either and no more.
+    fn part(expr: &Expr<'a>) -> Option<(PathPart, Expr<'a>)> {
+        let Root::Static { type_name, member } = &expr.root else {
+            return None;
+        };
+        let part = if member.name.eq_ignore_ascii_case("GetDirectoryName") {
+            PathPart::Directory
+        } else if member.name.eq_ignore_ascii_case("GetFileName") {
+            PathPart::File
+        } else {
+            return None;
+        };
+        let Some([operand]) = member.args.as_deref() else {
+            return None;
+        };
+        let after = operand.trim().strip_prefix("$(")?;
+        let close = find_close(after)?;
+        if !type_name.eq_ignore_ascii_case("System.IO.Path")
+            || !expr.links.is_empty()
+            || !after[close + 1..].is_empty()
+        {
+            return None;
+        }
+        Some((part, parse(&after[..close])?))
+    }
+
+    fn evaluate(&self, props: &Reads<'_>) -> Result<Value, Failure> {
+        // An undefined property is empty, which is outside the domain.
+        let path = props.get(self.name).ok_or(Unsupported)?.unescape();
+        let mut path: &str = &path;
+        for part in self.inner.into_iter().chain([self.outer]) {
+            let (directory, name) = split_absolute_path(path).ok_or(Unsupported)?;
+            path = match part {
+                PathPart::Directory => directory,
+                PathPart::File => name,
+            };
+        }
+        Ok(str_result(path))
+    }
 }
 
 /// `[System.IO.Path]::GetDirectoryName` and `GetFileName` of an absolute,

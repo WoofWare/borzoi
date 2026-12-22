@@ -2,9 +2,9 @@
 //! against MSBuild's evaluator, through the `tools/msbuild-condition-oracle`
 //! `expand` and `project` ops, certain-implies-exact.
 //!
-//! The domain the property evaluator commits on is closed: on a Unix host, an
-//! argument that is `$(Name)`, or one of the two calls on a `$(Name)`, and
-//! decodes to an absolute path below the root, holding no `\`, no control
+//! The domain the property evaluator commits on is closed: on a Unix host, a
+//! whole `$(…)` that is one of the two calls on `$(Name)`, or on one of the two
+//! calls on `$(Name)`, where the property decodes to an absolute path below the root, holding no `\`, no control
 //! character, no character above U+FFFF, no empty component but the last (one
 //! trailing slash) and no `.` or `..`. There the two split the path at its last
 //! slash. Every
@@ -22,9 +22,9 @@ use crate::common;
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 
-use borzoi_msbuild::ProjectFile;
 use borzoi_msbuild::observed::host_fs;
 use borzoi_msbuild::test_support::{Issue, PropertyMap, substitute};
+use borzoi_msbuild::{ProjectFile, PropertyRead};
 use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
 use common::Oracle;
 
@@ -116,7 +116,15 @@ const CALLS: &[(&str, Reference)] = &[
         "$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName($([System.IO.Path]::GetDirectoryName($(D)))))))",
         |_| None,
     ),
-    // A string member chained on the result.
+    // A string member chained on the result, and a function given it.
+    (
+        "$([System.IO.Path]::GetDirectoryName($(D)).StartsWith($([MSBuild]::NormalizePath('/dir','\\a'))))",
+        |_| None,
+    ),
+    (
+        "$([MSBuild]::EnsureTrailingSlash($([System.IO.Path]::GetDirectoryName($(D)))))",
+        |_| None,
+    ),
     (
         "$([System.IO.Path]::GetFileName($(D)).TrimStart('\u{1f601}\u{1f200}'))",
         |_| None,
@@ -324,9 +332,11 @@ fn a_package_imports_the_file_of_its_own_framework_folder() {
                 None,
             )
             .unwrap();
-            let ours = match parsed.property("S").untrusted_cause() {
-                Some(_) => None,
-                None => parsed.properties.get("S").cloned(),
+            // An answer that `S` is unset is a claim too, and a wrong one.
+            let ours = match parsed.property("S") {
+                PropertyRead::Value(value) => Some(value.to_string()),
+                PropertyRead::Unset => Some("unset".to_owned()),
+                _ => None,
             };
             let plain = *plain_package && *plain_framework;
             if (ours.is_some() && ours != theirs)
