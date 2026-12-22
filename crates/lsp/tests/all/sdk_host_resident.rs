@@ -372,3 +372,33 @@ fn a_relative_helper_is_run_as_no_server() {
     );
     assert_eq!(resident.spawns(), 0);
 }
+
+/// One ask has one budget, `SERVER_ASK`, which the server and the fresh
+/// helper it falls back to share: for a stand-in whose `/sleep` call sleeps
+/// for 90 s, the server's timer ends the call in its fork, and the fresh
+/// helper, whose call sleeps too, is given only what is left. So the ask
+/// ends with no answer after about 10 s. The bound asserted is the least a
+/// helper given a whole budget of its own could take: the server's
+/// `CALL_BOUND`, then `SERVER_ASK` again.
+#[test]
+fn a_call_that_does_not_return_spends_one_budget_in_all() {
+    use borzoi::sdk_host::{CALL_BOUND, SERVER_ASK};
+    let (_dir, scratch) = scratch();
+    let behaving = behaving(&scratch);
+    let pids = scratch.join("pids");
+    std::fs::create_dir(&pids).unwrap();
+    let mut resident = ResidentHostfxr::new(helper().to_path_buf());
+    let start = std::time::Instant::now();
+    let asked = resident.ask(
+        &hostfxr_path(&behaving),
+        &hostfxr_path(Path::new("/sleep")),
+        &hostfxr_path(&pids),
+    );
+    let took = start.elapsed();
+    assert!(asked.is_err(), "{asked:?}");
+    assert!(
+        took < CALL_BOUND + SERVER_ASK,
+        "the ask took {took:?}, past its budget of {SERVER_ASK:?}"
+    );
+    assert_eq!((resident.spawns(), resident.fallbacks()), (1, 1));
+}
