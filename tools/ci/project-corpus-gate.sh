@@ -196,6 +196,13 @@ for want in "${selected[@]}"; do
   esac
 done
 
+# `project-load` has a corpus of its own, so it needs this one only beside
+# another step.
+needs_corpus=
+for step in "${selected[@]}"; do
+  [ "$step" = project-load ] || needs_corpus=1
+done
+
 # --- local materialisation ---------------------------------------------------
 
 # A process, as `pid start-time`: the start time tells a live owner from an
@@ -316,7 +323,7 @@ wait_for_readers() {
   done
 }
 
-if [ -z "${BORZOI_PROJECT_LIST:-}" ]; then
+if [ -n "$needs_corpus" ] && [ -z "${BORZOI_PROJECT_LIST:-}" ]; then
   # Keyed by the lock protocol: runs that take the lock differently each
   # misread the other's lock, so they must not share a cache. This file lock's
   # cache is `v2`; a gate script that locks with `mkdir` uses the root itself,
@@ -385,8 +392,10 @@ if [ -z "${BORZOI_PROJECT_LIST:-}" ]; then
     esac
   done <"$run_env"
 fi
-: "${BORZOI_PROJECT_LIST:?project-corpus.sh emitted no BORZOI_PROJECT_LIST}"
-: "${RUNNER_TEMP:?must be set alongside BORZOI_PROJECT_LIST}"
+if [ -n "$needs_corpus" ]; then
+  : "${BORZOI_PROJECT_LIST:?project-corpus.sh emitted no BORZOI_PROJECT_LIST}"
+  : "${RUNNER_TEMP:?must be set alongside BORZOI_PROJECT_LIST}"
+fi
 
 # --- the steps ---------------------------------------------------------------
 
