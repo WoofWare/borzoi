@@ -1917,7 +1917,7 @@ enum MetadataOf {
 }
 
 /// Which item types' definitions MSBuild may read the metadata of, over every
-/// group it may evaluate, collected as the property pass meets them and so
+/// group the walk found that it may evaluate, collected as the property pass meets them and so
 /// complete before the item pass judges a definition.
 ///
 /// A definition's metadatum is read through an item of its type, or by another
@@ -1943,14 +1943,17 @@ impl DefinitionReaders {
     /// Record what `group`, an `<ItemDefinitionGroup>`, may read: the types whose
     /// definition holds a `%`, in any attribute or text, that is no reference
     /// to the item's own name. MSBuild has none to give a definition, so such
-    /// a reference reads no metadatum; any other `%` may start one that does,
+    /// a reference in a value reads no metadatum. In a condition it refuses the
+    /// project (MSB4190), so there every `%` counts; and any other `%` may start one that does,
     /// however it is spelt, and so may text the walk cannot read (one with a
     /// CDATA section).
     pub(super) fn note_definition_group(&mut self, group: Node<'_, '_>) {
         for definition in group.children().filter(Node::is_element) {
             let reads = definition.descendants().any(|node| {
-                node.attributes().any(|a| reads_metadata(a.value()))
-                    || node.namespaces().any(|ns| reads_metadata(ns.uri()))
+                node.attributes().any(|a| {
+                    reads_metadata(a.value())
+                        || a.name().eq_ignore_ascii_case("Condition") && a.value().contains('%')
+                }) || node.namespaces().any(|ns| reads_metadata(ns.uri()))
                     || node.is_text()
                         && document::text(node).is_none_or(|text| reads_metadata(&text))
             });
@@ -2817,7 +2820,8 @@ fn judge_item_definition_group(node: Node<'_, '_>, reached: bool, state: &mut St
         else {
             continue;
         };
-        let of = if state.definition_readers.none_of(definition) {
+        // Content the walk did not see may hold a reader.
+        let of = if state.walk_opaque.is_none() && state.definition_readers.none_of(definition) {
             MetadataOf::UnreadDefinition
         } else {
             MetadataOf::Definition

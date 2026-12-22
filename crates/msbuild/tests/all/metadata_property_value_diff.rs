@@ -265,6 +265,40 @@ fn a_definition_nothing_reads_never_throws() {
             }
         }
     }
+    // Two the literal cannot stand beside. A condition of the definition's own
+    // that names the item, which MSBuild refuses whatever the metadatum holds
+    // (MSB4190): the walk withdraws the project where the metadatum is one that
+    // is in the grammar only while nothing reads it.
+    let own_condition = "  </ItemGroup>\n  <PropertyGroup><P>v</P></PropertyGroup>\n  <ItemDefinitionGroup><Other><Meta Condition=\"'%(Filename)' != ''\">%(Filename)</Meta></Other></ItemDefinitionGroup>\n  <ItemGroup>\n    <I Include=\"i\" />";
+    for (version, code, ours) in msbuild_rejects(&project_fixture(own_condition)) {
+        if code.is_none() || ours.is_none() {
+            failures.push(format!(
+                "SDK {version}, a condition naming the item: MSBuild {code:?}, the walk {ours:?}"
+            ));
+        }
+    }
+    // And a reader in a file the walk does not see into, imported under a
+    // condition it cannot decide and MSBuild takes.
+    let hidden = tempfile::TempDir::new().unwrap();
+    let reader = hidden.path().join("reader.props");
+    std::fs::write(
+        &reader,
+        "<Project><ItemGroup><Other Include=\"C\"><R Condition=\"'%(Meta)' == 'x'\">r</R></Other></ItemGroup></Project>",
+    )
+    .unwrap();
+    let import = format!(
+        "<Import Project=\"{}\" Condition=\"'É' == 'é'\" />",
+        reader.display()
+    );
+    for (version, code, ours) in
+        msbuild_rejects(&project("<P>v</P>", "$%(Extension)(P[9])", &import))
+    {
+        if code.is_none() || ours.is_none() {
+            failures.push(format!(
+                "SDK {version}, a reader the walk cannot see: MSBuild {code:?}, the walk {ours:?}"
+            ));
+        }
+    }
     eprintln!(
         "definitions nothing reads: {evaluated:?} evaluated, {} values",
         values.len()
