@@ -632,6 +632,15 @@ impl<'src> Parser<'src> {
             .and_then(|i| raw.token(i))
     }
 
+    /// [`Self::next_non_trivia_raw_after`], paired with the token's span.
+    pub(super) fn next_significant_raw_span_after(
+        &self,
+        byte: usize,
+    ) -> Option<(Token<'src>, Range<usize>)> {
+        let start = self.raw_tokens.count_starting_before(byte);
+        self.significant_raw_from(start, 0)
+    }
+
     /// First non-trivia raw token at-or-after `raw_pos`, paired with its
     /// source span. Same scan as [`Parser::next_non_trivia_raw_at_pos`]
     /// (including the partial-split fallback to filtered peek), but
