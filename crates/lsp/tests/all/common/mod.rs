@@ -1091,6 +1091,76 @@ impl SdkOracle {
         }
     }
 
+    /// The values MSBuild's build evaluation gives `names` in `xml`, written to
+    /// `path` and loaded as that file under `globals`, or `None` when MSBuild
+    /// rejects the project. A name MSBuild never defines reads `""`.
+    pub fn project_properties(
+        &mut self,
+        xml: &str,
+        path: &Path,
+        names: &[&str],
+        globals: &std::collections::HashMap<&str, &str>,
+    ) -> Option<std::collections::HashMap<String, String>> {
+        let value = self.ask(serde_json::json!({
+            "op": "project",
+            "xml": xml,
+            "names": names,
+            "globals": globals,
+            "path": path.to_string_lossy().into_owned(),
+        }))?;
+        Some(
+            names
+                .iter()
+                .map(|name| {
+                    let read = value["values"][*name]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("the project op omits {name}"));
+                    (name.to_string(), read.to_string())
+                })
+                .collect(),
+        )
+    }
+
+    /// The `FullPath` of each `item_type` item MSBuild's evaluation of `xml`
+    /// holds, in order, written to `path` and loaded as that file under
+    /// `globals`, or `None` when MSBuild rejects the project.
+    pub fn items(
+        &mut self,
+        xml: &str,
+        path: &Path,
+        item_type: &str,
+        globals: &std::collections::HashMap<&str, &str>,
+    ) -> Option<Vec<PathBuf>> {
+        let value = self.ask(serde_json::json!({
+            "op": "items",
+            "xml": xml,
+            "itemType": item_type,
+            "globals": globals,
+            "path": path.to_string_lossy().into_owned(),
+        }))?;
+        Some(
+            value["items"]
+                .as_array()
+                .expect("the items op returns a list")
+                .iter()
+                .map(|item| PathBuf::from(item.as_str().expect("an item path")))
+                .collect(),
+        )
+    }
+
+    /// The oracle's response to `request`, or `None` when it reports that
+    /// MSBuild rejects the project. Panics on an oracle error.
+    fn ask(&mut self, request: serde_json::Value) -> Option<serde_json::Value> {
+        let line = serde_json::to_string(&request).expect("serialise request");
+        let response = self.child.request(&line);
+        let value: serde_json::Value =
+            serde_json::from_str(&response).expect("oracle response is JSON");
+        if let Some(err) = value.get("error") {
+            panic!("oracle errored on {line}: {err}");
+        }
+        (value["ok"].as_bool() == Some(true)).then_some(value)
+    }
+
     /// Resolve `sdk_ref` (e.g. `"Foo/1.2.3"`) as the SDK of a stub project
     /// written at `project_path`, returning the `Sdk.props` path MSBuild
     /// resolved it to (via the `_ResolvedSdkProps` marker), or `None` when
