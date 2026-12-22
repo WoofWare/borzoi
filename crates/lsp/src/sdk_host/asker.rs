@@ -14,23 +14,23 @@ use borzoi_msbuild::observed::HostfxrResolved;
 
 use super::{HostfxrAnswer, HostfxrPath, ResultKey};
 
-/// The longest one ask can stall before it gives no answer: the resident
-/// server's deadline ([`super::SERVER_ASK`], past its call's own timer), then
-/// the fresh helper's it falls back to (`HELPER_DEADLINE`). `may_ask`
-/// keeps every path hostfxr opens (the library, and the first `global.json`
-/// on the walk) to regular files immediately before the ask, so what can
-/// stall is a file replaced by a FIFO between that check and hostfxr's
-/// open, which an open waits on; the ask then declines.
+/// The longest one ask can stall before it gives no answer: its budget
+/// ([`super::SERVER_ASK`]), which the resident server's response and the
+/// fresh helper it falls back to share, plus the kill and reap of whichever
+/// child runs when it ends (#1462). `may_ask` keeps every path hostfxr opens
+/// (the library, and the first `global.json` on the walk) to regular files
+/// immediately before the ask, so what can stall is a file replaced by a
+/// FIFO between that check and hostfxr's open, which an open waits on; the
+/// ask then declines.
 ///
 /// No ask waits for another: a [`HostfxrAsker`] is not `Send`, so its
 /// clones, and the accelerator they share, stay on the thread that made it,
 /// which asks one question at a time. The bound is therefore each ask's own.
 #[cfg(unix)]
-pub const ASK_STALL_BOUND: std::time::Duration =
-    super::SERVER_ASK.saturating_add(super::HELPER_DEADLINE);
+pub const ASK_STALL_BOUND: std::time::Duration = super::SERVER_ASK;
 
 #[cfg(unix)]
-const _: () = assert!(ASK_STALL_BOUND.as_secs() == 40);
+const _: () = assert!(ASK_STALL_BOUND.as_secs() == 10);
 
 /// What a path names, following symbolic links, as [`may_ask`] reads it.
 #[cfg(unix)]
@@ -99,10 +99,12 @@ fn named_now(path: &Path) -> Named {
 /// `hostfxr_helper.rs`), with the resident accelerator every clone shares
 /// (`ResidentHostfxr`), and a count of the asks made through it.
 ///
-/// The accelerator returns a server's answer or the fresh helper's, each the
-/// fresh helper's (its module docs), so which clone asks, and whether the
-/// server is warm, changes no answer: two askers compare equal when they
-/// name the same helper.
+/// Every answer the accelerator returns is the fresh helper's (its module
+/// docs), so which clone asks, and whether the server is warm, changes no
+/// answer it gives: two askers compare equal when they name the same helper.
+/// Whether an answer comes at all can depend on both, as a server spawned
+/// cold spends part of the ask's one budget ([`super::SERVER_ASK`]), and
+/// where the budget is spent there is none.
 ///
 /// It is not `Send`, so an ask never waits on another thread's
 /// ([`ASK_STALL_BOUND`]); a thread that needs one makes its own from the
@@ -206,7 +208,8 @@ impl HostfxrAsker {
         self.resident.borrow().spawns()
     }
 
-    /// How many asks the shared accelerator answered with a fresh helper.
+    /// How many asks the shared accelerator put to a fresh helper, answered
+    /// or not.
     #[cfg(unix)]
     pub fn fallbacks(&self) -> usize {
         self.resident.borrow().fallbacks()
