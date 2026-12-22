@@ -1435,7 +1435,7 @@ impl SemanticState {
     ///
     /// A build across whose reads a package's commit marker moved
     /// ([`Workspace::contents_checks`]) is made again with that version held
-    /// uncommitted, its entries in the assembly cache removed. Stops, once
+    /// uncommitted. Stops, once
     /// `watch` sees a notification, before building again. The caller checks
     /// `watch` before the first build.
     #[allow(clippy::too_many_arguments)]
@@ -1514,11 +1514,9 @@ impl SemanticState {
                         "a package version's commit marker moved while its DLLs were read; \
                          building the assembly env again with it held uncommitted"
                     );
-                    // What the build stored of them, or an earlier one did,
-                    // may be of bytes the version no longer holds.
-                    for dll in moved.dlls() {
-                        self.assembly_cache.remove(dll);
-                    }
+                    // What the build stored of them stays in the assembly
+                    // cache: an entry serves only the DLL that still has the
+                    // stamp it was read under.
                     let before = pinned.len();
                     pinned.extend(moved.versions().iter().cloned());
                     assert!(
@@ -5069,13 +5067,11 @@ fn installed_dll_type_defs(
     // this stamp, taken before the cache is asked: the hit is the projection
     // of the DLL at the stamp the cache checks, and a write after this one
     // moves the stamp recorded. It is recorded as that read, with the digest
-    // the entry kept. A miss reads the DLL, and records its own stamp and
-    // digest; the stamp taken here was a `stat` all the same.
-    let stamp = match msbuild_observed::stat(observer, path) {
-        Ok(stamp) if !stamp.racy => stamp,
-        // A racy stamp speaks for the DLL only when it was taken, so no entry
-        // can be found by it: read the DLL.
-        _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
+    // the entry kept. A miss, or a stamp too racy to ask under, reads the DLL,
+    // and records its own stamp and digest; the stamp taken here was a `stat`
+    // all the same.
+    let Ok(stamp) = msbuild_observed::stat(observer, path) else {
+        return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection);
     };
     let mut cause = None;
     let served = cache.get_or_populate(path, stamp, || {

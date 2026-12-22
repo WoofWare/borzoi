@@ -95,7 +95,8 @@ fn version(dlls: usize) -> impl Strategy<Value = Version> {
 }
 
 /// The bytes of a real assembly, a small one: the reference pack's
-/// `System.Buffers.dll`.
+/// `System.Diagnostics.FileVersionInfo.dll`, whose one type is
+/// `FileVersionInfo`.
 pub(super) fn small_assembly() -> Vec<u8> {
     use crate::observed::host_fs::HostPath as _;
     let root = std::env::var_os("DOTNET_ROOT").expect("DOTNET_ROOT unset: run under `nix develop`");
@@ -103,9 +104,13 @@ pub(super) fn small_assembly() -> Vec<u8> {
     let dll = crate::observed::host_fs::read_dir(&packs)
         .unwrap()
         .filter_map(Result::ok)
-        .map(|entry| entry.path().join("ref/net10.0/System.Buffers.dll"))
+        .map(|entry| {
+            entry
+                .path()
+                .join("ref/net10.0/System.Diagnostics.FileVersionInfo.dll")
+        })
         .find(|dll| dll.host_exists())
-        .expect("a net10.0 System.Buffers.dll in an installed ref pack");
+        .expect("a net10.0 System.Diagnostics.FileVersionInfo.dll in an installed ref pack");
     crate::observed::host_fs::read(dll).unwrap()
 }
 
@@ -531,4 +536,47 @@ fn a_marker_put_back_with_its_old_mtime_after_the_reads_is_not_trusted() {
         .map(|(dll, ..)| dll.clone())
         .collect();
     assert_eq!(exempt, expected);
+}
+
+/// A marker shows its version committed only before a time the reads are
+/// known to have begun after: not outside a generation, which has none, and
+/// not where it was written after the generation began, though it has settled
+/// by the time it is asked for.
+#[test]
+fn a_marker_shows_nothing_of_reads_that_began_before_it() {
+    let case = [DLLS_PER_VERSION[0], DLLS_PER_VERSION[1]].map(|dlls| Version {
+        op: MarkerOp::None,
+        at: 0,
+        dlls: vec![DllState::Miss; dlls],
+    });
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let fixture = lay_down(&root, &case, &small_assembly());
+    let settle = || {
+        std::thread::sleep(
+            borzoi_msbuild::observed::STAMP_RACY_WINDOW + std::time::Duration::from_millis(200),
+        );
+    };
+    settle();
+    let project = ProjectId::new(&fixture.nuget.join("../App/App.fsproj"));
+    let mut ws = Workspace::default();
+    let of_first = |ws: &Workspace| {
+        let installed = installed(ws, &project, &fixture, ws.reads_begin(), &HashSet::new());
+        let first = fixture
+            .dlls
+            .iter()
+            .filter(|(dll, v, _)| *v == 0 && installed.dlls().contains(dll.as_os_str()))
+            .count();
+        (first, installed.dlls().len())
+    };
+    assert_eq!(of_first(&ws), (0, 0), "outside a generation");
+    ws.begin_generation(now());
+    assert_eq!(of_first(&ws), (2, READS), "both versions committed before");
+    apply(MarkerOp::Rewrite, &fixture.versions[0]);
+    settle();
+    assert_eq!(of_first(&ws), (0, 1), "the first's marker is written since");
+    ws.end_generation();
+    ws.begin_generation(now());
+    assert_eq!(of_first(&ws), (2, READS), "and before the next generation");
+    ws.end_generation();
 }

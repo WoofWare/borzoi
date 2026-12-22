@@ -912,11 +912,10 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
         assert_eq!(reads.reads.first_stale(), None);
         if cached {
             // The same bytes written again with their modification time put
-            // back (as an extraction that keeps an archive's times does):
-            // the cache keys on size and modification time, so it holds a
-            // projection for them, but the change time is new and the stamp
-            // racy. The DLL is read whatever the cache holds, and its stamp
-            // carries the digest of what was read.
+            // back (as an extraction that keeps an archive's times does): the
+            // change time is new, so no entry carries the DLL's stamp, and the
+            // stamp is racy, so none would be asked for. The DLL is read, and
+            // its stamp carries the digest of what was read.
             let before = host_fs::metadata(&pack_dll).unwrap();
             let mtime = before.modified().unwrap();
             std::fs::write(&pack_dll, &system_runtime).unwrap();
@@ -925,7 +924,7 @@ fn the_env_records_each_dll_stamp_with_or_without_the_cache() {
             assert_eq!(
                 (after.len(), after.modified().unwrap()),
                 (before.len(), mtime),
-                "precondition: the size and modification time the cache keys on are kept"
+                "precondition: the size and modification time are kept"
             );
             let (_, again, again_opens) = run();
             assert_eq!(

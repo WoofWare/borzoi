@@ -845,8 +845,8 @@ pub struct CacheChecks {
 }
 
 /// The DLLs an env build may serve from the assembly cache
-/// ([`Workspace::installed_dlls`]): those inside an installed version whose contents the env's checks will
-/// trust (D3's axiom). Beside them, for each package version a DLL of the
+/// ([`Workspace::installed_dlls`]): those inside an installed version whose
+/// contents the env's checks will trust (D3's axiom). Beside them, for each package version a DLL of the
 /// build lies in, the stamp of its commit marker where that showed the
 /// version committed before the reads began. The checks of what the build
 /// read are made from it ([`Workspace::contents_checks`]), which consumes
@@ -857,8 +857,6 @@ pub struct InstalledDlls {
     /// only the spelling judged is eligible.
     dlls: HashSet<OsString>,
     markers: HashMap<PathBuf, Option<Stamp>>,
-    /// The package version each package's DLL among `dlls` lies in.
-    packaged: Vec<(PathBuf, PathBuf)>,
 }
 
 impl InstalledDlls {
@@ -875,20 +873,11 @@ impl InstalledDlls {
 /// them, from the files or from the assembly cache, can be trusted. The
 /// build is made again with them held uncommitted.
 #[derive(Debug)]
-pub struct MovedVersions {
-    versions: Vec<PathBuf>,
-    dlls: Vec<PathBuf>,
-}
+pub struct MovedVersions(Vec<PathBuf>);
 
 impl MovedVersions {
     pub fn versions(&self) -> &[PathBuf] {
-        &self.versions
-    }
-
-    /// The DLLs of the versions that the build could have served from the
-    /// assembly cache, or left an entry of there.
-    pub fn dlls(&self) -> &[PathBuf] {
-        &self.dlls
+        &self.0
     }
 }
 
@@ -916,7 +905,7 @@ enum Eligible {
 /// directory it is placed in, and with it the commit marker, is a leading
 /// part of the path opened: no `..` reached the DLL through a link that
 /// leads elsewhere. And no two eligible paths are equal but spelt apart, so
-/// each has one entry in the cache, looked up by the same spelling
+/// each is looked up in the cache by the spelling judged
 /// ([`InstalledDlls`]).
 fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashMap<PathBuf, Eligible> {
     if !roots.all_absolute {
@@ -1965,7 +1954,6 @@ impl Workspace {
                 .collect()
         });
         let mut vouched = HashSet::new();
-        let mut packaged = Vec::new();
         for (dll, eligible) in cache_eligible(&roots, dlls) {
             match eligible {
                 Eligible::Pack => {
@@ -1976,8 +1964,7 @@ impl Workspace {
                         .get(&version)
                         .expect("a package version a DLL lies in has its marker's verdict");
                     if marker.is_some() {
-                        vouched.insert(dll.clone().into_os_string());
-                        packaged.push((dll, version));
+                        vouched.insert(dll.into_os_string());
                     }
                 }
             }
@@ -1985,7 +1972,6 @@ impl Workspace {
         InstalledDlls {
             dlls: vouched,
             markers,
-            packaged,
         }
     }
 
@@ -2029,16 +2015,7 @@ impl Workspace {
         });
         if !moved.is_empty() {
             moved.sort();
-            let dlls = installed
-                .packaged
-                .into_iter()
-                .filter(|(_, version)| moved.contains(version))
-                .map(|(dll, _)| dll)
-                .collect();
-            return Err(MovedVersions {
-                versions: moved,
-                dlls,
-            });
+            return Err(MovedVersions(moved));
         }
         let checks = self.env_checks_with(
             project,

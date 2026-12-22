@@ -311,7 +311,7 @@ must reach the cache first.
 | 15 | `SidecarManager` latch (`semantic.rs:438`) | — | never (process lifetime) | the sidecar's own content addressing |
 | 16 | `PublishState` (`publish.rs:49`) | target `Uri` | each publish | none needed (it records what was sent) |
 | 17 | `warned_uncertain_projects` (`server.rs:187`) | project identity | recomputed after every message | derived from state, by design |
-| — | `AssemblyCache`, on disk (`assembly_cache.rs`) | DLL path | an env build across whose reads the package's commit marker moved | binary tag + DLL stamp |
+| — | `AssemblyCache`, on disk (`assembly_cache.rs`) | DLL path | never | binary tag + DLL stamp |
 | — | C# sidecar metadata, on disk | input content | never | content-addressed |
 | — | SourceLink sources, on disk (`goto_source.rs`) | URL | never | immutable by URL |
 | — | the pull `resultId`, held by the client (`pull.rs:62`) | 128-bit hash of (text, symbols, version) | — | the hash itself: already the design this plan proposes |
@@ -5129,8 +5129,7 @@ Where any dotnet root or package folder is given as a relative path, no DLL
 is eligible: which DLLs such a folder holds cannot be said from the paths. Nor
 is a DLL whose own path is not spelt as its components (a `.` or `..`, a
 doubled or trailing separator), however the roots are spelt: so its version
-directory, and the marker in it, is a leading part of the path opened, and one
-DLL path has one entry. A
+directory, and the marker in it, is a leading part of the path opened. A
 project-reference output neither asks nor writes the cache. A hit opens
 nothing, and records the read the entry was computed from, its digest kept
 in the entry.
@@ -5149,14 +5148,12 @@ both sides of the reads (#1770):
   most as many builds as versions, plus one; and after a notification no
   further build begins. Every build's reads are counted, a rejected one's
   included.
-- Since a miss writes its entry during the build, before the second check, a
-  rejected build also removes the entries of the versions that moved
-  (#1769). It finds them by the DLL's path as the build spelt it: a canonical
-  path is lost with a link on the way to it. An entry that a killed process
-  left behind serves only the DLL it was read from, by its stamp, which is
-  the opened file's, not one taken before or after. A version
-  extracted again gives its DLLs the modification times of its archive, and
-  an overwrite can put one back, but the change time still moves.
+- A miss writes its entry during the build, before the second check, so a
+  rejected build leaves entries of versions that moved (#1769). They are
+  harmless: an entry serves only the DLL it was read from, by its settled
+  stamp, which is the opened file's, not one taken before or after. A version
+  extracted again gives its DLLs the modification times of its archive, and an
+  overwrite can put one back, but the change time still moves.
 
 The checks of what the build read (`Workspace::contents_checks`) take the
 same verdicts on package versions, so they assert that every settled read of
@@ -5297,17 +5294,19 @@ Oracle:
   is exempt, and served where there was an entry; and a build is made again
   exactly for versions that moved, each at most once.
 - `semantic::env_rebuild_tests`: the rebuild loop itself, held to a model
-  over four package versions whose markers move (with or without their DLL
-  or version directory going) after the reads of the first, second or third build, a notification
-  arriving after one, and references the caller may not keep: how many
-  builds are made, that none begins after the notification, that the opens
-  and stats reported are of every build, and exactly which entries the cache
-  is left holding, where the version directories are links that may go too.
-  Beside it, an entry does not outlive the DLL it was read from, replaced by
-  its version's extraction or in place, at the same size and modification
-  time; a marker does not speak for a DLL that `..` through a link opened
-  elsewhere; and a DLL listed under two spellings leaves no entry when its
-  version moves.
+  over four package versions, their DLLs named or spelt four ways (plainly,
+  through `.`, through a link and `..`, not UTF-8), whose markers move after
+  the reads of the first, second or third build, the DLL left, replaced at the
+  same size and modification time, or gone; a notification arriving after one;
+  and references the caller may not keep. It holds how many builds are made,
+  that none begins after the notification, that the opens and stats reported
+  are of every build, and which entries the cache holds. A later generation
+  then builds again over what is left. Every env given is the one built from
+  the same DLLs, straight after, with no cache. Beside it: an entry does not
+  outlive a DLL replaced by an extraction or in place, and a marker does not
+  speak for a DLL that `..` through a link opened elsewhere.
+- `assembly_cache`'s unit tests: a miss for any part of the stamp, another
+  path or another binary, and a racy stamp bypasses the cache.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.

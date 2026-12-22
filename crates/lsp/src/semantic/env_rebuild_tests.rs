@@ -2,21 +2,29 @@
 //! again with that version held uncommitted
 //! ([`SemanticState::build_and_cache`]). Held here, over the host file
 //! system, to a model of the builds: which are made, what each opens and
-//! stats, what the caller is told, and which entries the assembly cache is
-//! left holding.
+//! stats, what the caller is told, and which entries the assembly cache
+//! holds; and to a build of the same DLLs, made straight after, that uses no
+//! cache.
 //!
-//! Over generated cases: four package versions of one DLL each, the DLL
-//! with an entry in the cache or not, and the marker moved after one of the
-//! builds' reads or never; a notification arriving after one of the builds'
-//! reads or never; and references the caller may not keep. The properties:
+//! Over generated cases: four package versions of one DLL each, the DLL's
+//! path spelt or named one of a few ways ([`Spelled`]), with an entry in the
+//! cache or not, and the marker moved after one of the builds' reads or
+//! never, the DLL left, replaced, or gone with it; a notification arriving
+//! after one of the builds' reads or never; and references the caller may
+//! not keep. Once every file has settled, a later generation builds again.
+//! The properties:
 //!
+//! - every env a caller is given is the one built without a cache: the same
+//!   entities in the same order, implicit opens and DLLs. So no entry is
+//!   served for a DLL it was not read from, though a rejected build leaves
+//!   its entries;
 //! - once a notification has arrived, no build begins;
 //! - the counts reported are of every build's reads, a rejected one's
 //!   included, whether or not an env was built;
-//! - no entry remains of a version whose marker moved, and every other
-//!   DLL's does.
+//! - a DLL is served from its entry exactly while its version is committed,
+//!   its path is spelt as its components, and it is the DLL the entry was
+//!   read from.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use borzoi_msbuild::observed::{ReadCounts, ReadSet};
@@ -36,22 +44,39 @@ const VERSIONS: usize = 4;
 
 #[derive(Clone, Debug)]
 struct Version {
-    /// Whether the cache holds an entry for its DLL before the first build.
-    cached: bool,
+    spelled: Spelled,
+    /// Whether its DLL is built once, through the cache, before the first
+    /// build.
+    filled: bool,
     /// The build after whose reads its marker moves, and how; it moves only
     /// if that build is made.
     moved: Option<(usize, MarkerOp)>,
-    /// What goes with that move.
-    gone: Gone,
+    /// What happens to its DLL with that move.
+    then: Then,
 }
 
-/// What of a version is removed with its marker's move.
+/// How a version's DLL is named or its path spelt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Gone {
+enum Spelled {
+    Plain,
+    /// Through a `.` before the name.
+    CurDir,
+    /// Through a link and a `..` before the name: by name the version's DLL,
+    /// opened another file, which is no version's.
+    DotDotThroughLink,
+    /// Plainly, the name not UTF-8.
+    NonUtf8,
+}
+
+/// What happens to a version's DLL with its marker's move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Then {
     Nothing,
-    Dll,
-    /// The version directory, a link into another tree.
-    Version,
+    /// Other bytes of the same size, the modification time put back.
+    Replaced,
+    DllGone,
+    /// The version directory, a link into another tree, is removed.
+    VersionGone,
 }
 
 #[derive(Clone, Debug)]
@@ -72,12 +97,25 @@ fn case() -> impl Strategy<Value = Case> {
         2 => Just(None),
         3 => (0..3usize, op).prop_map(Some),
     ];
-    let gone = prop_oneof![Just(Gone::Nothing), Just(Gone::Dll), Just(Gone::Version)];
-    let version = (any::<bool>(), moved, gone).prop_map(|(cached, moved, gone)| Version {
-        cached,
-        moved,
-        gone,
-    });
+    let then = prop_oneof![
+        1 => Just(Then::Nothing),
+        2 => Just(Then::Replaced),
+        1 => Just(Then::DllGone),
+        1 => Just(Then::VersionGone),
+    ];
+    let spelled = prop_oneof![
+        4 => Just(Spelled::Plain),
+        1 => Just(Spelled::CurDir),
+        1 => Just(Spelled::DotDotThroughLink),
+        1 => Just(Spelled::NonUtf8),
+    ];
+    let version =
+        (spelled, any::<bool>(), moved, then).prop_map(|(spelled, filled, moved, then)| Version {
+            spelled,
+            filled,
+            moved,
+            then,
+        });
     (
         prop::collection::vec(version, VERSIONS..=VERSIONS),
         prop_oneof![2 => Just(None), 1 => (0..3usize).prop_map(Some)],
@@ -90,44 +128,101 @@ fn case() -> impl Strategy<Value = Case> {
         })
 }
 
+/// The assembly at version `v`'s DLL as first laid down (`revision` 0), the
+/// one that replaces it (1), or the one elsewhere (2): one size, and an
+/// identity and a type name of each its own.
+fn assembly(v: usize, revision: u8) -> Vec<u8> {
+    let mut bytes = small_assembly();
+    let name = b"FileVersionInfo";
+    let mut renamed = 0;
+    for at in 0..bytes.len() - name.len() {
+        if bytes[at..].starts_with(name) {
+            bytes[at + name.len() - 2] = b'A' + u8::try_from(v).unwrap();
+            bytes[at + name.len() - 1] = b'a' + revision;
+            renamed += 1;
+        }
+    }
+    assert!(renamed > 0, "precondition: the assembly names its type");
+    bytes
+}
+
 struct Fixture {
     nuget: PathBuf,
     cache: PathBuf,
     versions: Vec<PathBuf>,
+    /// Each version's DLL.
+    files: Vec<PathBuf>,
+    /// Its path as the build is given it.
     dlls: Vec<PathBuf>,
 }
 
-fn lay_down(root: &Path, versions: usize, bytes: &[u8]) -> Fixture {
+/// Lay down a version for each of `spelled`, or say that the host takes no
+/// name that is not UTF-8.
+fn try_lay_down(root: &Path, spelled: &[Spelled]) -> Option<Fixture> {
+    use std::os::unix::ffi::OsStrExt as _;
     // The package folder is reached through a link, and each version
-    // directory through another, so that no DLL's path is its canonical one,
-    // and what it resolved to is lost with the version.
+    // directory through another, so that no DLL's path is its canonical one.
     std::fs::create_dir_all(root.join("folder")).unwrap();
     let nuget = root.join("nuget");
     std::os::unix::fs::symlink(root.join("folder"), &nuget).unwrap();
-    let versions: Vec<PathBuf> = (0..versions)
-        .map(|v| nuget.join(format!("pkg{v}/1.0.0")))
-        .collect();
-    let dlls: Vec<PathBuf> = versions
-        .iter()
-        .enumerate()
-        .map(|(v, version)| {
-            let held = root.join(format!("held{v}"));
-            std::fs::create_dir_all(held.join("lib/net10.0")).unwrap();
-            std::fs::create_dir_all(version.parent().unwrap()).unwrap();
-            std::os::unix::fs::symlink(&held, version).unwrap();
-            let lib = version.join("lib/net10.0");
-            let dll = lib.join(format!("P{v}.dll"));
-            std::fs::write(&dll, bytes).unwrap();
-            std::fs::write(version.join(".nupkg.metadata"), "{}").unwrap();
-            dll
-        })
-        .collect();
-    Fixture {
+    let mut fixture = Fixture {
         cache: root.join("cache"),
-        nuget,
-        versions,
-        dlls,
+        nuget: nuget.clone(),
+        versions: Vec::new(),
+        files: Vec::new(),
+        dlls: Vec::new(),
+    };
+    for (v, spelled) in spelled.iter().enumerate() {
+        let version = nuget.join(format!("pkg{v}/1.0.0"));
+        let held = root.join(format!("held{v}"));
+        std::fs::create_dir_all(held.join("lib/net10.0")).unwrap();
+        std::fs::create_dir_all(version.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(&held, &version).unwrap();
+        std::fs::write(version.join(".nupkg.metadata"), "{}").unwrap();
+        let lib = version.join("lib/net10.0");
+        let mut name = format!("P{v}").into_bytes();
+        if *spelled == Spelled::NonUtf8 {
+            name.push(0xff);
+        }
+        name.extend(b".dll");
+        let name = std::ffi::OsStr::from_bytes(&name);
+        let file = lib.join(name);
+        if let Err(refused) = std::fs::write(&file, assembly(v, 0)) {
+            assert_eq!(*spelled, Spelled::NonUtf8, "{}: {refused}", file.display());
+            return None;
+        }
+        let dll = match spelled {
+            Spelled::Plain | Spelled::NonUtf8 => file.clone(),
+            Spelled::CurDir => lib.join("./").join(name),
+            Spelled::DotDotThroughLink => {
+                let elsewhere = root.join(format!("elsewhere{v}"));
+                std::fs::create_dir_all(elsewhere.join("sub")).unwrap();
+                std::fs::write(elsewhere.join(name), assembly(v, 2)).unwrap();
+                std::os::unix::fs::symlink(elsewhere.join("sub"), lib.join("far")).unwrap();
+                lib.join("far/..").join(name)
+            }
+        };
+        fixture.versions.push(version);
+        fixture.files.push(file);
+        fixture.dlls.push(dll);
     }
+    Some(fixture)
+}
+
+fn lay_down(root: &Path, spelled: &[Spelled]) -> Fixture {
+    try_lay_down(root, spelled).expect("every name laid down is UTF-8")
+}
+
+/// Replace the DLL at `path`, by a new file or in place, with other bytes of
+/// the same size, its modification time put back.
+fn replace(path: &Path, bytes: &[u8], new_file: bool) {
+    let before = crate::observed::host_fs::metadata(path).unwrap();
+    assert_eq!(before.len(), bytes.len() as u64, "precondition: one size");
+    if new_file {
+        std::fs::remove_file(path).unwrap();
+    }
+    std::fs::write(path, bytes).unwrap();
+    set_mtime(path, before.modified().unwrap());
 }
 
 /// Every file laid down settles, so that its stamp lets the cache serve it.
@@ -158,8 +253,24 @@ const RESOLUTION: ReadCounts = ReadCounts {
     canonicalizations: 0,
 };
 
+/// What an env is compared by: its entities in order, its implicit opens, and
+/// the DLLs it kept.
+fn contents(
+    env: &borzoi_sema::AssemblyEnv,
+    dlls: &[PathBuf],
+) -> (Vec<String>, Vec<Vec<String>>, Vec<PathBuf>) {
+    (
+        env.all_handles()
+            .map(|handle| format!("{:?}", env.entity(handle)))
+            .collect(),
+        env.implicit_open_namespace_paths().to_vec(),
+        dlls.to_vec(),
+    )
+}
+
 /// One generation's build of an env over `dlls`, with `after(n)` run between
-/// build `n`'s reads and its checks.
+/// build `n`'s reads and its checks. The env it gives is held to one built
+/// from the same DLLs, straight after, with no cache.
 fn build(
     fixture: &Fixture,
     dlls: &[PathBuf],
@@ -184,22 +295,33 @@ fn build(
     let began = ws.reads_begin();
     let mut builds = 0;
     let (told, trace) = crate::test_trace::capture(|| {
-        state
-            .build_and_cache_interleaved(
-                key.clone(),
-                None,
-                &refs,
-                ReadSet::default(),
-                RESOLUTION,
-                began,
-                &ws,
-                watch,
-                || {
-                    after(builds);
-                    builds += 1;
-                },
-            )
-            .map(|(_, retryable)| retryable)
+        state.build_and_cache_interleaved(
+            key.clone(),
+            None,
+            &refs,
+            ReadSet::default(),
+            RESOLUTION,
+            began,
+            &ws,
+            watch,
+            || {
+                after(builds);
+                builds += 1;
+            },
+        )
+    });
+    let told = told.map(|(cached, retryable)| {
+        let (env, kept) = super::build_env_from_dll_paths(
+            dlls.iter().map(PathBuf::as_path),
+            super::DllCache::Unused,
+            &borzoi_msbuild::observed::Observer::new(),
+        );
+        assert_eq!(
+            contents(&cached.env, &cached.dlls),
+            contents(&env, &kept),
+            "the env built through the cache is not the one built without it"
+        );
+        retryable
     });
     let kept = state.assembly_envs.contains_key(&key);
     let semantic = state.end_generation();
@@ -229,82 +351,203 @@ fn notify(sender: &InboxSender) {
         .unwrap();
 }
 
-/// What the builds should come to.
+/// A version as the model has it.
+#[derive(Clone, Debug)]
+struct Modelled {
+    spelled: Spelled,
+    /// Whether its commit marker is there to be stamped.
+    marked: bool,
+    /// Which assembly its DLL is; `None` once it is gone.
+    dll: Option<u8>,
+    /// Which its entry in the cache was read from.
+    entry: Option<u8>,
+    /// Whether the call in hand holds it uncommitted.
+    held: bool,
+}
+
+/// What one call comes to.
 #[derive(Debug, Default)]
-struct Model {
+struct Cost {
     builds: u64,
     opens: u64,
     stats: u64,
     marker_stats: u64,
+    hits: u64,
+    /// Reads of a DLL whose entry was read from another.
+    stale: u64,
     superseded: bool,
-    entries: HashSet<usize>,
 }
 
-fn model(case: &Case) -> Model {
-    let mut model = Model {
-        entries: (0..VERSIONS).filter(|&v| case.versions[v].cached).collect(),
-        ..Model::default()
-    };
-    let mut held: HashSet<usize> = HashSet::new();
-    loop {
-        let build = model.builds as usize;
-        model.builds += 1;
-        for v in 0..VERSIONS {
-            if held.contains(&v) {
-                // Read whole, past the cache.
-                model.opens += 1;
-                continue;
-            }
-            // The stamp a hit stands for is taken whether or not there is
-            // an entry; a miss opens the DLL and leaves one. The marker is
-            // stamped before the reads and after them.
-            model.stats += 1;
-            model.marker_stats += 2;
-            model.opens += u64::from(model.entries.insert(v));
+/// One build's reads of the DLLs of `versions` that `among` names.
+fn model_build(versions: &mut [Modelled], among: impl Fn(usize) -> bool, cost: &mut Cost) {
+    cost.builds += 1;
+    for (v, version) in versions.iter_mut().enumerate() {
+        if !among(v) {
+            continue;
         }
-        let moved: Vec<usize> = (0..VERSIONS)
-            .filter(|&v| matches!(case.versions[v].moved, Some((at, _)) if at == build))
-            .collect();
-        if moved.is_empty() {
-            return model;
+        let committed = version.marked && !version.held;
+        // The marker is stamped before the reads, and after them where it
+        // was there.
+        cost.marker_stats += match (version.held, version.marked) {
+            (true, _) => 0,
+            (false, false) => 1,
+            (false, true) => 2,
+        };
+        if !committed || !matches!(version.spelled, Spelled::Plain | Spelled::NonUtf8) {
+            // Read whole, past the cache.
+            cost.opens += 1;
+            continue;
         }
-        for v in moved {
-            held.insert(v);
-            model.entries.remove(&v);
+        // The stamp an entry must carry is taken first.
+        cost.stats += 1;
+        if version.dll.is_some() && version.entry == version.dll {
+            cost.hits += 1;
+            continue;
         }
-        if case.notified.is_some_and(|at| at <= build) {
-            model.superseded = true;
-            return model;
+        cost.opens += 1;
+        if version.dll.is_some() {
+            cost.stale += u64::from(version.entry.is_some());
+            version.entry = version.dll;
         }
     }
 }
 
+/// The call the markers move under.
+fn model_call(case: &Case, versions: &mut [Modelled]) -> Cost {
+    let mut cost = Cost::default();
+    loop {
+        let build = cost.builds as usize;
+        model_build(versions, |_| true, &mut cost);
+        let mut moved = false;
+        for (of, version) in case.versions.iter().zip(versions.iter_mut()) {
+            let Some((_, op)) = of.moved.filter(|(at, _)| *at == build) else {
+                continue;
+            };
+            moved = true;
+            version.held = true;
+            version.marked = op != MarkerOp::Remove && of.then != Then::VersionGone;
+            match of.then {
+                Then::Nothing => {}
+                Then::Replaced => version.dll = Some(1),
+                Then::DllGone | Then::VersionGone => version.dll = None,
+            }
+        }
+        if !moved {
+            break;
+        }
+        if case.notified.is_some_and(|at| at <= build) {
+            cost.superseded = true;
+            break;
+        }
+    }
+    for version in versions {
+        version.held = false;
+    }
+    cost
+}
+
+/// `built` cost what the model says, and left the entries it says.
+fn assert_modelled(built: &Built, cost: &Cost, fixture: &Fixture, versions: &[Modelled], at: &str) {
+    assert_eq!(built.envs_built, cost.builds, "builds; {at}, {cost:?}");
+    assert_eq!(
+        built.told.is_err(),
+        cost.superseded,
+        "superseded; {at}, {cost:?}"
+    );
+    assert_eq!(built.contents_opens, cost.opens, "opens; {at}, {cost:?}");
+    assert_eq!(
+        built.reported,
+        [(RESOLUTION.opens + cost.opens, RESOLUTION.stats + cost.stats)],
+        "reported; {at}, {cost:?}"
+    );
+    assert_eq!(
+        built.workspace.envs.stats, cost.marker_stats,
+        "marker stats; {at}, {cost:?}"
+    );
+    let cache = AssemblyCache::at(fixture.cache.clone());
+    for (dll, version) in fixture.dlls.iter().zip(versions) {
+        assert_eq!(
+            cache.has_entry(dll),
+            version.entry.is_some(),
+            "entry of {}; {at}",
+            dll.display()
+        );
+    }
+    assert_eq!(
+        entry_files(fixture),
+        versions.iter().filter(|v| v.entry.is_some()).count(),
+        "files in the cache; {at}"
+    );
+}
+
+/// How many entry files the cache of `fixture` holds.
+fn entry_files(fixture: &Fixture) -> usize {
+    crate::observed::host_fs::read_dir(&fixture.cache)
+        .into_iter()
+        .flatten()
+        .count()
+}
+
 #[test]
 fn a_build_whose_markers_moved_is_made_again_within_its_bounds() {
-    let bytes = small_assembly();
     let mut runner = proptest::test_runner::TestRunner::deterministic();
-    let cases: Vec<Case> = (0..60)
+    let mut cases: Vec<Case> = (0..80)
         .map(|_| case().new_tree(&mut runner).unwrap().current())
         .collect();
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let fixtures: Vec<Fixture> = (0..cases.len())
-        .map(|i| lay_down(&root.join(format!("case{i}")), VERSIONS, &bytes))
+    // A name the host refuses is given plainly instead, and counted.
+    let non_utf8_refused = try_lay_down(&root.join("probe"), &[Spelled::NonUtf8]).is_none();
+    let mut refused = 0;
+    if non_utf8_refused {
+        for version in cases.iter_mut().flat_map(|case| &mut case.versions) {
+            if version.spelled == Spelled::NonUtf8 {
+                version.spelled = Spelled::Plain;
+                refused += 1;
+            }
+        }
+    }
+    let fixtures: Vec<Fixture> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, case)| {
+            let spelled: Vec<Spelled> = case.versions.iter().map(|v| v.spelled).collect();
+            lay_down(&root.join(format!("case{i}")), &spelled)
+        })
         .collect();
     settle();
 
-    let (mut superseded, mut rebuilt_after_rebuild, mut finished, mut hits) = (0, 0, 0, 0);
-    let (mut evicted_hit, mut evicted_miss) = (0, 0);
+    let (mut superseded, mut rebuilt_again, mut finished) = (0, 0, 0);
+    let (mut hits, mut later_hits, mut stale) = (0, 0, 0);
+    let mut stale_of_rejected = 0;
+    let mut spellings = [0u64; 4];
+    let mut after = Vec::new();
     for (case, fixture) in cases.iter().zip(&fixtures) {
-        let cache = AssemblyCache::at(fixture.cache.clone());
+        let mut versions: Vec<Modelled> = case
+            .versions
+            .iter()
+            .map(|version| Modelled {
+                spelled: version.spelled,
+                marked: true,
+                dll: Some(0),
+                entry: None,
+                held: false,
+            })
+            .collect();
         let to_fill: Vec<PathBuf> = (0..VERSIONS)
-            .filter(|&v| case.versions[v].cached)
+            .filter(|&v| case.versions[v].filled)
             .map(|v| fixture.dlls[v].clone())
             .collect();
-        build(fixture, &to_fill, false, &Watch::unwatched(), |_| {});
-        for (v, version) in case.versions.iter().enumerate() {
-            assert_eq!(cache.has_entry(&fixture.dlls[v]), version.cached);
-        }
+        let mut cost = Cost::default();
+        model_build(&mut versions, |v| case.versions[v].filled, &mut cost);
+        let built = build(fixture, &to_fill, false, &Watch::unwatched(), |_| {});
+        assert_modelled(
+            &built,
+            &cost,
+            fixture,
+            &versions,
+            &format!("filling {case:?}"),
+        );
 
         let (sender, inbox) = channel(8);
         let (watch, _) = inbox.begin_step(8);
@@ -314,10 +557,12 @@ fn a_build_whose_markers_moved_is_made_again_within_its_bounds() {
                     && at == build
                 {
                     apply(op, &fixture.versions[v]);
-                    match version.gone {
-                        Gone::Nothing => {}
-                        Gone::Dll => std::fs::remove_file(&fixture.dlls[v]).unwrap(),
-                        Gone::Version => std::fs::remove_file(&fixture.versions[v]).unwrap(),
+                    let file = &fixture.files[v];
+                    match version.then {
+                        Then::Nothing => {}
+                        Then::Replaced => replace(file, &assembly(v, 1), true),
+                        Then::DllGone => std::fs::remove_file(file).unwrap(),
+                        Then::VersionGone => std::fs::remove_file(&fixture.versions[v]).unwrap(),
                     }
                 }
             }
@@ -325,78 +570,73 @@ fn a_build_whose_markers_moved_is_made_again_within_its_bounds() {
                 notify(&sender);
             }
         });
-
-        let model = model(case);
-        assert_eq!(
-            built.envs_built, model.builds,
-            "builds; {case:?}, {model:?}"
-        );
-        assert_eq!(
-            built.told.is_err(),
-            model.superseded,
-            "superseded; {case:?}, {model:?}"
-        );
+        let cost = model_call(case, &mut versions);
+        assert_modelled(&built, &cost, fixture, &versions, &format!("{case:?}"));
         if let Ok(retryable) = built.told {
             assert_eq!(retryable, case.retryable, "{case:?}");
         }
         assert_eq!(
             built.kept,
-            !model.superseded && !case.retryable,
+            !cost.superseded && !case.retryable,
             "an env is kept only if its build was not stopped; {case:?}"
         );
-        assert_eq!(
-            built.contents_opens, model.opens,
-            "opens; {case:?}, {model:?}"
-        );
-        assert_eq!(
-            built.reported,
-            [(
-                RESOLUTION.opens + model.opens,
-                RESOLUTION.stats + model.stats
-            )],
-            "reported; {case:?}, {model:?}"
-        );
-        assert_eq!(
-            built.workspace.envs.stats, model.marker_stats,
-            "marker stats; {case:?}, {model:?}"
-        );
-        for (v, dll) in fixture.dlls.iter().enumerate() {
-            assert_eq!(
-                cache.has_entry(dll),
-                model.entries.contains(&v),
-                "entry of version {v}; {case:?}, {model:?}"
-            );
-            if !model.entries.contains(&v) {
-                if case.versions[v].cached {
-                    evicted_hit += 1;
-                } else {
-                    evicted_miss += 1;
-                }
-            }
+        superseded += u64::from(cost.superseded);
+        finished += u64::from(!cost.superseded);
+        rebuilt_again += u64::from(cost.builds >= 3);
+        hits += cost.hits;
+        for version in &versions {
+            spellings[version.spelled as usize] += 1;
         }
-        // Counted on disk, since an entry is found by its DLL's path, and a
-        // DLL that is gone has no canonical one.
-        assert_eq!(
-            crate::observed::host_fs::read_dir(&fixture.cache)
-                .unwrap()
-                .count(),
-            model.entries.len(),
-            "files in the cache; {case:?}, {model:?}"
-        );
-        superseded += u64::from(model.superseded);
-        finished += u64::from(!model.superseded);
-        rebuilt_after_rebuild += u64::from(model.builds >= 3);
-        hits += model.builds * VERSIONS as u64 - model.opens;
+        after.push(versions);
     }
+
+    // A later generation, once what the moves left has settled.
+    settle();
+    for ((case, fixture), mut versions) in cases.iter().zip(&fixtures).zip(after) {
+        // The entries a rejected build stored of a DLL then replaced.
+        stale_of_rejected += case
+            .versions
+            .iter()
+            .zip(&versions)
+            .filter(|(of, version)| {
+                !of.filled && version.marked && version.entry == Some(0) && version.dll == Some(1)
+            })
+            .count() as u64;
+        let mut cost = Cost::default();
+        model_build(&mut versions, |_| true, &mut cost);
+        let built = build(fixture, &fixture.dlls, false, &Watch::unwatched(), |_| {});
+        assert_modelled(
+            &built,
+            &cost,
+            fixture,
+            &versions,
+            &format!("later, {case:?}"),
+        );
+        later_hits += cost.hits;
+        stale += cost.stale;
+    }
+
     let reached = [
         superseded,
-        rebuilt_after_rebuild,
+        rebuilt_again,
         finished,
         hits,
-        evicted_hit,
-        evicted_miss,
+        later_hits,
+        stale,
+        stale_of_rejected,
+        spellings[Spelled::Plain as usize],
+        spellings[Spelled::CurDir as usize],
+        spellings[Spelled::DotDotThroughLink as usize],
     ];
     assert!(reached.iter().all(|&count| count >= 5), "{reached:?}");
+    assert!(
+        spellings[Spelled::NonUtf8 as usize] + refused >= 5,
+        "{spellings:?}, {refused} refused"
+    );
+    assert!(
+        !(cfg!(target_os = "linux") && non_utf8_refused),
+        "Linux takes a name that is not UTF-8"
+    );
 }
 
 /// A DLL replaced between two builds by another at the same size and with
@@ -414,7 +654,7 @@ fn an_entry_does_not_outlive_the_dll_it_was_read_from() {
         (None, false),
     ];
     let fixtures: Vec<Fixture> = (0..replaced.len())
-        .map(|i| lay_down(&root.join(i.to_string()), 2, &small_assembly()))
+        .map(|i| lay_down(&root.join(i.to_string()), &[Spelled::Plain; 2]))
         .collect();
     settle();
     let opens = |fixture: &Fixture| {
@@ -423,19 +663,7 @@ fn an_entry_does_not_outlive_the_dll_it_was_read_from() {
     for (fixture, (marker, new_file)) in fixtures.iter().zip(replaced) {
         assert_eq!(opens(fixture), 2, "precondition: nothing is cached");
         assert_eq!(opens(fixture), 0, "precondition: both DLLs are cached");
-        let dll = &fixture.dlls[0];
-        let mtime = crate::observed::host_fs::metadata(dll)
-            .unwrap()
-            .modified()
-            .unwrap();
-        let mut bytes = crate::observed::host_fs::read(dll).unwrap();
-        // The DOS stub's text: no reader of the assembly looks at it.
-        bytes[0x50] ^= 1;
-        if new_file {
-            std::fs::remove_file(dll).unwrap();
-        }
-        std::fs::write(dll, bytes).unwrap();
-        set_mtime(dll, mtime);
+        replace(&fixture.dlls[0], &assembly(0, 1), new_file);
         if let Some(op) = marker {
             apply(op, &fixture.versions[0]);
         }
@@ -485,14 +713,6 @@ fn a_miss_that_opened_another_file_leaves_no_entry() {
     }
 }
 
-/// How many entry files the cache of `fixture` holds.
-fn entry_files(fixture: &Fixture) -> usize {
-    crate::observed::host_fs::read_dir(&fixture.cache)
-        .into_iter()
-        .flatten()
-        .count()
-}
-
 /// A package folder spelt through a link and `..`: resolved by name it is
 /// one folder, where the version is committed, and the DLLs opened through
 /// it are in another, where it is not. The marker of the one says nothing of
@@ -522,44 +742,12 @@ fn a_marker_does_not_speak_for_a_dll_opened_elsewhere() {
         nuget,
         cache: root.join("cache"),
         versions: Vec::new(),
+        files: Vec::new(),
         dlls: vec![dll],
     };
     for run in 0..2 {
         let built = build(&fixture, &fixture.dlls, false, &Watch::unwatched(), |_| {});
         assert_eq!(built.contents_opens, 1, "build {run} opens the DLL");
         assert_eq!(entry_files(&fixture), 0, "build {run} caches nothing");
-    }
-}
-
-/// One DLL listed twice, under two spellings that are equal as paths: when
-/// its version's marker moves, nothing of it is left in the cache.
-#[test]
-fn no_spelling_of_a_moved_versions_dll_keeps_an_entry() {
-    let tmp = TempDir::new().unwrap();
-    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    for (i, between) in ["/./", "//"].into_iter().enumerate() {
-        let fixture = lay_down(&root.join(i.to_string()), 1, &small_assembly());
-        settle();
-        let plain = fixture.dlls[0].clone();
-        let odd = PathBuf::from(
-            plain
-                .to_str()
-                .unwrap()
-                .replace("/net10.0/", &format!("/net10.0{between}")),
-        );
-        assert!(
-            plain == odd && plain.as_os_str() != odd.as_os_str(),
-            "precondition: equal as paths, and spelt apart"
-        );
-        for dlls in [[plain.clone(), odd.clone()], [odd, plain]] {
-            build(&fixture, &dlls, false, &Watch::unwatched(), |build| {
-                if build == 0 {
-                    assert!(entry_files(&fixture) > 0, "precondition: an entry was left");
-                    apply(MarkerOp::RemoveRestoreOldMtime, &fixture.versions[0]);
-                }
-            });
-            assert_eq!(entry_files(&fixture), 0, "listed {dlls:?}");
-            settle();
-        }
     }
 }

@@ -20,9 +20,8 @@
 //! version (`…/Microsoft.NETCore.App/9.0.2/System.Runtime.dll`). So an entry
 //! is found by the DLL's **path, as the build spells it**. (Assembly *fullname*
 //! would be weaker — `AssemblyVersion` rarely changes across rebuilds, and one
-//! fullname resolves to several TFM variants that project differently.) Not by
-//! its canonical path, which is lost with a link on the way to it, so that
-//! [`AssemblyCache::remove`] could not find what an earlier build left.
+//! fullname resolves to several TFM variants that project differently.) Two spellings of
+//! one DLL have an entry each.
 //!
 //! Against a DLL replaced at its path, by an in-place overwrite, by its
 //! version's removal and re-extraction, or by a link on the way to it led
@@ -30,8 +29,8 @@
 //! modification and change time) and serves only the DLL that still has it. A
 //! package's archive gives its files their modification times and an
 //! overwrite can put one back, so size and modification time are not enough;
-//! user space cannot set the change time. The caller asks only under a stamp
-//! that had settled ([`FileStamp::racy`]). A stamp that moved under unchanged
+//! user space cannot set the change time. A stamp that had not settled
+//! ([`FileStamp::racy`]) bypasses the cache. A stamp that moved under unchanged
 //! bytes (a copy, a `chmod`, a volume mounted as another device) recomputes
 //! once.
 //!
@@ -221,18 +220,14 @@ impl AssemblyCache {
         self.write(dll, entities, digest);
     }
 
-    /// Remove the entry of `dll`, if there is one: what a build stored or
-    /// was served of it cannot be trusted. Best-effort, as a write is.
-    pub fn remove(&self, dll: &Path) {
-        if let Some(entry) = self.entry_path(dll) {
-            let _ = std::fs::remove_file(entry);
-        }
-    }
-
-    /// Return the cached value for `dll`, whose settled stamp is `stamp`, with
+    /// Return the cached value for `dll`, whose stamp is `stamp`, with
     /// the digest of the bytes it was computed from, or run `compute` to
     /// produce it, with the read it came from, and (best-effort) persist it
     /// for the next warm start.
+    ///
+    /// A racy `stamp` ([`FileStamp::racy`]) speaks for the DLL only when it was
+    /// taken, since a rewrite can leave it as it is. So under one the cache is
+    /// neither asked nor written, and this is `compute()`.
     ///
     /// A fresh entry is persisted only if the file `compute` opened had
     /// `stamp`: not one that replaced the DLL after `stamp` was taken (a
@@ -250,6 +245,9 @@ impl AssemblyCache {
         stamp: FileStamp,
         compute: impl FnOnce() -> Option<(T, ReadOf)>,
     ) -> Option<Served<T>> {
+        if stamp.racy {
+            return compute().map(|(value, _)| Served::Computed(value));
+        }
         let stamp = stamp_of(stamp);
         if let Some((value, digest)) = self.read_entry::<T>(dll, stamp) {
             tracing::debug!(dll = %dll.display(), "assembly-cache hit");
@@ -629,6 +627,58 @@ mod tests {
         }
     }
 
+    /// Under a racy stamp the cache is neither asked nor written: the DLL can
+    /// be rewritten and keep it. A planted entry carries the very stamp.
+    #[test]
+    fn a_racy_stamp_bypasses_the_cache() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = enabled_cache(tmp.path().join("cache"));
+        let planted = dll_fixture(tmp.path(), "a.dll", b"bytes");
+        let fresh = dll_fixture(tmp.path(), "b.dll", b"bytes");
+        for (dll, has_entry) in [(&planted, true), (&fresh, false)] {
+            let stamp = stamp_now(dll).unwrap();
+            assert!(stamp.racy, "precondition: the DLL was just written");
+            if has_entry {
+                cache.write_entry(dll, stamp_of(stamp), &vec![1u32], 0);
+                assert_eq!(cache.read::<Vec<u32>>(dll), Some(vec![1]), "precondition");
+            }
+            assert_eq!(
+                cache.get_or_populate(dll, stamp, || Some((vec![2u32], read_of(dll, 0)))),
+                Some(Served::Computed(vec![2])),
+                "{}",
+                dll.display()
+            );
+            assert_eq!(cache.has_entry(dll), has_entry, "{}", dll.display());
+        }
+        assert_eq!(cache.read::<Vec<u32>>(&planted), Some(vec![1]));
+    }
+
+    /// An entry in the file another DLL's path names serves neither: the file
+    /// names are hashes, which may collide.
+    #[test]
+    fn an_entry_of_another_path_is_a_miss() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cache = enabled_cache(tmp.path().join("cache"));
+        let dll = dll_fixture(tmp.path(), "a.dll", b"bytes");
+        let other = tmp.path().join("b.dll");
+        let stamp = dll_stamp(&dll).unwrap();
+        cache.write_entry(&dll, stamp, &vec![1u32], 0);
+        std::fs::rename(
+            cache.entry_path(&dll).unwrap(),
+            cache.entry_path(&other).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(cache.read_entry::<Vec<u32>>(&other, stamp), None);
+    }
+
+    /// The stamp `dll` has now, as it will be seen once it has settled.
+    fn settled(dll: &Path) -> FileStamp {
+        FileStamp {
+            racy: false,
+            ..stamp_now(dll).unwrap()
+        }
+    }
+
     #[test]
     fn get_or_populate_caches_a_miss_and_hits_the_next_time() {
         let tmp = tempfile::tempdir().unwrap();
@@ -638,16 +688,13 @@ mod tests {
 
         // Miss ⇒ compute runs and the result is persisted.
         assert_eq!(
-            cache.get_or_populate(&dll, stamp_now(&dll).unwrap(), || Some((
-                vec![7u32],
-                read_of(&dll, 3)
-            ))),
+            cache.get_or_populate(&dll, settled(&dll), || Some((vec![7u32], read_of(&dll, 3)))),
             Some(Served::Computed(vec![7]))
         );
         // Warm hit ⇒ compute must not run again (the file is unchanged), and
         // the hit carries the digest the computation gave.
         assert_eq!(
-            cache.get_or_populate::<Vec<u32>>(&dll, stamp_now(&dll).unwrap(), || panic!(
+            cache.get_or_populate::<Vec<u32>>(&dll, settled(&dll), || panic!(
                 "should have hit the cache"
             )),
             Some(Served::Cached {
