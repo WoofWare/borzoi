@@ -156,7 +156,7 @@ use std::path::{Path, PathBuf};
 use roxmltree::Node;
 
 use crate::diagnostic::ImportFailReason;
-use crate::document::attribute;
+use crate::document::{self, attribute};
 use crate::imports::normalise;
 use crate::{DiagnosticKind, Rejection, RejectionCause, RejectionCertainty, UnloadableImport};
 
@@ -1944,13 +1944,15 @@ impl DefinitionReaders {
     /// definition holds a `%`, in any attribute or text, that is no reference
     /// to the item's own name. MSBuild has none to give a definition, so such
     /// a reference reads no metadatum; any other `%` may start one that does,
-    /// however it is spelt.
+    /// however it is spelt, and so may text the walk cannot read (one with a
+    /// CDATA section).
     pub(super) fn note_definition_group(&mut self, group: Node<'_, '_>) {
         for definition in group.children().filter(Node::is_element) {
             let reads = definition.descendants().any(|node| {
                 node.attributes().any(|a| reads_metadata(a.value()))
                     || node.namespaces().any(|ns| reads_metadata(ns.uri()))
-                    || node.is_text() && node.text().is_some_and(reads_metadata)
+                    || node.is_text()
+                        && document::text(node).is_none_or(|text| reads_metadata(&text))
             });
             if reads {
                 self.types

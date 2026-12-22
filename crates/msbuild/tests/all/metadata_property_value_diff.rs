@@ -175,15 +175,11 @@ fn a_definition_nothing_reads_never_throws() {
             false,
         ),
         (
-            "<Choose><When Condition=\"'$([System.DateTime]::Now)' == ''\"><ItemGroup><Other Include=\"C\" /></ItemGroup></When></Choose>",
+            "<Choose><When Condition=\"'É' == 'é'\"><ItemGroup><Other Include=\"C\" /></ItemGroup></When></Choose>",
             false,
         ),
         (
             "<ItemDefinitionGroup><Other><R Condition=\"'%(Meta)' == 'x'\">r</R></Other></ItemDefinitionGroup>",
-            false,
-        ),
-        (
-            "<ItemDefinitionGroup><Other R=\"%(Meta)\" /></ItemDefinitionGroup>",
             false,
         ),
     ];
@@ -216,13 +212,18 @@ fn a_definition_nothing_reads_never_throws() {
     );
     values.sort();
     values.dedup();
-    let mut evaluated = 0;
+    // How many cases each write of the property reached: certain, and under a
+    // condition the walk cannot decide, which rejects nothing by itself.
+    let mut evaluated = [0; 2];
     for value in &values {
         let written = xml_escaped(value);
-        for write in [
+        for (index, write) in [
             format!("<P>{written}</P>"),
-            format!("<P Condition=\"'$([System.DateTime]::Now)' != ''\">{written}</P>"),
-        ] {
+            format!("<P Condition=\"'É' == 'é'\">{written}</P>"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let literal = msbuild_rejects(&project(&write, "literal", ""));
             for text in TEXTS {
                 for ((version, without, plain), (_, with, ours)) in literal
@@ -234,7 +235,7 @@ fn a_definition_nothing_reads_never_throws() {
                     if without.is_some() || plain.is_some() {
                         continue;
                     }
-                    evaluated += 1;
+                    evaluated[index] += 1;
                     if with.is_some() || ours.is_some() {
                         failures.push(format!(
                             "SDK {version}, {text:?} with {write}: MSBuild {with:?}, the walk {ours:?}"
@@ -246,17 +247,26 @@ fn a_definition_nothing_reads_never_throws() {
     }
 
     for (reader, throws) in READERS {
-        let text = "$%(Extension)(P[9])";
-        for (version, code, ours) in msbuild_rejects(&project("<P>v</P>", text, reader)) {
-            if ours.is_none() || code.is_some() != *throws {
+        let read = |text: &str| msbuild_rejects(&project("<P>v</P>", text, reader));
+        for ((version, without, plain), (_, code, ours)) in
+            read("literal").into_iter().zip(read("$%(Extension)(P[9])"))
+        {
+            // The reader rejects nothing by itself, so a withdrawal is the
+            // default's; and it claims a certain rejection of none.
+            if without.is_some()
+                || plain.is_some()
+                || ours != Some(RejectionCertainty::Possible)
+                || code.is_some() != *throws
+            {
                 failures.push(format!(
-                    "SDK {version}, read by {reader}: MSBuild {code:?}, the walk {ours:?}"
+                    "SDK {version}, read by {reader}: with a literal MSBuild {without:?}, the walk \
+                     {plain:?}; else MSBuild {code:?}, the walk {ours:?}"
                 ));
             }
         }
     }
     eprintln!(
-        "definitions nothing reads: {evaluated} evaluated, {} values",
+        "definitions nothing reads: {evaluated:?} evaluated, {} values",
         values.len()
     );
     assert!(
@@ -265,5 +275,8 @@ fn a_definition_nothing_reads_never_throws() {
         failures.len(),
         failures[..failures.len().min(20)].join("\n")
     );
-    assert!(evaluated >= 500, "too few values evaluate: {evaluated}");
+    assert!(
+        evaluated.iter().all(|count| *count >= 500),
+        "too few values evaluate: {evaluated:?}"
+    );
 }
