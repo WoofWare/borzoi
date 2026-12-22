@@ -855,8 +855,9 @@ pub(super) fn is_certain(state: &State<'_>, name: &str) -> bool {
 
 /// [`is_certain`], but that the refusal mark of a name a clean write stored a
 /// value to after its refusal ([`State::rewritten_after_refusal`]) is no doubt
-/// ([`super::Trust::is_certain_but_for_refusal`]). A name bound otherwise (a
-/// toolset seed filling the slot a refusal emptied) keeps it. The rejection
+/// ([`super::Trust::is_certain_but_for_refusal`]). A name bound otherwise
+/// keeps it, though no toolset seed fills a slot a refusal emptied
+/// (`seed_toolset_properties`). The rejection
 /// judgement's second walk reads names so where it names a text's throw
 /// (`rejection::judge_throwing_expression`).
 pub(super) fn is_certain_setting_aside_refusal(state: &State<'_>, name: &str) -> bool {
