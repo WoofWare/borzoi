@@ -700,6 +700,63 @@ fn a_named_type_two_assemblies_declare_is_not_read() {
     );
 }
 
+/// A record of each assembly holds that assembly's `Collision.Thing`, and
+/// FCS types `h.Item.P` by the `Thing` the field's signature names: `string`
+/// through `HolderA`, `int` through `HolderB`. `Ty` carries only the path, so
+/// whichever assembly a path lookup lands on, one of the two would be read
+/// as the other: both decline, while FCS's two types are checked to differ
+/// and each holder's field `h.Item` alone is still committed.
+#[test]
+fn a_member_through_a_type_two_assemblies_declare_is_not_read() {
+    let src = "module CollideHolder\n\
+               let l (h: Collision.HolderA) = h.Item.P\n\
+               let m (h: Collision.HolderB) = h.Item.P\n\
+               let n (h: Collision.HolderA) = h.Item\n\
+               let o (h: Collision.HolderB) = h.Item\n";
+    let rows: Vec<Row> = src
+        .match_indices("h.Item.P")
+        .map(|(at, s)| Row {
+            range: (at, at + s.len()),
+            synth: true,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    // Each holder's field alone, which names its `Thing` by path and so is
+    // committed: both annotations resolve and `Item` is read off each record.
+    let items: Vec<(usize, usize)> = src
+        .match_indices("h.Item\n")
+        .map(|(at, _)| (at, at + "h.Item".len()))
+        .collect();
+    assert_eq!(items.len(), 2);
+    let checked: Vec<Row> = rows
+        .iter()
+        .map(|r| r.range)
+        .chain(items.iter().copied())
+        .map(|range| Row { range, synth: true })
+        .collect();
+    let c = check_in(Defs::Assembly, "collide_holder", src, &checked, true)
+        .expect("FCS checks the file");
+    assert!(
+        c.committed_rows.len() == 2 && items.iter().all(|i| c.committed_rows.contains(i)),
+        "a member of the ambiguous type is read, or a holder's field is not: {c:?}"
+    );
+    // The two holders' `Thing`s still differ where FCS reads them, so the
+    // collision is there to see.
+    for (row, fcs) in rows.iter().zip(["System.String", "System.Int32"]) {
+        assert_eq!(
+            c.fcs_types.get(&row.range).map(String::as_str),
+            Some(fcs),
+            "FCS's type at {:?}: {c:?}",
+            row.range
+        );
+    }
+    // The decline is the member's: `P` found no type to stand behind.
+    assert!(
+        c.reasons.contains(&Incomplete::NoSuchMember),
+        "the decline is not the member's: {c:?}"
+    );
+}
+
 /// A generic record and union the twin assembly alone declares: a function or
 /// value over them reads them from the twin, through the reference's own
 /// scope, and commits FCS's type.
