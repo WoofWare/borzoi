@@ -96,7 +96,7 @@ pub(crate) use loader::is_valid_name;
 pub(crate) mod property_reads;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) mod reads;
-mod rejection;
+pub(crate) mod rejection;
 use item_pass::{
     CapturedPackageReference, CurrentFile, DeferredGroupKind, DeferredItemGroup,
     RetainedImportedFile, item_key, replay_deferred_item_groups,

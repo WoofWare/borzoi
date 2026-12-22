@@ -169,6 +169,53 @@ use super::{
     sdk_root_is_reparsed,
 };
 
+/// Whether a rejection of `certainty` for `cause` takes no judgement of a
+/// value: a file MSBuild's loader certainly refuses, or an import the walk
+/// certainly makes whose path is certain and names no file it can load (the
+/// only certain [`RejectionCause::Import`]): an empty path, a missing file or
+/// directory, a dangling link, or an SDK import whose `Project` ends in a
+/// separator.
+#[cfg(any(test, feature = "test-support"))]
+fn is_kept(certainty: RejectionCertainty, cause: &RejectionCause) -> bool {
+    certainty == RejectionCertainty::Certain
+        && matches!(
+            cause,
+            RejectionCause::LoadTime(_) | RejectionCause::Import { .. }
+        )
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    /// Whether [`without_judged_rejections`] is running on this thread.
+    static WITHOUT_JUDGED_REJECTIONS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Run `walk` with judged rejections switched off on this thread
+/// ([`crate::test_support::without_judged_rejections`]).
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) fn without_judged_rejections<T>(walk: impl FnOnce() -> T) -> T {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            WITHOUT_JUDGED_REJECTIONS.with(|switch| switch.set(self.0));
+        }
+    }
+    let _restore = Restore(WITHOUT_JUDGED_REJECTIONS.with(|switch| switch.replace(true)));
+    walk()
+}
+
+/// Whether judged rejections are switched off: inside
+/// [`without_judged_rejections`] on this thread, or for the whole run where
+/// `BORZOI_WITHOUT_JUDGED_REJECTIONS` is set.
+#[cfg(any(test, feature = "test-support"))]
+fn judged_rejections_are_off() -> bool {
+    static FOR_THE_RUN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    WITHOUT_JUDGED_REJECTIONS.with(std::cell::Cell::get)
+        || *FOR_THE_RUN
+            .get_or_init(|| std::env::var_os("BORZOI_WITHOUT_JUDGED_REJECTIONS").is_some())
+}
+
 impl State<'_> {
     /// Record that MSBuild may reject the project, or does (`certainty`), for
     /// `cause`, at `span`: the first certain construct, else the first, is the
@@ -192,6 +239,12 @@ impl State<'_> {
         span: Range<usize>,
         text: u32,
     ) {
+        // Before anything is recorded or pushed: a site's diagnostic itself
+        // moves what the walk counts as a gate's doubt.
+        #[cfg(any(test, feature = "test-support"))]
+        if judged_rejections_are_off() && !is_kept(certainty, &cause) {
+            return;
+        }
         let replaces = match &self.rejection {
             None => true,
             Some(held) => {
