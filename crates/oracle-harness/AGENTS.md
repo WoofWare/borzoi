@@ -169,7 +169,10 @@ have no such marker and are added by hand. `hostile::coverage`'s test fails on
 a scanned generator with no row (CI runs it ungated, in the lint job). A row
 marked `pending` is a harness that predates the library and that a retrofit
 has yet to reach; `coverage::PENDING_BACKLOG` caps their number, so a new
-generator cannot take the status.
+generator cannot take the status. A pull request that changes the table only
+by its rows runs the jobs of those rows' paths rather than every job
+(`tools/ci/detect-changes.sh`), so the lint job's ungated `hostile::` run is
+what holds the table as a whole.
 
 `src/hostile/seed.tsv` maps the 200 review findings the library was built from
 to the dimension that generates each, or the reason none does, and to what
