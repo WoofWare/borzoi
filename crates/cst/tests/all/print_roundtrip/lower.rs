@@ -6,13 +6,6 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Lowering a *source* file need not preserve its syntax, only produce some
-//! tree: the property under test is about the printer, which round-trips the
-//! tree it is given. So it reads the prefix `-x`, which the tree cannot hold,
-//! as `(~-) x`, the function value of the same operator applied, which it
-//! can ([`prefix_function`]); the printer then writes that tree, and the
-//! round trip is checked on that.
-//!
 //! Parentheses are dropped everywhere but two places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
@@ -21,8 +14,8 @@
 //! ([`param`]).
 
 use borzoi_print::names::{
-    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator, TyparName,
-    UnionCaseName, ValueName, VarName,
+    EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
+    PrefixOperator, TyparName, UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
@@ -68,13 +61,11 @@ pub const SIDES_BIND_DIFFERENTLY: Decline =
 pub const NOT_AN_EXPRESSION: Decline =
     Decline("pat: an argument before the last that is no expression");
 
-/// What the lowering refuses of a prefix operator's application: the tree
-/// has no prefix application, and no operator name of its own whose function
-/// value is that operator. `?+p` is one, as the tree's operator names hold no
-/// `?` (#1562); so is an operator F# refuses before an operand (`~-p`,
+/// What the lowering refuses of a prefix operator's application whose
+/// operator is no [`PrefixOperator`]: `?+p`, as the tree's operator names
+/// hold no `?` (#1562), and an operator F# refuses before an operand (`~-p`,
 /// FS1208).
-pub const PREFIX_OPERATOR: Decline =
-    Decline("expr: a prefix operator whose function value the tree cannot name");
+pub const PREFIX_OPERATOR: Decline = Decline("expr: a prefix operator the tree cannot name");
 
 /// The decline for the tree's refusal of a pattern site.
 pub fn pat_refused(why: PatRefusal) -> Decline {
@@ -774,12 +765,18 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
             _ => juxtaposition(func, arg)?,
         },
-        // The tree has no prefix application, so one is read as the
-        // application of the function value of the same operator: `-p` as
-        // `(~-) p`, which `prefix_operators` holds to be the same program.
         N::PrefixApp { op, arg } => {
-            let function = prefix_function(op)?;
-            juxtaposition(&N::LongIdent(vec![function.as_str().to_owned()]), arg)?
+            let op = PrefixOperator::new(op).map_err(|_| PREFIX_OPERATOR)?;
+            match &**arg {
+                // `!!{ … }` is a computation expression, whose builder is the
+                // value the operator applies, as FCS's checker reads an
+                // application to braces.
+                N::ComputationExpr(body) => Expr::Computation {
+                    builder: Box::new(Expr::OpValue(op.applies())),
+                    body: Box::new(comp(body)?),
+                },
+                _ => Expr::Prefix { op, arg: b(arg)? },
+            }
         }
         N::App {
             is_infix: true,
@@ -978,24 +975,6 @@ fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<E
         }),
         _ => application(func, arg),
     }
-}
-
-/// The operator whose function value applied to an operand is `op` applied
-/// prefix to it, or [`PREFIX_OPERATOR`].
-///
-/// F#'s grammar renames an operator that is also infix when it stands before
-/// an operand (FCS's `mkSynPrefix`): `-p` applies `~-`, where `(-) p` applies
-/// the subtraction `-` to one argument. An operator that is only ever prefix,
-/// one led by `!` or a run of `~`, has the one name. These are the operators
-/// FCS's `IsValidPrefixOperatorUse` accepts, less `&` and `&&`, whose prefix
-/// use is an address-of and no application.
-fn prefix_function(op: &str) -> L<Operator> {
-    let name = match op {
-        "-" | "+" | "-." | "+." | "%" | "%%" | "?+" | "?-" => format!("~{op}"),
-        _ if op.starts_with('!') || op.chars().all(|c| c == '~') => op.to_owned(),
-        _ => return Err(PREFIX_OPERATOR),
-    };
-    Operator::new(&name).map_err(|_| PREFIX_OPERATOR)
 }
 
 /// `func` applied to `arg`, read as F#'s checker reads an argument: in

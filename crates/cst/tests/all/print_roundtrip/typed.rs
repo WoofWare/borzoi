@@ -39,8 +39,8 @@ use std::fmt::Debug;
 use std::rc::Rc;
 
 use borzoi_print::names::{
-    EntityName, ExceptionName, Ident, InfixOperator, LongIdent, Operator, UnionCaseName, ValueName,
-    VarName,
+    EntityName, ExceptionName, Ident, InfixOperator, LongIdent, Operator, PrefixOperator,
+    UnionCaseName, ValueName, VarName,
 };
 use borzoi_print::tree::{
     Access, AliasPat, AndBang, Args, ArrayRank, AsAlias, Attribute, AttributeArgs, Binding,
@@ -1752,6 +1752,18 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                         op: infix(op),
                         lhs: bx(l),
                         rhs: bx(r),
+                    })
+                    .boxed()
+            }));
+            // FSharp.Core's `~-`, `~+` and `~~~` at `int`, applied prefix.
+            alts.push(rule(2, ty, sc, d, |_, sc, d| {
+                (
+                    prop::sample::select(vec!["-", "+", "~~~"]),
+                    expr::<V>(&Ty::Int, sc, d),
+                )
+                    .prop_map(|(op, arg)| Expr::Prefix {
+                        op: PrefixOperator::new(op).expect("a prefix operator"),
+                        arg: bx(arg),
                     })
                     .boxed()
             }));
