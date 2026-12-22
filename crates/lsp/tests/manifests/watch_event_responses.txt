@@ -1,0 +1,34 @@
+# What the server sends after one workspace/didChangeWatchedFiles before any
+# request, and whether the diagnostics the client then shows for its open file
+# are a fresh session's over the same disk (tests/all/watch_event_responses.rs).
+# Columns: row | client, then: publishDiagnostics for the open file, diagnostic
+# refreshes and semantic-token refreshes sent, current or stale, whether what
+# the client shows moved, and how many diagnostics a fresh session shows (one
+# where FLAG is defined: the `#if FLAG` branch's parse error).
+# The file nobody read is a `.props` file, so its event is structural.
+#
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all watch_event_responses::
+B.inc-created-under-inc-glob | pull	publishes=0 diagnostic-refreshes=0 token-refreshes=0 stale shown-same fresh-diagnostics=2
+B.inc-created-under-inc-glob | push	publishes=0 diagnostic-refreshes=0 token-refreshes=0 stale shown-same fresh-diagnostics=2
+defs.props-import-moved | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-moved fresh-diagnostics=2
+defs.props-import-moved | push	publishes=2 diagnostic-refreshes=0 token-refreshes=1 current shown-moved fresh-diagnostics=2
+defs.props-import-unmoved | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-same fresh-diagnostics=0
+defs.props-import-unmoved | push	publishes=1 diagnostic-refreshes=0 token-refreshes=1 current shown-same fresh-diagnostics=0
+defs.xml-import-moved | pull	publishes=0 diagnostic-refreshes=0 token-refreshes=0 stale shown-same fresh-diagnostics=2
+defs.xml-import-moved | push	publishes=0 diagnostic-refreshes=0 token-refreshes=0 stale shown-same fresh-diagnostics=2
+defs.xml-import-unmoved | pull	publishes=0 diagnostic-refreshes=0 token-refreshes=0 current shown-same fresh-diagnostics=0
+defs.xml-import-unmoved | push	publishes=0 diagnostic-refreshes=0 token-refreshes=0 current shown-same fresh-diagnostics=0
+directory-with-nearer-project-renamed-in | pull	publishes=0 diagnostic-refreshes=0 token-refreshes=0 stale shown-same fresh-diagnostics=2
+directory-with-nearer-project-renamed-in | push	publishes=0 diagnostic-refreshes=0 token-refreshes=0 stale shown-same fresh-diagnostics=2
+exists-probed-source-saved | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-same fresh-diagnostics=0
+exists-probed-source-saved | push	publishes=0 diagnostic-refreshes=0 token-refreshes=1 current shown-same fresh-diagnostics=0
+file-nobody-read | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-same fresh-diagnostics=0
+file-nobody-read | push	publishes=1 diagnostic-refreshes=0 token-refreshes=1 current shown-same fresh-diagnostics=0
+fsproj-rewritten-same-bytes | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-same fresh-diagnostics=0
+fsproj-rewritten-same-bytes | push	publishes=1 diagnostic-refreshes=0 token-refreshes=1 current shown-same fresh-diagnostics=0
+globbed-source-created | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-same fresh-diagnostics=0
+globbed-source-created | push	publishes=2 diagnostic-refreshes=0 token-refreshes=1 current shown-same fresh-diagnostics=0
+globbed-source-saved | pull	publishes=0 diagnostic-refreshes=1 token-refreshes=1 current shown-same fresh-diagnostics=0
+globbed-source-saved | push	publishes=0 diagnostic-refreshes=0 token-refreshes=1 current shown-same fresh-diagnostics=0

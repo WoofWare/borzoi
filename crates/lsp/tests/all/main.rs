@@ -85,6 +85,7 @@ mod syntactic_diagnostics_diff;
 mod unbuilt_reference_answers;
 mod unrestored_project_grid;
 mod walk_stack_bound;
+mod watch_event_responses;
 mod watched_assembly_refresh_e2e;
 mod workspace_diagnostic_sweep;
 mod xml_doc_inheritdoc_cref_diff;
