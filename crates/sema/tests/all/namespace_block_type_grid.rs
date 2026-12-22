@@ -548,6 +548,21 @@ const CONSTRUCTOR_ORDERS: &[(&str, &[&str])] = &[
         &["type X() = class end", "exception X of int"],
     ),
     (
+        "recordThenException",
+        &["type X = { F: int }", "exception X of int"],
+    ),
+    (
+        "exceptionThenRecord",
+        &["exception X of int", "type X = { F: int }"],
+    ),
+    (
+        "structThenException",
+        &[
+            "[<Struct>] type X(f: int) = member _.F = f",
+            "exception X of int",
+        ],
+    ),
+    (
         "exceptionThenGenericClass",
         &["exception X of int", "type X<'T>() = class end"],
     ),
@@ -589,11 +604,57 @@ fn a_constructor_of_an_earlier_block_agrees_with_fcs() {
     assert_sound_and_live(
         "earlier-block constructor",
         &graded,
-        EXCEPTION_AFTER_CLASS,
+        &[],
         &[
             "classThenCase/laterBlock",
+            "genericClassThenException/sameBlock",
+            "exceptionThenRecord/sameBlock",
+            "exceptionThenRecord/laterBlock",
             "genericClassThenCase/laterBlock",
         ],
+    );
+}
+
+/// A class and then an exception of its name, declared in one module, in
+/// nested containers, or with the exception an abbreviation: FCS reads the
+/// class only where both sit in one container, and the walk declines exactly
+/// there.
+#[test]
+fn an_exception_after_a_class_of_its_container_agrees_with_fcs() {
+    let mut f = FileBuilder::new(0);
+    let mut sites = Vec::new();
+    f.line("namespace X0");
+    f.line("module M =");
+    f.line("    type X() = class end");
+    f.line("    exception X of int");
+    f.probe("    let v = X", "X", "inOneModule".into(), &mut sites);
+    f.line("namespace X1");
+    f.line("type X() = class end");
+    f.line("module M =");
+    f.line("    exception X of int");
+    f.probe(
+        "    let v = X",
+        "X",
+        "exceptionInNestedModule".into(),
+        &mut sites,
+    );
+    f.line("namespace X2");
+    f.line("exception E of int");
+    f.line("type X() = class end");
+    f.line("exception X = E");
+    f.line("module Here =");
+    f.probe(
+        "    let v = X",
+        "X",
+        "abbreviationAfterClass".into(),
+        &mut sites,
+    );
+    let graded = grade("nbte", &[("a.fs", f.text)], &sites);
+    assert_sound_and_live(
+        "exception after a class",
+        &graded,
+        &[],
+        &["exceptionInNestedModule"],
     );
 }
 
@@ -654,12 +715,6 @@ fn a_multi_reading_open_agrees_with_fcs() {
     );
     assert_sound_and_live("multi-reading open", &graded, &[], &[]);
 }
-
-/// A bare `X` after `type X() = class end` and then `exception X of int` in
-/// the same block: FCS binds the class, and the walk the exception, the later
-/// declaration. Lexical, so not about namespace blocks: a later block, which
-/// adds a fragment's exceptions apart from its types, declines.
-const EXCEPTION_AFTER_CLASS: &[&str] = &["classThenException/sameBlock"];
 
 #[test]
 fn a_type_in_an_earlier_namespace_block_agrees_with_fcs() {
