@@ -824,6 +824,15 @@ fn rows() -> Vec<Row> {
             "issue 1675: a CompiledName type after a namespace of its name",
             "namespace X\ntype Y = | A\nnamespace global\n[<CompiledName \"X\">]\ntype Z = | A\n",
         ),
+        // The shapes the typed generator's rule of distinct names keeps out.
+        row(
+            "distinct names: a type beside a module of its name",
+            "type T = | A\nmodule T =\n    let x = 1\n",
+        ),
+        row(
+            "distinct names: T beside T<'a>",
+            "type T = | A\ntype T<'a> = | B of 'a\n",
+        ),
         // The shapes of a recursive group F#'s checker accepts.
         row(
             "recursive: a module and an exception of one name",

@@ -641,6 +641,26 @@ admitted_anywhere: one name twice @ 7.0	text=FS0037; ours=declined(let: a group 
 admitted_anywhere: one name twice @ 8.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
 admitted_anywhere: one name twice @ 9.0	text=FS0037; ours=declined(let: a group F# refuses in a module)
 admitted_anywhere: one name twice @ preview	text=FS0037; ours=declined(let: a group F# refuses in a module)
+distinct names: T beside T<'a> @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+distinct names: T beside T<'a> @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: T beside T<'a> @ preview	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 10.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
+distinct names: a type beside a module of its name @ 4.6	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 4.7	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 5.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 6.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 7.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 8.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ 9.0	text=accepted; ours=built; printing=accepted, reads back
+distinct names: a type beside a module of its name @ preview	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 10.0	text=accepted; ours=built; printing=accepted, reads back
 is_literal_shaped: an if before implicit yields @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 is_literal_shaped: an if before implicit yields @ 4.6	text=FS0035; ours=declined(list: a literal with an `if` before implicit yields)
