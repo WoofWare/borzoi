@@ -2,18 +2,21 @@
 //! only F#'s checker reads.
 //!
 //! The printer parenthesises every expression and pattern, with exceptions.
-//! Eight of them are spellings whose parentheses F#'s parser reads as nothing
+//! Nine of them are spellings whose parentheses F#'s parser reads as nothing
 //! and its checker as a difference, so a printer that wrote the parentheses
 //! would print a file that parses back to the tree it was given and means
 //! something else. Seven differ in what type-checks ([`Site`]), and are this
-//! module's. The eighth is a unit parameter, whose two spellings both check
-//! and differ in what is compiled, so no error shows it and no generated
-//! file grades it: [`super::unit_parameter`] holds a closed table of it to
-//! FCS's typed tree. [`super::lower`] refuses each parenthesised spelling,
-//! which shows the round trip a printer that writes one; but that refusal is
-//! this oracle's own transcription of the checker's rule, and the eight are all
-//! of its refusals of a spelling in parentheses but a computation
-//! expression's statement, which [`super::statements`] grades exhaustively.
+//! module's. The eighth is a unit parameter and the ninth a lambda a binding
+//! gives, whose two spellings both check and differ in what is compiled, so
+//! no error shows them and no generated file grades them:
+//! [`super::unit_parameter`] holds a closed table of the first, a lambda a
+//! `let` binds among its sites, to FCS's typed tree, and
+//! [`super::check_level`]'s pairs hold the second. [`super::lower`] refuses
+//! each parenthesised spelling, which shows the round trip a printer that
+//! writes one; but that refusal is this oracle's own transcription of the
+//! checker's rule, and the nine are all of its refusals of a spelling in
+//! parentheses but a computation expression's statement, which
+//! [`super::statements`] grades exhaustively.
 //!
 //! FCS's checker itself grades a site only where a typed tree holds it, and
 //! only where its two spellings differ in what type-checks: `ignore (Meth.H

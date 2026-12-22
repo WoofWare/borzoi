@@ -51,9 +51,7 @@
 //!   `()` text binds a generated `unitVar` that the `(())` text's does
 //!   not, and the `(())` text's a generated `_arg` that the `()` text's
 //!   does not; the printing's binds what the `()` text's does;
-//! * the printing checks as the `()` text does, at every site but a lambda
-//!   a `let` binds, which the printer writes in parentheses and F# then
-//!   compiles otherwise (#1570).
+//! * the printing checks as the `()` text does.
 
 use std::collections::HashSet;
 
@@ -595,10 +593,8 @@ fn pin(cell: &Cell) -> Pin {
 /// parameter of its own, and there by what it generates for each such
 /// parameter: a `unitVar` in the `()` text, and an `_arg` the pattern is
 /// matched against in the `(())` text. The printing has the `unitVar` of
-/// each, and checks as the `()` text does: it is that program. A lambda a
-/// `let` binds is left out of the last, as the printer writes it in
-/// parentheses, which moves its compiled shape by itself (#1570). Each
-/// cell's three verdicts are the manifest's.
+/// each, and checks as the `()` text does: it is that program. Each cell's
+/// three verdicts are the manifest's.
 #[test]
 fn fcs_tells_the_spellings_apart_where_the_unit_is_a_parameter() {
     let cells = cells();
@@ -626,13 +622,11 @@ fn fcs_tells_the_spellings_apart_where_the_unit_is_a_parameter() {
             [Vec::new(), Vec::new()],
             "{name}: `()` and the printing"
         );
-        if cell.site != Site::LetLambda {
-            assert!(
-                same(&pin.of_bare),
-                "{name}: the printing against `()` compares `{}`",
-                pin.of_bare
-            );
-        }
+        assert!(
+            same(&pin.of_bare),
+            "{name}: the printing against `()` compares `{}`",
+            pin.of_bare
+        );
     }
     let entries = cells.iter().zip(&pins).map(|(cell, pin)| {
         (

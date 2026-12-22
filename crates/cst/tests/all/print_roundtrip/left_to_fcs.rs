@@ -1094,22 +1094,7 @@ fn codes(source: &str, lang: LanguageVersion) -> String {
 
 /// Rows at F# 11.0 whose text and printing FCS's checker both accept and
 /// whose check-level comparison is not `same`, each with the reason.
-const LEVEL_DIFFERS: &[(&str, &str)] = &[
-    (
-        "issue 1445: an or-pattern in a tuple, a lambda",
-        LAMBDA_IN_PARENTHESES,
-    ),
-    (
-        "issue 1445: a nested tuple, a lambda",
-        LAMBDA_IN_PARENTHESES,
-    ),
-];
-
-/// Why a lambda a `let` binds compares `differ definitions`: the printer
-/// writes it in parentheses, which moves its compiled shape by itself
-/// (#1570).
-const LAMBDA_IN_PARENTHESES: &str = "the printer writes a lambda a `let` binds in parentheses, \
-     which moves its compiled shape (#1570)";
+const LEVEL_DIFFERS: &[(&str, &str)] = &[];
 
 /// Rows whose text FCS's checker refuses and whose printing it accepts, or
 /// the other way round, each at the version it is so, with the reason.

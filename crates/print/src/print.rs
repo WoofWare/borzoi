@@ -266,7 +266,21 @@ impl Printer {
             self.ty(t);
         }
         self.out.push_str(" = ");
-        self.expr(b.body());
+        self.binding_body(b.body());
+    }
+
+    /// What a binding gives. A lambda is bare, as F# compiles some lambdas in
+    /// parentheses otherwise: a parameter such as `_` or `1.0 | 2.0` has no
+    /// name in the function compiled from a bare lambda, and a generated one
+    /// (`_arg1`) in that of a lambda in parentheses. A parameter that is a
+    /// plain name keeps it in both.
+    /// The lambda runs to the end of the binding: the line, its `in`, or the
+    /// next `and`, which starts a line of its own.
+    fn binding_body<V: Version>(&mut self, body: &Expr<V>) {
+        match body {
+            Expr::Lambda { .. } => self.expr_bare(body),
+            _ => self.expr(body),
+        }
     }
 
     fn type_defn<V: Version>(&mut self, d: &TypeDefn<V>) {
@@ -1639,8 +1653,53 @@ mod tests {
                 "fun (x) -> (lazy (function | (_) -> (b)))",
             ),
         ] {
-            assert_eq!(let_x(e), format!("let x = ({printed})\n"));
+            assert_eq!(let_x(e), format!("let x = {printed}\n"));
         }
+    }
+
+    /// A binding's lambda is bare ([`Printer::binding_body`] says why); any
+    /// other body, a `function` and an accessor shorthand among them, is in
+    /// parentheses.
+    #[test]
+    fn a_bindings_lambda_is_bare() {
+        let double = |v: f64| Pat::Const(Const::Double(crate::tree::Float64::new(v)));
+        let lambda = Expr::Lambda {
+            params: crate::tree::Params::new(Vec1::new(
+                Pat::Or(Box::new(double(1.0)), Box::new(double(2.0))),
+                Vec::new(),
+            ))
+            .unwrap(),
+            body: Box::new(Expr::Const(Const::Int32(1))),
+        };
+        assert_eq!(
+            let_x(lambda.clone()),
+            "let x = fun ((1.0) | (2.0)) -> (1)\n"
+        );
+
+        // In a `let rec` group too.
+        let rec = ModuleDecl::Let(ModuleBindings::new(LetBindings::Rec(Vec1::new(
+            value("f", lambda.clone()),
+            vec![value("g", lambda.clone())],
+        ))));
+        assert_eq!(
+            file(vec![rec]),
+            "let rec f = fun ((1.0) | (2.0)) -> (1)\nand g = fun ((1.0) | (2.0)) -> (1)\n"
+        );
+
+        let function = Expr::Function(Vec1::new(
+            crate::tree::MatchClause {
+                pat: LinearPat::new(Pat::Wildcard),
+                guard: None,
+                result: name("b"),
+            },
+            Vec::new(),
+        ));
+        assert_eq!(let_x(function), "let x = (function | (_) -> (b))\n");
+        let accessor = Expr::DotLambda {
+            gate: Available,
+            path: LongIdent::single(id("B")),
+        };
+        assert_eq!(let_x(accessor), "let x = (_.B)\n");
     }
 
     #[test]
@@ -2646,7 +2705,7 @@ mod tests {
             params: params(),
             body: Box::new(name("x")),
         };
-        assert_eq!(let_x(lambda), "let x = (fun () ((()), (x)) () -> (x))\n");
+        assert_eq!(let_x(lambda), "let x = fun () ((()), (x)) () -> (x)\n");
 
         let function =
             ModuleDecl::Let(ModuleBindings::new(LetBindings::NonRec(Box::new(binding(

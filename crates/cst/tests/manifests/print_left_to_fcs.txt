@@ -1262,7 +1262,7 @@ issue 1445: a nested tuple @ 8.0	text=accepted; ours=built; printing=accepted, r
 issue 1445: a nested tuple @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: a nested tuple @ preview	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: a nested tuple, a lambda @ 10.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1445: a nested tuple, a lambda @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=differ definitions
+issue 1445: a nested tuple, a lambda @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 issue 1445: a nested tuple, a lambda @ 4.6	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: a nested tuple, a lambda @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: a nested tuple, a lambda @ 5.0	text=accepted; ours=built; printing=accepted, reads back
@@ -1302,7 +1302,7 @@ issue 1445: an or-pattern in a tuple @ 8.0	text=accepted; ours=built; printing=a
 issue 1445: an or-pattern in a tuple @ 9.0	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: an or-pattern in a tuple @ preview	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: an or-pattern in a tuple, a lambda @ 10.0	text=accepted; ours=built; printing=accepted, reads back
-issue 1445: an or-pattern in a tuple, a lambda @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=differ definitions
+issue 1445: an or-pattern in a tuple, a lambda @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
 issue 1445: an or-pattern in a tuple, a lambda @ 4.6	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: an or-pattern in a tuple, a lambda @ 4.7	text=accepted; ours=built; printing=accepted, reads back
 issue 1445: an or-pattern in a tuple, a lambda @ 5.0	text=accepted; ours=built; printing=accepted, reads back
@@ -2871,16 +2871,16 @@ silent unitVar0: captured @ 7.0	text=FS0001; ours=declined(pat: a parameter spel
 silent unitVar0: captured @ 8.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
 silent unitVar0: captured @ 9.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
 silent unitVar0: captured @ preview	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
-silent unitVar0: fresh @ 10.0	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 11.0	text=accepted; ours=built; printing=accepted, reads back; level=same
-silent unitVar0: fresh @ 4.6	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 4.7	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 5.0	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 6.0	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 7.0	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 8.0	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ 9.0	text=accepted; ours=built; printing=accepted, reads back
-silent unitVar0: fresh @ preview	text=accepted; ours=built; printing=accepted, reads back
+silent unitVar0: fresh @ 10.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 11.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 4.6	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 4.7	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 5.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 6.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 7.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 8.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ 9.0	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
+silent unitVar0: fresh @ preview	text=accepted; ours=declined(expr: a binding's lambda in parentheses)
 silent unitVar: captured @ 10.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
 silent unitVar: captured @ 11.0	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
 silent unitVar: captured @ 4.6	text=FS0001; ours=declined(pat: a parameter spelling a name F# generates)
