@@ -816,6 +816,132 @@ fn a_backslash_written_beside_an_expansion_declines() {
     }
 }
 
+/// Every member of a string, over every pair of texts .NET may count or compare
+/// otherwise than Rust does, and every function that takes a string, over those
+/// texts and odd spellings of what each reads. The texts hold characters of two
+/// UTF-16 units that share one, a mark that composes, characters a culture's
+/// comparison ignores, letters that fold or expand, and a control. A member's
+/// receiver is a property and a function's result alike.
+#[test]
+fn text_is_read_as_dotnet_reads_it() {
+    const TEXTS: &[&str] = &[
+        "x",
+        "xy",
+        "X",
+        // U+1F600, U+1F601 and U+1F200: the first two share their first unit,
+        // the first and last their second.
+        "\u{1f600}x",
+        "\u{1f601}",
+        "\u{1f200}",
+        "\u{1f601}\u{1f200}",
+        "\u{e9}x",
+        "e\u{301}x",
+        "\u{ad}x",
+        "\u{200d}x",
+        "\u{feff}x",
+        "\u{a0}x",
+        "\u{df}",
+        "ss",
+        "\u{130}",
+        "\u{ff}x",
+        "%01x",
+        "-x",
+    ];
+    const MEMBERS: &[&str] = &[
+        ".Contains('<>')",
+        ".StartsWith('<>')",
+        ".EndsWith('<>')",
+        ".TrimStart('<>')",
+        ".TrimStart('<>').Length",
+        ".Split('<>')[0]",
+        ".Split('<>').Length",
+        ".Length",
+        "[0]",
+        ".ToString()",
+    ];
+    let mut oracle = Oracle::spawn();
+    let (mut exact, mut partial) = (0, 0);
+    for receiver in TEXTS {
+        let props = props(&[("P", receiver)]);
+        for argument in TEXTS {
+            let calls = MEMBERS
+                .iter()
+                .filter(|member| member.contains("<>") || argument == receiver)
+                .flat_map(|member| {
+                    [
+                        format!("$(P{member})"),
+                        format!("$([MSBuild]::ValueOrDefault('$(P)', ''){member})"),
+                    ]
+                });
+            for call in calls {
+                let value = call.replace("<>", argument);
+                match check_expand_certain_implies_exact(&mut oracle, &value, &props) {
+                    ExpandVerdict::Exact => exact += 1,
+                    ExpandVerdict::Partial | ExpandVerdict::Throws => partial += 1,
+                }
+            }
+        }
+    }
+    eprintln!("string members: {exact} exact, {partial} partial");
+    assert!(exact >= 1500 && partial >= 1000, "{exact} {partial}");
+
+    // The functions that take a string, over those texts and the spellings
+    // each might read otherwise than .NET does.
+    const SPELLINGS: &[&str] = &[
+        "",
+        "1.2",
+        " 1.2",
+        "1.2\u{a0}",
+        "1.2%09",
+        "1.2%00",
+        "+1.2",
+        "-1.2",
+        "1.02",
+        "\u{ff11}.2",
+        "1.\u{661}",
+        "1.2\u{1f600}",
+        "1.2147483648",
+        "net8.0",
+        "NET8.0",
+        "net8.0\u{130}",
+        "net\u{ff18}.0",
+        "net8.0 ",
+        "osx",
+        "o\u{17f}x",
+        "osx\u{200d}",
+        "l\u{131}nux",
+        "/\u{1f600}",
+        "\u{2044}a",
+        "%2fa",
+        "%01/a",
+    ];
+    const FUNCTIONS: &[&str] = &[
+        "$([System.String]::IsNullOrEmpty('<>'))",
+        "$([System.String]::IsNullOrWhiteSpace('<>'))",
+        "$([MSBuild]::ValueOrDefault('', '<>'))",
+        "$([MSBuild]::EnsureTrailingSlash('<>'))",
+        "$([System.IO.Path]::IsPathRooted('<>'))",
+        "$([MSBuild]::IsOSPlatform('<>'))",
+        "$([MSBuild]::GetTargetFrameworkIdentifier('<>'))",
+        "$([MSBuild]::GetTargetFrameworkVersion('<>'))",
+        "$([System.Version]::Parse('<>').Major)",
+        "$([MSBuild]::VersionEquals('<>', '1.2'))",
+        "$([MSBuild]::VersionGreaterThan('1.2', '<>'))",
+    ];
+    let (mut exact, mut partial) = (0, 0);
+    for argument in TEXTS.iter().chain(SPELLINGS) {
+        for call in FUNCTIONS {
+            let value = call.replace("<>", argument);
+            match check_expand_certain_implies_exact(&mut oracle, &value, &[]) {
+                ExpandVerdict::Exact => exact += 1,
+                ExpandVerdict::Partial | ExpandVerdict::Throws => partial += 1,
+            }
+        }
+    }
+    eprintln!("functions of a string: {exact} exact, {partial} partial");
+    assert!(exact >= 150 && partial >= 100, "{exact} {partial}");
+}
+
 /// Fixed-seed generative sweep over literal/property-ref/supported-function
 /// shapes. Every generated value must satisfy certain-implies-exact; a coverage
 /// floor guards against the corpus degrading to all-`Partial` (which would pass

@@ -879,8 +879,10 @@ fn eval_string_member(
         // Unicode whitespace instead (`'  abc'.TrimStart('')` → `'abc'`), whose
         // exact set (.NET `Char.IsWhiteSpace`) we don't commit to reproducing —
         // decline rather than trim nothing (which over-commits). Non-empty
-        // char sets trim exactly those characters.
-        if chars.is_empty() {
+        // char sets trim exactly those characters, as UTF-16 units: a
+        // character of two in the set trims half of another that shares one,
+        // so such a set declines.
+        if chars.is_empty() || chars.chars().any(|c| c > '\u{ffff}') {
             return Err(Unsupported);
         }
         return Ok(str_result(recv.trim_start_matches(|c| chars.contains(c))));
