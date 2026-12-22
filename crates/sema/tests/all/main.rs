@@ -170,6 +170,7 @@ mod sig_namespace_fold_diff;
 mod silent_region_sweep;
 mod tier_order_diff;
 mod tier_order_replay;
+mod typar_site_grid;
 mod type_arity_route_grid;
 mod type_name_env_grid;
 mod type_qualified_prefix_grid;

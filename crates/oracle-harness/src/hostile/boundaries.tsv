@@ -440,6 +440,7 @@ crates/sema/tests/all/resolve_target_fold.rs	pending	3
 crates/sema/tests/all/silent_region_sweep.rs	pending	3
 crates/sema/tests/all/tier_order_diff.rs	pending	3
 crates/sema/tests/all/tier_order_replay.rs	not-applicable	replays the closed tier corpus (the plants tier_corpus generates, each in both reference orders) over hand-built entities and holds our verdicts to the manifest tier_order_diff grades against FCS; its names, probe template and entities are the corpus's own, so no hostile kind reaches the resolver that tier_order_diff does not already feed it
+crates/sema/tests/all/typar_site_grid.rs	not-applicable	a closed table of type-parameter binding forms (explicit lists on each declaration form crossed with every constraint form, implicit parameters in each shape of a binding head), every type variable in each row graded against FCS; the binding shapes are the dimension, so no name, path, file state, environment or wire value is drawn from a hostile alphabet, and hostile source text is the parser's and the resolution corpus sweeps' to grade
 crates/sema/tests/all/type_arity_route_grid.rs	pending	3
 crates/sema/tests/all/type_name_env_grid.rs	pending	3
 crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
