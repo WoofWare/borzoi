@@ -19,8 +19,8 @@ use borzoi_print::tree::{
     Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
     NamedModule, Namespace, NamespaceName, NestedModule, Params, Pat, Range, RecDecls, RecordField,
-    Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding,
-    UseName,
+    Sections, Stmt, StmtExpr, Type, TypeArgs, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang,
+    UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -273,8 +273,12 @@ fn ty() -> BoxedStrategy<Type> {
             (long_ident(), prop::collection::vec(inner.clone(), 1..=3)).prop_map(|(head, args)| {
                 Type::App {
                     head,
-                    args: Vec1::from_vec(args).expect("non-empty"),
+                    args: TypeArgs::Angle(Vec1::from_vec(args).expect("non-empty")),
                 }
+            }),
+            (long_ident(), inner.clone()).prop_map(|(head, arg)| Type::App {
+                head,
+                args: TypeArgs::Postfix(Box::new(arg)),
             }),
             (inner.clone(), inner.clone()).prop_map(|(a, r)| Type::Fun {
                 arg: Box::new(a),

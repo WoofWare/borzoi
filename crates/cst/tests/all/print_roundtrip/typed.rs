@@ -57,7 +57,7 @@ use borzoi_print::tree::{
     ForDirection, ForSource, ImplFile, InBuilder, InCollection, LetBang, LetBindings, LinearPat,
     ListBody, ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl,
     ModuleDecls, NestedModule, Params, Pat, Range, RecDecls, RecordField, Stmt, StmtExpr, Type,
-    TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
+    TypeArgs, TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{Gate, Version};
@@ -126,7 +126,7 @@ fn named(s: &str) -> Type {
 fn app(head: &str, arg: Type) -> Type {
     Type::App {
         head: path(head),
-        args: Vec1::new(arg, Vec::new()),
+        args: TypeArgs::Angle(Vec1::new(arg, Vec::new())),
     }
 }
 

@@ -1727,8 +1727,8 @@ mod params_tests {
 pub enum Type {
     /// A named type, `int` or `System.String`.
     Name(LongIdent),
-    /// A generic type applied to arguments, `Map<int, string>`.
-    App { head: LongIdent, args: Vec1<Type> },
+    /// A generic type applied to arguments, `Map<int, string>` or `int list`.
+    App { head: LongIdent, args: TypeArgs },
     /// A type variable, `'a`.
     Var(TyparName),
     /// `a -> b`
@@ -1739,6 +1739,27 @@ pub enum Type {
     Array { rank: ArrayRank, elem: Box<Type> },
     /// `_`
     Anon,
+}
+
+/// What a type is applied to, and how it is written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeArgs {
+    /// In angle brackets, after the type: `list<int>`, `Map<int, string>`.
+    Angle(Vec1<Type>),
+    /// One argument before the type: `int list`, `newton metre`. F#'s
+    /// checker reads a measure applied so as a product of measures, and one
+    /// in angle brackets as a measure's type applied to an argument.
+    Postfix(Box<Type>),
+}
+
+impl TypeArgs {
+    /// The arguments, in order.
+    pub fn as_slice(&self) -> &[Type] {
+        match self {
+            TypeArgs::Angle(args) => args.as_slice(),
+            TypeArgs::Postfix(arg) => std::slice::from_ref(arg),
+        }
+    }
 }
 
 /// An array type's rank: 1 for `t[]`, 2 for `t[,]`, up to 32. F#'s grammar

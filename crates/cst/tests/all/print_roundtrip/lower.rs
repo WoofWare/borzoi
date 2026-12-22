@@ -28,7 +28,7 @@ use borzoi_print::tree::{
     Float64, ForDirection, ForSource, ImplFile, LetBang, LetBindings, LinearPat, ListBody,
     ListComp, LocalBindings, MatchClause, ModuleBindings, ModuleBody, ModuleDecl, ModuleDecls,
     NamedModule, Namespace, NamespaceName, NestedModule, Params, ParamsRefusal, Pat, Range,
-    RecDecls, RecordField, Sections, Stmt, StmtExpr, Type, TypeDefn, TypeRepr, UnionCase,
+    RecDecls, RecordField, Sections, Stmt, StmtExpr, Type, TypeArgs, TypeDefn, TypeRepr, UnionCase,
     UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
@@ -1605,14 +1605,14 @@ fn ty(t: &NormalisedType) -> L<Type> {
         T::App {
             type_name,
             type_args,
-            ..
+            is_postfix,
         } => {
             let T::LongIdent(head) = &**type_name else {
                 return decline("type: application of a non-name");
             };
             Type::App {
                 head: long_ident(head)?,
-                args: vec1(type_args, ty)?,
+                args: type_args_of(type_args, *is_postfix)?,
             }
         }
         T::Array { rank, element_type } => Type::Array {
@@ -1623,6 +1623,17 @@ fn ty(t: &NormalisedType) -> L<Type> {
             elem: b(element_type)?,
         },
         _ => return decline("type: other"),
+    })
+}
+
+/// What a type application applies its type to: one argument written before
+/// it (`int list`) postfix, as F#'s checker reads a measure applied so as a
+/// product; any other in angle brackets, the tree having no postfix form of
+/// several arguments.
+fn type_args_of(args: &[NormalisedType], is_postfix: bool) -> L<TypeArgs> {
+    Ok(match args {
+        [arg] if is_postfix => TypeArgs::Postfix(Box::new(ty(arg)?)),
+        _ => TypeArgs::Angle(vec1(args, ty)?),
     })
 }
 
