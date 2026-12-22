@@ -76,12 +76,21 @@ pub(super) fn key_is_version_dependent(identity: &str) -> bool {
     identity.ends_with(['/', '\\'])
 }
 
-/// The key two identities are compared by when a `Remove` or `Exclude`
-/// matches: `NormalizePathForComparisonNoThrow(identity, project_dir)`,
+#[cfg(test)]
+thread_local! {
+    /// How many times this thread has called [`comparison_key`]: a test counts
+    /// a matcher's work by it.
+    pub(super) static COMPARISON_KEYS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The key two identities are compared by when a `Remove`, `Exclude` or
+/// `Update` matches: `NormalizePathForComparisonNoThrow(identity, project_dir)`,
 /// case-folded. Two identities match exactly when their keys are equal.
 ///
 /// `None` outside the domain.
 pub(super) fn comparison_key(identity: &str, project_dir: &Path) -> Option<String> {
+    #[cfg(test)]
+    COMPARISON_KEYS.with(|count| count.set(count.get() + 1));
     if !in_domain(identity) {
         return None;
     }

@@ -380,7 +380,7 @@
 10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item KnownILCompilerPack	MSBuild 4; ours 4, identities agree, metadata agrees on 6 names
 10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item KnownILLinkPack	MSBuild 8; ours 8, identities agree, metadata agrees on 2 names
 10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item KnownRuntimePack	MSBuild 8; ours 8, identities agree, metadata agrees on 6 names
-10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item KnownWebAssemblySdkPack	MSBuild 5; ours none, tainted
+10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item KnownWebAssemblySdkPack	MSBuild 5; ours 5, identities agree, metadata agrees on 2 names
 10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item NuGetAuditSuppress	MSBuild 0; ours 0, identities agree, metadata agrees on 0 names; the cone writes it
 10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item PackageDownload	MSBuild 0; ours 0, identities agree, metadata agrees on 0 names; the cone writes it
 10.0.401 resolved WoofWare.Incremental/WoofWare.Incremental/WoofWare.Incremental.fsproj reads item PackageReference	MSBuild 6; ours 6, identities agree, metadata agrees on 4 names; the cone writes it
@@ -780,7 +780,7 @@
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item KnownILCompilerPack	MSBuild 4; ours 4, identities agree, metadata agrees on 6 names
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item KnownILLinkPack	MSBuild 8; ours 8, identities agree, metadata agrees on 2 names
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item KnownRuntimePack	MSBuild 8; ours 8, identities agree, metadata agrees on 6 names
-10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item KnownWebAssemblySdkPack	MSBuild 5; ours none, tainted
+10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item KnownWebAssemblySdkPack	MSBuild 5; ours 5, identities agree, metadata agrees on 2 names
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item NuGetAuditSuppress	MSBuild 0; ours 0, identities agree, metadata agrees on 0 names; the cone writes it
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item PackageDownload	MSBuild 0; ours 0, identities agree, metadata agrees on 0 names; the cone writes it
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads item PackageReference	MSBuild 3; ours 3, identities agree, metadata agrees on 4 names; the cone writes it

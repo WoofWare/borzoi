@@ -74,7 +74,7 @@ case 0009 PackageVersion	exact, 0 rows
 case 0009 ProjectReference	exact, 1 rows: clean
 case 0010 FrameworkReference	not exact
 case 0010 GlobalPackageReference	exact, 0 rows
-case 0010 Helper	not exact
+case 0010 Helper	exact, 0 rows
 case 0010 Known	exact, 0 rows
 case 0010 PackageReference	not exact
 case 0010 PackageVersion	exact, 0 rows
@@ -277,7 +277,7 @@ case 0038 PackageVersion	not exact
 case 0038 ProjectReference	not exact
 case 0039 FrameworkReference	not exact
 case 0039 GlobalPackageReference	exact, 0 rows
-case 0039 Helper	not exact
+case 0039 Helper	exact, 0 rows
 case 0039 Known	exact, 0 rows
 case 0039 PackageReference	not exact
 case 0039 PackageVersion	exact, 3 rows: clean | clean | unknown flavor
@@ -481,7 +481,7 @@ case 0067 ProjectReference	not exact
 case 0068 FrameworkReference	not exact
 case 0068 GlobalPackageReference	not exact
 case 0068 Helper	exact, 0 rows
-case 0068 Known	not exact
+case 0068 Known	exact, 0 rows
 case 0068 PackageReference	not exact
 case 0068 PackageVersion	not exact
 case 0068 ProjectReference	exact, 1 rows: clean
@@ -522,7 +522,7 @@ case 0073 PackageVersion	exact, 1 rows: clean
 case 0073 ProjectReference	not exact
 case 0074 FrameworkReference	not exact
 case 0074 GlobalPackageReference	exact, 0 rows
-case 0074 Helper	not exact
+case 0074 Helper	exact, 0 rows
 case 0074 Known	exact, 0 rows
 case 0074 PackageReference	not exact
 case 0074 PackageVersion	exact, 1 rows: clean
@@ -704,7 +704,7 @@ case 0099 PackageVersion	not exact
 case 0099 ProjectReference	not exact
 case 0100 FrameworkReference	not exact
 case 0100 GlobalPackageReference	not exact
-case 0100 Helper	not exact
+case 0100 Helper	exact, 0 rows
 case 0100 Known	exact, 0 rows
 case 0100 PackageReference	not exact
 case 0100 PackageVersion	exact, 0 rows
@@ -943,7 +943,7 @@ case 0133 ProjectReference	not exact
 case 0134 FrameworkReference	not exact
 case 0134 GlobalPackageReference	exact, 0 rows
 case 0134 Helper	exact, 1 rows: clean
-case 0134 Known	not exact
+case 0134 Known	exact, 0 rows
 case 0134 PackageReference	not exact
 case 0134 PackageVersion	exact, 0 rows
 case 0134 ProjectReference	not exact
@@ -1090,7 +1090,7 @@ case 0154 ProjectReference	exact, 0 rows
 case 0155 FrameworkReference	not exact
 case 0155 GlobalPackageReference	exact, 1 rows: clean
 case 0155 Helper	exact, 0 rows
-case 0155 Known	not exact
+case 0155 Known	exact, 0 rows
 case 0155 PackageReference	not exact
 case 0155 PackageVersion	not exact
 case 0155 ProjectReference	not exact
@@ -1243,7 +1243,7 @@ case 0176 PackageVersion	exact, 0 rows
 case 0176 ProjectReference	exact, 0 rows
 case 0177 FrameworkReference	not exact
 case 0177 GlobalPackageReference	exact, 0 rows
-case 0177 Helper	not exact
+case 0177 Helper	exact, 0 rows
 case 0177 Known	exact, 0 rows
 case 0177 PackageReference	not exact
 case 0177 PackageVersion	not exact
@@ -1516,7 +1516,7 @@ case 0215 PackageVersion	not exact
 case 0215 ProjectReference	not exact
 case 0216 FrameworkReference	not exact
 case 0216 GlobalPackageReference	exact, 0 rows
-case 0216 Helper	not exact
+case 0216 Helper	exact, 0 rows
 case 0216 Known	exact, 0 rows
 case 0216 PackageReference	not exact
 case 0216 PackageVersion	exact, 2 rows: clean | clean
@@ -1621,7 +1621,7 @@ case 0230 PackageVersion	not exact
 case 0230 ProjectReference	not exact
 case 0231 FrameworkReference	not exact
 case 0231 GlobalPackageReference	not exact
-case 0231 Helper	not exact
+case 0231 Helper	exact, 0 rows
 case 0231 Known	exact, 0 rows
 case 0231 PackageReference	not exact
 case 0231 PackageVersion	not exact
@@ -1768,7 +1768,7 @@ case 0251 PackageVersion	not exact
 case 0251 ProjectReference	not exact
 case 0252 FrameworkReference	exact, 0 rows
 case 0252 GlobalPackageReference	exact, 0 rows
-case 0252 Helper	not exact
+case 0252 Helper	exact, 0 rows
 case 0252 Known	exact, 0 rows
 case 0252 PackageReference	exact, 0 rows
 case 0252 PackageVersion	exact, 0 rows
