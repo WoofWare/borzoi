@@ -227,19 +227,58 @@ fn walk_file(
     // The same-file `[<AutoOpen>]` type shadows each top-level block leaves
     // behind, by the block's path: a later block of the same namespace opens
     // those modules again.
-    let mut block_auto_open_type_shadows = HashMap::default();
+    let mut block_auto_open_type_shadows = BlockAutoOpenTypeShadows::default();
     for module in file.modules() {
+        let block_key = r.enter_block(&module, &block_auto_open_type_shadows);
+        fold_phase!(DECLARATIONS_SPAN, {
+            for decl in module.decls() {
+                r.module_decl(&decl);
+            }
+        });
+        r.leave_block(&module, block_key, &mut block_auto_open_type_shadows);
+    }
+    #[cfg(feature = "otel")]
+    drop(_phase);
+    #[cfg(feature = "otel")]
+    let _phase = tracing::info_span!("resolve_finish").entered();
+    let item_base = r.item_base;
+    let mut rf = r
+        .finish()
+        .into_resolved_file(prescan, item_base, recovery, walk);
+    rf.surface.extension_names = rf.syntactic_extension_names(file.syntax(), assemblies);
+    rf.surface.damage = extension_names::damage(file.syntax(), recovery);
+    rf.debug_assert_no_range_splits_a_glued_star(file.syntax());
+    rf
+}
+
+/// Each top-level block's `[<AutoOpen>]` type shadows, by the block's path: a
+/// later block of the same namespace opens those modules again.
+type BlockAutoOpenTypeShadows = HashMap<Vec<String>, HashMap<String, state::AutoOpenTypeShadow>>;
+
+impl Resolver<'_> {
+    /// Enter an implementation file's top-level block from its header and
+    /// declarations: the open scope restarts at the implicit opens,
+    /// the container path and namespace depth are set from the header, the
+    /// container's value frame is activated with the implicit auto-opens,
+    /// earlier blocks' and files' contributions and the block's own enclosing
+    /// namespace folded around it, and the header's attributes resolve.
+    /// Returns the block's path, for [`Self::leave_block`].
+    fn enter_block(
+        &mut self,
+        module: &ModuleOrNamespace,
+        block_auto_open_type_shadows: &BlockAutoOpenTypeShadows,
+    ) -> Vec<String> {
         let block_key: Vec<String> = module
             .long_id()
             .map(|li| li.idents().map(|t| id_text(&t).to_string()).collect())
             .unwrap_or_default();
-        r.lexical.block_type_defs = HashSet::default();
+        self.lexical.block_type_defs = HashSet::default();
         // An `[<AutoOpen>]` module declared in one `namespace N` block is
         // opened again by every later block of `N`, and only of `N`.
         // They enter this block at its start, outranking every declaration
         // of an earlier block.
         let block_start = u32::from(module.syntax().text_range().start());
-        r.index.block_starts.push(block_start);
+        self.index.block_starts.push(block_start);
         let auto_open_type_shadow_names = block_auto_open_type_shadows
             .get(&block_key)
             .map(|shadows: &HashMap<String, state::AutoOpenTypeShadow>| {
@@ -257,13 +296,13 @@ fn walk_file(
         if module.is_rec() {
             collect_nested_module_names(module.decls(), &mut rec_module_names);
         }
-        let prefix = module_prefix(&module);
+        let prefix = module_prefix(module);
         // The open state restarts at the implicit auto-opens, which are
         // namespace readings and so lend their `[<AutoOpen>]` modules as
         // shortening prefixes too (`Resolver::auto_open_shortening_prefixes`).
-        r.scope = OpenScope::block_start(
-            implicit_open_groups(r.assemblies),
-            implicit_shortening_prefixes(r.assemblies),
+        self.scope = OpenScope::block_start(
+            implicit_open_groups(self.assemblies),
+            implicit_shortening_prefixes(self.assemblies),
             open_scope::BlockHeader {
                 auto_open_type_shadow_names,
                 rec_module_names,
@@ -280,7 +319,7 @@ fn walk_file(
                 attributed_module: prefix
                     .as_ref()
                     .filter(|_| decls::attributes_may_be_error_level(module.attributes()))
-                    .map(|path| assemblies.names().intern_path(path)),
+                    .map(|path| self.assemblies.names().intern_path(path)),
                 recursive: module.is_rec(),
             },
         );
@@ -288,24 +327,26 @@ fn walk_file(
         // implicit filename module (unmodeled), so they are not bare-cross-file
         // exportable; a `namespace`/`module` header (including `namespace
         // global`) is a real root. See [`Resolver::anonymous_root`].
-        r.lexical.anonymous_root = matches!(module.kind(), ModuleOrNamespaceKind::Anon);
+        self.lexical.anonymous_root = matches!(module.kind(), ModuleOrNamespaceKind::Anon);
         if let Some(path) = &prefix {
             // A declared module shadows a same-named assembly type even with no
             // exports, so record it here, not from the exported values.
-            r.index.module_paths.insert(assemblies.names(), path);
+            self.index
+                .module_paths
+                .insert(self.assemblies.names(), path);
             let header_auto_open = attrs_auto_open(module.attributes());
             let header_private = decls::header_is_private(module.syntax());
-            if header_auto_open && !r.lexical.anonymous_root {
-                r.record_auto_open_module(path.clone(), header_private);
+            if header_auto_open && !self.lexical.anonymous_root {
+                self.record_auto_open_module(path.clone(), header_private);
             }
             // The export-decl-list twin of the two lines above: one top-level
             // header decl carrying its `[<AutoOpen>]`/`private` bits, so
             // `module_headers` and `auto_open_module_paths` both derive (plan
             // Stage 2). A `NamedModule` is never the anonymous root, so this is
             // unconditionally exported.
-            let header_pos = module_header_pos(&module);
-            r.push_export_decl(
-                DeclPath::new(assemblies.names(), path),
+            let header_pos = module_header_pos(module);
+            self.push_export_decl(
+                DeclPath::new(self.assemblies.names(), path),
                 header_pos,
                 model::ExportDeclKind::Module {
                     header: true,
@@ -318,7 +359,7 @@ fn walk_file(
         // qualified for *cross-file* reference — the header's `longId` for both
         // a `module` and a `namespace` (empty for an anonymous module /
         // `namespace global`). Unlike [`Resolver::module_path`] it is set for namespaces.
-        r.lexical.container_path.set(
+        self.lexical.container_path.set(
             module
                 .long_id()
                 .map(|li| li.idents().map(|t| id_text(&t).to_string()).collect())
@@ -327,8 +368,8 @@ fn walk_file(
         if matches!(module.kind(), ModuleOrNamespaceKind::NamedModule)
             && let Some(name) = module.long_id().and_then(|li| li.idents().last())
         {
-            let path = r.lexical.container_path.id();
-            r.define_module(&name, path, true);
+            let path = self.lexical.container_path.id();
+            self.define_module(&name, path, true);
         }
         // Record the project namespaces this header declares — so a later (or
         // same-project) file's `open <namespace>` resolves relatively
@@ -341,21 +382,23 @@ fn walk_file(
         //   segments *before* the final module name — `Outer`, `Outer.Inner` —
         //   namespaces (`1..len`); the final segment is the module itself.
         let ns_upto = match module.kind() {
-            ModuleOrNamespaceKind::DeclaredNamespace => r.lexical.container_path.len(),
-            ModuleOrNamespaceKind::NamedModule => r.lexical.container_path.len().saturating_sub(1),
+            ModuleOrNamespaceKind::DeclaredNamespace => self.lexical.container_path.len(),
+            ModuleOrNamespaceKind::NamedModule => {
+                self.lexical.container_path.len().saturating_sub(1)
+            }
             ModuleOrNamespaceKind::Anon | ModuleOrNamespaceKind::GlobalNamespace => 0,
         };
-        r.lexical.block_namespace_start = r.out.namespace_paths.len();
-        r.lexical.block_container_len = r.lexical.container_path.len();
+        self.lexical.block_namespace_start = self.out.namespace_paths.len();
+        self.lexical.block_container_len = self.lexical.container_path.len();
         for k in 1..=ns_upto {
-            let ns = r.lexical.container_path[..k].to_vec();
+            let ns = self.lexical.container_path[..k].to_vec();
             // The export-decl-list twin: one `Namespace` decl per ancestor prefix,
             // reproducing the `ns_upto` bound verbatim (plan pitfall 4).
-            let decl_path = DeclPath::interned(r.lexical.container_path.prefix_id(k));
-            r.out.namespace_paths.push(ns);
-            r.push_export_decl(
+            let decl_path = DeclPath::interned(self.lexical.container_path.prefix_id(k));
+            self.out.namespace_paths.push(ns);
+            self.push_export_decl(
                 decl_path,
-                module_header_pos(&module),
+                module_header_pos(module),
                 model::ExportDeclKind::Namespace,
             );
         }
@@ -363,7 +406,7 @@ fn walk_file(
         // `container_path` that are namespaces. Constant as the walk descends into
         // nested modules (a nested module appends to `container_path` but not to the
         // namespace), so set once here at the top-level header.
-        r.lexical.namespace_depth = ns_upto;
+        self.lexical.namespace_depth = ns_upto;
         // Activate this container's value frame for the block — merging same-named
         // `namespace` blocks (re-take the accumulated frame) and isolating distinct
         // ones (a fresh frame) — then store it back after. The nested-module
@@ -371,23 +414,23 @@ fn walk_file(
         // inherit a sibling's `module Sub` (it would veto a valid assembly
         // `Sub.…` there — FCS resolves it), while a same-named block must (its
         // `Sub.…` really is the project's — FCS).
-        r.lexical.nested_module_locals = r
+        self.lexical.nested_module_locals = self
             .lexical
             .top_level_nested_locals
-            .remove(&*r.lexical.container_path)
+            .remove(&*self.lexical.container_path)
             .unwrap_or_default();
-        r.lexical.augmentation_head_locals = r
+        self.lexical.augmentation_head_locals = self
             .lexical
             .top_level_augmentation_locals
-            .remove(&*r.lexical.container_path)
+            .remove(&*self.lexical.container_path)
             .unwrap_or_default();
-        let frame = r
+        let frame = self
             .lexical
             .top_level
-            .remove(&*r.lexical.container_path)
+            .remove(&*self.lexical.container_path)
             .unwrap_or_default();
-        r.lexical.module_frames.push(r.lexical.scopes.len());
-        r.lexical.scopes.push(frame);
+        self.lexical.module_frames.push(self.lexical.scopes.len());
+        self.lexical.scopes.push(frame);
         // The block frame is now active: seed the implicit auto-opens'
         // `[<AutoOpen>]` modules (FSharp.Core's `Operators` /
         // `ExtraTopLevelOperators`) as source-ordered `opened` entries so bare
@@ -406,21 +449,24 @@ fn walk_file(
         // ones, which FCS adds after its implicit opens, so they must keep
         // winning over the seed.
         let seeded = fold_phase!(IMPLICIT_SEED_SPAN, {
-            let retained = r.lexical.module_frame().len();
-            let generation = r.scope.open_generation;
+            let retained = self.lexical.module_frame().len();
+            let generation = self.scope.open_generation;
             let seed: Vec<state::ScopeEntry> =
-                r.assemblies.implicit_seed().at(generation).collect();
+                self.assemblies.implicit_seed().at(generation).collect();
             debug_assert_eq!(
                 seed,
-                state::implicit_seed_entries(r.assemblies, generation),
+                state::implicit_seed_entries(self.assemblies, generation),
                 "the env's memoised implicit seed differs from the per-block computation"
             );
-            r.lexical.module_frame().extend(seed);
-            let seeded = r.lexical.module_frame().len() - retained;
-            r.lexical.module_frame().rotate_tail_right(0, seeded);
+            self.lexical.module_frame().extend(seed);
+            let seeded = self.lexical.module_frame().len() - retained;
+            self.lexical.module_frame().rotate_tail_right(0, seeded);
             seeded
         });
-        fold_phase!(EARLIER_BLOCKS_SPAN, r.earlier_block_contributions(seeded));
+        fold_phase!(
+            EARLIER_BLOCKS_SPAN,
+            self.earlier_block_contributions(seeded)
+        );
         // …then what earlier files put in the root scope, and the block's
         // **own** enclosing namespace, which FCS opens implicitly as well
         // (`ImplicitlyOpenOwnNamespace`) — that is how a referenced assembly's
@@ -428,27 +474,36 @@ fn walk_file(
         // declares `namespace N` and opens nothing. After the implicit
         // auto-opens, matching FCS's order: those are applied when the CCU is
         // added, before any block env exists.
-        fold_phase!(BLOCK_START_SPAN, r.block_start_contributions(&module));
+        fold_phase!(BLOCK_START_SPAN, self.block_start_contributions(module));
         // EX-3 §2(d): the block header's own attributes (`[<AutoOpen>] module
         // Test`) resolve in the block's opening scope — the implicit auto-opens
         // just seeded, no explicit `open` yet — which is FCS's env for them.
-        r.resolve_attribute_lists(module.attributes());
-        fold_phase!(DECLARATIONS_SPAN, {
-            for decl in module.decls() {
-                r.module_decl(&decl);
-            }
-        });
+        self.resolve_attribute_lists(module.attributes());
+        block_key
+    }
+
+    /// Leave the top-level block [`Self::enter_block`] entered: store the
+    /// container's value frame back without the block's opens, so a later
+    /// same-named `namespace` block re-takes its bindings and not its
+    /// imports, and file the block's nested-module, augmentation and
+    /// `[<AutoOpen>]` state under its path.
+    fn leave_block(
+        &mut self,
+        module: &ModuleOrNamespace,
+        block_key: Vec<String>,
+        block_auto_open_type_shadows: &mut BlockAutoOpenTypeShadows,
+    ) {
         if matches!(module.kind(), ModuleOrNamespaceKind::GlobalNamespace)
-            && r.scope.latest_open_pos != 0
+            && self.scope.latest_open_pos != 0
         {
-            r.out.unknowables.raise(Unknowable::GlobalBlockOpen);
+            self.out.unknowables.raise(Unknowable::GlobalBlockOpen);
         }
-        let mut frame = r
+        let mut frame = self
             .lexical
             .scopes
             .pop()
             .expect("container value frame is on the stack");
-        r.lexical.module_frames.pop();
+        self.lexical.module_frames.pop();
         // Opens are scoped to this one block: drop the entries an `open` brought
         // in ([`ScopeEntry::from_open`]) before storing the container frame back,
         // so a later same-named `namespace N` block re-takes only the value/case
@@ -463,34 +518,22 @@ fn walk_file(
         // misread them as stale. Semantically they precede everything the next
         // block declares, which is exactly generation 0.
         frame.set_generation(0);
-        r.lexical
+        self.lexical
             .top_level
-            .insert(r.lexical.container_path.to_vec(), frame);
-        let locals = std::mem::take(&mut r.lexical.nested_module_locals);
-        r.lexical
+            .insert(self.lexical.container_path.to_vec(), frame);
+        let locals = std::mem::take(&mut self.lexical.nested_module_locals);
+        self.lexical
             .top_level_nested_locals
-            .insert(r.lexical.container_path.to_vec(), locals);
-        let augmentation_locals = std::mem::take(&mut r.lexical.augmentation_head_locals);
-        r.lexical
+            .insert(self.lexical.container_path.to_vec(), locals);
+        let augmentation_locals = std::mem::take(&mut self.lexical.augmentation_head_locals);
+        self.lexical
             .top_level_augmentation_locals
-            .insert(r.lexical.container_path.to_vec(), augmentation_locals);
+            .insert(self.lexical.container_path.to_vec(), augmentation_locals);
         block_auto_open_type_shadows.insert(
             block_key,
-            std::mem::take(&mut r.scope.auto_open_type_shadow_names),
+            std::mem::take(&mut self.scope.auto_open_type_shadow_names),
         );
     }
-    #[cfg(feature = "otel")]
-    drop(_phase);
-    #[cfg(feature = "otel")]
-    let _phase = tracing::info_span!("resolve_finish").entered();
-    let item_base = r.item_base;
-    let mut rf = r
-        .finish()
-        .into_resolved_file(prescan, item_base, recovery, walk);
-    rf.surface.extension_names = rf.syntactic_extension_names(file.syntax(), assemblies);
-    rf.surface.damage = extension_names::damage(file.syntax(), recovery);
-    rf.debug_assert_no_range_splits_a_glued_star(file.syntax());
-    rf
 }
 
 /// One Compile item as the project fold consumes it: an implementation file
