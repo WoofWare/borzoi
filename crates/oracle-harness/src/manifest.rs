@@ -590,7 +590,8 @@ pub fn merge_files(base: &str, ours: &str, theirs: &str) -> Result<String, Merge
         (header, entries) => {
             let keys = entries.as_ref().err().cloned().unwrap_or_default();
             // The clean keys' entries and the conflicted keys' blocks, each at
-            // its key's sorted place.
+            // its key's sorted place. Both sides drop a conflicted key, so
+            // the merge leaves it out of `clean` too.
             let conflicted: BTreeSet<&str> = keys.iter().map(|c| c.key.as_str()).collect();
             let clean = merge3(
                 &base,
@@ -601,7 +602,6 @@ pub fn merge_files(base: &str, ours: &str, theirs: &str) -> Result<String, Merge
             let mut blocks: Vec<(&str, Option<&MergeConflict>)> = clean
                 .entries
                 .iter()
-                .filter(|e| !conflicted.contains(key_of(e)))
                 .map(|e| (e.as_str(), None))
                 .chain(keys.iter().map(|c| (c.key.as_str(), Some(c))))
                 .collect();
@@ -1115,5 +1115,191 @@ mod tests {
             Manifest::parse(&std::fs::read_to_string(&path).unwrap()),
             Ok(m(&["c"]))
         );
+    }
+
+    const CHILD_VAR: &str = "BORZOI_MANIFEST_CHILD";
+
+    /// Child entry for the gate's own entry points, which read
+    /// [`UPDATE_ENV`] from the process: against the manifest `a 1` in the
+    /// directory the parent names, it reports [`update_requested`], then
+    /// runs [`compare`] and [`check`] with the run `a 2`, each line on
+    /// stderr.
+    #[test]
+    #[ignore = "child-process entry for the gate's environment tests"]
+    fn child() {
+        let Some(dir) = crate::stack_probe::requested_case(CHILD_VAR) else {
+            return;
+        };
+        let path = Path::new(&dir).join("m.txt");
+        let run = Manifest::from_entries(["a 2".to_string()]).unwrap();
+        eprintln!("update_requested {}", update_requested());
+        match compare(&path, &run, "regen") {
+            Ok(()) => eprintln!("compare passed"),
+            Err(e) => eprintln!("compare failed: {e}"),
+        }
+        check(&path, &run, "regen");
+        eprintln!("check passed");
+    }
+
+    /// What the gate's entry points do in a child copy of this test binary,
+    /// against the manifest `a 1` and the run `a 2`, with [`UPDATE_ENV`] set
+    /// to `update` (or removed): whether the child passed, its stderr, and
+    /// the manifest's text afterwards.
+    fn gate_in_a_child(update: Option<&str>) -> (bool, String, String) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("m.txt");
+        let expected = Manifest::from_entries(["a 1".to_string()]).unwrap();
+        std::fs::write(&path, expected.render("hdr")).unwrap();
+        let mut cmd =
+            std::process::Command::new(std::env::current_exe().expect("this test binary"));
+        cmd.args([
+            "--exact",
+            "manifest::tests::child",
+            "--ignored",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(CHILD_VAR, dir.path());
+        match update {
+            Some(value) => cmd.env(UPDATE_ENV, value),
+            None => cmd.env_remove(UPDATE_ENV),
+        };
+        let out = borzoi_spawn::BoundedCommand::new(cmd)
+            .timeout(std::time::Duration::from_secs(300))
+            .run()
+            .expect("the manifest child runs");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            std::fs::read_to_string(&path).unwrap(),
+        )
+    }
+
+    /// Without a request to rewrite, `compare` reports the moved lines and
+    /// `check` panics with them, leaving the manifest as it was.
+    #[test]
+    fn the_gate_fails_on_movement_unless_a_rewrite_is_requested() {
+        for update in [None, Some(""), Some("0")] {
+            let (passed, stderr, text) = gate_in_a_child(update);
+            assert!(!passed, "{update:?}: the child passed\n{stderr}");
+            assert!(
+                stderr.contains("update_requested false"),
+                "{update:?}\n{stderr}"
+            );
+            let compared = stderr
+                .lines()
+                .skip_while(|l| !l.starts_with("compare failed"))
+                .take_while(|l| !l.contains("panicked"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            assert!(
+                compared.contains("- a 1") && compared.contains("+ a 2"),
+                "{update:?}: compare did not name the moved lines\n{stderr}"
+            );
+            let panicked = stderr.split_once("panicked").map_or("", |(_, rest)| rest);
+            assert!(
+                panicked.contains("- a 1") && panicked.contains("+ a 2"),
+                "{update:?}: check did not panic naming the moved lines\n{stderr}"
+            );
+            assert!(!stderr.contains("check passed"), "{update:?}\n{stderr}");
+            assert!(text.contains("\na 1\n") && !text.contains("a 2"), "{text}");
+        }
+    }
+
+    /// With a request to rewrite, both pass, the manifest is the run, and
+    /// what moved is printed.
+    #[test]
+    fn a_requested_rewrite_writes_the_run_and_prints_what_moved() {
+        for update in ["1", "true"] {
+            let (passed, stderr, text) = gate_in_a_child(Some(update));
+            assert!(passed, "{update}: the child failed\n{stderr}");
+            assert!(
+                stderr.contains("update_requested true"),
+                "{update}\n{stderr}"
+            );
+            assert!(stderr.contains("compare passed"), "{update}\n{stderr}");
+            assert!(stderr.contains("check passed"), "{update}\n{stderr}");
+            assert!(
+                stderr.contains("1 entries removed, 1 added:\n- a 1\n+ a 2\n"),
+                "{update}: the rewrite did not print what moved\n{stderr}"
+            );
+            assert_eq!(
+                Manifest::parse(&text),
+                Ok(Manifest::from_entries(["a 2".to_string()]).unwrap())
+            );
+        }
+    }
+
+    /// A description heads the regenerated file, a blank comment line below
+    /// it; without one the file starts with the usual header.
+    #[test]
+    fn a_description_heads_the_regenerated_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("m.txt");
+        let m = Manifest::from_entries(["a".to_string()]).unwrap();
+        compare_described(&path, &m, "run of abc", "regen", true).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# run of abc\n#\n# Generated;"), "{text}");
+        compare_described(&path, &m, "", "regen", true).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# Generated;"), "{text}");
+    }
+
+    /// ` x` with no digits is no count suffix; ` x2` is.
+    #[test]
+    fn only_digits_make_a_count_suffix() {
+        assert!(Manifest::from_counted(["a x".to_string()]).is_ok());
+        assert!(Manifest::from_counted(["a xy".to_string()]).is_ok());
+        assert_eq!(
+            Manifest::from_counted(["a x2".to_string()]),
+            Err(EntryError::ReservedCountSuffix("a x2".into()))
+        );
+    }
+
+    /// A malformed line is reported by its 1-based number, comments and
+    /// blank lines counted.
+    #[test]
+    fn a_malformed_line_is_named_by_its_number() {
+        assert_eq!(
+            Manifest::parse("a\n# c\n\n b\n"),
+            Err((4, EntryError::SurroundingWhitespace(" b".into())))
+        );
+        assert_eq!(
+            Manifest::parse(" a\n"),
+            Err((1, EntryError::SurroundingWhitespace(" a".into())))
+        );
+    }
+
+    /// A rendered diff lists `limit` lines and counts the rest, and says
+    /// nothing more when nothing is left out.
+    #[test]
+    fn a_rendered_diff_counts_what_it_leaves_out() {
+        let m = |es: &[&str]| Manifest::from_entries(es.iter().map(|s| s.to_string())).unwrap();
+        let d = m(&["a", "b"]).diff(&m(&["c", "d"]));
+        let exact = d.render(4);
+        assert_eq!(exact, "2 entries removed, 2 added:\n- a\n- b\n+ c\n+ d\n");
+        assert_eq!(
+            d.render(3),
+            "2 entries removed, 2 added:\n- a\n- b\n+ c\n… and 1 more\n"
+        );
+        assert!(d.render(1).ends_with("- a\n… and 3 more\n"));
+    }
+
+    /// Each refusal says what is wrong and with which entry.
+    #[test]
+    fn an_entry_error_names_its_entry() {
+        for (error, text) in [
+            (EntryError::Empty, "empty manifest entry".to_string()),
+            (
+                EntryError::Duplicate("a".into()),
+                "duplicate manifest entry: \"a\"".to_string(),
+            ),
+            (
+                EntryError::ReservedCountSuffix("a x2".into()),
+                "counted item ends in the reserved ` x<n>` suffix: \"a x2\"".to_string(),
+            ),
+        ] {
+            assert_eq!(error.to_string(), text);
+        }
     }
 }

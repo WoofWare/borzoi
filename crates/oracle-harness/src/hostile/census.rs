@@ -346,6 +346,29 @@ mod tests {
         assert!(manifest.entries().iter().all(|e| e.ends_with("\towed")));
     }
 
+    /// The report counts each outcome, of the harness's own values and of
+    /// each dimension.
+    #[test]
+    fn the_report_counts_each_outcome() {
+        let census = Census::new(declared(&[Kind::FsChange]), &[]);
+        reach_all(&census, &[]);
+        census.reached(&BTreeSet::new(), "commit");
+        census.reached(&BTreeSet::new(), "decline");
+        let appears = BTreeSet::from([Dimension::Appears]);
+        census.reached(&appears, "decline");
+        census.reached(&appears, "decline");
+        census.reached(&appears, "commit");
+        let report = census.report();
+        assert!(
+            report.contains("  plain: commit 2, decline 1\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains("change.appears: commit 1, decline 3\n"),
+            "{report}"
+        );
+    }
+
     #[test]
     fn a_declared_dimension_never_reached_is_a_violation() {
         let census = Census::new(declared(&[Kind::FsChange]), &[]);
