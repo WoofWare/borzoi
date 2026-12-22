@@ -776,6 +776,46 @@ fn an_unclosed_opener_ends_an_argument_s_expansion() {
     }
 }
 
+/// On Unix MSBuild adjusts each piece of an argument that holds a `$(`, the
+/// text written in it included: its `\` become `/` where its first segment is a
+/// directory, which for a relative one depends on where MSBuild was started
+/// (`docs/msbuild-unix-path-fixup-plan.md`). So an argument with a `\` written
+/// beside a `$(` declines. One that holds no `$(` is not adjusted, and an
+/// escaped `%5c` is no `\` yet.
+#[cfg(unix)]
+#[test]
+fn a_backslash_written_beside_an_expansion_declines() {
+    const ARGUMENTS: &[(&str, ExpandVerdict)] = &[
+        (r".\$(P)", ExpandVerdict::Partial),
+        (r"\tmp\$(P)", ExpandVerdict::Partial),
+        (r"nodir\$(P)", ExpandVerdict::Partial),
+        (r"$(P)\x", ExpandVerdict::Partial),
+        (r"$(P).\$(P)", ExpandVerdict::Partial),
+        (r".\$($(P)", ExpandVerdict::Partial),
+        (r".\x", ExpandVerdict::Exact),
+        (r".%5c$(P)", ExpandVerdict::Exact),
+    ];
+    // None returns the argument, whose own adjustment would decline it.
+    const CALLS: &[&str] = &[
+        "$(D.Contains('<>'))",
+        "$(D.StartsWith('<>'))",
+        "$(D.EndsWith('<>'))",
+        "$(D.TrimStart('<>'))",
+        "$([System.String]::IsNullOrEmpty('<>'))",
+        "$([MSBuild]::ValueOrDefault('./20', '').StartsWith('<>'))",
+        "$([MSBuild]::ValueOrDefault('v', '<>'))",
+    ];
+    let mut oracle = Oracle::spawn();
+    let props = props(&[("P", "20"), ("D", "./20/.")]);
+    for call in CALLS {
+        for (argument, expected) in ARGUMENTS {
+            let value = call.replace("<>", argument);
+            let verdict = check_expand_certain_implies_exact(&mut oracle, &value, &props);
+            assert_eq!(verdict, *expected, "{value}");
+        }
+    }
+}
+
 /// Fixed-seed generative sweep over literal/property-ref/supported-function
 /// shapes. Every generated value must satisfy certain-implies-exact; a coverage
 /// floor guards against the corpus degrading to all-`Partial` (which would pass

@@ -1709,6 +1709,12 @@ fn eval_string_arg_inner(
 /// nothing closes ends the expansion: MSBuild copies it and all that follows as
 /// they stand, a later `$(…)` included (`'$($(V)'` is `$($(V)`).
 ///
+/// On Unix MSBuild adjusts each piece of a body that holds a `$(`, literal text
+/// and results alike (`docs/msbuild-unix-path-fixup-plan.md`), so a `\` written
+/// in the text declines, as does one that a result decodes to.
+/// `allow_boundary_backslash` leaves both to a caller that handles the
+/// ambiguity itself (`IsPathRooted`).
+///
 /// `render_typed`: a typed result spliced among other text (`$(P.Length).0`)
 /// is rendered as text, as MSBuild renders it when it composes a string
 /// (probed, `msbuild-condition-oracle`, SDK 10.0.401: true for
@@ -1729,6 +1735,9 @@ fn eval_str_template(
         .and_then(find_close)
         .is_some_and(|close| close + 3 == body.len());
     let render_typed = render_typed && !lone;
+    let adjusted = body.contains("$(") && !allow_boundary_backslash;
+    let declines =
+        |literal: &str| literal.contains(delim) || (adjusted && has_unix_backslash(literal));
     let mut out = String::new();
     let mut rest = body;
     while let Some(idx) = rest.find("$(") {
@@ -1737,7 +1746,7 @@ fn eval_str_template(
             break;
         };
         let literal = &rest[..idx];
-        if literal.contains(delim) {
+        if declines(literal) {
             return Err(Unsupported);
         }
         out.push_str(literal);
@@ -1748,11 +1757,6 @@ fn eval_str_template(
         // function needs it.
         // A nested throw claims nothing ([`Failure::Throws`]).
         match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
-            // A backslash in this nested `$()` result meets the unix path
-            // fixup before binding (a literal backslash in the arg *text*
-            // does not — the path normalisers handle it, so it is not
-            // guarded here). Declined unless the caller opted to handle
-            // the boundary backslash itself (`IsPathRooted`).
             Value::Str(s)
                 if !allow_boundary_backslash
                     && has_unix_backslash(&super::escaping::unescape(&s)) =>
@@ -1771,7 +1775,7 @@ fn eval_str_template(
         }
         rest = &after[close + 1..];
     }
-    if rest.contains(delim) {
+    if declines(rest) {
         return Err(Unsupported);
     }
     out.push_str(rest);

@@ -1906,8 +1906,9 @@ fn gen_grammar_arg(rng: &mut SplitMix64, depth: u32, spelled: bool) -> String {
                 .to_string(),
         },
         // A quoted literal holding the markers a property body reads as text
-        // (`%(M)`, `@(J)`: no metadata or item list there), a tab, or a `$(`
-        // nothing closes, after which MSBuild expands nothing.
+        // (`%(M)`, `@(J)`: no metadata or item list there), a tab, a `$(`
+        // nothing closes, after which MSBuild expands nothing, or a `\`
+        // beside an expansion, which it may respell.
         6 => {
             let delim = *rng.pick(&['\'', '`', '"']);
             let body = rng.pick(&[
@@ -1918,6 +1919,7 @@ fn gen_grammar_arg(rng: &mut SplitMix64, depth: u32, spelled: bool) -> String {
                 "$($(Foo)",
                 "x$(y$(Bar)z",
                 "$(Foo)$(",
+                ".\\$(Bar)",
             ]);
             format!("{delim}{body}{delim}")
         }
