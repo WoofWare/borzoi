@@ -981,10 +981,12 @@ const ENTRY_ASSEMBLIES: [&str; 2] = ["dotnet.dll", "MSBuild.dll"];
 /// files under the target's name). A link anywhere above the file (the
 /// dotnet root, or the entry itself, as Nix's wrapped .NET links each entry)
 /// moves both sides alike. Both assemblies are held to this whichever mode
-/// the build runs in, so the verdict does not depend on which runs. Where the
-/// user's environment starts MSBuild from somewhere else (`MSBUILD_EXE_PATH`,
-/// a host setting that redirects the app), nothing is claimed: the
-/// environment is trusted as the `dotnet` the user runs (#1304, #1436).
+/// the build runs in, so the verdict does not depend on which runs. Where a
+/// host setting redirects the app, nothing is claimed: the environment is
+/// trusted as the `dotnet` the user runs (#1304, #1436). A build environment
+/// that names another `MSBuild.dll` (`MSBUILD_EXE_PATH`) is the caller's to
+/// decline before it asks: this function answers for the selected entry's
+/// own files only.
 ///
 /// This checks layout, not content. A selected version directory is taken to
 /// hold what the SDK of its name shipped (the install-content axiom): which

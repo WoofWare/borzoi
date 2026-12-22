@@ -2226,8 +2226,11 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
         ("msbuildsdkspath".to_string(), String::new()),
     ]);
     assert_eq!(
-        build_env_sdks_path_override(&mixed).as_deref(),
-        Some("/real/Sdks")
+        build_env_toolset_override(&mixed),
+        Some(ToolsetOverride {
+            name: "MSBuildSDKsPath",
+            value: "/real/Sdks".to_string()
+        })
     );
 
     // The reverse population order must give the same answer.
@@ -2236,8 +2239,11 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
         ("MSBuildSDKsPath".to_string(), "/real/Sdks".to_string()),
     ]);
     assert_eq!(
-        build_env_sdks_path_override(&mixed_rev).as_deref(),
-        Some("/real/Sdks")
+        build_env_toolset_override(&mixed_rev),
+        Some(ToolsetOverride {
+            name: "MSBuildSDKsPath",
+            value: "/real/Sdks".to_string()
+        })
     );
 
     // All-empty variants collapse to "unset".
@@ -2245,7 +2251,78 @@ fn sdks_path_override_finds_the_nonempty_case_variant() {
         ("MSBuildSDKsPath".to_string(), String::new()),
         ("msbuildsdkspath".to_string(), String::new()),
     ]);
-    assert_eq!(build_env_sdks_path_override(&all_empty), None);
+    assert_eq!(build_env_toolset_override(&all_empty), None);
+}
+
+/// Under `MSBUILD_EXE_PATH` MSBuild takes `MSBuildBinPath` from the directory
+/// of the file it names, not from the SDK discovery picks
+/// (#1315: with it naming 10.0.112's `MSBuild.dll`, `dotnet msbuild
+/// -getProperty:MSBuildBinPath` reads 10.0.112's directory where the host
+/// selects 10.0.401). The override is named, by the same rule as
+/// `MSBuildSDKsPath`: case ignored, an empty value counted as unset.
+#[test]
+fn msbuild_exe_path_is_a_toolset_override() {
+    let set = |name: &str, value: &str| HashMap::from([(name.to_string(), value.to_string())]);
+    let dll = "/other/sdk/10.0.112/MSBuild.dll";
+    for name in ["MSBUILD_EXE_PATH", "msbuild_exe_path"] {
+        assert_eq!(
+            build_env_toolset_override(&set(name, dll)),
+            Some(ToolsetOverride {
+                name: "MSBUILD_EXE_PATH",
+                value: dll.to_string()
+            }),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        build_env_toolset_override(&set("MSBUILD_EXE_PATH", "")),
+        None
+    );
+    let mixed = HashMap::from([
+        ("MSBUILD_EXE_PATH".to_string(), dll.to_string()),
+        ("msbuild_exe_path".to_string(), String::new()),
+    ]);
+    assert_eq!(
+        build_env_toolset_override(&mixed).map(|found| found.value),
+        Some(dll.to_string())
+    );
+    // A name off the closed list is not an override.
+    assert_eq!(build_env_toolset_override(&set("MSBUILD_EXE", dll)), None);
+}
+
+/// Under `MSBUILD_EXE_PATH` discovery resolves no SDK, and the decline names
+/// the variable: committing the picked SDK would seed its directory as
+/// `MSBuildBinPath` while the build reads another.
+#[test]
+fn resolve_declines_when_build_environment_sets_msbuild_exe_path() {
+    let tmp = TempDir::new().unwrap();
+    let dotnet = tmp.path().join("dotnet");
+    install_sdk(&dotnet, "10.0.401", "Microsoft.NET.Sdk");
+
+    let project = tmp.path().join("proj").join("App.fsproj");
+    fs::create_dir_all(project.parent().unwrap()).unwrap();
+
+    let env = env_with(|e| {
+        e.dotnet_root = Some(dotnet);
+        e.build_environment = HashMap::from([(
+            "MSBUILD_EXE_PATH".to_string(),
+            "/other/sdk/10.0.112/MSBuild.dll".to_string(),
+        )]);
+    });
+    let disc = SdkDiscovery::for_project(&project, &env, &Observer::new()).expect("discovery");
+
+    for name in [
+        "Microsoft.NET.Sdk",
+        "Microsoft.NET.SDK.WorkloadAutoImportPropsLocator",
+    ] {
+        match disc.resolve(name, &Observer::new()) {
+            Err(SdkResolveError::UnsupportedLayout { reason }) => assert!(
+                reason.contains("MSBUILD_EXE_PATH=/other/sdk/10.0.112/MSBuild.dll"),
+                "{name}: the decline must name the variable: {reason}"
+            ),
+            other => panic!("{name}: expected an UnsupportedLayout decline, got {other:?}"),
+        }
+    }
 }
 
 /// The SDK discovery picks is the one whose files the build reads: where the

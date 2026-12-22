@@ -1,5 +1,7 @@
 //! SDK-resolution differential oracle — Surface B (Stage 3): the
-//! `MSBuildSDKsPath`-override decline classification.
+//! `MSBuildSDKsPath`-override decline classification, and the
+//! `MSBUILD_EXE_PATH` witness (`msbuild_exe_path_moves_the_toolset_and_discovery_declines`:
+//! real MSBuild's toolset moves with the variable, and discovery declines).
 //!
 //! See `docs/completed/sdk-resolution-oracle-plan.md`. This is the review-loop (#940) gap
 //! made mechanical. `MSBuildSDKsPath` is not honoured by the in-process oracle,
@@ -32,7 +34,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use crate::common;
-use borzoi::sdk_discovery::{SdkDiscovery, SdkDiscoveryEnv};
+use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi_msbuild::SdkResolveError;
 use borzoi_spawn::BoundedCommand;
 use tempfile::TempDir;
@@ -356,4 +358,116 @@ fn override_decline_is_sound_including_workload_locators() {
         cases.iter().any(|c| c.depends),
         "no scenario depended on the override — the two-probe or fixtures are broken"
     );
+}
+
+/// `dotnet msbuild -getProperty:MSBuildBinPath` in `project_dir`, with
+/// `MSBUILD_EXE_PATH` set to `msbuild_exe` or absent.
+fn msbuild_bin_path(project_dir: &Path, msbuild_exe: Option<&Path>) -> PathBuf {
+    let mut cmd = Command::new("dotnet");
+    scrub(&mut cmd);
+    cmd.current_dir(project_dir).args([
+        "msbuild",
+        "App.proj",
+        "-nologo",
+        "-getProperty:MSBuildBinPath",
+    ]);
+    match msbuild_exe {
+        Some(dll) => {
+            cmd.env("MSBUILD_EXE_PATH", dll);
+        }
+        None => {
+            cmd.env_remove("MSBUILD_EXE_PATH");
+        }
+    }
+    let out = BoundedCommand::new(cmd)
+        .timeout(PROBE_TIMEOUT)
+        .run()
+        .expect("dotnet msbuild ran");
+    assert!(
+        out.status.success(),
+        "dotnet msbuild -getProperty:MSBuildBinPath failed under MSBUILD_EXE_PATH={msbuild_exe:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let reported = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim());
+    common::host_fs::canonicalize(&reported).unwrap_or(reported)
+}
+
+/// `MSBUILD_EXE_PATH` moves the directory real MSBuild takes `MSBuildBinPath`
+/// from (#1315), so discovery must resolve no SDK under it. The witness: the same `dotnet
+/// msbuild` reads `MSBuildBinPath` as the selected SDK's directory without
+/// the variable, and as the directory of the `MSBuild.dll` it names, another
+/// installed SDK's, with it. Discovery over the same root and that build
+/// environment declines, naming the variable.
+#[test]
+fn msbuild_exe_path_moves_the_toolset_and_discovery_declines() {
+    let dotnet_root = std::env::var_os("DOTNET_ROOT")
+        .map(PathBuf::from)
+        .expect("DOTNET_ROOT unset — run under `nix develop`, which supplies the real SDK root");
+    let tmp = TempDir::new().unwrap();
+    common::write_boundary_global_json(tmp.path());
+    let dir = tmp.path().join("probe");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("App.proj"),
+        "<Project><Target Name=\"B\" /></Project>",
+    )
+    .unwrap();
+
+    let own = msbuild_bin_path(&dir, None);
+    let sdk_dir = dotnet_root.join("sdk");
+    let other = common::host_fs::read_dir(&sdk_dir)
+        .expect("the root's sdk directory")
+        .map(|entry| entry.expect("sdk entry").path())
+        .filter(|version_dir| {
+            common::host_fs::metadata(version_dir.join("MSBuild.dll"))
+                .is_ok_and(|meta| meta.is_file())
+        })
+        .find(|version_dir| {
+            common::host_fs::canonicalize(version_dir).ok().as_deref() != Some(own.as_path())
+        })
+        .expect("the devshell's root holds a second SDK with its own MSBuild.dll");
+    let other_dll = other.join("MSBuild.dll");
+
+    let redirected = msbuild_bin_path(&dir, Some(&other_dll));
+    assert_eq!(
+        redirected,
+        common::host_fs::canonicalize(&other).unwrap(),
+        "MSBUILD_EXE_PATH={} did not move MSBuildBinPath (it read {})",
+        other_dll.display(),
+        redirected.display()
+    );
+    assert_ne!(
+        own, redirected,
+        "the witness needs the toolset to depend on the variable"
+    );
+
+    let env = SdkDiscoveryEnv {
+        dotnet_root: Some(dotnet_root),
+        build_environment: HashMap::from([(
+            "MSBUILD_EXE_PATH".to_string(),
+            other_dll.to_string_lossy().into_owned(),
+        )]),
+        hostfxr_helper: HostfxrHelper::at(common::hostfxr::helper().to_path_buf()),
+        ..SdkDiscoveryEnv::default()
+    };
+    let project_path = dir.join("App.fsproj");
+    let disc = SdkDiscovery::for_project(
+        &project_path,
+        &env,
+        &borzoi_msbuild::observed::Observer::new(),
+    )
+    .expect("discovery");
+    match disc.resolve(
+        "Microsoft.NET.Sdk",
+        &borzoi_msbuild::observed::Observer::new(),
+    ) {
+        Err(SdkResolveError::UnsupportedLayout { reason }) => assert!(
+            reason.contains("MSBUILD_EXE_PATH"),
+            "the decline must name MSBUILD_EXE_PATH: {reason}"
+        ),
+        other => panic!(
+            "expected a decline under MSBUILD_EXE_PATH, whose toolset is {}, got {other:?}",
+            redirected.display()
+        ),
+    }
 }
