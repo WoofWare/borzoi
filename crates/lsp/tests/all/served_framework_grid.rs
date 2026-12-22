@@ -301,9 +301,12 @@ struct AsNode {
 
 impl AsNode {
     fn ask(world: &World, restored: &str) -> AsNode {
+        AsNode::ask_in(&workspace(), world, restored)
+    }
+
+    fn ask_in(ws: &Workspace, world: &World, restored: &str) -> AsNode {
         let p = world.path("P/P.fsproj");
         let producer_tfms = BTreeMap::from([(p.clone(), restored.to_string())]);
-        let ws = workspace();
         let graph = ws.project_graph_with_producer_tfms(
             &world.path("C/C.fsproj"),
             &producer_tfms,
@@ -469,8 +472,12 @@ const PINNED: &[(First, Gate, &str, [&str; 3])] = &[
     (
         First::Nine,
         Gate::RefusedName,
-        "net9.0 defines=[NINE]",
-        ["unresolved [Q] short", "net9.0 [N,Q]", "net10.0 [Q,T]"],
+        "untrusted defines=unknown",
+        [
+            "unresolved [] short",
+            "unresolved [] short",
+            "unresolved [] short",
+        ],
     ),
     (
         First::Nine,
@@ -486,10 +493,7 @@ const PINNED: &[(First, Gate, &str, [&str; 3])] = &[
 
 /// The cells where the LSP's answer is not MSBuild's, by the question: `None`
 /// for the project on its own, else the framework its consumer restored.
-const KNOWN_WRONG: &[(First, Gate, Option<&str>)] = &[
-    (First::Nine, Gate::RefusedName, None),
-    (First::Nine, Gate::RefusedName, Some("net9.0")),
-];
+const KNOWN_WRONG: &[(First, Gate, Option<&str>)] = &[];
 
 #[test]
 fn served_frameworks_are_ones_msbuild_declares() {
@@ -554,6 +558,32 @@ fn served_frameworks_are_ones_msbuild_declares() {
         "the cells that disagree with MSBuild moved; why each disagrees:\n{}",
         reasons.join("\n")
     );
+}
+
+/// An empty `TargetFramework` global asks for the outer build and is no choice
+/// of framework, so it reaches the graph's seed path without passing through
+/// `tfm_choice`'s first-declared seed: every cell's node, under every restored
+/// framework, is still one MSBuild declares, or none.
+#[test]
+fn an_empty_target_framework_global_names_only_declared_frameworks() {
+    let ws = crate::common::workspace::workspace_with_build_properties(
+        SdkDiscoveryEnv::default(),
+        std::collections::HashMap::from([("TargetFramework".to_string(), String::new())]),
+    );
+    let mut wrong = Vec::new();
+    for cell in Cell::all() {
+        let world = World::new(cell);
+        for restored in FRAMEWORKS {
+            let node = AsNode::ask_in(&ws, &world, restored);
+            if let Some(why) = node.wrong(cell, restored) {
+                wrong.push(format!(
+                    "{cell:?} restored against {restored}: {why} ({})",
+                    node.pin()
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The column [`served_frameworks_are_ones_msbuild_declares`] grades against,

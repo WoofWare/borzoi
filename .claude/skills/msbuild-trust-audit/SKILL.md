@@ -67,9 +67,13 @@ looks like a one-off and is the same family. Sweep all twelve at once.
     **AssemblyName** stem, *not* TargetName, so the graph-evaluated name must
     out-rank the assets name when locating files. Likewise a body
     `TargetFramework` written under an untrusted gate must not become
-    `NodeTfm::Known` — but the outer-gated **plural** (the arcade idiom) is
-    unpinned by construction and must stay trusted, because the TFM-invariant
-    intersection never believes a single branch anyway.
+    `NodeTfm::Known`, and a **plural** the evaluator doubts must not seed an
+    inner build: `tfm_choice` answers `PluralUnknown` for it, whether or not
+    the walk holds a list, since a doubted list's first entry may name a
+    build MSBuild does not have (`served_framework_grid`). The outer-gated
+    plural (the arcade idiom, `'$(TargetFramework)' == ''`) is *not* doubted:
+    the outer build reads the singular as exactly unset, so the gate is
+    decided, and it keeps seeding its first entry.
 12. **A project MSBuild may reject** (`ParsedProject::rejection`, #820, #845,
     #783): an import that loads nothing, or a condition MSBuild throws on.
     MSBuild rejection is total: nothing the walk bound, before the failing

@@ -294,13 +294,22 @@ struct EvaluatedProject {
     /// (which may itself be TFM-gated), and
     /// [`Workspace::target_framework_for_project`] must decline rather than
     /// let the entry select an assets target (and seed the producer-TFM
-    /// recovery) under it. Deliberately NOT extended to the
-    /// plural `TargetFrameworks`: an outer-gated plural (the arcade idiom)
-    /// is unpinned by construction, and its consumer — the TFM-invariant
-    /// intersection — never trusts a single branch anyway. A
-    /// caller-supplied global `TargetFramework` is immune too: globals
-    /// out-rank body writes, and the caller's value needs no provenance.
+    /// recovery) under it. Set too where the plural `TargetFrameworks` is
+    /// untrusted by the same classification, since [`tfm_policy::tfm_choice`]
+    /// then seeds no framework from it ([`tfm_policy::TfmChoice::PluralUnknown`],
+    /// [`ServedBuild::Discarded`]'s `tfm_unknown`). A plural written under
+    /// `'$(TargetFramework)' == ''` (the arcade idiom) is not untrusted: pass
+    /// 1 reads the singular as exactly unset, so the gate is decided. A
+    /// caller-supplied global `TargetFramework` is immune: globals out-rank
+    /// body writes, and the caller's value needs no provenance.
     tfm_untrusted: bool,
+    /// Whether the first pass's plural `TargetFrameworks` is untrusted
+    /// ([`tfm_policy::plural_untrusted`]), so [`Self::declared_tfms`] may not
+    /// be MSBuild's list. [`resolve_node_uncached`] then names no framework
+    /// for the node and follows none of its edges, whatever seed a consumer's
+    /// restore offers: a seed matched against a doubted list may name a build
+    /// MSBuild does not have.
+    plural_untrusted: bool,
     /// The document can overwrite the `TargetFramework` global we seed to serve
     /// its inner build (`<Project TreatAsLocalProperty="TargetFramework">`), so
     /// **no evaluation of it is an inner build**: MSBuild evaluates in document
@@ -2068,7 +2077,9 @@ impl Workspace {
     /// their degradation semantics; the untrusted arm exists because the
     /// real build may select a different TFM than the evaluated one
     /// (`EvaluatedProject::tfm_untrusted` — a body `TargetFramework` written
-    /// under a gate the evaluator couldn't pin), so serving the evaluated
+    /// under a gate the evaluator couldn't pin, or a plural `TargetFrameworks`
+    /// the evaluator doubts, whose first entry may name no build MSBuild
+    /// has), so serving the evaluated
     /// value would let the env pick that TFM's assets target on trust (and
     /// seed the whole producer-TFM recovery from it). A caller-supplied
     /// non-empty `TargetFramework` global is immune — the caller owns the
@@ -3244,6 +3255,20 @@ fn resolve_node_uncached(
             references_incomplete: outer_incomplete,
         };
     }
+    if outer.plural_untrusted {
+        // Reached past the caller-owned path only: an empty `TargetFramework`
+        // global, which is the outer build and no choice of TFM, and every
+        // evaluation `tfm_choice` answered `PluralUnknown`. The declared list
+        // may not be MSBuild's, so no seed is matched against it, and the edges
+        // are withheld: no build is known to take them.
+        return NodeResult::Resolved {
+            edges: Vec::new(),
+            tfm: NodeTfm::Unresolved,
+            output_name: None,
+            references_uncertain: true,
+            references_incomplete: false,
+        };
+    }
     if outer.tfm_untrusted {
         // The body `TargetFramework` leans on a value the real build may
         // resolve differently (written under a gate we couldn't pin, or
@@ -3795,6 +3820,7 @@ fn evaluate_project(
     let declared_tfms = target_frameworks(&parsed);
     let body_target_framework = tfm_policy::body_target_framework(&parsed);
     let pass1_untrusted = tfm_policy::tfm_untrusted(&parsed);
+    let plural_untrusted = tfm_policy::plural_untrusted(&parsed);
     let served = select_target_framework(
         parsed,
         &project,
@@ -3843,6 +3869,7 @@ fn evaluate_project(
             declared_tfms,
             body_target_framework,
             tfm_untrusted,
+            plural_untrusted,
             not_an_inner_build,
             inner_build_discarded,
         }),
