@@ -790,6 +790,17 @@ impl<'src> Parser<'src> {
         }
     }
 
+    /// Whether the filtered cursor is at the end of the module body being
+    /// parsed: the end of the file, the body's `OBLOCKEND`, or, in a verbose
+    /// `begin … end` body, its `end` (which closes before the `OBLOCKEND`).
+    fn at_module_body_end(&self, begin_delimited: bool) -> bool {
+        match self.peek() {
+            None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _)) => true,
+            Some((Ok(FilteredToken::Raw(Token::End)), _)) => begin_delimited,
+            Some(_) => false,
+        }
+    }
+
     /// The shared module/namespace body loop — FCS's `moduleDefns`
     /// (`pars.fsy:1274`). Refactored out of [`Self::parse_impl_file`] so the
     /// top-level body, named-module bodies, namespace bodies, and
@@ -1319,11 +1330,7 @@ impl<'src> Parser<'src> {
                     self.parse_named_module_header();
                     header_parsed = true;
                     needs_sep = false;
-                } else if matches!(
-                    self.peek(),
-                    None | Some((Ok(FilteredToken::Virtual(Virtual::BlockEnd)), _))
-                ) || (begin_delimited
-                    && matches!(self.peek(), Some((Ok(FilteredToken::Raw(Token::End)), _))))
+                } else if self.at_module_body_end(begin_delimited)
                     || (self.raw_module_head_eq().is_none()
                         && self.next_non_trivia_raw_at_pos().is_some_and(|t| {
                             // An expression decl (`opt_attributes declExpr`) — or `do`,
@@ -1367,6 +1374,24 @@ impl<'src> Parser<'src> {
                     // attribute lists (under `cp`) in an `ATTRIBUTES_DECL`; leave
                     // `needs_sep = false` so the following expression — even on the
                     // same line — begins its own decl.
+                    //
+                    // At the end of scope FCS keeps the same `Attributes` decl but
+                    // reaches it through `attributes recover` (pars.fsy). Its
+                    // parser raises a syntax error at the token that ends the
+                    // scope before shifting `recover` through `error` (none at the
+                    // end of the file, where `recover` is `EOF`), and the action
+                    // then reports "Cannot find code target for this attribute"
+                    // (FS3158). So the decl stays and the error is ours too.
+                    if self.at_module_body_end(begin_delimited) {
+                        let span = self
+                            .peek()
+                            .map(|(_, s)| s.clone())
+                            .unwrap_or_else(|| self.source.len()..self.source.len());
+                        self.errors.push(ParseError {
+                            message: "an attribute list needs a declaration after it".to_string(),
+                            span,
+                        });
+                    }
                     self.builder.start_node_at(cp, SyntaxKind::ATTRIBUTES_DECL);
                     self.builder.finish_node();
                     needs_sep = false;
