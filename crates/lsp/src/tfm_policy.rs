@@ -50,12 +50,13 @@ pub(crate) enum TfmChoice {
     Untrusted { may_dispatch: bool },
     /// Case 4 — the project declares no TFM anywhere.
     NoneDeclared,
-    /// Case 4, declined — no TFM the evaluator could read is declared, but
-    /// the plural `TargetFrameworks` is untrusted (a write the evaluator
-    /// refused or could not pin, by [`tfm_untrusted`]'s classification). The
-    /// project may be multi-targeted, and pass 1 then the outer dispatch
-    /// build, whose `TargetFramework`-gated facts no inner build shares: serve
-    /// it with every TFM-derived conclusion withheld.
+    /// Cases 3 and 4, declined — the plural `TargetFrameworks` is untrusted
+    /// (a write the evaluator refused or could not pin, by [`tfm_untrusted`]'s
+    /// classification), whether or not the walk holds a list: the build's list
+    /// may be another one, so no entry of the walk's is seeded. The project may
+    /// be multi-targeted, and pass 1 then the outer dispatch build, whose
+    /// `TargetFramework`-gated facts no inner build shares: serve it with every
+    /// TFM-derived conclusion withheld.
     PluralUnknown,
 }
 
@@ -133,9 +134,12 @@ impl TfmChoice {
 ///    [`crate::workspace::Workspace::target_framework_for_project`] declines to
 ///    serve — pairing first-declared parses with whatever the env's no-TFM
 ///    fallback selects (the E5 incoherence). Pass 1 is kept with every
-///    TFM-derived conclusion withheld instead ([`TfmChoice::pass1_is_the_build`]);
-/// 4. else [`TfmChoice::NoneDeclared`] (no TFM declared anywhere): keep pass 1;
-///    or, when the plural is untrusted, [`TfmChoice::PluralUnknown`].
+///    TFM-derived conclusion withheld instead ([`TfmChoice::pass1_is_the_build`]).
+///    Nor when the plural itself is untrusted, by the same classification
+///    ([`TfmChoice::PluralUnknown`]): a write the walk skipped or could not
+///    compute may replace the list it holds, so its first entry may name a
+///    build MSBuild does not have;
+/// 4. else [`TfmChoice::NoneDeclared`] (no TFM declared anywhere): keep pass 1.
 ///
 /// The one extra parse in case 3 happens once per multi-targeted project.
 pub(crate) fn tfm_choice(pass1: &ParsedProject, extras: &HashMap<String, String>) -> TfmChoice {
@@ -153,16 +157,21 @@ pub(crate) fn tfm_choice(pass1: &ParsedProject, extras: &HashMap<String, String>
             may_dispatch: !pass1.target_frameworks.is_empty() || plural_untrusted(pass1),
         };
     }
+    // A doubted plural is no list to take an entry of, whether or not the walk
+    // holds one: a write it skipped may replace the list, so its first entry
+    // may name a build MSBuild does not have.
+    if plural_untrusted(pass1) {
+        return TfmChoice::PluralUnknown;
+    }
     match target_frameworks(pass1).first() {
         Some(first) => TfmChoice::Reseed(first.clone()),
-        None if plural_untrusted(pass1) => TfmChoice::PluralUnknown,
         None => TfmChoice::NoneDeclared,
     }
 }
 
 /// Whether the plural `TargetFrameworks` is too weakly established to call
 /// unset, by the same classification [`tfm_untrusted`] gives the singular.
-fn plural_untrusted(parsed: &ParsedProject) -> bool {
+pub(crate) fn plural_untrusted(parsed: &ParsedProject) -> bool {
     read_untrusted(parsed.property("TargetFrameworks"))
 }
 
@@ -260,11 +269,13 @@ pub(crate) fn body_target_framework(parsed: &ParsedProject) -> Option<String> {
 /// none. An unset singular with nothing hidden is the multi-TFM shape (the
 /// outer build reads it unset) and is not untrusted.
 ///
-/// Deliberately the singular only: the plural (the arcade idiom writes it
-/// under `'$(TargetFramework)' == ''`) is consumed by the TFM-invariant
-/// intersection, which never trusts a single branch, so its provenance is
-/// not asked here. The body singular, by contrast, is consumed as an
-/// authoritative `NodeTfm::Known`.
+/// The singular only. The plural's provenance is asked through the same
+/// classification ([`plural_untrusted`]) by [`tfm_choice`] before it seeds an
+/// entry of the list, and by the graph walk before it seeds or intersects
+/// over one (`workspace::resolve_node_uncached`); the arcade idiom's plural, written under `'$(TargetFramework)' == ''`, is
+/// trusted there, since a `TargetFramework` the walk reads as unset is an
+/// exact read. The body singular is consumed as an authoritative
+/// `NodeTfm::Known`.
 pub(crate) fn tfm_untrusted(parsed: &ParsedProject) -> bool {
     read_untrusted(parsed.property("TargetFramework"))
 }

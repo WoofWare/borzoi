@@ -189,8 +189,11 @@ impl World {
         self.root.join(name)
     }
 
-    fn workspace() -> Workspace {
-        crate::common::workspace::workspace(SdkDiscoveryEnv::default())
+    fn workspace(globals: &HashMap<String, String>) -> Workspace {
+        crate::common::workspace::workspace_with_build_properties(
+            SdkDiscoveryEnv::default(),
+            globals.clone(),
+        )
     }
 }
 
@@ -231,10 +234,11 @@ fn node_line(node: &ProjectNode) -> String {
     format!("{tfm} [{}]{suppressed}", edges.join(" "))
 }
 
-fn answers(cell: Cell) -> Answers {
+/// What the LSP answers for `cell` under the caller's build `globals`.
+fn answers(cell: Cell, globals: &HashMap<String, String>) -> Answers {
     let world = World::new(cell);
     let project = world.path("P/P.fsproj");
-    let mut ws = World::workspace();
+    let mut ws = World::workspace(globals);
     let served = match ws.served_tfm_for_project(&project) {
         ServedTfm::Tfm(tfm) => tfm,
         other => format!("{other:?}"),
@@ -270,7 +274,7 @@ fn answers(cell: Cell) -> Answers {
         ProjectEvaluation::Failed => "failed".to_string(),
     };
     let nodes = FRAMEWORKS.map(|restored| {
-        let ws = World::workspace();
+        let ws = World::workspace(globals);
         let producer_tfms = BTreeMap::from([(project.clone(), restored.to_string())]);
         let graph = ws.project_graph_with_producer_tfms(
             &world.path("C/C.fsproj"),
@@ -466,9 +470,13 @@ const PINNED: &[(&str, &str, &str, [&str; 3])] = &[
     ),
     (
         "NineTen/RefusedName",
-        "net9.0",
-        "certain [NINE]",
-        ["Unresolved [Any]", "net9.0 [Any Nine]", "net10.0 [Any]"],
+        "Untrusted",
+        "unknown",
+        [
+            "Unresolved [] suppressed",
+            "Unresolved [] suppressed",
+            "Unresolved [] suppressed",
+        ],
     ),
     (
         "NineTen/BehindImport",
@@ -483,20 +491,7 @@ const PINNED: &[(&str, &str, &str, [&str; 3])] = &[
 ];
 
 /// The cells answered wrongly today, each with its reasons.
-///
-/// `NineTen/RefusedName`: the walk cannot compute `Pick`, so it skips the
-/// second write and doubts the plural, but the choice of build still seeds
-/// the first entry of the list it holds, `net9.0`. MSBuild's list is
-/// `net8.0;net10.0`, so `NINE` is a certain define of a build that does not
-/// exist, and a consumer that restored `net9.0` gets a node labelled with it.
-const KNOWN_WRONG: &[(&str, &[&str])] = &[(
-    "NineTen/RefusedName",
-    &[
-        "serves net9.0, a build MSBuild does not have",
-        "certain defines [NINE] for net9.0, a build MSBuild does not have",
-        "restored net9.0: the node is net9.0, a build MSBuild does not have",
-    ],
-)];
+const KNOWN_WRONG: &[(&str, &[&str])] = &[];
 
 /// The LSP's answers over the grid are exactly [`PINNED`], and wrong exactly
 /// where [`KNOWN_WRONG`] says.
@@ -505,7 +500,7 @@ fn answers_are_pinned_and_wrong_only_where_listed() {
     let mut observed = Vec::new();
     let mut wrong = Vec::new();
     for cell in Cell::all() {
-        let answers = answers(cell);
+        let answers = answers(cell, &HashMap::new());
         let reasons = wrongs(cell, &answers);
         if !reasons.is_empty() {
             wrong.push((cell.name(), reasons));
@@ -561,6 +556,24 @@ fn answers_are_pinned_and_wrong_only_where_listed() {
     );
 }
 
+/// Under an empty `TargetFramework` global, which asks for the outer build
+/// (a caller's choice the LSP honours without a second pass), no cell is
+/// answered wrongly. MSBuild's plural is the column's there too: an empty
+/// global leaves `'$(TargetFramework)' == ''` true and writes nothing.
+#[test]
+fn under_an_empty_target_framework_global_no_cell_is_wrong() {
+    let globals = HashMap::from([("TargetFramework".to_string(), String::new())]);
+    let wrong: Vec<String> = Cell::all()
+        .flat_map(|cell| {
+            let answers = answers(cell, &globals);
+            wrongs(cell, &answers)
+                .into_iter()
+                .map(move |reason| format!("{}: {reason} ({answers:?})", cell.name()))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A resident condition oracle, asked for properties of a project file.
 fn msbuild_properties(
     oracle: &mut crate::common::SdkOracle,
@@ -595,6 +608,20 @@ fn the_msbuild_column_is_msbuild_s() {
             .map(str::trim)
             .filter(|tfm| !tfm.is_empty())
             .collect();
+        let under_empty = msbuild_properties(
+            &mut oracle,
+            &world,
+            cell,
+            &HashMap::from([("TargetFramework", "")]),
+            &["TargetFrameworks"],
+        );
+        if under_empty["TargetFrameworks"] != outer["TargetFrameworks"] {
+            failures.push(format!(
+                "{}: an empty TargetFramework global moves MSBuild's plural to {:?}",
+                cell.name(),
+                under_empty["TargetFrameworks"]
+            ));
+        }
         if plural != cell.msbuild() {
             failures.push(format!(
                 "{}: MSBuild's plural is {plural:?}, the column says {:?}",

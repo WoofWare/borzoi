@@ -274,6 +274,12 @@ struct EvaluatedProject {
     /// arcade idiom) vanishes from the re-evaluated `parsed`'s properties, so
     /// reading the list off `parsed` would under-count.
     declared_tfms: Vec<String>,
+    /// Whether the first pass's plural `TargetFrameworks` is untrusted
+    /// ([`tfm_policy::plural_untrusted`]): a write the walk skipped or could
+    /// not compute may replace the list, so [`Self::declared_tfms`] is no
+    /// list of the builds MSBuild has, and no entry of it is seeded or
+    /// intersected over.
+    plural_untrusted: bool,
     /// The first pass's body-written non-empty `TargetFramework`, i.e.
     /// whether the project pins its own singular TFM
     /// (`select_target_framework` case 2). Distinguishes "TFM known" from
@@ -290,10 +296,12 @@ struct EvaluatedProject {
     /// (which may itself be TFM-gated), and
     /// [`Workspace::target_framework_for_project`] must decline rather than
     /// let the entry select an assets target (and seed the producer-TFM
-    /// recovery) under it. Deliberately NOT extended to the
-    /// plural `TargetFrameworks`: an outer-gated plural (the arcade idiom)
-    /// is unpinned by construction, and its consumer — the TFM-invariant
-    /// intersection — never trusts a single branch anyway. A
+    /// recovery) under it. Also set when the plural `TargetFrameworks` is
+    /// untrusted and no caller `TargetFramework` global is supplied
+    /// ([`tfm_policy::TfmChoice::PluralUnknown`]): pass 1 is then served in
+    /// place of an inner build, with no TFM named. An outer-gated
+    /// plural (the arcade idiom, under `'$(TargetFramework)' == ''`) is not
+    /// untrusted: the walk reads the unset singular exactly. A
     /// caller-supplied global `TargetFramework` is immune too: globals
     /// out-rank body writes, and the caller's value needs no provenance.
     tfm_untrusted: bool,
@@ -3250,6 +3258,20 @@ fn resolve_node_uncached(
             references_incomplete: outer_incomplete,
         };
     }
+    if outer.plural_untrusted {
+        // The walk's list may not be MSBuild's, so neither a seed found in it
+        // nor an intersection over it names a build MSBuild has. Reached here
+        // only where the plural's doubt did not already decline the served
+        // build: an empty caller `TargetFramework` global, which serves pass
+        // 1 as the outer build it asks for.
+        return NodeResult::Resolved {
+            edges: Vec::new(),
+            tfm: NodeTfm::Unresolved,
+            output_name: None,
+            references_uncertain: true,
+            references_incomplete: false,
+        };
+    }
     let declared = &outer.declared_tfms;
     if declared.len() <= 1 {
         // Single-target (or no TFM declared at all): there is only one build
@@ -3770,6 +3792,7 @@ fn evaluate_project(
     let declared_tfms = target_frameworks(&parsed);
     let body_target_framework = tfm_policy::body_target_framework(&parsed);
     let pass1_untrusted = tfm_policy::tfm_untrusted(&parsed);
+    let plural_untrusted = tfm_policy::plural_untrusted(&parsed);
     let served = select_target_framework(
         parsed,
         &project,
@@ -3816,6 +3839,7 @@ fn evaluate_project(
             compiler,
             chosen_tfm,
             declared_tfms,
+            plural_untrusted,
             body_target_framework,
             tfm_untrusted,
             not_an_inner_build,
