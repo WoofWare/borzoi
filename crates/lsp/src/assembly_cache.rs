@@ -48,6 +48,7 @@ use crate::observed::Unobserved;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use borzoi_assembly::Entity;
 use serde::Serialize;
@@ -341,37 +342,50 @@ impl AssemblyCache {
         if std::fs::create_dir_all(dir).is_err() {
             return;
         }
-        // Write to a per-process temp file then atomically rename, so a concurrent
-        // reader (another server instance) never observes a half-written entry.
-        let tmp = entry.with_extension(format!("{}.tmp", std::process::id()));
-        let ok = (|| -> std::io::Result<()> {
-            let header = postcard::to_allocvec(&header).map_err(std::io::Error::other)?;
-            let header_len = u32::try_from(header.len()).map_err(std::io::Error::other)?;
-            let file = std::fs::File::create(&tmp)?;
-            let mut w = std::io::BufWriter::new(file);
-            w.write_all(&MAGIC.to_le_bytes())?;
-            w.write_all(&header_len.to_le_bytes())?;
-            w.write_all(&header)?;
-            postcard::to_io(value, &mut w).map_err(std::io::Error::other)?;
-            w.flush()?;
-            // No `fsync`: the atomic rename gives crash-consistency (a torn temp
-            // never becomes the entry), and durability is pointless for a cache —
-            // a lost write just recomputes. Fsyncing all ~212 entries would add
-            // real latency to the cold build we are trying to speed up.
-            w.into_inner().map_err(std::io::Error::other)?;
-            Ok(())
-        })();
-        if ok.is_err() {
-            let _ = std::fs::remove_file(&tmp);
-            return;
-        }
+        // A name of this write's own: two workers may write one entry at once,
+        // for one DLL or for two whose names hash alike.
+        static WRITES: AtomicU64 = AtomicU64::new(0);
+        let write = WRITES.fetch_add(1, Ordering::Relaxed);
+        let tmp = entry.with_extension(format!("{}.{write}.tmp", std::process::id()));
+        publish(&tmp, &entry, &header, value);
+    }
+}
+
+/// Write the entry `header` and `value` make to a new file at `tmp`, then
+/// rename it to `entry`. So a published entry is the whole output of one
+/// writer, and a concurrent reader (another server instance) never observes a
+/// half-written one.
+///
+/// A file already at `tmp` is another writer's, perhaps one a killed process
+/// with this process's ID left behind: nothing is written, and it is left
+/// alone. Best-effort: any later failure removes `tmp` and publishes nothing.
+fn publish<T: Serialize + ?Sized>(tmp: &Path, entry: &Path, header: &Header, value: &T) {
+    let Ok(file) = std::fs::File::create_new(tmp) else {
+        return;
+    };
+    let published = (|| -> std::io::Result<()> {
+        let header = postcard::to_allocvec(header).map_err(std::io::Error::other)?;
+        let header_len = u32::try_from(header.len()).map_err(std::io::Error::other)?;
+        let mut w = std::io::BufWriter::new(file);
+        w.write_all(&MAGIC.to_le_bytes())?;
+        w.write_all(&header_len.to_le_bytes())?;
+        w.write_all(&header)?;
+        postcard::to_io(value, &mut w).map_err(std::io::Error::other)?;
+        w.flush()?;
+        // No `fsync`: the atomic rename gives crash-consistency (a torn temp
+        // never becomes the entry), and durability is pointless for a cache —
+        // a lost write just recomputes. Fsyncing all ~212 entries would add
+        // real latency to the cold build we are trying to speed up.
+        drop(w.into_inner().map_err(std::io::Error::other)?);
         // Atomic replace: on POSIX `rename` overwrites the destination, so a
         // stale entry (tag/size change) is replaced in place. This POSIX
-        // dependency is enforced up front in `Self::enabled` (an enabled cache
-        // degrades to disabled off-Unix, so a `dir` is only ever set on Unix),
-        // so by here we are on Unix. A failure just leaves the temp file
-        // (harmless — overwritten later) and skips this entry.
-        let _ = std::fs::rename(&tmp, &entry);
+        // dependency is enforced up front in `AssemblyCache::enabled` (an
+        // enabled cache degrades to disabled off-Unix, so a `dir` is only ever
+        // set on Unix), so by here we are on Unix.
+        std::fs::rename(tmp, entry)
+    })();
+    if published.is_err() {
+        let _ = std::fs::remove_file(tmp);
     }
 }
 
@@ -634,6 +648,168 @@ mod tests {
             None,
             "a mid-compute overwrite must not be cached"
         );
+    }
+
+    /// A list that runs `then` once `at` of its items have been serialised:
+    /// where another writer acts while this one's entry is half written.
+    struct Interrupted<'a> {
+        items: &'a [u32],
+        at: usize,
+        then: std::cell::RefCell<Option<Box<dyn FnOnce() + 'a>>>,
+    }
+
+    impl Serialize for Interrupted<'_> {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            use serde::ser::SerializeSeq as _;
+            let mut seq = serializer.serialize_seq(Some(self.items.len()))?;
+            for i in 0..=self.items.len() {
+                if i == self.at
+                    && let Some(then) = self.then.borrow_mut().take()
+                {
+                    then();
+                }
+                if let Some(item) = self.items.get(i) {
+                    seq.serialize_element(item)?;
+                }
+            }
+            seq.end()
+        }
+    }
+
+    /// The digest of the writer whose header the entry at `entry` carries,
+    /// and the payload, decoded whole.
+    fn published(entry: &Path) -> (u128, Option<Vec<u32>>) {
+        let bytes = crate::observed::host_fs::read(entry).unwrap();
+        let header_len = u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize;
+        let (header, payload) = bytes[PREFIX_LEN as usize..].split_at(header_len);
+        let header: Header = decode_exact(header).expect("a whole header");
+        (header.digest, decode_exact(payload))
+    }
+
+    /// The names of the files in `dir`.
+    fn files(dir: &Path) -> Vec<std::ffi::OsString> {
+        crate::observed::host_fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .map(|entry| entry.unwrap().file_name())
+            .collect()
+    }
+
+    /// Two writers of one entry file in one process, the second writing its
+    /// whole entry while the first is part of the way through: every entry
+    /// published is one writer's, whole, and no temporary file is left. They
+    /// write one DLL's entry, or those of two DLLs whose names are not UTF-8
+    /// and share an entry file name (no file has these names: a write takes
+    /// the stamp it is given, so the test runs where the host refuses them).
+    /// The payloads' items all encode in two bytes, so one spliced into the
+    /// other still decodes.
+    #[test]
+    fn a_published_entry_is_one_writers_whole() {
+        use std::os::unix::ffi::OsStrExt as _;
+        let tmp = tempfile::tempdir().unwrap();
+        let named = |name: &[u8]| tmp.path().join(std::ffi::OsStr::from_bytes(name));
+        let pairs = [
+            (named(b"a.dll"), named(b"a.dll")),
+            (named(b"a\xff.dll"), named(b"a\xe9.dll")),
+        ];
+        // Past the writer's buffer, so that part of an entry reaches the file.
+        const LEN: usize = 20_000;
+        let first_items = vec![300u32; LEN];
+        let mut case = 0;
+        for (first, second) in &pairs {
+            for second_len in [LEN, LEN / 2, 2 * LEN] {
+                for at in [0, LEN / 4, LEN / 2, LEN - 1, LEN] {
+                    case += 1;
+                    let dir = tmp.path().join(format!("cache{case}"));
+                    let cache = enabled_cache(dir.clone());
+                    let context = format!(
+                        "{} and {}, {second_len} items, at {at}",
+                        first.display(),
+                        second.display()
+                    );
+                    let entry = cache.entry_path(&canonical_string(first)).unwrap();
+                    assert_eq!(
+                        cache.entry_path(&canonical_string(second)).unwrap(),
+                        entry,
+                        "precondition: one entry file; {context}"
+                    );
+                    let second_items = vec![400u32; second_len];
+                    let stat = |size| DllStat { size, mtime: None };
+                    let value = Interrupted {
+                        items: &first_items,
+                        at,
+                        then: std::cell::RefCell::new(Some(Box::new(|| {
+                            cache.write_with_stat(second, stat(2), &second_items, 2);
+                            assert_eq!(
+                                published(&entry),
+                                (2, Some(second_items.clone())),
+                                "the second's; {context}"
+                            );
+                        }))),
+                    };
+                    cache.write_with_stat(first, stat(1), &value, 1);
+                    let (writer, payload) = published(&entry);
+                    let own = match writer {
+                        1 => &first_items,
+                        2 => &second_items,
+                        other => panic!("no writer {other}; {context}"),
+                    };
+                    assert!(
+                        payload.as_ref() == Some(own),
+                        "writer {writer}'s header is over another payload, which decodes: {}; {context}",
+                        payload.is_some()
+                    );
+                    assert_eq!(writer, 1, "the first published last; {context}");
+                    assert_eq!(files(&dir), [entry.file_name().unwrap()], "{context}");
+                }
+            }
+        }
+    }
+
+    /// The header of an entry no DLL is asked for.
+    fn header() -> Header {
+        Header {
+            tag: 0,
+            path: "a.dll".to_string(),
+            size: 0,
+            mtime: None,
+            digest: 0,
+        }
+    }
+
+    /// A temporary file already there is another writer's: it is left as it
+    /// is, and nothing is published.
+    #[test]
+    fn a_temporary_file_already_there_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (temporary, entry) = (tmp.path().join("e.tmp"), tmp.path().join("e.bin"));
+        std::fs::write(&temporary, b"another writer's").unwrap();
+        publish(&temporary, &entry, &header(), &vec![1u32]);
+        assert_eq!(
+            crate::observed::host_fs::read(&temporary).unwrap(),
+            b"another writer's"
+        );
+        assert_eq!(files(tmp.path()), ["e.tmp"]);
+    }
+
+    /// A write that fails once it has made its temporary file removes it:
+    /// one that cannot be serialised, and one that cannot take the entry's
+    /// place (a directory has it).
+    #[test]
+    fn a_failed_write_leaves_no_temporary_file() {
+        struct Fails;
+        impl Serialize for Fails {
+            fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("no value"))
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (temporary, entry) = (tmp.path().join("e.tmp"), tmp.path().join("e.bin"));
+        publish(&temporary, &entry, &header(), &Fails);
+        assert!(files(tmp.path()).is_empty(), "{:?}", files(tmp.path()));
+        std::fs::create_dir(&entry).unwrap();
+        publish(&temporary, &entry, &header(), &vec![1u32]);
+        assert_eq!(files(tmp.path()), ["e.bin"]);
     }
 
     #[test]
