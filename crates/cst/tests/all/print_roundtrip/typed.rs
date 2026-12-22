@@ -51,7 +51,7 @@ use borzoi_print::tree::{
     TypeDefn, TypeRepr, UnionCase, UnionField, UseBang, UseBinding, UseName,
 };
 use borzoi_print::vec::{Vec1, Vec2};
-use borzoi_print::version::{Gate, Version};
+use borzoi_print::version::{Gate, LanguageVersion, Version};
 use proptest::prelude::*;
 use proptest::strategy::{BoxedStrategy, Union};
 
@@ -1955,6 +1955,9 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
                     })
                     .boxed()
             }));
+            if V::LANGUAGE >= LanguageVersion::V5_0 {
+                alts.push(rule(6, ty, sc, d, |_, sc, _| nameof::<V>(sc)));
+            }
         }
         Ty::Obj => {
             alts.push(rule(2, ty, sc, d, |_, sc, d| {
@@ -2287,6 +2290,27 @@ fn method_call<V: Version>(sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
         }),
     ]
     .boxed()
+}
+
+/// `nameof (x : t)`, of a value in scope at its type or of an operator's
+/// value: F# finds the name under an annotation only where nothing stands
+/// between the two. Not of `( * )`, whose name F# finds in no spelling.
+fn nameof<V: Version>(sc: &Sc) -> BoxedStrategy<Expr<V>> {
+    let operator = prop::sample::select(vec!["+", "-", "/", "&&&"]).prop_map(|op| {
+        (
+            Expr::OpValue(Operator::new(op).expect("an operator")),
+            type_of(&Ty::fun(Ty::Int, Ty::fun(Ty::Int, Ty::Int))),
+        )
+    });
+    // The prelude's values are always in scope, or what hides them is.
+    let value =
+        prop::sample::select(sc.vars.clone()).prop_map(|v| (Expr::Name(v.path), type_of(&v.ty)));
+    prop_oneof![value, operator]
+        .prop_map(|(e, ty)| Expr::App {
+            func: bx(name("nameof")),
+            arg: bx(Expr::Typed { expr: bx(e), ty }),
+        })
+        .boxed()
 }
 
 /// `Meth.L (fun x -> …)`, whose argument's body takes a second argument: a

@@ -6,15 +6,16 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but four places: the tree has none, and
+//! Parentheses are dropped everywhere but five places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
 //! `f ((a, b))` to one tuple ([`application`]). Another is an application's
 //! head, which the checker also reads them round: `(f a) b` is declined, as
 //! the printer writes that head bare ([`written_bare`]). So is a lambda's body
 //! that is a function, `fun x -> (fun y -> y)`, for the same reason
-//! ([`lambda`]). The fourth is a unit parameter: `let f () = …` has no
-//! parameter and `let f (()) = …` has one ([`param`]).
+//! ([`lambda`]), and so is an annotated name, `((x) : t)` ([`annotated`]). The
+//! fifth is a unit parameter: `let f () = …` has no parameter and `let f (())
+//! = …` has one ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
@@ -919,7 +920,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
         }
         N::Typed { expr: e, ty: t } => Expr::Typed {
-            expr: b(e)?,
+            expr: Box::new(annotated(e)?),
             ty: ty(t)?,
         },
         N::TypeTest { expr: e, ty: t } => Expr::TypeTest {
@@ -963,6 +964,20 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
         }
         other => return decline(expr_kind(other)),
     })
+}
+
+/// What an annotation annotates, `e` in `e : t`.
+///
+/// One in parentheses is refused where it is a name or an operator's value,
+/// which the printer writes bare: F#'s checker finds the name of `nameof (x :
+/// t)` and none in `nameof ((x) : t)`, and the parse is all the oracle sees of
+/// that.
+fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
+    let read = expr(e)?;
+    if matches!(e, NormalisedExpr::Paren(_)) && matches!(read, Expr::Name(_) | Expr::OpValue(_)) {
+        return decline("expr: annotation of a parenthesised name");
+    }
+    Ok(read)
 }
 
 /// `func` written before `arg`: a computation expression when `arg` is its
