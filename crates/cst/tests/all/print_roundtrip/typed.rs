@@ -6,12 +6,22 @@
 //! [`super::check::PRELUDE`]'s names and the binders in scope, so FCS's
 //! checker must accept the file. The syntax around those leaves is drawn as
 //! freely as the tree allows: every binding modifier in every combination,
-//! every statement in every body, names that need quoting. Where the tree's
-//! own constructors refuse a value ([`Binding::new`], [`LocalBindings::new`],
-//! [`StmtExpr::new`], [`ListComp::new`]), the draw is filtered through them,
-//! so what reaches the checker is what the types admit; a checker error is
-//! then a value F# cannot express that the types let through, or a printer
-//! bug.
+//! every statement in every body, names that need quoting. What F#'s checker
+//! refuses of a declaration list, a `let` group, a pattern's names, a type
+//! definition or a statement, the generator keeps out by rules of its own
+//! ([`declares_apart`], [`group_admitted`], [`rec_body_admitted`],
+//! [`binds_apart`], [`compiled_name_fits`], [`defn_admitted`],
+//! [`case_fields_apart`], [`exception_fields_apart`], [`statement_fits`],
+//! [`alias_reads_one_way`]), and every constructor it calls is expected to
+//! take what they admit, so that a draw that relied on a constructor's
+//! refusal panics naming itself. Two refusals it still asks of the tree, as
+//! they keep out text that would read back as another tree: a body of a
+//! literal's elements ([`ListComp::new`]) and a single name after `as`
+//! ([`AliasPat::new`]). [`ListComp::new`] also refuses, before F# 4.7, a
+//! body of plain elements and an `if` that yields nothing, which F#'s
+//! checker refuses (FS0035), and the generator leaves that to it too. A
+//! checker error is then a value F# cannot express
+//! that the rules let through, or a printer bug.
 //!
 //! The generator does not draw what F#'s checker refuses for reasons the tree
 //! cannot see, which are name resolution's and inference's, not syntax's: it
@@ -349,14 +359,13 @@ pub const BINDERS: &[&str] = &[
 ];
 
 /// Names in the type namespace: types, exceptions, union cases, modules. Some
-/// start lower case, which F# refuses of a union case or an exception; `IsT`
-/// is `T`'s tester from F# 9. Not `op_Nil` or `op_ColonColon`, which a union
+/// start lower case, which F# refuses of a union case or an exception. None
+/// is a name F# generates (`Tags`, a case's tester `IsT`). Not `op_Nil` or
+/// `op_ColonColon`, which a union
 /// case may be named but which then shadow `[]` and `::`. None is a value's
 /// name ([`BINDERS`], [`prelude_scope`]), as a value shadows a module of its
 /// name in a dotted path, which the scope does not follow.
-pub const TYPE_NAMES: &[&str] = &[
-    "T", "U", "E", "N", "Q", "t1", "type", "Ä", "Tags", "A.B", "IsT", "IsQ",
-];
+pub const TYPE_NAMES: &[&str] = &["T", "U", "E", "N", "Q", "t1", "type", "Ä", "A.B"];
 
 #[test]
 fn value_and_type_names_are_disjoint() {
@@ -470,24 +479,18 @@ fn const_of(ty: &Ty) -> Option<BoxedStrategy<Const>> {
 /// The binders a pattern binds, with their types.
 type Bound = Vec<(Ident, Ty)>;
 
-/// Whether `bound` binds no upper-case name twice. FCS reads an upper-case
-/// name in a pattern as a variable only if nothing in scope resolves it, so a
-/// repeated one binds twice for name resolution's reason, which the tree
-/// leaves alone ([`LinearPat`]). None of this generator's resolves, so it
-/// keeps them out; the tree refuses every other name bound twice.
-fn upper_once(bound: &Bound) -> bool {
-    let upper: Vec<&str> = bound
-        .iter()
-        .map(|(n, _)| n.as_str())
-        .filter(|n| borzoi_print::names::leads_stably_uppercase(n))
-        .collect();
-    upper.iter().collect::<BTreeSet<_>>().len() == upper.len()
+/// `(p, bound)` at a site of one pattern, if it binds apart
+/// ([`binds_apart`]).
+fn linear<V: Version>((p, bound): (Pat<V>, Bound)) -> Option<(LinearPat<V>, Bound)> {
+    if !binds_apart([&p]) {
+        return None;
+    }
+    Some((LinearPat::new(p).expect(OWN_RULE), bound))
 }
 
-/// `(p, bound)` at a site of one pattern, if the tree admits `p` there.
-fn linear<V: Version>((p, bound): (Pat<V>, Bound)) -> Option<(LinearPat<V>, Bound)> {
-    Some((LinearPat::new(p).ok()?, bound))
-}
+/// What a constructor is expected to take, as the generator draws only what
+/// its own rules admit.
+const OWN_RULE: &str = "the generator's own rule";
 
 /// The tree's parameters `pats`, which the caller has checked that it admits
 /// and that hold no argument naming what they bind
@@ -497,15 +500,15 @@ fn admitted_params<V: Version>(pats: Vec<Pat<V>>) -> Params<V> {
         args_clear_of_binders(&pats),
         "{ARGUMENT_NAMES_A_PARAMETER}: {pats:?}"
     );
-    Params::new(Vec1::from_vec(pats).expect("non-empty")).expect("checked when drawn")
+    Params::new(Vec1::from_vec(pats).expect("non-empty")).expect(OWN_RULE)
 }
 
 /// Why a draw of parameters is refused by [`args_clear_of_binders`].
 const ARGUMENT_NAMES_A_PARAMETER: &str = "an argument naming what the parameters bind";
 
-/// Whether the tree admits `pats` as parameters.
+/// Whether `pats` bind apart as one list of parameters ([`binds_apart`]).
 fn admits_params<V: Version>(pats: Vec<Pat<V>>) -> bool {
-    Params::new(Vec1::from_vec(pats).expect("non-empty")).is_ok()
+    binds_apart(&pats)
 }
 
 /// `pat` annotated with `t` unless it is already: a first clause's pattern
@@ -686,7 +689,7 @@ pub fn pat<V: Version>(
 ) -> BoxedStrategy<(Pat<V>, Bound)> {
     let (ty, sc) = (ty.clone(), sc.clone());
     defer(move || pat_raw::<V>(&ty, &sc, depth, binds))
-        .prop_filter("an upper-case name bound twice", |(_, b)| upper_once(b))
+        .prop_filter("a name bound twice", |(p, _)| binds_apart([p]))
         .boxed()
 }
 
@@ -952,11 +955,18 @@ fn pat_raw<V: Version>(
                 lhs.prop_flat_map(move |(p, b)| {
                     let at = narrowed(&p, &t).expect("filtered above");
                     pat::<V>(&at, &s, d, binds).prop_filter_map(
-                        "a variable, or an upper-case name bound twice",
+                        "a variable, or an alias that reads otherwise",
                         move |(q, qb)| {
                             let bound: Bound = b.iter().chain(&qb).cloned().collect();
-                            upper_once(&bound).then_some(())?;
-                            let alias = AliasPat::new(gate, q).ok()?;
+                            let alias = if matches!(&q, Pat::Name(n) if n.segments().len() == 1) {
+                                // A single name, which F# reads as a variable:
+                                // the refusal the generator still asks the
+                                // tree for.
+                                AliasPat::new(gate, q).ok()?
+                            } else {
+                                alias_reads_one_way(&q).then_some(())?;
+                                AliasPat::new(gate, q).expect(OWN_RULE)
+                            };
                             Some((
                                 Pat::As {
                                     pat: Box::new(p.clone()),
@@ -1678,7 +1688,8 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
         let sc = sc.clone();
         bindings::<V>(&sc, d, false)
             .prop_filter_map("F# refuses the group locally", |(b, bound)| {
-                LocalBindings::new(b).ok().map(|b| (b, bound))
+                group_admitted(&b, false, true)
+                    .then(|| (LocalBindings::new(b).expect(OWN_RULE), bound))
             })
             .prop_flat_map(move |(bindings, bound)| {
                 let s = Rc::new(sc.with(bound));
@@ -2080,7 +2091,7 @@ fn expr_now<V: Version>(ty: &Ty, sc: &Sc, depth: u32) -> BoxedStrategy<Expr<V>> 
             ));
         }
         Ty::Fun(a, b) => {
-            alts.push(rule(4, ty, sc, d, |ty, sc, d| lambda::<V>(ty, sc, d)));
+            alts.push(rule(6, ty, sc, d, |ty, sc, d| lambda::<V>(ty, sc, d)));
             let (a, b) = ((**a).clone(), (**b).clone());
             let inner = sc.clone();
             alts.push((
@@ -2168,9 +2179,8 @@ fn lambda<V: Version>(ty: &Ty, sc: &Sc, d: u32) -> BoxedStrategy<Expr<V>> {
                     let first = (p.clone(), bound.clone());
                     let both = p.clone();
                     param::<V>(b1, &outer, 1)
-                        .prop_filter("a name bound twice", move |(q, qb)| {
-                            upper_once(&first.1.iter().chain(qb).cloned().collect())
-                                && admits_params(vec![first.0.clone(), q.clone()])
+                        .prop_filter("a name bound twice", move |(q, _)| {
+                            admits_params(vec![first.0.clone(), q.clone()])
                         })
                         .prop_filter(ARGUMENT_NAMES_A_PARAMETER, move |(q, _)| {
                             args_clear_of_binders(&[both.clone(), q.clone()])
@@ -2560,7 +2570,8 @@ fn item<V: Version, K: Context>(
                 let s2 = s.clone();
                 bindings::<V>(&s, d, false)
                     .prop_filter_map("F# refuses the group locally", |(b, bound)| {
-                        LocalBindings::new(b).ok().map(|b| (b, bound))
+                        group_admitted(&b, false, true)
+                            .then(|| (LocalBindings::new(b).expect(OWN_RULE), bound))
                     })
                     .prop_map(move |(b, bound)| (CompItem::Let(b), s2.with(bound)))
                     .boxed()
@@ -2601,7 +2612,7 @@ fn item<V: Version, K: Context>(
                         parts.prop_filter_map("a name bound twice", move |parts| {
                             let bound: Bound =
                                 parts.iter().flat_map(|((_, b), _)| b.clone()).collect();
-                            if !upper_once(&bound) {
+                            if !binds_apart(parts.iter().map(|((p, _), _)| p)) {
                                 return None;
                             }
                             let mut it = parts.into_iter();
@@ -2613,7 +2624,7 @@ fn item<V: Version, K: Context>(
                                     value,
                                 })
                                 .collect();
-                            let bang = LetBang::new(gate, pat, value, ands).ok()?;
+                            let bang = LetBang::new(gate, pat, value, ands).expect(OWN_RULE);
                             Some((CompItem::LetBang(bang), s.with(vars(&bound))))
                         })
                     })
@@ -2684,7 +2695,7 @@ fn stmt<V: Version, K: Context>(
                 };
                 ty.prop_flat_map(move |t| expr::<V>(&t, &s, d))
                     .prop_filter_map("F# reads it as another statement", |e| {
-                        StmtExpr::new(e).ok()
+                        statement_fits::<V, K>(&e).then(|| StmtExpr::new(e).expect(OWN_RULE))
                     })
                     .prop_map(Stmt::Expr)
                     .boxed()
@@ -2991,9 +3002,9 @@ fn attributes<V: Version>() -> BoxedStrategy<Vec<Attribute<V>>> {
     .boxed()
 }
 
-/// The names [`binding_attributes`]' `CompiledName` gives: one a binder may
-/// have, and one none has.
-const COMPILED_NAMES: &[&str] = &["x", "Cn"];
+/// The names [`binding_attributes`]' `CompiledName` gives: one no binder
+/// has, which [`declares_apart`] counts as a value's name.
+const COMPILED_NAMES: &[&str] = &["Cn"];
 
 /// A binding's attributes: [`attributes`]', with `CompiledName` among them,
 /// spelled as its attribute type's own name or qualified, and passed its
@@ -3105,8 +3116,7 @@ fn binding<V: Version>(
                     let parts: Vec<_> = params.iter().map(|t| param::<V>(t, &s, 1)).collect();
                     let parts = parts
                         .prop_filter("a name bound twice", |ps| {
-                            upper_once(&ps.iter().flat_map(|(_, b)| b.clone()).collect())
-                                && admits_params(ps.iter().map(|(p, _)| p.clone()).collect())
+                            admits_params(ps.iter().map(|(p, _)| p.clone()).collect())
                         })
                         .prop_filter(ARGUMENT_NAMES_A_PARAMETER, |ps| {
                             let pats: Vec<Pat<V>> = ps.iter().map(|(p, _)| p.clone()).collect();
@@ -3191,9 +3201,11 @@ fn binding<V: Version>(
             head_and_body(scope).prop_filter_map(
                 "CompiledName on a binding of several values",
                 move |(head, body, vs)| {
-                    Binding::new(attributes.clone(), is_inline, head, body)
-                        .ok()
-                        .map(|b| (b, vs))
+                    compiled_name_fits(&attributes, &head).then(|| {
+                        let b = Binding::new(attributes.clone(), is_inline, head, body)
+                            .expect(OWN_RULE);
+                        (b, vs)
+                    })
                 },
             )
         })
@@ -3226,9 +3238,8 @@ fn value<V: Version>(ty: &Ty, sc: &Sc, d: u32, module_level: bool) -> BoxedStrat
 type Before<V> = Rc<Vec<ModuleDecl<V>>>;
 
 /// Up to `n` declarations after `before`, each in the scope of the ones
-/// before it, and each one the tree admits after them
-/// ([`ModuleDecls::push`]): the names they declare are drawn freely, so it is
-/// the tree that refuses two of one.
+/// before it, and each one [`declares_apart`] takes after them: the names
+/// they declare are drawn freely, and F# refuses two of one (FS0037).
 fn decls<V: Version>(
     n: u32,
     sc: &Sc,
@@ -3244,8 +3255,9 @@ fn decls<V: Version>(
         .prop_filter(
             "F# refuses it after the ones before",
             move |(decl, _, _)| {
-                let mut list = ModuleDecls::new((*admitted).clone()).expect("an admitted list");
-                list.push(decl.clone()).is_ok()
+                let mut list = (*admitted).clone();
+                list.push(decl.clone());
+                declares_apart(&list)
             },
         )
         .prop_flat_map(move |(decl, scope, values)| {
@@ -3279,7 +3291,8 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                 let s2 = s.clone();
                 bindings::<V>(&s, 3, true)
                     .prop_filter_map("F# refuses the group in a module", move |(b, bound)| {
-                        let group = ModuleBindings::new(b).ok()?;
+                        group_admitted(&b, false, false).then_some(())?;
+                        let group = ModuleBindings::new(b).expect(OWN_RULE);
                         Some((ModuleDecl::Let(group), s2.with(bound.clone()), bound))
                     })
                     .boxed()
@@ -3405,12 +3418,14 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                                 let exported_values = exported.clone();
                                 let mut scope = s.with(exported);
                                 scope.modules.push(name.clone());
-                                let list = ModuleDecls::new(decls).ok()?;
+                                let list = ModuleDecls::new(decls).expect(OWN_RULE);
                                 let body = if is_rec {
-                                    if !fresh_group(list.decls(), &s) {
+                                    if !fresh_group(list.decls(), &s)
+                                        || !rec_body_admitted(list.decls())
+                                    {
                                         return None;
                                     }
-                                    ModuleBody::Rec(RecDecls::new(list).ok()?)
+                                    ModuleBody::Rec(RecDecls::new(list).expect(OWN_RULE))
                                 } else {
                                     ModuleBody::NonRec(list)
                                 };
@@ -3443,7 +3458,11 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                             .into_iter()
                             .map(|(name, (attributes, access, typars, repr))| {
                                 let name = EntityName::new(name).ok()?;
-                                TypeDefn::new(attributes, access, name, typars, repr).ok()
+                                defn_admitted(&typars, &repr).then_some(())?;
+                                Some(
+                                    TypeDefn::new(attributes, access, name, typars, repr)
+                                        .expect(OWN_RULE),
+                                )
                             })
                             .collect::<Option<Vec<_>>>()?;
                         Some((
@@ -3467,8 +3486,9 @@ fn decl<V: Version>(sc: &Sc, depth: u32) -> BoxedStrategy<DeclDraw<V>> {
                     prop::collection::vec(union_field(Vec::new()), 0..=2),
                 )
                     .prop_filter_map("F# refuses the exception", move |(name, fields)| {
-                        let exn =
-                            ExceptionDefn::new(ExceptionName::new(name).ok()?, fields).ok()?;
+                        let name = ExceptionName::new(name).ok()?;
+                        exception_fields_apart(&fields).then_some(())?;
+                        let exn = ExceptionDefn::new(name, fields).expect(OWN_RULE);
                         Some((ModuleDecl::Exception(exn), (*s).clone(), Vec::new()))
                     })
                     .boxed()
@@ -3526,6 +3546,467 @@ fn fresh_group<V: Version>(decls: &[ModuleDecl<V>], sc: &Scope) -> bool {
         && !modules
             .iter()
             .any(|m| sc.modules.iter().any(|n| n.as_str() == m))
+}
+
+// The generator's own rules: what it draws so that F#'s checker accepts the
+// file, written here rather than read off the tree's constructors, each
+// held to FCS by `every_typed_file_checks`.
+
+/// The names a pattern spells where it may bind: every single name but in a
+/// constructor's arguments before its last, which F# reads as expressions,
+/// and an alias's variable; whatever name resolution would make of a
+/// capitalised one.
+fn spelled_binders<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
+    match p {
+        Pat::Name(n) => {
+            if let [only] = n.segments() {
+                out.push(only.as_str().to_owned());
+            }
+        }
+        Pat::Ctor { last, .. } => spelled_binders(last, out),
+        Pat::Tuple(ps) | Pat::Ands(ps) => {
+            ps.as_slice().iter().for_each(|a| spelled_binders(a, out));
+        }
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|a| spelled_binders(a, out)),
+        Pat::Cons { head, tail } => {
+            spelled_binders(head, out);
+            spelled_binders(tail, out);
+        }
+        Pat::Typed { pat, .. } => spelled_binders(pat, out),
+        Pat::As { pat, alias } => {
+            spelled_binders(pat, out);
+            match alias {
+                AsAlias::Var(v) => out.push(v.as_str().to_owned()),
+                AsAlias::Pat(a) => spelled_binders(a.pat(), out),
+            }
+        }
+        Pat::Record(fs) => fs
+            .as_slice()
+            .iter()
+            .for_each(|(_, p)| spelled_binders(p, out)),
+        Pat::Or(l, r) => {
+            spelled_binders(l, out);
+            spelled_binders(r, out);
+        }
+        Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+    }
+}
+
+/// Whether every or-pattern in `p` has sides that spell the same names
+/// (FS0018), each once (FS0038), a nested or-pattern's sides counted once.
+fn sides_alike<V: Version>(p: &Pat<V>) -> bool {
+    match p {
+        Pat::Or(l, r) => {
+            let (mut ln, mut rn) = (Vec::new(), Vec::new());
+            once_per_or(l, &mut ln);
+            once_per_or(r, &mut rn);
+            let (ls, rs): (BTreeSet<_>, BTreeSet<_>) = (ln.iter().collect(), rn.iter().collect());
+            ls.len() == ln.len()
+                && rs.len() == rn.len()
+                && ls == rs
+                && sides_alike(l)
+                && sides_alike(r)
+        }
+        Pat::Ctor { last, .. } => sides_alike(last),
+        Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().all(sides_alike),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().all(sides_alike),
+        Pat::Cons { head, tail } => sides_alike(head) && sides_alike(tail),
+        Pat::Typed { pat, .. } => sides_alike(pat),
+        Pat::As { pat, alias } => {
+            sides_alike(pat)
+                && match alias {
+                    AsAlias::Var(_) => true,
+                    AsAlias::Pat(a) => sides_alike(a.pat()),
+                }
+        }
+        Pat::Record(fs) => fs.as_slice().iter().all(|(_, p)| sides_alike(p)),
+        Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => true,
+    }
+}
+
+/// Whether `pats`, the patterns of one site (a pattern, a function's or a
+/// lambda's parameters, a `let!` with its `and!`s), spell each name once
+/// across them, an or-pattern's sides counted once (FS0038), and every
+/// or-pattern's sides spell the same names (FS0018).
+fn binds_apart<'a, V: Version + 'a>(pats: impl IntoIterator<Item = &'a Pat<V>>) -> bool {
+    let mut names = Vec::new();
+    for p in pats {
+        if !sides_alike(p) {
+            return false;
+        }
+        once_per_or(p, &mut names);
+    }
+    names.iter().collect::<BTreeSet<_>>().len() == names.len()
+}
+
+/// [`spelled_binders`], with an or-pattern's left side for both.
+fn once_per_or<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
+    match p {
+        Pat::Or(l, _) => once_per_or(l, out),
+        Pat::Ctor { last, .. } => once_per_or(last, out),
+        Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(|a| once_per_or(a, out)),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(|a| once_per_or(a, out)),
+        Pat::Cons { head, tail } => {
+            once_per_or(head, out);
+            once_per_or(tail, out);
+        }
+        Pat::Typed { pat, .. } => once_per_or(pat, out),
+        Pat::As { pat, alias } => {
+            once_per_or(pat, out);
+            match alias {
+                AsAlias::Var(v) => out.push(v.as_str().to_owned()),
+                AsAlias::Pat(a) => once_per_or(a.pat(), out),
+            }
+        }
+        Pat::Record(fs) => fs.as_slice().iter().for_each(|(_, p)| once_per_or(p, out)),
+        other => spelled_binders(other, out),
+    }
+}
+
+/// Whether `attributes` hold `CompiledName`, however it is spelled.
+fn holds_compiled_name<V: Version>(attributes: &[Attribute<V>]) -> bool {
+    attributes.iter().any(|a| {
+        let last = a.name.segments().last().map(Ident::as_str);
+        matches!(last, Some("CompiledName" | "CompiledNameAttribute"))
+    })
+}
+
+/// Whether a binding of `head` may carry `attributes`: `CompiledName` names
+/// one value, so it marks no pattern that spells two names, an or-pattern's
+/// counted once (FS0755).
+fn compiled_name_fits<V: Version>(attributes: &[Attribute<V>], head: &BindingHead<V>) -> bool {
+    match head {
+        BindingHead::Pattern(p) if holds_compiled_name(attributes) => {
+            let mut names = Vec::new();
+            once_per_or(p.pat(), &mut names);
+            names.len() < 2
+        }
+        _ => true,
+    }
+}
+
+/// Whether F# takes `group` as a `let` group, in a module (`local` false) or
+/// in an expression, where every binding of a recursive module is recursive
+/// (`in_rec`): an inline binding is a function (FS0832, FS0829 for a mutable
+/// one); a recursive one binds no mutable (FS0874) and no pattern but `_`
+/// (FS3521); a recursive group names no value twice (FS0037); and a local
+/// one has no access modifier (FS0646) and no attribute (FS0824).
+fn group_admitted<V: Version>(group: &LetBindings<V>, in_rec: bool, local: bool) -> bool {
+    let is_rec = in_rec || matches!(group, LetBindings::Rec(_));
+    let names: Vec<String> = group
+        .as_slice()
+        .iter()
+        .filter_map(|b| match b.head() {
+            BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => {
+                Some(format!("{name:?}"))
+            }
+            BindingHead::Pattern(_) => None,
+        })
+        .collect();
+    let apart = names.iter().collect::<BTreeSet<_>>().len() == names.len();
+    apart
+        && group.as_slice().iter().all(|b| {
+            let (access, fits) = match b.head() {
+                BindingHead::Name {
+                    is_mutable, access, ..
+                } => (*access, !b.is_inline() && !(*is_mutable && is_rec)),
+                BindingHead::Function { access, .. } => (*access, true),
+                BindingHead::Pattern(p) => (
+                    None,
+                    !b.is_inline() && !(is_rec && !matches!(p.pat(), Pat::Wildcard)),
+                ),
+            };
+            fits && !(local && (access.is_some() || !b.attributes().is_empty()))
+        })
+}
+
+/// Whether `decls` keep a recursive module's rules, its nested modules'
+/// included: `open`s first (FS3200), then module abbreviations (FS3201), and
+/// each `let` group one [`group_admitted`] takes as recursive.
+fn rec_body_admitted<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
+    let rank = |d: &ModuleDecl<V>| match d {
+        ModuleDecl::Open(_) => 0,
+        ModuleDecl::ModuleAbbrev { .. } => 1,
+        _ => 2,
+    };
+    decls.windows(2).all(|w| rank(&w[0]) <= rank(&w[1]))
+        && decls.iter().all(|d| match d {
+            ModuleDecl::Let(group) => group_admitted(group.bindings(), true, false),
+            ModuleDecl::NestedModule(m) => rec_body_admitted(m.body.decls()),
+            _ => true,
+        })
+}
+
+/// The values a declaration names, each spelled as F# keys it: a binding's
+/// name, the names its pattern spells, an or-pattern's once, and the name its `CompiledName`
+/// gives, which F# compares with the others (FS0037).
+fn values_named<V: Version>(d: &ModuleDecl<V>, out: &mut Vec<String>) {
+    let ModuleDecl::Let(group) = d else {
+        return;
+    };
+    for b in group.bindings().as_slice() {
+        match b.head() {
+            BindingHead::Name { name, .. } | BindingHead::Function { name, .. } => {
+                out.push(match name {
+                    ValueName::Ident(i) => i.as_str().to_owned(),
+                    ValueName::Operator(o) => format!("({})", o.as_str()),
+                });
+            }
+            BindingHead::Pattern(p) => {
+                once_per_or(p.pat(), out);
+                spelled_in_expressions(p.pat(), out);
+            }
+        }
+        if holds_compiled_name(b.attributes()) {
+            out.extend(COMPILED_NAMES.iter().map(|n| (*n).to_owned()));
+        }
+    }
+}
+
+/// The single names in `p`'s constructors' arguments before their last,
+/// which F# reads as expressions. A pattern `let`'s are counted among the
+/// values it names, as the tree cannot tell an argument F# reads as an
+/// expression from a binder.
+fn spelled_in_expressions<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
+    let mut each = |q: &Pat<V>| spelled_in_expressions(q, out);
+    match p {
+        Pat::Ctor { exprs, last, .. } => {
+            for e in exprs {
+                spelled_binders(e.pat(), out);
+                spelled_in_expressions(e.pat(), out);
+            }
+            spelled_in_expressions(last, out);
+        }
+        Pat::Tuple(ps) | Pat::Ands(ps) => ps.as_slice().iter().for_each(&mut each),
+        Pat::List(ps) | Pat::Array(ps) => ps.iter().for_each(&mut each),
+        Pat::Cons { head, tail } => {
+            each(head);
+            each(tail);
+        }
+        Pat::Typed { pat, .. } => each(pat),
+        Pat::As { pat, alias } => {
+            each(pat);
+            if let AsAlias::Pat(a) = alias {
+                each(a.pat());
+            }
+        }
+        Pat::Record(fs) => fs.as_slice().iter().for_each(|(_, q)| each(q)),
+        Pat::Or(l, r) => {
+            each(l);
+            each(r);
+        }
+        Pat::Name(_) | Pat::Wildcard | Pat::Const(_) | Pat::Null | Pat::IsInst(_) => {}
+    }
+}
+
+/// The entities a declaration names: types, an exception, a module, a
+/// module's abbreviation.
+fn entities_named<V: Version>(d: &ModuleDecl<V>, out: &mut Vec<String>) {
+    match d {
+        ModuleDecl::Types(defns) => out.extend(
+            defns
+                .as_slice()
+                .iter()
+                .map(|t| t.name().as_str().to_owned()),
+        ),
+        ModuleDecl::Exception(e) => out.push(e.name().as_str().to_owned()),
+        ModuleDecl::NestedModule(m) => out.push(m.name.as_str().to_owned()),
+        ModuleDecl::ModuleAbbrev { name, .. } => out.push(name.as_str().to_owned()),
+        ModuleDecl::Let(_) | ModuleDecl::Expr(_) | ModuleDecl::Open(_) => {}
+    }
+}
+
+/// Whether one list's `decls` declare apart: no value named twice, and no
+/// entity, whatever its kind or type parameters (FS0037). F# would take a
+/// type beside a module of its name, or `T` beside `T<'a>`; the rule keeps
+/// them out as well.
+fn declares_apart<V: Version>(decls: &[ModuleDecl<V>]) -> bool {
+    let (mut values, mut entities) = (Vec::new(), Vec::new());
+    for d in decls {
+        values_named(d, &mut values);
+        entities_named(d, &mut entities);
+    }
+    let distinct = |xs: &[String]| xs.iter().collect::<BTreeSet<_>>().len() == xs.len();
+    distinct(&values) && distinct(&entities)
+}
+
+/// The type variables `t` uses.
+fn typars_used(t: &Type, out: &mut Vec<String>) {
+    match t {
+        Type::Var(v) => out.push(v.as_str().to_owned()),
+        Type::App { args, .. } => args.as_slice().iter().for_each(|a| typars_used(a, out)),
+        Type::Fun { arg, ret } => {
+            typars_used(arg, out);
+            typars_used(ret, out);
+        }
+        Type::Tuple(ts) => ts.as_slice().iter().for_each(|a| typars_used(a, out)),
+        Type::Array { elem, .. } => typars_used(elem, out),
+        Type::Name(_) | Type::Anon => {}
+    }
+}
+
+/// Whether F# takes `fields`, where `generated(i)` names the `i`th field if
+/// it is unnamed: no name twice (FS3176), and none an unnamed field's
+/// (FS3176).
+fn fields_apart(fields: &[UnionField], generated: impl Fn(usize) -> String) -> bool {
+    let named: Vec<&str> = fields
+        .iter()
+        .filter_map(|f| f.name.as_ref().map(Ident::as_str))
+        .collect();
+    named.iter().collect::<BTreeSet<_>>().len() == named.len()
+        && fields
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| f.name.is_none())
+            .all(|(i, _)| !named.contains(&generated(i).as_str()))
+}
+
+/// Whether F# takes a union case's `fields`: `Item` names a case's one
+/// unnamed field, and `Item1`, … each of several.
+fn case_fields_apart(fields: &[UnionField]) -> bool {
+    let n = fields.len();
+    fields_apart(fields, |i| {
+        if n == 1 {
+            "Item".to_owned()
+        } else {
+            format!("Item{}", i + 1)
+        }
+    })
+}
+
+/// Whether F# takes an exception's `fields`: `Data0`, … name its unnamed
+/// ones.
+fn exception_fields_apart(fields: &[UnionField]) -> bool {
+    fields_apart(fields, |i| format!("Data{i}"))
+}
+
+/// Whether F# takes a definition of `typars` and `repr`: no type parameter
+/// twice (FS0037), none undeclared (FS0039), an abbreviation using each
+/// (FS0035), no field or case named twice (FS0037).
+fn defn_admitted(typars: &[borzoi_print::names::TyparName], repr: &TypeRepr) -> bool {
+    let declared: Vec<&str> = typars.iter().map(|t| t.as_str()).collect();
+    let mut used = Vec::new();
+    let distinct = |xs: &[&str]| xs.iter().collect::<BTreeSet<_>>().len() == xs.len();
+    let shape = match repr {
+        TypeRepr::Abbrev(t) => {
+            typars_used(t, &mut used);
+            declared.iter().all(|d| used.iter().any(|u| u == d))
+        }
+        TypeRepr::Record(fields) => {
+            fields
+                .as_slice()
+                .iter()
+                .for_each(|f| typars_used(&f.ty, &mut used));
+            distinct(
+                &fields
+                    .as_slice()
+                    .iter()
+                    .map(|f| f.name.as_str())
+                    .collect::<Vec<_>>(),
+            )
+        }
+        TypeRepr::Union(cases) => {
+            cases
+                .as_slice()
+                .iter()
+                .flat_map(UnionCase::fields)
+                .for_each(|f| typars_used(&f.ty, &mut used));
+            distinct(
+                &cases
+                    .as_slice()
+                    .iter()
+                    .map(|c| c.name().as_str())
+                    .collect::<Vec<_>>(),
+            )
+        }
+    };
+    shape && distinct(&declared) && used.iter().all(|u| declared.contains(&u.as_str()))
+}
+
+/// Whether F# reads `e` as an expression statement in a body of context `K`
+/// at `V` as the printer writes it: one that needs parentheses there
+/// ([`borzoi_print::tree::needs_parentheses`]) only where the context takes
+/// them (FS0792 in a builder, FS0793 in a list before F# 4.7).
+fn statement_fits<V: Version, K: Context>(e: &Expr<V>) -> bool {
+    !borzoi_print::tree::needs_parentheses::<V, K>(e) || K::ParenExpr::<V>::WITNESS.is_some()
+}
+
+/// Whether `q` after `as` reads one way: not a single name, which F# reads
+/// as a variable and the tree as [`AsAlias::Var`], and no name in it spelled
+/// as an active pattern's (FS1209) or leading with a letter whose case
+/// Unicode versions disagree on (#1053).
+fn alias_reads_one_way<V: Version>(q: &Pat<V>) -> bool {
+    let mut names = Vec::new();
+    spelled_binders(q, &mut names);
+    let single = matches!(q, Pat::Name(n) if n.segments().len() == 1);
+    !single
+        && names.iter().all(|n| {
+            !borzoi_print::names::is_active_pattern_spelling(n)
+                && (n.starts_with(|c: char| c.is_ascii())
+                    || borzoi_print::names::leads_stably_uppercase(n)
+                    || VarName::new(ident(n)).is_ok())
+        })
+}
+
+#[test]
+fn declares_apart_rejects_one_value_twice() {
+    use borzoi_print::version::V11_0;
+    let x = || BindingHead::Name {
+        is_mutable: false,
+        access: None,
+        name: ValueName::Ident(ident("x")),
+    };
+    let declare = |head: BindingHead<V11_0>, n: i32| {
+        let b = super::binding::<V11_0>(Vec::new(), false, head, Expr::Const(Const::Int32(n)));
+        ModuleDecl::Let(
+            ModuleBindings::new(LetBindings::NonRec(Box::new(b))).expect("a module's group"),
+        )
+    };
+    assert!(declares_apart(&[declare(x(), 1)]));
+    assert!(!declares_apart(&[declare(x(), 1), declare(x(), 2)]));
+    // `let ((x | x) : int) = 1` names one value, and `let x = 2` beside it
+    // a second.
+    let or = || {
+        let x = || Pat::Name(path("x"));
+        BindingHead::Pattern(super::linear_pat(Pat::Typed {
+            pat: Box::new(Pat::Or(Box::new(x()), Box::new(x()))),
+            ty: named("int"),
+        }))
+    };
+    let mut values = Vec::new();
+    values_named(&declare(or(), 1), &mut values);
+    assert_eq!(values, ["x"]);
+    assert!(declares_apart(&[declare(or(), 1)]));
+    assert!(!declares_apart(&[declare(or(), 1), declare(x(), 2)]));
+}
+
+/// The generator's rules count an or-pattern's names once, as F# binds them:
+/// `((x | x) | x)` binds `x` once, and `CompiledName` fits a `let` of
+/// `(x | x)`, which names one value
+/// ([`declares_apart_rejects_one_value_twice`] has the module's `let`).
+#[test]
+fn an_or_pattern_binds_its_names_once() {
+    use borzoi_print::version::DefaultVersion;
+    type P = Pat<DefaultVersion>;
+
+    let x = || P::Name(path("x"));
+    let or = |l: P, r: P| P::Or(Box::new(l), Box::new(r));
+    let nested = or(or(x(), x()), x());
+    assert!(sides_alike(&nested));
+    assert!(binds_apart([&nested]));
+    assert!(!sides_alike(&or(
+        x(),
+        P::Tuple(Vec2::new(x(), x(), Vec::new()))
+    )));
+    let compiled_name = Attribute {
+        name: path("CompiledName"),
+        args: AttributeArgs::Value(Expr::Const(Const::String("Cn".to_owned()))),
+    };
+    let head = BindingHead::Pattern(super::linear_pat(or(x(), x())));
+    assert!(compiled_name_fits(
+        std::slice::from_ref(&compiled_name),
+        &head
+    ));
 }
 
 /// Push the head of each name the pattern `p` uses as a value onto `out`:
@@ -3648,21 +4129,12 @@ pub fn pat_names<V: Version>(p: &Pat<V>, out: &mut Vec<String>) {
 /// A field type: a drawn type, or one of `typars`.
 fn field_type(typars: Vec<borzoi_print::names::TyparName>) -> BoxedStrategy<Type> {
     let drawn = arb_ty(1).prop_map(|t| type_of(&t));
-    // What a declaration refuses: `_`, alone or in a type (FS0715), and a
-    // type parameter it does not declare, `'c` (FS0039).
-    let undeclared = borzoi_print::names::TyparName::new("c").expect("a type variable");
-    let refused = prop_oneof![
-        Just(Type::Anon),
-        Just(app("list", Type::Anon)),
-        Just(Type::Var(undeclared)),
-    ];
     if typars.is_empty() {
-        prop_oneof![8 => drawn, 1 => refused].boxed()
+        drawn.boxed()
     } else {
         prop_oneof![
             8 => drawn,
             4 => prop::sample::select(typars).prop_map(Type::Var),
-            1 => refused,
         ]
         .boxed()
     }
@@ -3715,7 +4187,9 @@ fn type_defn<V: Version>() -> BoxedStrategy<DefnParts<V>> {
                         .prop_filter_map(
                             "F# refuses the case",
                             |(name, fields)| {
-                                UnionCase::new(UnionCaseName::new(name).ok()?, fields).ok()
+                                let name = UnionCaseName::new(name).ok()?;
+                                case_fields_apart(&fields).then_some(())?;
+                                Some(UnionCase::new(name, fields).expect(OWN_RULE))
                             }
                         ),
                     1..=3,
@@ -3732,8 +4206,12 @@ pub fn impl_file<V: Version>() -> BoxedStrategy<ImplFile<V>> {
     let sc = Rc::new(prelude_scope());
     (1..=4u32)
         .prop_flat_map(move |n| decls::<V>(n, &sc, &Rc::new(Vec::new()), 1))
-        .prop_filter_map("F# refuses the list", |(decls, _, _)| {
-            ModuleDecls::new(decls).ok().map(ImplFile::AnonModule)
+        .prop_map(|(decls, _, _)| {
+            let shown = format!("{decls:?}");
+            ImplFile::AnonModule(
+                ModuleDecls::new(decls)
+                    .unwrap_or_else(|why| panic!("{OWN_RULE}: {why:?}: {shown}")),
+            )
         })
         .boxed()
 }
@@ -5348,12 +5826,15 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
                 out.push(format!("at {lang}, in {site}: {errors:?}\n{text}"));
             }
         }
+        // The tree's own refusal, which this test pins beside FCS.
+        let tree_admits =
+            |pats: &[Pat<V>]| Params::new(Vec1::from_vec(pats.to_vec()).expect("one")).is_ok();
         let rows = parameters::<V>();
         for (names, pats, read) in &rows {
             if args_clear_of_binders(pats) {
                 out.push(format!("an argument naming {names} is drawn"));
             }
-            if admits_params(pats.clone()) == matches!(read, Read::NoTree(_)) {
+            if tree_admits(pats) == matches!(read, Read::NoTree(_)) {
                 out.push(format!(
                     "an argument naming {names}, pinned as {read:?}, against the tree"
                 ));
@@ -5361,7 +5842,7 @@ fn an_argument_is_read_in_the_scope_around_its_pattern() {
         }
         let (files, pinned): (Vec<ImplFile<V>>, Vec<_>) = rows
             .iter()
-            .filter(|(_, pats, _)| admits_params(pats.clone()))
+            .filter(|(_, pats, _)| tree_admits(pats))
             .map(|(names, pats, read)| (lambda_file(pats), (names, read)))
             .unzip();
         let refused_for_a_type =
