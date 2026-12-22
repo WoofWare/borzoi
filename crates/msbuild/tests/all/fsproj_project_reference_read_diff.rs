@@ -756,7 +756,7 @@ fn a_doubted_reference_flags_the_list_where_it_stands() {
         .expect("MSBuild evaluates this document");
     let theirs: Vec<&str> = theirs.iter().map(|(id, _)| id.as_str()).collect();
     assert_eq!(theirs, ["X"], "{xml}");
-    let parsed = parse_fsproj_with_imports(
+    let (parsed, reads) = common::parse_package_lists(
         &borzoi_msbuild::ProjectFile::buffer(&proj, &xml)
             .expect("a project path spelt as its full path"),
         &HashMap::new(),
@@ -769,15 +769,13 @@ fn a_doubted_reference_flags_the_list_where_it_stands() {
         common::reference_claim(&parsed).0 == common::ReferenceClaim::Nothing,
         "{xml}"
     );
-    assert!(
-        !parsed.package_references_uncertain,
-        "{xml}\n{:#?}",
-        parsed.package_reference_uncertainties
-    );
-    let ours: Vec<&str> = parsed
-        .package_references
+    let packages = &reads.items["PackageReference"];
+    assert!(packages.exact, "{xml}\n{packages:#?}");
+    let ours: Vec<&str> = packages
+        .items
         .iter()
-        .map(|p| p.id.as_str())
+        .flatten()
+        .map(|row| row.identity.as_str())
         .collect();
     assert_eq!(ours, ["X"], "{xml}");
 }

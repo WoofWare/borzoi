@@ -124,7 +124,8 @@ fn theirs(oracle: &mut Oracle, kind: Kind, xml: &str, path: &Path) -> Vec<String
         .collect()
 }
 
-/// Whether the walk commits to `kind`'s items, and what they are.
+/// Whether the walk commits to `kind`'s items, and what they are, for the
+/// kinds it publishes ([`our_packages`] reads the package list).
 fn ours(kind: Kind, parsed: &borzoi_msbuild::ParsedProject) -> (bool, Vec<String>) {
     match kind {
         Kind::Compile => (
@@ -145,15 +146,22 @@ fn ours(kind: Kind, parsed: &borzoi_msbuild::ParsedProject) -> (bool, Vec<String
                 held.iter().map(|item| normalised(&item.include)).collect(),
             )
         }
-        Kind::PackageReference => (
-            !parsed.package_references_uncertain,
-            parsed
-                .package_references
-                .iter()
-                .map(|package| package.id.clone())
-                .collect(),
-        ),
+        Kind::PackageReference => unreachable!("package lists are read through the probe"),
     }
+}
+
+/// Whether the probe reads the `PackageReference` list exactly, and its
+/// identities.
+fn our_packages(reads: &borzoi_msbuild::test_support::EvaluationReads) -> (bool, Vec<String>) {
+    let read = &reads.items["PackageReference"];
+    (
+        read.exact,
+        read.items
+            .iter()
+            .flatten()
+            .map(|row| row.identity.clone())
+            .collect(),
+    )
 }
 
 #[test]
@@ -201,7 +209,7 @@ fn an_item_expression_holding_a_separator_makes_no_item_msbuild_lacks() {
                 let theirs = theirs(&mut oracle, kind, &xml, &path);
                 for with_resolver in [false, true] {
                     points += 1;
-                    let parsed = parse_fsproj_with_imports(
+                    let (parsed, reads) = common::parse_package_lists(
                         &borzoi_msbuild::ProjectFile::buffer(&path, &xml).expect("a full path"),
                         &HashMap::new(),
                         &common::oracle_environment(),
@@ -210,7 +218,10 @@ fn an_item_expression_holding_a_separator_makes_no_item_msbuild_lacks() {
                     )
                     .expect("a well-formed document");
                     let cell = format!("{kind:?} / {route:?} / {form} / resolver: {with_resolver}");
-                    let (committed, ours) = ours(kind, &parsed);
+                    let (committed, ours) = match kind {
+                        Kind::PackageReference => our_packages(&reads),
+                        Kind::Compile | Kind::ProjectReference => ours(kind, &parsed),
+                    };
                     let control = form == "literal" && route == Route::Direct;
                     if committed {
                         // The control's list is MSBuild's exactly, references

@@ -406,15 +406,6 @@ items (379):
 project_references (2):
   ../FSharp.DependencyManager.Nuget/FSharp.DependencyManager.Nuget.fsproj
   ../FSharp.Core/FSharp.Core.fsproj
-package_references (7, uncertain=true):
-  Include System.Collections.Immutable version=<none>
-  Include System.Reflection.Emit version=<none>
-  Include System.Reflection.Metadata version=<none>
-  Include System.Buffers version=<none>
-  Include System.Diagnostics.DiagnosticSource version=<none>
-  Include System.Memory version=<none>
-  Include System.Runtime.CompilerServices.Unsafe version=<none>
-framework_references (0):
 diagnostics (54):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "NoWarn" }
