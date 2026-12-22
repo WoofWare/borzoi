@@ -455,13 +455,16 @@ impl<'a> Gen<'a> {
         let Some((type_name, namespace)) = path.split_last() else {
             return CallRegime::Otherwise(Incomplete::NoSuchMember);
         };
-        // This is the one place inference itself names an assembly type — a
-        // literal's receiver type (`"hi".Length`) is a path this phase writes
-        // down, vetted by nothing — so it reads through the drop-marker pairing
-        // ([`AssemblyEnv::lookup_type_if_certain`]): a dropped same-FQN sibling
-        // would leave the survivor's members read where FCS binds the dropped
-        // type's.
-        let Some(handle) = env.lookup_type_if_certain(namespace, type_name, 0) else {
+        // The receiver's type is only a path — one a signature named in its
+        // own assembly, or one this phase writes down for a literal
+        // (`"hi".Length`) — so it is read only where no other type the env
+        // holds, dropped or not, could have that path
+        // ([`AssemblyEnv::lookup_type_if_certain`]): otherwise that type's
+        // members could be read where FCS binds this one's. A signature
+        // whose reference does not resolve to the env's type at the path
+        // (its assembly unlisted, say) is not detected: the env's one type
+        // there is read in its place.
+        let Some(handle) = env.lookup_type_if_certain(namespace, type_name) else {
             return CallRegime::Otherwise(Incomplete::NoSuchMember);
         };
         // An in-scope extension member of the name would join FCS's method
@@ -1162,10 +1165,11 @@ impl<'a> Gen<'a> {
         let Some((type_name, namespace)) = path.split_last() else {
             return Wake::Declined(Incomplete::NoSuchMember);
         };
-        // The receiver's type is a path inference may have written itself (a
-        // literal's), so it is read through the drop-marker pairing, as a
-        // method call's is ([`Self::call_regime`]).
-        let Some(handle) = env.lookup_type_if_certain(namespace, type_name, 0) else {
+        // The receiver's type is only a path, so it is read only where no
+        // other type the env holds could have that path, as a method call's
+        // is ([`Self::call_regime`]), with the same gap for a reference
+        // that does not resolve to the env's type at the path.
+        let Some(handle) = env.lookup_type_if_certain(namespace, type_name) else {
             return Wake::Declined(Incomplete::NoSuchMember);
         };
         let Some((decl, idx, member_ty)) = env.instance_data_member(handle, name) else {
