@@ -126,7 +126,7 @@
 10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RestoreUseLegacyDependencyResolver	unset agrees
 10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RestoreUseSkipNonexistentTargets	value agrees
 10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RuntimeIdentifier	unset agrees
-10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RuntimeIdentifierGraphPath	untrusted (an SDK package input); set in MSBuild
+10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RuntimeIdentifierGraphPath	value agrees
 10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RuntimeIdentifiers	unset agrees; the cone writes it
 10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property RuntimeSupports	unset agrees
 10.0.401 resolved TypeEquality/TypeEquality/TypeEquality.fsproj reads property SdkAnalysisLevel	value agrees
@@ -910,7 +910,7 @@
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RestoreUseSkipNonexistentTargets	value agrees
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RuntimeFrameworkVersion	unset agrees
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RuntimeIdentifier	unset agrees
-10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RuntimeIdentifierGraphPath	untrusted (an SDK package input); set in MSBuild
+10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RuntimeIdentifierGraphPath	value agrees
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RuntimeIdentifiers	unset agrees
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property RuntimeSupports	unset agrees
 10.0.401 resolved WoofWare.PawPrint/WoofWare.PawPrint.Domain/WoofWare.PawPrint.Domain.fsproj reads property SdkAnalysisLevel	value agrees
