@@ -6,14 +6,16 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but four places: the tree has none, and
+//! Parentheses are dropped everywhere but five places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
 //! `f ((a, b))` to one tuple ([`application`]). Another is an application's
 //! head, which the checker also reads them round: `(f a) b` is declined, as
 //! the printer writes that head bare ([`written_bare`]). So is a lambda's body
 //! that is a function, `fun x -> (fun y -> y)`, for the same reason
-//! ([`lambda`]). The fourth is a unit parameter: `let f () = …` has no
+//! ([`lambda`]), and a binding's body that is a lambda, `let x = (fun _ -> 1)`,
+//! whose parameter F# can give a name that a bare lambda's lacks
+//! ([`binding_value`]). The fifth is a unit parameter: `let f () = …` has no
 //! parameter and `let f (()) = …` has one ([`param`]).
 
 use borzoi_print::names::{
@@ -672,9 +674,42 @@ fn binding_body<V: Version>(b: &NormalisedBinding) -> L<Binding<V>> {
         attributes_of(&b.attributes)?,
         b.is_inline,
         head,
-        expr(&b.expr)?,
+        binding_value(&b.expr)?,
     )
     .map_err(|(why, _)| refused(why))
+}
+
+/// What the tree has no form for: a binding whose body is a lambda in
+/// parentheses, `let x = (fun p -> e)`. The printer writes a binding's lambda
+/// bare, and for some parameters, such as `_`, F# compiles the two otherwise.
+pub const LAMBDA_BINDING_IN_PARENTHESES: Decline =
+    Decline("expr: a binding's lambda in parentheses");
+
+/// What the tree has no form for: a binding's return type over a bare
+/// lambda, `let x : T = fun p -> e`. F#'s checker reads the function's
+/// parameters off the lambda under the return type; the tree holds the type
+/// as an annotation of the body, which the printer writes in parentheses.
+pub const LAMBDA_BINDING_UNDER_RETURN_TYPE: Decline =
+    Decline("expr: a binding's lambda under its return type");
+
+/// A binding's body, but that a lambda in one or more pairs of parentheses
+/// ([`LAMBDA_BINDING_IN_PARENTHESES`]), or bare under the binding's return
+/// type ([`LAMBDA_BINDING_UNDER_RETURN_TYPE`]), is declined. The normalised
+/// AST holds a return type as an annotation of the body.
+fn binding_value<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
+    let mut inner = e;
+    while let NormalisedExpr::Paren(next) = inner {
+        inner = next;
+    }
+    if !std::ptr::eq(inner, e) && matches!(inner, NormalisedExpr::Lambda { .. }) {
+        return Err(LAMBDA_BINDING_IN_PARENTHESES);
+    }
+    if let NormalisedExpr::Typed { expr: typed, .. } = e
+        && matches!(**typed, NormalisedExpr::Lambda { .. })
+    {
+        return Err(LAMBDA_BINDING_UNDER_RETURN_TYPE);
+    }
+    expr(e)
 }
 
 fn attributes_of<V: Version>(lists: &[Vec<NormalisedAttribute>]) -> L<Vec<Attribute<V>>> {

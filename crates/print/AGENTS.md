@@ -43,6 +43,11 @@ parameter F# generates and matches against `()`, which checks as well and
 compiles otherwise, so no error can show it. A closed table holds it to
 FCS's typed tree, at every version by how FCS reads the printing and at
 F# 11.0 by the values its typed tree binds (`print_roundtrip::unit_parameter`).
+A ninth is a lambda a binding gives, `let x = fun p -> …`: a parameter such as
+`_` or `1.0 | 2.0` has no name in the function compiled from a bare lambda, and
+a generated one (`_arg1`) in that of a lambda in parentheses, while a plain name
+is kept in both. That table's lambdas a `let` binds and
+`print_roundtrip::check_level`'s pairs hold the printing to FCS.
 The generator's patterns apply the
 prelude's three active patterns to arguments F# reads as expressions, each
 drawn for its parameter's type out of the scope around the whole pattern,

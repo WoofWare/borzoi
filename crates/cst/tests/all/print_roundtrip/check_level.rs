@@ -351,6 +351,30 @@ const PAIRS: &[Pair] = &[
         verdict: "differ definitions",
     },
     Pair {
+        name: "a let's lambda of a wildcard in parentheses",
+        original: "let x = fun _ -> 1\n",
+        printing: Printing::Text("let x = (fun _ -> 1)\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a let's lambda of a plain name in parentheses",
+        original: "let x = fun y -> y + 1\n",
+        printing: Printing::Text("let x = (fun y -> y + 1)\n"),
+        verdict: "same",
+    },
+    Pair {
+        name: "a let's lambda under its return type, annotated in parentheses",
+        original: "let x : float -> int = fun (1.0 | 2.0) -> 1\n",
+        printing: Printing::Text("let x = ((fun (1.0 | 2.0) -> 1) : float -> int)\n"),
+        verdict: "differ definitions",
+    },
+    Pair {
+        name: "a let's lambda as the printer writes it",
+        original: "let x = fun (1.0 | 2.0) -> 1\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "an application head in parentheses, redundant arguments",
         original: "let r : int = failwith \"Used\" \"Ignored\"\n",
         printing: Printing::Text("let r : int = (failwith \"Used\") \"Ignored\"\n"),
@@ -1068,6 +1092,65 @@ fn the_lowering_declines_a_lambda_body_the_printer_would_not_write() {
         .map(|(text, _)| *text)
         .collect();
     assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// A binding's body that is a lambda in parentheses is declined: the printer
+/// writes it bare, which F#'s checker reads the function's parameters off.
+#[test]
+fn the_lowering_declines_a_bindings_lambda_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = fun y -> y\n", true),
+        ("let x = (fun y -> y)\n", false),
+        ("let x = ((fun y -> y))\n", false),
+        ("let rec f = fun y -> y\nand g = (fun y -> y)\n", false),
+        ("let rec f = fun y -> y\nand g = fun y -> y\n", true),
+        ("let x = let y = (fun z -> z) in y\n", false),
+        ("let x = let y = fun z -> z in y\n", true),
+        (
+            "let x = async { let y = (fun z -> z) in return y }\n",
+            false,
+        ),
+        ("let x = async { let y = fun z -> z in return y }\n", true),
+        // Any other body keeps its parentheses.
+        ("let x = (function y -> y)\n", true),
+        ("let x = (_.B)\n", true),
+        ("let x = (f (fun y -> y))\n", true),
+        ("let x = ((fun y -> y) : int -> int)\n", true),
+        // Under the binding's return type, F# reads the lambda's parameters
+        // as the function's; the printer would write the lambda annotated.
+        ("let x : int -> int = fun y -> y\n", false),
+        ("let f a : int -> int = fun y -> y\n", false),
+        // In parentheses under it, F# reads them off neither spelling.
+        ("let x : int -> int = (fun y -> y)\n", true),
+        ("let x : int = (fun y -> y) 1\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// A binding's lambda is bare, so it runs to the binding's end: an `in`, or
+/// an `and` on a line of its own, ends it even where its body ends in a bare
+/// `function`. FCS and our parser read each printing back to its tree.
+#[test]
+fn a_bindings_bare_lambda_ends_at_its_in_and_its_and() {
+    const TEXTS: &[&str] = &[
+        "let x = let y = fun a -> function p -> a in y\n",
+        "let x = let y = fun a -> fun b -> a in y\n",
+        "let rec f = fun a -> function p -> a\nand g = fun a -> function p -> a\n",
+        "let x = let rec f = fun a -> function p -> a\n        and g = fun a -> a\n        f\n",
+        "let x = async { let y = fun a -> function p -> a in return y }\n",
+    ];
+    for text in TEXTS {
+        let tree = lower_whole(text, SourceKind::File).expect("lowers whole");
+        let printed = print_impl_file(&tree);
+        if let Err(why) = super::check_printed(&printed, &tree) {
+            panic!("{text:?} printed as {printed:?}: {why}");
+        }
+    }
 }
 
 /// No currency holds a line: each pair's original, written three lines
