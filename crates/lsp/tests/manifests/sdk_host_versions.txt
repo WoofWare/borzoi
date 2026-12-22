@@ -5,12 +5,13 @@
 10.0.11 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.11 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 10.0.11 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-10.0.11 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.11 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.11 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.11 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.11 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.11 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.11 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.11 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.11 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 10.0.11 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 10.0.11 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -21,12 +22,13 @@
 10.0.12 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.12 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 10.0.12 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-10.0.12 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.12 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.12 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.12 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.12 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.12 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.12 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.12 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.12 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 10.0.12 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 10.0.12 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -37,12 +39,13 @@
 10.0.13 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.13 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 10.0.13 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-10.0.13 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.13 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.13 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.13 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.13 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.13 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.13 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.13 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.13 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 10.0.13 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 10.0.13 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -53,12 +56,13 @@
 10.0.14 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.14 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 10.0.14 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-10.0.14 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.14 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.14 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.14 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.14 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.14 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.14 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.14 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.14 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 10.0.14 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 10.0.14 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -69,12 +73,13 @@
 10.0.15 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.15 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 10.0.15 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-10.0.15 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.15 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.15 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.15 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.15 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.15 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.15 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.15 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.15 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 10.0.15 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 10.0.15 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -85,12 +90,13 @@
 10.0.16 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.16 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 10.0.16 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-10.0.16 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.16 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.16 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.16 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 10.0.16 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 10.0.16 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.16 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+10.0.16 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 10.0.16 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 10.0.16 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 10.0.16 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -101,12 +107,13 @@
 11.0.0 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 11.0.0 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 11.0.0 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-11.0.0 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+11.0.0 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 11.0.0 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 11.0.0 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 11.0.0 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 11.0.0 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 11.0.0 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+11.0.0 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 11.0.0 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 11.0.0 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 11.0.0 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -117,12 +124,13 @@
 11.0.1 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 11.0.1 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 11.0.1 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-11.0.1 paths-alt	declined: no host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+11.0.1 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 11.0.1 paths-alt-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 11.0.1 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
 11.0.1 paths-empty	not found | hostfxr 0x8000809b [] | launcher none installed
 11.0.1 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 11.0.1 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x0 [$S/w/alt/sdk/10.0.600] | launcher $S/w/alt/sdk/10.0.600
+11.0.1 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 11.0.1 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 11.0.1 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 11.0.1 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -133,12 +141,13 @@
 8.0.34 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 8.0.34 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-8.0.34 paths-alt	declined: no host root | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
+8.0.34 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 paths-alt-empty	not found | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 paths-empty	not found | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x8000809b [] | launcher none installed
+8.0.34 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 8.0.34 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 8.0.34 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 8.0.34 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
@@ -149,12 +158,13 @@
 9.0.23 entry-linked	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 launcher-linked-no-sdk	not found | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
 9.0.23 launcher-linked-pin-refuses	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher $S/other/sdk/11.0.100
-9.0.23 paths-alt	declined: no host root | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
+9.0.23 paths-alt	declined: pick outside the host root | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 paths-alt-empty	not found | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 paths-alt-host	declined: pick outside the host root | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 paths-empty	not found | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 paths-host-alt	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 paths-host-alt-no-host-sdk	declined: pick outside the host root | hostfxr 0x8000809b [] | launcher none installed
+9.0.23 paths-host-by-path	committed $S/w/../R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
 9.0.23 pin-admitted	committed $S/R/sdk/10.0.100 | hostfxr 0x0 [$S/R/sdk/10.0.100] | launcher $S/R/sdk/10.0.100
 9.0.23 pin-not-admitted	not satisfied [10.0.100, 10.0.200] | hostfxr 0x8000809b [] | launcher none compatible
 9.0.23 plain	committed $S/R/sdk/10.0.200 | hostfxr 0x0 [$S/R/sdk/10.0.200] | launcher $S/R/sdk/10.0.200
