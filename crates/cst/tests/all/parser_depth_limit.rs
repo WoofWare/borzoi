@@ -136,6 +136,19 @@ fn nested_ce(n: usize) -> String {
     s
 }
 
+/// Bare braces with nothing before each `{` (`{ { { 0 } } }`): every inner
+/// brace heads its enclosing body, which routes it through
+/// `parse_app_head_brace` and back into `parse_brace_expr`.
+fn nested_bare_braces(n: usize) -> String {
+    format!("let x = {}0{}", "{ ".repeat(n), " }".repeat(n))
+}
+
+/// Copy-and-updates whose source is the next one in
+/// (`{ { r with A = 1 } with A = 1 }`).
+fn nested_brace_copy_sources(n: usize) -> String {
+    format!("let x = {}r{}", "{ ".repeat(n), " with A = 1 }".repeat(n))
+}
+
 fn nested_tuple_parens(n: usize) -> String {
     format!("let x = {}0{}", "(0,".repeat(n), ")".repeat(n))
 }
@@ -169,6 +182,26 @@ fn deep_if_expr_breaches() {
 #[test]
 fn deep_computation_expr_breaches() {
     assert_breaches(nested_ce(BREACH));
+}
+
+#[test]
+fn deep_bare_brace_expr_breaches() {
+    assert_breaches(nested_bare_braces(BREACH));
+}
+
+#[test]
+fn deep_brace_copy_source_breaches() {
+    assert_breaches(nested_brace_copy_sources(BREACH));
+}
+
+#[test]
+fn legal_depth_bare_brace_expr_is_clean() {
+    assert_clean(nested_bare_braces(LEGAL));
+}
+
+#[test]
+fn legal_depth_brace_copy_source_is_clean() {
+    assert_clean(nested_brace_copy_sources(LEGAL));
 }
 
 #[test]
