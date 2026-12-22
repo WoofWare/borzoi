@@ -14,8 +14,9 @@
 //! change cannot silently hollow the sweep out), covering each shape the domain
 //! holds; what it declines but the lenient reader reads gets inputs of its own.
 //!
-//! A failure aborts the test binary; the last `pump:` line on stderr names the
-//! path that overflowed.
+//! A failure aborts the test binary; the overflow line on stderr,
+//! `thread 'pump <path>' ... has overflowed its stack`, names the path that
+//! overflowed (`borzoi_oracle_harness::xml_pump::on_pump_stack`).
 
 use std::path::Path;
 
