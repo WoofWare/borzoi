@@ -152,7 +152,8 @@ platform cannot make.
 
 A harness enumerates the alphabet and mixes it into its own values in one
 case in `hostile::RATE`, and records each drawn value where it reaches the subject in
-a `Census`, opened through `hostile::coverage::open(file!(), …)`. A declared
+a `Census`, opened through `hostile::coverage::open(file!(), …)`
+(`hostile::source::sweep` does both for a subject that reads one text). A declared
 dimension that never reaches the subject fails the test, as does an excluded
 one that does and a census dropped without `finish`. Only a refusal that shows
 the platform makes no value of a dimension excuses it

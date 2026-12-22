@@ -121,52 +121,99 @@ mod prop {
     use super::*;
     use proptest::prelude::*;
 
+    /// Text from a small alphabet that mixes tabs with code, strings,
+    /// comments and `#`-lines, so the scan is exercised in every context.
+    fn arb_tab_source() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                Just("\t"),
+                Just(" "),
+                Just("\n"),
+                Just("x"),
+                Just("="),
+                Just("\""),
+                Just("(*"),
+                Just("*)"),
+                Just("//"),
+                Just("1"),
+                Just("#if"),
+                Just("#line"),
+                Just("#nowarn"),
+                Just("#light"),
+            ],
+            0..40,
+        )
+        .prop_map(|parts| parts.concat())
+    }
+
+    /// Every tab diagnostic we emit must (a) point at a *maximal run of tab
+    /// bytes* — non-empty, all `\t`, bounded by a non-tab on each side (or
+    /// the source edge), the structural invariant of FCS's `offwhite+` rule
+    /// — and (b) not sit on a `#…` directive line, the line class we
+    /// deliberately don't diagnose.
+    fn check_tab_spans(src: &str) -> Result<(), TestCaseError> {
+        let bytes = src.as_bytes();
+        for span in tab_error_spans(src) {
+            prop_assert!(span.start < span.end, "empty tab span {span:?} in {src:?}");
+            prop_assert!(
+                bytes[span.clone()].iter().all(|&b| b == b'\t'),
+                "non-tab byte in tab span {span:?} of {src:?}",
+            );
+            prop_assert!(
+                span.start == 0 || bytes[span.start - 1] != b'\t',
+                "tab span {span:?} not left-maximal in {src:?}",
+            );
+            prop_assert!(
+                span.end == bytes.len() || bytes[span.end] != b'\t',
+                "tab span {span:?} not right-maximal in {src:?}",
+            );
+            let line_start = bytes[..span.start]
+                .iter()
+                .rposition(|&b| b == b'\n')
+                .map_or(0, |p| p + 1);
+            let first_non_blank = bytes[line_start..]
+                .iter()
+                .find(|&&b| !matches!(b, b' ' | b'\t'));
+            prop_assert!(
+                first_non_blank != Some(&b'#'),
+                "tab span {span:?} is on a `#` directive line in {src:?}",
+            );
+        }
+        Ok(())
+    }
+
     proptest! {
-        /// Every tab diagnostic we emit must (a) point at a *maximal run of tab
-        /// bytes* — non-empty, all `\t`, bounded by a non-tab on each side (or
-        /// the source edge), the structural invariant of FCS's `offwhite+` rule
-        /// — and (b) not sit on a `#…` directive line, the line class we
-        /// deliberately don't diagnose. Generated from a small alphabet that
-        /// mixes tabs with code, strings, comments and `#`-lines so the scan is
-        /// exercised in every context.
+        /// [`check_tab_spans`] over [`arb_tab_source`]'s texts.
         #[test]
         fn tab_diagnostic_spans_are_maximal_tab_runs_off_directive_lines(
-            src in proptest::collection::vec(
-                prop_oneof![
-                    Just("\t"), Just(" "), Just("\n"), Just("x"), Just("="),
-                    Just("\""), Just("(*"), Just("*)"), Just("//"), Just("1"),
-                    Just("#if"), Just("#line"), Just("#nowarn"), Just("#light"),
-                ],
-                0..40,
-            ).prop_map(|parts| parts.concat()),
+            src in arb_tab_source(),
         ) {
-            let bytes = src.as_bytes();
-            for span in tab_error_spans(&src) {
-                prop_assert!(span.start < span.end, "empty tab span {span:?} in {src:?}");
-                prop_assert!(
-                    bytes[span.clone()].iter().all(|&b| b == b'\t'),
-                    "non-tab byte in tab span {span:?} of {src:?}",
-                );
-                prop_assert!(
-                    span.start == 0 || bytes[span.start - 1] != b'\t',
-                    "tab span {span:?} not left-maximal in {src:?}",
-                );
-                prop_assert!(
-                    span.end == bytes.len() || bytes[span.end] != b'\t',
-                    "tab span {span:?} not right-maximal in {src:?}",
-                );
-                let line_start = bytes[..span.start]
-                    .iter()
-                    .rposition(|&b| b == b'\n')
-                    .map_or(0, |p| p + 1);
-                let first_non_blank = bytes[line_start..]
-                    .iter()
-                    .find(|&&b| !matches!(b, b' ' | b'\t'));
-                prop_assert!(
-                    first_non_blank != Some(&b'#'),
-                    "tab span {span:?} is on a `#` directive line in {src:?}",
-                );
-            }
+            check_tab_spans(&src)?;
         }
+    }
+
+    /// [`check_tab_spans`] over hostile source text (`hostile::source`, the
+    /// `tabs_source` census): a few fixed texts under every mutation, then
+    /// [`arb_tab_source`]'s, a mutation mixed into one in `hostile::RATE`.
+    #[test]
+    fn tab_diagnostics_hold_over_hostile_source() {
+        use borzoi_oracle_harness::hostile::{coverage, source};
+        let census = coverage::open(file!(), "tabs_source", &[]);
+        let fixed = [
+            "",
+            "\ttype T = class end\n",
+            "let x =\n\t1\n#if X\n\tlet y = 2\n#endif\n\t(* c *) x\n",
+        ];
+        source::sweep(
+            census,
+            "BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi-cst --lib \
+             parser::tests::tabs::prop::tab_diagnostics_hold_over_hostile_source",
+            &fixed,
+            arb_tab_source(),
+            |text| {
+                check_tab_spans(text).map_err(|e| e.to_string())?;
+                Ok("spans hold")
+            },
+        );
     }
 }
