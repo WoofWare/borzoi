@@ -218,6 +218,7 @@ fn field(name: &str, ty: TypeRef) -> Field {
         is_static: false,
         is_init_only: false,
         is_volatile: false,
+        obsolete: None,
         is_literal: false,
         is_required: false,
         compiler_feature_required: vec![],

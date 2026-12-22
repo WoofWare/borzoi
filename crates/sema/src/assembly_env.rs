@@ -4546,6 +4546,43 @@ impl AssemblyEnv {
             && instance_ctors().all(|access| access != Access::Public)
     }
 
+    /// The literal field `name` of enum `handle` that a pattern `E.name`
+    /// names to FCS, which checks the enum's and the field's attributes
+    /// (`CheckEntityAttributes`, `CheckILFieldAttributes`) before it reads the
+    /// pattern. `None` unless every one of these holds:
+    ///
+    /// - `handle` is an enum that FCS reads through IL: its
+    ///   assembly carries no F# signature data we know of. An F# assembly's
+    ///   enum is read from its pickle, whose attributes the projection of a
+    ///   field does not carry;
+    /// - neither it nor an entity enclosing it may carry an error-level
+    ///   attribute ([`Self::use_rejected_on_path`]);
+    /// - `name` is the one public static member of that name, a literal field
+    ///   ([`Self::static_lookup`]);
+    /// - the field carries no error-level `[<Obsolete>]`, the one attribute
+    ///   of an IL field FCS's check can reject a use for.
+    pub(crate) fn enum_pattern_field(
+        &self,
+        handle: EntityHandle,
+        name: &str,
+    ) -> Option<MemberIndex> {
+        let node = &self.nodes[handle.index()];
+        let entity = &node.entity;
+        let read_through_il = node.signature_non_authoritative && !node.extensions_unknowable;
+        if entity.kind != EntityKind::Enum || !read_through_il || self.use_rejected_on_path(handle)
+        {
+            return None;
+        }
+        let StaticLookup::Resolved(idx) = self.static_lookup(handle, name) else {
+            return None;
+        };
+        let Member::Field(field) = &entity.members[idx.index()] else {
+            return None;
+        };
+        let rejected = field.obsolete.as_ref().is_some_and(|o| o.is_error);
+        (field.is_literal && !rejected).then_some(idx)
+    }
+
     /// Whether `handle` is a union we may rely on declaring a case named `name`.
     ///
     /// The same authority rule as [`Self::is_authoritative_module`], for the same

@@ -2240,6 +2240,13 @@ pub struct Field {
     /// be accessed under, so it is projected rather than dropped. The projected
     /// [`Self::ty`] is the underlying type with the modifier peeled off.
     pub is_volatile: bool,
+    /// `Some` when the field carries `[System.ObsoleteAttribute]`; same shape
+    /// and decoding rules as [`Entity::obsolete`]. F# checks it at a use of
+    /// a field it reads through IL (`CheckILFieldAttributes`), so an
+    /// error-level one rejects the use. One whose payload does not decode
+    /// reads as an error. `None` on a field re-projected from an F#
+    /// signature, whose attributes the pickle carries instead.
+    pub obsolete: Option<Obsolete>,
     /// `true` when the field is a compile-time constant — the ECMA-335 `Literal`
     /// flag (`0x0040`), which C# `const` and F# `[<Literal>]` emit, and which
     /// backs every enum case. A literal is **not** assignable, yet — unlike a

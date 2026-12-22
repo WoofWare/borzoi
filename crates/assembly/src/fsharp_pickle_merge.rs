@@ -6303,6 +6303,7 @@ mod tests {
             is_init_only: false,
             is_literal: true,
             is_volatile: false,
+            obsolete: None,
             is_required: false,
             compiler_feature_required: Vec::new(),
             nullability: crate::model::Nullability::Oblivious,

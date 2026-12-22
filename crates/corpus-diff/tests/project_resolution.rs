@@ -277,6 +277,7 @@ fn synthetic_assembly_env() -> AssemblyEnv {
         is_static: true,
         is_init_only: false,
         is_volatile: false,
+        obsolete: None,
         is_literal: false,
         is_required: false,
         compiler_feature_required: Vec::new(),

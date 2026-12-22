@@ -3431,6 +3431,15 @@ impl Ecma335Assembly {
             is_static: f.is_static,
             is_init_only: f.is_init_only,
             is_volatile: mods.volatile,
+            // An `[Obsolete]` whose payload does not decode is read as an
+            // error, so a consumer declines the field rather than the
+            // projection dropping it.
+            obsolete: self
+                .detect_obsolete(&f.attributes)
+                .unwrap_or(Some(Obsolete {
+                    message: None,
+                    is_error: true,
+                })),
             is_literal: f.is_literal,
             is_required: self.has_attribute(
                 &f.attributes,
@@ -4360,6 +4369,7 @@ impl Ecma335Assembly {
             // a C#-only construct, and `project_type_ref` below would refuse a
             // `modreq(IsVolatile)` on this property's type anyway.
             is_volatile: false,
+            obsolete: None,
             // A record field re-projected from its `CompilationMapping(Field)`
             // property is not a literal.
             is_literal: false,

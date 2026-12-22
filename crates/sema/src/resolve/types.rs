@@ -3651,6 +3651,34 @@ impl<'a> Resolver<'a> {
             .unwrap_or_default()
     }
 
+    /// Whether `res` is certainly a union case or an exception, whose
+    /// applied pattern's arguments are patterns. A case declared in an
+    /// earlier file is not known here, and reads as no case.
+    fn resolution_is_case(&self, res: Resolution) -> bool {
+        let def = match res {
+            Resolution::UnionCase { .. } => return true,
+            Resolution::Entity(handle) => {
+                return self.assemblies.entity(handle).kind
+                    == borzoi_assembly::EntityKind::Exception;
+            }
+            Resolution::Local(def) => def,
+            Resolution::Item(id) => match id
+                .index()
+                .checked_sub(self.item_base as usize)
+                .and_then(|local| self.out.items.get(local))
+                .and_then(ExportedItem::def)
+            {
+                Some(def) => def,
+                None => return false,
+            },
+            _ => return false,
+        };
+        matches!(
+            self.out.defs[def].kind,
+            DefKind::UnionCase | DefKind::ExceptionCase
+        )
+    }
+
     /// Whether some union case or exception named `name` whose use FCS may
     /// reject on account of an error-level attribute is in the project or a
     /// referenced assembly: one that may carry such an attribute itself or
@@ -3900,8 +3928,16 @@ impl<'a> Resolver<'a> {
                 let mut split_applied = false;
                 // Set when the binders under this head are undecided: it is
                 // qualified, unresolved, and not certain to resolve to a case, or
-                // it resolves to a case whose attributes FCS may reject.
+                // it resolves to a case whose attributes FCS may reject, or it
+                // names a literal field, which takes no arguments (FS3191).
                 let mut undecided = false;
+                // Set when an argument may be, to FCS, a parameter of an active
+                // pattern, which it reads as an expression: an applied
+                // single-segment head the split below did not divide that the walk
+                // does not know for a union or exception case. An expression path
+                // searches modules before types, so a referenced enum's reading of
+                // a path in it is no claim.
+                let mut args_may_be_exprs = false;
                 if let Some(head) = p.head().filter(|_| !head_names_active_pat) {
                     let segs: Vec<SyntaxToken> = head.idents().collect();
                     let applied = p.args().next().is_some() || p.name_pat_pairs().is_some();
@@ -3913,10 +3949,13 @@ impl<'a> Resolver<'a> {
                         // multi-segment head, and `case_reference` (single-segment)
                         // does not see it.
                         let binds_anyway = self.record_qualified_case_pattern(&segs);
+                        // A literal field heads no applied pattern: FCS reports
+                        // FS3191, so what it binds under one is no claim.
                         undecided = applied
                             && !binds_anyway
                             && self.committed_pattern_head(&segs).is_none_or(|res| {
-                                self.case_attributes_of(res).may_abandon_pattern()
+                                matches!(res, Resolution::Member { .. })
+                                    || self.case_attributes_of(res).may_abandon_pattern()
                             });
                     } else if applied
                         && let [single] = segs.as_slice()
@@ -3970,8 +4009,9 @@ impl<'a> Resolver<'a> {
                         // normalized too or the guard silently misses the shadow.
                         let shadowed =
                             opened_shape.is_some() && self.lookup(&id_text(single)).is_some();
-                        if let Some(shape) =
-                            opened_shape.or_else(|| self.resolution_active_pattern_shape(res))
+                        let shape =
+                            opened_shape.or_else(|| self.resolution_active_pattern_shape(res));
+                        if let Some(shape) = shape
                             && !shadowed
                             && !behind
                             && p.name_pat_pairs().is_none()
@@ -3979,6 +4019,9 @@ impl<'a> Resolver<'a> {
                             let args: Vec<Pat> = p.args().collect();
                             split_applied = self.split_active_pattern_args(shape, &args);
                         }
+                        args_may_be_exprs = !split_applied && !self.resolution_is_case(res);
+                    } else if applied && segs.len() == 1 {
+                        args_may_be_exprs = true;
                     }
                     // An applied single-segment head that committed nothing:
                     // name the guard that declined it, if one did.
@@ -4025,8 +4068,11 @@ impl<'a> Resolver<'a> {
                     // A constructor / function-head application (`Some (x : T)`,
                     // `f (x : T)`): the head names a value, but the argument patterns
                     // — curried and named-field-group alike — may carry annotations.
+                    let may_be_exprs = undecided || args_may_be_exprs;
                     self.index.undecided_pattern_depth += u32::from(undecided);
+                    self.index.expr_pattern_arg_depth += u32::from(may_be_exprs);
                     self.resolve_applied_arg_patterns(p);
+                    self.index.expr_pattern_arg_depth -= u32::from(may_be_exprs);
                     self.index.undecided_pattern_depth -= u32::from(undecided);
                 }
             }
@@ -4080,7 +4126,8 @@ impl<'a> Resolver<'a> {
     /// takes ([`Self::namesake_declined_case_head_binds`]); or the head
     /// resolves to a case or exception that may carry an error-level
     /// attribute ([`CaseAttributes`]), which FCS checks before the arguments,
-    /// abandoning them.
+    /// abandoning them; or the head names a literal field, which takes no
+    /// arguments (FS3191).
     ///
     /// FCS binds an applied pattern's arguments only once it has resolved the
     /// head. A qualified head it cannot resolve is an error that abandons the
@@ -4165,6 +4212,14 @@ impl<'a> Resolver<'a> {
                 // caller's `binders` loop), so record no case reference and apply
                 // no split. The arguments are ordinary param patterns.
                 r.resolve_applied_arg_patterns(p);
+            } else if let Pat::LongIdent(_) = head {
+                // A bare qualified head (`let E.Name = …`) is no pattern FCS
+                // checks: `NormalizeBindingPattern` rejects anything it resolves
+                // to but a new definition, before recording the field, so no
+                // enum field heads it.
+                r.index.expr_pattern_arg_depth += 1;
+                r.resolve_pat_types(head);
+                r.index.expr_pattern_arg_depth -= 1;
             } else {
                 r.resolve_pat_types(head);
             }
@@ -4268,12 +4323,20 @@ impl<'a> Resolver<'a> {
             self.exclude_param_binders(arg);
             self.resolve_pattern_arg_as_expr(arg);
         }
+        // A partial recognizer's parameter count is read from its syntax,
+        // which an eta-reduced definition (`let (|Is|_|) a = fun b -> …`)
+        // understates; FCS counts from its type, so what the split takes for
+        // the result, or the surplus, may be parameters FCS reads as
+        // expressions.
+        let partial = u32::from(!shape.total);
+        self.index.expr_pattern_arg_depth += partial;
         if has_result {
             self.resolve_pat_types(&args[param_count]);
         }
         for arg in &args[surplus_start..] {
             self.resolve_pat_types(arg);
         }
+        self.index.expr_pattern_arg_depth -= partial;
         true
     }
 

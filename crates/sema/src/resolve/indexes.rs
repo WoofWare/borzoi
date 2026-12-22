@@ -320,8 +320,9 @@ pub(super) struct Indexes {
     pub(super) excluded_param_ranges: HashSet<TextRange>,
     /// The ident-token ranges of every name occurrence under an applied
     /// pattern whose qualified head the walk could not resolve, nor show
-    /// certain to resolve to a union case, or whose head resolves to a case
-    /// FCS may reject by its attributes
+    /// certain to resolve to a union case, whose head resolves to a case
+    /// FCS may reject by its attributes, or whose head names a literal field,
+    /// which takes no arguments (FS3191)
     /// ([`Resolver::mark_undecided_pattern_args`](crate::resolve::Resolver::mark_undecided_pattern_args)).
     /// FCS binds nothing under a qualified head it cannot resolve, and binds
     /// the arguments as usual under one it can, so whether each occurrence
@@ -337,6 +338,16 @@ pub(super) struct Indexes {
     /// the outermost one marks its whole subtree, so the ones inside it need
     /// not.
     pub(super) undecided_pattern_depth: u32,
+    /// How many applied pattern heads enclose the arguments being walked
+    /// whose arguments FCS may read as expressions: a recognizer's
+    /// parameters the walk could not split off, a partial recognizer's
+    /// result and surplus (its parameter count is read from syntax, which an
+    /// eta-reduced definition understates), or the arguments of a head the
+    /// walk could not resolve or one that is undecided; and an unparenthesised
+    /// `let` head, which FCS reads as a binding, not a pattern. A referenced enum's field does not
+    /// head a pattern there
+    /// ([`Resolver::pattern_head_at`](crate::resolve::Resolver::pattern_head_at)).
+    pub(super) expr_pattern_arg_depth: u32,
     /// Member path → how many of [`Output::export_decls`](super::output::Output::export_decls) declare a member
     /// there ([`ExportDecl::member_path`](super::model::ExportDecl::member_path)): the same-file half of
     /// [`Resolver::member_declarations`](crate::resolve::Resolver::member_declarations), kept beside the list by its one writer

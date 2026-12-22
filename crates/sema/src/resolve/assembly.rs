@@ -1,7 +1,6 @@
 //! Resolution of dotted paths into referenced assemblies.
 
 use crate::FcsRange as _;
-use borzoi_assembly::EntityKind;
 use borzoi_cst::syntax::SyntaxToken;
 use borzoi_cst::syntax::TextRange;
 
@@ -12,6 +11,17 @@ use super::open_scope::PrefixRef;
 use super::path_set::PathPrefixes;
 use super::state::{AssemblyPath, Resolver, ShadowVeto, TieredResolution, TypePathReading};
 use crate::names::{NameKey, PathKey, Segments};
+
+/// What a `Type.Name` pattern head reads as under one prefix
+/// ([`Resolver::assembly_case_pattern_records`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PatternHead {
+    /// A case of an F# union.
+    UnionCase,
+    /// A literal field of an enum, which its caller commits only at an
+    /// explicit `open`.
+    EnumField,
+}
 
 /// One candidate that **owns** a path at one rooting position — the unit
 /// [`Resolver::unopposed_owner`] decides between.
@@ -904,7 +914,14 @@ impl<'a> Resolver<'a> {
     /// - a **module** named `type_name` is transparent (a module is not a type),
     ///   so a prefix holding only modules is [`AssemblyPath::NoMatch`] and the
     ///   walk continues outward — this is what roots `Fantomas.FCS.Syntax.SynType`
-    ///   past a later-`open`ed `WoofWare.Whippet.Fantomas.SynType` *module*;
+    ///   past a later-`open`ed `WoofWare.Whippet.Fantomas.SynType` *module*. Only
+    ///   a module we may rely on being one
+    ///   ([`AssemblyEnv::is_authoritative_module`](crate::AssemblyEnv::is_authoritative_module)):
+    ///   an IL guess at one is a class to FCS, which occupies the prefix;
+    /// - an **enum**, the one entity of the name here, with a literal field of
+    ///   the case's name (`AssemblyEnv::enum_pattern_field`) reads as that
+    ///   field, a [`PatternHead::EnumField`] its caller commits only at an
+    ///   explicit `open`;
     /// - the reading **owns its prefix** ([`AssemblyPath::Resolved`]'s `owns_path`)
     ///   as soon as a union here declares the case, keyed on
     ///   [`union_cases`](borzoi_assembly::Entity::union_cases) rather
@@ -913,7 +930,7 @@ impl<'a> Resolver<'a> {
     ///   (as [`Self::assembly_type_path_core`] must) would demote it to a
     ///   fallback a lower prefix could beat — a wrong target, not a missed one.
     ///
-    /// Anything else named `type_name` here — a non-union type, an abbreviation,
+    /// Anything else named `type_name` here — any other non-union type, an abbreviation,
     /// a union with an unknowable case list or one lacking this case, or a second
     /// union owning it (distinct arities; the pattern writes none) — makes the
     /// reading [`AssemblyPath::Occupied`]
@@ -940,7 +957,7 @@ impl<'a> Resolver<'a> {
         case_name: &str,
         type_seg: &SyntaxToken,
         case_seg: &SyntaxToken,
-    ) -> AssemblyPath<Vec<(TextRange, Resolution)>> {
+    ) -> AssemblyPath<(PatternHead, Vec<(TextRange, Resolution)>)> {
         let here = self.assemblies.public_entities_named_at(prefix, type_name);
         if here.is_empty() {
             return AssemblyPath::NoMatch;
@@ -956,11 +973,35 @@ impl<'a> Resolver<'a> {
         }
         let mut owning: Option<EntityHandle> = None;
         let mut binds = false;
+        // The one entity of the name here, an enum with a literal field of the
+        // case's name (`AssemblyEnv::enum_pattern_field`). Everything here is
+        // from one assembly, and an enum FCS reads through IL is from one with
+        // no authoritative F# signature, where no module is one we may rely on.
+        if let [enum_h] = here.as_slice()
+            && let Some(idx) = self.assemblies.enum_pattern_field(*enum_h, case_name)
+        {
+            let whole = TextRange::new(type_seg.fcs_range().start(), case_seg.fcs_range().end());
+            return AssemblyPath::Resolved {
+                payload: (
+                    PatternHead::EnumField,
+                    vec![
+                        (type_seg.fcs_range(), Resolution::Entity(*enum_h)),
+                        (
+                            whole,
+                            Resolution::Member {
+                                parent: *enum_h,
+                                idx,
+                            },
+                        ),
+                    ],
+                ),
+                owns_path: true,
+            };
+        }
         for &h in &here {
-            let entity = self.assemblies.entity(h);
             if self.assemblies.authoritative_union_case(h, case_name) {
                 binds |= owning.replace(h).is_some();
-            } else if entity.kind != EntityKind::Module {
+            } else if !self.assemblies.is_authoritative_module(h) {
                 binds = true;
             }
         }
@@ -986,7 +1027,7 @@ impl<'a> Resolver<'a> {
             ),
         ];
         AssemblyPath::Resolved {
-            payload: recs,
+            payload: (PatternHead::UnionCase, recs),
             owns_path: true,
         }
     }
