@@ -10341,6 +10341,28 @@ let private fileBatchCore () =
                 | "overloads" ->
                     let calls = collectOverloads (implFile ())
                     JsonSerializer.Serialize({| File = absolute; Calls = calls; Errors = errorLines () |}, compact)
+                | "names-in-scope" ->
+                    // The names FCS's completion lists at the end of the
+                    // file's last line with an empty partial name: every name
+                    // in scope there, as `DisplayName`s, each once. The list
+                    // hides an entry a later one shadows, so it supplies
+                    // names only; what a name binds is the `uses` op's to
+                    // answer. Batch-only.
+                    let lines = text.Split('\n')
+                    let lineText = lines.[lines.Length - 1].TrimEnd('\r')
+                    let groups =
+                        checkResults.GetDeclarationListSymbols(
+                            Some parseResults,
+                            lines.Length,
+                            lineText,
+                            FSharp.Compiler.EditorServices.PartialLongName.Empty lineText.Length)
+                    let names =
+                        groups
+                        |> List.collect (List.map (fun u -> u.Symbol.DisplayName))
+                        |> List.distinct
+                        |> List.sort
+                        |> List.toArray
+                    JsonSerializer.Serialize({| Names = names; Errors = errorLines () |}, compact)
                 | "assembly-entities" ->
                     // Every entity each of `refs` declares, at every
                     // accessibility: FCS's view of the loaded assembly and an
