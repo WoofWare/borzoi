@@ -6,10 +6,12 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but two places: the tree has none, and
+//! Parentheses are dropped everywhere but three places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
-//! `f ((a, b))` to one tuple ([`application`]). The other is a unit
+//! `f ((a, b))` to one tuple ([`application`]). Another is an application's
+//! head, which the checker also reads them round: `(f a) b` is declined, as
+//! the printer writes that head bare ([`written_bare`]). The third is a unit
 //! parameter: `let f () = …` has no parameter and `let f (()) = …` has one
 //! ([`param`]).
 
@@ -982,26 +984,22 @@ fn juxtaposition<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<E
 /// named argument; anything else, however many parentheses it is in, is one
 /// argument passed whole.
 ///
-/// A name or member access in parentheses is refused as the head: the
-/// printer writes one bare, as F#'s checker makes a parenthesised method a
-/// function value first, and the parse is all the oracle sees of that.
+/// A head in parentheses is refused where it is [`written_bare`]: the
+/// checker tells `(f a) b` from the `f a b` the tree would print, and the
+/// parse is all the oracle sees of that.
 fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Expr<V>> {
-    if let NormalisedExpr::Paren(inner) = func
-        && match &**inner {
-            NormalisedExpr::Ident(_) | NormalisedExpr::DotGet { .. } => true,
-            // `( + )` is a path too, an operator's, which is never bare.
-            NormalisedExpr::LongIdent(path) => path.iter().all(|s| Ident::new(s).is_ok()),
-            _ => false,
-        }
+    let head = expr(func)?;
+    if matches!(func, NormalisedExpr::Paren(_))
+        && let Some(why) = written_bare(&head)
     {
-        return decline("expr: application of a parenthesised name");
+        return Err(why);
     }
     if is_parenthesised_unit(arg) {
         // `f ()` and `f (())` call a method with no argument and with `()`;
         // the tree's unit argument is the first.
         return decline("expr: a parenthesised unit argument");
     }
-    let func = Box::new(expr(func)?);
+    let func = Box::new(head);
     Ok(match argument_list(arg) {
         Some(elements) => Expr::MethodApp {
             func,
@@ -1012,6 +1010,20 @@ fn application<V: Version>(func: &NormalisedExpr, arg: &NormalisedExpr) -> L<Exp
             arg: Box::new(expr(arg)?),
         },
     })
+}
+
+/// Why `head` is declined as an application's head in parentheses, if the
+/// printer writes it there without any.
+fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
+    match head {
+        Expr::Name(_) | Expr::FieldGet { .. } => {
+            Some(Decline("expr: application of a parenthesised name"))
+        }
+        Expr::App { .. } | Expr::MethodApp { .. } => {
+            Some(Decline("expr: application of a parenthesised application"))
+        }
+        _ => None,
+    }
 }
 
 /// Whether `arg` is `(())`, `((()))`, ….
@@ -1357,11 +1369,41 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
         N::LetOrUse { .. } | N::Sequential(_) => {
             return decline("comp: block where a statement belongs");
         }
+        other if binds_into(other) => return decline("comp: into"),
         other => Stmt::Expr(
             StmtExpr::new(expr(other)?)
                 .map_err(|_| Decline("comp: statement-shaped expression in parentheses"))?,
         ),
     })
+}
+
+/// Whether `e` is `op into p`, which as a statement of a computation
+/// expression binds `p` to what the custom operation `op` makes. The parse
+/// has it as `op` applied to a bare `into` and to `p`, and the printer writes
+/// an argument in parentheses, where F# reads `into` as any other name.
+fn binds_into(e: &NormalisedExpr) -> bool {
+    use NormalisedExpr as N;
+    let N::App {
+        is_infix: false,
+        func,
+        ..
+    } = e
+    else {
+        return false;
+    };
+    let N::App {
+        is_infix: false,
+        arg,
+        ..
+    } = &**func
+    else {
+        return false;
+    };
+    match &**arg {
+        N::Ident(name) => name == "into",
+        N::LongIdent(path) => matches!(path.as_slice(), [name] if name == "into"),
+        _ => false,
+    }
 }
 
 fn for_source<V: Version>(e: &NormalisedExpr) -> L<ForSource<V>> {

@@ -393,6 +393,70 @@ let t = (sprintf \"%d %d\" 1) 2
         verdict: "differ exprs",
     },
     Pair {
+        name: "application heads as the printer writes them",
+        original: "\
+let r : int = failwith \"Used\" \"Ignored\"
+let s = sprintf \"%d %d\" 1 2
+let t = Seq.append [ 1 ] [| 2 |]
+let u = (fun x y -> x + y) 1 2
+let v = System.String('a', 2).Substring 1
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    // The heads the printer writes in parentheses and the lowering takes
+    // without: a prefix operator's application, which binds tighter than the
+    // application it heads.
+    Pair {
+        name: "a prefix operator's application as a head, as the printer writes it",
+        original: "\
+let (~~) (f: 'a) : 'a = f
+let add x y = x + y
+let r = ref add
+let s = !r 1 2
+let t = ~~add 1 2
+let u = ~~(fun (x: obj) -> x) 1
+let v : int = !(ref failwith) \"Used\"
+let w = ~~sprintf \"%d %d\" 1 2
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a custom operation's application head in parentheses",
+        original: "let q = query { for x in [ 1; 2 ] do groupValBy x x }\n",
+        printing: Printing::Text("let q = query { for x in [ 1; 2 ] do (groupValBy x) x }\n"),
+        verdict: "printing-errors FS3095 FS3145",
+    },
+    Pair {
+        name: "a custom operation as the printer writes it",
+        original: "let q = query { for x in [ 1; 2 ] do groupValBy x x }\n",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
+        name: "a custom operation's into read as an argument",
+        original: "\
+let q =
+    query {
+        for x in [ 1; 2 ] do
+        groupBy x into g
+        select g
+    }
+",
+        printing: Printing::Text(
+            "\
+let q =
+    query {
+        for x in [ 1; 2 ] do
+        groupBy x (into) (g)
+        select g
+    }
+",
+        ),
+        verdict: "printing-errors FS0001 FS3099",
+    },
+    Pair {
         name: "a prefix operator read as the operator's function, its result discarded",
         original: "+ -86\n",
         printing: Printing::Text("(+) -86\n"),
@@ -838,6 +902,58 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
         })
         .collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Which spellings of an application lower. The printer writes a head that is
+/// a name, a member access or an application bare, and FCS's checker can tell
+/// one in parentheses from it, so the lowering must decline the second or the
+/// tree would be printed as another program; and `e into p` as a statement of
+/// a computation expression is no application at all.
+#[test]
+fn the_lowering_declines_a_head_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = f a b\n", true),
+        ("let x = f (a) (b)\n", true),
+        ("let x = (f a) b\n", false),
+        ("let x = ((f a)) b\n", false),
+        ("let x = (f a b) c\n", false),
+        ("let x = (f a) b c\n", false),
+        ("let x = f (a, b) c\n", true),
+        ("let x = (f (a, b)) c\n", false),
+        ("let x = (f a) (b, c)\n", false),
+        ("let x = (f ()) a\n", false),
+        ("let x = (f) a\n", false),
+        ("let x = ((f)) a\n", false),
+        ("let x = (y.F) a\n", false),
+        ("let x = ((f a).F) b\n", false),
+        ("let x = (f a).F b\n", true),
+        // The printer writes the second for both, which the checker cannot
+        // tell apart.
+        ("let x = !f a\n", true),
+        ("let x = (!f) a\n", true),
+        ("let x = (!f a) b\n", false),
+        // Heads that the printer writes in parentheses.
+        ("let x = (a + b) c\n", true),
+        ("let x = (+) a b\n", true),
+        ("let x = (fun y -> y) a b\n", true),
+        ("let x = (async { return f }) a b\n", true),
+        ("let x = (if a then f else g) b\n", true),
+        ("let x = query { for y in ys do groupBy y into g }\n", false),
+        (
+            "let x = query { for y in ys do groupBy y (into) (g) }\n",
+            true,
+        ),
+        ("let x = query { for y in ys do op into g }\n", false),
+        // Anywhere else `into` is a name.
+        ("let x = f into g\n", true),
+        ("let x = async { return f into g }\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
 }
 
 /// No currency holds a line: each pair's original, written three lines
