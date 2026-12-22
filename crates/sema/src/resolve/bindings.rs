@@ -10,7 +10,7 @@ use crate::hash::HashSet;
 
 use super::model::{CaseAttributes, ExportedItem, ItemId, Resolution};
 use super::state::{AliasTargets, Frame, Resolver, ScopeEntry};
-use super::types::head_typar_decls;
+use super::types::{head_typar_decls, lambda_annotates_typar};
 use super::{active_pat_name_of, active_pattern_param_arity};
 
 /// The interned binders of one top-level binding, before they are made visible.
@@ -123,15 +123,21 @@ impl<'a> Resolver<'a> {
         // scoped to this binding's annotations *and* its RHS. Intern them once
         // and activate the frame around the head-pattern / return-type resolution
         // below; `resolve_rhss` re-activates the stored frame around the RHS.
-        let typar_frame = binding
-            .pat()
+        let typar_decls = binding.pat().as_ref().and_then(head_typar_decls);
+        let typar_frame = typar_decls
             .as_ref()
-            .and_then(head_typar_decls)
-            .map(|d| self.intern_typars(&d))
+            .map(|d| self.intern_typars(d))
             .unwrap_or_default();
         let pushed_typars = !typar_frame.is_empty();
         if pushed_typars {
             self.lexical.typar_scopes.push(typar_frame.clone());
+        }
+        // A lambda in the body may move the list's parameters
+        // ([`lambda_annotates_typar`]), the `when` clause's subjects with them.
+        if let Some(d) = &typar_decls
+            && !lambda_annotates_typar(binding.syntax())
+        {
+            self.resolve_typar_constraints(d);
         }
         if let Some(head) = binding.pat() {
             // Type annotations in the head (`let f (x : T) = …`) name types, not
@@ -412,15 +418,19 @@ impl<'a> Resolver<'a> {
             // the module-level `prepare_binding`. Pushing it also *shadows* an
             // enclosing same-named typar to a collision (see `lookup_typar`), so a
             // nested generic `let` never silently binds the outer parameter.
-            let typar_frame = b
-                .pat()
+            let typar_decls = b.pat().as_ref().and_then(head_typar_decls);
+            let typar_frame = typar_decls
                 .as_ref()
-                .and_then(head_typar_decls)
-                .map(|d| self.intern_typars(&d))
+                .map(|d| self.intern_typars(d))
                 .unwrap_or_default();
             let pushed_typars = !typar_frame.is_empty();
             if pushed_typars {
                 self.lexical.typar_scopes.push(typar_frame.clone());
+            }
+            if let Some(d) = &typar_decls
+                && !lambda_annotates_typar(b.syntax())
+            {
+                self.resolve_typar_constraints(d);
             }
             if let Some(head) = b.pat() {
                 // Annotations in the head (`let (x : T) = …`) are type uses. The

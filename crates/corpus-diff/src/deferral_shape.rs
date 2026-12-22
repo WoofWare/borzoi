@@ -83,9 +83,10 @@ pub enum DeferralShape {
     MemberSignature,
     /// A **generic type parameter** (`'a`, `^T`) the resolver left
     /// unanswered. It binds a parameter only to an explicit `<'a>` declaration
-    /// of an enclosing type, member or `let` in scope; an implicitly declared
-    /// one (`(x : 'a)` with no `<'a>`) and a constraint's subject (`when 'a :
-    /// equality`) are not modelled.
+    /// of an enclosing type, member or `let` in scope, a constraint subject
+    /// inside that list included; an implicitly declared one (`(x : 'a)` with
+    /// no `<'a>`), and the subject of a trailing `when` on one, are not
+    /// modelled.
     TypeParameter,
     /// A **unit-of-measure** name (`1<pos>`). Measures are not resolved.
     Measure,
@@ -455,6 +456,7 @@ module Inner =
 let w = Demo.Widget.Missing
 let k (x : 'b) = x
 let mk<'c when 'c : equality> (x : 'c) = x
+let ke (x : 'e when 'e : equality) = x
 let inline zero< ^d when ^d : (static member Zero : ^d)> () = ()
 
 open Inner
@@ -515,7 +517,7 @@ let p = g () |> f
     const ROWS: &[(&str, &str, DeferralShape)] = &[
         ("open Inner", "Inner", DeferralShape::DeclarationPath),
         ("(x : 'b)", "'b", DeferralShape::TypeParameter),
-        ("'c : equality", "'c", DeferralShape::TypeParameter),
+        ("'e : equality", "'e", DeferralShape::TypeParameter),
         ("Zero : ^d", "^d", DeferralShape::MemberSignature),
         (
             "Obsolete(Inner.v)",

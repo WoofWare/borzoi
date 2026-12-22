@@ -142,6 +142,40 @@ pub(super) fn head_typar_decls(head: &Pat) -> Option<TyparDecls> {
     }
 }
 
+/// Whether some `fun` under `node` has a parameter pattern annotated with a
+/// bare type variable, at any depth of its parameters, or some object
+/// expression under it has such an annotation anywhere in it. FCS checks
+/// such a lambda against its expected type, and an object expression's
+/// member against its slot's, and where the expected domain is a declared
+/// type parameter itself (a return annotation `'a -> 'a`, a parameter typed
+/// `('a -> int) -> int` applied to the lambda, `IComparer<'k>`'s
+/// `Compare`), a parameter annotated `(y: 'b)` moves that parameter's
+/// declaration to the `'b` (`TcSimplePat`, "Ensure the untyped typar name
+/// sticks"), whatever its name. Every use of the parameter, the list's own
+/// and a `when` clause's included, then reports the moved position. Which
+/// expected types reach a lambda needs inference, so where this holds a
+/// `when` clause's subjects decline, and a `let` declares no implicit
+/// parameter. A list's own declaration and its uses in annotations are not
+/// held to it.
+pub(super) fn lambda_annotates_typar(node: &SyntaxNode) -> bool {
+    let annotates = |n: &SyntaxNode| {
+        n.descendants().any(|n| {
+            n.kind() == SyntaxKind::VAR_TYPE
+                && n.parent()
+                    .is_some_and(|p| p.kind() == SyntaxKind::TYPED_PAT)
+        })
+    };
+    node.descendants().any(|n| match n.kind() {
+        SyntaxKind::FUN_EXPR => n
+            .children_with_tokens()
+            .take_while(|c| c.kind() != SyntaxKind::RARROW_TOK)
+            .filter_map(|c| c.into_node())
+            .any(|param| annotates(&param)),
+        SyntaxKind::OBJ_EXPR => annotates(&n),
+        _ => false,
+    })
+}
+
 /// The apostrophe-inclusive source range of a `'T` / `^T` occurrence — the sigil
 /// token's start to the name token's end — and its display text (`"'T"`). Works
 /// on the `TYPAR_DECL` (declaration) and `VAR_TYPE` / `TYPAR_EXPR` (use) nodes,
@@ -234,14 +268,19 @@ impl<'a> Resolver<'a> {
 
     /// Push the generic parameters of an optional header (`type Foo<'T>`,
     /// `let f<'T>`, `member _.M<'T>`) onto the [`typar scope`](crate::resolve::lexical::Lexical::typar_scopes),
-    /// if any. Returns `true` iff a frame was pushed — pass it to
+    /// if any, and resolve the list's `when` clause against it unless `scope`,
+    /// the declaration the list is on, holds a lambda that may move its
+    /// parameters ([`lambda_annotates_typar`]). Returns `true` iff a frame was pushed — pass it to
     /// [`Self::leave_typars`] for a symmetric pop. A header with no `<…>` pushes
     /// nothing (the common, non-generic case keeps the stack empty).
-    pub(super) fn enter_typars(&mut self, decls: Option<TyparDecls>) -> bool {
+    pub(super) fn enter_typars(&mut self, decls: Option<TyparDecls>, scope: &SyntaxNode) -> bool {
         match decls {
             Some(d) => {
                 let frame = self.intern_typars(&d);
                 self.lexical.typar_scopes.push(frame);
+                if !lambda_annotates_typar(scope) {
+                    self.resolve_typar_constraints(&d);
+                }
                 true
             }
             None => false,
@@ -1227,7 +1266,19 @@ impl<'a> Resolver<'a> {
     /// mean the original `'a` by `'a`). A genuine definition's frame is filed
     /// for its later augmentations. Returns whether a frame was pushed.
     pub(super) fn enter_type_typars(&mut self, defn: &TypeDefn, scope: &MemberScope) -> bool {
-        let header = defn.typar_decls().map(|d| self.intern_typars(&d));
+        let decls = defn.typar_decls();
+        let header = decls.as_ref().map(|d| self.intern_typars(d));
+        // The list's `when` clause is checked against the header's own
+        // parameters, an augmentation's included (renamed or not). A lambda
+        // in any of the type's members, or in an augmentation's anywhere in
+        // the file, may move them ([`lambda_annotates_typar`]).
+        let file = defn.syntax().ancestors().last();
+        let clause_unmoved = file.is_some_and(|f| !lambda_annotates_typar(&f));
+        if let (Some(d), Some(h), true) = (&decls, &header, clause_unmoved) {
+            self.lexical.typar_scopes.push(h.clone());
+            self.resolve_typar_constraints(d);
+            self.lexical.typar_scopes.pop();
+        }
         let frame = match scope {
             MemberScope::Genuine { own } => {
                 if let Some(own) = own {
@@ -1460,11 +1511,7 @@ impl<'a> Resolver<'a> {
     /// past an attribute argument spelling the parameter — so naming one here
     /// would guess.
     fn resolve_member_signature(&mut self, sig: &ValSig) {
-        let explicit = sig.typar_decls();
-        let pushed = self.enter_typars(explicit.clone());
-        if let Some(decls) = &explicit {
-            self.resolve_typar_constraints(decls);
-        }
+        let pushed = self.enter_typars(sig.typar_decls(), sig.syntax());
         if let Some(ty) = sig.ty() {
             self.resolve_type(&ty);
         }
@@ -1475,7 +1522,7 @@ impl<'a> Resolver<'a> {
     /// I and 'U : equality>`): each constraint's subject type parameter and
     /// the types it names. An SRTP member constraint's signature is left
     /// unrecorded.
-    fn resolve_typar_constraints(&mut self, decls: &TyparDecls) {
+    pub(super) fn resolve_typar_constraints(&mut self, decls: &TyparDecls) {
         let Some(clause) = decls.constraint_clause() else {
             return;
         };
@@ -1507,7 +1554,8 @@ impl<'a> Resolver<'a> {
         // to the member's decl, shadowing a same-named enclosing typar. Wraps
         // the whole member: its param annotations (via `pattern_locals` →
         // `resolve_pat_types`), return type, and body.
-        let pushed_typars = self.enter_typars(b.pat().as_ref().and_then(head_typar_decls));
+        let pushed_typars =
+            self.enter_typars(b.pat().as_ref().and_then(head_typar_decls), b.syntax());
         let mut entries = Vec::new();
         if let Some(Pat::LongIdent(l)) = b.pat() {
             // The self-identifier is the first head segment on an *instance*
@@ -1844,10 +1892,8 @@ impl<'a> Resolver<'a> {
             Type::Constrained(t) => {
                 // `T when 'a :> A` — both the base type and any subtype-constraint
                 // target (`A`) are genuine type uses, so resolve both for
-                // go-to-def. (A type-definition *header*'s constraints are a
-                // separate path that does not flow through `resolve_type`; its own
-                // non-resolution of constraint targets is a pre-existing gap, not
-                // a model this node copies.)
+                // go-to-def. (The `when` clause of a type-parameter list goes
+                // through `resolve_typar_constraints` instead.)
                 if let Some(base) = t.base() {
                     self.resolve_type(&base);
                 }

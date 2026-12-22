@@ -1,8 +1,8 @@
 # Plan: type-parameter binding in name resolution
 
 > **Status:** Slice 1 (type / `let` / `member` header typars) **delivered**.
-> Implicit generalisation, `when` constraints, local-`let` typars, and `.fsi`
-> `val` typars remain — see "Still to do". This slice completes the "member
+> `when` clauses inside an explicit list resolve too. Implicit
+> generalisation and `.fsi` `val` typars remain — see "Still to do". This slice completes the "member
 > generic type parameters" tail noted in `docs/member-body-resolution-plan.md`.
 
 ## Why
@@ -87,6 +87,21 @@ record at `typar_occurrence`'s range; a miss stays unrecorded (a sound deferral)
   generic `let` *shadow* an enclosing typar to a collision instead of silently
   leaking the outer binder into its body — the soundness fix for the nested case.
 
+### `when` clauses inside an explicit list
+
+The `when` clause of an explicit list on a type, an intrinsic augmentation, a
+module `let`, a local `let`, a member or an abstract slot resolves with that
+list's own frame open: each constraint's subject binds to the parameter the
+list declares, and each type the clause names resolves as an annotation does
+(`enter_typars`, `enter_type_typars`, `prepare_binding`,
+`prepare_local_bindings`). An augmentation's clause is checked against the
+header's own parameters, renamed or not, so `enter_type_typars` pushes the
+header's frame for the clause, pops it, and then pushes the augmented type's
+frame for the body. The inside of a member signature in a constraint (an SRTP
+member constraint, or a default constructor's `(new : unit -> 'T)`) is left
+unrecorded, and a name declared twice (in one list or in two open scopes)
+declines as any use does.
+
 ## Testing
 
 - **FCS-free** (`resolve_type_parameters.rs`): decl self-resolution, annotation /
@@ -106,7 +121,6 @@ record at `typar_occurrence`'s range; a miss stays unrecorded (a sound deferral)
 
 - **Implicit generalisation** — `let id (x: 'a) = x` with no explicit `<'a>`:
   FCS synthesises the parameter at first use. Currently deferred (sound).
-- **`when` constraints** — the subject/constraint typars of `<'T when 'T : …>`.
 - **Same-name shadow disambiguation** — a typar name declared in two open scopes
   currently *defers* (see `lookup_typar`). Modelling FCS's context-dependent rule
   (member re-declaration → enclosing type; nested `let` → inner) would recover
