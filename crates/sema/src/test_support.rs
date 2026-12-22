@@ -145,6 +145,7 @@ pub mod fold_field;
 pub mod inference_demand;
 pub mod missing;
 pub mod names;
+pub mod unread_reference_rows;
 
 /// The entity FCS says a used symbol is declared in, named **structurally**.
 ///
