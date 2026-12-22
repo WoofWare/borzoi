@@ -28,6 +28,14 @@
 //! A benign mtime bump with unchanged content just recomputes once —
 //! correctness-preserving, only a little slower.
 //!
+//! A package version can also be removed and extracted again, its DLLs given
+//! the modification times its archive holds, which size and mtime do not
+//! show. So an entry carries **what vouched for the DLL** ([`Vouched`]), for a
+//! package's DLL the stamp of its version's commit marker, and serves only a
+//! build in which the same thing does. An env build across whose reads that
+//! marker moves removes the entries it may have left
+//! ([`AssemblyCache::remove`]).
+//!
 //! The invalidation that *does* matter is a **projector change**: a stale entry
 //! would then misrepresent the DLL. That is covered by the validity `tag` —
 //! `CACHE_SCHEMA` plus the running binary's identity (its path, size, and mtime,
