@@ -421,6 +421,7 @@ crates/sema/tests/all/open_shortening_matrix.rs	pending	3
 crates/sema/tests/all/open_trace_path.rs	not-applicable	a closed table of the four rootings of an open's target (the global marker, none, the escaped ``global``, the bare marker) crossed with the target's type shape, pinning the path the diagnostic trace records; the marker's spellings are the whole domain, and how the identifiers past it are spelled is id_text's, which the resolution harnesses grade
 crates/sema/tests/all/overload_corpus_diff.rs	pending	3
 crates/sema/tests/all/project_half_matrix.rs	pending	3
+crates/sema/tests/all/qualifier_segment_grid.rs	not-applicable	a closed table of dotted paths (each shape of type, module, nested module, abbreviation and AutoOpen-lent module that ends at an answered item), crossed with the placements of their declarations across files, signatures and namespaces, with heads contended by an open, an AutoOpen module and FSharp.Core, and each kind of module and namespace header, every segment held to FCS; the names are the table's own fixed identifiers, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3
 crates/sema/tests/all/referenced_oracle.rs	draws	referenced_change=change
 crates/sema/tests/all/reopened_namespace_grid.rs	pending	3

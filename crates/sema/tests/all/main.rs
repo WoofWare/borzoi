@@ -114,6 +114,7 @@ mod orphan_answers;
 mod overload_corpus_diff;
 mod overloads_oracle;
 mod project_half_matrix;
+mod qualifier_segment_grid;
 mod record_label_gen_diff;
 mod referenced_oracle;
 mod reopened_namespace_grid;
