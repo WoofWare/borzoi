@@ -270,7 +270,7 @@ pub fn classify(root: &SyntaxNode, rf: &ResolvedFile, record: TextRange) -> Opti
         // segment of a path whose case committed: a type, never a value
         // receiver, so it shapes nothing here.
         Some(
-            Resolution::EarlierFileType { .. } | Resolution::Deferred(_) | Resolution::Unresolved,
+            Resolution::EarlierFileDecl { .. } | Resolution::Deferred(_) | Resolution::Unresolved,
         )
         | None => {}
     }

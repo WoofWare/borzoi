@@ -282,7 +282,7 @@ fn our_targets(env: &AssemblyEnv, src: &str, plant: &Plant) -> BTreeMap<Site, Ou
         // wrong-targeted a project binder — a distinct bug that must not be
         // laundered into "no claim".
         Some(
-            res @ (Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileType { .. }),
+            res @ (Resolution::Local(_) | Resolution::Item(_) | Resolution::EarlierFileDecl { .. }),
         ) => panic!(
             "companion probe {}: assembly path resolved to {res:?}",
             plant.name

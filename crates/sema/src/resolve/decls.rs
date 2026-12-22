@@ -12,7 +12,7 @@ use super::contributors::{Contribution, RequireQualifiedAccess};
 use super::decl_path::{DeclPath, ExportName};
 use super::model::{
     CaseAttributes, CaseKind, DeclaredType, ExportDeclKind, ExportedItem, ItemId, OpenTrace,
-    Resolution, SlotClass, TypeSlot,
+    PlacedDecl, Resolution, SlotClass, TypeSlot,
 };
 use super::open_certify;
 use super::open_scope::{AutoOpenExit, InternedPrefix, ModuleExit, OpenedPrefix};
@@ -700,12 +700,12 @@ impl<'a> Resolver<'a> {
                             if !self.lexical.anonymous_root {
                                 let mut path = self.lexical.container_path.to_vec();
                                 path.push(id_text(&name).to_string());
-                                self.out.placed_types.push(DeclaredType {
+                                self.out.placed_decls.push(PlacedDecl::Type(DeclaredType {
                                     def: own,
                                     path,
                                     arity,
                                     access_root: type_access_root,
-                                });
+                                }));
                             }
                             self.lexical.block_type_defs.insert(own);
                             self.define_record_labels(

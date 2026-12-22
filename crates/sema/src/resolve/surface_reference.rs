@@ -78,7 +78,7 @@ fn differing_fields(full: &FileSurface, surface: &FileSurface) -> Vec<String> {
     let FileSurface {
         defs,
         own_type_simple_names,
-        placed_types,
+        placed_decls,
         unplaced_types,
         unplaced_type_places,
         own_module_simple_names,
@@ -108,7 +108,7 @@ fn differing_fields(full: &FileSurface, surface: &FileSurface) -> Vec<String> {
     compare!(
         defs,
         own_type_simple_names,
-        placed_types,
+        placed_decls,
         unplaced_types,
         unplaced_type_places,
         own_module_simple_names,

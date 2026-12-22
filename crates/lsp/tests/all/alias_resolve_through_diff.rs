@@ -914,7 +914,7 @@ pub(crate) fn agrees(
                 )
         }
         // Nothing in a probe names another project file.
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => false,
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => false,
         Resolution::Deferred(_) | Resolution::Unresolved => false,
     }
 }

@@ -476,7 +476,7 @@ fn hover_body(
             let def = file.def(id);
             Some(format_def(env, &def.spelling(env), def.kind, ty).into())
         }
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
             let (_, def) = resolved.item_def(res)?;
             Some(format_def(env, &def.spelling(env), def.kind, ty).into())
         }

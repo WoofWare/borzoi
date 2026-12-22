@@ -133,7 +133,7 @@ impl<'a> FileFacts<'a> {
                         Some(Resolution::Local(def)) => {
                             self.project_annotation_ty(tys, def, Vec::new())
                         }
-                        Some(Resolution::EarlierFileType { file, index }) => {
+                        Some(Resolution::EarlierFileDecl { file, index }) => {
                             self.earlier_annotation_ty(tys, file, index, Vec::new())
                         }
                         _ => None,
@@ -199,7 +199,7 @@ impl<'a> FileFacts<'a> {
                     Some(
                         Resolution::Entity(_)
                             | Resolution::Local(_)
-                            | Resolution::EarlierFileType { .. }
+                            | Resolution::EarlierFileDecl { .. }
                     )
                 ) {
                     return None;
@@ -211,7 +211,7 @@ impl<'a> FileFacts<'a> {
                 match head? {
                     Resolution::Entity(handle) => self.applied_annotation_ty(tys, handle, args),
                     Resolution::Local(def) => self.project_annotation_ty(tys, def, args),
-                    Resolution::EarlierFileType { file, index } => {
+                    Resolution::EarlierFileDecl { file, index } => {
                         self.earlier_annotation_ty(tys, file, index, args)
                     }
                     _ => None,
