@@ -82,11 +82,12 @@ pub enum DeferralShape {
     /// slots' and `val` fields' types are walked.
     MemberSignature,
     /// A **generic type parameter** (`'a`, `^T`) the resolver left
-    /// unanswered. It binds a parameter only to an explicit `<'a>` declaration
-    /// of an enclosing type, member or `let` in scope, a constraint subject
-    /// inside that list included; an implicitly declared one (`(x : 'a)` with
-    /// no `<'a>`), and the subject of a trailing `when` on one, are not
-    /// modelled.
+    /// unanswered. It binds a parameter to an explicit `<'a>` declaration of
+    /// an enclosing type, member or `let` in scope, a constraint subject inside
+    /// that list included, and to an implicit one (`(x : 'a)` with no `<'a>`)
+    /// only in the head of a lone, non-`rec` module-level `let` whose
+    /// occurrences FCS checks in a known order; any other implicit one, and
+    /// the subject of a trailing `when` on one, are not modelled.
     TypeParameter,
     /// A **unit-of-measure** name (`1<pos>`). Measures are not resolved.
     Measure,
@@ -456,6 +457,9 @@ let w = Demo.Widget.Missing
 let k (x : 'b) = x
 let mk<'c when 'c : equality> (x : 'c) = x
 let ke (x : 'e when 'e : equality) = x
+let kl () =
+    let inner (x : 'f) = x
+    inner
 let inline zero< ^d when ^d : (static member Zero : ^d)> () = ()
 
 open Inner
@@ -516,7 +520,7 @@ let p = g () |> f
     const ROWS: &[(&str, &str, DeferralShape)] = &[
         ("module Fixture", "Fixture", DeferralShape::DeclarationPath),
         ("open Inner", "Inner", DeferralShape::DeclarationPath),
-        ("(x : 'b)", "'b", DeferralShape::TypeParameter),
+        ("(x : 'f)", "'f", DeferralShape::TypeParameter),
         ("'e : equality", "'e", DeferralShape::TypeParameter),
         ("Zero : ^d", "^d", DeferralShape::MemberSignature),
         (

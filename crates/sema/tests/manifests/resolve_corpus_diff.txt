@@ -234,7 +234,6 @@ src/Compiler/AbstractIL/ilwrite.fs:1677:27 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1677:35 "System.Diagnostics.Debug.Assert"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1679:65 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:167:11 "Literal"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:1699:28 "'T"	gap
 src/Compiler/AbstractIL/ilwrite.fs:169:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:171:11 "Literal"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:1725:44 "||"	assembly-gap
@@ -668,8 +667,6 @@ src/Compiler/AbstractIL/ilwrite.fs:612:13 "(this.resources :> IDisposable).Dispo
 src/Compiler/AbstractIL/ilwrite.fs:626:64 "&&"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:648:15 "NoComparison"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:648:3 "NoEquality"	assembly-gap
-src/Compiler/AbstractIL/ilwrite.fs:656:51 "'T"	gap
-src/Compiler/AbstractIL/ilwrite.fs:656:56 "'U"	gap
 src/Compiler/AbstractIL/ilwrite.fs:657:44 "::"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:657:47 "requiredDataFixups.Value"	assembly-gap
 src/Compiler/AbstractIL/ilwrite.fs:657:5 "requiredDataFixups.Value"	assembly-gap
@@ -708,8 +705,6 @@ src/Compiler/Checking/OverloadResolutionRules.fs:242:108 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:272:16 "meth1Better.IsEmpty"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:272:36 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:272:43 "meth2Better.IsEmpty"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:287:29 "'T"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:287:35 "'T"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:28:25 "System.Collections.Generic.Dictionary"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:30:20 "System.Collections.Generic.Dictionary"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:311:21 "&&"	assembly-gap
@@ -737,9 +732,7 @@ src/Compiler/Checking/OverloadResolutionRules.fs:427:20 "struct (candidate, _, _
 src/Compiler/Checking/OverloadResolutionRules.fs:427:47 "struct (other, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:428:55 "&&"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:435:58 "struct (candidate, _, _)"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:437:116 "'v"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:437:31 "System.Collections.Generic.Dictionary"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:437:74 "'v"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:441:15 "cache.TryGetValue"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:445:13 "cache[key]"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:461:22 "struct (candidate, _, _)"	gap
@@ -753,10 +746,6 @@ src/Compiler/Checking/OverloadResolutionRules.fs:490:49 "struct (other, _, _)"	g
 src/Compiler/Checking/OverloadResolutionRules.fs:501:22 "struct (candidate, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:501:49 "struct (other, _, _)"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:552:16 "::"	assembly-gap
-src/Compiler/Checking/OverloadResolutionRules.fs:90:26 "'a"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:90:32 "'b"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:90:60 "'a"	gap
-src/Compiler/Checking/OverloadResolutionRules.fs:90:74 "'b"	gap
 src/Compiler/Checking/OverloadResolutionRules.fs:95:13 "::"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:95:22 "::"	assembly-gap
 src/Compiler/Checking/OverloadResolutionRules.fs:97:33 "||"	assembly-gap
@@ -1013,8 +1002,6 @@ src/Compiler/Optimize/DelegateForwarding.fs:80:36 "invokeParams.Length"	assembly
 src/Compiler/Service/ExternalSymbol.fs	compared fcs-check-errors b1=111 assembly=119 external=7
 src/Compiler/Service/ExternalSymbol.fs:101:3 "RequireQualifiedAccess"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:102:3 "DebuggerDisplay"	assembly-gap
-src/Compiler/Service/ExternalSymbol.fs:12:27 "'a"	gap
-src/Compiler/Service/ExternalSymbol.fs:12:45 "'a"	gap
 src/Compiler/Service/ExternalSymbol.fs:131:27 "FSharpValue"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:131:27 "FSharpValue.GetUnionFields"	assembly-gap
 src/Compiler/Service/ExternalSymbol.fs:132:25 "caseInfo.Name"	assembly-gap
@@ -1281,8 +1268,6 @@ src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:953:35 "||"	assembly-gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:990:30 "TBind(_, repr, _)"	gap
 src/Compiler/TypedTree/TypedTreeOps.Remapping.fs:995:35 "TCase(discrim, dtree)"	gap
 src/Compiler/Utilities/ImmutableArray.fs	compared fcs-clean b1=204 assembly=208 external=3
-src/Compiler/Utilities/ImmutableArray.fs:103:49 "'T1"	gap
-src/Compiler/Utilities/ImmutableArray.fs:103:77 "'T2"	gap
 src/Compiler/Utilities/ImmutableArray.fs:104:12 "arr1.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:104:27 "arr2.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:107:17 "OptimizedClosures.FSharpFunc"	assembly-gap
@@ -1295,29 +1280,20 @@ src/Compiler/Utilities/ImmutableArray.fs:111:27 "f.Invoke"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:111:36 "arr1[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:111:45 "arr2[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:111:54 "&&"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:115:48 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:117:21 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:118:31 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:118:48 "arr[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:123:53 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:124:19 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:128:28 "arr[n]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:133:46 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:135:21 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:138:31 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:13:7 "GeneralizableValue"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:144:20 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:144:30 "ImmutableArray.CreateRange"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:146:38 "'T1"	gap
-src/Compiler/Utilities/ImmutableArray.fs:146:66 "'T1"	gap
 src/Compiler/Utilities/ImmutableArray.fs:146:94 "arr1.AddRange"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:148:26 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:148:52 "ImmutableArray.Create"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:14:21 "ImmutableArray"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:14:21 "ImmutableArray<'T>"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:14:21 "ImmutableArray<'T>.Empty"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:150:47 "'T"	gap
-src/Compiler/Utilities/ImmutableArray.fs:150:69 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:151:23 "ImmutableArray.CreateBuilder"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:151:52 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:153:22 "arr.Length"	assembly-gap
@@ -1327,19 +1303,13 @@ src/Compiler/Utilities/ImmutableArray.fs:155:29 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:157:29 "builder.Count"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:157:9 "builder.Capacity"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:158:9 "builder.MoveToImmutable"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:160:47 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:161:19 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:164:21 "&&"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:164:35 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:164:42 "||"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:166:17 "&&"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:168:26 "'T"	gap
-src/Compiler/Utilities/ImmutableArray.fs:168:32 "'U"	gap
-src/Compiler/Utilities/ImmutableArray.fs:168:64 "'T"	gap
-src/Compiler/Utilities/ImmutableArray.fs:168:86 "'U"	gap
 src/Compiler/Utilities/ImmutableArray.fs:169:23 "ImmutableArray.CreateBuilder"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:169:52 "arr.Length"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:16:27 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:171:22 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:172:34 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:174:16 "result.IsSome"	assembly-gap
@@ -1359,29 +1329,20 @@ src/Compiler/Utilities/ImmutableArray.fs:19:16 "ImmutableArray.Create"	assembly-
 src/Compiler/Utilities/ImmutableArray.fs:24:27 "ImmutableArray.CreateBuilder"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:27:17 "builder.Add"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:29:13 "builder.MoveToImmutable"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:31:37 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:32:22 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:33:15 "arr[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:35:38 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:36:22 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:37:17 "arr[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:39:39 "'T1"	gap
-src/Compiler/Utilities/ImmutableArray.fs:39:67 "'T2"	gap
 src/Compiler/Utilities/ImmutableArray.fs:40:12 "arr1.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:40:27 "arr2.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:43:22 "arr1.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:44:15 "arr1[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:44:23 "arr2[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:46:40 "'T1"	gap
-src/Compiler/Utilities/ImmutableArray.fs:46:68 "'T2"	gap
 src/Compiler/Utilities/ImmutableArray.fs:47:12 "arr1.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:47:27 "arr2.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:50:22 "arr1.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:51:17 "arr1[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:51:25 "arr2[i]"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:53:22 "'T"	gap
-src/Compiler/Utilities/ImmutableArray.fs:53:28 "'U"	gap
-src/Compiler/Utilities/ImmutableArray.fs:53:53 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:54:15 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:56:16 "ImmutableArray.Create"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:56:45 "arr[0]"	assembly-gap
@@ -1392,9 +1353,6 @@ src/Compiler/Utilities/ImmutableArray.fs:60:26 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:61:17 "builder.Add"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:61:36 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:63:13 "builder.MoveToImmutable"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:65:30 "'T"	gap
-src/Compiler/Utilities/ImmutableArray.fs:65:36 "'U"	gap
-src/Compiler/Utilities/ImmutableArray.fs:65:61 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:66:15 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:68:16 "ImmutableArray.Create"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:68:47 "arr[0]"	assembly-gap
@@ -1404,8 +1362,6 @@ src/Compiler/Utilities/ImmutableArray.fs:72:26 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:73:17 "builder.Add"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:73:38 "arr[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:75:13 "builder.MoveToImmutable"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:77:53 "'T"	gap
-src/Compiler/Utilities/ImmutableArray.fs:77:76 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:78:15 "arrs.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:80:16 "arrs[0]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:81:16 "arrs[0]"	assembly-gap
@@ -1420,7 +1376,6 @@ src/Compiler/Utilities/ImmutableArray.fs:90:26 "arrs.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:91:17 "builder.AddRange"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:91:34 "arrs[i]"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:93:13 "builder.MoveToImmutable"	assembly-gap
-src/Compiler/Utilities/ImmutableArray.fs:95:47 "'T"	gap
 src/Compiler/Utilities/ImmutableArray.fs:96:19 "arr.Length"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:99:22 "||"	assembly-gap
 src/Compiler/Utilities/ImmutableArray.fs:99:36 "arr[i]"	assembly-gap
@@ -1783,18 +1738,12 @@ src/Compiler/Utilities/illib.fs:194:3 "AbstractClass"	assembly-gap
 src/Compiler/Utilities/illib.fs:197:7 "VolatileField"	assembly-gap
 src/Compiler/Utilities/illib.fs:203:9 "Monitor.Enter"	assembly-gap
 src/Compiler/Utilities/illib.fs:225:21 "'T"	gap
-src/Compiler/Utilities/illib.fs:225:27 "'U"	gap
 src/Compiler/Utilities/illib.fs:226:25 "'T"	gap
 src/Compiler/Utilities/illib.fs:227:22 "Compare"	assembly-gap
 src/Compiler/Utilities/illib.fs:230:21 "'T"	gap
-src/Compiler/Utilities/illib.fs:230:27 "'U"	gap
-src/Compiler/Utilities/illib.fs:230:51 "'U"	gap
 src/Compiler/Utilities/illib.fs:231:25 "'T"	gap
 src/Compiler/Utilities/illib.fs:232:22 "Compare"	assembly-gap
 src/Compiler/Utilities/illib.fs:232:39 "pxOrder.Compare"	assembly-gap
-src/Compiler/Utilities/illib.fs:235:40 "'U"	gap
-src/Compiler/Utilities/illib.fs:235:49 "'U"	gap
-src/Compiler/Utilities/illib.fs:235:57 "'U"	gap
 src/Compiler/Utilities/illib.fs:235:63 "pxOrder.Compare"	assembly-gap
 src/Compiler/Utilities/illib.fs:248:23 "inp.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:24:55 "Unchecked"	assembly-gap
@@ -1826,30 +1775,19 @@ src/Compiler/Utilities/illib.fs:314:28 "arr.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:314:40 "&&"	assembly-gap
 src/Compiler/Utilities/illib.fs:314:50 "arr.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:329:16 "arr.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:332:28 "'T"	gap
 src/Compiler/Utilities/illib.fs:336:34 "array.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:336:52 "array.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:338:25 ".."	assembly-gap
-src/Compiler/Utilities/illib.fs:345:28 "'T"	gap
-src/Compiler/Utilities/illib.fs:345:40 "'U"	gap
-src/Compiler/Utilities/illib.fs:345:53 "'T"	gap
-src/Compiler/Utilities/illib.fs:345:67 "'U"	gap
 src/Compiler/Utilities/illib.fs:350:24 ".."	assembly-gap
 src/Compiler/Utilities/illib.fs:35:13 "Monitor.Enter"	assembly-gap
 src/Compiler/Utilities/illib.fs:360:21 "array.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:361:20 "IndexOutOfRangeException"	assembly-gap
-src/Compiler/Utilities/illib.fs:370:30 "'T"	gap
-src/Compiler/Utilities/illib.fs:370:41 "'T"	gap
 src/Compiler/Utilities/illib.fs:373:18 "xs.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:373:31 "ys.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:379:23 "xs.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:379:33 "&&"	assembly-gap
-src/Compiler/Utilities/illib.fs:390:23 "'T"	gap
-src/Compiler/Utilities/illib.fs:391:36 "'T"	gap
 src/Compiler/Utilities/illib.fs:391:42 "array.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:393:17 "array.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:400:38 "'T"	gap
-src/Compiler/Utilities/illib.fs:400:57 "'T"	gap
 src/Compiler/Utilities/illib.fs:401:12 "subArray.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:403:14 "subArray.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:403:32 "wholeArray.Length"	assembly-gap
@@ -1858,12 +1796,10 @@ src/Compiler/Utilities/illib.fs:405:32 "wholeArray.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:409:29 "subArray.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:423:34 "whole.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:423:49 "suffix.Length"	assembly-gap
-src/Compiler/Utilities/illib.fs:425:30 "'T"	gap
 src/Compiler/Utilities/illib.fs:426:37 "array.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:428:34 "array.Length"	assembly-gap
 src/Compiler/Utilities/illib.fs:43:37 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:43:37 "Unchecked.defaultof"	assembly-gap
-src/Compiler/Utilities/illib.fs:440:29 "'T"	gap
 src/Compiler/Utilities/illib.fs:447:27 "InlineIfLambda"	assembly-gap
 src/Compiler/Utilities/illib.fs:447:47 "struct (a1, a2)"	gap
 src/Compiler/Utilities/illib.fs:457:26 "InlineIfLambda"	assembly-gap
@@ -1911,7 +1847,6 @@ src/Compiler/Utilities/illib.fs:527:18 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:527:28 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:52:34 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:52:34 "Unchecked.defaultof"	assembly-gap
-src/Compiler/Utilities/illib.fs:541:37 "'T"	gap
 src/Compiler/Utilities/illib.fs:542:24 "Order"	gap
 src/Compiler/Utilities/illib.fs:549:57 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:557:17 "::"	assembly-gap
@@ -1969,8 +1904,6 @@ src/Compiler/Utilities/illib.fs:699:57 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:709:13 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:716:13 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:716:30 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:746:25 "'T"	gap
-src/Compiler/Utilities/illib.fs:752:32 "'T"	gap
 src/Compiler/Utilities/illib.fs:755:13 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:764:23 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:768:12 "InlineIfLambda"	assembly-gap
@@ -1982,10 +1915,6 @@ src/Compiler/Utilities/illib.fs:771:19 "'Result"	gap
 src/Compiler/Utilities/illib.fs:771:34 "'State"	gap
 src/Compiler/Utilities/illib.fs:775:17 "::"	assembly-gap
 src/Compiler/Utilities/illib.fs:777:44 "::"	assembly-gap
-src/Compiler/Utilities/illib.fs:781:45 "'T"	gap
-src/Compiler/Utilities/illib.fs:781:51 "'T"	gap
-src/Compiler/Utilities/illib.fs:781:68 "'T"	gap
-src/Compiler/Utilities/illib.fs:802:53 "'t"	gap
 src/Compiler/Utilities/illib.fs:804:25 "items.Count"	assembly-gap
 src/Compiler/Utilities/illib.fs:815:32 ".."	assembly-gap
 src/Compiler/Utilities/illib.fs:819:34 "Array"	assembly-gap
@@ -2042,8 +1971,6 @@ src/Compiler/Utilities/illib.fs:948:32 "Unchecked"	assembly-gap
 src/Compiler/Utilities/illib.fs:948:32 "Unchecked.nonNull"	assembly-gap
 src/Compiler/Utilities/illib.fs:949:25 "reader.ReadLine"	assembly-gap
 src/Compiler/Utilities/illib.fs:959:9 "Dictionary"	assembly-gap
-src/Compiler/Utilities/illib.fs:961:29 "'Key"	gap
-src/Compiler/Utilities/illib.fs:961:36 "'Value"	gap
 src/Compiler/Utilities/illib.fs:962:17 "Dictionary"	assembly-gap
 src/Compiler/Utilities/illib.fs:962:34 "List"	assembly-gap
 src/Compiler/Utilities/illib.fs:962:34 "List.length"	assembly-gap
@@ -2081,7 +2008,6 @@ src/Compiler/Utilities/illib.fs:98:13 "x.StartsWith"	assembly-gap
 src/Compiler/Utilities/illib.fs:98:26 "value"	gap
 src/Compiler/Utilities/illib.fs:98:33 "StringComparison"	assembly-gap
 src/Compiler/Utilities/illib.fs:98:33 "StringComparison.Ordinal"	assembly-gap
-src/Compiler/Utilities/illib.fs:992:24 "'T"	gap
 src/Compiler/Utilities/illib.fs:992:31 "x.Force"	assembly-gap
 src/FSharp.Build/Fsi.fs	compared fcs-check-errors b1=188 assembly=135 external=18
 src/FSharp.Build/Fsi.fs:106:15 "Null"	assembly-gap
@@ -2145,14 +2071,10 @@ src/FSharp.Core/array2.fs:13:3 "CompilationRepresentation"	assembly-gap
 src/FSharp.Core/array2.fs:14:3 "RequireQualifiedAccess"	assembly-gap
 src/FSharp.Core/array2.fs:17:7 "Literal"	assembly-gap
 src/FSharp.Core/array2.fs:30:7 "CompiledName"	assembly-gap
-src/FSharp.Core/array2.fs:31:25 "'T"	gap
 src/FSharp.Core/array2.fs:33:7 "CompiledName"	assembly-gap
-src/FSharp.Core/array2.fs:34:25 "'T"	gap
 src/FSharp.Core/array2.fs:36:7 "CompiledName"	assembly-gap
-src/FSharp.Core/array2.fs:37:23 "'T"	gap
 src/FSharp.Core/array2.fs:37:32 "array.GetLowerBound"	assembly-gap
 src/FSharp.Core/array2.fs:39:7 "CompiledName"	assembly-gap
-src/FSharp.Core/array2.fs:40:23 "'T"	gap
 src/FSharp.Core/array2.fs:40:32 "array.GetLowerBound"	assembly-gap
 src/FSharp.Core/array2.fs:42:7 "CompiledName"	assembly-gap
 src/FSharp.Core/array2.fs:43:21 "'T"	gap
@@ -2181,11 +2103,8 @@ src/FSharp.Core/observable.fs:11:3 "RequireQualifiedAccess"	assembly-gap
 src/FSharp.Core/observable.fs:120:29 "observer.OnError"	assembly-gap
 src/FSharp.Core/observable.fs:123:29 "observer.OnCompleted"	assembly-gap
 src/FSharp.Core/observable.fs:127:7 "CompiledName"	assembly-gap
-src/FSharp.Core/observable.fs:128:43 "'T"	gap
 src/FSharp.Core/observable.fs:129:9 "source.Add"	assembly-gap
 src/FSharp.Core/observable.fs:131:7 "CompiledName"	assembly-gap
-src/FSharp.Core/observable.fs:132:30 "'T"	gap
-src/FSharp.Core/observable.fs:132:63 "'T"	gap
 src/FSharp.Core/observable.fs:133:9 "source.Subscribe"	assembly-gap
 src/FSharp.Core/observable.fs:135:7 "CompiledName"	assembly-gap
 src/FSharp.Core/observable.fs:136:39 "'T"	gap
@@ -2225,10 +2144,6 @@ src/FSharp.Core/observable.fs:210:30 "Dispose"	assembly-gap
 src/FSharp.Core/observable.fs:211:25 "h1.Dispose"	assembly-gap
 src/FSharp.Core/observable.fs:212:25 "h2.Dispose"	assembly-gap
 src/FSharp.Core/observable.fs:216:7 "CompiledName"	assembly-gap
-src/FSharp.Core/observable.fs:217:26 "'T"	gap
-src/FSharp.Core/observable.fs:217:39 "'U1"	gap
-src/FSharp.Core/observable.fs:217:44 "'U2"	gap
-src/FSharp.Core/observable.fs:217:71 "'T"	gap
 src/FSharp.Core/observable.fs:24:7 "AbstractClass"	assembly-gap
 src/FSharp.Core/observable.fs:51:7 "CompiledName"	assembly-gap
 src/FSharp.Core/observable.fs:52:42 "'T"	gap
@@ -2255,9 +2170,7 @@ src/FSharp.Core/observable.fs:82:33 "observer.OnError"	assembly-gap
 src/FSharp.Core/observable.fs:85:29 "observer.OnError"	assembly-gap
 src/FSharp.Core/observable.fs:88:29 "observer.OnCompleted"	assembly-gap
 src/FSharp.Core/observable.fs:92:7 "CompiledName"	assembly-gap
-src/FSharp.Core/observable.fs:93:47 "'T"	gap
 src/FSharp.Core/observable.fs:96:7 "CompiledName"	assembly-gap
-src/FSharp.Core/observable.fs:97:50 "'T"	gap
 src/FSharp.Core/tasks.fs	compared fcs-check-errors b1=1168 assembly=531 external=49
 src/FSharp.Core/tasks.fs:144:13 "TaskBuilderBase"	gap x4
 src/FSharp.Core/tasks.fs:152:45 "'T"	gap x2
@@ -3494,7 +3407,6 @@ tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:32:13 "this.Custom.Add"	ass
 tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:35:13 "this.Errors.Add"	assembly-gap
 tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:38:13 "this.Messages.Add"	assembly-gap
 tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:41:13 "this.Warnings.Add"	assembly-gap
-tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:89:74 "'T"	gap
 tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:93:49 "Task"	assembly-gap
 tests/FSharp.Build.UnitTests/BuildTaskTestHelpers.fs:93:49 "Task.Run"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/CompilerDirectives/Nowarn.fs	compared fcs-check-errors b1=292 assembly=110 external=7
@@ -3608,8 +3520,6 @@ tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttr
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:120:3 "EnumInt"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:123:3 "EnumByte"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:127:57 "t.GetCustomAttributes"	assembly-gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:129:35 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:129:50 "'a"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:12:11 "Optional"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:133:3 "EntryPoint"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/Conformance/BasicGrammarElements/CustomAttributes/Basic/OptionalAttributeArgs.fs:15:13 "Attribute"	assembly-gap
@@ -4075,22 +3985,15 @@ tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSa
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:38:29 "AbbrevType1"	alt-binder fcs=6:6 ours=19:5 fcs-clean
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/RecursiveSafetyAnalysis/RecursiveTypeDeclarations01.fs:40:17 "AnotherClassType<float>"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs	compared fcs-check-errors b1=150 assembly=6 external=0
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:65:20 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:65:27 "'b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:65:33 "C13"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:65:33 "C13.M"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:66:20 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:66:27 "'b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:66:33 "C24"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:66:33 "C24.M"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:67:20 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:67:27 "'b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:67:33 "C13"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:67:33 "C13.M"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:67:33 "C13.M<'a>"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:67:39 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:68:20 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:68:27 "'b"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:68:33 "C13"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:68:33 "C13.M"	gap
 tests/FSharp.Compiler.ComponentTests/Conformance/InferenceProcedures/TypeInference/E_TwoDifferentTypeVariables01.fs:68:33 "C13.M<_>"	gap
@@ -4400,8 +4303,6 @@ tests/FSharp.Compiler.ComponentTests/EmittedIL/ForLoop/ForLoop.fs	compared fcs-c
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GeneratedIterators/GenIter02.fs	compared fcs-clean b1=2 assembly=3 external=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/GeneratedIterators/GenIter02.fs:5:18 ".."	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison05.fs	compared fcs-clean b1=6 assembly=3 external=0
-tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison05.fs:3:27 "'a"	gap
-tests/FSharp.Compiler.ComponentTests/EmittedIL/InequalityComparison/InequalityComparison05.fs:3:34 "'a"	gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_CapturedEnv.fs	compared fcs-clean b1=18 assembly=14 external=0
 tests/FSharp.Compiler.ComponentTests/EmittedIL/Inlining/Regression_TLR_MutualInnerRec_CapturedEnv.fs:14:3 "EntryPoint"	assembly-gap
 tests/FSharp.Compiler.ComponentTests/EmittedIL/ListExpressionStepping/ListExpressionStepping06.fs	compared fcs-clean b1=5 assembly=2 external=0
@@ -5291,7 +5192,6 @@ tests/fsharp/typecheck/sigs/neg61.fs:6:35 "y"	gap
 tests/fsharp/typecheck/sigs/neg61.fs:73:24 ".."	assembly-gap
 tests/fsharp/typecheck/sigs/neg61.fs:7:13 "select"	assembly-gap
 tests/fsharp/typecheck/sigs/neg97.fs	compared fcs-check-errors b1=15 assembly=6 external=0
-tests/fsharp/typecheck/sigs/neg97.fs:19:25 "'T"	gap
 tests/fsharp/typecheck/sigs/neg97.fs:28:32 "'T"	gap x2
 tests/fsharp/typecheck/sigs/neg97.fs:28:38 "s"	gap
 tests/fsharp/typecheck/sigs/neg97.fs:4:10 "CLIMutable"	assembly-gap
@@ -5307,7 +5207,6 @@ tests/fsharp/typecheck/sigs/neg_byref_7.fs:4:12 "byref"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:4:34 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/neg_byref_7.fs:4:40 "&"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs	compared fcs-clean b1=50 assembly=103 external=6
-tests/fsharp/typecheck/sigs/pos12.fs:11:17 "'T"	gap
 tests/fsharp/typecheck/sigs/pos12.fs:13:29 "async.Delay"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:13:52 "async.Bind"	assembly-gap
 tests/fsharp/typecheck/sigs/pos12.fs:13:76 "async.Return"	assembly-gap
@@ -5378,7 +5277,6 @@ tests/fsharp/typecheck/sigs/pos35.fs:103:99 "^output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:106:51 "Unchecked"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:106:51 "Unchecked.defaultof"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:106:71 "'b"	gap
-tests/fsharp/typecheck/sigs/pos35.fs:142:37 "^output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:164:21 "bigint"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:165:22 "bigint"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:166:22 "bigint"	assembly-gap
@@ -5434,7 +5332,6 @@ tests/fsharp/typecheck/sigs/pos35.fs:299:63 "seq"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:299:67 "'T"	gap x2
 tests/fsharp/typecheck/sigs/pos35.fs:299:74 "failwith"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:30 "^a"	gap
-tests/fsharp/typecheck/sigs/pos35.fs:301:36 "^Output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:47 "^a"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:67 "Quack"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:301:75 "^a"	gap
@@ -5453,7 +5350,6 @@ tests/fsharp/typecheck/sigs/pos35.fs:309:11 "^a"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:309:17 "^Output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:309:28 "^Witnesses"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:309:57 "QuackWitness"	gap
-tests/fsharp/typecheck/sigs/pos35.fs:311:30 "^b"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:311:40 "^Output"	gap
 tests/fsharp/typecheck/sigs/pos35.fs:312:30 "Unchecked"	assembly-gap
 tests/fsharp/typecheck/sigs/pos35.fs:312:30 "Unchecked.defaultof"	assembly-gap

@@ -1,8 +1,8 @@
 # Plan: type-parameter binding in name resolution
 
 > **Status:** Slice 1 (type / `let` / `member` header typars) **delivered**.
-> `when` clauses inside an explicit list resolve too. Implicit
-> generalisation and `.fsi` `val` typars remain — see "Still to do". This slice completes the "member
+> `when` clauses inside an explicit list, and the implicit parameters of a
+> module-level `let` head, resolve too. `.fsi` `val` typars remain — see "Still to do". This slice completes the "member
 > generic type parameters" tail noted in `docs/member-body-resolution-plan.md`.
 
 ## Why
@@ -102,6 +102,26 @@ member constraint, or a default constructor's `(new : unit -> 'T)`) is left
 unrecorded, and a name declared twice (in one list or in two open scopes)
 declines as any use does.
 
+### Implicit parameters in a module-level `let` head
+
+A module-level `let` that is the only binding of a non-`rec` group, has no
+explicit list and a plain name as its head, outside any `module rec` or
+`namespace rec`, declares each undeclared type variable at its first
+occurrence in the head, arguments left to right and then the return type
+(`implicit_head_typars` in `prepare_binding`); its frame is pushed again
+around the body. That order is known only where every occurrence of the name
+in the head is in the return type or in a simple argument: a name or
+wildcard with at most one annotation, or a tuple of them written directly as
+the argument, bare or in one pair of parentheses. FCS turns any other
+argument into a later match (`SimplePatsOfPat`), so a tuple inside a tuple
+declares later. An annotation counts only if every type name in it committed,
+since FCS drops an annotation naming a type it cannot resolve and declares at
+a later one. A name declines if it occurs anywhere else in the head, in an
+attribute, a `when` clause or an object expression anywhere in the binding
+(FCS names the parameter at an object-expression member's occurrence, even
+for the head's), or with both sigils. `typar_site_grid` pins FCS's answer
+for each of these shapes.
+
 ## Testing
 
 - **FCS-free** (`resolve_type_parameters.rs`): decl self-resolution, annotation /
@@ -119,8 +139,8 @@ declines as any use does.
 
 ## Still to do
 
-- **Implicit generalisation** — `let id (x: 'a) = x` with no explicit `<'a>`:
-  FCS synthesises the parameter at first use. Currently deferred (sound).
+- **Implicit generalisation elsewhere** — a local or class `let`, a member,
+  a `rec` group, and the shapes the module-level rule above declines.
 - **Same-name shadow disambiguation** — a typar name declared in two open scopes
   currently *defers* (see `lookup_typar`). Modelling FCS's context-dependent rule
   (member re-declaration → enclosing type; nested `let` → inner) would recover

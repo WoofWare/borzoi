@@ -1,0 +1,71 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all typar_site_grid::type_parameters_beside_referenced_types_agree_with_fcs
+referenced/applicationInAMeasure/0	fcs resolved referenced/applicationInAMeasure/0 declares | ours decline opaque
+referenced/applicationInAMeasure/1	fcs errors [705] | ours decline opaque
+referenced/argumentNotGeneralized/0	fcs resolved referenced/argumentNotGeneralized/0 declares | ours commit referenced/argumentNotGeneralized/0 interns
+referenced/argumentNotGeneralized/1	fcs resolved referenced/argumentNotGeneralized/0 | ours commit referenced/argumentNotGeneralized/0
+referenced/argumentNotGeneralized/2	fcs resolved referenced/argumentNotGeneralized/0 | ours commit referenced/argumentNotGeneralized/0
+referenced/argumentNotGeneralized/3	fcs resolved referenced/argumentNotGeneralized/0 | ours commit referenced/argumentNotGeneralized/0
+referenced/argumentNotGeneralized/4	fcs resolved referenced/argumentNotGeneralized/0 | ours commit referenced/argumentNotGeneralized/0
+referenced/bclGeneric/0	fcs resolved referenced/bclGeneric/0 declares | ours decline opaque
+referenced/bclGeneric/1	fcs resolved referenced/bclGeneric/0 | ours decline opaque
+referenced/defaultofBody/0	fcs resolved referenced/defaultofBody/0 declares | ours decline opaque
+referenced/defaultofBody/1	fcs resolved referenced/defaultofBody/0 | ours decline opaque
+referenced/errorAttributedTypeArgument/0	fcs resolved referenced/errorAttributedTypeArgument/0 declares | ours decline opaque
+referenced/errorAttributedTypeArgument/1	fcs resolved referenced/errorAttributedTypeArgument/1 declares | ours decline opaque
+referenced/floatWithMeasure/0	fcs resolved referenced/floatWithMeasure/0 declares | ours decline opaque
+referenced/floatWithMeasure/1	fcs errors [702] | ours decline opaque
+referenced/floatWithMeasureParenthesised/0	fcs resolved referenced/floatWithMeasureParenthesised/0 declares | ours decline opaque
+referenced/floatWithMeasureParenthesised/1	fcs errors [702] | ours decline opaque
+referenced/listAndBare/0	fcs resolved referenced/listAndBare/0 declares | ours commit referenced/listAndBare/0 interns
+referenced/listAndBare/1	fcs resolved referenced/listAndBare/0 | ours commit referenced/listAndBare/0
+referenced/listOfFunctions/0	fcs resolved referenced/listOfFunctions/0 declares | ours commit referenced/listOfFunctions/0 interns
+referenced/listOfFunctions/1	fcs resolved referenced/listOfFunctions/0 | ours commit referenced/listOfFunctions/0
+referenced/listReturn/0	fcs resolved referenced/listReturn/0 declares | ours commit referenced/listReturn/0 interns
+referenced/listReturn/1	fcs resolved referenced/listReturn/0 | ours commit referenced/listReturn/0
+referenced/mapFunctionKey/0	fcs errors [1] record referenced/mapFunctionKey/0 declares | ours decline opaque
+referenced/mapFunctionKey/1	fcs resolved referenced/mapFunctionKey/1 declares | ours decline opaque
+referenced/mapMeasureArgument/0	fcs resolved referenced/mapMeasureArgument/0 declares | ours decline opaque
+referenced/mapMeasureArgument/1	fcs resolved referenced/mapMeasureArgument/1 declares | ours decline opaque
+referenced/mapMeasureArgument/2	fcs errors [702] | ours decline opaque
+referenced/mapMeasureArgument/3	fcs resolved referenced/mapMeasureArgument/3 declares | ours decline opaque
+referenced/mapTwo/0	fcs resolved referenced/mapTwo/0 declares | ours decline opaque
+referenced/mapTwo/1	fcs resolved referenced/mapTwo/1 declares | ours decline opaque
+referenced/mapTwo/2	fcs resolved referenced/mapTwo/0 | ours decline opaque
+referenced/mapTwo/3	fcs resolved referenced/mapTwo/1 | ours decline opaque
+referenced/measureAndBare/0	fcs resolved referenced/measureAndBare/0 declares | ours decline opaque
+referenced/measureAndBare/1	fcs errors [703] | ours decline opaque
+referenced/measureAndList/0	fcs resolved referenced/measureAndList/0 declares | ours decline opaque
+referenced/measureAndList/1	fcs errors [703] | ours decline opaque
+referenced/measureLiteral/0	fcs resolved referenced/measureLiteral/0 declares | ours decline opaque
+referenced/measureLiteral/1	fcs errors [634] | ours decline
+referenced/measureOnly/0	fcs resolved referenced/measureOnly/0 declares | ours decline opaque
+referenced/measureOnly/1	fcs resolved referenced/measureOnly/0 | ours decline opaque
+referenced/measureParenthesised/0	fcs resolved referenced/measureParenthesised/0 declares | ours decline opaque
+referenced/measureParenthesised/1	fcs errors [702] | ours decline opaque
+referenced/measureProduct/0	fcs resolved referenced/measureProduct/0 declares | ours decline opaque
+referenced/measureProduct/1	fcs errors [702] | ours decline opaque
+referenced/measureProduct/2	fcs unrecorded | ours decline opaque
+referenced/measureTypeArgument/0	fcs resolved referenced/measureTypeArgument/0 declares | ours decline opaque
+referenced/measureTypeArgument/1	fcs resolved referenced/measureTypeArgument/1 declares | ours decline opaque
+referenced/nullableConstraint/0	fcs unrecorded | ours decline opaque
+referenced/nullableConstraint/1	fcs resolved referenced/nullableConstraint/1 declares | ours decline opaque
+referenced/obsoleteHead/0	fcs errors [101] | ours decline opaque
+referenced/obsoleteHead/1	fcs resolved referenced/obsoleteHead/1 declares | ours decline opaque
+referenced/obsoleteTypeArgument/0	fcs resolved referenced/obsoleteTypeArgument/0 declares | ours decline opaque
+referenced/obsoleteTypeArgument/1	fcs resolved referenced/obsoleteTypeArgument/1 declares | ours decline opaque
+referenced/optionBody/0	fcs resolved referenced/optionBody/0 declares | ours commit referenced/optionBody/0 interns
+referenced/optionBody/1	fcs resolved referenced/optionBody/0 | ours commit referenced/optionBody/0
+referenced/optionBody/2	fcs resolved referenced/optionBody/0 | ours commit referenced/optionBody/0
+referenced/referencedMeasureNameTypeArgument/0	fcs resolved referenced/referencedMeasureNameTypeArgument/0 declares | ours decline opaque
+referenced/referencedMeasureNameTypeArgument/1	fcs resolved referenced/referencedMeasureNameTypeArgument/1 declares | ours decline opaque
+referenced/referencedMeasureTypeArgument/0	fcs resolved referenced/referencedMeasureTypeArgument/0 declares | ours decline opaque
+referenced/referencedMeasureTypeArgument/1	fcs resolved referenced/referencedMeasureTypeArgument/1 declares | ours decline opaque
+referenced/resultArgument/0	fcs resolved referenced/resultArgument/0 declares | ours commit referenced/resultArgument/0 interns
+referenced/resultArgument/1	fcs resolved referenced/resultArgument/0 | ours commit referenced/resultArgument/0
+referenced/returnOnlyGeneralized/0	fcs resolved referenced/returnOnlyGeneralized/0 declares | ours commit referenced/returnOnlyGeneralized/0 interns
+referenced/returnOnlyGeneralized/1	fcs resolved referenced/returnOnlyGeneralized/0 | ours decline opaque
+referenced/returnOnlyGeneralized/2	fcs resolved referenced/returnOnlyGeneralized/2 declares | ours decline opaque
+referenced/seqArgument/0	fcs resolved referenced/seqArgument/0 declares | ours commit referenced/seqArgument/0 interns
+referenced/seqArgument/1	fcs resolved referenced/seqArgument/0 | ours commit referenced/seqArgument/0
