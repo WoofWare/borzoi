@@ -1838,6 +1838,7 @@ fn gen_grammar_root(rng: &mut SplitMix64, depth: u32, spelled: bool) -> String {
         "VersionEquals",
         "IsNullOrEmpty",
         "IsNullOrWhiteSpace",
+        "ValueOrDefault",
     ];
     let ty = *rng.pick(TYPES);
     let member = if spelled && rng.below(3) == 0 {
@@ -1905,10 +1906,19 @@ fn gen_grammar_arg(rng: &mut SplitMix64, depth: u32, spelled: bool) -> String {
                 .to_string(),
         },
         // A quoted literal holding the markers a property body reads as text
-        // (`%(M)`, `@(J)`: no metadata or item list there) and a tab.
+        // (`%(M)`, `@(J)`: no metadata or item list there), a tab, or a `$(`
+        // nothing closes, after which MSBuild expands nothing.
         6 => {
             let delim = *rng.pick(&['\'', '`', '"']);
-            let body = rng.pick(&["%(M)", "@(J)", "a\tb", "%(M)$(B)"]);
+            let body = rng.pick(&[
+                "%(M)",
+                "@(J)",
+                "a\tb",
+                "%(M)$(B)",
+                "$($(Foo)",
+                "x$(y$(Bar)z",
+                "$(Foo)$(",
+            ]);
             format!("{delim}{body}{delim}")
         }
         // Quoted literal, whose body may itself be a nested `$(…)` carrying its

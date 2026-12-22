@@ -1261,6 +1261,17 @@ fn eval_msbuild_static(
         })?;
         return Ok(Value::Bool(op(ordering)));
     }
+    if member_name.eq_ignore_ascii_case("ValueOrDefault") {
+        // `IntrinsicFunctions.ValueOrDefault`: the first argument unless it is
+        // empty, else the second. MSBuild evaluates both first, whichever it
+        // returns. `tests/all/value_or_default_diff.rs` holds this to it.
+        let [value, default] = args else {
+            return Err(Unsupported);
+        };
+        let value = eval_string_arg(value, props, issues, depth)?;
+        let default = eval_string_arg(default, props, issues, depth)?;
+        return Ok(str_result(if value.is_empty() { &default } else { &value }));
+    }
     if member_name.eq_ignore_ascii_case("EnsureTrailingSlash") {
         let [arg] = args else { return Err(Unsupported) };
         let s = eval_string_arg(arg, props, issues, depth)?;
@@ -1694,9 +1705,9 @@ fn eval_string_arg_inner(
 /// expansions, each required to reduce to a [`Value::Str`]. A literal chunk
 /// containing the delimiter that opened the string is rejected (in MSBuild
 /// that quote would terminate the string literal, leaving a malformed
-/// argument — the *other* two delimiter characters are ordinary text); an
-/// unbalanced `$(` is ordinary literal text (`'$('`), consistent with the
-/// scanner.
+/// argument — the *other* two delimiter characters are ordinary text). A `$(`
+/// nothing closes ends the expansion: MSBuild copies it and all that follows as
+/// they stand, a later `$(…)` included (`'$($(V)'` is `$($(V)`).
 ///
 /// `render_typed`: a typed result spliced among other text (`$(P.Length).0`)
 /// is rendered as text, as MSBuild renders it when it composes a string
@@ -1721,52 +1732,44 @@ fn eval_str_template(
     let mut out = String::new();
     let mut rest = body;
     while let Some(idx) = rest.find("$(") {
+        let after = &rest[idx + 2..];
+        let Some(close) = find_close(after) else {
+            break;
+        };
         let literal = &rest[..idx];
         if literal.contains(delim) {
             return Err(Unsupported);
         }
         out.push_str(literal);
-        let after = &rest[idx + 2..];
-        match find_close(after) {
-            Some(close) => {
-                let inner = &after[..close];
-                let expr = parse(inner).ok_or(Unsupported)?;
-                // No filesystem access from a string argument; the fs
-                // capability rides with the outer call only where the pinned
-                // function needs it.
-                // A nested throw claims nothing ([`Failure::Throws`]).
-                match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
-                    // A backslash in this nested `$()` result meets the unix path
-                    // fixup before binding (a literal backslash in the arg *text*
-                    // does not — the path normalisers handle it, so it is not
-                    // guarded here). Declined unless the caller opted to handle
-                    // the boundary backslash itself (`IsPathRooted`).
-                    Value::Str(s)
-                        if !allow_boundary_backslash
-                            && has_unix_backslash(&super::escaping::unescape(&s)) =>
-                    {
-                        return Err(Unsupported);
-                    }
-                    // Already escaped at its leaf — spliced verbatim.
-                    Value::Str(s) => out.push_str(&s),
-                    // Digits, dots and letters, which need no escape; a
-                    // character only where it is one of them.
-                    typed @ (Value::Int(_) | Value::Version(_) | Value::Bool(_))
-                        if render_typed =>
-                    {
-                        out.push_str(&typed.render()?);
-                    }
-                    Value::Char(c) if render_typed && c.is_ascii_alphanumeric() => out.push(c),
-                    _ => return Err(Unsupported),
-                }
-                rest = &after[close + 1..];
+        let inner = &after[..close];
+        let expr = parse(inner).ok_or(Unsupported)?;
+        // No filesystem access from a string argument; the fs
+        // capability rides with the outer call only where the pinned
+        // function needs it.
+        // A nested throw claims nothing ([`Failure::Throws`]).
+        match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
+            // A backslash in this nested `$()` result meets the unix path
+            // fixup before binding (a literal backslash in the arg *text*
+            // does not — the path normalisers handle it, so it is not
+            // guarded here). Declined unless the caller opted to handle
+            // the boundary backslash itself (`IsPathRooted`).
+            Value::Str(s)
+                if !allow_boundary_backslash
+                    && has_unix_backslash(&super::escaping::unescape(&s)) =>
+            {
+                return Err(Unsupported);
             }
-            None => {
-                // Unbalanced `$(`: literal text; keep scanning past it.
-                out.push_str("$(");
-                rest = after;
+            // Already escaped at its leaf — spliced verbatim.
+            Value::Str(s) => out.push_str(&s),
+            // Digits, dots and letters, which need no escape; a
+            // character only where it is one of them.
+            typed @ (Value::Int(_) | Value::Version(_) | Value::Bool(_)) if render_typed => {
+                out.push_str(&typed.render()?);
             }
+            Value::Char(c) if render_typed && c.is_ascii_alphanumeric() => out.push(c),
+            _ => return Err(Unsupported),
         }
+        rest = &after[close + 1..];
     }
     if rest.contains(delim) {
         return Err(Unsupported);
@@ -2254,6 +2257,30 @@ mod tests {
             "[MSBuild]::VersionEquals('1.x','1.0')",
             "[MSBuild]::VersionEquals('1.2.3.4.5','1.2.3.4.5')",
             "[MSBuild]::VersionGreaterThanOrEquals('10.0','bad')",
+        ] {
+            assert_eq!(ev(expr, &p), None, "expr {expr} must decline");
+        }
+    }
+
+    // --- ValueOrDefault ---------------------------------------------------
+
+    #[test]
+    fn value_or_default_is_the_first_argument_unless_it_is_empty() {
+        let p = map(&[("V", "v"), ("Empty", ""), ("Slash", "a%5cb")]);
+        for (expr, expected) in [
+            ("[MSBuild]::ValueOrDefault('$(V)', 'd')", "v"),
+            ("[MSBuild]::ValueOrDefault('$(Empty)', 'd')", "d"),
+            ("[MSBuild]::ValueOrDefault('$(Empty)', '$(Empty)')", ""),
+            ("[MSBuild]::ValueOrDefault(' ', 'd')", " "),
+        ] {
+            assert_eq!(ev(expr, &p), Some((expected.into(), vec![])), "expr {expr}");
+        }
+        // Both arguments are read, so one we do not read declines the call
+        // whichever it returns.
+        for expr in [
+            "[MSBuild]::ValueOrDefault('v', '$(Slash)')",
+            "[MSBuild]::ValueOrDefault('v', '$(V.Length)')",
+            "[MSBuild]::ValueOrDefault('v')",
         ] {
             assert_eq!(ev(expr, &p), None, "expr {expr} must decline");
         }

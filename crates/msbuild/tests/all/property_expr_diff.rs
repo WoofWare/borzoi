@@ -737,6 +737,45 @@ fn hand_picked_corners() {
     );
 }
 
+/// A `$(` that nothing closes ends the expansion of the argument it stands in:
+/// MSBuild copies it and all that follows as they stand, a later `$(…)`
+/// included. Every function that takes a string takes such an argument as the
+/// string that makes.
+#[test]
+fn an_unclosed_opener_ends_an_argument_s_expansion() {
+    const ARGUMENTS: &[&str] = &[
+        "$(",
+        "$($(P)",
+        "a$(b$(P)c",
+        "$(P)$(",
+        "$(P)$($(P)",
+        "$(P",
+        "$(P$(P)",
+    ];
+    const CALLS: &[&str] = &[
+        "$(P.Contains('<>'))",
+        "$(P.StartsWith('<>'))",
+        "$(P.EndsWith('<>'))",
+        "$(P.TrimStart('<>'))",
+        "$(P.Split('<>')[0])",
+        "$([System.String]::IsNullOrEmpty('<>'))",
+        "$([System.String]::IsNullOrWhiteSpace('<>'))",
+        "$([System.IO.Path]::IsPathRooted('<>'))",
+        "$([MSBuild]::EnsureTrailingSlash('<>'))",
+        "$([MSBuild]::ValueOrDefault('<>', ''))",
+        "$([MSBuild]::ValueOrDefault('', `<>`))",
+    ];
+    let mut oracle = Oracle::spawn();
+    let props = props(&[("P", "20")]);
+    for call in CALLS {
+        for argument in ARGUMENTS {
+            let value = call.replace("<>", argument);
+            let verdict = check_expand_certain_implies_exact(&mut oracle, &value, &props);
+            assert_eq!(verdict, ExpandVerdict::Exact, "{value}");
+        }
+    }
+}
+
 /// Fixed-seed generative sweep over literal/property-ref/supported-function
 /// shapes. Every generated value must satisfy certain-implies-exact; a coverage
 /// floor guards against the corpus degrading to all-`Partial` (which would pass
