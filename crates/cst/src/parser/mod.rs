@@ -46,7 +46,7 @@ use crate::lexer::{LexError, Token, TokenKind};
 use crate::lexfilter::{
     ContextPush, FilteredToken, OffsideDiagnostic, OffsideSeverity, Virtual, filter_collect,
 };
-use crate::syntax::{SyntaxKind, SyntaxNode};
+use crate::syntax::{SoleNode, SyntaxKind, SyntaxNode};
 use crate::tokens::{FilteredKind, FilteredTokens, RawKind, RawTokens, lex_full_trivia_at};
 use dual_keyword::{DualKeyword, KeywordForm};
 use expr::decl_expr_keyword;
@@ -94,6 +94,10 @@ const SPREAD_NOT_SUPPORTED: &str = "Spreading is not supported in this construct
 /// `e` FCS keeps as the copy source.
 const SPREAD_BEFORE_WITH: &str = "Spreading is not supported in this position. Use one of the forms \
      { ...expr1; A = expr2 } or { expr1 with A = expr2 } instead.";
+
+/// FCS's FS0609 (`parsFieldBinding`): a brace body whose first `appExpr`,
+/// followed by `=`, is not a long identifier (`seq { f x = b }`).
+const FIELD_BINDING_FORM: &str = "Field bindings must have the form 'id = expr;'";
 
 /// One item in an object-model type body (phases 9.7–9.9b). Distinguishes the
 /// terminator shape: a `Member`/`ClassLet` has an offside `= <expr>` RHS block
