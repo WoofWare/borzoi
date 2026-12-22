@@ -2155,6 +2155,10 @@ fn main() {
     PROJECT_SPELLING
         .set(ProjectId::new(&project).as_path().display().to_string())
         .expect("set once");
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the example is a process of its own, and this its only subscriber"
+    )]
     tracing::subscriber::set_global_default(FoldObserver)
         .expect("no other subscriber is installed");
 
