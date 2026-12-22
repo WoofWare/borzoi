@@ -178,7 +178,7 @@ prerelease is graded too). `workload_locator_diff` holds the feature band,
 the band order and both locators' answers on generated dotnet layouts to it,
 for every SDK of `BORZOI_DOTNET_ROOT_SDK11`. The SDKs of
 `BORZOI_DOTNET_ROOT_SDK8` are held to theirs over perturbations of that root
-itself (`workload_locator_diff`'s `perturbed_stock_roots_…`), as what SDK 8's
+itself (`stock_root_diff`), as what SDK 8's
 stock workload set means to a host is read for a closed list of hosts
 (`sdk_resolver/workloads/stock_set.rs`).
 

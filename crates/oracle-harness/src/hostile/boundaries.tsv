@@ -285,6 +285,7 @@ crates/msbuild/tests/all/sdk_directory_probe_diff.rs	pending	2
 crates/msbuild/tests/all/sdk_import_project_path_diff.rs	pending	2
 crates/msbuild/tests/all/sdk_paths_root_choice_diff.rs	pending	2
 crates/msbuild/tests/all/startup_directory_diff.rs	pending	2
+crates/msbuild/tests/all/stock_root_diff.rs	not-applicable	it damages a copy of one real SDK root in a closed list of ways, each a state or text the resolver's own sources tell apart; the names there are the installers', and workload_locator_diff puts every hostile file-system state at each path the resolver probes
 crates/msbuild/tests/all/taint_closure_metamorphic.rs	pending	2
 crates/msbuild/tests/all/toolset_seed_provenance.rs	pending	2
 crates/msbuild/tests/all/using_task_registration_diff.rs	draws	using_task_registration=value

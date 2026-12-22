@@ -234,7 +234,7 @@
 
         # A third dotnet root, never the default: `dotnet-sdk`'s SDKs plus
         # SDK 8, exported as `BORZOI_DOTNET_ROOT_SDK8` for the workload locator
-        # differential (`workload_locator_diff`, #1134) and the compile-order
+        # differential (`stock_root_diff`, #1134) and the compile-order
         # differentials, which hold the walk to the MSBuild of every SDK in it
         # (`fsproj_compile_order_generative_diff`, #1175). MSBuild's item
         # semantics move between releases, and the walk serves projects built

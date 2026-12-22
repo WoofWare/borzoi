@@ -9,7 +9,7 @@
 //! differs between bands and between builds of one band (#1015, #1792, #1793),
 //! and what we model is SDK 10's. So the file is read for a closed list of hosts
 //! ([`HostSdk`]), each held to its own resolver over perturbations of the real
-//! root by `workload_locator_diff`; every other host still declines on it.
+//! root by `stock_root_diff`; every other host still declines on it.
 
 use std::path::Path;
 
@@ -99,21 +99,21 @@ pub(super) fn without_the_last_comma(text: &str) -> Option<String> {
 /// ends where a value or a name is next (`{`, `[` or `,`). Any other comment is
 /// left in, for the strict reader to refuse.
 pub(super) fn without_comment_lines(text: &str) -> String {
+    let blank = [' ', '\t', '\r'];
     let mut out: Vec<&str> = Vec::new();
+    // Whether the last line kept that is not blank ends where a token is next.
+    let mut a_token_is_next = false;
     for line in text.split('\n') {
-        let comment = line.trim_start_matches([' ', '\t']);
-        let comment = comment.strip_suffix('\r').unwrap_or(comment);
-        let next_is_a_token = out
-            .iter()
-            .rev()
-            .map(|line| line.trim_end())
-            .find(|line| !line.is_empty())
-            .is_some_and(|line| line.ends_with(['{', '[', ',']));
-        let is_comment =
-            comment.starts_with("//") && comment.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
-        if !(is_comment && next_is_a_token) {
-            out.push(line);
+        let content = line.trim_matches(blank);
+        let comment =
+            content.starts_with("//") && content.bytes().all(|b| b == b' ' || b.is_ascii_graphic());
+        if comment && a_token_is_next {
+            continue;
         }
+        if !content.is_empty() {
+            a_token_is_next = content.ends_with(['{', '[', ',']);
+        }
+        out.push(line);
     }
     out.join("\n")
 }
