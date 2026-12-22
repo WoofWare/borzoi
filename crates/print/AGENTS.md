@@ -159,6 +159,21 @@ checker against a file defining both of its names, and the printing to FCS's
 parse in each context that reads a prefix spelling otherwise (a literal
 operand, an argument, nested in itself), at every version.
 
+What F# says of each program the tree refuses is pinned beside what the
+tree says (`print_roundtrip::left_to_fcs`, manifest
+`print_left_to_fcs.txt`): a closed table of F# texts, one per cause of a
+refusal in `tree` (each `DeclRefusal` variant, each `PatRefusal` at each
+site, each arm of a `let` group's and a recursive group's rules, each form
+of `needs_parentheses`, each pattern `reads_as_expression` refuses, each
+reason `AliasPat::new`, `ArrayRank::new` and `ListComp::new` refuse) and per
+witness of an issue about one, each at every version: whether FCS parses it
+and what its checker reports, whether the lowering builds it or why it
+declines, and for a tree it builds what FCS's checker reports of the
+printing, whether that reads back, and at F# 11.0 the check-level
+comparison. A text and its printing must be both refused or both accepted.
+Its `ours_match_the_manifest` reads only the lowering's column, without FCS,
+for iterating on a constructor.
+
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
 pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a
