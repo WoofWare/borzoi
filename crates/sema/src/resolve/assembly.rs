@@ -7,7 +7,7 @@ use borzoi_cst::syntax::TextRange;
 
 use crate::assembly_env::{AheadOfType, EntityHandle, StaticLookup};
 
-use super::model::{DeclineCause, DeclineSite, DeclineTier, DeferredReason, Resolution};
+use super::model::{ContributorKind, DeclineCause, DeclineSite, DeferredReason, Resolution};
 use super::open_scope::PrefixRef;
 use super::path_set::PathPrefixes;
 use super::state::{AssemblyPath, Resolver, ShadowVeto, TieredResolution, TypePathReading};
@@ -991,58 +991,6 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// Every opened-namespace prefix in scope, in strict F# priority order:
-    /// opens **latest-first** (F# is latest-open-wins, not ambiguity), and within
-    /// one open its readings as the group orders them (relative before merged
-    /// root — see [`OpenGroup`](super::state::OpenGroup)). The one walk order for
-    /// every consumer of [`imports`](crate::resolve::open_scope::OpenScope::imports), so a consumer cannot invert
-    /// the precedence.
-    ///
-    /// Each reading is tagged with the [`DeclineTier`] it belongs to. The
-    /// explicit/implicit split is `implicit_import_count` — the implicit seed is
-    /// pushed first, so every index below it is an implicit open — and it is the
-    /// same boundary [`Self::explicit_open_reading_prefixes`] cuts at. Tagging
-    /// here rather than at the consumers is what keeps the two from drifting.
-    pub(super) fn open_reading_prefixes(
-        &self,
-    ) -> impl Iterator<Item = (DeclineTier, PrefixRef<'_>)> {
-        let implicit = self.prescan.implicit_import_count;
-        self.scope
-            .imports
-            .iter()
-            .enumerate()
-            .rev()
-            .flat_map(move |(i, open)| {
-                let tier = if i < implicit {
-                    DeclineTier::ImplicitOpen
-                } else {
-                    DeclineTier::ExplicitOpen
-                };
-                open.readings.iter().map(move |r| (tier, r.as_ref()))
-            })
-    }
-
-    /// The [`Self::open_reading_prefixes`] contributed by **explicit source
-    /// `open`s** only — the leading prefixes of that walk (explicit opens are
-    /// appended after the implicit seed, so the latest-first iteration yields
-    /// them first; `implicit_import_count` marks the split). The top of the
-    /// stratum that outranks a module-shaped manifest auto-open's surface:
-    /// that surface is opened at file start, so every explicit open is later
-    /// and wins — see [`Self::prefixes_outranking_the_manifest_surface`] for
-    /// the whole stratum.
-    pub(super) fn explicit_open_reading_prefixes(
-        &self,
-    ) -> impl Iterator<Item = (DeclineTier, PrefixRef<'_>)> {
-        self.scope.imports[self.prescan.implicit_import_count..]
-            .iter()
-            .rev()
-            .flat_map(|open| {
-                open.readings
-                    .iter()
-                    .map(|r| (DeclineTier::ExplicitOpen, r.as_ref()))
-            })
-    }
-
     /// Every reading that out-ranks a **module-shaped manifest auto-open's**
     /// imported surface, in priority order — what
     /// [`Resolver::decide_type_path`]'s manifest veto walks before deferring.
@@ -1053,7 +1001,7 @@ impl<'a> Resolver<'a> {
     /// explicit opens  >  enclosing namespace  >  manifest surface  >  root
     /// ```
     ///
-    /// so this is [`Self::assembly_prefixes_by_priority`] minus the implicit
+    /// so this is [`Self::contributors_in_order`] minus the implicit
     /// opens (the manifest surface is one of them, and the rest are seeded
     /// beside it at file start) and minus the ROOT tier, which the surface
     /// out-ranks. All three boundaries are fsi-verified against the
@@ -1063,42 +1011,19 @@ impl<'a> Resolver<'a> {
     /// enclosing-namespace one.
     pub(super) fn prefixes_outranking_the_manifest_surface(
         &self,
-    ) -> impl Iterator<Item = (DeclineTier, PrefixRef<'_>)> {
-        self.explicit_open_reading_prefixes().chain(
-            Some(self.enclosing_namespace_prefix())
-                .filter(|e| !e.path.is_empty())
-                .map(|e| (DeclineTier::EnclosingNamespace, e)),
-        )
-    }
-
-    /// Every prefix a dotted path may be read under, in strict F# precedence
-    /// order — the readings [`Self::resolve_assembly_path_tiered`] walks:
-    /// 1. **opens** ([`Self::open_reading_prefixes`]);
-    /// 2. the **current enclosing namespace** ([`Self::enclosing_namespace`]):
-    ///    FS0039 — the current namespace's child, never an ancestor, never a
-    ///    module segment past it;
-    /// 3. **root / as-written** (the empty prefix).
-    ///
-    /// `pub(super)` so the unmodelled-open guard in `lookup.rs` iterates the
-    /// same sequence — a tier added here must be visible to that guard too.
-    pub(super) fn assembly_prefixes_by_priority(
-        &self,
-    ) -> impl Iterator<Item = (DeclineTier, PrefixRef<'_>)> {
-        let root = PrefixRef {
-            id: self.assemblies.names().root(),
-            path: &[],
-        };
-        self.open_reading_prefixes()
-            .chain(
-                Some(self.enclosing_namespace_prefix())
-                    .filter(|e| !e.path.is_empty())
-                    .map(|e| (DeclineTier::EnclosingNamespace, e)),
-            )
-            .chain(std::iter::once((DeclineTier::Root, root)))
+    ) -> impl Iterator<Item = (ContributorKind, PrefixRef<'_>)> {
+        self.contributors_in_order()
+            .filter(|c| {
+                matches!(
+                    c.kind(),
+                    ContributorKind::ExplicitOpen | ContributorKind::EnclosingNamespace
+                )
+            })
+            .map(|c| (c.kind(), c.prefix))
     }
 
     /// Walk F#'s referenced-assembly name-lookup precedence — every reading in
-    /// [`Self::assembly_prefixes_by_priority`] order — and decide the path's fate
+    /// [`Self::contributors_in_order`] order — and decide the path's fate
     /// by one uniform rule:
     ///
     /// - the first reading that resolves the **whole** path wins
@@ -1172,7 +1097,7 @@ impl<'a> Resolver<'a> {
         shadow_at: impl Fn(PrefixRef<'_>) -> ShadowVeto,
     ) -> TieredResolution<R> {
         self.resolve_assembly_path_over(
-            self.assembly_prefixes_by_priority(),
+            self.contributors_in_order().map(|c| (c.kind(), c.prefix)),
             records,
             as_written_vetoes_opens,
             shadow_at,
@@ -1181,16 +1106,17 @@ impl<'a> Resolver<'a> {
 
     /// [`Self::resolve_assembly_path_tiered`]'s walk over an **explicit
     /// prefix sequence** instead of the full
-    /// [`Self::assembly_prefixes_by_priority`] — for a caller that must stop
+    /// [`Self::contributors_in_order`] — for a caller that must stop
     /// the walk at a priority boundary an unmodelled surface sits below
     /// ([`Resolver::decide_type_path`]'s manifest veto walks only
-    /// [`Self::explicit_open_reading_prefixes`]: a complete reading there
+    /// [`Self::prefixes_outranking_the_manifest_surface`]: a complete reading there
     /// outranks the manifest module surface; anything lower may not).
-    /// `prefixes` must be a prefix of the full priority sequence, or the
+    /// `prefixes` must keep the full priority sequence's order (it may skip
+    /// contributors, as the manifest veto's skips the implicit opens), or the
     /// tier ordering the verdicts assume does not hold.
     pub(super) fn resolve_assembly_path_over<'p, R>(
         &self,
-        prefixes: impl Iterator<Item = (DeclineTier, PrefixRef<'p>)>,
+        prefixes: impl Iterator<Item = (ContributorKind, PrefixRef<'p>)>,
         records: impl Fn(PathKey<'_>) -> AssemblyPath<R>,
         as_written_vetoes_opens: bool,
         shadow_at: impl Fn(PrefixRef<'_>) -> ShadowVeto,
@@ -1204,7 +1130,7 @@ impl<'a> Resolver<'a> {
         if let Some(AssemblyPath::Occupied(cause)) = root {
             return TieredResolution::ShadowDeferred(DeclineSite {
                 cause,
-                tier: DeclineTier::Root,
+                tier: ContributorKind::Root,
             });
         }
 
@@ -1216,7 +1142,7 @@ impl<'a> Resolver<'a> {
         // set, a held fallback already outranks anything at or below the
         // current tier — shadow risk included — so the verdict is not
         // consulted once a fallback has been seen.
-        let mut fallback: Option<(R, DeclineTier)> = None;
+        let mut fallback: Option<(R, ContributorKind)> = None;
 
         for (tier, prefix) in prefixes {
             let veto = if fallback.is_none() {
@@ -1720,7 +1646,7 @@ impl<'a> Resolver<'a> {
         // The shortening tiers (explicit opens, enclosing namespace) only when no
         // unmodelled open could invisibly provide the name.
         if !self.scope.opacity.qualified_paths_unmodelled() {
-            // Tier 1 — opens, in the shared [`Self::open_reading_prefixes`] order
+            // Tier 1 — opens, in the shared [`Self::contributors_in_order`] order
             // (latest-open-first; within an open relative-before-root), mirroring
             // [`Self::resolve_assembly_path_tiered`]. So in `namespace Demo; open
             // Sub`, an `open type` target only in the root `Sub` (`RootOnly`)
@@ -1728,7 +1654,11 @@ impl<'a> Resolver<'a> {
             // wrongly go opaque and suppress later opened statics — while a
             // colliding name takes the relative `Demo.Sub`. The latest open with a
             // match wins.
-            for (_, prefix) in self.open_reading_prefixes() {
+            for prefix in self
+                .contributors_in_order()
+                .take_while(|c| c.is_open())
+                .map(|c| c.prefix)
+            {
                 let mut full = prefix.path.to_vec();
                 full.extend_from_slice(path);
                 if self.open_type_target_shadowed(&full) {
