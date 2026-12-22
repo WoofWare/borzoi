@@ -531,6 +531,8 @@ mod application;
 mod binder_env;
 mod bindings;
 mod builtins;
+#[cfg(test)]
+mod colliding_types_tests;
 mod decide;
 mod emissions;
 mod expr;
