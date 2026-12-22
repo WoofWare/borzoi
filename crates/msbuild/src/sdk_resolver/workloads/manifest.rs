@@ -667,27 +667,30 @@ mod tests {
         assert!(loads(r#"{"version": "1.0.0" /* c */}"#));
         assert!(!loads(r#"{"version" /* c */: "1.0.0"}"#));
         assert!(!loads("{\"version\" // c\n /**/ \n: \"1.0.0\"}"));
-        // The reference's 4096-byte buffer holds a token of half its size, and
-        // it never returns from one that fills it.
-        for (open, close, filler) in [("/*", "*/", "c"), ("//", "\n", "c")] {
-            let text = |length: usize| {
-                let body = filler.repeat(length - open.len() - close.trim_end().len());
-                format!("{open}{body}{close}{{\"version\": \"1.0.0\"}}")
-            };
-            assert!(loads(&text(2048)), "{open}");
-            assert!(!loads(&text(2049)), "{open}");
+        // At most 1024 bytes from the end of one token to the end of the next,
+        // whatever fills them: `,` and `"data"` are 7 of these.
+        let filled = |filler: String| format!("{{\"version\": \"1.0.0\",{filler}\"data\": 1}}");
+        let spaces = |n: usize| " ".repeat(n);
+        let block = |n: usize| format!("/*{}*/", "c".repeat(n - 4));
+        let line = |n: usize| format!("//{}\n", "c".repeat(n - 3));
+        for filler in [
+            &spaces as &dyn Fn(usize) -> String,
+            &block,
+            &line,
+            &|n: usize| block(500) + &block(n - 500),
+            &|n: usize| block(300) + &spaces(200) + &line(n - 500),
+        ] {
+            assert!(loads(&filled(filler(1017))));
+            assert!(!loads(&filled(filler(1018))));
         }
-        let described = |length: usize| {
-            let text = "d".repeat(length - 2);
-            format!("{{\"version\": \"1.0.0\", \"description\": \"{text}\"}}")
-        };
-        assert!(loads(&described(2048)));
-        assert!(!loads(&described(2049)));
-        let number = |digits: usize| {
-            let digits = "1".repeat(digits);
-            format!("{{\"version\": \"1.0.0\", \"data\": {digits}}}")
-        };
-        assert!(!loads(&number(2049)));
+        let valued = |value: String| format!("{{\"version\": \"1.0.0\",\"data\":{value}}}");
+        for value in [
+            &(|n: usize| format!("\"{}\"", "d".repeat(n - 2))) as &dyn Fn(usize) -> String,
+            &|n: usize| "1".repeat(n),
+        ] {
+            assert!(loads(&valued(value(1023))));
+            assert!(!loads(&valued(value(1024))));
+        }
         assert!(!loads(
             r#"{"version": "1.0.0", "packs": {"p": {"version": "1"}}}"#
         ));

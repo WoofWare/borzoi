@@ -1358,9 +1358,6 @@ const GLOBAL_JSON_TOKENS: &[&str] = &[
 #[test]
 fn comments_are_read_as_the_resolver_reads_them() {
     let mut failures = Vec::new();
-    // The longest token we take: the resolver never returns from a longer one
-    // that fills its buffer, so none of those is put to it.
-    let longest = format!("/*{}*/", "c".repeat(2044));
     for sdk in graded_sdks() {
         let mut oracle = Oracle::spawn_on(&sdk);
         let host = SetHost::of(&sdk);
@@ -1377,7 +1374,7 @@ fn comments_are_read_as_the_resolver_reads_them() {
             ("global.json", GLOBAL_JSON_TOKENS),
         ] {
             let (mut committed, mut threw) = (0, 0);
-            for comment in COMMENTS.iter().copied().chain([longest.as_str()]) {
+            for comment in COMMENTS {
                 for gap in 0..=tokens.len() {
                     let (before, after) = tokens.split_at(gap);
                     let text = format!("{}{comment}{}", before.concat(), after.concat());
@@ -1422,7 +1419,7 @@ fn comments_are_read_as_the_resolver_reads_them() {
                     let loads = response["ok"] == json!(true);
                     committed += usize::from(ours);
                     threw += usize::from(!loads);
-                    let certified = !UNFINISHED.contains(&comment)
+                    let certified = !UNFINISHED.contains(comment)
                         && !text.contains('\u{2028}')
                         && !text.replace("\r\n", "").contains('\r');
                     if (ours && !loads) || (loads && certified && !ours) {
@@ -1449,6 +1446,99 @@ fn comments_are_read_as_the_resolver_reads_them() {
         "{}",
         failures[..failures.len().min(20)].join("\n")
     );
+}
+
+/// The longest span from one token's end to the next that we take of a streamed
+/// document, in bytes.
+const LONGEST_SPAN: usize = 1024;
+
+/// `length` bytes of comments and whitespace, in parts of random kinds.
+fn filler(rng: &mut SplitMix64, length: usize) -> String {
+    let mut out = String::new();
+    while out.len() < length {
+        let part = (length - out.len()).min(*rng.pick(&[4, 60, 500, LONGEST_SPAN]));
+        out.push_str(&match rng.below(3) {
+            0 if part >= 4 => format!("/*{}*/", "c".repeat(part - 4)),
+            1 if part >= 3 => format!("//{}\n", "c".repeat(part - 3)),
+            _ => " ".repeat(part),
+        });
+    }
+    out
+}
+
+/// A manifest several of the resolver's read buffers long, whose spans from one
+/// token's end to the next are up to [`LONGEST_SPAN`], filled before a value, a
+/// name or a comma, or by a long string, wherever a buffer happens to end.
+fn long_span_manifest(rng: &mut SplitMix64) -> String {
+    let mut text = r#"{"version":"1.0.0","data":["#.to_owned();
+    // The bytes since the last token's end.
+    let mut since = 0usize;
+    while text.len() < 20_000 {
+        let span = *rng.pick(&[40, 700, LONGEST_SPAN - 1, LONGEST_SPAN]);
+        let element = match rng.below(4) {
+            0 => filler(rng, span.saturating_sub(since + 4)) + "true,",
+            1 => format!("{{{}\"n\":1}},", filler(rng, span - 3)),
+            2 => format!("1{},", filler(rng, span - 10)),
+            _ => format!("\"{}\",", "d".repeat(span.saturating_sub(since + 2))),
+        };
+        since = if element.starts_with('1') {
+            element.len() - 1
+        } else {
+            1
+        };
+        text.push_str(&element);
+    }
+    text + "0]}"
+}
+
+/// The resolver returns from every [`long_span_manifest`], and we load each. A
+/// document whose spans fill its buffer hangs it, which the oracle's deadline
+/// would turn into a failure here.
+#[test]
+fn a_manifest_with_long_spans_is_read_to_its_end() {
+    for sdk in graded_sdks() {
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let host = SetHost::of(&sdk);
+        let mut rng = SplitMix64(0x0040_9600);
+        let dir = tempfile::TempDir::new().unwrap();
+        let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
+        let sdk_dir = dotnet_root.join("sdk").join(host.version);
+        std::fs::create_dir_all(&sdk_dir).unwrap();
+        let manifest = dotnet_root
+            .join("sdk-manifests")
+            .join(host.version)
+            .join("contoso.one/WorkloadManifest.json");
+        for case in 0..150 {
+            let text = long_span_manifest(&mut rng);
+            write(&manifest, &text);
+            let env = WorkloadEnvironment {
+                user_dotnet_root: None,
+                overrides_present: false,
+                global_json: Default::default(),
+                process_architecture: None,
+            };
+            let ours = resolve_workload_locator(
+                WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
+                &dotnet_root,
+                &sdk_dir,
+                &env,
+                &Observer::new(),
+            );
+            assert!(ours.is_ok(), "case {case}: we decline ({ours:?}) {text}");
+            let response = oracle.request(&json!({
+                "op": "resolve",
+                "sdk": WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
+                "dotnetRoot": dotnet_root.to_string_lossy(),
+                "sdkVersion": host.version,
+                "userProfileDir": null,
+            }));
+            assert!(
+                response["ok"] == json!(true),
+                "{} case {case}: the resolver answers {response} for {text}",
+                sdk.display()
+            );
+        }
+    }
 }
 
 /// A known list's spelling, which `File.ReadAllLines` reads line by line,

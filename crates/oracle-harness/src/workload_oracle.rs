@@ -56,20 +56,22 @@ fn muxer_of(dotnet_root: &Path) -> PathBuf {
 }
 
 /// Build `tools/workload-oracle` for the runtime of the SDK in `sdk`, once per
-/// runtime (unless `BORZOI_WORKLOAD_ORACLE` points at a prebuilt binary, which
-/// then serves every SDK its runtime can), and return the tool's `.dll`. Each
-/// build's marker file holds the source fingerprint of the build on disk, as
-/// for the NuGet oracle.
+/// runtime, and return the tool's `.dll`. `BORZOI_WORKLOAD_ORACLE` may name a
+/// prebuilt binary to use in place of the default runtime's build. Each build's
+/// marker file holds the source fingerprint of the build on disk, as for the
+/// NuGet oracle.
 fn ensure_oracle_built(sdk: &Path) -> PathBuf {
     static BUILT: Mutex<BTreeMap<u32, PathBuf>> = Mutex::new(BTreeMap::new());
+    let runtime = major_of(sdk).min(DEFAULT_RUNTIME);
     #[allow(
         clippy::disallowed_methods,
         reason = "which prebuilt oracle answers, the developer's choice; not a build's environment"
     )]
-    if let Some(bin) = std::env::var_os("BORZOI_WORKLOAD_ORACLE") {
+    if runtime == DEFAULT_RUNTIME
+        && let Some(bin) = std::env::var_os("BORZOI_WORKLOAD_ORACLE")
+    {
         return PathBuf::from(bin).with_extension("dll");
     }
-    let runtime = major_of(sdk).min(DEFAULT_RUNTIME);
     // A build that panicked inserted nothing, so the next caller builds again.
     let mut built = BUILT.lock().unwrap_or_else(PoisonError::into_inner);
     built
