@@ -116,10 +116,12 @@ mod architecture;
 mod feature_band;
 mod manifest;
 mod manifest_version;
+mod stock_set;
 mod workload_sets;
 use super::global_json::GlobalJsonWorkloads;
 use feature_band::FeatureBand;
 use manifest_version::ManifestVersion;
+use stock_set::HostSdk;
 
 pub use architecture::{EXECUTABLE_HEADER_BYTES, ProcessArchitecture};
 
@@ -272,7 +274,8 @@ pub fn resolve_workload_locator(
     }
     let band = host_feature_band(sdk_version_dir)?;
     let runtime_identifiers = runtime_identifier_chain(sdk_version_dir, observer)?;
-    let roots = workload_roots(dotnet_root, &band, env, observer)?;
+    let host = HostSdk::of(sdk_version_dir);
+    let roots = workload_roots(dotnet_root, &band, host, env, observer)?;
     let manifest_roots = enumerate_manifest_roots(sdk_version_dir, &band, &roots, env, observer)?;
 
     if sdk_name.eq_ignore_ascii_case(WORKLOAD_MANIFEST_TARGETS_LOCATOR) {
@@ -319,7 +322,7 @@ pub fn resolve_workload_locator(
             directory: &m.directory,
         })
         .collect();
-    let packs = manifest::load_manifests(&resolved, observer)?;
+    let packs = manifest::load_manifests(&resolved, host, observer)?;
     auto_import_folders(&packs, &runtime_identifiers, &roots, observer).map(SdkResolution::Roots)
 }
 
@@ -510,6 +513,8 @@ struct WorkloadRoots {
     /// against itself once).
     user: Option<UserRoot>,
     dotnet_root: PathBuf,
+    /// The SDK that asks.
+    host: HostSdk,
 }
 
 struct UserRoot {
@@ -554,6 +559,7 @@ impl WorkloadRoots {
 fn workload_roots(
     dotnet_root: &Path,
     band: &FeatureBand,
+    host: HostSdk,
     env: &WorkloadEnvironment<'_>,
     observer: &Observer,
 ) -> Result<WorkloadRoots, SdkResolveError> {
@@ -598,6 +604,7 @@ fn workload_roots(
     let roots = WorkloadRoots {
         user,
         dotnet_root: dotnet_root.to_path_buf(),
+        host,
     };
     for root in roots.all() {
         let workloads_metadata = root.join("metadata").join("workloads");
@@ -622,8 +629,9 @@ fn workload_roots(
         // `WorkloadInstallType.GetInstallStateFolder`), and
         // `workload_sets::select` reads it there. A caller that cannot say
         // which architecture that is declines on an install-state file
-        // under any, and under the older arch-less location too.
-        if env.process_architecture.is_some() {
+        // under any, and under the older arch-less location too, and so does
+        // an SDK 8, whose rule for one is not the one modelled there.
+        if env.process_architecture.is_some() && host != HostSdk::Sdk8 {
             continue;
         }
         let mut candidates = vec![
@@ -798,7 +806,7 @@ fn enumerate_manifest_roots(
         if is_skipped_manifest_id(&id) {
             continue;
         }
-        if let Some(directory) = resolve_manifest_directory(&dir, observer)? {
+        if let Some(directory) = resolve_manifest_directory(&dir, roots.host, observer)? {
             found.insert(key, ResolvedManifest { id, directory });
         }
     }
@@ -901,7 +909,7 @@ fn enumerate_manifest_roots(
                 // over in favour of an older band that resolves, and one
                 // whose resolution throws fails the resolution even below
                 // the band that wins.
-                let resolved = resolve_manifest_directory(&id_dir, observer)?;
+                let resolved = resolve_manifest_directory(&id_dir, roots.host, observer)?;
                 if let Some(directory) = resolved
                     && !found.contains_key(&key)
                 {
@@ -1006,6 +1014,7 @@ fn is_plain_prerelease(s: &str) -> bool {
 /// apart, at the top, decline: the later one listed wins.
 fn resolve_manifest_directory(
     id_dir: &Path,
+    host: HostSdk,
     observer: &Observer,
 ) -> Result<Option<PathBuf>, SdkResolveError> {
     let mut candidates: Vec<(String, PathBuf)> = Vec::new();
@@ -1030,7 +1039,14 @@ fn resolve_manifest_directory(
     if !candidates.is_empty() {
         let mut versions = Vec::new();
         for (name, path) in &candidates {
-            let Some(version) = ManifestVersion::parse(name) else {
+            // SDK 8's provider leaves the `-` out of a prerelease's first
+            // identifier, where SDK 10's keeps it: the two order alike where
+            // that identifier starts with a letter.
+            let ordered_alike = host != HostSdk::Sdk8
+                || name.split_once('-').is_none_or(|(_, prerelease)| {
+                    prerelease.starts_with(|c: char| c.is_ascii_alphabetic())
+                });
+            let Some(version) = ManifestVersion::parse(name).filter(|_| ordered_alike) else {
                 return Err(unsupported(format!(
                     "a workload manifest version directory whose comparison we do not \
                      certify, beside others: {}",

@@ -23,8 +23,7 @@
 ///     -> {"manifestReader":path,"resolver":path,"runtime":version,
 ///         "processArchitecture":RuntimeInformation.ProcessArchitecture}
 ///   {"op":"band","version":s}   (new SdkFeatureBand(s))
-///     -> {"ok":true,"band":ToString(),"withoutPrerelease":..,"isPrerelease":..}
-///      | {"ok":false,"thrown":..}
+///     -> {"ok":true,"band":ToString()} | {"ok":false,"thrown":..}
 ///   {"op":"compareBands","a":s,"b":s}   (SdkFeatureBand(a).CompareTo(SdkFeatureBand(b)))
 ///     -> {"ok":true,"cmp":-1|0|1} | {"ok":false,"thrown":..}
 ///   {"op":"resolve","sdk":name,"dotnetRoot":p,"sdkVersion":v,"userProfileDir":p|null,
@@ -61,35 +60,39 @@ let private featureBandType () =
         .Load(manifestReaderName)
         .GetType("Microsoft.NET.Sdk.WorkloadManifestReader.SdkFeatureBand", true)
 
-let private featureBand (version: string) : obj =
-    Activator.CreateInstance(featureBandType (), [| box version |])
+/// The band of a version, or what its constructor threw. Only the constructor's
+/// throw is the resolver's verdict: a member this tool calls that the SDK's
+/// type lacks is the tool's error.
+let private featureBand (version: string) : Result<obj, string> =
+    let bandType = featureBandType ()
+
+    try
+        Ok(Activator.CreateInstance(bandType, [| box version |]))
+    with ex ->
+        Error(describe ex)
 
 let private call (target: obj) (name: string) (args: obj array) : obj =
     let types = args |> Array.map (fun a -> a.GetType())
-    target.GetType().GetMethod(name, types).Invoke(target, args)
+
+    match target.GetType().GetMethod(name, types) with
+    | null -> failwith $"%s{target.GetType().FullName} has no %s{name}"
+    | method -> method.Invoke(target, args)
 
 let private respondBand (root: JsonElement) : string =
-    let version = root.GetProperty("version").GetString()
-
-    try
-        let band = featureBand version
-
+    match featureBand (root.GetProperty("version").GetString()) with
+    | Ok band ->
         JsonSerializer.Serialize
             {| ok = true
-               band = string (call band "ToString" [||])
-               withoutPrerelease = string (call band "ToStringWithoutPrerelease" [||])
-               isPrerelease = band.GetType().GetProperty("IsPrerelease").GetValue(band) :?> bool |}
-    with ex ->
-        JsonSerializer.Serialize {| ok = false; thrown = describe ex |}
+               band = string (call band "ToString" [||]) |}
+    | Error thrown -> JsonSerializer.Serialize {| ok = false; thrown = thrown |}
 
 let private respondCompareBands (root: JsonElement) : string =
-    try
-        let a = featureBand (root.GetProperty("a").GetString())
-        let b = featureBand (root.GetProperty("b").GetString())
+    match featureBand (root.GetProperty("a").GetString()), featureBand (root.GetProperty("b").GetString()) with
+    | Ok a, Ok b ->
         let cmp = call a "CompareTo" [| b |] :?> int
         JsonSerializer.Serialize {| ok = true; cmp = sign cmp |}
-    with ex ->
-        JsonSerializer.Serialize {| ok = false; thrown = describe ex |}
+    | Error thrown, _
+    | _, Error thrown -> JsonSerializer.Serialize {| ok = false; thrown = thrown |}
 
 let private optionalString (root: JsonElement) (name: string) : string =
     match root.TryGetProperty name with

@@ -32,6 +32,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::global_json::{JsonValue, parse_json_string_map, parse_strict_json};
+use super::stock_set::{HostSdk, STOCK_SET_FILE, is_stock_set_folder, without_the_last_comma};
 use super::{
     FeatureBand, GlobalJsonWorkloads, ManifestVersion, ProcessArchitecture, WorkloadRoots,
     is_plain_release_version, is_plain_workload_set_version, is_safe_manifest_id,
@@ -94,6 +95,19 @@ pub(super) fn select(
     architecture: Option<ProcessArchitecture>,
     observer: &Observer,
 ) -> Result<Selection, SdkResolveError> {
+    // SDK 8 selects a set only where something opts in. That is not modelled, so
+    // it answers where nothing could: no `global.json` setting, no install state
+    // (which `workload_roots` has checked), and no set of its band.
+    if roots.host == HostSdk::Sdk8
+        && (*global_json != GlobalJsonWorkloads::Silent
+            || roots
+                .all()
+                .any(|root| observed::exists(observer, &sets_root(root, band))))
+    {
+        return Err(unsupported(format!(
+            "how SDK 8 selects a workload set of band {band} is not modelled"
+        )));
+    }
     let host_sets = load_sets(band, roots, observer)?;
     let baseline_band =
         FeatureBand::parse(BASELINE_WORKLOAD_SET_BAND).expect("the baseline band parses");
@@ -244,6 +258,13 @@ fn set_version_band(version: &str) -> Option<FeatureBand> {
     }
 }
 
+/// Where the sets of `band` under `root` live.
+fn sets_root(root: &Path, band: &FeatureBand) -> PathBuf {
+    root.join("sdk-manifests")
+        .join(band.to_string())
+        .join("workloadsets")
+}
+
 /// `GetAvailableWorkloadSets(band)`: every loadable set under
 /// `{root}/sdk-manifests/{band}/workloadsets` of each manifest root, the
 /// dotnet root's first and the user-local root's over them by version.
@@ -261,15 +282,16 @@ fn load_sets(
     let manifest_roots: Vec<&Path> = roots.manifest_roots().collect();
     let mut sets: Sets = Vec::new();
     for root in manifest_roots.into_iter().rev() {
-        let sets_root = root
-            .join("sdk-manifests")
-            .join(band.to_string())
-            .join("workloadsets");
+        let sets_root = sets_root(root, band);
+        let stock = roots.host != HostSdk::Other
+            && root == roots.dotnet_root
+            && band.to_string() == BASELINE_WORKLOAD_SET_BAND;
         if !observed::is_dir(observer, &sets_root) {
             continue;
         }
         for set_dir in read_dir_or_degrade(&sets_root, observer)? {
-            let (Some(entries), case_variant) = load_set(&set_dir.path, band, observer)? else {
+            let (Some(entries), case_variant) = load_set(&set_dir.path, band, stock, observer)?
+            else {
                 continue;
             };
             let Some(version) = set_dir.name.to_str().map(str::to_owned) else {
@@ -307,9 +329,13 @@ fn load_sets(
 /// file only a case-insensitive glob takes (macOS's, Windows's, not
 /// Linux's) is among them: one that must load either way, but whose
 /// contents count on some hosts only.
+///
+/// Where `stock`, SDK 8's own baseline set (`stock_set.rs`) loads with the comma
+/// after its last entry, where the folder holds nothing else.
 fn load_set(
     set_dir: &Path,
     band: &FeatureBand,
+    stock: bool,
     observer: &Observer,
 ) -> Result<(Option<Vec<SetEntry>>, bool), SdkResolveError> {
     let malformed = |path: &Path, why: &str| {
@@ -320,6 +346,12 @@ fn load_set(
     };
     let listing = observed::read_dir(observer, set_dir)
         .map_err(|err| unsupported(format!("cannot enumerate {}: {err}", set_dir.display())))?;
+    let stock = stock
+        && set_dir
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(is_stock_set_folder)
+        && matches!(listing.as_slice(), [Ok(only)] if only.name == STOCK_SET_FILE);
     let mut entries: Option<Vec<SetEntry>> = None;
     let mut case_variant = false;
     for entry in listing {
@@ -339,6 +371,10 @@ fn load_set(
         let Ok(text) = observed::read_to_string(observer, &path) else {
             return malformed(&path, "unreadable or not UTF-8");
         };
+        let text = stock
+            .then(|| without_the_last_comma(&text))
+            .flatten()
+            .unwrap_or(text);
         let Some(map) = parse_json_string_map(&text) else {
             return malformed(&path, "not a JSON object of strings");
         };

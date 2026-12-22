@@ -12,7 +12,8 @@
 //!
 //! [`load_manifests`] certifies a strict subset of what loads, and
 //! declines everything else: a document the strict JSON reader refuses (so
-//! comments, which the reference skips, decline too; trailing commas, which
+//! comments, which the reference skips, decline too, but for the one shape
+//! SDK 8's own have, where it is the host (`stock_set.rs`); trailing commas, which
 //! real manifests carry, are read as the reference reads them), an
 //! integer `version`, an id outside plain ASCII path components, a version
 //! outside the plain spellings, a kind outside the named ones. Within the
@@ -23,6 +24,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::global_json::{JsonValue, parse_strict_json, spans_fit_the_stream};
+use super::stock_set::{HostSdk, without_comment_lines};
 use super::{is_plain_release_version, unsupported};
 use crate::SdkResolveError;
 use crate::dotnet_io;
@@ -93,6 +95,7 @@ impl Pack {
 /// workload resolver certainly loads `manifests`.
 pub(super) fn load_manifests(
     manifests: &[Resolved<'_>],
+    host: HostSdk,
     observer: &Observer,
 ) -> Result<Vec<Pack>, SdkResolveError> {
     let mut all: Vec<(&Resolved<'_>, Facts)> = Vec::new();
@@ -107,7 +110,7 @@ pub(super) fn load_manifests(
         let Ok(text) = observed::read_to_string(observer, &path) else {
             return decline("unreadable or not UTF-8");
         };
-        let facts = match read_manifest(&text) {
+        let facts = match read_manifest(&text, host) {
             Ok(facts) => facts,
             Err(why) => return decline(why),
         };
@@ -443,11 +446,15 @@ fn string_map(
 
 /// `WorkloadManifestReader.ReadWorkloadManifest` over `text`, within the
 /// certified subset.
-fn read_manifest(text: &str) -> Result<Facts, &'static str> {
+fn read_manifest(text: &str, host: HostSdk) -> Result<Facts, &'static str> {
     if !spans_fit_the_stream(text) {
         return Err("a token the reader's buffer may not hold");
     }
-    let document = parse_strict_json(text, true).ok_or("not JSON the strict reader accepts")?;
+    let document = match host {
+        HostSdk::Sdk8 => parse_strict_json(&without_comment_lines(text), true),
+        HostSdk::Release10 | HostSdk::Other => parse_strict_json(text, true),
+    }
+    .ok_or("not JSON the strict reader accepts")?;
     let top = fields(
         &document,
         &[
@@ -657,7 +664,7 @@ mod tests {
 
     #[test]
     fn a_manifest_is_certified_only_within_the_reader_s_grammar() {
-        let loads = |text: &str| read_manifest(text).is_ok();
+        let loads = |text: &str| read_manifest(text, HostSdk::Release10).is_ok();
         assert!(loads(r#"{"version": "1.0.0"}"#));
         assert!(loads(r#"{"Version": "1.0.0", "data": [1, {"x": null}],}"#));
         assert!(loads(

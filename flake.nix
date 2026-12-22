@@ -233,7 +233,8 @@
         ];
 
         # A third dotnet root, never the default: `dotnet-sdk`'s SDKs plus
-        # SDK 8, exported as `BORZOI_DOTNET_ROOT_SDK8` for the compile-order
+        # SDK 8, exported as `BORZOI_DOTNET_ROOT_SDK8` for the workload locator
+        # differential (`workload_locator_diff`, #1134) and the compile-order
         # differentials, which hold the walk to the MSBuild of every SDK in it
         # (`fsproj_compile_order_generative_diff`, #1175). MSBuild's item
         # semantics move between releases, and the walk serves projects built
@@ -489,7 +490,7 @@
             # the corpus's own projects point their children at it (see
             # `dotnet-sdk-corpus` above).
             export BORZOI_DOTNET_ROOT_SDK11=${dotnet-sdk-corpus}/share/dotnet
-            # Likewise only for the compile-order differentials' oracles (see
+            # Likewise only for the workload and compile-order oracles (see
             # `dotnet-sdk-sdk8` above).
             export BORZOI_DOTNET_ROOT_SDK8=${dotnet-sdk-sdk8}/share/dotnet
             ${lib.optionalString (hostfxrGrading != null) ''
