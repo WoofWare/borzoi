@@ -322,11 +322,11 @@ dimensions! {
     }
     PropertyValue {
         Option = "option":
-            "A value shaped as a compiler option, in each spelling fsc reads one.",
+            "A value shaped as a compiler option, in each spelling fsc reads one and spellings it does not.",
         PaddedOption = "padded-option":
             "An option behind a space or a word, where a command line is split at spaces.",
         OptionAfterLineBreak = "option-after-line-break":
-            "An option behind a line break, written or escaped, where a response file is split at lines.",
+            "An option behind a line break, written or escaped, where a response file is split at lines, and behind breaks fsc does not split at.",
         ResponseFile = "response-file":
             "A value with a leading `@` names a response file to a command line.",
         QuotedArgument = "quoted-argument":
