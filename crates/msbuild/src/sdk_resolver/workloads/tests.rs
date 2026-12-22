@@ -585,6 +585,13 @@ fn baseline_workload_set_that_may_not_load_degrades() {
             &[("s.workloadset.json", "{\"w\": \"1.0.0\",,}")],
         ),
         ("10.0.400", &[("s.workloadset.json", "{,}")]),
+        // An id a later resolver refuses: no plain path component.
+        ("10.0.400", &[("s.workloadset.json", "{\".\": \"1.0.0\"}")]),
+        ("10.0.400", &[("s.workloadset.json", "{\"..\": \"1.0.0\"}")]),
+        (
+            "10.0.400",
+            &[("s.workloadset.json", "{\"\\u002e.\": \"1.0.0\",}")],
+        ),
         // Comments are refused outright: System.Text.Json ends a `//`
         // comment at a lone `\r`, so this one throws on `not-json` there.
         ("10.0.400", &[("s.workloadset.json", "{}//c\rnot-json")]),

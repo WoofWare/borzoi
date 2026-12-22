@@ -318,10 +318,12 @@ pub(super) enum Comments {
     Refused,
 }
 
-/// The first segment the SDK's `Utf8JsonStreamReader` reads of a file. A
+/// The bytes of a file the SDK's `Utf8JsonStreamReader` takes at a time. A
 /// document that fits is one `Utf8JsonReader`'s, to its end. It reads a longer
-/// one segment by segment, and never returns from one where a comment does not
-/// fit its segment.
+/// one segment by segment, and never returns from one where a comment, or a
+/// token with the blanks before it, does not fit a segment. So in a longer
+/// document [`parse_strict_json`] refuses a comment, and a token that ends half
+/// a segment or more after the last one did.
 const STREAM_SEGMENT_BYTES: usize = 4096;
 
 /// Parse a whole JSON document as `System.Text.Json` reads it with
@@ -329,17 +331,23 @@ const STREAM_SEGMENT_BYTES: usize = 4096;
 /// an array), or `None`.
 ///
 /// A `None` claims nothing, so this may be stricter than the reference but
-/// never more lenient: it refuses input after the value, and a form feed
-/// anywhere, which the parser would otherwise skip as whitespace while
-/// `System.Text.Json` throws on it. A leading UTF-8 BOM is skipped, as the
-/// readers that call this skip it.
+/// never more lenient: it refuses input after the value, a form feed anywhere,
+/// which the parser would otherwise skip as whitespace while
+/// `System.Text.Json` throws on it, and in a document longer than
+/// [`STREAM_SEGMENT_BYTES`] what that names. A leading UTF-8 BOM is skipped, as
+/// the readers that call this skip it.
 pub(super) fn parse_strict_json(text: &str, comments: Comments) -> Option<JsonValue> {
     if text.contains('\u{c}') {
         return None;
     }
     let mut parser = Parser::new(text);
     parser.trailing_commas = true;
-    parser.skip_comments = comments == Comments::Skipped && text.len() <= STREAM_SEGMENT_BYTES;
+    if text.len() <= STREAM_SEGMENT_BYTES {
+        parser.skip_comments = comments == Comments::Skipped;
+    } else {
+        // Half, since the blanks before a token may be measured apart from it.
+        parser.reach = STREAM_SEGMENT_BYTES / 2;
+    }
     parser.skip_ws().ok()?;
     let value = parser.parse_value().ok()?;
     parser.skip_ws().ok()?;
@@ -369,9 +377,9 @@ pub enum GlobalJsonWorkloads {
     Silent,
     /// A document the reader throws on (a non-object `sdk`, a non-string
     /// `workloadVersion` or `workloads-update-mode`, a comment between a
-    /// property's name and its colon), or one it may read as we do not (a
-    /// comment in a document over 4096 bytes, or a key outside ASCII, which
-    /// its ordinal-case-insensitive match may fold differently).
+    /// property's name and its colon), or one it may not read as we do (a
+    /// comment or a long token in a document over 4096 bytes, or a key outside
+    /// ASCII, which its ordinal-case-insensitive match may fold differently).
     Unmodelled,
 }
 
@@ -910,6 +918,11 @@ struct Parser<'s> {
     trailing_commas: bool,
     /// Whether [`Self::skip_ws`] skips comments too.
     skip_comments: bool,
+    /// Where [`Self::skip_ws`] was last called: the end of a token, or of the
+    /// blanks after one.
+    last_end: usize,
+    /// How far on from [`Self::last_end`] its next call may not come.
+    reach: usize,
 }
 
 impl<'s> Parser<'s> {
@@ -929,6 +942,8 @@ impl<'s> Parser<'s> {
             depth: 0,
             trailing_commas: false,
             skip_comments: false,
+            last_end: pos,
+            reach: usize::MAX,
         }
     }
 
@@ -950,8 +965,13 @@ impl<'s> Parser<'s> {
     }
 
     /// Skip whitespace, and the comments among it where this parser skips
-    /// comments.
+    /// comments. Every value, name and opening bracket is followed by a call,
+    /// which refuses one that ran past [`Self::reach`].
     fn skip_ws(&mut self) -> Result<(), GlobalJsonError> {
+        if self.pos - self.last_end >= self.reach {
+            return self.syntax("a token longer than we certify");
+        }
+        self.last_end = self.pos;
         self.skip_blank();
         while self.skip_comments && self.peek() == Some(b'/') {
             self.skip_comment()?;

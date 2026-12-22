@@ -60,6 +60,8 @@ use borzoi_msbuild::workloads::{
     WORKLOAD_MANIFEST_TARGETS_LOCATOR, WorkloadEnvironment, resolve_workload_locator,
 };
 use borzoi_msbuild::{SdkResolution, test_support};
+use borzoi_oracle_harness::hostile::value::Write;
+use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
 #[cfg(unix)]
 use borzoi_oracle_harness::odd_entry::{self, Odd};
 use borzoi_oracle_harness::workload_oracle::Oracle;
@@ -116,6 +118,16 @@ fn graded_sdks() -> Vec<PathBuf> {
             .is_some_and(|n| n.contains('-'))),
         "the corpus root must hold a prerelease SDK for this differential to grade one: {sdks:?}"
     );
+    // Where we decline a band's every host there is nothing to grade, and a
+    // sweep that draws hosts until we accept one would draw for ever.
+    for sdk in &sdks {
+        let host = Era::of(sdk).host();
+        assert!(
+            test_support::workload_accepts_host_version(&host),
+            "{}: we decline a host of version {host}",
+            sdk.display()
+        );
+    }
     sdks
 }
 
@@ -1466,46 +1478,58 @@ impl Commented {
     }
 }
 
-/// A layout in which the resolver reads one [`Commented`] document.
+/// A layout of one manifest, and a locator to ask about it.
 struct Planted {
     _dir: tempfile::TempDir,
     dotnet_root: PathBuf,
     host: String,
-    /// The locator whose answer the document decides: both read the
-    /// `global.json`, and only the auto-import one a flat manifest.
+    /// The locator whose answer what was planted decides: both read the
+    /// `global.json` and the workload sets, and only the auto-import one a
+    /// flat manifest.
     locator: &'static str,
     /// The `global.json`, and its text.
     global_json: Option<(PathBuf, String)>,
 }
 
 impl Planted {
-    fn new(document: Commented, era: Era, text: &str) -> Planted {
+    /// A flat manifest with its targets, whose directory the targets locator
+    /// answers with.
+    fn bare(era: Era) -> Planted {
         let dir = tempfile::TempDir::new().unwrap();
-        let root = host_fs::canonicalize(dir.path()).unwrap();
-        let dotnet_root = root.join("dotnet");
+        let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
         std::fs::create_dir_all(dotnet_root.join("sdk").join(era.host())).unwrap();
-        let (locator, manifest) = match document {
-            Commented::Manifest => (WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR, text),
-            Commented::GlobalJson => (WORKLOAD_MANIFEST_TARGETS_LOCATOR, r#"{"version": "1.0.0"}"#),
-        };
-        let id = dotnet_root
-            .join("sdk-manifests")
-            .join(era.host())
-            .join("contoso.one");
-        write(&id.join("WorkloadManifest.json"), manifest);
-        write(&id.join("WorkloadManifest.targets"), "<Project />");
-        let global_json = (document == Commented::GlobalJson).then(|| {
-            let path = root.join("global.json");
-            write(&path, text);
-            (path, text.to_owned())
-        });
-        Planted {
+        let planted = Planted {
             _dir: dir,
             dotnet_root,
             host: era.host(),
-            locator,
-            global_json,
+            locator: WORKLOAD_MANIFEST_TARGETS_LOCATOR,
+            global_json: None,
+        };
+        planted.write_manifest("WorkloadManifest.json", r#"{"version": "1.0.0"}"#);
+        planted.write_manifest("WorkloadManifest.targets", "<Project />");
+        planted
+    }
+
+    /// [`Self::bare`] with `text` as its `document`.
+    fn new(document: Commented, era: Era, text: &str) -> Planted {
+        let mut planted = Planted::bare(era);
+        match document {
+            Commented::Manifest => {
+                planted.write_manifest("WorkloadManifest.json", text);
+                planted.locator = WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR;
+            }
+            Commented::GlobalJson => {
+                let path = planted.dotnet_root.with_file_name("global.json");
+                write(&path, text);
+                planted.global_json = Some((path, text.to_owned()));
+            }
         }
+        planted
+    }
+
+    fn write_manifest(&self, file: &str, text: &str) {
+        let band = self.dotnet_root.join("sdk-manifests").join(&self.host);
+        write(&band.join("contoso.zero").join(file), text);
     }
 
     /// Our answer, or `None` where we decline. A `global.json` the host's
@@ -1611,40 +1635,83 @@ fn a_comment_is_read_where_the_resolver_reads_one() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// The resolver reads a file by segments of 4096 bytes, and never returns from
-/// one with a comment that does not fit its segment. So we read a comment in a
-/// document of one segment, to its last byte, and decline one in a longer
-/// document, about which the resolver is not asked. Without a comment the
-/// length decides nothing.
+/// The bytes of a file the resolver's stream reader takes at a time.
+const SEGMENT: usize = 4096;
+
+/// The resolver reads a manifest and a `global.json` by segments, and never
+/// returns from one where a token, or a comment, does not fit its segment. So
+/// in a document of one segment we read a comment, to the last byte, and any
+/// token; in a longer one we read neither a comment nor a token that runs, with
+/// the blanks before it, past half a segment, and the resolver, which might not
+/// return, is not asked about it. A longer document of short tokens is read.
 #[test]
-fn a_comment_is_read_in_a_document_of_one_segment() {
-    const SEGMENT: usize = 4096;
+fn a_document_is_read_by_the_resolver_s_segments() {
+    // What stands after a document's first member, and whether we read it.
+    let comment = |length: usize| format!("/*{}*/", " ".repeat(length - 4));
+    let blanks = |length: usize| " ".repeat(length);
+    let string = |length: usize| format!(", \"x\": \"{}\"", "x".repeat(length));
+    let short_tokens = |count: usize| ", \"x\"  : \"y\"".repeat(count);
     for sdk in graded_sdks() {
         let era = Era::of(&sdk);
         let mut oracle = Oracle::spawn_on(&sdk);
-        for (document, body) in [
-            (Commented::Manifest, "{\"version\": \"1.0.0\""),
-            (Commented::GlobalJson, "{\"sdk\": {}"),
+        for (document, open, close) in [
+            // `data` holds anything, and is skipped.
+            (
+                Commented::Manifest,
+                "{\"version\": \"1.0.0\", \"data\": {\"a\": 1",
+                "}}",
+            ),
+            (
+                Commented::GlobalJson,
+                "{\"sdk\": {}, \"a\": {\"a\": 1",
+                "}}",
+            ),
         ] {
-            // `filler` between the last value and the closing brace, padded
-            // with spaces after its first two bytes.
-            let of_length = |filler: &str, length: usize| {
-                let (open, close) = filler.split_at(2);
-                let padding = length - body.len() - filler.len() - 1;
-                format!("{body}{open}{}{close}}}", " ".repeat(padding))
-            };
-            for (filler, length, read) in [
-                ("/**/", SEGMENT, true),
-                ("/**/", SEGMENT + 1, false),
-                ("  /**/", SEGMENT + 1, false),
-                ("  ", SEGMENT + 1, true),
-                ("  ", 3 * SEGMENT, true),
+            let around = open.len() + close.len();
+            for (what, middle, read) in [
+                ("a comment to a segment", comment(SEGMENT - around), true),
+                ("a comment past it", comment(SEGMENT + 1 - around), false),
+                (
+                    "a short comment past it",
+                    blanks(SEGMENT / 4) + &comment(4) + &short_tokens(SEGMENT / 8),
+                    false,
+                ),
+                ("a long string in a segment", string(3000), true),
+                (
+                    "a string of a quarter segment past it",
+                    string(SEGMENT / 4) + &short_tokens(SEGMENT / 8),
+                    true,
+                ),
+                (
+                    "a string of over half a segment past it",
+                    string(SEGMENT / 2) + &short_tokens(SEGMENT / 8),
+                    false,
+                ),
+                ("a string of a segment", string(SEGMENT), false),
+                (
+                    "blanks of a quarter segment past it",
+                    blanks(SEGMENT / 4) + &short_tokens(SEGMENT / 8),
+                    true,
+                ),
+                (
+                    "blanks of a segment before a token",
+                    format!(",{}\"x\": 1", blanks(SEGMENT)),
+                    false,
+                ),
+                (
+                    "three segments of short tokens",
+                    short_tokens(SEGMENT / 4),
+                    true,
+                ),
             ] {
-                let text = of_length(filler, length);
-                assert_eq!(text.len(), length);
+                let text = format!("{open}{middle}{close}");
                 let planted = Planted::new(document, era, &text);
                 let ours = planted.ours();
-                let what = format!("{}: {document:?}, {filler:?}, {length}", sdk.display());
+                let what = format!(
+                    "{}: {document:?} of {} bytes, {what}",
+                    sdk.display(),
+                    text.len()
+                );
                 assert_eq!(ours.is_some(), read, "{what}");
                 if read {
                     assert_eq!(ours, planted.theirs(&mut oracle).ok(), "{what}");
@@ -1652,6 +1719,185 @@ fn a_comment_is_read_in_a_document_of_one_segment() {
             }
         }
     }
+}
+
+/// A document a locator reads, with one of its strings left open (`<>`), and
+/// the plain string that belongs there.
+const OPENINGS: &[(Document, &str, &str)] = &[
+    // With a trailing comma, as the set SDK 8.0.425 ships.
+    (Document::Set, r#"{"<>": "1.0.0/8.0.100",}"#, "contoso.one"),
+    (Document::Set, r#"{"contoso.one": "<>/8.0.100",}"#, "1.0.0"),
+    (Document::Set, r#"{"contoso.one": "1.0.0/<>",}"#, "8.0.100"),
+    // With a comment, as SDK 8's Aspire manifest.
+    (Document::Manifest, r#"{"version": "<>" /**/}"#, "1.0.0"),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "description": "<>" /**/}"#,
+        "d",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "depends-on": {"<>": "1.0.0" /**/}}"#,
+        "contoso.zero",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "depends-on": {"contoso.zero": "<>" /**/}}"#,
+        "1.0.0",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "workloads": {"<>": {"abstract": true /**/}}}"#,
+        "contoso",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "workloads": {"contoso": {"packs": ["<>" /**/]}}}"#,
+        "Contoso.Sdk",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "workloads": {"contoso": {"platforms": ["<>" /**/]}}}"#,
+        "any",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "workloads": {"contoso": {"description": "d", "kind": "<>" /**/}}}"#,
+        "dev",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "workloads": {"contoso": {"kind": "dev", "description": "<>" /**/}}}"#,
+        "d",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "packs": {"<>": {"version": "1.0.0", "kind": "sdk" /**/}}}"#,
+        "Contoso.Sdk",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "packs": {"Contoso.Sdk": {"version": "<>", "kind": "sdk" /**/}}}"#,
+        "1.0.0",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "packs": {"Contoso.Sdk": {"version": "1.0.0", "kind": "<>" /**/}}}"#,
+        "sdk",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "packs": {"Contoso.Sdk": {"version": "1.0.0", "kind": "sdk", "alias-to": {"<>": "Contoso.Alias" /**/}}}}"#,
+        "any",
+    ),
+    (
+        Document::Manifest,
+        r#"{"version": "1.0.0", "packs": {"Contoso.Sdk": {"version": "1.0.0", "kind": "sdk", "alias-to": {"any": "<>" /**/}}}}"#,
+        "Contoso.Alias",
+    ),
+    (Document::GlobalJson, r#"{"sdk": {}, "<>": 1 /**/}"#, "x"),
+    (Document::GlobalJson, r#"{"sdk": {"<>": 1 /**/}}"#, "x"),
+    (
+        Document::GlobalJson,
+        r#"{"sdk": {"workloads-update-mode": "<>" /**/}}"#,
+        "manifests",
+    ),
+];
+
+/// The documents of [`OPENINGS`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Document {
+    /// A set of the 8.0.100 baseline band, which the resolver loads and here
+    /// never selects.
+    Set,
+    Manifest,
+    GlobalJson,
+}
+
+/// Every hostile name (`hostile::name`) and value (`hostile::value`) as each
+/// string of [`OPENINGS`]: where the resolver throws we must decline, and
+/// where we answer it answers the same. The plain string we must read.
+#[test]
+fn a_document_s_strings_are_read_as_the_resolver_reads_them() {
+    let census = coverage::open(
+        "crates/msbuild/tests/all/workload_locator_diff.rs",
+        "workload_document_strings",
+        &[
+            (
+                Dimension::NonUtf8,
+                "a document is JSON text: no string in it spells bytes that are not UTF-8 \
+                 (`name::as_text`)",
+            ),
+            (
+                Dimension::OverwrittenLater,
+                "a document holds a string once: no later write puts its plain value back",
+            ),
+        ],
+    );
+    let mut failures = Vec::new();
+    for sdk in graded_sdks() {
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let (mut asked, mut read, mut threw) = (0, 0, 0);
+        for (document, text, plain) in OPENINGS {
+            let (stem, extension) = plain.split_at(plain.len() / 2);
+            let names = name::as_text(stem, extension)
+                .into_iter()
+                .map(|entry| (BTreeSet::from([entry.dimension]), entry.value));
+            let values = value::alphabet()
+                .entries()
+                .iter()
+                .filter(|entry| entry.value.write == Write::Final)
+                .map(|entry| (BTreeSet::from([entry.dimension]), entry.value.render(plain)));
+            let itself = (BTreeSet::new(), (*plain).to_owned());
+            for (hostile, string) in std::iter::once(itself).chain(names).chain(values) {
+                let string = json!(string).to_string();
+                let text = text.replace("<>", &string[1..string.len() - 1]);
+                let planted = match document {
+                    Document::Manifest => Planted::new(Commented::Manifest, Era::of(&sdk), &text),
+                    Document::GlobalJson => {
+                        Planted::new(Commented::GlobalJson, Era::of(&sdk), &text)
+                    }
+                    Document::Set => {
+                        let planted = Planted::bare(Era::of(&sdk));
+                        let set = planted
+                            .dotnet_root
+                            .join("sdk-manifests/8.0.100/workloadsets/8.0.100");
+                        write(&set.join("baseline.workloadset.json"), &text);
+                        planted
+                    }
+                };
+                let ours = planted.ours();
+                census.reached(&hostile, if ours.is_some() { "commit" } else { "decline" });
+                read += usize::from(ours.is_some());
+                // The resolver might never return from a longer one
+                // (`a_document_is_read_by_the_resolver_s_segments`).
+                if *document != Document::Set && text.len() > SEGMENT {
+                    assert_eq!(ours, None, "{document:?} of {} bytes", text.len());
+                    continue;
+                }
+                let theirs = planted.theirs(&mut oracle);
+                asked += 1;
+                threw += usize::from(theirs.is_err());
+                let wrong = ours.is_some() && ours != theirs.clone().ok();
+                let owed = hostile.is_empty() && ours.is_none();
+                if (wrong || owed) && failures.len() < 12 {
+                    failures.push(format!(
+                        "{}: {document:?} {text}: we answer {ours:?}, the resolver {theirs:?}",
+                        sdk.display()
+                    ));
+                }
+            }
+        }
+        println!(
+            "{}: we read {read} documents; the resolver was asked about {asked} and throws on {threw}",
+            sdk.display()
+        );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+    census.finish(
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
+         workload_locator_diff::a_document_s_strings",
+    );
 }
 
 /// A known list's spelling, which `File.ReadAllLines` reads line by line,
