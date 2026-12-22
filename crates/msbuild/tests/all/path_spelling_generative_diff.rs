@@ -567,8 +567,12 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
     // `dotnet msbuild` reads a `\` at another point than the in-process API,
     // so where one reaches a path MSBuild loads, what we commit must be the
     // command line's too.
-    if case.holds_backslash() && !committed.is_empty() && !outcome.msbuild_rejected {
+    // It may even load another project than the API, so what the API rejects it
+    // may evaluate. Where both fail there is nothing to grade; where it alone
+    // does, the failure may be the tool's own.
+    if case.holds_backslash() && !committed.is_empty() {
         match cli_properties(&spelt, &sdks) {
+            None if outcome.msbuild_rejected => {}
             None => outcome.findings.push(format!(
                 "dotnet msbuild rejects the project; we commit {committed:?}"
             )),
