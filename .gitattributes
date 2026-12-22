@@ -44,6 +44,7 @@ crates/cst/tests/manifests/decl_sequence_grid_streams.txt merge=borzoi-manifest
 crates/cst/tests/manifests/version_dependence_census.txt merge=borzoi-manifest
 crates/cst/tests/manifests/print_roundtrip_corpus.txt merge=borzoi-manifest
 crates/cst/tests/manifests/print_check_level_corpus.txt merge=borzoi-manifest
+crates/cst/tests/manifests/print_left_to_fcs.txt merge=borzoi-manifest
 crates/cst/tests/manifests/unclosed_begin_grid.txt merge=borzoi-manifest
 crates/cst/tests/manifests/leading_sign_grid.txt merge=borzoi-manifest
 crates/nuget/tests/manifests/hostile/settings.txt merge=borzoi-manifest

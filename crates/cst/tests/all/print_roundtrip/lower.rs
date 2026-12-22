@@ -524,7 +524,7 @@ fn module_body<V: Version>(is_rec: bool, decls: ModuleDecls<V>) -> L<ModuleBody<
 }
 
 /// What a declaration constructor's refusal declines.
-fn refused(r: DeclRefusal) -> Decline {
+pub fn refused(r: DeclRefusal) -> Decline {
     Decline(match r {
         DeclRefusal::DuplicateTypar(_) => "type: a type parameter twice",
         DeclRefusal::UnusedTypar(_) => "type: an abbreviation's unused type parameter",
