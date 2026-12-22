@@ -3005,15 +3005,11 @@ impl AssemblyEnv {
     /// not its prefix splits: a *type* has one encoding, so the only
     /// same-FQN threat is a dropped top-level type in the same namespace.
     /// (The prefix-split question,
-    /// [`Self::any_split_of_a_module_path_has_a_dropped_type`], exists because a
+    /// `Self::any_split_of_a_module_path_has_a_dropped_type`, exists because a
     /// **module** path is merged across encodings; and nested types are absent
     /// from `Self::types_by_namespace` altogether, so this read never returns
     /// one.)
-    pub(crate) fn lookup_type_if_certain(
-        &self,
-        namespace: &[String],
-        name: &str,
-    ) -> Option<EntityHandle> {
+    pub fn lookup_type_if_certain(&self, namespace: &[String], name: &str) -> Option<EntityHandle> {
         if self.namespace_has_dropped_type(namespace) {
             return None;
         }
