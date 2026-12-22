@@ -3,9 +3,11 @@
 //! `expand` and `project` ops, certain-implies-exact.
 //!
 //! The domain the property evaluator commits on is closed: on a Unix host, an
-//! argument that is one `$(…)` and decodes to an absolute path below the root,
-//! holding no `\`, no control character, no character above U+FFFF, no empty
-//! component but the last (one trailing slash) and no `.` or `..`. There the two split the path at its last slash. Every
+//! argument that is `$(Name)`, or one of the two calls on a `$(Name)`, and
+//! decodes to an absolute path below the root, holding no `\`, no control
+//! character, no character above U+FFFF, no empty component but the last (one
+//! trailing slash) and no `.` or `..`. There the two split the path at its last
+//! slash. Every
 //! such point must commit, to a value computed here independently, and
 //! MSBuild must give the same; every other point may decline, and any it
 //! commits on MSBuild must agree with.
@@ -89,11 +91,31 @@ const CALLS: &[(&str, Reference)] = &[
         "$([system.io.path]::getfilename($([System.IO.Path]::GetDirectoryName($(D)))))",
         |d| split(&split(d)?.0).map(|(_, name)| name),
     ),
-    // Outside the domain: quoted, beside other text, and an opener nothing
-    // closes, after which MSBuild expands nothing.
+    // Outside the domain: quoted, beside other text, an opener nothing closes
+    // (after which MSBuild expands nothing), and another function's result.
     ("$([System.IO.Path]::GetFileName('$(D)'))", |_| None),
     ("$([System.IO.Path]::GetFileName($(D)x))", |_| None),
     ("$([System.IO.Path]::GetFileName('/a/$(/$(D)'))", |_| None),
+    (
+        "$([System.IO.Path]::GetDirectoryName($([MSBuild]::EnsureTrailingSlash('/a/$($(D)'))))",
+        |_| None,
+    ),
+    (
+        "$([System.IO.Path]::GetDirectoryName($([MSBuild]::NormalizePath('/dir','\\sub','$(D)'))))",
+        |_| None,
+    ),
+    (
+        "$([System.IO.Path]::GetFileName($([MSBuild]::EnsureTrailingSlash($(D)))))",
+        |_| None,
+    ),
+    (
+        "$([System.IO.Path]::GetFileName($(D.TrimStart('x'))))",
+        |_| None,
+    ),
+    (
+        "$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName($([System.IO.Path]::GetDirectoryName($(D)))))))",
+        |_| None,
+    ),
     // A string member chained on the result.
     (
         "$([System.IO.Path]::GetFileName($(D)).TrimStart('\u{1f601}\u{1f200}'))",

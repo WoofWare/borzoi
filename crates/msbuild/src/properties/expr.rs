@@ -1033,12 +1033,7 @@ fn eval_static(
                 || member_name.eq_ignore_ascii_case("GetDirectoryName") =>
         {
             let [arg] = args else { return Err(Unsupported) };
-            // One `$(…)` and nothing else, as the packages write it: no quoted
-            // text around it, whose own expansion has gaps.
-            let lone = arg.strip_prefix("$(").is_some_and(|after| {
-                find_close(after).is_some_and(|close| after[close + 1..].is_empty())
-            });
-            if !lone {
+            if !is_path_operand(arg) {
                 return Err(Unsupported);
             }
             let s = eval_string_arg(arg, props, issues, depth)?;
@@ -1463,6 +1458,35 @@ fn version_lt(a: &[i64], b: &[i64]) -> bool {
         }
     }
     false
+}
+
+/// The one `$(…)` that `arg` is, parsed, or `None` for any other argument.
+fn lone_expression(arg: &str) -> Option<Expr<'_>> {
+    let after = arg.trim().strip_prefix("$(")?;
+    let close = find_close(after)?;
+    after[close + 1..]
+        .is_empty()
+        .then(|| parse(&after[..close]))?
+}
+
+/// Whether `arg` is an operand [`split_absolute_path`]'s two functions take:
+/// `$(Name)`, or one of the two calls on a `$(Name)`, as the packages write
+/// it. Any other expression declines, since the functions would read whatever
+/// it commits to as a path.
+fn is_path_operand(arg: &str) -> bool {
+    let is_property = |arg: &str| {
+        lone_expression(arg)
+            .is_some_and(|expr| matches!(expr.root, Root::Property(_)) && expr.links.is_empty())
+    };
+    is_property(arg)
+        || lone_expression(arg).is_some_and(|expr| {
+            expr.links.is_empty()
+                && matches!(expr.root, Root::Static { type_name, member }
+                    if type_name.eq_ignore_ascii_case("System.IO.Path")
+                        && (member.name.eq_ignore_ascii_case("GetFileName")
+                            || member.name.eq_ignore_ascii_case("GetDirectoryName"))
+                        && matches!(member.args.as_deref(), Some([inner]) if is_property(inner)))
+        })
 }
 
 /// `[System.IO.Path]::GetDirectoryName` and `GetFileName` of an absolute,
