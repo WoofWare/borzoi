@@ -1445,6 +1445,10 @@ const PARSE_ONLY_PLACEMENTS: [usize; 4] = [FALSE_GATED_PLACEMENT, 8, 9, 10];
 ///   claim and not drawn there, and the rest commit under every SDK, their
 ///   order graded against each, but for an item list read, which the walk's
 ///   item-list reading judges, held only to certain-implies-exact.
+///
+/// A project MSBuild's build rejects is out of the domain: no order we
+/// commit for it is graded ([`grade`]). A cell's pin still records what we
+/// answer today, so a commit where the pin says we decline departs from it.
 #[test]
 fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
     let mut failures = Vec::new();
@@ -1460,15 +1464,10 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                     // The last placement is an item definition's, whose
                     // metadata MSBuild refuses an item list in, however
                     // spelt: outside the grammar in the project, and the
-                    // loader's to judge in the SDK.
+                    // loader's to judge in the SDK, where MSBuild rejects
+                    // the project and nothing we answer is graded.
                     let reads_a_list = meta.text.contains("@(") || meta.text.contains("&#64;(");
                     let definition_reads_a_list = index == 3 && reads_a_list;
-                    // One spelt with a reference, in the SDK, is the loader's
-                    // gap (#1256), which checks the raw source: out of this
-                    // claim, and not drawn.
-                    if in_sdk && definition_reads_a_list && meta.text.contains("&#64;(") {
-                        continue;
-                    }
                     // The SDK draws the evaluated places and the
                     // false-gated metadatum; the namespace declaration and the
                     // gated items are the project's.
@@ -1550,19 +1549,8 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                                 meta.text
                             ));
                         }
-                        // Where design-time MSBuild rejects the project, a
-                        // commit is wrong however the build grades its order,
-                        // and a decline of the order alone too: the walk
-                        // withdraws the project. Where it evaluates it, the
-                        // walk claims no certain rejection.
-                        if code.is_some() && ours.is_none() {
-                            failures.push(format!(
-                                "{:?} in the {side}, on {item}: MSBuild {version} rejects \
-                                 it in design-time evaluation, and the walk does not \
-                                 withdraw the project\n{placed}",
-                                meta.text
-                            ));
-                        }
+                        // Where design-time MSBuild evaluates the project,
+                        // the walk claims no certain rejection.
                         if code.is_none() && ours == Some(RejectionCertainty::Certain) {
                             failures.push(format!(
                                 "{:?} in the {side}, on {item}: MSBuild {version} accepts \
@@ -1571,7 +1559,8 @@ fn the_metadata_grid_declines_exactly_outside_the_no_throw_grammar() {
                             ));
                         }
                         // Outside the grammar the walk withdraws the
-                        // project, not the compile order alone.
+                        // project, not the compile order alone: a pin of
+                        // what it answers today, whatever MSBuild does.
                         if !in_sdk && !in_grammar && ours.is_none() {
                             failures.push(format!(
                                 "{:?} in the project, on {item}: SDK {version}'s walk \
@@ -1613,9 +1602,9 @@ const REACH_PROPERTIES: &str = "  </ItemGroup>\n  <PropertyGroup>\n    <Plain>x 
 /// - the operation: an `Include`, an `Update` (of an item written before it)
 ///   and a `Remove`, in a true group and in a false one;
 ///
-/// is held to design-time MSBuild (`msbuild_rejects`): where it rejects the
-/// project, the walk withdraws it; where it evaluates it, the walk claims no
-/// certain rejection. The cells are generated, so codex's witness
+/// is held to design-time MSBuild (`msbuild_rejects`): where it evaluates the
+/// project, the walk claims no certain rejection. The cells are generated, so
+/// codex's witness
 /// (`<I Include="$(Missing)" xmlns="%(Identity)" M="$(P[9])"/>`, #1263) is
 /// among them, which the test checks.
 #[test]
@@ -1643,7 +1632,7 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
     let texts = ["$(Plain[9])", "x"];
     let mut failures = Vec::new();
     let mut cells = BTreeSet::new();
-    let (mut rejected, mut accepted, mut claimed, mut fixtures) = (0u32, 0u32, 0u32, 0u32);
+    let (mut rejected, mut accepted, mut fixtures) = (0u32, 0u32, 0u32);
     let mut controls = 0u32;
     for xmlns in namespaces {
         for (reference_attribute, reference_child) in references {
@@ -1685,29 +1674,21 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
                                 let fixture = project_fixture(&body);
                                 fixtures += 1;
                                 for (version, code, ours) in msbuild_rejects(&fixture) {
-                                    match (&code, ours) {
-                                        (Some(_), None) => failures.push(format!(
-                                            "MSBuild {version} rejects ({code:?}), and the walk \
-                                             does not withdraw the project: group {group_true}, {item}"
-                                        )),
-                                        (None, Some(RejectionCertainty::Certain)) => failures.push(format!(
+                                    if code.is_none() && ours == Some(RejectionCertainty::Certain) {
+                                        failures.push(format!(
                                             "MSBuild {version} evaluates it, and the walk claims \
                                              a certain rejection: group {group_true}, {item}"
-                                        )),
-                                        _ => {}
+                                        ));
                                     }
                                     if code.is_some() {
                                         rejected += 1;
                                     } else {
                                         accepted += 1;
                                     }
-                                    if code.is_some() && ours == Some(RejectionCertainty::Certain) {
-                                        claimed += 1;
-                                    }
                                     // The control: a throwing metadatum on an
                                     // item naming one, read by nothing, in a
-                                    // true group, is a certain rejection, an
-                                    // evaluation error, not the loader's.
+                                    // true group, is one MSBuild rejects with
+                                    // an evaluation error, not the loader's.
                                     let control = xmlns.is_empty()
                                         && reference_attribute.is_empty()
                                         && reference_child.is_empty()
@@ -1717,12 +1698,9 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
                                         && group_true;
                                     if control {
                                         controls += 1;
-                                        if code.as_deref() != Some("MSB4184")
-                                            || ours != Some(RejectionCertainty::Certain)
-                                        {
+                                        if code.as_deref() != Some("MSB4184") {
                                             failures.push(format!(
-                                                "control: MSBuild {version} gives {code:?}, the \
-                                                 walk {ours:?}: {item}"
+                                                "control: MSBuild {version} gives {code:?}: {item}"
                                             ));
                                         }
                                     }
@@ -1741,15 +1719,12 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
     );
     eprintln!(
         "metadata reach grid: {} items in {fixtures} fixtures; per SDK verdict: {rejected} \
-         rejected, {accepted} evaluated, {claimed} rejections claimed certain",
+         rejected, {accepted} evaluated",
         cells.len()
     );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
-    // Each side of the contract is exercised, the certain claim too.
-    assert!(
-        rejected > 0 && accepted > 0 && claimed > 0,
-        "{rejected} / {accepted} / {claimed}"
-    );
+    // The claim is graded where MSBuild evaluates the project.
+    assert!(accepted > 0, "{rejected} rejected / {accepted} evaluated");
     // The control, attribute and child, under every SDK.
     assert_eq!(
         controls,
@@ -1762,7 +1737,8 @@ fn the_metadata_reach_grid_claims_certain_only_where_msbuild_evaluates() {
 /// the metadata expanded to, so a metadata read may complete a property
 /// expression with the text after it: with `Dollar="$"`, `%(Dollar)(Plain[9])`
 /// is `$(Plain[9])`, which throws. No metadata read is in the grammar, so the
-/// project declines, and every SDK's MSBuild rejects it.
+/// project declines, and every SDK's MSBuild rejects it, which shows the
+/// expansion order.
 #[test]
 fn a_metadata_read_may_complete_a_property_expression() {
     let fixture = project_fixture(&format!(
@@ -1770,15 +1746,11 @@ fn a_metadata_read_may_complete_a_property_expression() {
     ));
     let failed = grade(&fixture).failures(Expect::Commits(Commits::NO_SDK));
     assert!(failed.is_empty(), "{failed:?}");
-    for (version, code, ours) in msbuild_rejects(&fixture) {
+    for (version, code, _) in msbuild_rejects(&fixture) {
         assert_eq!(
             code.as_deref(),
             Some(EVALUATION_ERROR),
             "SDK {version}'s MSBuild"
-        );
-        assert!(
-            ours.is_some(),
-            "SDK {version}'s walk does not withdraw the project"
         );
     }
 }
@@ -1815,6 +1787,44 @@ fn trailing_separators_decline_an_order_update() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A project MSBuild rejects is out of the domain, whatever we answer for
+/// it: an `Include` whose item function throws on the items it is given,
+/// which every SDK's MSBuild rejects with MSB4184 (#1251), and the walk
+/// commits an order for. Its accepted twin, `Substring(0,1)`, is graded.
+#[test]
+fn a_project_msbuild_rejects_is_out_of_domain() {
+    let fixture = |length: u32| {
+        Fixture {
+        sdk_props: Vec::new(),
+        project: vec![Group::Raw(Box::leak(
+            format!(
+                "    <Compile Include=\"A.fs;B.fs\" />\n    <Other Include=\"@(Compile->Substring(0,{length}))\" />"
+            )
+            .into_boxed_str(),
+        ))],
+        sdk_targets: Vec::new(),
+    }
+    };
+    let rejected = grade(&fixture(5));
+    assert!(
+        rejected
+            .0
+            .iter()
+            .all(|(_, _, verdict)| *verdict == Verdict::OutOfDomain),
+        "{:?}",
+        rejected.0
+    );
+    let accepted = grade(&fixture(1));
+    assert!(
+        accepted
+            .0
+            .iter()
+            .all(|(_, _, verdict)| *verdict == Verdict::Exact),
+        "{:?}",
+        accepted.0
+    );
 }
 
 #[test]

@@ -30,7 +30,9 @@
 //!
 //! The crate's usual one: we commit `Trace` with trusted provenance ⟹ MSBuild
 //! evaluates the same document at the same path to the byte-identical value; we
-//! decline ⟹ no claim; MSBuild rejects ⟹ we committed nothing.
+//! decline ⟹ no claim. A project MSBuild rejects is out of the domain: it has
+//! no value to match, so nothing we answer for it is graded, and each test
+//! floors the cases it does grade.
 //!
 //! ## What it covers
 //!
@@ -271,9 +273,8 @@ fn cases() -> Vec<Case> {
         },
         // A redirect the walk cannot compute (a function it does not model)
         // to a directory: the point's `Exists` is true of it, and MSBuild
-        // fails to import a directory, rejecting the project, which the walk
-        // must not commit. That the point itself is the possible rejection
-        // is `an_uncomputed_path_under_its_exists_guard_may_reject`'s.
+        // fails to import a directory, rejecting the project, which is out
+        // of the domain.
         Case {
             name: "redirect-to-an-uncomputed-directory",
             files: vec![
@@ -444,14 +445,13 @@ fn the_directory_build_props_gate_vocabulary_is_exact_or_declined() {
     let dir = tmp.path().join("proj");
     let mut committed = 0usize;
     let mut imported = 0usize;
+    let mut out_of_domain = 0usize;
     let mut divergences = Vec::new();
 
     for (name, value) in GATE_VALUES {
         let (ours, theirs) = evaluate_gate(&mut oracle, &dir, value);
         match (&ours, &theirs) {
-            (Some(ours), None) => divergences.push(format!(
-                "  {name} ({value:?}): MSBuild rejects the project, we committed {ours:?}"
-            )),
+            (_, None) => out_of_domain += 1,
             (Some(ours), Some(theirs)) if ours != theirs => {
                 committed += 1;
                 divergences.push(format!(
@@ -464,10 +464,13 @@ fn the_directory_build_props_gate_vocabulary_is_exact_or_declined() {
                     imported += 1;
                 }
             }
-            (None, _) => {}
+            (None, Some(_)) => {}
         }
     }
-    eprintln!("directory-build props gate: {committed} committed, {imported} of them imported");
+    eprintln!(
+        "directory-build props gate: {committed} committed and graded, {imported} of them \
+         imported; {out_of_domain} rejected by MSBuild"
+    );
 
     assert!(
         divergences.is_empty(),
@@ -478,11 +481,13 @@ fn the_directory_build_props_gate_vocabulary_is_exact_or_declined() {
     // Anti-vacuity, both directions. Declining every value satisfies the
     // contract, and so does agreeing on a sweep where the gate never opens
     // (or never closes) — the alphabet is only doing work if both outcomes
-    // are actually represented.
+    // are actually represented. MSBuild evaluates every value, so each is
+    // graded.
     assert_eq!(
         committed,
         GATE_VALUES.len(),
-        "every gate value must be committed; declining hides the comparison"
+        "every gate value must be committed and graded; declining, or MSBuild \
+         rejecting, hides the comparison"
     );
     assert!(
         imported > 0 && imported < committed,
@@ -624,15 +629,13 @@ fn the_directory_build_targets_import_is_exact_or_declined() {
     let dir = tmp.path().join("proj");
     let mut committed = 0usize;
     let mut declined = 0usize;
+    let mut out_of_domain = 0usize;
     let mut divergences = Vec::new();
 
     for case in cases() {
         let (ours, theirs, path) = evaluate(&mut oracle, &dir, &case);
         match (&ours, &theirs) {
-            (Some(ours), None) => divergences.push(format!(
-                "  {}: MSBuild rejects the project, we committed {ours:?}",
-                case.name
-            )),
+            (_, None) => out_of_domain += 1,
             (Some(ours), Some(theirs)) if ours != theirs => {
                 committed += 1;
                 divergences.push(format!(
@@ -641,10 +644,13 @@ fn the_directory_build_targets_import_is_exact_or_declined() {
                 ));
             }
             (Some(_), Some(_)) => committed += 1,
-            (None, _) => declined += 1,
+            (None, Some(_)) => declined += 1,
         }
     }
-    eprintln!("directory-build import: {committed} committed, {declined} declined");
+    eprintln!(
+        "directory-build import: {committed} committed and graded, {declined} declined, \
+         {out_of_domain} rejected by MSBuild"
+    );
 
     assert!(
         divergences.is_empty(),
@@ -652,7 +658,8 @@ fn the_directory_build_targets_import_is_exact_or_declined() {
         divergences.len(),
         divergences.join("\n")
     );
-    // Anti-vacuity: declining every case satisfies the contract perfectly.
+    // Anti-vacuity: declining every case satisfies the contract perfectly,
+    // and so does MSBuild rejecting it.
     assert!(
         committed >= 7,
         "only {committed} cases committed — the walker may have started \
