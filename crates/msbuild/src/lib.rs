@@ -1470,14 +1470,29 @@ pub enum ProjectReferencesUnknown<'a> {
     },
 }
 
+/// Why the walk does not commit to its Compile items
+/// ([`ParsedProject::compile_items`]): the causes it recorded. Either list,
+/// or both, may be empty: not every site that doubts the list records why.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CompileItemsUnknown<'a> {
+    /// The concrete events that doubted the list.
+    pub items: &'a [CompileItemUncertaintyCause],
+    /// The Compile items and groups whose `Condition` the walk could not
+    /// decide.
+    pub conditions: &'a [CompileConditionUncertainty],
+}
+
 /// The walk's own values for what [`ParsedProject`] publishes as verdicts,
 /// whether or not the build holds them: its best guess, for a consumer that
 /// serves one and says so.
 ///
 /// A consumer deciding anything on these reads the verdicts instead
-/// ([`ParsedProject::define_constants`], [`ParsedProject::project_references`]).
+/// ([`ParsedProject::compile_items`], [`ParsedProject::define_constants`],
+/// [`ParsedProject::project_references`]).
 #[derive(Debug, Clone, Copy)]
 pub struct BestGuess<'a> {
+    /// The Compile items the walk holds, in order.
+    pub compile_items: &'a [ResolvedItem],
     /// The `DefineConstants` list the walk holds.
     pub define_constants: &'a [String],
     /// The `<ProjectReference>` items the walk holds.
@@ -1504,6 +1519,25 @@ impl ParsedProject {
             Verdict::Unknown(&self.define_constants_uncertainties)
         } else {
             Verdict::Certain(&self.define_constants)
+        }
+    }
+
+    /// The Compile items (`Compile`, `CompileBefore` and `CompileAfter`) in
+    /// the order the walk evaluated them, when the walk commits to them;
+    /// otherwise the causes it recorded for not doing so
+    /// ([`CompileItemsUnknown`]).
+    ///
+    /// `Certain` is the set [`Self::items_uncertain`] documents as faithful:
+    /// no item the build lacks and none it has missing, target-time mutation
+    /// (generated sources) out of contract.
+    pub fn compile_items(&self) -> Verdict<&[ResolvedItem], CompileItemsUnknown<'_>> {
+        if self.items_uncertain {
+            Verdict::Unknown(CompileItemsUnknown {
+                items: &self.compile_item_uncertainties,
+                conditions: &self.compile_condition_uncertainties,
+            })
+        } else {
+            Verdict::Certain(&self.items)
         }
     }
 
@@ -1536,6 +1570,7 @@ impl ParsedProject {
     /// whether or not the build holds them ([`BestGuess`]).
     pub fn best_guess(&self) -> BestGuess<'_> {
         BestGuess {
+            compile_items: &self.items,
             define_constants: &self.define_constants,
             project_references: &self.project_references,
         }

@@ -52,6 +52,8 @@ fn evaluated(parsed: &ParsedProject) -> ProjectEvaluation<'_> {
 /// verdict, and which build the evaluation is served as.
 #[derive(Debug, Clone, Copy, Default)]
 struct Served<'a> {
+    /// The evaluator's Compile causes, when it doubts the Compile items.
+    compile: Option<CompileItemsUnknown<'a>>,
     defines: Option<&'a [DefineConstantsUncertaintyCause]>,
     /// The evaluator's reference verdict, when the test states one.
     references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
@@ -92,7 +94,33 @@ fn evaluated_as<'a>(parsed: &'a ParsedProject, served: Served<'a>) -> ProjectEva
     } else {
         ServedBuild::Inner { chosen_tfm: None }
     };
-    crate::workspace::served_evaluation_for_tests(parsed, served.defines, served.references, &build)
+    crate::workspace::served_evaluation_for_tests(
+        parsed,
+        served.compile,
+        served.defines,
+        served.references,
+        &build,
+    )
+}
+
+/// The evaluator's Compile verdict doubted for these causes.
+fn compile_doubt(items: &[CompileItemUncertaintyCause]) -> Option<CompileItemsUnknown<'_>> {
+    Some(CompileItemsUnknown {
+        items,
+        conditions: &[],
+    })
+}
+
+/// The served build of an evaluation whose Compile items the evaluator
+/// doubts for these causes.
+fn doubting(items: &[CompileItemUncertaintyCause]) -> Served<'_> {
+    Served {
+        compile: Some(CompileItemsUnknown {
+            items,
+            conditions: &[],
+        }),
+        ..Served::default()
+    }
 }
 
 fn compile_cause(kind: CompileItemUncertaintyCauseKind) -> CompileItemUncertaintyCause {
@@ -255,6 +283,10 @@ mod properties {
         Option<Vec<DefineConstantsUncertaintyCause>>,
         Option<Verdict<&'static [ResolvedItem], ProjectReferencesUnknown<'static>>>,
         ArbBuild,
+        Option<(
+            Vec<CompileItemUncertaintyCause>,
+            Vec<CompileConditionUncertainty>,
+        )>,
     );
 
     /// The served-build states `workspace::ServedBuild` can represent: an
@@ -269,6 +301,10 @@ mod properties {
 
     fn served(arb: &Arb) -> Served<'_> {
         Served {
+            compile: arb
+                .4
+                .as_ref()
+                .map(|(items, conditions)| CompileItemsUnknown { items, conditions }),
             defines: arb.1.as_deref(),
             references: arb.2,
             not_an_inner_build: arb.3 == ArbBuild::NotAnInnerBuild,
@@ -304,16 +340,15 @@ mod properties {
                     references,
                     build,
                 )| {
-                    let mut parsed = certain_project();
+                    let parsed = certain_project();
                     let origin = if imported {
                         DiagnosticOrigin::Imported
                     } else {
                         DiagnosticOrigin::Buffer
                     };
-                    // A discarded pass's Compile items are doubted where it is
-                    // discarded (`workspace::discarded_inner_build`).
-                    parsed.items_uncertain = items || build != ArbBuild::Inner;
-                    parsed.compile_item_uncertainties = compile_idx
+                    // A discarded pass's Compile items are doubted by the
+                    // served verdict, not by the evaluator.
+                    let compile_items: Vec<CompileItemUncertaintyCause> = compile_idx
                         .into_iter()
                         .map(|i| CompileItemUncertaintyCause {
                             kind: causes[i].clone(),
@@ -343,7 +378,7 @@ mod properties {
                             })
                         })
                         .collect();
-                    parsed.compile_condition_uncertainties = cond_kinds
+                    let compile_conditions: Vec<CompileConditionUncertainty> = cond_kinds
                         .into_iter()
                         .map(|undefined| CompileConditionUncertainty {
                             condition: "'$(Foo)' == 'x'".to_string(),
@@ -356,7 +391,13 @@ mod properties {
                             origin: origin.clone(),
                         })
                         .collect();
-                    (parsed, defines.then_some(define_causes), references, build)
+                    (
+                        parsed,
+                        defines.then_some(define_causes),
+                        references,
+                        build,
+                        items.then_some((compile_items, compile_conditions)),
+                    )
                 },
             )
     }
@@ -424,20 +465,17 @@ mod properties {
             // Compile items, the evaluator's defines, and a discarded pass.
             prop_assert_eq!(
                 evaluation_declines_project_fold(eval),
-                arb.0.items_uncertain || arb.1.is_some() || arb.3 != ArbBuild::Inner
+                arb.4.is_some() || arb.1.is_some() || arb.3 != ArbBuild::Inner
             );
         }
 
-        /// **No false alarm.** A project with none of the flags set says
-        /// nothing, however many causes the evaluator recorded — SDK-tolerated
-        /// causes are recorded without declining anything, and toasting them
-        /// would make the message noise.
+        /// **No false alarm.** A project whose served verdicts are all
+        /// certain says nothing — SDK-tolerated causes are recorded without
+        /// declining anything, and a `Certain` verdict carries none of them,
+        /// so toasting them would make the message noise.
         #[test]
         fn recorded_causes_without_a_raised_flag_stay_quiet(arb in arb_project()) {
-            // Certain defines and references carry no causes, so only the
-            // Compile axis's recorded causes are left to stay quiet about.
-            let mut parsed = arb.0;
-            parsed.items_uncertain = false;
+            let parsed = arb.0;
             prop_assert!(deferrals(evaluated(&parsed), FoldOutcome::Unknown).is_empty());
             prop_assert!(message_for(&parsed).is_none());
         }
@@ -548,29 +586,31 @@ fn a_fully_certain_project_says_nothing() {
 /// the project declined the fold and said nothing at all.
 #[test]
 fn the_census_shape_produces_an_actionable_message() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    parsed.compile_item_uncertainties = vec![compile_cause(
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> = vec![compile_cause(
         CompileItemUncertaintyCauseKind::Diagnostic(DiagnosticKind::UnsupportedCondition {
             condition: "Exists($([MSBuild]::GetPathOfFileAbove('Directory.Build.props')))"
                 .to_string(),
         }),
     )];
-    let message = message_for(&parsed).expect("a declined fold is reported");
+    let message =
+        message_for_as(&parsed, doubting(&parsed_causes)).expect("a declined fold is reported");
     assert!(message.contains("single-file analysis"), "{message}");
     assert!(message.contains("GetPathOfFileAbove"), "{message}");
 }
 
 #[test]
 fn duplicate_causes_are_reported_once() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
+    let parsed = certain_project();
     let kind = CompileItemUncertaintyCauseKind::Diagnostic(DiagnosticKind::UndefinedProperty {
         name: "Foo".to_string(),
     });
-    parsed.compile_item_uncertainties =
+    let parsed_causes: Vec<CompileItemUncertaintyCause> =
         vec![compile_cause(kind.clone()), compile_cause(kind.clone())];
-    let ds = deferrals(evaluated(&parsed), FoldOutcome::Unknown);
+    let ds = deferrals(
+        evaluated_as(&parsed, doubting(&parsed_causes)),
+        FoldOutcome::Unknown,
+    );
     assert_eq!(ds[0].causes().recorded().len(), 1, "{:?}", ds[0].causes());
 }
 
@@ -578,9 +618,8 @@ fn duplicate_causes_are_reported_once() {
 /// complete list, which is the same failure mode as no message at all.
 #[test]
 fn the_cause_cap_states_its_residual() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    parsed.compile_item_uncertainties = (0..MAX_RENDERED_CAUSES + 4)
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> = (0..MAX_RENDERED_CAUSES + 4)
         .map(|i| {
             compile_cause(CompileItemUncertaintyCauseKind::Diagnostic(
                 DiagnosticKind::UndefinedProperty {
@@ -589,7 +628,8 @@ fn the_cause_cap_states_its_residual() {
             ))
         })
         .collect();
-    let message = message_for(&parsed).expect("a declined fold is reported");
+    let message =
+        message_for_as(&parsed, doubting(&parsed_causes)).expect("a declined fold is reported");
     assert!(message.contains("(and 4 more)"), "{message}");
     assert!(message.contains("Prop0"), "{message}");
     assert!(
@@ -600,16 +640,16 @@ fn the_cause_cap_states_its_residual() {
 
 #[test]
 fn an_imported_cause_says_so() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    parsed.compile_item_uncertainties = vec![CompileItemUncertaintyCause {
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> = vec![CompileItemUncertaintyCause {
         kind: CompileItemUncertaintyCauseKind::Diagnostic(DiagnosticKind::UndefinedProperty {
             name: "Foo".to_string(),
         }),
         span: 0..1,
         origin: DiagnosticOrigin::Imported,
     }];
-    let message = message_for(&parsed).expect("a declined fold is reported");
+    let message =
+        message_for_as(&parsed, doubting(&parsed_causes)).expect("a declined fold is reported");
     assert!(message.contains("in an imported file"), "{message}");
 }
 
@@ -686,8 +726,8 @@ fn a_causeless_reference_deferral_states_the_absence() {
 /// the Compile axis recorded, and saying so beats stating an absence.
 #[test]
 fn a_structural_reference_deferral_borrows_the_compile_cause() {
-    let mut parsed = certain_project();
-    parsed.compile_item_uncertainties = vec![
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> = vec![
         compile_cause(CompileItemUncertaintyCauseKind::Diagnostic(
             DiagnosticKind::ImportFailed {
                 path: PathBuf::from("/w/missing.props"),
@@ -706,6 +746,7 @@ fn a_structural_reference_deferral_borrows_the_compile_cause() {
         evaluated_as(
             &parsed,
             Served {
+                compile: compile_doubt(&parsed_causes),
                 references: UNCERTAIN,
                 ..Served::default()
             },
@@ -722,9 +763,8 @@ fn a_structural_reference_deferral_borrows_the_compile_cause() {
 
 #[test]
 fn both_capabilities_are_reported_together() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    parsed.compile_item_uncertainties =
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::ImportProjectUnresolved {
                 project: "$(Nope)/a.props".to_string(),
@@ -733,6 +773,7 @@ fn both_capabilities_are_reported_together() {
     let message = message_for_as(
         &parsed,
         Served {
+            compile: compile_doubt(&parsed_causes),
             references: UNCERTAIN,
             ..Served::default()
         },
@@ -750,12 +791,11 @@ fn both_capabilities_are_reported_together() {
 /// than the stated absence it displaced.
 #[test]
 fn a_compile_only_choose_is_not_blamed_for_dropped_edges() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
+    let parsed = certain_project();
     // Both axes doubted, but by *independent* causes: the `<Choose>` explains
     // the Compile set only, and whatever doubted the references recorded
     // nothing.
-    parsed.compile_item_uncertainties =
+    let parsed_causes: Vec<CompileItemUncertaintyCause> =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::UnsupportedChoose,
         ))];
@@ -763,6 +803,7 @@ fn a_compile_only_choose_is_not_blamed_for_dropped_edges() {
         evaluated_as(
             &parsed,
             Served {
+                compile: compile_doubt(&parsed_causes),
                 references: UNCERTAIN,
                 ..Served::default()
             },
@@ -953,14 +994,13 @@ fn a_fold_stage_refusal_is_reported_with_its_own_reason() {
 /// would bury the actual cause under a restatement.
 #[test]
 fn the_evaluation_caused_fold_refusal_does_not_double_report() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    parsed.compile_item_uncertainties =
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::UnsupportedChoose,
         ))];
     let ds = deferrals(
-        evaluated(&parsed),
+        evaluated_as(&parsed, doubting(&parsed_causes)),
         FoldOutcome::Refused(&FoldRefusal::ProjectEvaluation),
     );
     assert_eq!(ds.len(), 1, "{ds:?}");
@@ -1008,13 +1048,12 @@ fn an_unknown_fold_makes_no_claim_about_a_clean_project() {
 /// always reported. Only the *silence* is untrustworthy.
 #[test]
 fn an_unknown_fold_still_reports_what_the_evaluation_declines() {
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    parsed.compile_item_uncertainties =
+    let parsed = certain_project();
+    let parsed_causes: Vec<CompileItemUncertaintyCause> =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::UnsupportedChoose,
         ))];
-    let eval = evaluated(&parsed);
+    let eval = evaluated_as(&parsed, doubting(&parsed_causes));
     assert!(
         fold_verdict_known(eval, FoldOutcome::Unknown),
         "an evaluation-level decline needs no fold to be certain of"
@@ -1105,13 +1144,15 @@ fn an_unknown_fold_carries_the_previous_verdict_forward() {
 /// reported".
 #[test]
 fn an_evaluation_recovery_clears_its_record_under_an_unknown_fold() {
-    let mut broken = certain_project();
-    broken.items_uncertain = true;
-    broken.compile_item_uncertainties =
+    let broken = certain_project();
+    let broken_causes: Vec<CompileItemUncertaintyCause> =
         vec![compile_cause(CompileItemUncertaintyCauseKind::Structural(
             StructuralCompileItemUncertainty::UnsupportedChoose,
         ))];
-    let previously = deferrals(evaluated(&broken), FoldOutcome::Unknown);
+    let previously = deferrals(
+        evaluated_as(&broken, doubting(&broken_causes)),
+        FoldOutcome::Unknown,
+    );
     assert_eq!(previously.len(), 1);
 
     // The project is fixed; nothing has folded the fixed version yet.
@@ -1166,13 +1207,16 @@ fn the_outer_dispatch_build_states_its_reason() {
 /// here over the generated project space, not by inspection.
 #[test]
 fn the_fold_gate_agrees_with_the_deferral_it_gates() {
-    let mut parsed = certain_project();
+    let parsed = certain_project();
     for items in [false, true] {
         for defines in [false, true] {
-            parsed.items_uncertain = items;
             let eval = evaluated_as(
                 &parsed,
                 Served {
+                    compile: items.then_some(CompileItemsUnknown {
+                        items: &[],
+                        conditions: &[],
+                    }),
                     defines: defines.then_some(&[]),
                     ..Served::default()
                 },
@@ -1189,18 +1233,15 @@ fn the_fold_gate_agrees_with_the_deferral_it_gates() {
     assert!(evaluation_declines_project_fold(ProjectEvaluation::Failed));
 }
 
-/// `workspace::discarded_inner_build` raises the fold's flags with *no*
+/// A discarded inner build's served verdicts doubt the fold's inputs with *no*
 /// evaluator cause, so without the outer-build reason the fold clause would say
 /// "no specific cause was recorded" about a reason we know exactly — while the
 /// reference clause, from the same evaluation, stated it.
 #[test]
 fn a_discarded_inner_build_explains_its_fold_decline_too() {
-    // Exactly what `discarded_inner_build` serves for a pass-2 override: the
-    // Compile axis's flag up with no cause, and the defines and references
-    // withheld by the served-build facts, with no evaluator cause.
-    let mut parsed = certain_project();
-    parsed.items_uncertain = true;
-    assert!(parsed.compile_item_uncertainties.is_empty());
+    // Exactly what a pass-2 override serves: the Compile items, defines and
+    // references withheld by the served-build facts, with no evaluator cause.
+    let parsed = certain_project();
 
     let served = Served {
         not_an_inner_build: true,
@@ -1526,7 +1567,8 @@ fn the_incomplete_verdict_and_the_reported_capability_are_one_fact() {
 /// pass of a document that may overwrite its `TargetFramework`). Over every
 /// point of it, each decision read from the verdicts is the one the raw flags
 /// gave before the verdicts existed, where a discarded pass raised both
-/// `*_uncertain` flags and the Compile items' (`discarded_inner_build`), and
+/// `*_uncertain` flags and the Compile items' (by setting `items_uncertain` on
+/// a copy of the evaluation), and
 /// `not_an_inner_build` dropped the reference edges.
 #[test]
 fn served_verdicts_decide_as_the_flags_did() {
@@ -1537,8 +1579,6 @@ fn served_verdicts_decide_as_the_flags_did() {
         Uncertain,
     }
     let parsed = certain_project();
-    let mut discarded_parsed = certain_project();
-    discarded_parsed.items_uncertain = true;
     let items = vec![reference(borzoi_msbuild::ItemMetadataValue::ABSENT, false)];
     let cause = [DefineConstantsUncertaintyCause {
         kind: DefineConstantsUncertaintyCauseKind::Diagnostic(
@@ -1549,16 +1589,18 @@ fn served_verdicts_decide_as_the_flags_did() {
         span: 0..1,
         origin: DiagnosticOrigin::Buffer,
     }];
+    let compile_cause = [compile_cause(CompileItemUncertaintyCauseKind::Diagnostic(
+        DiagnosticKind::UnsupportedCondition {
+            condition: "y".to_string(),
+        },
+    ))];
     let mut points = 0;
-    for defines_doubted in [false, true] {
+    for (compile_doubted, defines_doubted) in
+        [(false, false), (false, true), (true, false), (true, true)]
+    {
         for refs in [Refs::Certain, Refs::Incomplete, Refs::Uncertain] {
             for (discarded, not_an_inner_build) in [(false, false), (true, false), (true, true)] {
                 points += 1;
-                let parsed = if discarded {
-                    &discarded_parsed
-                } else {
-                    &parsed
-                };
                 let references = match refs {
                     Refs::Certain => certain(&items),
                     Refs::Incomplete => {
@@ -1569,8 +1611,12 @@ fn served_verdicts_decide_as_the_flags_did() {
                     Refs::Uncertain => UNCERTAIN,
                 };
                 let eval = evaluated_as(
-                    parsed,
+                    &parsed,
                     Served {
+                        compile: compile_doubted.then_some(CompileItemsUnknown {
+                            items: &compile_cause,
+                            conditions: &[],
+                        }),
                         defines: defines_doubted.then_some(&cause[..]),
                         references,
                         not_an_inner_build,
@@ -1578,10 +1624,12 @@ fn served_verdicts_decide_as_the_flags_did() {
                     },
                 );
                 let case = format!(
-                    "defines doubted {defines_doubted}, references {refs:?}, discarded \
+                    "compile doubted {compile_doubted}, defines doubted {defines_doubted}, references {refs:?}, discarded \
                      {discarded}, not an inner build {not_an_inner_build}"
                 );
-                // The flags as they stood: a discarded pass raised both.
+                // The flags as they stood: a discarded pass raised all three
+                // (the Compile items' on a copy of the evaluation).
+                let items_uncertain = compile_doubted || discarded;
                 let references_uncertain = refs == Refs::Uncertain || discarded;
                 let defines_uncertain = defines_doubted || discarded;
                 let drops = references_uncertain || not_an_inner_build;
@@ -1595,12 +1643,20 @@ fn served_verdicts_decide_as_the_flags_did() {
                 );
                 assert_eq!(
                     evaluation_declines_project_fold(eval),
-                    parsed.items_uncertain || defines_uncertain,
+                    items_uncertain || defines_uncertain,
                     "{case}"
                 );
-                let ProjectEvaluation::Evaluated { defines, .. } = eval else {
+                let ProjectEvaluation::Evaluated {
+                    compile, defines, ..
+                } = eval
+                else {
                     unreachable!("served as `Evaluated`")
                 };
+                assert_eq!(
+                    matches!(compile, Verdict::Unknown(_)),
+                    items_uncertain,
+                    "{case}"
+                );
                 assert_eq!(
                     matches!(defines, Verdict::Unknown(_)),
                     defines_uncertain,
@@ -1609,5 +1665,5 @@ fn served_verdicts_decide_as_the_flags_did() {
             }
         }
     }
-    assert_eq!(points, 2 * 3 * 3, "every point of the closed input");
+    assert_eq!(points, 2 * 2 * 3 * 3, "every point of the closed input");
 }

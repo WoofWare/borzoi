@@ -48,6 +48,8 @@
 //! cannot overtake the report it invalidates.
 
 use crate::observed::Unobserved;
+use crate::project_deferral::ProjectEvaluation;
+use borzoi_verdict::Verdict;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -313,8 +315,8 @@ fn diagnose(
 /// the same platform-aware key the report dedup uses, so case-variant
 /// spellings of one physical file share a single owner — to the project it was
 /// read out of, for the linked-file symbol refinement
-/// (`Workspace::symbols_for_linked`). Only a project whose `<Compile>` list is
-/// trustworthy (`!items_uncertain`) is recorded — an uncertain list may retain
+/// (`Workspace::symbols_for_linked`). Only a project whose served `<Compile>`
+/// list is trustworthy ([`compile_listing`]) is recorded — an uncertain list may retain
 /// an item MSBuild would have removed, so it proves nothing about ownership
 /// (the same gate `Workspace::membership` applies; the consumer re-checks, so
 /// this is a filter, not the soundness boundary). When several such projects
@@ -328,10 +330,9 @@ fn enumerate_project(
     linking: &mut HashMap<PathKey, PathBuf>,
 ) {
     files.push(lexically_normalize(project));
-    if let Some(parsed) = state.workspace.project(project) {
-        let trustworthy = !parsed.items_uncertain;
-        for item in &parsed.items {
-            let file = lexically_normalize(&item.include);
+    if let Some((items, trustworthy)) = compile_listing(state, project) {
+        for item in items {
+            let file = lexically_normalize(&item);
             if trustworthy {
                 linking
                     .entry(path_dedup_key(&file))
@@ -339,6 +340,39 @@ fn enumerate_project(
             }
             files.push(file);
         }
+    }
+}
+
+/// The Compile items `project` lists, and whether they are the served
+/// build's (its Compile verdict is `Certain`); `None` when it did not
+/// evaluate. An uncertain list is still listed, so each of its files is
+/// diagnosed on its own; only a certain one says which project owns a file.
+fn compile_listing(state: &mut State, project: &Path) -> Option<(Vec<PathBuf>, bool)> {
+    match state.workspace.project_evaluation(project) {
+        ProjectEvaluation::Evaluated {
+            compile: Verdict::Certain(items),
+            ..
+        } => Some((
+            items.iter().map(|item| item.include.clone()).collect(),
+            true,
+        )),
+        ProjectEvaluation::Evaluated {
+            parsed,
+            compile: Verdict::Unknown(_),
+            ..
+        } => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "an uncertain project's files are still each diagnosed on their own; \
+                          the list is not taken as the build's, so it owns none of them"
+            )]
+            let guess = parsed.best_guess().compile_items;
+            Some((
+                guess.iter().map(|item| item.include.clone()).collect(),
+                false,
+            ))
+        }
+        ProjectEvaluation::Failed => None,
     }
 }
 
@@ -992,10 +1026,9 @@ mod tests {
             let mut linking: HashMap<PathKey, PathBuf> = HashMap::new();
             for proj in projects {
                 files.push(lexically_normalize(proj));
-                if let Some(parsed) = state.workspace.project(proj) {
-                    let trustworthy = !parsed.items_uncertain;
-                    for item in &parsed.items {
-                        let file = lexically_normalize(&item.include);
+                if let Some((items, trustworthy)) = compile_listing(state, proj) {
+                    for item in items {
+                        let file = lexically_normalize(&item);
                         if trustworthy {
                             linking
                                 .entry(path_dedup_key(&file))

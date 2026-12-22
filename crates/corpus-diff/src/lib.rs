@@ -30,8 +30,8 @@ use borzoi::semantic::{ProjectParses, SemanticState};
 use borzoi::workspace::Workspace;
 use borzoi_msbuild::{
     CompileConditionReason, CompileItemUncertaintyCause, CompileItemUncertaintyCauseKind,
-    Diagnostic, DiagnosticKind, DiagnosticOrigin, ImportFailReason, ParsedProject, SdkVersion,
-    StructuralCompileItemUncertainty, VersionSpec,
+    CompileItemsUnknown, Diagnostic, DiagnosticKind, DiagnosticOrigin, ImportFailReason,
+    ParsedProject, SdkVersion, StructuralCompileItemUncertainty, VersionSpec,
 };
 use borzoi_sema::test_support::binder_completeness::{
     OracleBinder, OracleBinderClass, UnmodelledBinder, unmodelled_binders,
@@ -303,11 +303,24 @@ pub fn load_lsp_project_with_options(
         .project(project)
         .cloned()
         .ok_or(LoadSkip::ProjectEvaluationFailed)?;
-    if parsed.items_uncertain {
-        return Err(LoadSkip::ItemsUncertain {
-            details: items_uncertainty_details(&parsed),
-        });
-    }
+    // The served build's Compile items, as the LSP takes them: the evaluator's
+    // verdict with the served-build facts folded in, never the evaluator's
+    // own (which knows nothing of a discarded inner build).
+    let compile_files = match workspace.project_evaluation(project) {
+        ProjectEvaluation::Evaluated {
+            compile: Verdict::Certain(items),
+            ..
+        } => items.len(),
+        ProjectEvaluation::Evaluated {
+            compile: Verdict::Unknown(unknown),
+            ..
+        } => {
+            return Err(LoadSkip::ItemsUncertain {
+                details: items_uncertainty_details(&parsed, unknown.recorded()),
+            });
+        }
+        ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
+    };
     // The served build's defines, as the LSP takes them: the evaluator's
     // verdict with the served-build facts folded in.
     let define_constants = match workspace.project_evaluation(project) {
@@ -326,10 +339,10 @@ pub fn load_lsp_project_with_options(
         ProjectEvaluation::Failed => return Err(LoadSkip::ProjectEvaluationFailed),
     };
     if let Some(max_files) = options.limits.max_files
-        && parsed.items.len() > max_files.get()
+        && compile_files > max_files.get()
     {
         return Err(LoadSkip::TooManyFiles {
-            files: parsed.items.len(),
+            files: compile_files,
             max_files,
         });
     }
@@ -447,15 +460,20 @@ fn fcs_extra_refs(
     Ok((refs, status))
 }
 
-fn items_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
-    let causes = parsed
-        .compile_item_uncertainties
+/// What to report of a project whose Compile items are skipped: the causes
+/// the evaluator recorded (`recorded`), else its diagnostics.
+fn items_uncertainty_details(
+    parsed: &ParsedProject,
+    recorded: CompileItemsUnknown<'_>,
+) -> LoadUncertaintyDetails {
+    let causes = recorded
+        .items
         .iter()
         .take(3)
         .map(render_compile_item_uncertainty_cause)
         .collect::<Vec<_>>();
-    let compile_conditions = parsed
-        .compile_condition_uncertainties
+    let compile_conditions = recorded
+        .conditions
         .iter()
         .take(3)
         .map(render_compile_condition_uncertainty)
@@ -479,12 +497,9 @@ fn items_uncertainty_details(parsed: &ParsedProject) -> LoadUncertaintyDetails {
         .take(3)
         .map(|diag| render_msbuild_diagnostic(diag))
         .collect();
-    let omitted_details = parsed.compile_item_uncertainties.len().saturating_sub(3)
+    let omitted_details = recorded.items.len().saturating_sub(3)
         + diagnostics_source.len().saturating_sub(3)
-        + parsed
-            .compile_condition_uncertainties
-            .len()
-            .saturating_sub(3);
+        + recorded.conditions.len().saturating_sub(3);
     LoadUncertaintyDetails {
         causes,
         compile_conditions,
