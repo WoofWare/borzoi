@@ -1979,14 +1979,14 @@ struct SpanTrace {
 /// when the handler has returned; every other span gets 1.
 const REQUEST_SPAN_ID: u64 = 2;
 
-/// A subscriber that sends a notification the server ignores as the `at`th
-/// span the request's first run begins inside its handler does, and records
-/// which units begin before the stopped step ends.
+/// A subscriber that sends notifications, one of which stops a run, as the
+/// `at`th span the request's first run begins inside its handler does, and
+/// records which units begin before the stopped step ends.
 struct StopAtSpan {
     at: Option<usize>,
-    /// What is sent: a notification the server ignores, unless a test asks
-    /// for another (a cancellation of the request).
-    sends: Message,
+    /// What is sent, in order: one that changes nothing ([`harmless`]),
+    /// unless a test asks for others (a cancellation of the request).
+    sends: Vec<Message>,
     input: borzoi::inbox::InboxSender,
     trace: Arc<Mutex<SpanTrace>>,
 }
@@ -2023,7 +2023,9 @@ impl tracing::Subscriber for StopAtSpan {
             trace.points.push(name);
             if self.at == Some(index) {
                 trace.sent_at = Some(index);
-                self.input.send(self.sends.clone()).unwrap();
+                for message in &self.sends {
+                    self.input.send(message.clone()).unwrap();
+                }
             }
         }
         if unit {
@@ -2054,9 +2056,24 @@ impl tracing::Subscriber for StopAtSpan {
     }
 }
 
-/// A notification the server ignores.
+/// A notification that stops a running request and changes nothing: a
+/// `didChange` with no content change, which the loop applies as nothing
+/// ([`borzoi::inbox`] stops a run for a text sync by its method alone).
+fn harmless() -> Message {
+    notification(
+        "textDocument/didChange",
+        json!({
+            "textDocument": { "uri": "file:///borzoi-test/Harmless.fs", "version": 1 },
+            "contentChanges": [],
+        }),
+    )
+}
+
+/// A notification whose method the server ignores: it stops no run, and the
+/// loop handles it in a step of its own, whose end sends the client what it
+/// is owed.
 fn ignored() -> Message {
-    notification("$/borzoi-test/ignored", Value::Null)
+    notification("$/borzoi-test/ignored", json!({}))
 }
 
 /// A cancellation of the request `id`.
@@ -2321,7 +2338,7 @@ fn run_latency_case(
     let trace = Arc::new(Mutex::new(SpanTrace::default()));
     let subscriber = StopAtSpan {
         at,
-        sends: ignored(),
+        sends: vec![harmless()],
         input: session.input.clone(),
         trace: Arc::clone(&trace),
     };
@@ -2731,6 +2748,63 @@ fn a_request_cancelled_while_its_shared_run_runs_is_refused_alone() {
     });
 }
 
+/// A notification that changes nothing the loop reads, sent while a request
+/// runs, does not stop it: a cancellation of a request that is not running
+/// (`other`, never sent), and a `didSave`, which the server ignores. The
+/// request runs once and answers as a fresh ask does.
+#[test]
+fn a_notification_that_changes_nothing_does_not_stop_a_running_request() {
+    on_server_stack(|| {
+        let world = World::new();
+        let a = world.uri(Doc::Src(Src::A));
+        let c = world.uri(Doc::Src(Src::C));
+        let did_save = notification(
+            "textDocument/didSave",
+            json!({ "textDocument": { "uri": a } }),
+        );
+        for sends in [
+            notification("$/cancelRequest", json!({ "id": "other" })),
+            did_save,
+        ] {
+            let mut session = Session::start(&world.root, false);
+            session.deliver(vec![
+                did_open(&a, Src::A.text(0)),
+                did_open(&c, Src::C.text(1)),
+            ]);
+            session.settle();
+            let mid_run = Arc::new(Mutex::new(MidRun {
+                countdown: 0,
+                write: None,
+                rest: Some(vec![sends.clone()]),
+                input: session.input.clone(),
+                client: session.client.receiver.clone(),
+                sent_before: None,
+            }));
+            let seen = Arc::new(Mutex::new(Seen::default()));
+            crate::common::with_subscriber(
+                Counter(Arc::clone(&seen), Some(Arc::clone(&mid_run))),
+                || {
+                    session.dispatcher.admit([hover_c(&world, "h1")]);
+                    session.run_out();
+                },
+            );
+            assert!(
+                mid_run.lock().unwrap().rest.is_none(),
+                "{sends:?} was sent mid-run"
+            );
+            assert_eq!(session.stops, 0, "{sends:?} stopped the run");
+            let answered = responses(&session);
+            let ids: Vec<String> = answered.iter().map(|r| r.id.to_string()).collect();
+            assert_eq!(ids, ["\"h1\""], "{sends:?}: answered once");
+            let Message::Request(hover) = hover_c(&world, "probe") else {
+                unreachable!()
+            };
+            let want = session.ask(&hover.method, hover.params);
+            assert_eq!(outcome(&answered[0]), want, "{sends:?}");
+        }
+    });
+}
+
 /// A request read while an identical one runs is not answered from that
 /// run, which may have read the disk before the request was sent: here `A`
 /// is rewritten on disk, with no notification, after the hover on `C` has
@@ -2855,8 +2929,10 @@ fn the_epoch_holds_at_most_its_bound() {
 /// fold, and the request that finds it stale owes the client a
 /// semantic-token refresh, once, wherever it stops after finding it (before
 /// the rebuild of the parses or during it) and whether it then runs again (a
-/// notification the server ignores) or is refused (its own cancellation,
-/// after which no rebuild finishes). A request refused before it looked at
+/// notification that changes nothing, then an ignored one, whose own step
+/// sends the refresh before the request runs again, so a second one owed by
+/// that run would be sent too) or is refused (its own cancellation, after
+/// which no rebuild finishes). A request refused before it looked at
 /// the fold owes nothing, as one never sent would not. Swept over every span
 /// of the handler, for semantic tokens and references (whose fold is found
 /// stale before its parses are asked for).
@@ -2885,7 +2961,11 @@ fn a_stopped_rebuild_still_owes_the_refresh_for_an_unannounced_change() {
     /// on disk, then the request `id` with `sends` at the `stop`th span of
     /// its handler. The trace, how many token refreshes the server sent for
     /// the request, and its error code.
-    fn round(id: &str, stop: Option<usize>, sends: Message) -> (SpanTrace, usize, Option<i32>) {
+    fn round(
+        id: &str,
+        stop: Option<usize>,
+        sends: Vec<Message>,
+    ) -> (SpanTrace, usize, Option<i32>) {
         let mut world = World::new();
         let a = world.uri(Doc::Src(Src::A));
         let c = world.uri(Doc::Src(Src::C));
@@ -2922,7 +3002,7 @@ fn a_stopped_rebuild_still_owes_the_refresh_for_an_unannounced_change() {
     on_server_stack(|| {
         let mut stops_during_rebuild = 0;
         for id in ["tokens", "references"] {
-            let (unstopped, refreshes, code) = round(id, None, ignored());
+            let (unstopped, refreshes, code) = round(id, None, vec![]);
             assert_eq!(code, None);
             assert_eq!(
                 refreshes, 1,
@@ -2944,7 +3024,10 @@ fn a_stopped_rebuild_still_owes_the_refresh_for_an_unannounced_change() {
                 if unstopped.points[..at].contains(&"parse_compile_item") {
                     stops_during_rebuild += 1;
                 }
-                for (sends, want) in [(ignored(), None), (cancel(id), CANCELLED)] {
+                for (sends, want) in [
+                    (vec![harmless(), ignored()], None),
+                    (vec![cancel(id)], CANCELLED),
+                ] {
                     let owed = usize::from(want.is_none() || at >= found);
                     let (stopped, refreshes, code) = round(id, Some(at), sends);
                     assert_eq!(stopped.stopped, 1, "{id} at {point} ({at}): {stopped:?}");
@@ -3006,7 +3089,7 @@ fn a_request_cancelled_mid_evaluation_still_reports_the_moved_evaluation() {
         let trace = Arc::new(Mutex::new(SpanTrace::default()));
         let subscriber = StopAtSpan {
             at: stop,
-            sends: cancel("hover"),
+            sends: vec![cancel("hover")],
             input: session.input.clone(),
             trace: Arc::clone(&trace),
         };
