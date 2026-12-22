@@ -73,6 +73,7 @@ mod path_fixup_baseline;
 mod path_fixup_diff;
 mod path_fixup_expansion_diff;
 mod path_spelling_generative_diff;
+mod path_split_diff;
 mod property_expr_diff;
 mod property_reference_scan;
 mod read_stamped_reservation;

@@ -1028,6 +1028,21 @@ fn eval_static(
                 .map(str_result)
                 .ok_or(Unsupported)
         }
+        "System.IO.Path"
+            if member_name.eq_ignore_ascii_case("GetFileName")
+                || member_name.eq_ignore_ascii_case("GetDirectoryName") =>
+        {
+            let [arg] = args else { return Err(Unsupported) };
+            let s = eval_string_arg(arg, props, issues, depth)?;
+            let (directory, name) = split_absolute_path(&s).ok_or(Unsupported)?;
+            Ok(str_result(
+                if member_name.eq_ignore_ascii_case("GetFileName") {
+                    name
+                } else {
+                    directory
+                },
+            ))
+        }
         "System.IO.Path" if member_name.eq_ignore_ascii_case("IsPathRooted") => {
             let [arg] = args else { return Err(Unsupported) };
             // `eval_string_arg`'s declines (nested functions, indexer-to-`Char`,
@@ -1440,6 +1455,33 @@ fn version_lt(a: &[i64], b: &[i64]) -> bool {
         }
     }
     false
+}
+
+/// `[System.IO.Path]::GetDirectoryName` and `GetFileName` of an absolute,
+/// normalised path below the root, as `MSBuildThisFileDirectory` holds: what
+/// comes before its last slash (the root's own slash kept) and after it, so a
+/// path with a trailing slash names its folder and the empty file.
+///
+/// `None` outside a closed domain: on a Windows host, and for the root, a
+/// relative path, one with an empty, `.` or `..` component, or one holding a
+/// `\` or a control character, where .NET's splitting, its normalising of
+/// slash runs and MSBuild's path fixup would each need modelling.
+/// `tests/all/path_split_diff.rs` holds it to MSBuild: the
+/// `Microsoft.Testing.*` packages import the file of their own framework
+/// folder by `GetFileName(GetDirectoryName($(MSBuildThisFileDirectory)))`.
+fn split_absolute_path(path: &str) -> Option<(&str, &str)> {
+    let below_root = path.strip_prefix('/')?;
+    let components = below_root.strip_suffix('/').unwrap_or(below_root);
+    if cfg!(windows)
+        || components
+            .split('/')
+            .any(|component| matches!(component, "" | "." | ".."))
+        || path.contains(|c: char| c == '\\' || c.is_control())
+    {
+        return None;
+    }
+    let last = path.rfind('/')?;
+    Some((&path[..last.max(1)], &path[last + 1..]))
 }
 
 /// `[System.IO.Path]::GetFileNameWithoutExtension(s)` for a separator-free
