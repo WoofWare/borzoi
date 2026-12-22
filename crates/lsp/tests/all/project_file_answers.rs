@@ -262,7 +262,7 @@ fn definition_stray(
             uri: uri.clone(),
             range: range_to_lsp(folds.text, folds.resolved.file(folds.file).def(id).range),
         })),
-        Some(res @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => folds
+        Some(res @ (Resolution::Item(_) | Resolution::EarlierFileDecl { .. })) => folds
             .resolved
             .item_def(res)
             .map(|(other, def)| Err((&paths[other], range_to_lsp(&texts[other], def.range)))),

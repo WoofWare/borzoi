@@ -2598,12 +2598,11 @@ impl<'a> Resolver<'a> {
                     );
                 }
             }
-            for placed in &self.out.placed_types {
+            for placed in &self.out.placed_decls {
                 debug_assert_eq!(
-                    placed.def.space(),
+                    placed.def().space(),
                     DefSpace::Declaration,
-                    "the placed type {:?} names a local def",
-                    placed.path
+                    "the placed declaration {placed:?} names a local def",
                 );
             }
         }
@@ -2773,7 +2772,7 @@ impl<'a> Resolver<'a> {
     /// where it is the item is recorded, with the error. Neither is a wrong
     /// commit to decline.
     ///
-    /// A type an earlier file declares ([`Resolution::EarlierFileType`]) is
+    /// A type an earlier file declares ([`Resolution::EarlierFileDecl`]) is
     /// never withheld: as a type name it is one declared directly in a
     /// namespace, under no module, and as the type segment of a path whose
     /// case committed, FCS records it even where a module the path names
@@ -2794,7 +2793,7 @@ impl<'a> Resolver<'a> {
             | Resolution::UnionCase { union: handle, .. } => {
                 return self.assemblies.use_rejected_on_path(handle);
             }
-            Resolution::EarlierFileType { .. }
+            Resolution::EarlierFileDecl { .. }
             | Resolution::Deferred(_)
             | Resolution::Unresolved => return false,
         };
@@ -3058,14 +3057,14 @@ fn attrs_auto_open(attrs: impl Iterator<Item = AttributeList>) -> bool {
 }
 
 #[cfg(test)]
-mod placed_type_index_tests {
+mod placed_decl_index_tests {
     use super::*;
     use borzoi_cst::parser::parse;
 
-    /// A full walk indexes its placed types by def; a surface walk, whose
+    /// A full walk indexes its placed declarations by def; a surface walk, whose
     /// file lends only its surface, builds no index.
     #[test]
-    fn only_a_full_walk_indexes_its_placed_types() {
+    fn only_a_full_walk_indexes_its_placed_decls() {
         let parsed = parse("module M\ntype A = int\ntype B() = class end\n");
         assert!(parsed.errors.is_empty(), "{:?}", parsed.errors);
         let recovery = SyntaxRecovery::of(&parsed);
@@ -3073,13 +3072,13 @@ mod placed_type_index_tests {
         let env = AssemblyEnv::default();
         let preceding = ProjectItems::default();
         let full = walk_file(&file, &preceding, &env, &recovery, Walk::Full);
-        let defs: Vec<DefId> = full.placed_type_defs().collect();
+        let defs: Vec<DefId> = full.placed_decl_defs().collect();
         assert_eq!(defs.len(), 2, "{defs:?}");
         for (index, def) in defs.into_iter().enumerate() {
-            assert_eq!(full.placed_type_index(def), u32::try_from(index).ok());
+            assert_eq!(full.placed_decl_index(def), u32::try_from(index).ok());
         }
         let surface = walk_file(&file, &preceding, &env, &recovery, Walk::Surface);
-        assert_eq!(surface.placed_type_of_def, None);
+        assert_eq!(surface.placed_decl_of_def, None);
     }
 }
 
@@ -3209,7 +3208,7 @@ mod def_space_tests {
     fn declaration_defs(rf: &ResolvedFile) -> (Vec<model::ExportDef>, Vec<DefId>) {
         (
             rf.surface.exports.items.iter().map(|e| e.def).collect(),
-            rf.placed_type_defs().collect(),
+            rf.placed_decl_defs().collect(),
         )
     }
 

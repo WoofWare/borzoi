@@ -3675,7 +3675,7 @@ impl<'a> Resolver<'a> {
             Resolution::Member { .. }
             | Resolution::Deferred(_)
             | Resolution::Entity(_)
-            | Resolution::EarlierFileType { .. }
+            | Resolution::EarlierFileDecl { .. }
             | Resolution::Unresolved => return Some(false),
         };
         Some(matches!(
@@ -6459,7 +6459,7 @@ impl<'a> Resolver<'a> {
         if !candidate.path.ends_with(read) || container.ends_with(read) {
             return None;
         }
-        Some(Resolution::EarlierFileType {
+        Some(Resolution::EarlierFileDecl {
             file: u32::try_from(candidate.file).expect("more than u32::MAX files"),
             index: candidate.index,
         })
@@ -6633,7 +6633,7 @@ impl<'a> Resolver<'a> {
             // `lookup` only ever yields in-file `Local` / `Item` value-frame
             // entries; other kinds have no in-file value range to compare.
             Resolution::Entity(_)
-            | Resolution::EarlierFileType { .. }
+            | Resolution::EarlierFileDecl { .. }
             | Resolution::Member { .. }
             | Resolution::UnionCase { .. }
             | Resolution::Deferred(_)

@@ -536,7 +536,7 @@ fn grade(program: &Program, file: &crate::common::FileCensus, clean: bool) -> Ve
             .collect();
         match res {
             // Single-file: nothing resolves to an earlier file.
-            Resolution::EarlierFileType { .. } => {
+            Resolution::EarlierFileDecl { .. } => {
                 v.wrong.push(format!(
                     "{:?} at {range:?}: an earlier file's type\n{src}",
                     &src[range]

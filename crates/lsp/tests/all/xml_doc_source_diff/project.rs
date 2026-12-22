@@ -205,7 +205,7 @@ let h : Shapes.Shape = g
 
 /// A type in a namespace, and a later file of that namespace naming it bare:
 /// the use resolves to the earlier file's type through the enclosing
-/// namespace (`Resolution::EarlierFileType`).
+/// namespace (`Resolution::EarlierFileDecl`).
 const GEO_FS: &str = "namespace Geo
 
 /// A point in the plane.

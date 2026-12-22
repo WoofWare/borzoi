@@ -280,7 +280,7 @@ fn name(resolved: &ResolvedProject, env: &AssemblyEnv, file: usize, res: Resolut
         Resolution::Deferred(reason) => Name::Declined(format!("deferred: {reason:?}")),
         Resolution::Unresolved => Name::Declined("unresolved".to_string()),
         Resolution::Local(def) => binder(file, resolved.file(file).def(def)),
-        Resolution::Item(_) | Resolution::EarlierFileType { .. } => match resolved.item_def(res) {
+        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => match resolved.item_def(res) {
             Some((declared_in, def)) => binder(declared_in, def),
             None => Name::Binder("a project item whose declaration is not found".into()),
         },

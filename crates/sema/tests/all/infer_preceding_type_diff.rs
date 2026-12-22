@@ -999,7 +999,7 @@ fn earlier_files_types_against_an_assembly_auto_open_module() {
             "{label}: FCS {:?} (errors {:?}); ours {res:?}",
             fcs_use.full_name, fcs[1].errors
         );
-        if let Some(res @ Resolution::EarlierFileType { .. }) = res {
+        if let Some(res @ Resolution::EarlierFileDecl { .. }) = res {
             let (file, def) = folded.resolved.item_def(res).expect("an earlier type");
             let agrees = fcs[1].errors.is_empty()
                 && fcs_use.decl.as_ref().is_some_and(|d| {

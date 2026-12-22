@@ -430,7 +430,7 @@ fn at(files: &[(String, String)], file: usize, range: TextRange) -> String {
 fn ours(proj: &ResolvedProject, files: &[(String, String)], site: &Site) -> String {
     let rf = proj.file(site.file);
     match rf.resolution_at(site.range) {
-        Some(r @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => {
+        Some(r @ (Resolution::Item(_) | Resolution::EarlierFileDecl { .. })) => {
             proj.item_def(r).map_or_else(
                 || "item without a definition".to_owned(),
                 |(f, def)| format!("decl {}", at(files, f, def.range)),

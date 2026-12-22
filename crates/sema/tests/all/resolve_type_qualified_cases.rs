@@ -2342,7 +2342,7 @@ fn an_abbreviation_named_like_the_type_does_not_answer_the_type() {
     assert!(
         proj.file(1)
             .resolution_at(at)
-            .is_none_or(|r| !matches!(r, Resolution::EarlierFileType { .. })),
+            .is_none_or(|r| !matches!(r, Resolution::EarlierFileDecl { .. })),
         "`Kind` must not name the type: {:?}",
         proj.file(1).resolution_at(at)
     );

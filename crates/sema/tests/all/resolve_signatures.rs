@@ -811,10 +811,10 @@ pub(crate) fn assert_sig_matches_fcs(p: &SigProject) {
                 Some(
                     res @ (Resolution::Item(_)
                     | Resolution::Local(_)
-                    | Resolution::EarlierFileType { .. }),
+                    | Resolution::EarlierFileDecl { .. }),
                 ) => {
                     let (def_idx, def_range) = match res {
-                        Resolution::Item(_) | Resolution::EarlierFileType { .. } => {
+                        Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => {
                             let (idx, def) = proj.item_def(res).expect("item def for Item");
                             (idx, def.range)
                         }
@@ -1229,11 +1229,11 @@ fn signature_matrix_agrees_with_fcs_per_reference() {
                                     Some(
                                         res @ (Resolution::Item(_)
                                         | Resolution::Local(_)
-                                        | Resolution::EarlierFileType { .. }),
+                                        | Resolution::EarlierFileDecl { .. }),
                                     ) => {
                                         let (def_idx, def_range) = match res {
                                             Resolution::Item(_)
-                                            | Resolution::EarlierFileType { .. } => {
+                                            | Resolution::EarlierFileDecl { .. } => {
                                                 let (idx, def) =
                                                     proj.item_def(res).expect("item def");
                                                 (idx, def.range)
@@ -1608,7 +1608,7 @@ fn a_rooted_path_is_screened_at_its_root_reading_alone() {
         for (range, res) in file.resolutions() {
             let def = match res {
                 Resolution::Deferred(_) => continue,
-                Resolution::Item(_) | Resolution::EarlierFileType { .. } => proj
+                Resolution::Item(_) | Resolution::EarlierFileDecl { .. } => proj
                     .item_def(*res)
                     .map(|(idx, def)| (written[idx].0.file_name(), def.range)),
                 _ => file
