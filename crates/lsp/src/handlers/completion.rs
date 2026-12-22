@@ -329,8 +329,11 @@ fn group_start(token: &SyntaxToken) -> TextSize {
 
 /// The public instance member names of a ground `TyKind::Named` receiver, resolved
 /// through `env`. `None` (offer nothing) for a non-`Named` head, a generic /
-/// nested named type we cannot resolve to an arity-0 entity, or an entity absent
-/// from the env. Duplicates (overloaded method names) are already deduplicated by
+/// nested named type we cannot resolve to an arity-0 entity, and a path the env
+/// cannot place ([`AssemblyEnv::lookup_type_if_certain`]): one with no type, one
+/// more than one type could have, or one whose namespace dropped a type, which
+/// FCS reads and could be listing the members of. Duplicates (overloaded method
+/// names) are already deduplicated by
 /// [`AssemblyEnv::public_instance_member_names`].
 fn members_of<'e>(env: &'e AssemblyEnv, ty: &Ty) -> Option<Vec<&'e str>> {
     let TyKind::Named { path, args } = ty.kind(env) else {
@@ -344,7 +347,7 @@ fn members_of<'e>(env: &'e AssemblyEnv, ty: &Ty) -> Option<Vec<&'e str>> {
     }
     let path: Vec<String> = path.segments(env).into_iter().map(str::to_owned).collect();
     let (type_name, namespace) = path.split_last()?;
-    let handle = env.lookup_type(namespace, type_name, 0)?;
+    let handle = env.lookup_type_if_certain(namespace, type_name)?;
     Some(env.public_instance_member_names(handle))
 }
 
@@ -372,4 +375,256 @@ fn prev_non_trivia(tok: &SyntaxToken) -> Option<SyntaxToken> {
         cur = t.prev_token();
     }
     None
+}
+
+/// [`members_of`] over a hand-made env: what completion offers for a
+/// receiver whose type it can or cannot place.
+#[cfg(test)]
+mod tests {
+    use borzoi_assembly::{
+        Access, AssemblyIdentity, Entity, EntityKind, Member, MethodLike, MethodSignature,
+        Nullability, Primitive, Property, TypeRef, UnionCases, Version,
+    };
+    use borzoi_cst::parser::parse;
+    use borzoi_cst::syntax::{AstNode, ImplFile};
+    use borzoi_sema::{
+        AbbreviationVisibility, AssemblyEnv, PrecedingTypes, ProjectItems, SyntaxRecovery, Ty,
+        infer_file, resolve_file,
+    };
+
+    use super::members_of;
+
+    /// An env of `assemblies`, each a name and its top-level entities, in
+    /// that order.
+    fn env(assemblies: Vec<(&str, Vec<Entity>)>) -> AssemblyEnv {
+        AssemblyEnv::from_synthetic_assemblies(
+            assemblies
+                .into_iter()
+                .map(|(name, roots)| {
+                    (
+                        std::path::PathBuf::from(format!("{name}.dll")),
+                        roots,
+                        AbbreviationVisibility::Modelled,
+                        Vec::new(),
+                    )
+                })
+                .collect(),
+        )
+    }
+
+    /// The type inference gives the expression `expr` in `src`, against
+    /// `env`: a receiver's `Ty` as completion reads it.
+    fn type_of(env: &AssemblyEnv, src: &str, expr: &str) -> Ty {
+        let parsed = parse(src);
+        assert!(parsed.errors.is_empty(), "{src}: {:?}", parsed.errors);
+        let recovery = SyntaxRecovery::of(&parsed);
+        let file = ImplFile::cast(parsed.root).expect("impl file");
+        let resolved = resolve_file(&file, &ProjectItems::default(), env, &recovery);
+        let inferred = infer_file(&file, &resolved, env, &PrecedingTypes::default());
+        let start = src.find(expr).expect("the expression");
+        inferred
+            .types()
+            .iter()
+            .find(|(r, _)| {
+                usize::from(r.start()) == start && usize::from(r.end()) == start + expr.len()
+            })
+            .map(|(_, ty)| *ty)
+            .unwrap_or_else(|| panic!("`{expr}` is not typed: {src}"))
+    }
+
+    /// `Home`: `N.T` with a method `M`, and `H.Holder` whose `Item` is an
+    /// `N.T`, so that `N` can drop a type while `Holder` is still read.
+    fn home() -> Vec<Entity> {
+        vec![
+            Entity {
+                members: vec![method("M")],
+                ..entity("Home", &["N"], "T")
+            },
+            Entity {
+                members: vec![property("Item", named(&["N"], "T"))],
+                ..entity("Home", &["H"], "Holder")
+            },
+        ]
+    }
+
+    const HOLDER: &str = "let f (h: H.Holder) = h.Item\n";
+
+    #[test]
+    fn members_of_a_type_nothing_else_could_be() {
+        let env = env(vec![("Home", home())]);
+        let ty = type_of(&env, HOLDER, "h.Item");
+        assert_eq!(members_of(&env, &ty), Some(vec!["M"]));
+    }
+
+    /// FCS reads the dropped type too and may list its members, so none is
+    /// the answer to stand behind.
+    #[test]
+    fn nothing_where_the_namespace_dropped_a_type() {
+        let mut env = env(vec![("Home", home())]);
+        env.mark_namespace_dropped_type(vec!["N".to_owned()]);
+        let ty = type_of(&env, HOLDER, "h.Item");
+        assert_eq!(members_of(&env, &ty), None);
+    }
+
+    /// Whichever `N.T` a path lookup lands on, the receiver could be the
+    /// other: the `Item` here is `Home`'s, listed second.
+    #[test]
+    fn nothing_where_two_assemblies_declare_the_path() {
+        let rival = vec![Entity {
+            members: vec![method("Other")],
+            ..entity("Rival", &["N"], "T")
+        }];
+        let env = env(vec![("Rival", rival), ("Home", home())]);
+        let ty = type_of(&env, HOLDER, "h.Item");
+        assert_eq!(members_of(&env, &ty), None);
+    }
+
+    /// A literal's type is the core library's, whatever an unread reference
+    /// declares, so its members are still listed. Inference publishes no
+    /// type under an unread reference, so the receiver's is read first; a
+    /// `Ty` is a path, which the mark does not change.
+    #[test]
+    fn members_of_a_literal_beside_an_unread_reference() {
+        let string = Entity {
+            members: vec![property("Length", TypeRef::Primitive(Primitive::I4))],
+            ..entity("Home", &["System"], "String")
+        };
+        let mut env = env(vec![("Home", vec![string])]);
+        let src = "let f () = \"hi\".Length\n";
+        let ty = type_of(&env, src, "\"hi\"");
+        env.mark_referenced_assemblies_incomplete();
+        assert_eq!(members_of(&env, &ty), Some(vec!["Length"]));
+    }
+
+    fn named(ns: &[&str], name: &str) -> TypeRef {
+        TypeRef::Named {
+            assembly: None,
+            namespace: ns.iter().map(|s| (*s).to_owned()).collect(),
+            name: name.to_owned(),
+            type_args: vec![],
+            segment_arities: vec![0],
+        }
+    }
+
+    fn property(name: &str, ty: TypeRef) -> Member {
+        Member::Property(Property {
+            name: name.to_owned(),
+            access: Access::Public,
+            ty,
+            parameters: vec![],
+            is_static: false,
+            has_getter: true,
+            has_setter: false,
+            getter_access: Some(Access::Public),
+            is_required: false,
+            compiler_feature_required: vec![],
+            nullability: Nullability::Oblivious,
+            custom_attrs: vec![],
+            implements: Vec::new(),
+            unclassified_impls: Vec::new(),
+            xml_doc_sig: None,
+            setter_xml_doc_sig: None,
+            signature_disagrees_with_accessors: false,
+            drops_optional_modifier: false,
+            accessor_slots: Vec::new(),
+        })
+    }
+
+    /// A public instance method `name : unit -> int`.
+    fn method(name: &str) -> Member {
+        Member::Method(Box::new(MethodLike {
+            val_facts: borzoi_assembly::ValFacts::NotFSharp,
+            definition_range: None,
+            name: name.to_owned(),
+            access: Access::Public,
+            signature: MethodSignature {
+                parameters: vec![],
+                return_type: TypeRef::Primitive(Primitive::I4),
+                return_nullability: Nullability::Oblivious,
+            },
+            arg_group_count: Some(1),
+            arg_groups: borzoi_assembly::ArgGroups::NotFSharp,
+            is_static: false,
+            is_virtual: false,
+            is_abstract: false,
+            is_final: false,
+            is_newslot: false,
+            is_hide_by_sig: false,
+            is_constructor: false,
+            is_extension_method: false,
+            augmentation: borzoi_assembly::Augmentation::No,
+            module_value: None,
+            is_module_value_binding: false,
+            generic_parameters: vec![],
+            obsolete: None,
+            experimental: None,
+            sets_required_members: false,
+            compiler_feature_required: vec![],
+            source_name: None,
+            custom_attrs: vec![],
+            metadata_token: 0,
+            implements: Vec::new(),
+            unclassified_impls: Vec::new(),
+            xml_doc_sig: None,
+            drops_optional_modifier: false,
+            custom_operation: None,
+            has_other_method_impl: false,
+        }))
+    }
+
+    /// A public class `namespace.name` of `assembly`, with no members.
+    fn entity(assembly: &str, ns: &[&str], name: &str) -> Entity {
+        Entity {
+            assembly: AssemblyIdentity {
+                name: assembly.to_owned(),
+                version: Version {
+                    major: 0,
+                    minor: 0,
+                    build: 0,
+                    revision: 0,
+                },
+                public_key_token: None,
+            },
+            namespace: ns.iter().map(|s| (*s).to_owned()).collect(),
+            name: name.to_owned(),
+            kind: EntityKind::Class,
+            access: Access::Public,
+            is_sealed: false,
+            generic_parameters: vec![],
+            base_type: None,
+            interfaces: vec![],
+            members: vec![],
+            skipped_members: vec![],
+            method_def_tokens: vec![],
+            nested_types: vec![],
+            is_readonly: false,
+            is_byref_like: false,
+            is_struct: false,
+            is_auto_open: false,
+            is_require_qualified_access: false,
+            metadata_name: Some(name.to_owned()),
+            marker_compiled_name: None,
+            is_no_equality: false,
+            is_no_comparison: false,
+            is_structural_equality: false,
+            is_structural_comparison: false,
+            is_allow_null_literal: false,
+            is_no_pia_local: false,
+            obsolete: None,
+            compiler_message: None,
+            experimental: None,
+            default_member: None,
+            compiler_feature_required: vec![],
+            source_name: None,
+            extension_member_names: vec![],
+            union_cases: UnionCases::Unknowable,
+            union_case_makers: Vec::new(),
+            static_extension_member_names: Vec::new(),
+            is_extension_container: false,
+            custom_attrs: vec![],
+            abbreviation_target: None,
+            definition_range: None,
+            member_measures: borzoi_assembly::MemberMeasures::NotFSharp,
+        }
+    }
 }
