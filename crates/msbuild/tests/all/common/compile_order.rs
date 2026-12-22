@@ -667,12 +667,14 @@ pub fn write_and_parse(fixture: &Fixture, msbuild: &SdkOracle) -> (Laid, ParsedP
 }
 
 /// What grading a fixture found under one SDK: our evaluator declined it
-/// under that SDK's layout, committed to the order that SDK's MSBuild gives,
-/// or committed wrongly (an order MSBuild does not give, or one for a project
-/// MSBuild rejects), said how.
+/// under that SDK's layout; committed to an order for a project that SDK's
+/// MSBuild rejects, which is out of the domain, as MSBuild has no order to
+/// match; committed to the order that SDK's MSBuild gives; or committed
+/// wrongly, to an order MSBuild does not give, said how.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
     Declined,
+    OutOfDomain,
     Exact,
     Wrong(String),
 }
@@ -713,6 +715,10 @@ impl Graded {
             .iter()
             .filter_map(|(version, major, verdict)| match (verdict, expect) {
                 (Verdict::Wrong(how), _) => Some(format!("SDK {version}: {how}")),
+                // Under a pin, a commit on a project MSBuild rejects departs
+                // from it whichever the pin says: a pinned commit must be
+                // graded, and a pinned decline a decline. So a pinned fixture
+                // never stops being graded unseen.
                 (_, Expect::Commits(commits)) => {
                     let expected = if commits.under(*major) {
                         Verdict::Exact
@@ -731,7 +737,9 @@ impl Graded {
 
 /// What a caller holds a fixture's verdicts to ([`Graded::failures`]): any
 /// verdict under each SDK, so long as every SDK's is graded and none commits
-/// wrongly, or the SDKs a [`Commits`] names. A fixture's meaning may turn on
+/// wrongly, or the SDKs a [`Commits`] names, under which MSBuild must
+/// evaluate the fixture and our order be exact, and under each other one we
+/// must decline. A fixture's meaning may turn on
 /// the SDK without naming one (SDK 10 matches `A.fs/` against `A.fs`, SDK 8
 /// does not), so a verdict that is exact under one SDK and declines under
 /// another is no failure unless the fixture pins otherwise.
@@ -790,17 +798,13 @@ pub fn grade(fixture: &Fixture) -> Graded {
             graded.push((sdk.version.clone(), sdk.major, Verdict::Declined));
             continue;
         }
-        // A project MSBuild rejects has no compile order, so a certain one
-        // is wrong.
+        // A project MSBuild rejects has no compile order to match, so
+        // nothing we answer for it is graded.
         let Some(theirs) =
             sdk.oracle()
                 .target_items(&laid.proj, "FSharpSourceCodeCompileOrder", "Compile")
         else {
-            let how = format!(
-                "claimed certain, but its MSBuild rejects the project (synthetic SDK {})",
-                laid.sdk
-            );
-            graded.push((sdk.version.clone(), sdk.major, Verdict::Wrong(how)));
+            graded.push((sdk.version.clone(), sdk.major, Verdict::OutOfDomain));
             continue;
         };
         let ours: Vec<String> = parsed

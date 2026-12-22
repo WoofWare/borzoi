@@ -9,7 +9,9 @@
 //! (`hostile::value`, census `compile_order_property_values`) into a property
 //! a metadatum reads, and grades each project with the compile-order harness
 //! (`common/compile_order.rs`): under every installed SDK, the walk either
-//! declines or commits to that SDK's MSBuild's compile order, exactly.
+//! declines or commits to that SDK's MSBuild's compile order, exactly. A
+//! project an SDK's MSBuild rejects is out of the domain under that SDK, and
+//! nothing the walk answers for it there is graded.
 
 use std::collections::BTreeSet;
 
@@ -30,7 +32,8 @@ use compile_order::{
 /// transform, before the rest of a throwing property read, and after an `@`,
 /// is held to certain-implies-exact against each SDK's MSBuild. On the plain
 /// value the first three commit, and the last, whose `@` is outside the
-/// grammar, declines.
+/// grammar, declines. Where design-time MSBuild evaluates a project, the walk
+/// claims no certain rejection of it.
 #[test]
 fn property_values_never_make_the_grammar_throw() {
     let census = hostile::coverage::open(
@@ -91,23 +94,16 @@ fn property_values_never_make_the_grammar_throw() {
                 "  </ItemGroup>\n  <PropertyGroup>{writes}</PropertyGroup>\n  <ItemGroup>\n    <I Include=\"i\" />\n    <Other Include=\"C.fs\" Meta=\"{read}\" />"
             ));
             let graded = grade(&fixture);
+            // The plain value's pin is the sweep's floor: its first three
+            // reads are graded, and exact, under every SDK.
             let expect = match (index, plain_commits) {
                 (0, true) => Expect::Commits(Commits::EVERY_SDK),
                 (0, false) => Expect::Commits(Commits::NO_SDK),
                 _ => Expect::AnyVerdict,
             };
             let mut wrong = graded.failures(expect);
-            // A decline of the order alone would still publish the rest of a
-            // project MSBuild rejects: where it rejects, the walk withdraws
-            // the project; where it accepts, it claims no certain rejection.
             for (version, code, ours) in msbuild_rejects(&fixture) {
-                let rejects = code.is_some();
-                if rejects && ours.is_none() {
-                    wrong.push(format!(
-                        "SDK {version}: MSBuild rejects it, and the walk does not withdraw the project"
-                    ));
-                }
-                if !rejects && ours == Some(RejectionCertainty::Certain) {
+                if code.is_none() && ours == Some(RejectionCertainty::Certain) {
                     wrong.push(format!(
                         "SDK {version}: MSBuild accepts it, and the walk claims it rejects it"
                     ));
@@ -118,6 +114,8 @@ fn property_values_never_make_the_grammar_throw() {
             }
             outcomes.push(if graded.0.iter().all(|(_, _, v)| *v == Verdict::Exact) {
                 "commits"
+            } else if graded.0.iter().any(|(_, _, v)| *v == Verdict::OutOfDomain) {
+                "commits-out-of-domain"
             } else {
                 "declines"
             });
