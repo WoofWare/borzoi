@@ -968,6 +968,52 @@ mod tests {
         );
     }
 
+    /// A mutant at the same site of another file, or with another mutation,
+    /// is no twin: the row still says which mutant it covers.
+    #[test]
+    fn a_site_shared_across_files_or_mutations_is_no_twin() {
+        let mut o = outcomes(vec![
+            graded("a.rs", 1, "x", Verdict::Caught),
+            graded("a.rs", 2, "y", Verdict::Missed),
+            graded("a.rs", 3, "z", Verdict::Missed),
+            graded("b.rs", 2, "y", Verdict::Missed),
+        ]);
+        for m in &mut o.mutants[1..] {
+            m.site = Some("if !ok {".into());
+        }
+        let row = Equivalent {
+            set: "s".into(),
+            key: "a.rs: y".into(),
+            site: "if !ok {".into(),
+            reason: "no caller reads it".into(),
+        };
+        let manifest = items(&o, &[row]).expect("one mutant has the row's file, mutation and site");
+        assert!(
+            manifest
+                .entries()
+                .contains(&"a.rs: y\tequivalent: no caller reads it".to_string()),
+            "{manifest:?}"
+        );
+    }
+
+    /// Each refusal says what is wrong, naming what it is about.
+    #[test]
+    fn a_run_error_says_what_is_wrong() {
+        for (error, text) in [
+            (RunError::NoMutants, "the run graded no mutant"),
+            (
+                RunError::DuplicateEquivalent("a.rs: y".into()),
+                "equivalent.tsv lists \"a.rs: y\" twice",
+            ),
+            (
+                RunError::UndeclaredSet("s".into()),
+                "equivalent.tsv has a row for \"s\", which sets.tsv does not declare",
+            ),
+        ] {
+            assert_eq!(error.to_string(), text);
+        }
+    }
+
     #[test]
     fn sites_are_read_only_for_the_files_rows_name_and_shared_per_line() {
         let rows = [eq("s", "a.rs: y", 2), eq("other", "b.rs: z", 1)];
