@@ -91,6 +91,19 @@ const CALLS: &[(&str, Reference)] = &[
         "$([system.io.path]::getfilename($([System.IO.Path]::GetDirectoryName($(D)))))",
         |d| split(&split(d)?.0).map(|(_, name)| name),
     ),
+    (
+        "$([System.IO.Path]::GetDirectoryName($([System.IO.Path]::GetDirectoryName($(D)))))",
+        |d| split(&split(d)?.0).map(|(directory, _)| directory),
+    ),
+    // A file's name is no absolute path, so nothing is taken of it.
+    (
+        "$([System.IO.Path]::GetFileName($([System.IO.Path]::GetFileName($(D)))))",
+        |_| None,
+    ),
+    (
+        "$([System.IO.Path]::GetDirectoryName($([System.IO.Path]::GetFileName($(D)))))",
+        |_| None,
+    ),
     // Outside the domain: quoted, beside other text, an opener nothing closes
     // (after which MSBuild expands nothing), and another function's result.
     ("$([System.IO.Path]::GetFileName('$(D)'))", |_| None),
