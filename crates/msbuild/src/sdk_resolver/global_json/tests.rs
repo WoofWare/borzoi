@@ -1610,3 +1610,51 @@ fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
         accepted.get()
     );
 }
+
+/// A document whose one span from a token's end to the next is `length` bytes,
+/// filled as `fill` fills all but the `true` that ends it.
+fn document_with_a_span(length: usize, fill: &dyn Fn(usize) -> String) -> String {
+    let tokens = ",true".len();
+    format!("[1,{}true]", fill(length - tokens))
+}
+
+/// The bound itself, whatever fills the span: 1024 bytes fit, and one more does
+/// not, nor does what fills the reader's 4096-byte buffer. The resolver hangs on
+/// the last, so this is ours alone to check.
+#[test]
+fn a_streamed_span_fits_up_to_the_bound_and_no_further() {
+    let block = |n: usize| format!("/*{}*/", "c".repeat(n - 4));
+    let line = |n: usize| format!("//{}\n", "c".repeat(n - 3));
+    let fills: [&dyn Fn(usize) -> String; 5] = [
+        &|n| " ".repeat(n),
+        &block,
+        &line,
+        &|n| block(n / 2) + &block(n - n / 2),
+        &|n| line(100) + &" ".repeat(100) + &block(100) + &line(n - 300),
+    ];
+    for (i, fill) in fills.into_iter().enumerate() {
+        for (length, fits) in [(1023, true), (1024, true), (1025, false), (4096, false)] {
+            let text = document_with_a_span(length, fill);
+            assert_eq!(
+                spans_fit_the_stream(&text),
+                fits,
+                "fill {i}, {length} bytes"
+            );
+        }
+    }
+    // A string, a number, the start of the document and its unfinished end.
+    for (length, fits) in [(1024, true), (1025, false), (4096, false)] {
+        for text in [
+            format!("[\"{}\"]", "d".repeat(length - 2)),
+            format!("[{}]", "1".repeat(length)),
+            format!("{}[]", " ".repeat(length - 1)),
+            format!("[1,{}", " ".repeat(length - 1)),
+        ] {
+            assert_eq!(
+                spans_fit_the_stream(&text),
+                fits,
+                "{text:.20}, {length} bytes"
+            );
+        }
+    }
+}
