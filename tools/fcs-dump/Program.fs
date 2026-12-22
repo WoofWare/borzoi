@@ -9252,8 +9252,8 @@ let rec private addDeclarationCurrencies (into: TreeCurrencies) (d: FSharpImplem
 /// that is no extension (`IsExtensionMember`), compiles as a static method
 /// (`IsInstanceMemberInCompiledCode` is false) and has two or more parameters
 /// in one of its groups (`CurriedParameterGroups`). It is not the only such
-/// class: a static member stated to compile as an instance method is another,
-/// and is not one of these (#1713).
+/// class: a static member or a constructor stated to compile as an instance
+/// method is another (`staticStatedInstance`).
 ///
 /// `FSharpExprConvert.ConvModuleValueOrMemberUseLinear` (`Exprs.fs`) reads a
 /// use of such a member with the object among the arguments, as the member
@@ -9287,6 +9287,59 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
         List.collect membersCompiledStaticWithAGroupOfTwo sub
     | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, _, _) ->
         if compilesStaticWithAGroupOfTwo v then [ v.XmlDocSig ] else []
+    | FSharpImplementationFileDeclaration.InitAction _ -> []
+
+/// Whether `m` is of another class of member for a use of which FCS's
+/// conversion of a typed tree does not finish: a static member or a
+/// constructor (a member, `IsMember`, that is no instance member,
+/// `IsInstanceMember`) that is no extension, no dispatch slot and no slot's
+/// implementation, and whose `CompilationRepresentation` attribute states
+/// the flag `Instance` (`0x02`; it wins over `Static`, as in FCS's
+/// `MemberIsCompiledAsInstance`). Its parameters do not matter.
+///
+/// A constructor's use takes an object only where it is not a plain call
+/// (`takesInstanceArg` is `isCompiledAsInstance && not isNewObj`): a base
+/// class's constructor under `inherit`, an object expression's base, or one
+/// constructor calling another. A text whose constructor stated `Instance` is
+/// only called plainly converts, and is refused all the same.
+///
+/// `IsInstanceMemberInCompiledCode` cannot say so: FCS defines it as
+/// `IsInstanceMember && …`, false for every static member, so the attribute
+/// is read. `ConvModuleValueOrMemberUseLinear` (`Exprs.fs`) takes such a
+/// member to take an object (`takesInstanceArg`), strips the use's first
+/// argument for it, finds too few arguments, rewrites the use and starts
+/// again on a use of the same shape. A call of such a member with no
+/// parameter ends the process instead of looping, which the check gets no
+/// answer from either.
+///
+/// A property's attribute is read off the accessor FCS declares; a module's
+/// function stated `Instance` is no member and is converted.
+let private staticStatedInstance (m: FSharpMemberOrFunctionOrValue) : bool =
+    let flags (a: FSharpAttribute) : int =
+        match List.ofSeq a.ConstructorArguments with
+        | [ (_, (:? int as flags)) ] -> flags
+        | other ->
+            failwithf
+                "check-currencies: a CompilationRepresentationAttribute with arguments of no known shape: %A"
+                other
+    m.IsMember
+    && not m.IsInstanceMember
+    && not m.IsExtensionMember
+    && not m.IsDispatchSlot
+    && not m.IsOverrideOrExplicitInterfaceImplementation
+    && m.Attributes
+       |> Seq.exists (fun a ->
+           a.AttributeType.TryFullName = Some "Microsoft.FSharp.Core.CompilationRepresentationAttribute"
+           && flags a &&& 0x02 <> 0)
+
+/// The documentation signature of each member under `d` that is
+/// `staticStatedInstance`, in the order FCS lists the declarations. No body
+/// is read.
+let rec private membersStaticStatedInstance (d: FSharpImplementationFileDeclaration) : string list =
+    match d with
+    | FSharpImplementationFileDeclaration.Entity(_, sub) -> List.collect membersStaticStatedInstance sub
+    | FSharpImplementationFileDeclaration.MemberOrFunctionOrValue(v, _, _) ->
+        if staticStatedInstance v then [ v.XmlDocSig ] else []
     | FSharpImplementationFileDeclaration.InitAction _ -> []
 
 /// Part of what one check said of a text, in currencies that hold no source
@@ -9361,26 +9414,30 @@ let rec private membersCompiledStaticWithAGroupOfTwo (d: FSharpImplementationFil
 /// other name is reported as it stands, the name of what encloses such a
 /// value included.
 ///
-/// A text with no error that declares a member of one class FCS cannot
-/// convert a use of, an instance member that compiles as a static method and
-/// has two or more parameters in one group
-/// (`membersCompiledStaticWithAGroupOfTwo`), is refused before any body of
-/// its typed tree is read: the kind fails, with an error that names the
-/// members by their documentation signatures. A union with a null case whose
-/// equality the compiler makes is such a text (#1589). The refusal is of that
-/// class alone, and reads what the text declares and not what it uses, so it
-/// is wider and narrower than the fault:
+/// A text with no error that declares a member of either of two classes FCS
+/// cannot convert a use of is refused before any body of its typed tree is
+/// read: the kind fails, with an error of the class's own wording that names
+/// the members by their documentation signatures. The classes are an
+/// instance member that compiles as a static method and has two or more
+/// parameters in one group (`membersCompiledStaticWithAGroupOfTwo`), which a
+/// union with a null case whose equality the compiler makes declares
+/// (#1589), and a static member or a constructor stated to compile as an
+/// instance method (`membersStaticStatedInstance`); a text that declares both is refused for
+/// the first. The refusal is of those classes alone, and reads what the text
+/// declares and not what it uses, so it is wider and narrower than the fault:
 ///
 ///   * A text that declares such a member and puts no body through a use of
-///     it is refused, though FCS converts it whole (#1702).
+///     it, or names it only in `nameof`, is refused, though FCS converts it
+///     whole (#1702).
 ///   * A text that uses such a member declared elsewhere, as
 ///     `(Some 1).Equals(Some 2, comparer)` uses FSharp.Core's, is not
 ///     refused, and gets no answer at all: the conversion does not return,
 ///     so the caller's wait for the answer is what fails (#1703).
-///   * A text that declares and uses a static member stated to compile as an
-///     instance method (`CompilationRepresentation(Instance)`), which FCS
-///     cannot convert a use of either, is not refused, and gets no answer at
-///     all (#1713).
+///   * A text that quotes a use of a static member stated to compile as an
+///     instance method, or uses one in a `[<ReflectedDefinition>]` body, gets
+///     no answer: FCS translates the quotation or the body while it checks the
+///     text, with the same rewriting, and the process ends before the check
+///     returns.
 ///
 /// Fails, as every `file-batch` kind does, when the check itself cannot be
 /// read: no implementation file, a typed tree FCS cannot convert, or a name
@@ -9403,6 +9460,12 @@ let private checkCurrencies (options: JsonSerializerOptions) (checkResults: FSha
         | members ->
             failwithf
                 "check-currencies: the text declares a member FCS cannot convert a use of (an instance member that compiles as a static method and has two or more parameters in one group), so its typed tree is not read: %s"
+                (String.concat ", " members)
+        match List.collect membersStaticStatedInstance declarations with
+        | [] -> ()
+        | members ->
+            failwithf
+                "check-currencies: the text declares a member FCS cannot convert a use of (a static member or a constructor stated to compile as an instance method), so its typed tree is not read: %s"
                 (String.concat ", " members)
         let tree =
             { Definitions = ResizeArray()
