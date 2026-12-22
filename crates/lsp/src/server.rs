@@ -282,6 +282,7 @@ impl State {
                 validation: counts.envs,
             },
             semantic.folds,
+            counts.hostfxr,
         )
     }
 

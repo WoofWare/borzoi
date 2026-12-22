@@ -177,6 +177,15 @@
 //! The **f.new** column counts the Compile-order folds the message computed
 //! (cold or incremental): a request the cached fold answers computes none.
 //!
+//! The **h.asks** column counts the asks SDK discovery's host cross-check put
+//! to hostfxr, and **h.serv** those of them the resident server answered in
+//! its own process rather than in a fork, from each [`GENERATION_EVENT`]:
+//! the measured workspace's own asker's counts (`Workspace::end_generation`),
+//! which no setup workspace shares, so the measured server pays its own
+//! resident server's start. The resident server is a process of its own:
+//! the instructions it executes, in its own process or its forks, are in no
+//! column.
+//!
 //! Built with the `fold-counts` feature (`--features fold-counts`), each row
 //! also splits what the fold's `resolve_file` calls cost into the phases
 //! `borzoi_sema::fold_counts` names, counted on the thread that resolves:
@@ -542,10 +551,11 @@ const ENV_RESOLUTION_FIELDS: [&str; 6] = [
 /// canonicalisations), what finding the projects that own files cost it
 /// (listings and stats), what the parse memo did (sources parsed, and
 /// parses reused), and what confirming cached envs cost it (opens, stats,
-/// listings and canonicalisations), and how many Compile-order folds it
-/// computed.
-static VALIDATION: [AtomicU64; 13] = [const { AtomicU64::new(0) }; 13];
-const VALIDATION_FIELDS: [&str; 13] = [
+/// listings and canonicalisations), how many Compile-order folds it
+/// computed, and how many hostfxr asks it made and how many of those the
+/// resident server answered in its own process.
+static VALIDATION: [AtomicU64; 15] = [const { AtomicU64::new(0) }; 15];
+const VALIDATION_FIELDS: [&str; 15] = [
     "v_opens",
     "v_stats",
     "v_listings",
@@ -559,6 +569,8 @@ const VALIDATION_FIELDS: [&str; 13] = [
     "av_listings",
     "av_canonicalizations",
     "folded",
+    "hostfxr_asks",
+    "hostfxr_in_server",
 ];
 
 /// A `tracing` subscriber interested in [`PROJECT_LOOKUP_SPAN`],
@@ -607,7 +619,7 @@ impl tracing::field::Visit for ProjectField {
 struct ReadFields {
     opens: Option<u64>,
     stats: Option<u64>,
-    validation: [Option<u64>; 13],
+    validation: [Option<u64>; 15],
 }
 
 impl tracing::field::Visit for ReadFields {
@@ -941,7 +953,7 @@ struct Cost {
     env: [u64; 6],
     /// The validations' and the ownership walks' counts, in
     /// [`VALIDATION_FIELDS`] order.
-    validation: [u64; 13],
+    validation: [u64; 15],
     /// Envs built ([`ENV_BUILD_SPAN`]).
     env_builds: u64,
     /// Cached envs resolved again ([`ENVS_RESOLVED_AGAIN`]).
@@ -987,7 +999,7 @@ struct Reading {
     stats: u64,
     evaluation: [u64; 5],
     env: [u64; 6],
-    validation: [u64; 13],
+    validation: [u64; 15],
     env_builds: u64,
     envs_resolved_again: u64,
     fold: [u64; 2 + FOLD_SPANS.len()],
@@ -1708,10 +1720,12 @@ fn columns(cost: &Cost) -> String {
         av_listings,
         av_canon,
         folded,
+        h_asks,
+        h_in_server,
     ] = cost.validation;
     let [a_opens, a_stats, a_listings, a_canon, a_reads, a_unrecorded] = cost.env;
     let mut out = format!(
-        "{instructions:>14} {:>10} {:>13} {:>6} {:>6} {e_opens:>7} {e_stats:>7} {e_listings:>7} {e_canon:>7} {e_reads:>7} {v_opens:>7} {v_stats:>7} {v_listings:>7} {v_canon:>7} {o_listings:>7} {o_stats:>7} {parsed:>7} {reused:>7} {a_opens:>7} {a_stats:>7} {a_listings:>7} {a_canon:>7} {a_reads:>7} {a_unrecorded:>7} {:>7} {:>7} {av_opens:>7} {av_stats:>7} {av_listings:>7} {av_canon:>7} {folded:>7}",
+        "{instructions:>14} {:>10} {:>13} {:>6} {:>6} {e_opens:>7} {e_stats:>7} {e_listings:>7} {e_canon:>7} {e_reads:>7} {v_opens:>7} {v_stats:>7} {v_listings:>7} {v_canon:>7} {o_listings:>7} {o_stats:>7} {parsed:>7} {reused:>7} {a_opens:>7} {a_stats:>7} {a_listings:>7} {a_canon:>7} {a_reads:>7} {a_unrecorded:>7} {:>7} {:>7} {av_opens:>7} {av_stats:>7} {av_listings:>7} {av_canon:>7} {folded:>7} {h_asks:>7} {h_in_server:>7}",
         cost.allocations,
         cost.allocated_bytes,
         cost.opens,
@@ -1728,7 +1742,7 @@ fn columns(cost: &Cost) -> String {
 
 fn header() -> String {
     let mut out = format!(
-        "{:<34} {:>14} {:>10} {:>13} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
+        "{:<34} {:>14} {:>10} {:>13} {:>6} {:>6} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7} {:>7}",
         "message",
         "instructions",
         "allocs",
@@ -1760,7 +1774,9 @@ fn header() -> String {
         "av.stat",
         "av.list",
         "av.canon",
-        "f.new"
+        "f.new",
+        "h.asks",
+        "h.serv"
     );
     if FOLD_COUNTS {
         out.push_str(&format!(

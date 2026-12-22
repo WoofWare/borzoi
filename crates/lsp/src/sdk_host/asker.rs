@@ -202,6 +202,17 @@ impl HostfxrAsker {
         self.asks.get()
     }
 
+    /// Its asks and its server's in-process answers so far, together.
+    pub fn counts(&self) -> crate::observed::HostfxrCounts {
+        crate::observed::HostfxrCounts {
+            asks: self.asks(),
+            #[cfg(unix)]
+            answered_in_server: self.answered_in_server() as u64,
+            #[cfg(not(unix))]
+            answered_in_server: 0,
+        }
+    }
+
     /// How many servers the shared accelerator has spawned.
     #[cfg(unix)]
     pub fn spawns(&self) -> usize {
