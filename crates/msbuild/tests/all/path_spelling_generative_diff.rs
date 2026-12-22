@@ -27,9 +27,9 @@
 //!
 //! - **certain-implies-exact**: a property the walk commits (a value, or an
 //!   exact "unset") is MSBuild's;
-//! - **rejection**: where MSBuild rejects the project, the walk commits
-//!   nothing and records a (possible or certain) rejection; where MSBuild
-//!   evaluates it, the walk claims no certain rejection;
+//! - **domain**: a project MSBuild rejects is out of domain, and nothing the
+//!   walk publishes about it is compared; where MSBuild evaluates it, the
+//!   walk claims no certain rejection;
 //! - **must commit**: a case whose every spelling the walk models commits
 //!   the body's last write, so declining is not free;
 //!
@@ -536,19 +536,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
     };
     let theirs = oracle.try_evaluated(&spelt, &[], &PROPERTIES, &[], &[]);
     match &theirs {
-        None => {
-            outcome.msbuild_rejected = true;
-            if !committed.is_empty() {
-                outcome.findings.push(format!(
-                    "MSBuild rejects the project; we commit {committed:?}"
-                ));
-            }
-            if parsed.rejection.is_none() {
-                outcome
-                    .findings
-                    .push("MSBuild rejects the project; we record no rejection".to_string());
-            }
-        }
+        None => outcome.msbuild_rejected = true,
         Some(theirs) => {
             if parsed.rejection.as_ref().map(|r| r.certainty) == Some(RejectionCertainty::Certain) {
                 outcome.findings.push(format!(
@@ -576,12 +564,11 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
     }
     // `dotnet msbuild` reads a `\` at another point than the in-process API,
     // so where one reaches a path MSBuild loads, what we commit must be the
-    // command line's too.
+    // command line's too, wherever the command line evaluates the project.
     if case.holds_backslash() && !committed.is_empty() {
         match cli_properties(&spelt, &sdks) {
-            None => outcome.findings.push(format!(
-                "dotnet msbuild rejects the project; we commit {committed:?}"
-            )),
+            // It rejects the project: out of domain.
+            None => {}
             Some(cli) => {
                 for (name, ours) in &committed {
                     let theirs = cli.get(*name).map(String::as_str).filter(|v| !v.is_empty());
@@ -641,6 +628,8 @@ struct Census {
     counts: BTreeMap<(String, &'static str), usize>,
     findings: Vec<Vec<String>>,
     must_commit: usize,
+    /// Cases MSBuild evaluates, whose every commit was compared.
+    graded: usize,
 }
 
 fn sweep(seed: u64, cases: usize) -> Census {
@@ -660,6 +649,7 @@ fn sweep(seed: u64, cases: usize) -> Census {
             "declined"
         };
         census.must_commit += usize::from(outcome.checked_must_commit);
+        census.graded += usize::from(!outcome.refused && !outcome.msbuild_rejected);
         let mut routes = vec![format!("project {}", case.project_class())];
         for (import, gate) in &case.imports {
             routes.push(format!(
@@ -719,6 +709,8 @@ fn assert_clean(census: &Census) {
 fn path_spellings_are_read_as_msbuild_reads_them() {
     let census = sweep(0x5be1_1ed0_9a7c, 300);
     assert_clean(&census);
+    eprintln!("{} cases graded", census.graded);
+    assert!(census.graded >= 110, "only {} cases graded", census.graded);
     assert!(
         census.must_commit >= 30,
         "only {} must-commit cases",

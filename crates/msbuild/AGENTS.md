@@ -195,6 +195,25 @@ condition judged through `condition::decide_without` or
 `decided_conjunctwise` with no file system (a `<When>` after an undecided one,
 a gate judged without its directory) declines such a probe.
 
+## Domain
+
+Two inputs are out of domain, because MSBuild gives no value to match:
+
+- a project MSBuild's build evaluation (`ProjectInstance`, as `dotnet build`
+  and `dotnet restore` evaluate) rejects;
+- a workload file .NET never finishes reading, such as a flat
+  `WorkloadManifest.json` holding a comment that does not fit the 4096-byte
+  segments the SDK reads by.
+
+Nothing the crate publishes about such an input is a wrong answer, and a
+differential counts the case and grades none of it. Declining one is allowed,
+as any decline is, but the domain does not require it. A project the build
+evaluates is graded as ever: every certain answer is MSBuild's, and a
+rejection we claim is wrong. A claimed rejection is graded against the
+evaluation each harness uses, which is design-time evaluation in
+`fsproj_property_table_diff` and `condition_diff`, as the walk's rejection
+model is (#1779).
+
 ## Working here
 
 Iterate with `nix develop -c cargo test -p borzoi-msbuild`; the repository's root `AGENTS.md` has the pre-push gate.

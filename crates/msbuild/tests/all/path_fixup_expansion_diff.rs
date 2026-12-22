@@ -460,11 +460,10 @@ impl Site {
         Site::Gate,
     ];
 
-    /// The sites the fresh-seed soak draws: those where the walk answers no
-    /// point wrongly. The rejection-shaped ones ([`Site::Index`],
-    /// [`Site::Coerce`], [`Site::Gate`]) meet wrong answers `main` shares
-    /// (#1097), which only the fixed-seed sweep, holding the walk to a
-    /// baseline, can tell from new ones.
+    /// The sites the generated sweep draws. The rejection-shaped ones
+    /// ([`Site::Index`], [`Site::Coerce`], [`Site::Gate`]), where MSBuild
+    /// rejects the project from some starts, are left to the fixed-seed
+    /// sweep, which holds the walk to a baseline.
     const SOAKED: [Site; 6] = [
         Site::Body,
         Site::Condition,
@@ -1164,15 +1163,20 @@ fn a_claim_is_shared_with_the_baseline_only_where_the_baseline_was_wrong() {
     // A baseline wrong at both shares both; one that declined shares none.
     assert!(newly_wrong("=|x", &both, &answers).is_empty());
     assert_eq!(newly_wrong("-", &both, &answers), both);
-    // A commit where MSBuild rejects is wrong.
-    assert!(newly_wrong("=|x", &["cwd-obj"], &answers).is_empty());
+    // A start where MSBuild rejects is out of domain: no claim is wrong there.
+    assert!(!contradicted("=|x", &[&None]));
+    assert!(contradicted("=|x", &[&None, &Some(vec!["y".to_owned()])]));
 }
 
 /// Whether the claim `encoded` ([`encode_claim`]) is one MSBuild contradicts
-/// from a start whose answer is in `answers`: it commits where MSBuild
-/// rejects, or a value MSBuild does not hold.
+/// from a start whose answer is in `answers`: it commits a value MSBuild does
+/// not hold. A start where MSBuild rejects the document is out of domain, and
+/// contradicts nothing.
 fn contradicted(encoded: &str, answers: &[&Option<Vec<String>>]) -> bool {
-    encoded != "-" && answers.iter().any(|answer| encode_claim(answer) != encoded)
+    encoded != "-"
+        && answers
+            .iter()
+            .any(|answer| answer.is_some() && encode_claim(answer) != encoded)
 }
 
 /// The start a served mode ([`MODES`]) is held to: for the walks the LSP
@@ -1260,10 +1264,8 @@ fn grade(world: &mut World, point: &Point) -> Seen {
             }
             let label = world.starts[start].label;
             let text = match answer {
-                None => format!(
-                    "MSBuild rejects the document from {label}, but we commit {ours:?}\n{}",
-                    context(mode)
-                ),
+                // MSBuild rejects the document from here: out of domain.
+                None => continue,
                 Some(answer) if answer != ours => format!(
                     "certain-implies-exact violated against MSBuild started in {label}: ours \
                      {ours:?}, MSBuild's {answer:?}; MSBuild's answers from {:?}: {theirs:?}\n{}",

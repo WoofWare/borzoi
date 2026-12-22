@@ -5,8 +5,8 @@
 //! The function is its first argument unless that is empty, else its second.
 //! Each case is a whole project, which both sides evaluate. It writes `V` and
 //! `D`, then `R` from a call over them, then again whatever the case
-//! overwrites. A value the walk holds for `R` must be MSBuild's, and where
-//! MSBuild rejects the project the walk must hold none. Over plain values
+//! overwrites. A value the walk holds for `R` must be MSBuild's; a project
+//! MSBuild rejects is out of domain, and nothing is compared. Over plain values
 //! ([`PLAIN`]) the walk must hold one for every call in the domain
 //! ([`CALLS`]), and it must be what the rule gives, computed here.
 //!
@@ -159,15 +159,16 @@ impl Graded {
 
     /// The claims of the walk that MSBuild's answer contradicts: a value that
     /// is not MSBuild's, a property unset that MSBuild sets (every case writes
-    /// the one it reads), and a certain rejection of a project MSBuild
-    /// evaluates.
+    /// the one it reads), and a certain rejection. A project MSBuild rejects
+    /// is out of domain, and contradicts nothing.
     fn violation(&self) -> Option<String> {
+        let theirs = self.theirs.as_ref()?;
         let wrong = match &self.ours {
-            PropertyRead::Value(ours) => self.theirs.as_ref() != Some(ours),
+            PropertyRead::Value(ours) => theirs != ours,
             PropertyRead::Unset => true,
             PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => false,
         };
-        let rejected = self.rejection == Some(RejectionCertainty::Certain) && self.theirs.is_some();
+        let rejected = self.rejection == Some(RejectionCertainty::Certain);
         (wrong || rejected).then(|| {
             format!(
                 "we hold {:?} and claim the rejection {:?}, MSBuild gives {:?}",
@@ -238,6 +239,7 @@ fn value_or_default_sweep() {
         &[],
     );
     let (mut must_commit, mut committed, mut rejected) = (0usize, 0usize, 0usize);
+    let mut graded_calls = 0usize;
     let mut violations = Vec::new();
     for Case {
         before,
@@ -257,6 +259,7 @@ fn value_or_default_sweep() {
             // function's.
             let body = xml_escaped(&format!("|{call}|"));
             let graded = grade(&mut oracle, &format!("{before}<R>{body}</R>{after}"), "R");
+            graded_calls += usize::from(graded.theirs.is_some());
             let commits = graded.committed().is_some();
             census.reached(&hostile, if commits { "commit" } else { "decline" });
             committed += usize::from(commits);
@@ -275,9 +278,10 @@ fn value_or_default_sweep() {
         }
     }
     println!(
-        "ValueOrDefault: {committed} committed, {must_commit} must commit; {rejected} projects \
-         rejected without a call"
+        "ValueOrDefault: {graded_calls} graded, {committed} committed, {must_commit} must \
+         commit; {rejected} projects rejected without a call"
     );
+    assert!(graded_calls >= 3200, "only {graded_calls} calls graded");
     assert!(
         violations.is_empty(),
         "{} violations:\n{}",
@@ -301,8 +305,8 @@ const AUDIT_MODE: &str = "\
 
 /// [`AUDIT_MODE`] under every analysis level of a table, with the mode and the
 /// opt-out set and not: the walk holds MSBuild's value wherever MSBuild
-/// evaluates the project, and says MSBuild may reject the project where it
-/// does (a level that is no version, where the condition reaches it).
+/// evaluates the project. Where MSBuild rejects it (a level that is no
+/// version, where the condition reaches it), the project is out of domain.
 #[test]
 fn nuget_audit_mode_is_msbuilds() {
     const LEVELS: &[Option<&str>] = &[
@@ -333,7 +337,7 @@ fn nuget_audit_mode_is_msbuilds() {
                     Some(theirs) => {
                         graded.committed() == Some(theirs) && graded.rejection.is_none()
                     }
-                    None => graded.committed().is_none() && graded.rejection.is_some(),
+                    None => true,
                 };
                 if !exact {
                     failures.push(format!(
