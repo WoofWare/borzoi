@@ -3991,11 +3991,7 @@ fn normalise_record_fields(
         RecordExprItem::Field(f) => {
             let name = f
                 .field_name()
-                .map(|li| {
-                    li.idents()
-                        .map(|tok| strip_backticks(tok.text()).to_string())
-                        .collect()
-                })
+                .map(|li| long_ident_segment_texts(&li))
                 .unwrap_or_default();
             let value = f.value().map(|v| Box::new(normalise_expr(&v, counter)));
             NormalisedRecordItem::Field(NormalisedRecordField { name, value })

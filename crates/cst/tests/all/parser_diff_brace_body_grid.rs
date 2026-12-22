@@ -190,8 +190,8 @@ fn cross<'a>(templates: &'a [&str], shapes: &'a [&str]) -> impl Iterator<Item = 
 }
 
 /// Brace bodies, with and without a builder in front: a bare long identifier
-/// (the shape whose classification looks past the `}`), dotted and
-/// `global`-rooted, a sequence, an application, a record and a copy-and-update
+/// (the shape whose classification looks past the `}`), dotted,
+/// `global`-rooted, and named by an operator or rooted at `base`, a sequence, an application, a record and a copy-and-update
 /// (whose own `=`/`with` sit inside the brace), each with a trailing separator,
 /// and the empty record and copy-and-update, whose field list is empty because
 /// the `}` comes first.
@@ -210,6 +210,9 @@ const BRACE_SHAPES: &[&str] = &[
     "builder { }",
     "builder { r with }",
     "seq { a }",
+    "builder { (+) }",
+    "builder { M.(+) }",
+    "{ base.X }",
     "{ a }",
     "{ a.b }",
     "{ A = 1 }",
@@ -347,6 +350,52 @@ fn diff_brace_body_followed_by_a_classifying_token() {
     sweep("brace-body", cross(CONTEXTS, BRACE_SHAPES), &known);
 }
 
+/// Long identifiers with an operator or active-pattern segment, or rooted at
+/// `base`, which a record's first field may be named by
+/// (WoofWare/borzoi#1055); later fields take a plain path.
+/// An `&` names an operator only when its `)` touches it, so `(&)` is a name
+/// and `( & )` is not.
+const OPERATOR_FIELD_NAMES: &[&str] = &[
+    "(+)", "(*)", "(|A|_|)", "M.(+)", "a.(+)", "M.( * )", "base.X", "(&)", "( & )", "M.(&)",
+];
+
+/// Brace bodies whose first expression is followed by `=`: bare and under a
+/// builder, alone, before another binding or a statement, laid out offside,
+/// and with an incomplete value, where FCS reports only the value's error;
+/// as controls, followed by `with`, by nothing, and by a statement; and as a
+/// later field of a record and of a copy-and-update, where only a plain path
+/// names a field.
+const FIRST_CONTEXTS: &[&str] = &[
+    "let x = { @ = b }\n",
+    "let x = seq { @ = b }\n",
+    "let x = builder { @ = b; c }\n",
+    "let x = seq { @ = b; C = 1 }\n",
+    "let x =\n    seq {\n        @ = b\n    }\n",
+    "let x =\n    {\n        @ = b\n        C = 1\n    }\n",
+    "let x = seq { @ = let y }\n",
+    "let x = { @ with A = 1 }\n",
+    "let x = seq { @ }\n",
+    "let x = seq { @; c }\n",
+    "let x = { A = 1; @ = b }\n",
+    "let x = { r with @ = b }\n",
+];
+
+/// A cell left out of the sweep: a later binding named by a bare `base`. Both
+/// reject it, but the record's bindings tail stops at the `base` where FCS's
+/// recovery keeps more, so the recovered trees differ. The parser's unit test
+/// `record_later_field_named_by_operator_is_an_error` holds the rejection.
+const LATER_BASE_BINDING: &str = "let x = { A = 1; base = b }\n";
+
+/// Every operator-named field name in every context (WoofWare/borzoi#1055).
+#[test]
+fn diff_brace_body_operator_field_names() {
+    sweep(
+        "operator-field-name",
+        cross(FIRST_CONTEXTS, OPERATOR_FIELD_NAMES).filter(|cell| cell != LATER_BASE_BINDING),
+        &[],
+    );
+}
+
 /// Every brace that opens with a constructed type, followed by each of
 /// [`AFTER_TYPE_SHAPE`], in each context.
 #[test]
@@ -359,4 +408,28 @@ fn a_constructed_type_takes_no_argument_from_past_its_brace() {
         })
     });
     sweep("constructed-type", cells, &[]);
+}
+
+/// A parenthesised brace followed by an operator before the parenthesis's
+/// `)`, then `=`: the brace's own `(` is not an operator name's, since a
+/// swallowed `)` and `}` stand between it and the operator, so the brace is
+/// no record borrowing the enclosing `..` and `=`.
+#[test]
+fn an_operator_name_takes_no_token_past_a_swallowed_closer() {
+    const INNERS: &[&str] = &["()", "(a)", "a", "(f a)", "[a]"];
+    const OPERATORS: &[&str] = &["..", "+", "*", "&", ".. ..", "|A|_|", "|>"];
+    const HOSTS: &[&str] = &[
+        "let x = (builder { @ } #) = b\n",
+        "let x = (seq { @ } #)\n",
+        "let x = f (builder { @ } #) = b\n",
+        "let x = (builder { @ } # ) = b\n",
+    ];
+    let cells = HOSTS.iter().flat_map(|host| {
+        INNERS.iter().flat_map(move |inner| {
+            OPERATORS
+                .iter()
+                .map(move |op| host.replace(HOLE, inner).replace('#', op))
+        })
+    });
+    sweep("swallowed-closer", cells, &[]);
 }
