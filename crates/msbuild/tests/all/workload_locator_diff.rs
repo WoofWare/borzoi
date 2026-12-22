@@ -8,7 +8,8 @@
 //! `CachingWorkloadResolver.Resolve` (the call MSBuild makes) on generated
 //! dotnet layouts. It grades every SDK of the devshell's corpus root
 //! (`BORZOI_DOTNET_ROOT_SDK11`), so a prerelease SDK's resolver is graded as
-//! well as the release ones.
+//! well as the release ones, and SDK 8 (`BORZOI_DOTNET_ROOT_SDK8`), whose
+//! installation is the one that carries a workload set.
 //!
 //! Seven sweeps, each *certain-implies-exact* (an answer we commit must be the
 //! resolver's) with a positive domain where we must commit:
@@ -69,20 +70,36 @@ use serde_json::json;
 /// SDKs and SDK 11's prerelease.
 const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 
-/// Every SDK directory of the corpus root, so every installed resolver is
-/// graded.
-fn graded_sdks() -> Vec<PathBuf> {
-    let root = std::env::var_os(SDK11_ROOT_VAR)
+/// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`): SDK 8, beside
+/// release SDKs the corpus root holds too.
+const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
+
+/// The SDK directories of the dotnet root `var` names that hold a workload
+/// resolver.
+fn sdks_of(var: &str) -> Vec<PathBuf> {
+    let root = std::env::var_os(var)
         .map(PathBuf::from)
-        .unwrap_or_else(|| panic!("{SDK11_ROOT_VAR} is not set; run under nix develop"));
-    let mut sdks: Vec<PathBuf> = host_fs::read_dir(root.join("sdk"))
-        .expect("the corpus root has an sdk directory")
+        .unwrap_or_else(|| panic!("{var} is not set; run under nix develop"));
+    host_fs::read_dir(root.join("sdk"))
+        .unwrap_or_else(|err| panic!("{var} has no sdk directory: {err}"))
         .map(|entry| entry.expect("sdk directory entry").path())
         .filter(|path| {
             path.join("Microsoft.NET.Sdk.WorkloadMSBuildSdkResolver.dll")
                 .host_is_file()
         })
+        .collect()
+}
+
+/// Every SDK directory of the corpus root, and SDK 8, so every installed
+/// resolver is graded.
+fn graded_sdks() -> Vec<PathBuf> {
+    let mut sdks = sdks_of(SDK11_ROOT_VAR);
+    let sdk8: Vec<PathBuf> = sdks_of(SDK8_ROOT_VAR)
+        .into_iter()
+        .filter(|sdk| Era::of(sdk) == Era::Sdk8)
         .collect();
+    assert!(!sdk8.is_empty(), "{SDK8_ROOT_VAR} must hold an SDK 8");
+    sdks.extend(sdk8);
     sdks.sort();
     assert!(
         sdks.iter().any(|sdk| sdk
@@ -92,6 +109,36 @@ fn graded_sdks() -> Vec<PathBuf> {
         "the corpus root must hold a prerelease SDK for this differential to grade one: {sdks:?}"
     );
     sdks
+}
+
+/// The hosts a graded SDK's resolver is asked about: those of its own kind,
+/// since what we answer turns on whether the host is older than SDK 10.0.100.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Era {
+    /// SDK 8.0.4xx. Its provider selects a workload set, and orders some
+    /// prerelease manifest versions, otherwise than later ones do.
+    Sdk8,
+    /// SDK 10.0.100 and later.
+    Sdk10,
+}
+
+impl Era {
+    fn of(sdk: &Path) -> Era {
+        let version = sdk.file_name().and_then(|n| n.to_str()).unwrap();
+        if version.starts_with("8.") {
+            Era::Sdk8
+        } else {
+            Era::Sdk10
+        }
+    }
+
+    /// The host version of a sweep that fixes one.
+    fn host(self) -> &'static str {
+        match self {
+            Era::Sdk8 => "8.0.400",
+            Era::Sdk10 => "10.0.100",
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -352,14 +399,16 @@ struct Host {
     pre: Option<(&'static str, u64)>,
 }
 
-fn gen_host(rng: &mut SplitMix64) -> Host {
-    let major = 10 + rng.below(3) as u64;
+fn gen_host(rng: &mut SplitMix64, era: Era) -> Host {
+    let (major, hundreds) = match era {
+        Era::Sdk8 => (8, 4),
+        Era::Sdk10 => (10 + rng.below(3) as u64, 1 + rng.below(3) as u64),
+    };
     let minor = 0;
-    let hundreds = 1 + rng.below(3) as u64;
     let patch = hundreds * 100 + *rng.pick(&[0, 0, 1, 12]);
-    let pre = match rng.below(3) {
-        0 => None,
-        1 => Some(("preview", 1 + rng.below(8) as u64)),
+    let pre = match (era, rng.below(3)) {
+        (Era::Sdk8, _) | (_, 0) => None,
+        (_, 1) => Some(("preview", 1 + rng.below(8) as u64)),
         _ => Some(("rc", 1 + rng.below(2) as u64)),
     };
     let mut version = format!("{major}.{minor}.{patch}");
@@ -427,6 +476,21 @@ struct Layout {
 }
 
 impl Host {
+    /// The host of version [`Era::host`].
+    fn fixed(era: Era) -> Host {
+        let (major, hundreds) = match era {
+            Era::Sdk8 => (8, 4),
+            Era::Sdk10 => (10, 1),
+        };
+        Host {
+            version: era.host().to_owned(),
+            major,
+            minor: 0,
+            hundreds,
+            pre: None,
+        }
+    }
+
     /// The host's feature band directory name, and its release band's.
     fn bands(&self) -> (String, String) {
         let release = format!("{}.{}.{}", self.major, self.minor, self.hundreds * 100);
@@ -513,11 +577,11 @@ const RID_CHAIN_CONTENT: &str = "linux-x64\nlinux\nunix\nany\nbase\n";
 /// host version we certify, band directories the resolver parses, and plain
 /// manifest versions. The domain is rarely met otherwise, and a sweep of such
 /// layouts never holds a decline of ours to the resolver.
-fn gen_layout(rng: &mut SplitMix64, plain: bool) -> Layout {
+fn gen_layout(rng: &mut SplitMix64, era: Era, plain: bool) -> Layout {
     let dir = tempfile::TempDir::new().unwrap();
     let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
     let host = loop {
-        let host = gen_host(rng);
+        let host = gen_host(rng, era);
         if !plain || test_support::workload_accepts_host_version(&host.version) {
             break host;
         }
@@ -709,7 +773,7 @@ fn sweep_locators(seed: u64, cases: usize) {
         let mut prerelease_committed = 0;
         let mut hosts = BTreeSet::new();
         for case in 0..cases {
-            let layout = gen_layout(&mut rng, case % 2 == 1);
+            let layout = gen_layout(&mut rng, Era::of(&sdk), case % 2 == 1);
             let (here, _, failure) = grade(&mut oracle, &layout);
             committed += here;
             if layout.host.pre.is_some() {
@@ -732,8 +796,13 @@ fn sweep_locators(seed: u64, cases: usize) {
             cases * 2,
             hosts.len()
         );
+        // An SDK 8 host is never drawn as a prerelease ([`gen_host`]).
+        let prerelease_floor = match Era::of(&sdk) {
+            Era::Sdk8 => 0,
+            Era::Sdk10 => cases / 3,
+        };
         assert!(
-            committed >= cases * 2 / 3 && prerelease_committed >= cases / 3,
+            committed >= cases * 2 / 3 && prerelease_committed >= prerelease_floor,
             "{}: the sweep committed too little to grade ({committed}, {prerelease_committed} on \
              prerelease hosts)",
             sdk.display()
@@ -978,7 +1047,7 @@ fn the_workload_probes_answer_as_the_resolver_s() {
                          resolver answered on {answered} in the domain",
                         sdk.display()
                     );
-                    let mut layout = gen_layout(&mut rng, true);
+                    let mut layout = gen_layout(&mut rng, Era::of(&sdk), true);
                     let Some(placed) = perturb(&mut rng, &mut layout, probe, odd) else {
                         continue;
                     };
@@ -1038,8 +1107,8 @@ enum Content {
     /// The resolver throws reading or composing it, and we must decline.
     Throws(&'static str, &'static str),
     /// The resolver loads it, and we decline on purpose: outside the strict
-    /// reader (a comment, a trailing comma, input after the object) or the
-    /// certified spellings (an integer version).
+    /// reader (input after the object) or the certified spellings (an integer
+    /// version).
     Declined(&'static str, &'static str),
     /// Outside what we certify, and read differently by the installed
     /// resolvers (a later one validates what an earlier one let through), so
@@ -1114,7 +1183,10 @@ const CONTENTS: &[Content] = &[
     Content::Throws("not JSON", r#"{"version": "#),
     Content::Throws("an array", "[]"),
     Content::Declined("an integer version", r#"{"version": 1}"#),
-    Content::Declined("a comment", r#"{"version": "1.0.0" /* c */}"#),
+    Content::Loads(
+        "comments",
+        "{\r\n  // c\r\n  \"version\": \"1.0.0\" /* c */,\r\n}",
+    ),
     Content::Loads("trailing commas", r#"{"version": "1.0.0",}"#),
     Content::Declined("input after the object", r#"{"version": "1.0.0"} x"#),
 ];
@@ -1198,7 +1270,7 @@ fn workload_manifests_load_as_the_resolver_reads_them() {
             while graded < 6 {
                 attempts += 1;
                 assert!(attempts < 200, "{name}: no layout has a manifest");
-                let mut layout = gen_layout(&mut rng, true);
+                let mut layout = gen_layout(&mut rng, Era::of(&sdk), true);
                 // A manifest of the host band, which the primary pass resolves.
                 let tree = layout.dotnet_root.join("sdk-manifests");
                 let manifests =
@@ -1269,6 +1341,112 @@ fn workload_manifests_load_as_the_resolver_reads_them() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// A manifest's tokens, trailing commas included, for
+/// [`a_comment_is_read_where_the_resolver_reads_one`].
+const MANIFEST_TOKENS: &[&str] = &[
+    "{",
+    "\"version\"",
+    ":",
+    "\"1.0.0\"",
+    ",",
+    "\"data\"",
+    ":",
+    "[",
+    "1",
+    ",",
+    "2",
+    ",",
+    "]",
+    ",",
+    "\"packs\"",
+    ":",
+    "{",
+    "}",
+    ",",
+    "}",
+];
+
+/// The ways a comment can be spelt, and what only looks like one.
+const COMMENTS: &[&str] = &[
+    "// c\n",
+    "// c\r\n",
+    "// c\r",
+    "//\n",
+    "// \"/* \n",
+    "// \u{2028}\n",
+    "// \u{2029}\n",
+    "/**/",
+    "/***/",
+    "/* \" // \n */",
+    "/* \u{2028} */",
+    "/* a */ // b\n /* c */",
+    "/*/",
+    "/* c",
+    "/ c\n",
+    "/",
+];
+
+/// Each of [`COMMENTS`] in each gap between a manifest's tokens. Where the
+/// resolver loads the manifest we must answer as it does, and where it throws
+/// (always between a property's name and its colon) we must decline. After the
+/// top-level object it reads no further, and we may decline what it never sees.
+#[test]
+fn a_comment_is_read_where_the_resolver_reads_one() {
+    let mut failures = Vec::new();
+    for sdk in graded_sdks() {
+        let era = Era::of(&sdk);
+        let mut oracle = Oracle::spawn_on(&sdk);
+        let (mut loaded, mut threw) = (0, 0);
+        for gap in 0..=MANIFEST_TOKENS.len() {
+            for comment in COMMENTS {
+                let (before, after) = MANIFEST_TOKENS.split_at(gap);
+                let manifest = format!("{}{comment}{}", before.concat(), after.concat());
+                let dir = tempfile::TempDir::new().unwrap();
+                let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
+                std::fs::create_dir_all(dotnet_root.join("sdk").join(era.host())).unwrap();
+                write(
+                    &dotnet_root
+                        .join("sdk-manifests")
+                        .join(era.host())
+                        .join("contoso.one/WorkloadManifest.json"),
+                    &manifest,
+                );
+                let layout = Layout {
+                    _dir: dir,
+                    dotnet_root,
+                    user_root: None,
+                    host: Host::fixed(era),
+                    in_domain: true,
+                    description: manifest,
+                };
+                let ours = ours(&layout, WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR);
+                let theirs = theirs(&mut oracle, &layout, WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR);
+                let agree = match (&ours, &theirs) {
+                    (Some(ours), Ok(theirs)) => ours == theirs,
+                    (None, Err(_)) => true,
+                    (None, Ok(_)) => after.is_empty(),
+                    (Some(_), Err(_)) => false,
+                };
+                loaded += usize::from(ours.is_some());
+                threw += usize::from(theirs.is_err());
+                if !agree && failures.len() < 8 {
+                    failures.push(format!(
+                        "{}: {:?}: we answer {ours:?}, the resolver {theirs:?}",
+                        sdk.display(),
+                        layout.description
+                    ));
+                }
+            }
+        }
+        println!(
+            "{}: we load {loaded}, the resolver throws on {threw}",
+            sdk.display()
+        );
+        assert!(loaded > 0 && threw > 0, "{}: one side only", sdk.display());
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A known list's spelling, which `File.ReadAllLines` reads line by line,
@@ -1377,7 +1555,7 @@ fn the_known_list_is_read_as_the_resolver_reads_it() {
         for &spelling in KnownSpelling::ALL {
             let mut committed = 0;
             for _ in 0..8 {
-                let mut layout = gen_layout(&mut rng, true);
+                let mut layout = gen_layout(&mut rng, Era::of(&sdk), true);
                 let mut ids: Vec<&str> =
                     IDS.iter().copied().filter(|_| rng.below(3) != 0).collect();
                 ids.push(UNLISTED_ID);
@@ -1451,15 +1629,19 @@ const FX_VERSIONS: &[&str] = &[
 fn a_dependency_s_versions_compare_as_the_resolver_compares_them() {
     let mut failures = Vec::new();
     for sdk in graded_sdks() {
+        let era = Era::of(&sdk);
         let mut oracle = Oracle::spawn_on(&sdk);
         let (mut met, mut unmet) = (0, 0);
         for own in FX_VERSIONS {
             for needed in FX_VERSIONS {
                 let dir = tempfile::TempDir::new().unwrap();
                 let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
-                std::fs::create_dir_all(dotnet_root.join("sdk/10.0.100")).unwrap();
+                std::fs::create_dir_all(dotnet_root.join("sdk").join(era.host())).unwrap();
                 write(
-                    &dotnet_root.join("sdk-manifests/10.0.100/contoso.one/WorkloadManifest.json"),
+                    &dotnet_root
+                        .join("sdk-manifests")
+                        .join(era.host())
+                        .join("contoso.one/WorkloadManifest.json"),
                     &format!(
                         r#"{{"version": "{own}", "depends-on": {{"contoso.one": "{needed}"}}}}"#
                     ),
@@ -1468,13 +1650,7 @@ fn a_dependency_s_versions_compare_as_the_resolver_compares_them() {
                     _dir: dir,
                     dotnet_root,
                     user_root: None,
-                    host: Host {
-                        version: "10.0.100".to_owned(),
-                        major: 10,
-                        minor: 0,
-                        hundreds: 1,
-                        pre: None,
-                    },
+                    host: Host::fixed(era),
                     in_domain: true,
                     description: format!("contoso.one {own} depends on itself at {needed}\n"),
                 };
@@ -1581,7 +1757,7 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
         let mut oracle = Oracle::spawn_on(&sdk);
         let tmp = tempfile::TempDir::new().unwrap();
         let root = host_fs::canonicalize(tmp.path()).unwrap();
-        let host = "10.0.100";
+        let host = Era::of(&sdk).host();
         let mut committed = 0;
         for (case, set) in sets.iter().enumerate() {
             let dotnet = root.join(format!("c{case}"));
@@ -1635,8 +1811,8 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
                     .map(|p| p.as_str().unwrap().to_owned())
                     .collect::<Vec<_>>()
             });
-            let must =
-                set.len() == 1 || test_support::workload_manifest_versions_are_told_apart(set);
+            let must = set.len() == 1
+                || test_support::workload_manifest_versions_are_told_apart(set, host);
             match (&ours, &theirs) {
                 (Some(ours), Some(theirs)) if ours == theirs => committed += 1,
                 (Some(ours), _) => failures.push(format!(
@@ -1674,8 +1850,11 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
 /// bands; an install state under the oracle's architecture or another's,
 /// with `useWorkloadSets`, a `workloadVersion` and `manifests`; and a
 /// `global.json` with `workloadVersion` and `workloads-update-mode` in
-/// either casing. `in_domain` is false where something was generated that
-/// we do not certify (a malformed file, a non-object `sdk`).
+/// either casing. A set may end in a trailing comma, as the one an SDK 8
+/// installer drops does. `in_domain` is false where something was generated
+/// that we do not certify (a malformed file, a non-object `sdk`), and, on a
+/// host older than SDK 10.0.100, where a set, an install state or a pin could
+/// select anything.
 struct SetLayout {
     _dir: tempfile::TempDir,
     dotnet_root: PathBuf,
@@ -1684,13 +1863,50 @@ struct SetLayout {
     description: String,
 }
 
-const HOST: &str = "10.0.100";
+/// The versions a [`SetLayout`] is built from.
+struct SetVersions {
+    host: &'static str,
+    /// Set versions of the host's band, and one of another band, last.
+    sets: [&'static str; 4],
+    /// The band directory of the last of `sets`.
+    other_band: &'static str,
+    /// A set version no layout holds.
+    missing: &'static str,
+    /// A band below the host's, and a set entry naming a manifest in it.
+    older_band: &'static str,
+    in_older_band: &'static str,
+}
 
-fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
+impl SetVersions {
+    fn of(era: Era) -> SetVersions {
+        match era {
+            Era::Sdk8 => SetVersions {
+                host: era.host(),
+                sets: ["8.0.400", "8.0.401", "8.0.400.1", "8.0.300"],
+                other_band: "8.0.300",
+                missing: "8.0.405",
+                older_band: "7.0.100",
+                in_older_band: "1.0.0/7.0.105",
+            },
+            Era::Sdk10 => SetVersions {
+                host: era.host(),
+                sets: ["10.0.100", "10.0.101", "10.0.100.1", "10.0.200"],
+                other_band: "10.0.200",
+                missing: "10.0.105",
+                older_band: "9.0.100",
+                in_older_band: "1.0.0/9.0.105",
+            },
+        }
+    }
+}
+
+fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayout {
+    let versions = SetVersions::of(era);
+    let host = versions.host;
     let dir = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(dir.path()).unwrap();
     let dotnet_root = root.join("dotnet");
-    std::fs::create_dir_all(dotnet_root.join("sdk").join(HOST)).unwrap();
+    std::fs::create_dir_all(dotnet_root.join("sdk").join(host)).unwrap();
     let mut description = String::new();
     let mut in_domain = true;
     for id in ["contoso.one", "contoso.two"] {
@@ -1700,7 +1916,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
             }
             let dir = dotnet_root
                 .join("sdk-manifests")
-                .join(HOST)
+                .join(host)
                 .join(id)
                 .join(version);
             write(&dir.join("WorkloadManifest.json"), MANIFEST_JSON);
@@ -1710,7 +1926,10 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
             description.push_str(&format!("manifest {id} {version}\n"));
         }
     }
-    let older = dotnet_root.join("sdk-manifests/9.0.100/contoso.three/1.0.0");
+    let older = dotnet_root
+        .join("sdk-manifests")
+        .join(versions.older_band)
+        .join("contoso.three/1.0.0");
     write(&older.join("WorkloadManifest.json"), MANIFEST_JSON);
     write(&older.join("WorkloadManifest.targets"), "<Project />");
 
@@ -1725,24 +1944,31 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
                 continue;
             }
             let value = match (id, rng.below(4)) {
-                ("contoso.three", _) => "1.0.0/9.0.105".to_owned(),
+                ("contoso.three", _) => versions.in_older_band.to_owned(),
                 (_, 0) => "9.9.9".to_owned(),
                 (_, n) => format!("{n}.0.0"),
             };
             entries.push(format!("\"{id}\": \"{value}\""));
         }
-        format!("{{{}}}", entries.join(", "))
+        let trailing = if !entries.is_empty() && rng.below(2) == 0 {
+            ","
+        } else {
+            ""
+        };
+        format!("{{{}{trailing}}}", entries.join(", "))
     };
-    const SET_VERSIONS: &[&str] = &["10.0.100", "10.0.101", "10.0.100.1", "10.0.200"];
+    // Whether something could select a set, or apply manifests of its own.
+    let mut selecting = false;
     let mut set_versions = Vec::new();
-    for version in SET_VERSIONS {
+    for version in &versions.sets {
         if rng.below(3) != 0 {
             continue;
         }
-        let band = if *version == "10.0.200" {
-            "10.0.200"
+        let band = if *version == versions.sets[3] {
+            versions.other_band
         } else {
-            HOST
+            selecting = true;
+            host
         };
         let body = set_body(rng, &mut in_domain);
         write(
@@ -1768,13 +1994,14 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
     }
     let pick_version = |rng: &mut SplitMix64| -> String {
         match rng.below(4) {
-            0 => "10.0.105".to_owned(),
+            0 => versions.missing.to_owned(),
             _ if !set_versions.is_empty() => (*rng.pick(&set_versions)).to_owned(),
-            _ => "10.0.100".to_owned(),
+            _ => host.to_owned(),
         }
     };
 
     if rng.below(2) == 0 {
+        selecting = true;
         let arch = if rng.below(5) == 0 {
             "Arm64"
         } else {
@@ -1802,7 +2029,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
             &dotnet_root
                 .join("metadata/workloads")
                 .join(arch)
-                .join(HOST)
+                .join(host)
                 .join("InstallState/default.json"),
             &body,
         );
@@ -1818,6 +2045,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
         };
         let mut members = Vec::new();
         if rng.below(2) == 0 {
+            selecting = true;
             members.push(format!("\"{version}\": \"{}\"", pick_version(rng)));
         }
         if rng.below(2) == 0 {
@@ -1841,6 +2069,9 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str) -> SetLayout {
         description.push_str(&format!("global.json: {body}\n"));
         path
     });
+    if era == Era::Sdk8 && selecting {
+        in_domain = false;
+    }
     SetLayout {
         _dir: dir,
         dotnet_root,
@@ -1869,6 +2100,7 @@ fn soak_workload_sets_and_the_install_state() {
 fn sweep_sets(seed: u64, cases: usize) {
     let mut failures = Vec::new();
     for sdk in graded_sdks() {
+        let era = Era::of(&sdk);
         let mut oracle = Oracle::spawn_on(&sdk);
         let architecture = oracle.request(&json!({"op": "identity"}))["processArchitecture"]
             .as_str()
@@ -1877,7 +2109,7 @@ fn sweep_sets(seed: u64, cases: usize) {
         let mut rng = SplitMix64(seed);
         let (mut committed, mut answered) = (0, 0);
         for case in 0..cases {
-            let layout = gen_set_layout(&mut rng, &architecture);
+            let layout = gen_set_layout(&mut rng, era, &architecture);
             let global_json = layout.global_json.as_ref().map(|path| {
                 borzoi_msbuild::parse_global_json(&host_fs::read_to_string(path).unwrap())
                     .expect("the generated global.json parses")
@@ -1896,7 +2128,7 @@ fn sweep_sets(seed: u64, cases: usize) {
                             .expect("the oracle names an Architecture member"),
                     ),
                 };
-                let sdk_dir = layout.dotnet_root.join("sdk").join(HOST);
+                let sdk_dir = layout.dotnet_root.join("sdk").join(era.host());
                 let ours = match resolve_workload_locator(
                     locator,
                     &layout.dotnet_root,
@@ -1917,7 +2149,7 @@ fn sweep_sets(seed: u64, cases: usize) {
                     "op": "resolve",
                     "sdk": locator,
                     "dotnetRoot": layout.dotnet_root.to_string_lossy(),
-                    "sdkVersion": HOST,
+                    "sdkVersion": era.host(),
                     "userProfileDir": null,
                     "globalJsonPath": layout.global_json.as_ref().map(|p| p.to_string_lossy()),
                 }));
@@ -1961,7 +2193,12 @@ fn sweep_sets(seed: u64, cases: usize) {
             sdk.display(),
             cases * 2
         );
-        assert!(committed >= cases / 2, "{}: {committed}", sdk.display());
+        // Most layouts select something, which declines on an SDK 8 host.
+        let floor = match era {
+            Era::Sdk8 => cases / 10,
+            Era::Sdk10 => cases / 2,
+        };
+        assert!(committed >= floor, "{}: {committed}", sdk.display());
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
@@ -2053,11 +2290,11 @@ struct PackLayout {
 }
 
 #[cfg(unix)]
-fn gen_pack_layout(rng: &mut SplitMix64) -> PackLayout {
+fn gen_pack_layout(rng: &mut SplitMix64, host: &str) -> PackLayout {
     let dir = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(dir.path()).unwrap();
     let dotnet_root = root.join("dotnet");
-    let sdk_dir = dotnet_root.join("sdk").join(HOST);
+    let sdk_dir = dotnet_root.join("sdk").join(host);
     std::fs::create_dir_all(&sdk_dir).unwrap();
     let mut description = String::new();
     let mut in_domain = true;
@@ -2158,7 +2395,7 @@ fn gen_pack_layout(rng: &mut SplitMix64) -> PackLayout {
         let body = json!({ "version": "1.0.0", "packs": packs });
         let manifest_dir = dotnet_root
             .join("sdk-manifests")
-            .join(HOST)
+            .join(host)
             .join(manifest_id)
             .join("1.0.0");
         write(
@@ -2177,7 +2414,7 @@ fn gen_pack_layout(rng: &mut SplitMix64) -> PackLayout {
             write(
                 &dotnet_root
                     .join("metadata/workloads")
-                    .join(HOST)
+                    .join(host)
                     .join("userlocal"),
                 "",
             );
@@ -2293,13 +2530,14 @@ fn soak_installed_sdk_packs() {
 fn sweep_packs(seed: u64, cases: usize) {
     let mut failures = Vec::new();
     for sdk in graded_sdks() {
+        let host = Era::of(&sdk).host();
         let mut oracle = Oracle::spawn_on(&sdk);
         let mut rng = SplitMix64(seed);
         let (mut committed, mut answered, mut threw) = (0, 0, 0);
         // What the committed auto-import answers reached.
         let (mut found, mut aliased, mut user, mut repeated) = (0, 0, 0, 0);
         for case in 0..cases {
-            let layout = gen_pack_layout(&mut rng);
+            let layout = gen_pack_layout(&mut rng, host);
             for locator in [
                 WORKLOAD_MANIFEST_TARGETS_LOCATOR,
                 WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
@@ -2310,7 +2548,7 @@ fn sweep_packs(seed: u64, cases: usize) {
                     global_json: Default::default(),
                     process_architecture: None,
                 };
-                let sdk_dir = layout.dotnet_root.join("sdk").join(HOST);
+                let sdk_dir = layout.dotnet_root.join("sdk").join(host);
                 let ours = match resolve_workload_locator(
                     locator,
                     &layout.dotnet_root,
@@ -2331,7 +2569,7 @@ fn sweep_packs(seed: u64, cases: usize) {
                     "op": "resolve",
                     "sdk": locator,
                     "dotnetRoot": layout.dotnet_root.to_string_lossy(),
-                    "sdkVersion": HOST,
+                    "sdkVersion": host,
                     "userProfileDir": layout.user_root.as_ref().map(|p| p.to_string_lossy()),
                 }));
                 let theirs = (response["ok"] == json!(true)).then(|| {
@@ -2469,6 +2707,36 @@ fn the_installed_layouts_resolve_as_their_own_resolvers_do() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
+/// `text` as strict JSON, which `serde_json` reads: the `//` comments and the
+/// trailing commas real manifests carry, dropped.
+#[cfg(unix)]
+fn strict_json(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' if in_string => {
+                out.push(c);
+                out.extend(chars.next());
+                continue;
+            }
+            '"' => in_string = !in_string,
+            '/' if !in_string && chars.peek() == Some(&'/') => {
+                while chars.next_if(|c| *c != '\n').is_some() {}
+                continue;
+            }
+            '}' | ']' if !in_string => {
+                let kept = out.trim_end();
+                out.truncate(kept.strip_suffix(',').unwrap_or(kept).len());
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Each graded SDK's own manifests, runtime identifier chain and known list,
 /// in a fresh dotnet root where every pack id they name (an alias target
 /// included) is installed at its version with `Sdk/AutoImport.props`: the
@@ -2497,31 +2765,9 @@ fn the_installed_manifests_packs_resolve_as_their_own_resolvers_do() {
             dotnet_root.join("sdk-manifests"),
         )
         .unwrap();
-        // Real manifests carry trailing commas, which `serde_json` refuses.
-        let trailing_comma = |text: &str| -> String {
-            let mut out = String::new();
-            let mut pending = String::new();
-            for c in text.chars() {
-                if c == ',' {
-                    out.push_str(&pending);
-                    pending = ",".to_owned();
-                } else if !pending.is_empty() && c.is_whitespace() {
-                    pending.push(c);
-                } else {
-                    if !(pending.starts_with(',') && (c == '}' || c == ']')) {
-                        out.push_str(&pending);
-                    } else {
-                        out.push_str(&pending[1..]);
-                    }
-                    pending.clear();
-                    out.push(c);
-                }
-            }
-            out + &pending
-        };
         for manifest in files_named(&real_root.join("sdk-manifests"), "WorkloadManifest.json") {
             let text = host_fs::read_to_string(&manifest).unwrap();
-            let document: serde_json::Value = serde_json::from_str(&trailing_comma(&text))
+            let document: serde_json::Value = serde_json::from_str(&strict_json(&text))
                 .unwrap_or_else(|e| panic!("{}: {e}", manifest.display()));
             let Some(packs) = document["packs"].as_object() else {
                 continue;
@@ -2672,12 +2918,13 @@ const PACK_PLANTS: &[PackPlant] = &[
 fn planted_sdk_packs_resolve_as_planted() {
     let mut failures = Vec::new();
     for sdk in graded_sdks() {
+        let host = Era::of(&sdk).host();
         let mut oracle = Oracle::spawn_on(&sdk);
         for plant in PACK_PLANTS {
             let dir = tempfile::TempDir::new().unwrap();
             let root = host_fs::canonicalize(dir.path()).unwrap();
             let dotnet_root = root.join("dotnet");
-            let sdk_dir = dotnet_root.join("sdk").join(HOST);
+            let sdk_dir = dotnet_root.join("sdk").join(host);
             std::fs::create_dir_all(&sdk_dir).unwrap();
             write(&sdk_dir.join(RID_CHAIN), plant.chain);
             let known: Vec<&str> = plant.manifests.iter().map(|(id, _)| *id).collect();
@@ -2689,7 +2936,7 @@ fn planted_sdk_packs_resolve_as_planted() {
                 write(
                     &dotnet_root
                         .join("sdk-manifests")
-                        .join(HOST)
+                        .join(host)
                         .join(id)
                         .join("1.0.0")
                         .join("WorkloadManifest.json"),
@@ -2705,7 +2952,7 @@ fn planted_sdk_packs_resolve_as_planted() {
                 write(
                     &dotnet_root
                         .join("metadata/workloads")
-                        .join(HOST)
+                        .join(host)
                         .join("userlocal"),
                     "",
                 );
@@ -2738,7 +2985,7 @@ fn planted_sdk_packs_resolve_as_planted() {
                 "op": "resolve",
                 "sdk": WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
                 "dotnetRoot": dotnet_root.to_string_lossy(),
-                "sdkVersion": HOST,
+                "sdkVersion": host,
                 "userProfileDir": user_root.to_string_lossy(),
             }));
             let theirs: Option<Vec<String>> = response["paths"].as_array().map(|paths| {

@@ -289,16 +289,12 @@ pub fn parse_global_json(text: &str) -> Result<GlobalJson, GlobalJsonError> {
 /// string>` — returning its entries in document order, or `None` for
 /// anything else.
 ///
-/// A `None` claims nothing, so the parser may be stricter than the reference
-/// (which skips comments and allows trailing commas) but never more lenient.
-/// So it refuses trailing commas; it refuses comments outright rather than
-/// pass them through [`strip_jsonc_comments`], whose comment boundaries are
-/// not the reference's (a `//` comment ends at a lone `\r` in
-/// `System.Text.Json`, not here); and it refuses a form feed anywhere, which
-/// the parser would otherwise skip as whitespace while `System.Text.Json`
-/// throws on it.
+/// The document is read as [`parse_strict_json`] reads it. A trailing comma is
+/// allowed, as the reference allows it: the workload set SDK 8.0.425 ships
+/// ends in one. Comments, which the reference skips, are refused: no set an
+/// SDK is known to ship holds one, and a `None` claims nothing.
 pub(super) fn parse_json_string_map(text: &str) -> Option<Vec<(String, String)>> {
-    let JsonValue::Object(entries) = parse_strict_json(text, false)? else {
+    let JsonValue::Object(entries) = parse_strict_json(text, Comments::Refused)? else {
         return None;
     };
     entries
@@ -310,21 +306,34 @@ pub(super) fn parse_json_string_map(text: &str) -> Option<Vec<(String, String)>>
         .collect()
 }
 
-/// Parse a whole JSON document as `System.Text.Json` would read it, or `None`.
+/// What a [`parse_strict_json`] caller does with a comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Comments {
+    /// Skip it where `System.Text.Json` does, as its reader's
+    /// `JsonCommentHandling.Skip`: anywhere but between a property's name and
+    /// its colon, where that reader throws ([`Parser::skip_comment`] says what
+    /// a comment is).
+    Skipped,
+    /// Refuse the document.
+    Refused,
+}
+
+/// Parse a whole JSON document as `System.Text.Json` reads it with
+/// `AllowTrailingCommas` (one comma may follow the last member of an object or
+/// an array), or `None`.
 ///
-/// A `None` claims nothing, so this may be stricter than the reference (which
-/// skips comments) but never more lenient: it refuses comments, input after
-/// the value, and a form feed anywhere, which the parser would otherwise skip
-/// as whitespace while `System.Text.Json` throws on it. With
-/// `trailing_commas`, one comma may follow the last member of an object or an
-/// array, as `AllowTrailingCommas` lets it. A leading UTF-8 BOM is skipped, as
-/// the readers that call this skip it.
-pub(super) fn parse_strict_json(text: &str, trailing_commas: bool) -> Option<JsonValue> {
+/// A `None` claims nothing, so this may be stricter than the reference but
+/// never more lenient: it refuses input after the value, and a form feed
+/// anywhere, which the parser would otherwise skip as whitespace while
+/// `System.Text.Json` throws on it. A leading UTF-8 BOM is skipped, as the
+/// readers that call this skip it.
+pub(super) fn parse_strict_json(text: &str, comments: Comments) -> Option<JsonValue> {
     if text.contains('\u{c}') {
         return None;
     }
     let mut parser = Parser::new(text);
-    parser.trailing_commas = trailing_commas;
+    parser.trailing_commas = true;
+    parser.skip_comments = comments == Comments::Skipped;
     parser.skip_ws().ok()?;
     let value = parser.parse_value().ok()?;
     parser.skip_ws().ok()?;
@@ -383,7 +392,7 @@ fn read_workload_settings(text: &str) -> GlobalJsonWorkloads {
     }
     let Some(JsonValue::Object(top)) = strip_jsonc_comments(text)
         .ok()
-        .and_then(|stripped| parse_strict_json(&stripped, true))
+        .and_then(|stripped| parse_strict_json(&stripped, Comments::Refused))
     else {
         return GlobalJsonWorkloads::Unmodelled;
     };
@@ -902,6 +911,8 @@ struct Parser<'s> {
     /// Whether one comma may follow the last member of an object or array,
     /// as `System.Text.Json`'s `AllowTrailingCommas` lets it.
     trailing_commas: bool,
+    /// Whether [`Self::skip_ws`] skips comments too.
+    skip_comments: bool,
 }
 
 impl<'s> Parser<'s> {
@@ -920,6 +931,7 @@ impl<'s> Parser<'s> {
             pos,
             depth: 0,
             trailing_commas: false,
+            skip_comments: false,
         }
     }
 
@@ -940,14 +952,52 @@ impl<'s> Parser<'s> {
         })
     }
 
+    /// Skip whitespace, and the comments among it where this parser skips
+    /// comments.
     fn skip_ws(&mut self) -> Result<(), GlobalJsonError> {
-        while let Some(b) = self.peek() {
-            if b.is_ascii_whitespace() {
-                self.pos += 1;
-            } else {
-                break;
-            }
+        self.skip_blank();
+        while self.skip_comments && self.peek() == Some(b'/') {
+            self.skip_comment()?;
+            self.skip_blank();
         }
+        Ok(())
+    }
+
+    /// Skip whitespace alone.
+    fn skip_blank(&mut self) {
+        while self.peek().is_some_and(|b| b.is_ascii_whitespace()) {
+            self.pos += 1;
+        }
+    }
+
+    /// Skip the comment the `/` at the cursor opens, as `System.Text.Json`
+    /// does: `//` up to a line feed, a carriage return or the end of the
+    /// input, or `/*` up to the first `*/` after it. It throws on a `/` that
+    /// opens neither, on a `/*` nothing closes, and on a U+2028 or U+2029 in a
+    /// `//` comment, which other readers would end the line at.
+    fn skip_comment(&mut self) -> Result<(), GlobalJsonError> {
+        let rest = &self.src[self.pos..];
+        let length = match rest.get(1) {
+            Some(b'/') => {
+                let length = rest
+                    .iter()
+                    .position(|b| matches!(b, b'\n' | b'\r'))
+                    .unwrap_or(rest.len());
+                if rest[..length]
+                    .windows(3)
+                    .any(|w| matches!(w, [0xE2, 0x80, 0xA8 | 0xA9]))
+                {
+                    return self.syntax("a line separator in a comment");
+                }
+                length
+            }
+            Some(b'*') => match rest[2..].windows(2).position(|w| w == b"*/") {
+                Some(end) => 2 + end + 2,
+                None => return self.syntax("unterminated block comment"),
+            },
+            _ => return self.syntax("a '/' that opens no comment"),
+        };
+        self.pos += length;
         Ok(())
     }
 
@@ -1013,7 +1063,9 @@ impl<'s> Parser<'s> {
                 return Ok(out);
             }
             let key = self.parse_string()?;
-            self.skip_ws()?;
+            // `System.Text.Json` throws on a comment here, wherever else it
+            // skips them.
+            self.skip_blank();
             self.expect(b':')?;
             let value = self.parse_value()?;
             out.push((key, value));

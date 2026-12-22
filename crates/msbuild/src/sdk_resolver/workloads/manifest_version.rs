@@ -9,7 +9,9 @@
 //! is -1, below 0). Only when the cores are equal does it compare the rest
 //! of each name, the `-` included, as the prerelease of a `ReleaseVersion`
 //! (`1.1.1-…`, or none), so the first identifier always carries the `-` and
-//! is never numeric: `1.0.0-10` sorts below `1.0.0-9`.
+//! is never numeric: `1.0.0-10` sorts below `1.0.0-9`. (A provider older than
+//! SDK 10.0.100 may read the rest without the `-`:
+//! [`ManifestVersion::orders_alike_before_sdk_10`].)
 //!
 //! `ReleaseVersion`'s precedence: a version without a prerelease is above one
 //! with; identifiers compare left to right, two all-digit ones by length and
@@ -70,6 +72,18 @@ impl<'a> ManifestVersion<'a> {
             name,
             core: fields,
             prerelease,
+        })
+    }
+
+    /// Whether every provider orders this version among others as
+    /// [`Self::compare`] does, those older than SDK 10.0.100 included. SDK 8's
+    /// parses `1.1.1` and the rest of the name as one version, so the first
+    /// identifier loses its `-`: an all-digit one compares as a number
+    /// (`1.0.0-10` above `1.0.0-9`), and an empty one throws.
+    pub(super) fn orders_alike_before_sdk_10(&self) -> bool {
+        self.prerelease.is_none_or(|prerelease| {
+            let first = prerelease[1..].split('.').next().unwrap_or_default();
+            !first.bytes().all(|b| b.is_ascii_digit())
         })
     }
 

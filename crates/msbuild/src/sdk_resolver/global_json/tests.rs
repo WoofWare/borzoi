@@ -1522,8 +1522,8 @@ const JSON_EDGE_FRAGMENTS: &[&str] = &[
 ];
 
 /// Documents built from [`JSON_EDGE_FRAGMENTS`], plus well-formed objects
-/// with edge fragments spliced in, so a fair share is accepted and the
-/// property is not vacuous.
+/// with edge fragments spliced in and zero to two commas after the last entry,
+/// so a fair share is accepted and the property is not vacuous.
 fn json_edge_document() -> impl Strategy<Value = String> {
     let fragment = proptest::sample::select(JSON_EDGE_FRAGMENTS);
     let soup = proptest::collection::vec(fragment.clone(), 0..12).prop_map(|parts| parts.concat());
@@ -1534,16 +1534,17 @@ fn json_edge_document() -> impl Strategy<Value = String> {
     let ws = proptest::sample::select(&["", " ", "\n", "\r\n", "\t", "\r"][..]);
     let object = (
         proptest::collection::vec((entry, ws.clone(), ws.clone()), 0..4),
+        proptest::sample::select(&["", "", ",", " , ", ",,"][..]),
         ws.clone(),
         proptest::option::of(fragment),
         0usize..64,
     )
-        .prop_map(|(entries, tail, splice, at)| {
+        .prop_map(|(entries, commas, tail, splice, at)| {
             let body: Vec<String> = entries
                 .into_iter()
                 .map(|((key, value), before, after)| format!("{before}{key}{after}:{value}"))
                 .collect();
-            let mut doc = format!("{{{}{tail}}}", body.join(","));
+            let mut doc = format!("{{{}{commas}{tail}}}", body.join(","));
             if let Some(splice) = splice {
                 let mut at = at.min(doc.len());
                 while !doc.is_char_boundary(at) {
@@ -1556,17 +1557,28 @@ fn json_edge_document() -> impl Strategy<Value = String> {
     prop_oneof![soup, object]
 }
 
+/// `doc` without the one comma before its closing brace, if it ends in one:
+/// what `AllowTrailingCommas` lets follow the last entry of an object of
+/// strings. `None` where it has none.
+fn without_trailing_comma(doc: &str) -> Option<String> {
+    let ws = [' ', '\t', '\n', '\r'];
+    let body = doc.trim_end_matches(ws).strip_suffix('}')?;
+    let entries = body.trim_end_matches(ws).strip_suffix(',')?;
+    Some(format!("{entries}}}"))
+}
+
 /// Whatever `parse_json_string_map` certifies, a strict RFC 8259 parser
-/// (`serde_json`) reads identically. `System.Text.Json` with comments
-/// skipped and trailing commas allowed accepts a superset of RFC 8259, so
-/// this holds the certified set inside what the reference loads — the
-/// direction a workload-set check relies on, since a certified file the
-/// reference rejects is a resolution MSBuild fails. `File.ReadAllText`
-/// consumes a leading BOM before the JSON reader sees the text, so the
-/// strict side does too.
+/// (`serde_json`) reads identically, once one trailing comma after an entry is
+/// dropped. `System.Text.Json` with comments skipped and trailing commas
+/// allowed accepts a superset of that, so this holds the certified set inside
+/// what the reference loads — the direction a workload-set check relies on,
+/// since a certified file the reference rejects is a resolution MSBuild fails.
+/// `File.ReadAllText` consumes a leading BOM before the JSON reader sees the
+/// text, so the strict side does too.
 #[test]
 fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
     let accepted = Cell::new(0u32);
+    let trailing = Cell::new(0u32);
     let mut runner = TestRunner::new(PtConfig {
         cases: 4096,
         ..PtConfig::default()
@@ -1578,6 +1590,15 @@ fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
             };
             accepted.set(accepted.get() + 1);
             let text = doc.strip_prefix('\u{feff}').unwrap_or(&doc);
+            let dropped = without_trailing_comma(text);
+            if dropped.is_some() {
+                trailing.set(trailing.get() + 1);
+                prop_assert!(
+                    !ours.is_empty(),
+                    "certified a comma after no entry: {doc:?}"
+                );
+            }
+            let text = dropped.as_deref().unwrap_or(text);
             let strict: serde_json::Value = serde_json::from_str(text).map_err(|err| {
                 TestCaseError::fail(format!("certified {doc:?}, strict JSON rejects: {err}"))
             })?;
@@ -1608,5 +1629,10 @@ fn proptest_json_string_map_is_never_more_lenient_than_strict_json() {
         accepted.get() >= 200,
         "only {} of 4096 documents were certified; the property is near-vacuous",
         accepted.get()
+    );
+    assert!(
+        trailing.get() >= 100,
+        "only {} certified documents ended in a comma",
+        trailing.get()
     );
 }
