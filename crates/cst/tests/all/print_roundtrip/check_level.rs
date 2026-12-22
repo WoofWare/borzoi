@@ -618,6 +618,41 @@ let c = { (t) with A = 2 }
         verdict: "differ binders exprs",
     },
     Pair {
+        name: "a copied record that is a path in parentheses",
+        original: "\
+type R = { A: int; B: string }
+module M =
+    let t = { A = 1; B = \"1\" }
+let c = { M.t with A = 2 }
+",
+        printing: Printing::Text(
+            "\
+type R = { A: int; B: string }
+module M =
+    let t = { A = 1; B = \"1\" }
+let c = { (M.t) with A = 2 }
+",
+        ),
+        verdict: "same",
+    },
+    Pair {
+        name: "copied records as the printer writes them",
+        original: "\
+type R = { mutable A: int; B: string }
+module M =
+    let t = { A = 1; B = \"1\" }
+let mutable t = { A = 1; B = \"1\" }
+let f (x: int) = t
+let c = { t with A = 2 }
+let d = { M.t with A = 2 }
+let e = { (f 1) with A = 2 }
+let g = { ({ t with A = 2 }) with A = 3 }
+let h = { (t: R) with A = 2 }
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    Pair {
         name: "a union case's fields in parentheses",
         original: "type U = | A of int * string\n",
         printing: Printing::Text("type U = | A of (int * string)\n"),
@@ -1113,6 +1148,31 @@ fn the_lowering_declines_an_annotated_name_the_printer_would_not_write() {
         // No annotation.
         ("let x = ((a) :> obj)\n", true),
         ("let x = ((a) :? int)\n", true),
+    ];
+    let wrong: Vec<&str> = TEXTS
+        .iter()
+        .filter(|(text, lowers)| lower_whole(text, SourceKind::File).is_some() != *lowers)
+        .map(|(text, _)| *text)
+        .collect();
+    assert!(wrong.is_empty(), "misread: {wrong:#?}");
+}
+
+/// Which spellings of a copy-and-update lower: the printer writes the record
+/// copied bare where it is a name, and FCS copies one in parentheses to a
+/// local first.
+#[test]
+fn the_lowering_declines_a_copied_record_the_printer_would_not_write() {
+    const TEXTS: &[(&str, bool)] = &[
+        ("let x = { t with A = 2 }\n", true),
+        ("let x = { (t) with A = 2 }\n", false),
+        ("let x = { ((t)) with A = 2 }\n", false),
+        // FCS copies any other to a local however it is written.
+        ("let x = { M.t with A = 2 }\n", true),
+        ("let x = { (M.t) with A = 2 }\n", true),
+        ("let x = { (f a) with A = 2 }\n", true),
+        ("let x = { f a with A = 2 }\n", true),
+        // A field's value is no record copied.
+        ("let x = { t with A = (b) }\n", true),
     ];
     let wrong: Vec<&str> = TEXTS
         .iter()

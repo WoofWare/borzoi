@@ -2,16 +2,19 @@
 //! only F#'s checker reads.
 //!
 //! The printer parenthesises every expression and pattern, with exceptions.
-//! Nine of them are spellings whose parentheses F#'s parser reads as nothing
+//! Ten of them are spellings whose parentheses F#'s parser reads as nothing
 //! and its checker as a difference, so a printer that wrote the parentheses
 //! would print a file that parses back to the tree it was given and means
 //! something else. Eight differ in what type-checks ([`Site`]), and are this
 //! module's. The ninth is a unit parameter, whose two spellings both check
 //! and differ in what is compiled, so no error shows it and no generated
 //! file grades it: [`super::unit_parameter`] holds a closed table of it to
-//! FCS's typed tree. [`super::lower`] refuses each parenthesised spelling,
-//! which shows the round trip a printer that writes one; but that refusal is
-//! this oracle's own transcription of the checker's rule, and the nine are all
+//! FCS's typed tree. The tenth, the name of the record a copy-and-update
+//! copies, differs in what is compiled too: [`super::check_level`] holds it
+//! to FCS on pairs of texts and on the corpus. [`super::lower`] refuses each
+//! parenthesised spelling, which shows the round trip a printer that writes
+//! one; but that refusal is this oracle's own transcription of the checker's
+//! rule, and the ten are all
 //! of its refusals of a spelling in parentheses but a computation
 //! expression's statement, which [`super::statements`] grades exhaustively.
 //!
