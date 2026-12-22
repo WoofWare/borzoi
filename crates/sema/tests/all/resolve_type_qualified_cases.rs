@@ -2252,3 +2252,98 @@ fn an_inner_type_without_the_case_still_resolves_to_an_earlier_file() {
     assert_eq!(file_idx, 0, "→ the earlier file's Color.Red");
     assert_eq!(def.range, nth(src0, "Red", 0));
 }
+
+/// An earlier file's `Type.Case`, read through its type: the type segment
+/// names the type that declares the case, which FCS reports there
+/// (`SendEntityPathToSink`), in expression and pattern position.
+#[test]
+fn an_earlier_files_type_qualifier_resolves_to_the_type() {
+    let src0 = "namespace N\ntype Kind = Const | Var\n";
+    let src1 = "namespace N\nmodule Use =\n    let x = Kind.Const\n    \
+                let p b = match b with Kind.Var -> 0 | _ -> 1\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    for n in 0..2 {
+        let res = proj
+            .file(1)
+            .resolution_at(nth(src1, "Kind", n))
+            .expect("the type segment is recorded");
+        let (file_idx, def) = proj
+            .item_def(res)
+            .unwrap_or_else(|| panic!("`Kind` #{n} names no earlier type: {res:?}"));
+        assert_eq!(file_idx, 0, "`Kind` #{n} resolves into file0");
+        assert_eq!(def.range, nth(src0, "Kind", 0), "`Kind` #{n} → the type");
+        assert_eq!(def.kind, DefKind::Type);
+    }
+}
+
+/// A module that holds a type of its own name: `K.A` may read the case
+/// through the module, which FCS would name, so the qualifier declines.
+/// (The walk declines the case itself here today, so this pins the
+/// outcome, not `earlier_case_type`'s container check alone.)
+#[test]
+fn a_qualifier_that_may_name_the_container_module_declines() {
+    let src0 = "namespace N\nmodule K =\n    type K = A | B\n";
+    let src1 = "namespace N\nopen N.K\nmodule Use =\n    let x = K.A\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert!(declines_at(&proj, nth(src1, "K", 1)), "`K` must decline");
+}
+
+/// Whether `range` in file 1 commits to nothing.
+fn declines_at(proj: &borzoi_sema::ResolvedProject, range: TextRange) -> bool {
+    proj.file(1)
+        .resolution_at(range)
+        .is_none_or(|r| proj.item_def(r).is_none())
+}
+
+/// A file that places two types at the case's type path (an F# error, which
+/// the walk still reads): the type segment cannot tell which is meant.
+/// (The walk declines the case itself here today, so this pins the
+/// outcome, not `earlier_case_type`'s placement count alone.)
+#[test]
+fn a_type_placed_twice_at_the_path_declines() {
+    let src0 = "namespace N\ntype Kind = Const\nnamespace N\ntype Kind = Const | Var\n";
+    let src1 = "namespace N\nmodule Use =\n    let x = Kind.Const\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert!(
+        declines_at(&proj, nth(src1, "Kind", 0)),
+        "`Kind` must decline"
+    );
+}
+
+/// A path through a module abbreviation (`L.Kind.Const` for
+/// `N.Inner.Kind.Const`): its written segments are not a suffix of the
+/// case's path, so the type segment declines.
+#[test]
+fn a_qualifier_through_a_module_abbreviation_declines() {
+    let src0 = "namespace N\nmodule Inner =\n    type Kind = Const | Var\n";
+    let src1 = "module Use\nmodule L = N.Inner\nlet x = L.Kind.Const\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    assert!(
+        proj.file(1)
+            .resolution_at(nth(src1, "L.Kind.Const", 0))
+            .is_some_and(|r| proj.item_def(r).is_some()),
+        "the control: the case commits"
+    );
+    assert!(
+        declines_at(&proj, nth(src1, "Kind", 0)),
+        "`Kind` must decline"
+    );
+}
+
+/// A module abbreviation named like the case's type (`module Kind =
+/// N.Inner`): `Kind.Const` reads the case through the module, which FCS
+/// names at `Kind`, so the type is not recorded there.
+#[test]
+fn an_abbreviation_named_like_the_type_does_not_answer_the_type() {
+    let src0 = "namespace N\nmodule Inner =\n    type Kind = Const | Var\n";
+    let src1 = "module Use\nmodule Kind = N.Inner\nlet x = Kind.Const\n";
+    let proj = resolve_project(&[impl_file(src0), impl_file(src1)], &AssemblyEnv::default());
+    let at = nth(src1, "Kind", 1);
+    assert!(
+        proj.file(1)
+            .resolution_at(at)
+            .is_none_or(|r| !matches!(r, Resolution::EarlierFileType { .. })),
+        "`Kind` must not name the type: {:?}",
+        proj.file(1).resolution_at(at)
+    );
+}

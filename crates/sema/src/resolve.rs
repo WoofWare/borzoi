@@ -2773,8 +2773,12 @@ impl<'a> Resolver<'a> {
     /// where it is the item is recorded, with the error. Neither is a wrong
     /// commit to decline.
     ///
-    /// A type an earlier file declares directly in a namespace
-    /// ([`Resolution::EarlierFileType`]) is under no module.
+    /// A type an earlier file declares ([`Resolution::EarlierFileType`]) is
+    /// never withheld: as a type name it is one declared directly in a
+    /// namespace, under no module, and as the type segment of a path whose
+    /// case committed, FCS records it even where a module the path names
+    /// carries an error-level attribute (`case_head_grid`'s `pathEarlier`
+    /// and `header` rows).
     pub(super) fn behind_attributed_entity(&self, res: Resolution) -> bool {
         let def = match res {
             Resolution::Local(def) => def,

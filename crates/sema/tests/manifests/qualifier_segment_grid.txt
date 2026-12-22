@@ -38,10 +38,10 @@ autoOpen.Sibling/B.fs:4/whole.Deep.v	fcs member A.fs@5:12-5:13 | ours nothing
 autoOpen.SigPair/B.fs:3/0.Deep	fcs module A.fsi@4:11-4:15 | ours decline UnboundName
 autoOpen.SigPair/B.fs:3/1.v	fcs none | ours decline QualifiedAccess
 autoOpen.SigPair/B.fs:3/whole.Deep.v	fcs member A.fsi@5:12-5:13 | ours nothing
-contendAutoOpen/B.fs:3/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+contendAutoOpen/B.fs:3/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 contendAutoOpen/B.fs:3/1.Const	fcs none | ours nothing
 contendAutoOpen/B.fs:3/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
-contendAutoOpen/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+contendAutoOpen/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 contendAutoOpen/B.fs:4/1.Const	fcs none | ours nothing
 contendAutoOpen/B.fs:4/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
 contendAutoOpen/B.fs:5/0.Kind	fcs module L.fs@4:11-4:15 | ours decline UnboundName
@@ -65,10 +65,10 @@ contendCore/B.fs:7/whole.Result.mine	fcs member A.fs@5:8-5:12 | ours decl A.fs@5
 contendCore/B.fs:8/0.Result	fcs module [FSharp.Core] Microsoft.FSharp.Core.Result | ours assembly entity
 contendCore/B.fs:8/1.map	fcs none | ours nothing
 contendCore/B.fs:8/whole.Result.map	fcs member [FSharp.Core] Microsoft.FSharp.Core.Result.map | ours assembly member
-contendOpenModule/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+contendOpenModule/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 contendOpenModule/B.fs:4/1.Const	fcs none | ours nothing
 contendOpenModule/B.fs:4/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
-contendOpenModule/B.fs:5/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+contendOpenModule/B.fs:5/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 contendOpenModule/B.fs:5/1.Var	fcs none | ours nothing
 contendOpenModule/B.fs:5/whole.Kind.Var	fcs unioncase A.fs@2:20-2:23 | ours decl A.fs@2:20-2:23
 contendOpenModule/B.fs:6/0.Kind	fcs module O.fs@2:7-2:11 | ours decline QualifiedAccess
@@ -158,11 +158,11 @@ modCase.Earlier/B.fs:4/0.Mc	fcs module A.fs@2:7-2:9 | ours nothing
 modCase.Earlier/B.fs:4/1.A	fcs none | ours nothing
 modCase.Earlier/B.fs:4/whole.Mc.A	fcs unioncase A.fs@3:13-3:14 | ours nothing
 modCase.Earlier/B.fs:5/0.Mc	fcs module A.fs@2:7-2:9 | ours decline QualifiedAccess
-modCase.Earlier/B.fs:5/1.K	fcs type A.fs@3:9-3:10 | ours decline QualifiedAccess
+modCase.Earlier/B.fs:5/1.K	fcs type A.fs@3:9-3:10 | ours decl A.fs@3:9-3:10
 modCase.Earlier/B.fs:5/2.A	fcs none | ours nothing
 modCase.Earlier/B.fs:5/whole.Mc.K.A	fcs unioncase A.fs@3:13-3:14 | ours decl A.fs@3:13-3:14
 modCase.Earlier/B.fs:6/0.Mc	fcs module A.fs@2:7-2:9 | ours decline QualifiedAccess
-modCase.Earlier/B.fs:6/1.K	fcs type A.fs@3:9-3:10 | ours decline QualifiedAccess
+modCase.Earlier/B.fs:6/1.K	fcs type A.fs@3:9-3:10 | ours decl A.fs@3:9-3:10
 modCase.Earlier/B.fs:6/2.A	fcs none | ours nothing
 modCase.Earlier/B.fs:6/whole.Mc.K.A	fcs unioncase A.fs@3:13-3:14 | ours decl A.fs@3:13-3:14
 modCase.Same/Use.fs:4/0.Mc	fcs module Use.fs@2:7-2:9 | ours decline QualifiedAccess
@@ -186,11 +186,11 @@ modCase.Sibling/B.fs:5/0.Mc	fcs module A.fs@2:7-2:9 | ours nothing
 modCase.Sibling/B.fs:5/1.A	fcs none | ours nothing
 modCase.Sibling/B.fs:5/whole.Mc.A	fcs unioncase A.fs@3:13-3:14 | ours nothing
 modCase.Sibling/B.fs:6/0.Mc	fcs module A.fs@2:7-2:9 | ours decline QualifiedAccess
-modCase.Sibling/B.fs:6/1.K	fcs type A.fs@3:9-3:10 | ours decline QualifiedAccess
+modCase.Sibling/B.fs:6/1.K	fcs type A.fs@3:9-3:10 | ours decl A.fs@3:9-3:10
 modCase.Sibling/B.fs:6/2.A	fcs none | ours nothing
 modCase.Sibling/B.fs:6/whole.Mc.K.A	fcs unioncase A.fs@3:13-3:14 | ours decl A.fs@3:13-3:14
 modCase.Sibling/B.fs:7/0.Mc	fcs module A.fs@2:7-2:9 | ours decline QualifiedAccess
-modCase.Sibling/B.fs:7/1.K	fcs type A.fs@3:9-3:10 | ours decline QualifiedAccess
+modCase.Sibling/B.fs:7/1.K	fcs type A.fs@3:9-3:10 | ours decl A.fs@3:9-3:10
 modCase.Sibling/B.fs:7/2.A	fcs none | ours nothing
 modCase.Sibling/B.fs:7/whole.Mc.K.A	fcs unioncase A.fs@3:13-3:14 | ours decl A.fs@3:13-3:14
 modCase.SigPair/B.fs:3/0.Mc	fcs module A.fsi@2:7-2:9 | ours decline QualifiedAccess
@@ -252,10 +252,10 @@ namesake.Between/Mid.fs:4/whole.Shape.Circle	fcs none errors [39] | ours nothing
 namesake.Between/Mid.fs:5/0.Shape	fcs none errors [39] | ours decline UnboundName
 namesake.Between/Mid.fs:5/1.area	fcs none | ours decline QualifiedAccess
 namesake.Between/Mid.fs:5/whole.Shape.area	fcs none errors [39] | ours nothing
-namesake.Earlier/B.fs:3/0.Shape	fcs type A.fs@2:5-2:10 | ours decline QualifiedAccess
+namesake.Earlier/B.fs:3/0.Shape	fcs type A.fs@2:5-2:10 | ours decl A.fs@2:5-2:10
 namesake.Earlier/B.fs:3/1.Circle	fcs none | ours nothing
 namesake.Earlier/B.fs:3/whole.Shape.Circle	fcs unioncase A.fs@2:13-2:19 | ours decl A.fs@2:13-2:19
-namesake.Earlier/B.fs:4/0.Shape	fcs type A.fs@2:5-2:10 | ours decline QualifiedAccess
+namesake.Earlier/B.fs:4/0.Shape	fcs type A.fs@2:5-2:10 | ours decl A.fs@2:5-2:10
 namesake.Earlier/B.fs:4/1.Circle	fcs none | ours nothing
 namesake.Earlier/B.fs:4/whole.Shape.Circle	fcs unioncase A.fs@2:13-2:19 | ours decl A.fs@2:13-2:19
 namesake.Earlier/B.fs:5/0.Shape	fcs module A.fs@3:7-3:12 | ours decline QualifiedAccess
@@ -270,10 +270,10 @@ namesake.Same/Use.fs:6/whole.Shape.Circle	fcs unioncase Use.fs@2:13-2:19 | ours 
 namesake.Same/Use.fs:7/0.Shape	fcs module Use.fs@3:7-3:12 | ours decline QualifiedAccess
 namesake.Same/Use.fs:7/1.area	fcs none | ours nothing
 namesake.Same/Use.fs:7/whole.Shape.area	fcs member Use.fs@4:8-4:12 | ours decl Use.fs@4:8-4:12
-namesake.Sibling/B.fs:4/0.Shape	fcs type A.fs@2:5-2:10 | ours decline QualifiedAccess
+namesake.Sibling/B.fs:4/0.Shape	fcs type A.fs@2:5-2:10 | ours decl A.fs@2:5-2:10
 namesake.Sibling/B.fs:4/1.Circle	fcs none | ours nothing
 namesake.Sibling/B.fs:4/whole.Shape.Circle	fcs unioncase A.fs@2:13-2:19 | ours decl A.fs@2:13-2:19
-namesake.Sibling/B.fs:5/0.Shape	fcs type A.fs@2:5-2:10 | ours decline QualifiedAccess
+namesake.Sibling/B.fs:5/0.Shape	fcs type A.fs@2:5-2:10 | ours decl A.fs@2:5-2:10
 namesake.Sibling/B.fs:5/1.Circle	fcs none | ours nothing
 namesake.Sibling/B.fs:5/whole.Shape.Circle	fcs unioncase A.fs@2:13-2:19 | ours decl A.fs@2:13-2:19
 namesake.Sibling/B.fs:6/0.Shape	fcs module A.fs@3:7-3:12 | ours decline QualifiedAccess
@@ -314,10 +314,10 @@ typeCase.Between/Mid.fs:3/whole.Kind.Const	fcs none errors [39] | ours nothing
 typeCase.Between/Mid.fs:4/0.Kind	fcs none errors [39] | ours nothing
 typeCase.Between/Mid.fs:4/1.Const	fcs none | ours nothing
 typeCase.Between/Mid.fs:4/whole.Kind.Const	fcs none errors [39] | ours nothing
-typeCase.Earlier/B.fs:3/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+typeCase.Earlier/B.fs:3/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 typeCase.Earlier/B.fs:3/1.Const	fcs none | ours nothing
 typeCase.Earlier/B.fs:3/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
-typeCase.Earlier/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+typeCase.Earlier/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 typeCase.Earlier/B.fs:4/1.Const	fcs none | ours nothing
 typeCase.Earlier/B.fs:4/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
 typeCase.Same/Use.fs:3/0.Kind	fcs type Use.fs@2:5-2:9 | ours decl Use.fs@2:5-2:9
@@ -326,10 +326,10 @@ typeCase.Same/Use.fs:3/whole.Kind.Const	fcs unioncase Use.fs@2:12-2:17 | ours de
 typeCase.Same/Use.fs:4/0.Kind	fcs type Use.fs@2:5-2:9 | ours decl Use.fs@2:5-2:9
 typeCase.Same/Use.fs:4/1.Const	fcs none | ours nothing
 typeCase.Same/Use.fs:4/whole.Kind.Const	fcs unioncase Use.fs@2:12-2:17 | ours decl Use.fs@2:12-2:17
-typeCase.Sibling/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+typeCase.Sibling/B.fs:4/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 typeCase.Sibling/B.fs:4/1.Const	fcs none | ours nothing
 typeCase.Sibling/B.fs:4/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
-typeCase.Sibling/B.fs:5/0.Kind	fcs type A.fs@2:5-2:9 | ours decline QualifiedAccess
+typeCase.Sibling/B.fs:5/0.Kind	fcs type A.fs@2:5-2:9 | ours decl A.fs@2:5-2:9
 typeCase.Sibling/B.fs:5/1.Const	fcs none | ours nothing
 typeCase.Sibling/B.fs:5/whole.Kind.Const	fcs unioncase A.fs@2:12-2:17 | ours decl A.fs@2:12-2:17
 typeCase.SigPair/B.fs:3/0.Kind	fcs type A.fsi@2:5-2:9 | ours decline UnboundName
