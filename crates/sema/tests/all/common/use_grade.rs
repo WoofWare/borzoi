@@ -231,43 +231,11 @@ pub fn grade_project_with_refs(
     env: &AssemblyEnv,
     refs: &[&Path],
 ) -> GradedProject {
-    let tree: Vec<(&str, &str)> = files.iter().map(|(n, s)| (*n, s.as_str())).collect();
-    let (_, written) = fixture_tree(tag, &tree);
+    let (proj, written) = resolve_files(tag, files, env);
     let paths: Vec<&Path> = written.iter().map(|(p, _)| p.as_path()).collect();
     let json = invoke_fcs_dump_project_with_refs(&paths, refs);
     let fcs = parse_fcs_uses_project(&json, &written);
     let errors = error_diagnostics(&json, &written);
-    let parsed: Vec<(SourceFile, SyntaxRecovery)> = files
-        .iter()
-        .map(|(name, src)| {
-            if name.ends_with(".fsi") {
-                let p = parse_sig(src);
-                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
-                let recovery = SyntaxRecovery::of(&p);
-                (
-                    SourceFile::Sig(SigFile::cast(p.root).expect("sig file")),
-                    recovery,
-                )
-            } else {
-                let p = parse(src);
-                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
-                let recovery = SyntaxRecovery::of(&p);
-                (
-                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
-                    recovery,
-                )
-            }
-        })
-        .collect();
-    let disk: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-    let sources: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
-    let qnofs = qualified_names(&sources, &disk);
-    let project: Vec<ProjectFile> = parsed
-        .into_iter()
-        .zip(qnofs)
-        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
-        .collect();
-    let proj = resolve_project_files(&project, env);
     let index_of = |path: &Path| {
         written
             .iter()
@@ -391,6 +359,51 @@ pub fn grade_project_with_refs(
         proj,
         paths: written.into_iter().map(|(p, _)| p).collect(),
     }
+}
+
+/// Write `files` (Compile order, `(relative name, source)`; a `.fsi` is a
+/// signature) under a temporary directory named by `tag` and fold them as one
+/// project through sema, reading `env`. Returns the project and where each
+/// file was written, in Compile order. FCS takes no part.
+pub fn resolve_files(
+    tag: &str,
+    files: &[(&str, String)],
+    env: &AssemblyEnv,
+) -> (ResolvedProject, Vec<(PathBuf, String)>) {
+    let tree: Vec<(&str, &str)> = files.iter().map(|(n, s)| (*n, s.as_str())).collect();
+    let (_, written) = fixture_tree(tag, &tree);
+    let parsed: Vec<(SourceFile, SyntaxRecovery)> = files
+        .iter()
+        .map(|(name, src)| {
+            if name.ends_with(".fsi") {
+                let p = parse_sig(src);
+                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Sig(SigFile::cast(p.root).expect("sig file")),
+                    recovery,
+                )
+            } else {
+                let p = parse(src);
+                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
+                    recovery,
+                )
+            }
+        })
+        .collect();
+    let disk: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
+    let sources: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
+    let qnofs = qualified_names(&sources, &disk);
+    let project: Vec<ProjectFile> = parsed
+        .into_iter()
+        .zip(qnofs)
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+        .collect();
+    let proj = resolve_project_files(&project, env);
+    (proj, written)
 }
 
 /// A site's verdict pair is wrong when we commit anything FCS does not
