@@ -1720,8 +1720,16 @@ fn a_file_made_again_at_an_installed_path_is_shipped_contents() {
     let (fs, _) = settled();
     fs.borrow_mut().installed_paths.insert(b"/w/a".to_vec());
     fs.borrow_mut().ship();
+    let (made_first, ino, bytes, ..) = fs.borrow().led_to(b"/w/a").unwrap();
     fs.borrow_mut().apply(&Op::Recreate(0));
     let before = fs.borrow().led_to(b"/w/a");
+    let (made_again, same_ino, same_bytes, ..) = before.clone().unwrap();
+    assert_ne!(made_again, made_first, "a new file is at the path");
+    assert_eq!(
+        (same_ino, same_bytes),
+        (ino, bytes),
+        "with the inode number and bytes of the first"
+    );
     stealth(&fs, b"/w/a", b'z');
     assert_eq!(
         fs.borrow().led_to(b"/w/a"),
