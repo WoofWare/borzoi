@@ -434,6 +434,7 @@ crates/sema/tests/all/resolve_straddle_gen_diff.rs	pending	3
 crates/sema/tests/all/resolve_target_fold.rs	pending	3
 crates/sema/tests/all/silent_region_sweep.rs	pending	3
 crates/sema/tests/all/tier_order_diff.rs	pending	3
+crates/sema/tests/all/tier_order_replay.rs	not-applicable	replays the closed tier corpus (the plants tier_corpus generates, each in both reference orders) over hand-built entities and holds our verdicts to the manifest tier_order_diff grades against FCS; its names, probe template and entities are the corpus's own, so no hostile kind reaches the resolver that tier_order_diff does not already feed it
 crates/sema/tests/all/type_arity_route_grid.rs	pending	3
 crates/sema/tests/all/type_name_env_grid.rs	pending	3
 crates/sema/tests/all/type_qualified_prefix_grid.rs	pending	3
