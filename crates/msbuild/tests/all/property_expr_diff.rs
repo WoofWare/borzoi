@@ -312,11 +312,12 @@ fn hand_picked_corners() {
             props(&[]),
             ExpandVerdict::Exact,
         ),
-        // Absent Build is -1; terminal Version renders the joined components.
+        // An absent Build is -1, whose sign is the culture's in other text, so it
+        // is declined; a terminal Version renders the joined components.
         (
             "$([System.Version]::Parse('1.2').Build)",
             props(&[]),
-            ExpandVerdict::Exact,
+            ExpandVerdict::Partial,
         ),
         (
             "$([System.Version]::Parse('1.02.3'))",

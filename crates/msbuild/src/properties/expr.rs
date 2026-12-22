@@ -419,9 +419,12 @@ fn parse_member<'a>(inner: &'a str, b: &[u8], pos: usize) -> Option<(Member<'a>,
 enum Value {
     Str(String),
     Bool(bool),
-    /// A .NET `Int32` result (`String.Length`, `Version.Major`, …). Version
-    /// components can be `-1` (an absent field), so this is signed.
-    Int(i64),
+    /// A .NET `Int32` result (`String.Length`, `Version.Major`, …) that is not
+    /// negative. A negative one (an absent version component, a version below
+    /// another) declines: composed with other text, or by `ToString()`, its
+    /// sign is the build's culture's (U+2212 under `sv-SE`), which we do not
+    /// know.
+    Int(u64),
     /// A single character from a string indexer (`$(Foo[0])`). Distinct from a
     /// one-character `Str`: .NET `Char` has no `.Length`, so
     /// `$(Foo[0].Length)` *errors* — keeping `Char` separate makes that chain
@@ -795,11 +798,8 @@ fn eval_member(
             // re-escapes to `100%25`, so the percent stays inert against a
             // following body, exactly as MSBuild's escaped function result does.
             Value::Str(s) => Ok(str_result(&super::escaping::unescape(&s))),
-            // Numbers and versions render to escape-neutral text. A negative
-            // number's sign is the build's culture's (U+2212 under `sv-SE`),
-            // which we do not know; one no `ToString()` is written on renders
-            // invariantly.
-            Value::Int(n) if n >= 0 => Ok(Value::Str(n.to_string())),
+            // Numbers and versions render to escape-neutral text.
+            Value::Int(n) => Ok(Value::Str(n.to_string())),
             Value::Version(v) => Ok(Value::Str(render_version(&v))),
             _ => Err(Unsupported),
         };
@@ -849,7 +849,7 @@ fn eval_string_member(
         // rather than commit a count that could diverge on a surrogate pair.
         if name.eq_ignore_ascii_case("Length") {
             return if recv.is_ascii() {
-                Ok(Value::Int(recv.len() as i64))
+                Ok(Value::Int(recv.len() as u64))
             } else {
                 Err(Unsupported)
             };
@@ -916,8 +916,8 @@ fn eval_string_member(
 
 /// `System.Version` instance members: the paren-less `.Major`/`.Minor`/
 /// `.Build` components, `ToString(fieldCount)` and `CompareTo(version)`. An
-/// absent `Build` (a 2-component version) is `-1`, matching .NET. `.Revision`
-/// and any other member are declined.
+/// absent `Build` (a 2-component version) is -1 to .NET, which declines
+/// ([`Value::Int`]). `.Revision` and any other member are declined.
 ///
 /// `ToString(fieldCount)` is the first `fieldCount` components joined with
 /// `.`, for a count spelled as one ASCII digit no larger than the number of
@@ -926,9 +926,10 @@ fn eval_string_member(
 /// .NET SDK derives `_MSBuildVersionMajorMinor` as
 /// `[System.Version]::Parse('$(MSBuildVersion)').ToString(2)`.
 ///
-/// `CompareTo(version)` is -1, 0 or 1 ([`compare_versions`]), for an argument
-/// that is one `$(…)` returning a version. MSBuild also binds a string there,
-/// by parsing it, and a null; those decline.
+/// `CompareTo(version)` is 0 or 1 ([`compare_versions`]), for an argument that
+/// is one `$(…)` returning a version no higher than the receiver. Below it
+/// MSBuild gives -1, which declines ([`Value::Int`]). MSBuild also binds a
+/// string there, by parsing it, and a null; those decline too.
 /// `tests/all/version_compare_to_diff.rs` holds it to MSBuild:
 /// `Microsoft.CodeCoverage` and `coverlet.collector` choose their targets by
 /// `'$([System.Version]::Parse(…).CompareTo($([System.Version]::Parse(…))))' >= '0'`.
@@ -950,7 +951,11 @@ fn eval_version_member(
         let expr = parse(interior).ok_or(Unsupported)?;
         // A nested throw claims nothing ([`Failure::Throws`]).
         return match eval(&expr, props, None, issues, depth + 1).map_err(|_| Unsupported)? {
-            Value::Version(other) => Ok(Value::Int(compare_versions(components, &other) as i64)),
+            Value::Version(other) => match compare_versions(components, &other) {
+                std::cmp::Ordering::Less => Err(Unsupported),
+                std::cmp::Ordering::Equal => Ok(Value::Int(0)),
+                std::cmp::Ordering::Greater => Ok(Value::Int(1)),
+            },
             _ => Err(Unsupported),
         };
     }
@@ -973,13 +978,16 @@ fn eval_version_member(
     }
     let name = member.name;
     if name.eq_ignore_ascii_case("Major") {
-        return Ok(Value::Int(components[0]));
+        return Ok(Value::Int(components[0] as u64));
     }
     if name.eq_ignore_ascii_case("Minor") {
-        return Ok(Value::Int(components[1]));
+        return Ok(Value::Int(components[1] as u64));
     }
     if name.eq_ignore_ascii_case("Build") {
-        return Ok(Value::Int(components.get(2).copied().unwrap_or(-1)));
+        return components
+            .get(2)
+            .map(|build| Value::Int(*build as u64))
+            .ok_or(Unsupported);
     }
     Err(Unsupported)
 }
@@ -987,7 +995,7 @@ fn eval_version_member(
 /// The one array member we pin: the paren-less `.Length` (element count).
 fn eval_array_member(parts: &[String], member: &Member<'_>) -> Result<Value, Failure> {
     if member.args.is_none() && member.name.eq_ignore_ascii_case("Length") {
-        return Ok(Value::Int(parts.len() as i64));
+        return Ok(Value::Int(parts.len() as u64));
     }
     Err(Unsupported)
 }
@@ -2899,11 +2907,9 @@ mod tests {
             ev("[System.Version]::Parse('10.1.300').Build", &empty),
             Some(("300".into(), vec![]))
         );
-        // An absent Build (2-component version) is -1, matching .NET.
-        assert_eq!(
-            ev("[System.Version]::Parse('1.2').Build", &empty),
-            Some(("-1".into(), vec![]))
-        );
+        // An absent Build (2-component version) is -1, whose sign is the
+        // culture's.
+        assert_eq!(ev("[System.Version]::Parse('1.2').Build", &empty), None);
         // Terminal Version renders / `.ToString()`s as the joined components.
         assert_eq!(
             ev("[System.Version]::Parse('1.02.3')", &empty),

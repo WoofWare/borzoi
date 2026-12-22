@@ -5,10 +5,12 @@
 //!
 //! The domain the property evaluator commits on is closed: both versions are
 //! ones `[System.Version]::Parse` reads (2–4 fields of ASCII digits, each at
-//! most `Int32.MaxValue`), and the one argument is a single `$(…)` that
-//! returns a version. Every such point must commit, to -1, 0 or 1 by the first
-//! field that differs, a missing field below 0, computed here independently,
-//! and MSBuild must give the same. Every other argument (a string, a null, a
+//! most `Int32.MaxValue`), the one argument is a single `$(…)` that returns a
+//! version, and that version is no higher than the receiver. Every such point
+//! must commit, to 0 or 1 by the first field that differs, a missing field
+//! below 0, computed here independently, and MSBuild must give the same. Below
+//! the argument MSBuild gives -1, which we decline, as its sign in other text
+//! is the build's culture's. Every other argument (a string, a null, a
 //! version beside other text, none, two) may decline, and any it commits on
 //! MSBuild must agree with.
 //!
@@ -152,11 +154,11 @@ fn parsed(version: &str) -> Option<[i64; 4]> {
 /// What `CompareTo` must commit to in the domain.
 fn reference(v: &str, w: &str) -> Option<i64> {
     let (v, w) = (parsed(v)?, parsed(w)?);
-    Some(match v.cmp(&w) {
-        std::cmp::Ordering::Less => -1,
-        std::cmp::Ordering::Equal => 0,
-        std::cmp::Ordering::Greater => 1,
-    })
+    match v.cmp(&w) {
+        std::cmp::Ordering::Less => None,
+        std::cmp::Ordering::Equal => Some(0),
+        std::cmp::Ordering::Greater => Some(1),
+    }
 }
 
 /// Holds one expansion to MSBuild's, and to `reference` where it is given.
@@ -230,7 +232,7 @@ fn version_compare_to_sweep() {
                 _ => None,
             };
             let theirs = oracle.eval(COVERAGE_CONDITION, &props);
-            if judged != reference.map(|cmp| cmp >= 0) || (judged.is_some() && judged != theirs) {
+            if judged != reference.map(|_| true) || (judged.is_some() && judged != theirs) {
                 violations.push(format!(
                     "the coverage packages' condition under {props:?}: we give {judged:?}, MSBuild \
                      {theirs:?}"
@@ -244,28 +246,30 @@ fn version_compare_to_sweep() {
             }
         }
     }
-    // Rendered as text under a culture whose negative sign is not ASCII's:
-    // bare, a number renders invariantly, and by an explicit `ToString()`, as
-    // the culture writes it. An absent `Build` is -1 as well.
+    // Under a culture whose negative sign is not ASCII's, MSBuild writes -1 with
+    // it wherever the number meets other text or an explicit `ToString()`.
     let mut swedish = Oracle::spawn_with_locale("sv_SE.UTF-8");
     let mut signs = BTreeSet::new();
     for (v, w) in [("1.0", "2.0"), ("2.0", "2.0"), ("2.0", "1.0")] {
         let props = props(v, w);
-        for (suffix, reference) in [("", reference(v, w)), (".ToString()", None)] {
+        let compare = "[System.Version]::Parse($(V)).CompareTo($([System.Version]::Parse($(W))))";
+        for number in [compare, "[System.Version]::Parse($(V)).Build"] {
             for call in [
-                format!(
-                    "$([System.Version]::Parse($(V)).CompareTo($([System.Version]::Parse($(W)))){suffix})"
-                ),
-                format!("$([System.Version]::Parse($(V)).Build{suffix})"),
+                format!("$({number})"),
+                format!("x$({number})y"),
+                format!("$({number}.ToString())"),
+                format!("$([System.String]::IsNullOrEmpty('x$({number})y'))"),
             ] {
-                let reference = reference.filter(|_| call.contains("CompareTo"));
-                grade(&mut swedish, &call, &props, reference, &mut violations);
+                let must = (number == compare && call.starts_with("$([System.Version]"))
+                    .then(|| reference(v, w))
+                    .flatten();
+                grade(&mut swedish, &call, &props, must, &mut violations);
                 signs.extend(swedish.expand(&call, &props));
             }
         }
     }
     assert!(
-        signs.contains("-1") && signs.contains("\u{2212}1"),
+        signs.contains("-1") && signs.contains("x\u{2212}1y"),
         "the locale must write a negative number both ways: {signs:?}"
     );
     let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
@@ -297,7 +301,7 @@ fn version_compare_to_sweep() {
         violations.len(),
         violations[..violations.len().min(30)].join("\n")
     );
-    assert!(must_commit >= 300, "too few in-domain pairs: {must_commit}");
+    assert!(must_commit >= 160, "too few in-domain pairs: {must_commit}");
     census.finish(
         "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \
          version_compare_to_diff::",
