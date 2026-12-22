@@ -11,6 +11,8 @@
 //! SDK:
 //!
 //! - [`plain_sdk_project_folds`] — no shape-dependence → folds.
+//! - [`plain_project_on_sdk_8_folds`] — the same on SDK 8, whose workload files
+//!   and `NuGet.targets` hold what other SDKs' do not.
 //! - [`sdk_project_with_straddling_file_and_trusted_langversion_folds`] —
 //!   shape-dependence but *trusted* `LangVersion` provenance → folds. With the
 //!   server's `MSBuildUserExtensionsPath` seeding, a plain `net10.0` project
@@ -95,6 +97,70 @@ fn plain_sdk_project_folds() {
         "a plain SDK project must fold; if this regressed, a fold gate is \
          keyed on a signal the SDK machinery trips for every real project"
     );
+
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A plain project on a stock SDK 8 (#1134). Three things in that SDK are in no
+/// other installed here, and refusing any one withdraws the whole evaluation: a
+/// workload set, which ends in a trailing comma; a workload manifest holding a
+/// comment; and a condition of `NuGet.targets` that calls
+/// `[MSBuild]::ValueOrDefault`.
+#[test]
+fn plain_project_on_sdk_8_folds() {
+    let dotnet_root = std::path::PathBuf::from(
+        std::env::var_os("BORZOI_DOTNET_ROOT_SDK8")
+            .expect("BORZOI_DOTNET_ROOT_SDK8 is not set; run under nix develop"),
+    );
+    let sdk = crate::common::host_fs::read_dir(dotnet_root.join("sdk"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .find(|version| version.starts_with("8."))
+        .expect("the SDK 8 root holds an SDK 8");
+    let root = scratch_dir("sdk8-fold");
+    std::fs::write(
+        root.join("global.json"),
+        format!(r#"{{"sdk": {{"version": "{sdk}", "rollForward": "disable"}}}}"#),
+    )
+    .unwrap();
+    let fsproj = root.join("App.fsproj");
+    std::fs::write(
+        &fsproj,
+        r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Lib.fs" />
+    <Compile Include="Main.fs" />
+  </ItemGroup>
+</Project>
+"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("Lib.fs"), "module Lib\n\nlet answer = 42\n").unwrap();
+    std::fs::write(
+        root.join("Main.fs"),
+        "module Main\n\nlet double = Lib.answer * 2\n",
+    )
+    .unwrap();
+
+    let mut env = SdkDiscoveryEnv::from_process_env();
+    env.dotnet_root = Some(dotnet_root);
+    let mut workspace = crate::common::workspace(env);
+    let mut sema = SemanticState::new();
+    let docs = borzoi::vfs::Vfs::new();
+    let folded = sema
+        .parses_for_project(&fsproj, &mut workspace, &docs)
+        .is_some();
+    let project = ProjectId::new(&fsproj);
+    let outcome = sema.fold_outcome(&project, workspace.evaluation_id(&project));
+    let declined = deferral_message(
+        &fsproj,
+        &deferrals(workspace.project_evaluation(&fsproj), outcome),
+    );
+    assert!(folded, "SDK {sdk}: {declined:?}");
+    assert_eq!(declined, None, "SDK {sdk}");
 
     std::fs::remove_dir_all(&root).ok();
 }

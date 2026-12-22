@@ -1261,6 +1261,17 @@ fn eval_msbuild_static(
         })?;
         return Ok(Value::Bool(op(ordering)));
     }
+    if member_name.eq_ignore_ascii_case("ValueOrDefault") {
+        // `IntrinsicFunctions.ValueOrDefault`: the first argument unless it is
+        // empty, else the second. MSBuild evaluates both first, whichever it
+        // returns. `tests/all/value_or_default_diff.rs` holds this to it.
+        let [value, default] = args else {
+            return Err(Unsupported);
+        };
+        let value = eval_string_arg(value, props, issues, depth)?;
+        let default = eval_string_arg(default, props, issues, depth)?;
+        return Ok(str_result(if value.is_empty() { &default } else { &value }));
+    }
     if member_name.eq_ignore_ascii_case("EnsureTrailingSlash") {
         let [arg] = args else { return Err(Unsupported) };
         let s = eval_string_arg(arg, props, issues, depth)?;
@@ -2254,6 +2265,30 @@ mod tests {
             "[MSBuild]::VersionEquals('1.x','1.0')",
             "[MSBuild]::VersionEquals('1.2.3.4.5','1.2.3.4.5')",
             "[MSBuild]::VersionGreaterThanOrEquals('10.0','bad')",
+        ] {
+            assert_eq!(ev(expr, &p), None, "expr {expr} must decline");
+        }
+    }
+
+    // --- ValueOrDefault ---------------------------------------------------
+
+    #[test]
+    fn value_or_default_is_the_first_argument_unless_it_is_empty() {
+        let p = map(&[("V", "v"), ("Empty", ""), ("Slash", "a%5cb")]);
+        for (expr, expected) in [
+            ("[MSBuild]::ValueOrDefault('$(V)', 'd')", "v"),
+            ("[MSBuild]::ValueOrDefault('$(Empty)', 'd')", "d"),
+            ("[MSBuild]::ValueOrDefault('$(Empty)', '$(Empty)')", ""),
+            ("[MSBuild]::ValueOrDefault(' ', 'd')", " "),
+        ] {
+            assert_eq!(ev(expr, &p), Some((expected.into(), vec![])), "expr {expr}");
+        }
+        // Both arguments are read, so one we do not read declines the call
+        // whichever it returns.
+        for expr in [
+            "[MSBuild]::ValueOrDefault('v', '$(Slash)')",
+            "[MSBuild]::ValueOrDefault('v', '$(V.Length)')",
+            "[MSBuild]::ValueOrDefault('v')",
         ] {
             assert_eq!(ev(expr, &p), None, "expr {expr} must decline");
         }

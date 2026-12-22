@@ -73,12 +73,14 @@ const INCLUDES: [&str; 14] = [
 /// What an `Exclude` names: MSBuild matches it by normalised path.
 const EXCLUDES: [&str; 6] = ["a", "./a", "A", "b;x%3By", "\\tmp\\foo", "$(Name)"];
 /// Values for a metadata attribute.
-const VALUES: [&str; 21] = [
+const VALUES: [&str; 22] = [
     "1.0",
     // A property function over a metadatum, which MSBuild hands the
     // metadatum's value (it expands metadata first), not the reference.
     "$([System.String]::IsNullOrEmpty('%(Flavor)'))",
     "$([System.String]::IsNullOrWhiteSpace('%(Identity)'))",
+    // As the SDK's default items ask whether an item lies in the project.
+    "$([MSBuild]::ValueOrDefault('%(Identity)', '').StartsWith('a'))",
     "$(Name)",
     "pre$(Name)post",
     "",
@@ -118,11 +120,12 @@ const BODIES: [&str; 10] = [
     "a\r\nb",
     "a&amp;b&#9;c",
 ];
-const CONDITIONS: [&str; 6] = [
+const CONDITIONS: [&str; 7] = [
     "'$(Name)' == 'n'",
     "'$(Name)' == 'other'",
     "'$(Undefined)' == ''",
     "'%(Identity)' == 'a'",
+    "$([MSBuild]::ValueOrDefault('%(Identity)', '').StartsWith('a'))",
     "'$(Gated)' != ''",
     // Undecidable for the walk, and false in MSBuild: an item it skips
     // without knowing.
