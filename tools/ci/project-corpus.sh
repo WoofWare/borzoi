@@ -21,6 +21,10 @@
 #   project-corpus/           the checkouts, detached at their pins
 #   project-corpus-packages/  the NuGet packages folder for their restores
 #
+# `project-load.sh` materialises a corpus of its own with the same phases:
+#   BORZOI_CORPUS_PINS        the pin file (default: nix/project-corpus.json)
+#   BORZOI_CORPUS_PACKAGES    the packages folder, in place of the one above
+#
 # Appends to $GITHUB_ENV:
 #   BORZOI_PROJECT_LIST       colon-separated absolute .fsproj paths
 #   BORZOI_PROJECT_PINNED     how many projects the pin file names
@@ -29,12 +33,14 @@ set -euo pipefail
 : "${RUNNER_TEMP:?must be set}"
 : "${GITHUB_WORKSPACE:?must be set}"
 : "${GITHUB_ENV:?must be set}"
+pins="${BORZOI_CORPUS_PINS:-nix/project-corpus.json}"
+packages="${BORZOI_CORPUS_PACKAGES:-$RUNNER_TEMP/project-corpus-packages}"
 
 plan() { # out
   # `cargo run`, not a path under `target/`: cargo knows where it put the
   # binary, which CARGO_TARGET_DIR or a cargo config may have moved.
   nix develop --command cargo run --locked --quiet -p borzoi-stats -- corpus \
-    --pins nix/project-corpus.json --emit plan >"$1"
+    --pins "$pins" --emit plan >"$1"
   cat "$1"
 }
 
@@ -69,7 +75,7 @@ materialise() { # plan
   while IFS=$'\t' read -r repository _revision project; do
     nix develop --command env \
       RestoreSources=https://api.nuget.org/v3/index.json \
-      NUGET_PACKAGES="$RUNNER_TEMP/project-corpus-packages" \
+      NUGET_PACKAGES="$packages" \
       dotnet restore "$RUNNER_TEMP/project-corpus/$repository/$project"
   done <"$1"
 }
