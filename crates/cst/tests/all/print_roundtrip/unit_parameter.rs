@@ -562,6 +562,7 @@ fn pin(cell: &Cell) -> Pin {
     let clean = |checked: Check, text: &str| match checked {
         Check::Clean(clean) => clean,
         Check::Rejected(codes) => panic!("FCS's checker reports {codes:?} of:\n{text}"),
+        Check::Unanswered(error) => panic!("the oracle gives no check ({error}) of:\n{text}"),
     };
     let of_the_bare = clean(check(&bare, SourceKind::File), &bare);
     let of_the_doubled = check(&doubled, SourceKind::File);

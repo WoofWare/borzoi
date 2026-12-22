@@ -24,8 +24,11 @@
 //!   checks it under ([`super::symbols`]), so the line of a file with a
 //!   conditional-compilation directive is of the branch FCS checks. One keyed
 //!   line per file of the population: the [`Verdict`] of the two checks,
-//!   which is one-sided (a difference is one FCS sees; `same` says only that
-//!   no record the comparison holds differs). A file with no line is outside
+//!   or, for a file the oracle gives no check because it declares a member
+//!   FCS cannot convert a use of ([`Check::Unanswered`]), a line saying so
+//!   ([`UNANSWERED_LINE`]); the verdict is one-sided (a difference is one
+//!   FCS sees; `same` says only that no record the comparison holds
+//!   differs). A file with no line is outside
 //!   the population, so one that leaves it (a declaration no longer lowers,
 //!   the file no longer checks) moves the manifest as a changed verdict does.
 //!   The manifest pins the printer's and the lowering's known defects with
@@ -44,7 +47,7 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::ImplFile;
 use borzoi_print::version::DefaultVersion;
 
-use super::check_level::{Check, SourceKind, Verdict, check, compare};
+use super::check_level::{Check, Clean, SourceKind, Verdict, check, compare};
 use super::lower::{Decline, Tally, lower_file_lossy};
 use super::symbols::{hold_branches, read_as_checked};
 use super::{CheckFailure, check_printed, panic_message};
@@ -213,11 +216,71 @@ struct CheckLevel {
     asked: BTreeMap<String, bool>,
     /// Whether the file lowers whole.
     whole: bool,
-    /// The file's verdict, if it is of the population (the module docs
-    /// define it), with how many of its branches the reading printed was
-    /// held to the oracle on, or how the two readings differ
-    /// ([`hold_branches`]).
-    verdict: Option<(Verdict, Result<usize, String>)>,
+    /// What the file is graded, if it is of the population (the module docs
+    /// define it).
+    verdict: Option<Graded>,
+}
+
+/// What the check-level sweep grades a file of its population.
+enum Graded {
+    /// The verdict of the two checks, with how many of the file's branches
+    /// the reading printed was held to the oracle on, or how the two
+    /// readings differ ([`hold_branches`]).
+    Compared(Verdict, Result<usize, String>),
+    /// The oracle gives the file no check ([`Check::Unanswered`]), so there
+    /// is nothing to compare its printing's with.
+    Unanswered,
+}
+
+/// The manifest's line for a file the oracle gives no check.
+const UNANSWERED_LINE: &str = "unanswered: declares a member FCS cannot convert a use of";
+
+/// What the sweep grades a file of whose text `original` is FCS's check,
+/// comparing its printing's by `compared`: nothing for a text with errors,
+/// which is no file of the population.
+fn graded(
+    original: Check,
+    compared: impl FnOnce(&Clean) -> (Verdict, Result<usize, String>),
+) -> Option<Graded> {
+    match original {
+        Check::Rejected(_) => None,
+        Check::Unanswered(_) => Some(Graded::Unanswered),
+        Check::Clean(original) => {
+            let (verdict, branches) = compared(&original);
+            Some(Graded::Compared(verdict, branches))
+        }
+    }
+}
+
+impl Graded {
+    /// The file's line in the manifest.
+    fn line(&self) -> String {
+        match self {
+            Graded::Compared(verdict, _) => verdict.to_string(),
+            Graded::Unanswered => UNANSWERED_LINE.to_owned(),
+        }
+    }
+}
+
+/// A file the oracle gives no check, a union with a null case and equality
+/// the compiler makes, is of the population, with a line of its own and no
+/// comparison.
+#[test]
+fn a_file_the_oracle_refuses_has_a_line_of_its_own() {
+    let text = "[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue)>]\n\
+                type U =\n    | A\n    | B of string\n";
+    let found = graded(check(text, SourceKind::File), |_| {
+        panic!("a file the oracle refuses is compared")
+    })
+    .expect("a file of the population");
+    assert_eq!(found.line(), UNANSWERED_LINE);
+    let refused = graded(check("let x : int = \"\"\n", SourceKind::File), |_| {
+        panic!("a file FCS reports an error in is compared")
+    });
+    assert!(
+        refused.is_none(),
+        "a file FCS reports an error in is graded"
+    );
 }
 
 /// The check-level sweep's findings of the corpus file at `path`, or `None`
@@ -237,13 +300,12 @@ fn check_level_file(path: &std::path::Path) -> Option<CheckLevel> {
     let reading = read_as_checked(&src, kind);
     let tree = whole_tree(&reading.parse);
     let verdict = tree.as_ref().and_then(|tree| {
-        let Check::Clean(original) = check(&src, kind) else {
-            return None;
-        };
-        Some((
-            compare(&original, &check(&print_impl_file(tree), kind)),
-            hold_branches(&src, kind, &reading),
-        ))
+        graded(check(&src, kind), |original| {
+            (
+                compare(original, &check(&print_impl_file(tree), kind)),
+                hold_branches(&src, kind, &reading),
+            )
+        })
     });
     Some(CheckLevel {
         kind,
@@ -265,7 +327,9 @@ fn a_file_with_a_conditional_directive_has_a_check_level_verdict() {
         let path = directory.path().join(name);
         std::fs::write(&path, text).expect("write the file");
         let found = check_level_file(&path).expect("a source file");
-        let (verdict, held) = found.verdict.expect("a file of the population");
+        let Some(Graded::Compared(verdict, held)) = found.verdict else {
+            panic!("{name} is no file of the population the oracle checks")
+        };
         (found.conditional, verdict.to_string(), held)
     };
     assert_eq!(
@@ -312,16 +376,17 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
     let mut misread: Vec<String> = Vec::new();
     let mut held = 0;
     for (path, found) in files.iter().zip(&found) {
-        let Some((verdict, branches)) = found.as_ref().and_then(|found| found.verdict.as_ref())
-        else {
+        let Some(graded) = found.as_ref().and_then(|found| found.verdict.as_ref()) else {
             continue;
         };
         let key = corpus_relative(&root, path);
-        match branches {
-            Ok(branches) => held += branches,
-            Err(why) => misread.push(format!("{key}: {why}")),
+        if let Graded::Compared(_, branches) = graded {
+            match branches {
+                Ok(branches) => held += branches,
+                Err(why) => misread.push(format!("{key}: {why}")),
+            }
         }
-        entries.push((key, verdict.to_string()));
+        entries.push((key, graded.line()));
     }
     let mut census: BTreeMap<&str, usize> = BTreeMap::new();
     for (_, verdict) in &entries {
@@ -346,11 +411,14 @@ fn every_clean_whole_file_keeps_its_check_level_verdict() {
     let whole = conditional.iter().filter(|found| found.whole).count();
     let graded = conditional
         .iter()
-        .filter(|found| found.verdict.is_some())
+        .filter(|found| matches!(found.verdict, Some(Graded::Compared(..))))
         .count();
     let on_a_defined_symbol = conditional
         .iter()
-        .filter(|found| found.verdict.is_some() && found.asked.values().any(|&defined| defined))
+        .filter(|found| {
+            matches!(found.verdict, Some(Graded::Compared(..)))
+                && found.asked.values().any(|&defined| defined)
+        })
         .count();
     // Each answer of the oracle's, by the kind of file it was asked for.
     let answers: BTreeSet<(SourceKind, &str, bool)> = found

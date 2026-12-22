@@ -430,6 +430,7 @@ fn fate(op: &str) -> Fate {
         match check(&cell, SourceKind::File) {
             Check::Clean(original) => Some(original),
             Check::Rejected(_) => None,
+            Check::Unanswered(error) => panic!("the oracle gives no check ({error}) of:\n{cell}"),
         }
     };
     let Some(original) = accepted else {

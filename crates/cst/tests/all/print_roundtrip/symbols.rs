@@ -87,6 +87,9 @@ fn accepts(symbol: &str, check: &Check) -> bool {
             "the oracle rejects a text conditional on `{symbol}` for more than its ill-typed \
              branch: {codes:?}"
         ),
+        Check::Unanswered(error) => {
+            panic!("the oracle gives a text conditional on `{symbol}` no check: {error}")
+        }
     }
 }
 
