@@ -1261,6 +1261,19 @@ fn eval_msbuild_static(
         })?;
         return Ok(Value::Bool(op(ordering)));
     }
+    if member_name.eq_ignore_ascii_case("ValueOrDefault") {
+        // The first argument where it is not empty, else the second. Both are
+        // read, as a property either names may move the answer.
+        let [value, default] = args else {
+            return Err(Unsupported);
+        };
+        if !(is_property_or_word(value) && is_property_or_word(default)) {
+            return Err(Unsupported);
+        }
+        let value = eval_string_arg(value, props, issues, depth)?;
+        let default = eval_string_arg(default, props, issues, depth)?;
+        return Ok(str_result(if value.is_empty() { &default } else { &value }));
+    }
     if member_name.eq_ignore_ascii_case("EnsureTrailingSlash") {
         let [arg] = args else { return Err(Unsupported) };
         let s = eval_string_arg(arg, props, issues, depth)?;
@@ -1780,6 +1793,29 @@ fn eval_str_template(
     // `a b`, and `'a$(N)b'` with `N=%2520` composes `a%2520b` and unescapes to
     // `a%20b` — each exactly once, oracle-pinned.
     Ok(super::escaping::unescape(&out))
+}
+
+/// Whether an argument is in single quotes and holds either one property's name
+/// in `$(…)` or a word of ASCII letters, digits, `.` and `-`, or nothing: the
+/// arguments the SDK writes to `[MSBuild]::ValueOrDefault` outside targets.
+/// `tests/all/default_value_diff.rs` holds this domain to MSBuild.
+fn is_property_or_word(arg: &str) -> bool {
+    let Some(body) = arg
+        .trim()
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+    else {
+        return false;
+    };
+    match body
+        .strip_prefix("$(")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        Some(name) => is_referenceable_name(name),
+        None => body
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-')),
+    }
 }
 
 /// Path-function arguments (`Combine`/`NormalizePath`/`GetDirectoryNameOfFileAbove`)
