@@ -61,12 +61,10 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use borzoi_oracle_harness::{BatchChild, BatchFailure, default_timeout};
-use serde::Deserialize;
 use serde_json::Value;
 
-use super::check_level::{Record, RejectedRecord, SourceKind, check};
-use super::panic_message;
-use crate::common::{catch_unwind_silent, file_batch_request, with_bounded_file_batch_child};
+use super::check_level::{Check, Failure, Record, RejectedRecord, SourceKind, UNANSWERED, check};
+use crate::common::{file_batch_request, with_bounded_file_batch_child};
 
 /// What a cell's text must get from `check-currencies`.
 #[derive(Debug, PartialEq, Eq)]
@@ -96,11 +94,6 @@ enum Outcome {
     Refused(String),
 }
 
-/// The words of the oracle's refusal before the members it names.
-const REFUSAL: &str = "check-currencies: the text declares a member FCS cannot convert a use of \
-                       (an instance member that compiles as a static method and has two or more \
-                       parameters in one group), so its typed tree is not read: ";
-
 impl Expected {
     fn rejected(codes: &[i64]) -> Expected {
         Expected::Rejected(codes.iter().copied().collect())
@@ -129,7 +122,7 @@ impl Expected {
             Expected::Clean => Outcome::Clean,
             Expected::Rejected(codes) => Outcome::Rejected(codes.clone()),
             Expected::Refused { members, .. } => {
-                Outcome::Refused(format!("{REFUSAL}{}", members.join(", ")))
+                Outcome::Refused(format!("{UNANSWERED}{}", members.join(", ")))
             }
         }
     }
@@ -871,13 +864,6 @@ fn ask(child: &mut BatchChild, kind: &str, path: &Path, cell: &Cell) -> String {
     }
 }
 
-/// The oracle's answer when a `file-batch` kind fails: its error alone.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "PascalCase")]
-struct Failure {
-    batch_error: String,
-}
-
 /// The `check-currencies` answer line `answer` as an outcome: the oracle's
 /// error, or a record as the check-level comparison's own decoder reads it
 /// ([`Record`]), which holds every field to its type and knows no other.
@@ -983,18 +969,15 @@ fn check_currencies_refuses_a_declared_member_compiled_static_with_a_group_of_tw
     );
 
     // The refusal as the check-level comparison meets it, through the pool:
-    // no check, and a panic that quotes the oracle. Asked last, with the
-    // slot given back, so that an oracle that does not refuse has failed
-    // above, within the bound.
+    // no check, and the oracle's error. Asked last, with the slot given
+    // back, so that an oracle that does not refuse has failed above, within
+    // the bound.
     let refused = &cells[0];
     let Outcome::Refused(message) = refused.expected.outcome() else {
         panic!("the first cell is built to be refused")
     };
-    let panic = catch_unwind_silent(|| check(&refused.text, refused.kind))
-        .expect_err("a refused text has no check");
-    assert!(
-        panic_message(&*panic).contains(&message),
-        "the panic does not quote the refusal: {}",
-        panic_message(&*panic)
-    );
+    match check(&refused.text, refused.kind) {
+        Check::Unanswered(error) => assert_eq!(error, message),
+        other => panic!("a refused text has a check: {other:?}"),
+    }
 }
