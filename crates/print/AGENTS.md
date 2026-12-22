@@ -54,8 +54,10 @@ of the patterns' signatures is held to the checker at every version; a
 table holds the scope to the checker at every site of one pattern, in an
 expression, a builder and a list, at every version; and
 `print_roundtrip::reach` holds the default run to a file of each class of
-argument at every version. The model reads no type off a constant, `null`,
-a type test or an annotation, whose types the checker alone grades (#1688).
+argument at every version. The model reads a constant's, `null`'s, a type
+test's and an annotation's type as F# does, and a table holds that to the
+checker for each such leaf the generator draws, and an annotation at each of
+fifteen types, against a value of each of those types, at every version.
 Among a function's or a lambda's parameters it
 draws no argument naming what the parameters bind (#1680), and nowhere a
 last argument that F# reads as an expression and the tree as a binder
