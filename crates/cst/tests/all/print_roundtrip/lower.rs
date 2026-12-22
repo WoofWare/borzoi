@@ -1377,58 +1377,30 @@ fn stmt<V: Version, K: Context>(e: &NormalisedExpr) -> L<Stmt<V, K>> {
     })
 }
 
-/// Whether F# could read `e` as `op … into p`, which as a statement of a
-/// builder's braces binds `p` to what the custom operation `op` makes. The
-/// parse has it as `op …` applied to a bare `into` and to `p`, and the printer
-/// writes an argument in parentheses, where F# reads `into` as any other name.
+/// Whether `e` applies something to a bare `into` and the result to one thing
+/// more, however each application is spelled. As a statement of a builder's
+/// braces, F# may read that as `op … into p`, which binds `p` to what the
+/// custom operation `op` makes; the printer writes an argument in parentheses,
+/// where F# reads `into` as any other name.
 ///
-/// This is all that FCS asks of the syntax (`IntoSuffix`, `ExprAsPat` and
-/// `StripApps` in its `CheckComputationExpressions.fs`): `op` is one name, and
-/// `p` is a name, a name in parentheses or a tuple of names in parentheses.
-/// FCS then asks whether `op` names a custom operation of the builder, which a
-/// parse does not say, so a statement applying a function to a value named
-/// `into` in this form is declined too.
+/// Every `into` F# binds after has this shape, as FCS looks for it nowhere
+/// else (`IntoSuffix` in its `CheckComputationExpressions.fs`). Which of the
+/// others it binds nothing in depends on what `op` is and on what follows
+/// `into`, and none of that is read here: `seq { max into 2 }`, which applies
+/// a function to a value named `into`, is declined too.
 fn binds_into(e: &NormalisedExpr) -> bool {
     use NormalisedExpr as N;
-    fn single(e: &NormalisedExpr) -> Option<&str> {
-        match e {
-            N::Ident(name) => Some(name),
-            N::LongIdent(path) => match path.as_slice() {
-                [name] => Some(name),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-    fn is_pattern(e: &NormalisedExpr) -> bool {
-        let N::Paren(inner) = e else {
-            return single(e).is_some();
-        };
-        match &**inner {
-            N::Tuple {
-                is_struct: false,
-                elements,
-            } => elements.iter().all(|e| single(e).is_some()),
-            e => single(e).is_some(),
-        }
-    }
-    let N::App {
-        func, arg: bound, ..
-    } = e
-    else {
+    let N::App { func, .. } = e else {
         return false;
     };
-    let N::App {
-        func, arg: into, ..
-    } = &**func
-    else {
+    let (N::App { arg, .. } | N::PrefixApp { arg, .. }) = &**func else {
         return false;
     };
-    let mut head = &**func;
-    while let N::App { func, .. } = head {
-        head = func;
+    match &**arg {
+        N::Ident(name) => name == "into",
+        N::LongIdent(path) => matches!(path.as_slice(), [name] if name == "into"),
+        _ => false,
     }
-    single(into) == Some("into") && is_pattern(bound) && single(head).is_some()
 }
 
 fn for_source<V: Version>(e: &NormalisedExpr) -> L<ForSource<V>> {

@@ -947,14 +947,22 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         ("let x = query { for y in ys do op y z into g }\n", false),
         ("let x = query { for y in ys do op y into (g) }\n", false),
         ("let x = query { for y in ys do op y into (g, h) }\n", false),
-        // F# binds nothing that is no pattern of names, and a custom
-        // operation is one name.
-        ("let x = seq { max into 2 }\n", true),
-        ("let x = seq { max into (g, 2) }\n", true),
-        ("let x = seq { max into ((g)) }\n", true),
-        ("let x = seq { max into g.H }\n", true),
-        ("let x = seq { Operators.max into g }\n", true),
+        // A custom operation may be a prefix operator's function.
+        ("let x = picker { !1 into g }\n", false),
+        ("let x = picker { !into g }\n", false),
+        // F# binds nothing here, by what `max` is or by what follows `into`,
+        // neither of which the lowering reads.
+        ("let x = seq { max into g }\n", false),
+        ("let x = seq { max into 2 }\n", false),
+        ("let x = seq { Operators.max into g }\n", false),
+        // Nothing is applied to `into` and then to another.
+        ("let x = seq { f into }\n", true),
         ("let x = seq { max g.into g }\n", true),
+        ("let x = seq { max (into) g }\n", true),
+        (
+            "let x = query { for y in ys do groupJoin z in zs on (y = z) into g }\n",
+            false,
+        ),
         // Anywhere else `into` is a name.
         ("let x = f into g\n", true),
         ("let x = async { return f into g }\n", true),
