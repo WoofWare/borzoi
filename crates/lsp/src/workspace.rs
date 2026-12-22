@@ -865,8 +865,12 @@ impl InstalledDlls {
     }
 }
 
-/// [`Workspace::installed_dlls`]' rule over `immutable`'s roots.
-fn cache_eligible(immutable: &ImmutableRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
+/// [`Workspace::installed_dlls`]' rule over `roots`.
+fn cache_eligible(roots: &EnvRoots, dlls: &[PathBuf]) -> HashSet<PathBuf> {
+    if !roots.all_absolute {
+        return HashSet::new();
+    }
+    let immutable = &roots.immutable;
     let folders: Vec<crate::paths::PathKey> = immutable
         .nuget
         .iter()
@@ -1001,6 +1005,51 @@ struct BufferChecks {
     checks: Vec<Check>,
     exempt: Vec<Check>,
     event_since: bool,
+}
+
+/// The installed roots an env trusts ([`Workspace::env_roots`]).
+#[derive(Clone, Debug)]
+struct EnvRoots {
+    immutable: ImmutableRoots,
+    /// Whether every dotnet root and package folder given was absolute, those
+    /// `immutable` leaves out included. Where one was not, which DLLs a
+    /// package folder holds cannot be said from the paths, so none may be
+    /// served from the assembly cache.
+    all_absolute: bool,
+}
+
+impl EnvRoots {
+    /// `evaluation`'s roots and folder as it spelt them, then the env's own
+    /// `dotnet_root` and `package_folders`, lexically normal. A package
+    /// folder that is not absolute is left out.
+    fn new(
+        evaluation: ImmutableRoots,
+        dotnet_root: Option<&Path>,
+        package_folders: &[PathBuf],
+    ) -> Self {
+        let all_absolute = evaluation
+            .dotnet
+            .iter()
+            .chain(&evaluation.nuget)
+            .chain(package_folders)
+            .map(PathBuf::as_path)
+            .chain(dotnet_root)
+            .all(Path::is_absolute);
+        let mut immutable = evaluation;
+        immutable
+            .dotnet
+            .extend(dotnet_root.map(lexically_normalize));
+        immutable.nuget.extend(
+            package_folders
+                .iter()
+                .filter(|folder| folder.is_absolute())
+                .map(|folder| lexically_normalize(folder)),
+        );
+        Self {
+            immutable,
+            all_absolute,
+        }
+    }
 }
 
 /// Which layout a version directory lies in ([`ImmutableRoots::version_of`]).
@@ -1739,7 +1788,9 @@ impl Workspace {
         reads: &ReadSet,
         began: ReadsBegan,
     ) -> EnvChecks {
-        let immutable = self.env_roots(project, dotnet_root, package_folders);
+        let immutable = self
+            .env_roots(project, dotnet_root, package_folders)
+            .immutable;
         let checker = &self.checker;
         let reads = reads.reads();
         // The commit markers' stamps are the env's to pay for, not the
@@ -1772,7 +1823,8 @@ impl Workspace {
     /// inside a `packs/<pack>/<version>` of a dotnet root, and which must not
     /// lie under any package folder, matched with the platform's case folded.
     /// Reference packs are the only installed contents an env reads
-    /// (`project_assets::framework`), so no other layout is eligible.
+    /// (`project_assets::framework`), so no other layout is eligible. Where
+    /// any dotnet root or package folder is not absolute, no DLL is.
     ///
     /// Why the checks then trust every cached read without asking for a
     /// package verdict ([`Self::contents_checks`]' assert): the version is
@@ -1788,9 +1840,9 @@ impl Workspace {
         package_folders: &[PathBuf],
         dlls: &[PathBuf],
     ) -> InstalledDlls {
-        let immutable = self.env_roots(project, dotnet_root, package_folders);
+        let roots = self.env_roots(project, dotnet_root, package_folders);
         InstalledDlls {
-            dlls: cache_eligible(&immutable, dlls),
+            dlls: cache_eligible(&roots, dlls),
         }
     }
 
@@ -1839,22 +1891,13 @@ impl Workspace {
         project: &ProjectId,
         dotnet_root: Option<&Path>,
         package_folders: &[PathBuf],
-    ) -> ImmutableRoots {
-        let mut immutable = self
+    ) -> EnvRoots {
+        let evaluation = self
             .projects
             .get(project)
             .map(|cached| cached.immutable.clone())
             .unwrap_or_default();
-        immutable
-            .dotnet
-            .extend(dotnet_root.map(lexically_normalize));
-        immutable.nuget.extend(
-            package_folders
-                .iter()
-                .filter(|folder| folder.is_absolute())
-                .map(|folder| lexically_normalize(folder)),
-        );
-        immutable
+        EnvRoots::new(evaluation, dotnet_root, package_folders)
     }
 
     /// Whether every read `checks` names still gets its recorded answer, as

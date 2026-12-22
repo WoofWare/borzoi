@@ -5119,7 +5119,9 @@ under D3's axiom. An env build asks the workspace which of its DLLs it may
 serve from the cache (`Workspace::installed_dlls`), which judges each by
 its own path: the version directory the partition of the build's reads
 places it in must be a `packs/<pack>/<version>` of a dotnet root, and it must
-lie under no package folder, matched with the platform's case folded. Reference packs are the only installed
+lie under no package folder, matched with the platform's case folded. Where
+any dotnet root or package folder is given as a relative path, no DLL is
+eligible: which DLLs such a folder holds cannot be said from the paths. Reference packs are the only installed
 contents an env reads. It serves only those from the cache, as before: a
 hit opens nothing, and records the read the entry was computed from, its
 digest kept in the entry (schema 4). The checks of what the build read
@@ -5242,9 +5244,13 @@ Oracle:
   panics if asked; beside a sibling folder every pack DLL is cached; and on
   a real directory, symlinks leave the verdict lexical. The reference has one
   dotnet root. Where two overlap (one inside each of the other's layouts, in
-  either order, one root spelt twice, a relative root inside `.`), the test
+  either order, or one root spelt twice), the test
   asks only that the cache and the partition agree: every cached DLL's read is
   exempt with no verdict asked, inside a pack version the partition chose.
+  With any of the evaluation's and the env's roots and folders relative,
+  crossed with where the folder lies, nothing is cached; that is graded
+  through `EnvRoots::new`, which leaves a relative package folder out of the
+  roots the partition trusts.
 - `env_read_set_soundness::only_pack_dlls_touch_the_assembly_cache`:
   through the workspace's wiring, over a fixture resolving a pack's, a
   committed package's and a sibling's DLL, in a generation and out of one:
