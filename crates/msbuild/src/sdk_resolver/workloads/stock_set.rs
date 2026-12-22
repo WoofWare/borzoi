@@ -68,7 +68,7 @@ pub(super) fn is_stock_set_folder(name: &str) -> bool {
 
 /// The stock set's text without the comma after its last entry, where `text` is
 /// written as the installers write it: `{`, a line `"ID": "VERSION/BAND",` for
-/// each manifest, and `}`.
+/// each manifest, whose id is `Microsoft.NET.` and dotted words, and `}`.
 pub(super) fn without_the_last_comma(text: &str) -> Option<String> {
     let lines: Vec<&str> = text.lines().collect();
     let ["{", entries @ .., "}"] = lines.as_slice() else {
@@ -85,7 +85,12 @@ pub(super) fn without_the_last_comma(text: &str) -> Option<String> {
             .and_then(|line| line.strip_suffix("\","))
             .and_then(|line| line.split_once("\": \""))
             .and_then(|(id, value)| Some((id, value.split_once('/')?)))
-            .is_some_and(|(id, (version, band))| word(id) && word(version) && word(band))
+            .is_some_and(|(id, (version, band))| {
+                id.strip_prefix("Microsoft.NET.")
+                    .is_some_and(|id| id.split('.').all(word))
+                    && word(version)
+                    && word(band)
+            })
     };
     if entries.is_empty() || !entries.iter().all(stock) {
         return None;
@@ -176,22 +181,29 @@ mod tests {
 
     #[test]
     fn only_a_stock_text_loses_its_comma() {
-        let stock = "{\n\"A.B\": \"1.0.0/8.0.100\",\n\"C\": \"2.0.0-preview.1.2/8.0.100\",\n}\n";
+        let stock = "{\n\"Microsoft.NET.A.B\": \"1.0.0/8.0.100\",\n\"Microsoft.NET.C\": \"2.0.0-preview.1.2/8.0.100\",\n}\n";
         assert_eq!(
             without_the_last_comma(stock).as_deref(),
-            Some("{\n\"A.B\": \"1.0.0/8.0.100\",\n\"C\": \"2.0.0-preview.1.2/8.0.100\"\n}")
+            Some(
+                "{\n\"Microsoft.NET.A.B\": \"1.0.0/8.0.100\",\n\"Microsoft.NET.C\": \"2.0.0-preview.1.2/8.0.100\"\n}"
+            )
         );
         for text in [
             "",
             "{\n}\n",
-            "{\n\"A\": \"1.0.0/8.0.100\"\n}\n",
-            "{\n\"A\": \"1.0.0\",\n}\n",
-            "{\n\"A\": \"1.0.0/8.0.100/x\",\n}\n",
-            "{\n \"A\": \"1.0.0/8.0.100\",\n}\n",
-            "{\n\"A\": \"1.0.0/8.0.100\",,\n}\n",
-            "{\n// c\n\"A\": \"1.0.0/8.0.100\",\n}\n",
-            "{\n\"A\": \"1.0.0/8.0.100\",\n}\nx",
-            "{\"A\": \"1.0.0/8.0.100\",}",
+            "{\n\".\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"..\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"A\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"Microsoft.NET.\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"Microsoft.NET.A..B\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"Microsoft.NET.A\": \"1.0.0/8.0.100\"\n}\n",
+            "{\n\"Microsoft.NET.A\": \"1.0.0\",\n}\n",
+            "{\n\"Microsoft.NET.A\": \"1.0.0/8.0.100/x\",\n}\n",
+            "{\n \"Microsoft.NET.A\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"Microsoft.NET.A\": \"1.0.0/8.0.100\",,\n}\n",
+            "{\n// c\n\"Microsoft.NET.A\": \"1.0.0/8.0.100\",\n}\n",
+            "{\n\"Microsoft.NET.A\": \"1.0.0/8.0.100\",\n}\nx",
+            "{\"Microsoft.NET.A\": \"1.0.0/8.0.100\",}",
         ] {
             assert_eq!(without_the_last_comma(text), None, "{text:?}");
         }

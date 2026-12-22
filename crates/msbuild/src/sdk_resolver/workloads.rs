@@ -1134,9 +1134,11 @@ fn is_skipped_manifest_id(id: &str) -> bool {
 }
 
 /// Manifest ids come from a file we read off disk and are spliced into
-/// paths; hold them to the same containment rules as SDK names.
+/// paths; hold them to the same containment rules as SDK names. `.` and `..`
+/// name no component, and the providers of SDK 8.0.428 and 10.0.404 throw on
+/// either.
 fn is_safe_manifest_id(id: &str) -> bool {
-    !id.is_empty()
+    !matches!(id, "" | "." | "..")
         && id
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-' || b == b'_')

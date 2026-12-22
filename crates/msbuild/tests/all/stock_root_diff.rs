@@ -402,6 +402,33 @@ const PERTURBATIONS: &[Perturbation] = &[
         edit_stock(root, |text| text.replacen('{', "{\n// c", 1));
     }),
     (
+        "an id of one dot in the stock set",
+        Leaves::Changed,
+        |root, _| {
+            edit_stock(root, |text| {
+                text.replacen("{\n", "{\n\".\": \"1.0.0/8.0.100\",\n", 1)
+            });
+        },
+    ),
+    (
+        "an id of one dot in SDK 10's own set",
+        Leaves::Stock,
+        |root, _| {
+            for (band, version) in [("10.0.100", "10.0.112"), ("10.0.400", "10.0.401")] {
+                write(
+                    &root
+                        .dotnet_root
+                        .join("sdk-manifests")
+                        .join(band)
+                        .join("workloadsets")
+                        .join(version)
+                        .join("x.workloadset.json"),
+                    r#"{".": "1.0.0/10.0.100"}"#,
+                );
+            }
+        },
+    ),
+    (
         "a manifest twice in the stock set",
         Leaves::Changed,
         |root, _| {
