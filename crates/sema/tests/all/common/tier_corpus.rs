@@ -53,6 +53,17 @@
 //! second job is to re-declare `Tier.Contested`, which is what makes the
 //! contributor's auto-open of it *contested*.
 
+use borzoi_assembly::{
+    Access, AssemblyIdentity, Entity, EntityKind, FSharpConstraints, MemberMeasures, Nullability,
+    TypeParameter, UnionCases, Variance, Version,
+};
+use borzoi_cst::parser::parse;
+use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
+use borzoi_sema::{
+    AbbreviationVisibility, AssemblyEnv, DeclineSite, ProjectItems, Resolution, SyntaxRecovery,
+    resolve_file,
+};
+
 /// One scope a name can be visible from without the probe naming it in an
 /// `open`. The sweep's first dimension.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
@@ -754,4 +765,512 @@ pub fn probe_path_span(src: &str, plant: &Plant) -> (usize, usize) {
             (start, start + written.len())
         }
     }
+}
+
+/// Which assembly the probe references first. FCS imports references in this
+/// order and the name environment is last-write-wins, so it is a *dimension*,
+/// not an implementation detail.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Order {
+    ContributorFirst,
+    DecoyFirst,
+}
+
+impl Order {
+    pub const ALL: [Order; 2] = [Order::ContributorFirst, Order::DecoyFirst];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Order::ContributorFirst => "contributor-first",
+            Order::DecoyFirst => "decoy-first",
+        }
+    }
+}
+
+/// The `(assembly, full name)` currency both oracles report in.
+pub type Target = (String, String);
+
+/// The sentinel `ours` of a case where we committed nothing at all: for a
+/// single-segment name, silence is the resolver's "no shadow is possible"
+/// claim, so it names a verdict just as a tier does.
+pub const DENIED: &str = "denied";
+
+/// The sentinel `fcs` of a case where FCS resolved the span to nothing.
+pub const NOTHING: &str = "nothing";
+
+/// Our verdict for one probe. The three cases are genuinely different claims,
+/// and collapsing the last two — as "an `Option<Target>`" does — is what hides
+/// the arity-fallback branch from the sweep.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Ours {
+    /// We committed this entity. Bound by certain-implies-exact.
+    Entity(Target),
+    /// We recorded a deferral: something may bind here, but we cannot say
+    /// what. Makes no claim, and is always sound — which is exactly why
+    /// `tier_order_diff` keeps a table of them rather than a counter: a sound
+    /// answer is still a lost binding.
+    ///
+    /// The payload is **which guard** declined and the ladder tier it spoke
+    /// from ([`ResolvedFile::decline_site`](borzoi_sema::ResolvedFile::decline_site)),
+    /// and it rides in every key a verdict is compared under, so a change that
+    /// keeps a case deferring while moving the guard that did it — exactly what
+    /// reordering the ladder does — moves a line. `None` where the resolver
+    /// declined without naming a guard.
+    Deferred(Option<DeclineSite>),
+    /// We denied that anything can bind. For a single-segment name, recording
+    /// nothing is not an absence of opinion but an opinion — the resolver's
+    /// "no shadow is possible" signal — and [`Resolution::Unresolved`] is the
+    /// same claim made explicitly. Either is a claim FCS can contradict.
+    ///
+    /// Reachable only for [`Form::Bare`]: `defer_shadowable_type` marks
+    /// single-segment paths only, so a *dotted* deferral records nothing either
+    /// and its silence says nothing at all. That distinction belongs here, at
+    /// the one place a verdict is decided.
+    Denied,
+}
+
+/// A decline, spelled with the guard that declined and the ladder tier it spoke
+/// from, so every comparison is two-sided on the reason and not merely on the
+/// fact.
+///
+/// A reorder of the ladder is precisely a change that keeps cases deferring
+/// while moving *which* guard does it. Keying on the bare word `deferred` would
+/// let every such move through; keying on the cause makes each one a line that
+/// has to be re-justified.
+pub fn deferred_verdict(site: Option<DeclineSite>) -> String {
+    match site {
+        Some(s) => format!("deferred:{}@{}", s.cause.label(), s.tier.label()),
+        // The census did not attribute this one. In this corpus that is
+        // always the same thing — the walk found nothing at the written arity,
+        // and on a *dotted* path recording nothing is not a claim (a bare one
+        // would be [`Ours::Denied`]) — and the `J` family is the only family
+        // that reaches it. [`our_target`] asserts the stronger half rather than
+        // leaving it to the reader: a *recorded* deferral always names a
+        // guard, so this can never be a threading gap in disguise.
+        None => "deferred:no-claim".to_string(),
+    }
+}
+
+fn span(start: usize, end: usize) -> TextRange {
+    TextRange::new(
+        u32::try_from(start).unwrap().into(),
+        u32::try_from(end).unwrap().into(),
+    )
+}
+
+/// Name the tier a reported target came from. `None` when the target is not
+/// one of the plant's own declarations.
+fn tier_of(plant: &Plant, target: &Target) -> Option<Tier> {
+    plant
+        .tiers
+        .iter()
+        .copied()
+        .find(|&t| plant.declaration(t) == (target.0.as_str(), target.1.clone()))
+}
+
+/// The tier (or hidden declaration) a reported target names, as the tables and
+/// the manifest spell it.
+pub fn describe(plant: &Plant, target: &Target) -> String {
+    if let Some(t) = tier_of(plant, target) {
+        return format!("{t:?}");
+    }
+    // A risk plant has a second declaration nothing enumerates: the one its
+    // `[<AutoOpen>]` module hides. Naming it keeps a recorded row readable —
+    // and keeps "the hidden entity won" distinct from "we cannot account for
+    // this target at all", which is a corpus bug rather than a ladder fact.
+    if plant
+        .hidden_declaration()
+        .is_some_and(|d| d == (target.0.as_str(), target.1.clone()))
+    {
+        let tier = plant.risk.tier().expect("a hidden declaration has a tier");
+        return format!("Hidden@{tier:?}");
+    }
+    // Its project-side twin, matched on the full name alone: the entity is
+    // compiled with the probe, so its assembly is whatever FCS names the
+    // throwaway compilation rather than a fixture constant.
+    if plant
+        .project_hidden_full_name()
+        .is_some_and(|full| full == target.1)
+    {
+        return "Hidden@Project".to_string();
+    }
+    format!("<not a plant declaration: {}/{}>", target.0, target.1)
+}
+
+/// Our verdict, as the manifest's `ours=` column spells it.
+pub fn show_ours(plant: &Plant, ours: &Ours) -> String {
+    match ours {
+        Ours::Entity(t) => describe(plant, t),
+        Ours::Deferred(site) => deferred_verdict(*site),
+        Ours::Denied => DENIED.to_string(),
+    }
+}
+
+/// FCS's verdict, as the manifest's `fcs=` column spells it.
+pub fn show_fcs(plant: &Plant, fcs: Option<&Target>) -> String {
+    fcs.map_or_else(|| NOTHING.to_string(), |t| describe(plant, t))
+}
+
+/// The manifest (`tests/manifests/tier_order.txt`) both sides of a case are
+/// pinned in: `tier_order_diff` writes and checks it against FCS, and
+/// `tier_order_replay` holds a run over hand-built entities to its `ours=`
+/// column.
+pub const MANIFEST: &str = "tier_order";
+
+/// One manifest value: `fcs=<what FCS binds> ours=<our verdict>`.
+pub fn manifest_value(fcs: &str, ours: &str) -> String {
+    format!("fcs={fcs} ours={ours}")
+}
+
+/// Our verdict for one probe, at the plant's span.
+pub fn our_target(env: &AssemblyEnv, src: &str, plant: &Plant) -> Ours {
+    let parsed = parse(src);
+    assert!(
+        parsed.errors.is_empty(),
+        "tier probe for {} does not parse: {:?}",
+        plant.name,
+        parsed.errors
+    );
+    let recovery = SyntaxRecovery::of(&parsed);
+    let file = ImplFile::cast(parsed.root).expect("probe is an impl file");
+    let rf = resolve_file(&file, &ProjectItems::default(), env, &recovery);
+    let (start, end) = probe_use_span(src, plant);
+    // The census keys a path decline at the **whole written path**, which for a
+    // dotted probe is not the leaf both oracles report the use at.
+    let (path_start, path_end) = probe_path_span(src, plant);
+    let site = rf.decline_site(span(path_start, path_end));
+    match rf.resolution_at(span(start, end)) {
+        // `entity_full_name` is the currency `fcs-dump` was taught to report
+        // in: nesting-aware, and named from `source_name` so a generic's
+        // compiled backtick arity never reaches the comparison.
+        Some(Resolution::Entity(h)) => {
+            Ours::Entity((env.entity(h).assembly.name.clone(), env.entity_full_name(h)))
+        }
+        // A recorded deferral is a guard's doing, so it always names one.
+        // Asserting it here — rather than trusting the threading — is what
+        // keeps `deferred:no-claim` meaning "nothing declined this" instead of
+        // silently absorbing a census gap.
+        Some(Resolution::Deferred(_)) => {
+            assert!(
+                site.is_some(),
+                "tier probe {}: recorded a deferral with no decline site",
+                plant.name
+            );
+            Ours::Deferred(site)
+        }
+        // A recorded no-match is a claim only where the resolver makes one.
+        Some(Resolution::Unresolved) | None if plant.form == Form::Bare => Ours::Denied,
+        Some(Resolution::Unresolved) | None => Ours::Deferred(site),
+        // Nothing else is reachable from this corpus, and each would be a
+        // distinct bug rather than a deferral: the probe declares no type of
+        // the plant's name, is resolved against an empty `ProjectItems`, and
+        // binds no local — so a `Local`/`Item` verdict means the walk
+        // wrong-targeted an in-file or project binder, and a `Member` one
+        // means it bound a *value* for a type-position name. A catch-all arm
+        // would launder all three into "no claim", which is exactly the
+        // collapse the sweep exists to prevent.
+        Some(
+            res @ (Resolution::Local(_)
+            | Resolution::Item(_)
+            | Resolution::EarlierFileType { .. }
+            | Resolution::Member { .. }
+            | Resolution::UnionCase { .. }),
+        ) => {
+            panic!(
+                "tier probe {}: type position resolved to {res:?}",
+                plant.name
+            )
+        }
+    }
+}
+
+/// The two fixture assemblies as hand-built entities, in the shape
+/// `borzoi-assembly` projects the DLLs [`contributor_source`] and
+/// [`decoy_source`] compile to: each tier's bare plants as classes in its
+/// namespace, each risk tier's `[<AutoOpen>] module Hidden` holding a class or
+/// a module (holding a [`MARKER`]) per hidden plant, each dotted plant as a
+/// [`MARKER`] class in a child namespace — or, under the module-shaped target,
+/// a nested module holding one — and the contributor's three
+/// `[<assembly: AutoOpen>]` paths. So a run over them needs no .NET, and
+/// `tier_order_replay` holds what it answers to the manifest the real DLLs
+/// were graded into.
+///
+/// Members are left out: a type-position lookup never reads them.
+/// `tier_order_diff::hand_built_entities_match_the_projection` holds the fields
+/// [`entity_shape`] prints to the real projection.
+pub fn synthetic_env(plants: &[Plant], order: Order) -> AssemblyEnv {
+    let [contributor, decoy] = synthetic_assemblies(plants).map(|a| {
+        (
+            std::path::PathBuf::from(format!("{}.dll", a.name)),
+            a.roots,
+            AbbreviationVisibility::Modelled,
+            a.auto_opens,
+        )
+    });
+    AssemblyEnv::from_synthetic_assemblies(match order {
+        Order::ContributorFirst => vec![contributor, decoy],
+        Order::DecoyFirst => vec![decoy, contributor],
+    })
+}
+
+/// One hand-built fixture assembly.
+pub struct SyntheticAssembly {
+    /// Its `<AssemblyName>`.
+    pub name: &'static str,
+    /// Its top-level entities.
+    pub roots: Vec<Entity>,
+    /// Its `[<assembly: AutoOpen>]` paths, in the order the source writes them.
+    pub auto_opens: Vec<String>,
+}
+
+/// The contributor and the decoy, in that order, as [`synthetic_env`] builds
+/// them.
+pub fn synthetic_assemblies(plants: &[Plant]) -> [SyntheticAssembly; 2] {
+    [
+        SyntheticAssembly {
+            name: CONTRIBUTOR_ASM,
+            roots: contributor_entities(plants),
+            auto_opens: vec![
+                Tier::NsAuto.namespace().to_string(),
+                Tier::ModAuto.namespace().to_string(),
+                Tier::Contested.namespace().to_string(),
+            ],
+        },
+        SyntheticAssembly {
+            name: DECOY_ASM,
+            roots: decoy_entities(plants),
+            auto_opens: Vec::new(),
+        },
+    ]
+}
+
+/// The shape of an entity tree the hand-built fixtures are held to, one line
+/// per entity: its assembly, namespace, enclosing entities, name, source name,
+/// kind, generic arity, access and the `[<AutoOpen>]` and
+/// `[<RequireQualifiedAccess>]` bits. Members are not in it, and neither is
+/// `base_type`, which differs: a hand-built entity has none, where the type
+/// or module it stands for extends `System.Object`.
+pub fn entity_shape(e: &Entity) -> Vec<String> {
+    fn walk(e: &Entity, outer: &str, out: &mut Vec<String>) {
+        let here = format!("{outer}/{}", e.name);
+        out.push(format!(
+            "{} {}{here} src={:?} {:?} arity={} {:?} auto_open={} rqa={}",
+            e.assembly.name,
+            e.namespace.join("."),
+            e.source_name,
+            e.kind,
+            e.generic_parameters.len(),
+            e.access,
+            e.is_auto_open,
+            e.is_require_qualified_access,
+        ));
+        for n in &e.nested_types {
+            walk(n, &here, out);
+        }
+    }
+    let mut out = Vec::new();
+    walk(e, "", &mut out);
+    out
+}
+
+fn segments(ns: &str) -> Vec<String> {
+    ns.split('.')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn type_parameter(index: usize) -> TypeParameter {
+    TypeParameter {
+        name: format!("T{index}"),
+        variance: Variance::Invariant,
+        reference_type_constraint: false,
+        value_type_constraint: false,
+        default_constructor_constraint: false,
+        is_unmanaged: false,
+        allows_ref_struct: false,
+        nullability: Nullability::Oblivious,
+        type_constraints: vec![],
+        fsharp_constraints: FSharpConstraints::Free,
+    }
+}
+
+/// One entity as the projection gives an F# class (`kind` `Class`) or module
+/// (`kind` `Module`, sealed) of `name` at `arity` in `namespace` — `[]` for a
+/// nested one — of assembly `asm`.
+fn entity(asm: &str, namespace: Vec<String>, name: &str, kind: EntityKind, arity: usize) -> Entity {
+    let metadata_name = if arity == 0 {
+        name.to_string()
+    } else {
+        format!("{name}`{arity}")
+    };
+    Entity {
+        assembly: AssemblyIdentity {
+            name: asm.to_string(),
+            version: Version {
+                major: 0,
+                minor: 0,
+                build: 0,
+                revision: 0,
+            },
+            public_key_token: None,
+        },
+        namespace,
+        name: name.to_string(),
+        kind,
+        access: Access::Public,
+        is_sealed: kind == EntityKind::Module,
+        generic_parameters: (0..arity).map(type_parameter).collect(),
+        base_type: None,
+        interfaces: vec![],
+        members: vec![],
+        skipped_members: vec![],
+        method_def_tokens: vec![],
+        nested_types: vec![],
+        is_readonly: false,
+        is_byref_like: false,
+        is_struct: false,
+        is_auto_open: false,
+        is_require_qualified_access: false,
+        metadata_name: Some(metadata_name),
+        marker_compiled_name: None,
+        is_no_equality: false,
+        is_no_comparison: false,
+        is_structural_equality: false,
+        is_structural_comparison: false,
+        is_allow_null_literal: false,
+        is_no_pia_local: false,
+        obsolete: None,
+        compiler_message: None,
+        experimental: None,
+        default_member: None,
+        compiler_feature_required: vec![],
+        source_name: None,
+        extension_member_names: vec![],
+        union_cases: UnionCases::Unknowable,
+        union_case_makers: Vec::new(),
+        static_extension_member_names: Vec::new(),
+        is_extension_container: false,
+        custom_attrs: vec![],
+        abbreviation_target: None,
+        definition_range: None,
+        member_measures: MemberMeasures::NotFSharp,
+    }
+}
+
+/// A module holding one [`MARKER`] class of `arity`.
+fn marker_module(asm: &str, namespace: Vec<String>, name: &str, arity: usize) -> Entity {
+    let mut m = entity(asm, namespace, name, EntityKind::Module, 0);
+    m.nested_types = vec![entity(asm, vec![], MARKER, EntityKind::Class, arity)];
+    m
+}
+
+/// [`bare_decls`] as entities.
+fn bare_entities(plants: &[Plant], tier: Tier, asm: &str, namespace: &[String]) -> Vec<Entity> {
+    plants_at(plants, tier, Form::Bare)
+        .into_iter()
+        .map(|p| {
+            entity(
+                asm,
+                namespace.to_vec(),
+                &p.name,
+                EntityKind::Class,
+                p.declared_arity(tier),
+            )
+        })
+        .collect()
+}
+
+/// [`hidden_auto_open_module`] as an entity, `None` where it emits nothing.
+fn hidden_entity(plants: &[Plant], tier: Tier, asm: &str) -> Option<Entity> {
+    let nested: Vec<Entity> = plants
+        .iter()
+        .filter_map(|p| match p.risk {
+            Risk::HiddenType(t) if t == tier => {
+                Some(entity(asm, vec![], &p.name, EntityKind::Class, 0))
+            }
+            Risk::HiddenModule(t) if t == tier => Some(marker_module(asm, vec![], &p.name, 0)),
+            _ => None,
+        })
+        .collect();
+    if nested.is_empty() {
+        return None;
+    }
+    let mut module = entity(
+        asm,
+        segments(tier.namespace()),
+        HIDDEN,
+        EntityKind::Module,
+        0,
+    );
+    module.is_auto_open = true;
+    module.nested_types = nested;
+    Some(module)
+}
+
+/// [`child_namespace_containers`] as entities.
+fn child_namespace_entities(plants: &[Plant], tier: Tier, asm: &str, parent: &str) -> Vec<Entity> {
+    plants_at(plants, tier, Form::DottedHead)
+        .into_iter()
+        .map(|p| {
+            let mut ns = segments(parent);
+            ns.push(p.name.clone());
+            entity(asm, ns, MARKER, EntityKind::Class, p.declared_arity(tier))
+        })
+        .collect()
+}
+
+/// [`contributor_source`]'s assembly, as entities.
+fn contributor_entities(plants: &[Plant]) -> Vec<Entity> {
+    let asm = CONTRIBUTOR_ASM;
+    let mut out = Vec::new();
+    for tier in [Tier::Explicit, Tier::Enclosing, Tier::NsAuto] {
+        let ns = segments(tier.namespace());
+        out.extend(bare_entities(plants, tier, asm, &ns));
+        out.extend(hidden_entity(plants, tier, asm));
+        out.extend(child_namespace_entities(
+            plants,
+            tier,
+            asm,
+            tier.namespace(),
+        ));
+    }
+    let mut ops = entity(asm, segments("Tier.ModAuto"), "Ops", EntityKind::Module, 0);
+    ops.nested_types = bare_entities(plants, Tier::ModAuto, asm, &[]);
+    ops.nested_types.extend(
+        plants_at(plants, Tier::ModAuto, Form::DottedHead)
+            .into_iter()
+            .map(|p| marker_module(asm, vec![], &p.name, p.declared_arity(Tier::ModAuto))),
+    );
+    out.push(ops);
+    let contested = Tier::Contested.namespace();
+    out.extend(bare_entities(
+        plants,
+        Tier::Contested,
+        asm,
+        &segments(contested),
+    ));
+    out.extend(child_namespace_entities(
+        plants,
+        Tier::Contested,
+        asm,
+        contested,
+    ));
+    out
+}
+
+/// [`decoy_source`]'s assembly, as entities.
+fn decoy_entities(plants: &[Plant]) -> Vec<Entity> {
+    let asm = DECOY_ASM;
+    let mut out = bare_entities(plants, Tier::Root, asm, &[]);
+    out.extend(hidden_entity(plants, Tier::Root, asm));
+    out.extend(child_namespace_entities(plants, Tier::Root, asm, ""));
+    out.push(entity(
+        asm,
+        segments(Tier::Contested.namespace()),
+        "DecoyOnlyMarker",
+        EntityKind::Class,
+        0,
+    ));
+    out
 }
