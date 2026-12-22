@@ -177,6 +177,60 @@ IMPL_FILE@0..10
     assert_lossless(source, &parse);
 }
 
+/// A record's first field named by a long identifier with an operator or
+/// active-pattern segment, or rooted at `base`: FCS's `recdExprCore: appExpr
+/// EQUALS …` takes any `LongOrSingleIdent` as the name (`{ (+) = b }` is
+/// `Record [op_Addition = b]`). The name is a `LONG_IDENT` under the field.
+#[test]
+fn record_first_field_named_by_operator_or_base() {
+    use crate::syntax::{AstNode, Expr, ModuleDecl};
+    for (source, idents, active) in [
+        ("{ (+) = b }\n", &["+"][..], 0),
+        ("{ (*) = b }\n", &["*"][..], 0),
+        ("{ base.X = b }\n", &["base", "X"][..], 0),
+        ("{ M.(+) = b }\n", &["M", "+"][..], 0),
+        ("{ a.( * ) = b }\n", &["a", "*"][..], 0),
+        ("{ (|A|_|) = b }\n", &[][..], 1),
+        ("{ M.(|A|_|) = b; C = 1 }\n", &["M"][..], 1),
+    ] {
+        let parse = parse(source);
+        assert!(parse.errors.is_empty(), "{source:?}: {:?}", parse.errors);
+        assert_lossless(source, &parse);
+        let file = crate::syntax::ImplFile::cast(parse.root.clone()).expect("ImplFile");
+        let module = file.modules().next().expect("module");
+        let ModuleDecl::Expr(expr_decl) = module.decls().next().expect("decl") else {
+            panic!("expected Expr decl");
+        };
+        let Some(Expr::Record(r)) = expr_decl.expr() else {
+            panic!(
+                "{source:?}: expected RecordExpr, got {:?}",
+                expr_decl.expr()
+            );
+        };
+        let field = r.fields().next().expect("a first field");
+        let name = field.field_name().expect("the field is named");
+        let texts: Vec<String> = name.idents().map(|t| t.text().to_string()).collect();
+        assert_eq!(texts, idents, "{source:?}");
+        assert_eq!(name.active_pat_names().count(), active, "{source:?}");
+        assert!(
+            matches!(field.value(), Some(Expr::Ident(_))),
+            "{source:?}: value is `b`, got {:?}",
+            field.value(),
+        );
+    }
+}
+
+/// Only a record's first field takes an operator name: FCS's later bindings
+/// are `recdBinding: pathOrUnderscore EQUALS …`, a plain path.
+#[test]
+fn record_later_field_named_by_operator_is_an_error() {
+    for source in ["{ a = 1; (+) = b }\n", "{ r with (+) = b }\n"] {
+        let parse = parse(source);
+        assert!(!parse.errors.is_empty(), "{source:?}");
+        assert_lossless(source, &parse);
+    }
+}
+
 /// FCS's `recdExprCore: appExpr EQUALS …` shifts an `=` directly after a brace
 /// body's first `appExpr` into a record field binding, and raises FS0609 at
 /// the `=` when that `appExpr` is not a long identifier. The head is an
