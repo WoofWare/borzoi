@@ -9,7 +9,8 @@
 # when that is unset). Change detection is an optimization, so it FAILS OPEN:
 # when there is no diff base — an event other than the two below, a base
 # variable left empty, or a fetch that left the base commit absent — every
-# filter is reported `true` and the full suite runs. Wasted CI time is
+# filter is reported `true` and the full suite runs, as it is when git cannot
+# list the changes. Wasted CI time is
 # acceptable; silently skipping a job that should have run is not.
 #
 # Environment:
@@ -25,6 +26,9 @@
 # Subcommand (for tests):
 #   classify   read a newline-separated changed-file list on stdin and emit the
 #              filter results, skipping git/base resolution entirely.
+#   table-rows read a `git diff -U0` of the hostile-coverage table on stdin and
+#              print the paths of its changed rows, or exit 1 where the diff
+#              holds anything but well-formed, owned rows.
 
 set -euo pipefail
 
@@ -61,7 +65,9 @@ filter_prefixes() {
     # crates/oracle-harness (drives every resident oracle) and crates/verdict
     # (the answer types the evaluating crates publish) underpin the whole
     # suite, so — like the build-config entries — a change to any of them runs
-    # everything. Each still has its own test job, gated on `workspace`.
+    # everything, but for the hostile-coverage table, whose row edits count as
+    # their rows' paths (see HOSTILE_TABLE). Each still has its own test job,
+    # gated on `workspace`.
     # The mutation-testing sandbox's scripts and configuration are held to their
     # refusal tests by crates/oracle-harness's suite, so a change to one runs
     # that job too. A set's manifest or `equivalent.tsv` is read by no test;
@@ -98,15 +104,9 @@ all_true() {
   for name in $FILTERS; do printf '%s=true\n' "$name"; done
 }
 
-# Print the changed-file list for this event on stdout, or return non-zero to
-# signal "fail open" (base unresolved). A two-dot `git diff <base> HEAD`
-# compares the two tips directly: correct for PR merge refs and merge-queue
-# commits, and safe should the base ever not be an ancestor of HEAD, where it
-# can only over-report, never miss a changed path. A three-dot diff would
-# instead start from the merge base and silently drop files that differ
-# between the two tips. `--no-renames` so a file moved between crates flags
-# both its source and destination areas.
-changed_files() {
+# Print this event's diff base on stdout, or return non-zero to signal "fail
+# open" (base unresolved).
+diff_base() {
   local base
   case "${GITHUB_EVENT_NAME:-}" in
     pull_request) base="${GITHUB_PR_BASE_SHA:-}" ;;
@@ -120,7 +120,95 @@ changed_files() {
     echo "detect-changes: diff base unavailable ('${base}'); failing open." >&2
     return 1
   fi
-  git diff --name-only --no-renames "$base" HEAD
+  printf '%s\n' "$base"
+}
+
+# Print the files changed between the base and HEAD. A two-dot
+# `git diff <base> HEAD` compares the two tips directly: correct for PR merge
+# refs and merge-queue commits, and safe should the base ever not be an
+# ancestor of HEAD, where it can only over-report, never miss a changed path.
+# A three-dot diff would instead start from the merge base and silently drop
+# files that differ between the two tips. `--no-renames` so a file moved
+# between crates flags both its source and destination areas.
+changed_files() { # base
+  git diff --name-only --no-renames "$1" HEAD
+}
+
+# The hostile-coverage table. It sits under crates/oracle-harness, a
+# `workspace` prefix, but a row is read only by the harness in the row's own
+# file (`hostile::coverage::open(file!(), ..)`) and by the `hostile::` tests,
+# which the lint job runs on every change. So a change to the table that only
+# adds, removes or edits rows counts as a change to each such row's path. That
+# leans on the lint job staying ungated and required: a row edit that breaks
+# the table as a whole (its order, a duplicate, a detail's grammar) breaks
+# every harness's `open`, and only lint's `hostile::` tests are sure to run.
+HOSTILE_TABLE="crates/oracle-harness/src/hostile/boundaries.tsv"
+
+# Print the path of every row the table's diff between the base and HEAD
+# removes or adds, one per line, or return non-zero when the diff holds
+# anything else: a comment, a blank or malformed line, a row whose path no
+# filter owns, a header other than the plain ones of a content edit (a mode
+# change, a created or deleted file, a binary file), a missing final newline,
+# or a diff git could not produce. Well-formed is the row's shape (three
+# tab-separated fields, a known status, a non-empty detail, a path of plain
+# segments under crates/<name>/); the detail's grammar is the lint job's to
+# check.
+hostile_table_rows() { # base
+  local diff
+  diff="$(git -c core.quotePath=false diff --no-ext-diff --no-textconv --no-color \
+    --no-renames -U0 "$1" HEAD -- "$HOSTILE_TABLE")" || return 1
+  table_row_paths <<<"$diff"
+}
+
+# The pure half of `hostile_table_rows`: read the table's `-U0` diff on stdin.
+table_row_paths() {
+  local line content path status detail rest in_hunk=false any=false
+  local -a paths=()
+  while IFS= read -r line; do
+    if [[ "$in_hunk" == false ]]; then
+      case "$line" in
+        "diff --git "* | "index "* | "--- "* | "+++ "*) continue ;;
+        "@@ "*) in_hunk=true; continue ;;
+        *) return 1 ;;
+      esac
+    fi
+    case "$line" in
+      "@@ "*) continue ;;
+      [-+]*) content="${line:1}" ;;
+      *) return 1 ;;
+    esac
+    IFS=$'\t' read -r path status detail rest <<<"$content"
+    [[ "$content" == "$path"$'\t'"$status"$'\t'"$detail" && -n "$detail" ]] || return 1
+    case "$status" in pending | not-applicable | draws) ;; *) return 1 ;; esac
+    [[ "$path" =~ ^crates/[A-Za-z0-9_-]+(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)+$ ]] || return 1
+    [[ "$(classify <<<"$path")" == *"=true"* ]] || return 1
+    paths+=("$path")
+    any=true
+  done
+  [[ "$any" == true ]] || return 1
+  printf '%s\n' "${paths[@]}"
+}
+
+# The changed-file list for `classify`: the files changed since the base, with
+# the hostile-coverage table replaced by the paths of its changed rows when
+# `hostile_table_rows` can read them, and kept as itself otherwise.
+changed_paths() { # base
+  local changed rows line
+  changed="$(changed_files "$1")" || return 1
+  if ! grep -qxF "$HOSTILE_TABLE" <<<"$changed"; then
+    printf '%s\n' "$changed"
+    return
+  fi
+  if ! rows="$(hostile_table_rows "$1")"; then
+    echo "detect-changes: $HOSTILE_TABLE changed in more than its rows; it counts as itself." >&2
+    printf '%s\n' "$changed"
+    return
+  fi
+  echo "detect-changes: $HOSTILE_TABLE changed only in rows; it counts as their paths." >&2
+  while IFS= read -r line; do
+    [[ "$line" == "$HOSTILE_TABLE" ]] || printf '%s\n' "$line"
+  done <<<"$changed"
+  printf '%s\n' "$rows"
 }
 
 write_results() {
@@ -132,13 +220,9 @@ write_results() {
 }
 
 main() {
-  local changed status
-  set +e
-  changed="$(changed_files)"
-  status=$?
-  set -e
-  if [[ $status -eq 0 ]]; then
-    echo "detect-changes: changed files since base:" >&2
+  local base changed
+  if base="$(diff_base)" && changed="$(changed_paths "$base")"; then
+    echo "detect-changes: changed paths since base:" >&2
     printf '%s\n' "${changed:-  (none)}" >&2
     classify <<<"$changed"
   else
@@ -148,6 +232,7 @@ main() {
 
 case "${1:-}" in
   classify) classify ;;
+  table-rows) table_row_paths ;;
   "")       main | write_results ;;
-  *)        echo "usage: $0 [classify]" >&2; exit 2 ;;
+  *)        echo "usage: $0 [classify | table-rows]" >&2; exit 2 ;;
 esac
