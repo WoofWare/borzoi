@@ -1360,6 +1360,21 @@ fn rows<V: Version>() -> Vec<Row<V>> {
             "let (_)",
         ),
     ];
+    if let Some(gate) = V::AccessorFunctionShorthand::WITNESS {
+        rows.push(row(
+            Site::LambdaBody(Nested::Accessor),
+            Counted(&[72]),
+            meth_l(fun(
+                "x",
+                Expr::DotLambda {
+                    gate,
+                    path: path("Length"),
+                },
+            )),
+            "_.Length",
+            "(_.Length)",
+        ));
+    }
     // A name F# could read as a constructor's is an alias only as a pattern.
     if let Some(gate) = V::NonVariablePatternsToRightOfAsPatterns::WITNESS {
         let alias = AliasPat::new(gate, Pat::Name(path("Item"))).expect("no variable");
@@ -1422,12 +1437,28 @@ fn rows<V: Version>() -> Vec<Row<V>> {
 /// Where the rows of `V` do not hold: [`sites`] counts each row's shape as
 /// the row says, FCS's checker accepts each file as printed, and of the file
 /// with the site in parentheses it reports the row's errors where the site
-/// applies at `V`, and none where it does not or the row has none.
+/// applies at `V`, and none where it does not or the row has none. A site of
+/// [`Site::ALL`] that applies at `V` and that no row holds to a rejection is a
+/// failure too.
 fn spelling_failures<V: Version>() -> Vec<String> {
     let rows = rows::<V>();
     let files: Vec<ImplFile<V>> = rows.iter().map(|r| r.file.clone()).collect();
     let printed: Vec<String> = files.iter().map(print_impl_file).collect();
-    let mut failures = Vec::new();
+    let mut failures: Vec<String> = Site::ALL
+        .into_iter()
+        .filter(|site| site.applies::<V>())
+        .filter(|site| {
+            !rows
+                .iter()
+                .any(|r| r.site == *site && matches!(r.reading, Reading::Counted(_)))
+        })
+        .map(|site| {
+            format!(
+                "{} {site:?}: no row is rejected in parentheses",
+                V::LANGUAGE
+            )
+        })
+        .collect();
     // Each respelled text, with its row's index.
     let mut respelled: Vec<(usize, String)> = Vec::new();
     for (i, (row, printed)) in rows.iter().zip(&printed).enumerate() {

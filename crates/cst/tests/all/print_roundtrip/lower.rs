@@ -13,8 +13,8 @@
 //! head, which the checker also reads them round: `(f a) b` is declined, as
 //! the printer writes that head bare ([`written_bare`]). So is a lambda's body
 //! that is a function, `fun x -> (fun y -> y)`, for the same reason
-//! ([`lambda`]). The fourth is a unit parameter: `let f () = …` has no parameter and `let f (()) = …` has one
-//! ([`param`]).
+//! ([`lambda`]). The fourth is a unit parameter: `let f () = …` has no
+//! parameter and `let f (()) = …` has one ([`param`]).
 
 use borzoi_print::names::{
     EntityName, EntityPath, ExceptionName, Ident, InfixOperator, LongIdent, Operator,
