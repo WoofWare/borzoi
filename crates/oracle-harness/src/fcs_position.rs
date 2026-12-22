@@ -78,8 +78,12 @@ impl<'a> LineIndex<'a> {
     /// [`Self::offset`] at every character boundary. An offset inside a leading
     /// byte-order mark is line 1, column 0.
     pub fn position(&self, byte: usize) -> (u32, u32) {
-        let line = (self.starts.partition_point(|&start| start <= byte) - 1).max(1);
-        let base = self.starts[line].min(byte);
+        // `starts[1]` is the end of a leading mark, or 0 where there is none.
+        if byte <= self.starts[1] {
+            return (1, 0);
+        }
+        let line = self.starts.partition_point(|&start| start <= byte) - 1;
+        let base = self.starts[line];
         let col = self.source[base..byte].encode_utf16().count();
         (
             u32::try_from(line).expect("a line number fits a u32"),
@@ -193,6 +197,16 @@ mod tests {
         let idx = LineIndex::new("a\n\u{feff}b");
         assert_eq!(idx.offset(1, 0), 0);
         assert_eq!(idx.offset(2, 1), 5);
+    }
+
+    #[test]
+    fn an_offset_inside_the_mark_is_line_one_column_zero() {
+        for text in ["\u{feff}a", "\u{feff}", "\u{feff}\nb"] {
+            let idx = LineIndex::new(text);
+            for byte in 0..MARK.len_utf8() {
+                assert_eq!(idx.position(byte), (1, 0), "byte {byte} of {text:?}");
+            }
+        }
     }
 
     #[test]
