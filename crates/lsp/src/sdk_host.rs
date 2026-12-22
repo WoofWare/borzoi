@@ -132,16 +132,18 @@ pub fn ask_hostfxr(
         Err("hostfxr takes UTF-16 strings here, which the helper does not pass (#1305)".to_owned())
     }
     #[cfg(unix)]
-    ask_on_unix(helper, library, exe_dir, working_dir)
+    ask_on_unix(helper, library, exe_dir, working_dir, HELPER_DEADLINE)
 }
 
-/// [`ask_hostfxr`], on Unix, where a [`HostfxrPath`]'s bytes are an argument.
+/// [`ask_hostfxr`], on Unix, where a [`HostfxrPath`]'s bytes are an
+/// argument, the helper given `deadline` to answer.
 #[cfg(unix)]
 fn ask_on_unix(
     helper: &Path,
     library: &HostfxrPath,
     exe_dir: &HostfxrPath,
     working_dir: &HostfxrPath,
+    deadline: Duration,
 ) -> Result<HostfxrAnswer, String> {
     if !helper.is_absolute() {
         return Err(format!("the helper {} is relative", helper.display()));
@@ -154,7 +156,7 @@ fn ask_on_unix(
         .env_clear()
         .current_dir("/");
     let output = crate::observed::Unobserved::SdkHost
-        .run_bounded(cmd, HELPER_DEADLINE)
+        .run_bounded(cmd, deadline)
         .map_err(|failure| format!("the hostfxr helper gave no answer: {failure:?}"))?;
     if !output.status.success() {
         return Err(format!(
