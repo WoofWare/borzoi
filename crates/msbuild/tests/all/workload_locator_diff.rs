@@ -247,6 +247,36 @@ fn must_band(version: &str) -> bool {
     }
 }
 
+/// Each SDK is graded by its own resolver, on the runtime a build of that SDK
+/// runs on (its `dotnet.runtimeconfig.json` names it): the JSON reader and the
+/// file system calls behind the resolver's answers are that runtime's.
+#[test]
+fn each_resolver_runs_on_its_sdk_s_own_runtime() {
+    let feature_release =
+        |version: &str| -> Vec<String> { version.split('.').take(2).map(str::to_owned).collect() };
+    for sdk in graded_sdks() {
+        let config = host_fs::read_to_string(sdk.join("dotnet.runtimeconfig.json")).unwrap();
+        let config: serde_json::Value = serde_json::from_str(&config).unwrap();
+        let own = config["runtimeOptions"]["framework"]["version"]
+            .as_str()
+            .expect("an SDK's runtimeconfig names its framework");
+        let identity = Oracle::spawn_on(&sdk).request(&json!({"op": "identity"}));
+        assert_eq!(
+            feature_release(identity["runtime"].as_str().unwrap()),
+            feature_release(own),
+            "{}: {identity}",
+            sdk.display()
+        );
+        for assembly in ["resolver", "manifestReader"] {
+            assert!(
+                Path::new(identity[assembly].as_str().unwrap()).starts_with(&sdk),
+                "{}: {identity}",
+                sdk.display()
+            );
+        }
+    }
+}
+
 /// The architecture read off a dotnet root's `dotnet` muxer, as a host reads
 /// it (its leading bytes, through the observer), is the one a process of that
 /// muxer reports: the one the install state is keyed by.
@@ -675,14 +705,18 @@ fn ours(layout: &Layout, locator: &str) -> Option<Vec<String>> {
         global_json: Default::default(),
         process_architecture: None,
     };
-    let sdk_dir = layout.dotnet_root.join("sdk").join(&layout.host.version);
-    match resolve_workload_locator(
-        locator,
-        &layout.dotnet_root,
-        &sdk_dir,
-        &env,
-        &Observer::new(),
-    ) {
+    committed(locator, &layout.dotnet_root, &layout.host.version, &env)
+}
+
+/// The roots we answer with, or `None` where we decline.
+fn committed(
+    locator: &str,
+    dotnet_root: &Path,
+    host: &str,
+    env: &WorkloadEnvironment<'_>,
+) -> Option<Vec<String>> {
+    let sdk_dir = dotnet_root.join("sdk").join(host);
+    match resolve_workload_locator(locator, dotnet_root, &sdk_dir, env, &Observer::new()) {
         Ok(SdkResolution::Roots(roots)) => Some(
             roots
                 .iter()
@@ -695,13 +729,17 @@ fn ours(layout: &Layout, locator: &str) -> Option<Vec<String>> {
 }
 
 fn theirs(oracle: &mut Oracle, layout: &Layout, locator: &str) -> Result<Vec<String>, String> {
-    let response = oracle.request(&json!({
+    resolved(&oracle.request(&json!({
         "op": "resolve",
         "sdk": locator,
         "dotnetRoot": layout.dotnet_root.to_string_lossy(),
         "sdkVersion": layout.host.version,
         "userProfileDir": layout.user_root.as_ref().map(|p| p.to_string_lossy()),
-    }));
+    })))
+}
+
+/// The roots a `resolve` response answers with, or what the resolver threw.
+fn resolved(response: &serde_json::Value) -> Result<Vec<String>, String> {
     if response["ok"] != json!(true) {
         return Err(response["thrown"].to_string());
     }
@@ -1343,30 +1381,137 @@ fn workload_manifests_load_as_the_resolver_reads_them() {
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-/// A manifest's tokens, trailing commas included, for
-/// [`a_comment_is_read_where_the_resolver_reads_one`].
-const MANIFEST_TOKENS: &[&str] = &[
-    "{",
-    "\"version\"",
-    ":",
-    "\"1.0.0\"",
-    ",",
-    "\"data\"",
-    ":",
-    "[",
-    "1",
-    ",",
-    "2",
-    ",",
-    "]",
-    ",",
-    "\"packs\"",
-    ":",
-    "{",
-    "}",
-    ",",
-    "}",
-];
+/// A document the resolver reads through its `Utf8JsonStreamReader`, which
+/// skips comments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Commented {
+    Manifest,
+    GlobalJson,
+}
+
+impl Commented {
+    /// The document's tokens. A manifest has trailing commas; a `global.json`
+    /// has none, since the host reads it first and refuses one that does.
+    fn tokens(self) -> &'static [&'static str] {
+        match self {
+            Commented::Manifest => &[
+                "{",
+                "\"version\"",
+                ":",
+                "\"1.0.0\"",
+                ",",
+                "\"data\"",
+                ":",
+                "[",
+                "1",
+                ",",
+                "2",
+                ",",
+                "]",
+                ",",
+                "\"packs\"",
+                ":",
+                "{",
+                "}",
+                ",",
+                "}",
+            ],
+            Commented::GlobalJson => &[
+                "{",
+                "\"sdk\"",
+                ":",
+                "{",
+                "\"allowPrerelease\"",
+                ":",
+                "true",
+                ",",
+                "\"workloads-update-mode\"",
+                ":",
+                "\"manifests\"",
+                "}",
+                ",",
+                "\"x\"",
+                ":",
+                "[",
+                "1",
+                ",",
+                "null",
+                "]",
+                "}",
+            ],
+        }
+    }
+}
+
+/// A layout in which the resolver reads one [`Commented`] document.
+struct Planted {
+    _dir: tempfile::TempDir,
+    dotnet_root: PathBuf,
+    host: &'static str,
+    /// The locator whose answer the document decides: both read the
+    /// `global.json`, and only the auto-import one a flat manifest.
+    locator: &'static str,
+    /// The `global.json`, and its text.
+    global_json: Option<(PathBuf, String)>,
+}
+
+impl Planted {
+    fn new(document: Commented, era: Era, text: &str) -> Planted {
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = host_fs::canonicalize(dir.path()).unwrap();
+        let dotnet_root = root.join("dotnet");
+        std::fs::create_dir_all(dotnet_root.join("sdk").join(era.host())).unwrap();
+        let (locator, manifest) = match document {
+            Commented::Manifest => (WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR, text),
+            Commented::GlobalJson => (WORKLOAD_MANIFEST_TARGETS_LOCATOR, r#"{"version": "1.0.0"}"#),
+        };
+        let id = dotnet_root
+            .join("sdk-manifests")
+            .join(era.host())
+            .join("contoso.one");
+        write(&id.join("WorkloadManifest.json"), manifest);
+        write(&id.join("WorkloadManifest.targets"), "<Project />");
+        let global_json = (document == Commented::GlobalJson).then(|| {
+            let path = root.join("global.json");
+            write(&path, text);
+            (path, text.to_owned())
+        });
+        Planted {
+            _dir: dir,
+            dotnet_root,
+            host: era.host(),
+            locator,
+            global_json,
+        }
+    }
+
+    /// Our answer, or `None` where we decline. A `global.json` the host's
+    /// parse refuses stops a build before it asks for a workload, so it is a
+    /// decline.
+    fn ours(&self) -> Option<Vec<String>> {
+        let global_json = match &self.global_json {
+            None => Default::default(),
+            Some((_, text)) => borzoi_msbuild::parse_global_json(text).ok()?.workloads,
+        };
+        let env = WorkloadEnvironment {
+            user_dotnet_root: None,
+            overrides_present: false,
+            global_json,
+            process_architecture: None,
+        };
+        committed(self.locator, &self.dotnet_root, self.host, &env)
+    }
+
+    fn theirs(&self, oracle: &mut Oracle) -> Result<Vec<String>, String> {
+        resolved(&oracle.request(&json!({
+            "op": "resolve",
+            "sdk": self.locator,
+            "dotnetRoot": self.dotnet_root.to_string_lossy(),
+            "sdkVersion": self.host,
+            "globalJsonPath": self.global_json.as_ref().map(|(p, _)| p.to_string_lossy()),
+        })))
+    }
+}
 
 /// The ways a comment can be spelt, and what only looks like one.
 const COMMENTS: &[&str] = &[
@@ -1388,65 +1533,102 @@ const COMMENTS: &[&str] = &[
     "/",
 ];
 
-/// Each of [`COMMENTS`] in each gap between a manifest's tokens. Where the
-/// resolver loads the manifest we must answer as it does, and where it throws
+/// Each of [`COMMENTS`] in each gap between a document's tokens. Where the
+/// resolver reads the document we must answer as it does, and where it throws
 /// (always between a property's name and its colon) we must decline. After the
-/// top-level object it reads no further, and we may decline what it never sees.
+/// top-level object it reads no further, and we may decline what it never sees;
+/// and we may decline a `global.json` the host refuses.
 #[test]
 fn a_comment_is_read_where_the_resolver_reads_one() {
     let mut failures = Vec::new();
     for sdk in graded_sdks() {
         let era = Era::of(&sdk);
         let mut oracle = Oracle::spawn_on(&sdk);
-        let (mut loaded, mut threw) = (0, 0);
-        for gap in 0..=MANIFEST_TOKENS.len() {
-            for comment in COMMENTS {
-                let (before, after) = MANIFEST_TOKENS.split_at(gap);
-                let manifest = format!("{}{comment}{}", before.concat(), after.concat());
-                let dir = tempfile::TempDir::new().unwrap();
-                let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
-                std::fs::create_dir_all(dotnet_root.join("sdk").join(era.host())).unwrap();
-                write(
-                    &dotnet_root
-                        .join("sdk-manifests")
-                        .join(era.host())
-                        .join("contoso.one/WorkloadManifest.json"),
-                    &manifest,
-                );
-                let layout = Layout {
-                    _dir: dir,
-                    dotnet_root,
-                    user_root: None,
-                    host: Host::fixed(era),
-                    in_domain: true,
-                    description: manifest,
-                };
-                let ours = ours(&layout, WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR);
-                let theirs = theirs(&mut oracle, &layout, WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR);
-                let agree = match (&ours, &theirs) {
-                    (Some(ours), Ok(theirs)) => ours == theirs,
-                    (None, Err(_)) => true,
-                    (None, Ok(_)) => after.is_empty(),
-                    (Some(_), Err(_)) => false,
-                };
-                loaded += usize::from(ours.is_some());
-                threw += usize::from(theirs.is_err());
-                if !agree && failures.len() < 8 {
-                    failures.push(format!(
-                        "{}: {:?}: we answer {ours:?}, the resolver {theirs:?}",
-                        sdk.display(),
-                        layout.description
-                    ));
+        for document in [Commented::Manifest, Commented::GlobalJson] {
+            let tokens = document.tokens();
+            let (mut read, mut threw) = (0, 0);
+            for gap in 0..=tokens.len() {
+                for comment in COMMENTS {
+                    let (before, after) = tokens.split_at(gap);
+                    let text = format!("{}{comment}{}", before.concat(), after.concat());
+                    let planted = Planted::new(document, era, &text);
+                    let ours = planted.ours();
+                    let theirs = planted.theirs(&mut oracle);
+                    let agree = match (&ours, &theirs) {
+                        (Some(ours), Ok(theirs)) => ours == theirs,
+                        (None, Err(_)) => true,
+                        (None, Ok(_)) => {
+                            after.is_empty()
+                                || (document == Commented::GlobalJson
+                                    && borzoi_msbuild::parse_global_json(&text).is_err())
+                        }
+                        (Some(_), Err(_)) => false,
+                    };
+                    read += usize::from(ours.is_some());
+                    threw += usize::from(theirs.is_err());
+                    if !agree && failures.len() < 8 {
+                        failures.push(format!(
+                            "{}: {document:?} {text:?}: we answer {ours:?}, the resolver {theirs:?}",
+                            sdk.display()
+                        ));
+                    }
+                }
+            }
+            println!(
+                "{}: {document:?}: we read {read}, the resolver throws on {threw}",
+                sdk.display()
+            );
+            assert!(
+                read > 0 && threw > 0,
+                "{}: {document:?}: one side only",
+                sdk.display()
+            );
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The resolver reads a file by segments of 4096 bytes, and never returns from
+/// one with a comment that does not fit its segment. So we read a comment in a
+/// document of one segment, to its last byte, and decline one in a longer
+/// document, about which the resolver is not asked. Without a comment the
+/// length decides nothing.
+#[test]
+fn a_comment_is_read_in_a_document_of_one_segment() {
+    const SEGMENT: usize = 4096;
+    for sdk in graded_sdks() {
+        let era = Era::of(&sdk);
+        let mut oracle = Oracle::spawn_on(&sdk);
+        for (document, body) in [
+            (Commented::Manifest, "{\"version\": \"1.0.0\""),
+            (Commented::GlobalJson, "{\"sdk\": {}"),
+        ] {
+            // `filler` between the last value and the closing brace, padded
+            // with spaces after its first two bytes.
+            let of_length = |filler: &str, length: usize| {
+                let (open, close) = filler.split_at(2);
+                let padding = length - body.len() - filler.len() - 1;
+                format!("{body}{open}{}{close}}}", " ".repeat(padding))
+            };
+            for (filler, length, read) in [
+                ("/**/", SEGMENT, true),
+                ("/**/", SEGMENT + 1, false),
+                ("  /**/", SEGMENT + 1, false),
+                ("  ", SEGMENT + 1, true),
+                ("  ", 3 * SEGMENT, true),
+            ] {
+                let text = of_length(filler, length);
+                assert_eq!(text.len(), length);
+                let planted = Planted::new(document, era, &text);
+                let ours = planted.ours();
+                let what = format!("{}: {document:?}, {filler:?}, {length}", sdk.display());
+                assert_eq!(ours.is_some(), read, "{what}");
+                if read {
+                    assert_eq!(ours, planted.theirs(&mut oracle).ok(), "{what}");
                 }
             }
         }
-        println!(
-            "{}: we load {loaded}, the resolver throws on {threw}",
-            sdk.display()
-        );
-        assert!(loaded > 0 && threw > 0, "{}: one side only", sdk.display());
     }
-    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// A known list's spelling, which `File.ReadAllLines` reads line by line,

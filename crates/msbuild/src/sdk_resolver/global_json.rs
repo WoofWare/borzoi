@@ -309,14 +309,20 @@ pub(super) fn parse_json_string_map(text: &str) -> Option<Vec<(String, String)>>
 /// What a [`parse_strict_json`] caller does with a comment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Comments {
-    /// Skip it where `System.Text.Json` does, as its reader's
-    /// `JsonCommentHandling.Skip`: anywhere but between a property's name and
-    /// its colon, where that reader throws ([`Parser::skip_comment`] says what
-    /// a comment is).
+    /// Skip it where the SDK's `Utf8JsonStreamReader` does: anywhere but
+    /// between a property's name and its colon, where that reader throws
+    /// ([`Parser::skip_comment`] says what a comment is). A comment in a
+    /// document longer than [`STREAM_SEGMENT_BYTES`] is refused.
     Skipped,
     /// Refuse the document.
     Refused,
 }
+
+/// The first segment the SDK's `Utf8JsonStreamReader` reads of a file. A
+/// document that fits is one `Utf8JsonReader`'s, to its end. It reads a longer
+/// one segment by segment, and never returns from one where a comment does not
+/// fit its segment.
+const STREAM_SEGMENT_BYTES: usize = 4096;
 
 /// Parse a whole JSON document as `System.Text.Json` reads it with
 /// `AllowTrailingCommas` (one comma may follow the last member of an object or
@@ -333,7 +339,7 @@ pub(super) fn parse_strict_json(text: &str, comments: Comments) -> Option<JsonVa
     }
     let mut parser = Parser::new(text);
     parser.trailing_commas = true;
-    parser.skip_comments = comments == Comments::Skipped;
+    parser.skip_comments = comments == Comments::Skipped && text.len() <= STREAM_SEGMENT_BYTES;
     parser.skip_ws().ok()?;
     let value = parser.parse_value().ok()?;
     parser.skip_ws().ok()?;
@@ -362,11 +368,10 @@ pub enum GlobalJsonWorkloads {
     #[default]
     Silent,
     /// A document the reader throws on (a non-object `sdk`, a non-string
-    /// `workloadVersion` or `workloads-update-mode`), or reads in a way the
-    /// host-side parse may not agree with: a key outside ASCII, which its
-    /// ordinal-case-insensitive match may fold differently, or a comment
-    /// beside a lone `\r` (which ends a `//` comment there and not in
-    /// the host-side comment stripper).
+    /// `workloadVersion` or `workloads-update-mode`, a comment between a
+    /// property's name and its colon), or one it may read as we do not (a
+    /// comment in a document over 4096 bytes, or a key outside ASCII, which
+    /// its ordinal-case-insensitive match may fold differently).
     Unmodelled,
 }
 
@@ -374,26 +379,18 @@ pub enum GlobalJsonWorkloads {
 ///
 /// The reader reads the whole document, whatever it holds, so one it throws
 /// on fails the resolution even when it names no workload setting. So the
-/// document, comments stripped, must parse as `System.Text.Json` with
-/// trailing commas allowed parses it ([`parse_strict_json`]; the host-side
-/// parse is more lenient, skipping a form feed, say), or it is
-/// [`GlobalJsonWorkloads::Unmodelled`].
+/// document must parse as that reader parses it, comments and trailing commas
+/// included ([`parse_strict_json`]), or it is
+/// [`GlobalJsonWorkloads::Unmodelled`]. The host-side parse is another
+/// reader's: it skips a form feed, say, and ends a `//` comment at a line feed
+/// alone.
 ///
 /// The reader matches property names ordinal-case-insensitively (so
 /// `"SDK"` and `"WorkloadVersion"` count, unlike the host's case-sensitive
 /// `sdk` block) and walks every top-level `sdk` occurrence in order, a later
 /// value replacing an earlier one.
 fn read_workload_settings(text: &str) -> GlobalJsonWorkloads {
-    let lone_cr = text
-        .char_indices()
-        .any(|(i, c)| c == '\r' && !text[i + 1..].starts_with('\n'));
-    if lone_cr && (text.contains("//") || text.contains("/*")) {
-        return GlobalJsonWorkloads::Unmodelled;
-    }
-    let Some(JsonValue::Object(top)) = strip_jsonc_comments(text)
-        .ok()
-        .and_then(|stripped| parse_strict_json(&stripped, Comments::Refused))
-    else {
+    let Some(JsonValue::Object(top)) = parse_strict_json(text, Comments::Skipped) else {
         return GlobalJsonWorkloads::Unmodelled;
     };
     let mut workload_version = None;

@@ -3,8 +3,7 @@
 //! resolver.
 //!
 //! The process plumbing is [`BatchChild`]; this module knows the JSON
-//! protocol, how to build the tool, and which runtime each SDK's resolver
-//! needs.
+//! protocol, how to build the tool, and how to run it where an SDK runs.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -26,9 +25,43 @@ fn workspace_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// The `dotnet` muxer of a dotnet root.
+fn muxer(dotnet_root: &Path) -> PathBuf {
+    dotnet_root.join(if cfg!(windows) {
+        "dotnet.exe"
+    } else {
+        "dotnet"
+    })
+}
+
+/// The devshell's SDK 8 root (flake.nix, `dotnet-sdk-sdk8`), and the SDK 8 in
+/// it.
+fn sdk_8() -> (PathBuf, PathBuf) {
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "which SDK builds the tool; not a build's environment"
+    )]
+    let root = std::env::var_os("BORZOI_DOTNET_ROOT_SDK8")
+        .map(PathBuf::from)
+        .expect("BORZOI_DOTNET_ROOT_SDK8 is not set; run under nix develop");
+    let sdk = std::fs::read_dir(root.join("sdk"))
+        .expect("the SDK 8 root has an sdk directory")
+        .map(|entry| entry.expect("the sdk directory lists").path())
+        .find(|sdk| {
+            sdk.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("8."))
+        })
+        .expect("the SDK 8 root holds an SDK 8");
+    (root, sdk)
+}
+
 /// Build `tools/workload-oracle` (unless `BORZOI_WORKLOAD_ORACLE` points at a
 /// prebuilt binary) and return the apphost path. The marker file's contents are
 /// the source fingerprint of the apphost on disk, as for the NuGet oracle.
+///
+/// The tool targets .NET 8, so it is SDK 8 that builds it: the .NET 8 packs a
+/// build takes are the ones installed beside it, where another SDK may ask for
+/// a version that is not installed.
 fn ensure_oracle_built() -> &'static Path {
     static BUILT: OnceLock<PathBuf> = OnceLock::new();
     BUILT
@@ -39,7 +72,7 @@ fn ensure_oracle_built() -> &'static Path {
             }
             let project = workspace_root().join("tools").join("workload-oracle");
             let bin = project.join("bin");
-            let apphost = bin.join("Release").join("net10.0").join("workload-oracle");
+            let apphost = bin.join("Release").join("net8.0").join("workload-oracle");
             let marker = bin.join(".workload-oracle-built");
             let want = format!("{:016x}", source_fingerprint(&project));
             let fresh = apphost.exists()
@@ -47,8 +80,10 @@ fn ensure_oracle_built() -> &'static Path {
                     .map(|recorded| recorded.trim() == want)
                     .unwrap_or(false);
             if !fresh {
-                let mut cmd = Command::new("dotnet");
-                cmd.args(["build", "-c", "Release", "--nologo"])
+                let (root, sdk) = sdk_8();
+                let mut cmd = Command::new(muxer(&root));
+                cmd.arg(sdk.join("dotnet.dll"))
+                    .args(["build", "-c", "Release", "--nologo"])
                     .arg(&project);
                 BoundedCommand::new(cmd)
                     .timeout(BUILD_TIMEOUT)
@@ -115,52 +150,37 @@ pub struct Oracle {
 
 impl Oracle {
     /// Spawn the oracle on the resolver of the SDK in `sdk` (a
-    /// `<dotnet-root>/sdk/<version>` directory), on the runtime of
-    /// `<dotnet-root>`. A resolver built for a newer runtime than the tool's
-    /// own (net10.0) is run on the newest runtime there.
-    ///
-    /// The child is `<dotnet-root>`'s own `dotnet` muxer running the tool
-    /// (`dotnet exec`), not the tool's apphost, so that it is the process a
-    /// build there runs in: `identity`'s `processArchitecture` is the
-    /// architecture the install state is read under.
+    /// `<dotnet-root>/sdk/<version>` directory), in the process a build with
+    /// that SDK runs in: `<dotnet-root>`'s own `dotnet` muxer, on the runtime
+    /// the SDK's own `dotnet.runtimeconfig.json` asks for. So `identity`'s
+    /// `processArchitecture` is the architecture the install state is read
+    /// under, and its `runtime` the one the resolver was built for.
     pub fn spawn_on(sdk: &Path) -> Oracle {
         let dotnet_root = sdk
             .parent()
             .and_then(Path::parent)
             .expect("an SDK directory sits at <dotnet-root>/sdk/<version>");
-        let major: u32 = sdk
-            .file_name()
-            .and_then(|n| n.to_str())
-            .and_then(|n| n.split('.').next())
-            .and_then(|m| m.parse().ok())
-            .expect("an SDK directory is named by its version");
         let mut process: Vec<(String, Option<String>)> = vec![(
             "DOTNET_ROOT".to_owned(),
             Some(dotnet_root.to_string_lossy().into_owned()),
         )];
-        if major > 10 {
-            process.push((
-                "DOTNET_ROLL_FORWARD".to_owned(),
-                Some("LatestMajor".to_owned()),
-            ));
-            process.push((
-                "DOTNET_ROLL_FORWARD_TO_PRERELEASE".to_owned(),
-                Some("1".to_owned()),
-            ));
-        }
         process.extend(WORKLOAD_VARIABLES.iter().map(|v| ((*v).to_owned(), None)));
+        let runtime_config = sdk.join("dotnet.runtimeconfig.json");
+        let runtime_config = runtime_config.to_str().expect("SDK directory is UTF-8");
         let sdk = sdk.to_str().expect("SDK directory is UTF-8");
-        let muxer = dotnet_root.join(if cfg!(windows) {
-            "dotnet.exe"
-        } else {
-            "dotnet"
-        });
         let tool = ensure_oracle_built().with_extension("dll");
         let tool = tool.to_str().expect("the tool's path is UTF-8");
         Oracle {
             child: BatchChild::spawn_with_environment(
-                &muxer,
-                &["exec", tool, "--sdk", sdk],
+                muxer(dotnet_root),
+                &[
+                    "exec",
+                    "--runtimeconfig",
+                    runtime_config,
+                    tool,
+                    "--sdk",
+                    sdk,
+                ],
                 &process,
             ),
         }

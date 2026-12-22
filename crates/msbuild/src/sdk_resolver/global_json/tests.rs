@@ -1453,19 +1453,32 @@ fn a_document_the_workload_reader_throws_on_is_unmodelled() {
     }
 }
 
+/// The workload reader ends a `//` comment at a lone `\r`, where the host-side
+/// parse reads on, and throws on a comment between a property's name and its
+/// colon, where the host-side parse skips it
+/// (`workload_locator_diff`'s `a_comment_is_read_where_the_resolver_reads_one`).
 #[test]
-fn a_comment_beside_a_lone_carriage_return_is_unmodelled() {
-    // `System.Text.Json` ends a `//` comment at a lone `\r`; the host-side
-    // comment stripper does not.
-    let text = "{\"sdk\": {} // c\r, \"x\": 1\n}";
-    if let Ok(parsed) = parse_global_json(text) {
-        assert_eq!(parsed.workloads, GlobalJsonWorkloads::Unmodelled);
+fn a_comment_is_the_workload_reader_s_own() {
+    for (text, expected) in [
+        (
+            "{\"sdk\": {\"workloadVersion\": \"10.0.201\"}} // c\n",
+            reads(Some("10.0.201"), None),
+        ),
+        (
+            "{\"sdk\": {} // c\r, \"sdk\": {\"workloadVersion\": \"10.0.201\"}\n}",
+            reads(Some("10.0.201"), None),
+        ),
+        (
+            "{\"sdk\" /* c */: {\"version\": \"10.0.300\"}}",
+            GlobalJsonWorkloads::Unmodelled,
+        ),
+    ] {
+        assert_eq!(
+            parse_global_json(text).unwrap().workloads,
+            expected,
+            "{text:?}"
+        );
     }
-    let text = "{\"sdk\": {\"workloadVersion\": \"10.0.201\"}} // c\n";
-    assert_eq!(
-        parse_global_json(text).unwrap().workloads,
-        reads(Some("10.0.201"), None)
-    );
 }
 
 // ============================================================

@@ -14,7 +14,8 @@
 /// package. The `Resolving` handler serves every assembly the default context
 /// cannot place from `<sdk-dir>`, and the `identity` op reports where each was
 /// loaded from. An SDK's resolver targets that SDK's runtime, so the caller
-/// runs this tool on it (an SDK 11 resolver needs runtime 11: roll forward).
+/// runs this tool on it: `dotnet exec --runtimeconfig
+/// <sdk-dir>/dotnet.runtimeconfig.json`.
 ///
 /// Protocol: JSONL request/response over stdin/stdout, one response line per
 /// request line, in order. Ops:
