@@ -1615,6 +1615,17 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                         let names: Vec<String> = READ.iter().map(|n| (*n).to_string()).collect();
                         let theirs = oracle.project(&xml, &names, Some(&project_path), globals);
                         let supplied = globals.iter().any(|(k, _)| k == name);
+                        // Entered even for a project MSBuild rejects, which is
+                        // out of domain and counts for nothing: a dimension it
+                        // always rejects shows below as never committed.
+                        let row = census
+                            .entry(format!(
+                                "name={name} gate={gate} late={late} hidden={hidden} global={supplied}"
+                            ))
+                            .or_default();
+                        let Some(theirs) = theirs.as_ref() else {
+                            continue;
+                        };
                         for read_name in READ {
                             let claim = match parsed.property(read_name) {
                                 PropertyRead::Value(v) => Some(v),
@@ -1622,10 +1633,6 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                                 _ => None,
                             };
                             if *read_name == "Out" {
-                                let key = format!(
-                                    "name={name} gate={gate} late={late} hidden={hidden} global={supplied}"
-                                );
-                                let row = census.entry(key).or_default();
                                 row.0 += 1;
                                 row.1 += usize::from(claim.is_some());
                                 if *hidden == "none" && claim.is_none() {
@@ -1636,10 +1643,6 @@ fn unset_reads_in_import_gates_are_exact_or_declined() {
                                 }
                             }
                             let Some(claim) = claim else { continue };
-                            // Out of domain where MSBuild rejects the project.
-                            let Some(theirs) = theirs.as_ref() else {
-                                continue;
-                            };
                             assert_eq!(
                                 Some(&claim),
                                 theirs.get(*read_name),
