@@ -277,7 +277,7 @@ crates/msbuild/tests/all/metadata_property_value_diff.rs	draws	compile_order_pro
 crates/msbuild/tests/all/path_fixup_diff.rs	pending	2
 crates/msbuild/tests/all/path_fixup_expansion_diff.rs	pending	2
 crates/msbuild/tests/all/path_spelling_generative_diff.rs	pending	2
-crates/msbuild/tests/all/path_split_diff.rs	draws	path_split=value
+crates/msbuild/tests/all/path_split_diff.rs	draws	path_split=value+name
 crates/msbuild/tests/all/property_expr_diff.rs	pending	2
 crates/msbuild/tests/all/property_reference_scan.rs	pending	2
 crates/msbuild/tests/all/rejection_generative_diff.rs	draws	arm_history=value;judge_operands=value;refused_history=value;rejection_projects=value

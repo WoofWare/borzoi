@@ -1033,6 +1033,14 @@ fn eval_static(
                 || member_name.eq_ignore_ascii_case("GetDirectoryName") =>
         {
             let [arg] = args else { return Err(Unsupported) };
+            // One `$(…)` and nothing else, as the packages write it: no quoted
+            // text around it, whose own expansion has gaps.
+            let lone = arg.strip_prefix("$(").is_some_and(|after| {
+                find_close(after).is_some_and(|close| after[close + 1..].is_empty())
+            });
+            if !lone {
+                return Err(Unsupported);
+            }
             let s = eval_string_arg(arg, props, issues, depth)?;
             let (directory, name) = split_absolute_path(&s).ok_or(Unsupported)?;
             Ok(str_result(
@@ -1465,7 +1473,9 @@ fn version_lt(a: &[i64], b: &[i64]) -> bool {
 /// `None` outside a closed domain: on a Windows host, and for the root, a
 /// relative path, one with an empty, `.` or `..` component, or one holding a
 /// `\` or a control character, where .NET's splitting, its normalising of
-/// slash runs and MSBuild's path fixup would each need modelling.
+/// slash runs and MSBuild's path fixup would each need modelling. A path
+/// holding a character above U+FFFF declines too: .NET holds it as two UTF-16
+/// units, which a string member chained on the result may tell apart (#1127).
 /// `tests/all/path_split_diff.rs` holds it to MSBuild: the
 /// `Microsoft.Testing.*` packages import the file of their own framework
 /// folder by `GetFileName(GetDirectoryName($(MSBuildThisFileDirectory)))`.
@@ -1476,7 +1486,7 @@ fn split_absolute_path(path: &str) -> Option<(&str, &str)> {
         || components
             .split('/')
             .any(|component| matches!(component, "" | "." | ".."))
-        || path.contains(|c: char| c == '\\' || c.is_control())
+        || path.contains(|c: char| c == '\\' || c.is_control() || c > '\u{ffff}')
     {
         return None;
     }

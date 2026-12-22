@@ -3,9 +3,9 @@
 //! `expand` and `project` ops, certain-implies-exact.
 //!
 //! The domain the property evaluator commits on is closed: on a Unix host, an
-//! argument that decodes to an absolute path below the root, holding no `\`,
-//! no control character, no empty component but the last (one trailing slash)
-//! and no `.` or `..`. There the two split the path at its last slash. Every
+//! argument that is one `$(…)` and decodes to an absolute path below the root,
+//! holding no `\`, no control character, no character above U+FFFF, no empty
+//! component but the last (one trailing slash) and no `.` or `..`. There the two split the path at its last slash. Every
 //! such point must commit, to a value computed here independently, and
 //! MSBuild must give the same; every other point may decline, and any it
 //! commits on MSBuild must agree with.
@@ -23,7 +23,7 @@ use std::path::Path;
 use borzoi_msbuild::ProjectFile;
 use borzoi_msbuild::observed::host_fs;
 use borzoi_msbuild::test_support::{Issue, PropertyMap, substitute};
-use borzoi_oracle_harness::hostile::{Dimension, coverage, value};
+use borzoi_oracle_harness::hostile::{Dimension, coverage, name, value};
 use common::Oracle;
 
 /// The hostile values the sweep does not draw, for the reasons
@@ -44,6 +44,10 @@ const EXCLUDED: &[(Dimension, &str)] = &[
         "each value holds a `$(…)`, which the oracle's property body expands and the walk's \
          property table holds as text, so the two sides would grade different inputs (#1227)",
     ),
+    (
+        Dimension::NonUtf8,
+        "a property value is text: no project spells bytes that are not UTF-8 (`name::as_text`)",
+    ),
 ];
 
 /// The import the `Microsoft.Testing.*` packages write, of `X.props`.
@@ -53,7 +57,20 @@ const PACKAGE_IMPORT: &str = r"$(MSBuildThisFileDirectory)..\..\build\$([System.
 /// backslash, a dot), outside ASCII, an option, empty, `.`, `..`, and one
 /// holding a backslash.
 const COMPONENTS: &[&str] = &[
-    "a", "net8.0", ".x", "x.", " ", "a%20b", "a%2fb", "a%5cb", "%2e", "é", "-o", "", ".", "..",
+    "a",
+    "net8.0",
+    ".x",
+    " ",
+    "a%20b",
+    "a%2fb",
+    "a%5cb",
+    "%2e",
+    "é",
+    "\u{1f600}abc",
+    "-o",
+    "",
+    ".",
+    "..",
     "a\\b",
 ];
 
@@ -65,12 +82,22 @@ const CALLS: &[(&str, Reference)] = &[
     ("$([System.IO.Path]::GetFileName($(D)))", |d| {
         split(d).map(|(_, name)| name)
     }),
-    ("$([System.IO.Path]::GetDirectoryName('$(D)'))", |d| {
+    ("$([System.IO.Path]::GetDirectoryName( $(D) ))", |d| {
         split(d).map(|(directory, _)| directory)
     }),
     (
         "$([system.io.path]::getfilename($([System.IO.Path]::GetDirectoryName($(D)))))",
         |d| split(&split(d)?.0).map(|(_, name)| name),
+    ),
+    // Outside the domain: quoted, beside other text, and an opener nothing
+    // closes, after which MSBuild expands nothing.
+    ("$([System.IO.Path]::GetFileName('$(D)'))", |_| None),
+    ("$([System.IO.Path]::GetFileName($(D)x))", |_| None),
+    ("$([System.IO.Path]::GetFileName('/a/$(/$(D)'))", |_| None),
+    // A string member chained on the result.
+    (
+        "$([System.IO.Path]::GetFileName($(D)).TrimStart('\u{1f601}\u{1f200}'))",
+        |_| None,
     ),
 ];
 
@@ -85,7 +112,7 @@ fn split(path: &str) -> Option<(String, String)> {
         || middle.iter().any(|c| outside(c))
         || matches!(*last, "." | "..")
         || (middle.is_empty() && last.is_empty())
-        || path.contains(|c: char| c == '\\' || c.is_control())
+        || path.contains(|c: char| c == '\\' || c.is_control() || c > '\u{ffff}')
     {
         return None;
     }
@@ -112,7 +139,7 @@ fn ours(expression: &str, d: &str) -> Result<Option<String>, Vec<Issue>> {
 }
 
 /// Every path of up to three [`COMPONENTS`], absolute and relative, and every
-/// hostile value alone, as a component and after a path.
+/// hostile value and file name alone, as a component and after a path.
 #[test]
 fn path_split_sweep() {
     let mut oracle = Oracle::spawn();
@@ -134,17 +161,25 @@ fn path_split_sweep() {
         }
     }
     let excluded: BTreeSet<Dimension> = EXCLUDED.iter().map(|(d, _)| *d).collect();
-    for entry in value::alphabet().entries() {
-        if excluded.contains(&entry.dimension) {
+    let values = value::alphabet()
+        .entries()
+        .iter()
+        .map(|entry| (entry.dimension, entry.value.render("net8.0")));
+    let names = name::as_text("net8", ".0")
+        .into_iter()
+        // A `$(` spelt so that a property body holds it as text, as the table
+        // on our side does (#1227).
+        .map(|entry| (entry.dimension, entry.value.replace("$(", "%24(")));
+    for (dimension, hostile) in values.chain(names) {
+        if excluded.contains(&dimension) {
             continue;
         }
-        let hostile = entry.value.render("net8.0");
         for path in [
             hostile.clone(),
             format!("/p/{hostile}/"),
             format!("/p/{hostile}/net8.0"),
         ] {
-            paths.push((path, BTreeSet::from([entry.dimension])));
+            paths.push((path, BTreeSet::from([dimension])));
         }
     }
     let (mut must_commit, mut committed_count) = (0usize, 0usize);
