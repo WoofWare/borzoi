@@ -94,6 +94,19 @@ pub fn host(root: &Path) {
     }
 }
 
+/// Give the install at `root` the hostfxr `library` of version `version`,
+/// linked at `root/host/fxr/<version>/`, as its only one, and a launcher of
+/// its own ([`own_launcher`]) where it has none yet: an install whose
+/// launcher and discovery's cross-check both load `library`.
+pub fn host_with(root: &Path, version: &str, library: &Path) {
+    let dir = root.join("host").join("fxr").join(version);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::os::unix::fs::symlink(library, dir.join(HOSTFXR_LIBRARY)).unwrap();
+    if host_fs::symlink_metadata(root.join("dotnet")).is_err() {
+        own_launcher(&root.join("dotnet"));
+    }
+}
+
 /// A copy of the devshell's `dotnet` launcher at `path`: a regular file of
 /// its own, which runs from the directory holding it, as the install's own
 /// launcher does. Writable, as the store's is not, so a test can replace it.
