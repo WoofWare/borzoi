@@ -237,37 +237,8 @@ pub fn grade_project_with_refs(
     let json = invoke_fcs_dump_project_with_refs(&paths, refs);
     let fcs = parse_fcs_uses_project(&json, &written);
     let errors = error_diagnostics(&json, &written);
-    let parsed: Vec<(SourceFile, SyntaxRecovery)> = files
-        .iter()
-        .map(|(name, src)| {
-            if name.ends_with(".fsi") {
-                let p = parse_sig(src);
-                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
-                let recovery = SyntaxRecovery::of(&p);
-                (
-                    SourceFile::Sig(SigFile::cast(p.root).expect("sig file")),
-                    recovery,
-                )
-            } else {
-                let p = parse(src);
-                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
-                let recovery = SyntaxRecovery::of(&p);
-                (
-                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
-                    recovery,
-                )
-            }
-        })
-        .collect();
     let disk: Vec<PathBuf> = written.iter().map(|(p, _)| p.clone()).collect();
-    let sources: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
-    let qnofs = qualified_names(&sources, &disk);
-    let project: Vec<ProjectFile> = parsed
-        .into_iter()
-        .zip(qnofs)
-        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
-        .collect();
-    let proj = resolve_project_files(&project, env);
+    let proj = resolve_sources(files, &disk, env);
     let index_of = |path: &Path| {
         written
             .iter()
@@ -358,21 +329,7 @@ pub fn grade_project_with_refs(
                     None => FcsVerdict::Rejected,
                 }
             };
-            let res = proj.file(site.file).resolution_at(site.range);
-            let ours = match res {
-                Some(r @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => {
-                    proj.item_def(r).map_or(OurVerdict::Declined, |(f, def)| {
-                        OurVerdict::Committed(f, def.range)
-                    })
-                }
-                Some(r @ Resolution::Local(_)) => proj
-                    .file(site.file)
-                    .resolved_def(r)
-                    .map_or(OurVerdict::Declined, |def| {
-                        OurVerdict::Committed(site.file, def.range)
-                    }),
-                _ => OurVerdict::Declined,
-            };
+            let (ours, res) = our_verdict(&proj, site);
             Graded {
                 label: site.label.clone(),
                 fcs,
@@ -391,6 +348,67 @@ pub fn grade_project_with_refs(
         proj,
         paths: written.into_iter().map(|(p, _)| p).collect(),
     }
+}
+
+/// Fold `files` (Compile order, `(relative name, source)`; a `.fsi` is a
+/// signature) through sema alone, reading `env`; `disk` names each file as
+/// [`qualified_names`] sees it.
+pub fn resolve_sources(
+    files: &[(&str, String)],
+    disk: &[PathBuf],
+    env: &AssemblyEnv,
+) -> ResolvedProject {
+    let parsed: Vec<(SourceFile, SyntaxRecovery)> = files
+        .iter()
+        .map(|(name, src)| {
+            if name.ends_with(".fsi") {
+                let p = parse_sig(src);
+                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Sig(SigFile::cast(p.root).expect("sig file")),
+                    recovery,
+                )
+            } else {
+                let p = parse(src);
+                assert!(p.errors.is_empty(), "{name}: {:?}\n{src}", p.errors);
+                let recovery = SyntaxRecovery::of(&p);
+                (
+                    SourceFile::Impl(ImplFile::cast(p.root).expect("impl file")),
+                    recovery,
+                )
+            }
+        })
+        .collect();
+    let sources: Vec<SourceFile> = parsed.iter().map(|(f, _)| f.clone()).collect();
+    let qnofs = qualified_names(&sources, disk);
+    let project: Vec<ProjectFile> = parsed
+        .into_iter()
+        .zip(qnofs)
+        .map(|((file, recovery), qnof)| ProjectFile::new(file, qnof, recovery))
+        .collect();
+    resolve_project_files(&project, env)
+}
+
+/// What the walk answers at `site`, and what it recorded there, committed or
+/// not.
+pub fn our_verdict(proj: &ResolvedProject, site: &Site) -> (OurVerdict, Option<Resolution>) {
+    let res = proj.file(site.file).resolution_at(site.range);
+    let ours = match res {
+        Some(r @ (Resolution::Item(_) | Resolution::EarlierFileType { .. })) => {
+            proj.item_def(r).map_or(OurVerdict::Declined, |(f, def)| {
+                OurVerdict::Committed(f, def.range)
+            })
+        }
+        Some(r @ Resolution::Local(_)) => proj
+            .file(site.file)
+            .resolved_def(r)
+            .map_or(OurVerdict::Declined, |def| {
+                OurVerdict::Committed(site.file, def.range)
+            }),
+        _ => OurVerdict::Declined,
+    };
+    (ours, res)
 }
 
 /// A site's verdict pair is wrong when we commit anything FCS does not
