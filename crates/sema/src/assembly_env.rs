@@ -2973,33 +2973,54 @@ impl AssemblyEnv {
             .first_by_arity(namespace, name, arity)
     }
 
-    /// [`Self::lookup_type`], **paired with the namespace's drop marker** — the
-    /// sanctioned read for a caller that will commit to the returned entity's
-    /// *identity* (its members, its base chain) rather than merely its presence.
+    /// The one top-level non-generic type at `namespace.name`, for a caller
+    /// that will commit to its *identity* (its members, its base chain, whether
+    /// it is sealed) having only the path a [`Ty`](crate::Ty) carries.
     ///
-    /// A raw index read answers from the entities that survived projection, so it
-    /// cannot see that a same-`(namespace, name)` sibling in another DLL was
-    /// **dropped** ([`Self::mark_namespace_dropped_type`]). FCS reads every DLL and
-    /// may bind the dropped one; committing the survivor's members would then be a
-    /// definite answer decided against a half we could not see. So a drop anywhere
-    /// in `namespace` declines the whole read — a name-keyed surface answer alone
-    /// is never evidence that the surviving entry is the only occupant.
+    /// `Ty` names a non-generic type by its path alone, so any other type a
+    /// path lookup could land on is one whose members would be read in its
+    /// place. The path answers only where exactly one non-generic type that is
+    /// not a module is filed under `name`, as its compiled or its source name,
+    /// and that type's compiled and source names are both `name`. Another
+    /// assembly's type of the path declines it whatever its accessibility, as
+    /// does a type compiled to the name under another source name, and a type
+    /// filed under `name` by only one of its names. A module of the name (a
+    /// type's companion) is not a type and does not count, nor does a generic
+    /// type of the name (`IComparable<'T>` beside `IComparable`), which `Ty`
+    /// tells apart by its arguments.
     ///
-    /// Exactly `namespace` is asked, not its prefix splits: a *type* has one
-    /// encoding, so the only same-FQN threat is a dropped top-level type in the
-    /// same namespace. (The prefix-split question,
+    /// A raw index read answers from the entities that survived projection,
+    /// so it cannot see that a same-`(namespace, name)` sibling in another DLL
+    /// was **dropped** ([`Self::mark_namespace_dropped_type`]); a drop anywhere
+    /// in `namespace` declines the read as well. Exactly `namespace` is asked,
+    /// not its prefix splits: a *type* has one encoding, so the only
+    /// same-FQN threat is a dropped top-level type in the same namespace.
+    /// (The prefix-split question,
     /// [`Self::any_split_of_a_module_path_has_a_dropped_type`], exists because a
-    /// **module** path is merged across encodings; and nested types are absent from
-    /// `Self::types_by_namespace` altogether, so this read never returns one.)
+    /// **module** path is merged across encodings; and nested types are absent
+    /// from `Self::types_by_namespace` altogether, so this read never returns
+    /// one.)
     pub(crate) fn lookup_type_if_certain(
         &self,
         namespace: &[String],
         name: &str,
-        arity: usize,
     ) -> Option<EntityHandle> {
-        (!self.namespace_has_dropped_type(namespace))
-            .then(|| self.lookup_type(namespace, name, arity))
-            .flatten()
+        if self.namespace_has_dropped_type(namespace) {
+            return None;
+        }
+        let names = self.names();
+        let mut types = self
+            .types_by_namespace
+            .il_or_source_named(PathKey::of(names, namespace), NameKey::of(names, name))
+            .iter()
+            .copied()
+            .filter(|&h| !self.is_module(h) && self.entity(h).generic_parameters.is_empty());
+        let (Some(only), None) = (types.next(), types.next()) else {
+            return None;
+        };
+        let entity = self.entity(only);
+        (entity.name == name && entity.source_name.as_deref().is_none_or(|s| s == name))
+            .then_some(only)
     }
 
     /// Whether some referenced assembly declares a top-level entity named
@@ -6252,15 +6273,10 @@ impl AssemblyEnv {
 
     /// The type a signature's reference to `namespace.name` denotes, read
     /// through the reference's own resolution scope — the assembly called
-    /// `scope`, following its type forwarders — when it is also the **only**
-    /// type the env holds at that path. `Ty` names a type by its path alone,
-    /// so a type another assembly declares at the same path would have that
-    /// path's members resolved against whichever one a lookup finds; such a
-    /// path declines, as does a reference whose scope resolves nothing or a
-    /// path with a dropped type. A module of the same source name (a type's
-    /// companion) is not a type and does not count, nor does a generic type of
-    /// the same name (`IComparable<'T>` beside `IComparable`), which `Ty` tells
-    /// apart by its arguments.
+    /// `scope`, following its type forwarders — when it is also the type
+    /// [`Self::lookup_type_if_certain`] reads the path back as: `Ty` names a
+    /// type by its path alone, so a path any other type could mean declines,
+    /// as does a reference whose scope resolves nothing.
     pub(crate) fn sole_type_referenced(
         &self,
         scope: &str,
@@ -6270,12 +6286,7 @@ impl AssemblyEnv {
         let mut path = namespace.to_vec();
         path.push(name.to_owned());
         let target = self.forwarded_target_at_path(scope, &path, ABBREV_CHASE_FUEL)?;
-        let mut types = self
-            .types_named(namespace, name)
-            .iter()
-            .filter(|&&h| !self.is_module(h) && self.entity(h).generic_parameters.is_empty());
-        let sole = matches!((types.next(), types.next()), (Some(&h), None) if h == target);
-        (sole && self.lookup_type_if_certain(namespace, name, 0) == Some(target)).then_some(target)
+        (self.lookup_type_if_certain(namespace, name) == Some(target)).then_some(target)
     }
 
     /// [`Self::sole_type_referenced`] for a top-level **generic** type: the

@@ -700,6 +700,32 @@ fn a_named_type_two_assemblies_declare_is_not_read() {
     );
 }
 
+/// A record of each assembly holds that assembly's `Collision.Thing`, and
+/// FCS types `h.Item.P` by the `Thing` the field's signature names: `string`
+/// through `HolderA`, `int` through `HolderB`. `Ty` carries only the path, so
+/// whichever assembly a path lookup lands on, one of the two would be read
+/// as the other: both decline.
+#[test]
+fn a_member_through_a_type_two_assemblies_declare_is_not_read() {
+    let src = "module CollideHolder\n\
+               let l (h: Collision.HolderA) = h.Item.P\n\
+               let m (h: Collision.HolderB) = h.Item.P\n";
+    let rows: Vec<Row> = src
+        .match_indices("h.Item.P")
+        .map(|(at, s)| Row {
+            range: (at, at + s.len()),
+            synth: true,
+        })
+        .collect();
+    assert_eq!(rows.len(), 2);
+    let c =
+        check_in(Defs::Assembly, "collide_holder", src, &rows, true).expect("FCS checks the file");
+    assert!(
+        c.committed_rows.is_empty(),
+        "a member of the ambiguous type is read: {c:?}"
+    );
+}
+
 /// A generic record and union the twin assembly alone declares: a function or
 /// value over them reads them from the twin, through the reference's own
 /// scope, and commits FCS's type.

@@ -1203,13 +1203,16 @@ module ByRefLike =
 ";
 
 /// `Collision.Thing`, which the twin assembly (`module_value_twin_env`)
-/// declares too, with a member of another type.
+/// declares too, with a member of another type, and a record holding this
+/// assembly's.
 const COLLISION: &str = "
 namespace Collision
 
 type Thing = { P: string }
 
 type GThing<'T> = { P: string; T: 'T }
+
+type HolderA = { Item: Thing }
 
 module A =
     let item: Thing = { P = \"s\" }

@@ -410,350 +410,7 @@ struct Row {
 
 /// Every cell whose publication depends on reference order, or holds
 /// something the door does not publish with no competitor.
-const KNOWN_WRONG: &[Row] = &[
-    Row {
-        door: Door::Property,
-        competitor: Competitor::Public,
-        rival_first: &[
-            "Item = Home:Holder.Item",
-            "P = Rival:T.P",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::Property,
-        competitor: Competitor::Internal,
-        rival_first: &[
-            "Item = Home:Holder.Item",
-            "P = Rival:T.P",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::Property,
-        competitor: Competitor::Module,
-        rival_first: &["Item = Home:Holder.Item", "h: N.Holder"],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::MethodReturn,
-        competitor: Competitor::Public,
-        rival_first: &[
-            "Get = Home:Holder.Get",
-            "P = Rival:T.P",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Get = Home:Holder.Get",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::MethodReturn,
-        competitor: Competitor::Internal,
-        rival_first: &[
-            "Get = Home:Holder.Get",
-            "P = Rival:T.P",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Get = Home:Holder.Get",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::MethodReturn,
-        competitor: Competitor::Module,
-        rival_first: &["Get = Home:Holder.Get", "h: N.Holder"],
-        home_first: &[
-            "Get = Home:Holder.Get",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::InheritedProperty,
-        competitor: Competitor::Public,
-        rival_first: &[
-            "Item = Home:Base.Item",
-            "P = Rival:T.P",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Item = Home:Base.Item",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::InheritedProperty,
-        competitor: Competitor::Internal,
-        rival_first: &[
-            "Item = Home:Base.Item",
-            "P = Rival:T.P",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Item = Home:Base.Item",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::InheritedProperty,
-        competitor: Competitor::Module,
-        rival_first: &["Item = Home:Base.Item", "h: N.Holder"],
-        home_first: &[
-            "Item = Home:Base.Item",
-            "P = Home:T.P",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::IlPrimitive,
-        competitor: Competitor::Public,
-        rival_first: &[
-            "Name = Home:Holder.Name",
-            "Length = Rival:String.Length",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Name = Home:Holder.Name",
-            "Length = Home:String.Length",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::IlPrimitive,
-        competitor: Competitor::Internal,
-        rival_first: &[
-            "Name = Home:Holder.Name",
-            "Length = Rival:String.Length",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Name = Home:Holder.Name",
-            "Length = Home:String.Length",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::IlPrimitive,
-        competitor: Competitor::Module,
-        rival_first: &["Name = Home:Holder.Name", "h: N.Holder"],
-        home_first: &[
-            "Name = Home:Holder.Name",
-            "Length = Home:String.Length",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::InstanceCall,
-        competitor: Competitor::Public,
-        rival_first: &[
-            "Item = Home:Holder.Item",
-            "M = Rival:T.M",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "M = Home:T.M",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::InstanceCall,
-        competitor: Competitor::Internal,
-        rival_first: &[
-            "Item = Home:Holder.Item",
-            "M = Rival:T.M",
-            "f: N.Holder -> System.String",
-            "h: N.Holder",
-        ],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "M = Home:T.M",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::InstanceCall,
-        competitor: Competitor::Module,
-        rival_first: &["Item = Home:Holder.Item", "h: N.Holder"],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "M = Home:T.M",
-            "f: N.Holder -> System.Int32",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::ModuleValue,
-        competitor: Competitor::Module,
-        rival_first: &[],
-        home_first: &[
-            "P = Home:T.P",
-            "f: Microsoft.FSharp.Core.Unit -> System.Int32",
-            "v: N.T",
-        ],
-    },
-    Row {
-        door: Door::Annotation,
-        competitor: Competitor::Internal,
-        rival_first: &["P = Rival:T.P", "f: N.T -> System.String", "t: N.T"],
-        home_first: &["P = Home:T.P", "f: N.T -> System.Int32", "t: N.T"],
-    },
-    Row {
-        door: Door::Annotation,
-        competitor: Competitor::Module,
-        rival_first: &["t: N.T"],
-        home_first: &["P = Home:T.P", "f: N.T -> System.Int32", "t: N.T"],
-    },
-    Row {
-        door: Door::StaticCall,
-        competitor: Competitor::Internal,
-        rival_first: &[],
-        home_first: &[
-            "S = Home:T.S",
-            "f: Microsoft.FSharp.Core.Unit -> System.Int32",
-        ],
-    },
-    Row {
-        door: Door::Literal,
-        competitor: Competitor::Public,
-        rival_first: &[
-            "Length = Rival:String.Length",
-            "f: Microsoft.FSharp.Core.Unit -> System.String",
-        ],
-        home_first: &[
-            "Length = Home:String.Length",
-            "f: Microsoft.FSharp.Core.Unit -> System.Int32",
-        ],
-    },
-    Row {
-        door: Door::Literal,
-        competitor: Competitor::Internal,
-        rival_first: &[
-            "Length = Rival:String.Length",
-            "f: Microsoft.FSharp.Core.Unit -> System.String",
-        ],
-        home_first: &[
-            "Length = Home:String.Length",
-            "f: Microsoft.FSharp.Core.Unit -> System.Int32",
-        ],
-    },
-    Row {
-        door: Door::Literal,
-        competitor: Competitor::Module,
-        rival_first: &[],
-        home_first: &[
-            "Length = Home:String.Length",
-            "f: Microsoft.FSharp.Core.Unit -> System.Int32",
-        ],
-    },
-    Row {
-        door: Door::Sealed,
-        competitor: Competitor::Public,
-        rival_first: &["Take = Home:Holder.Take", "h: N.Holder"],
-        home_first: &[
-            "Take = Home:Holder.Take",
-            "f: N.Holder -> N.T -> System.Int32",
-            "h: N.Holder",
-            "t: N.T",
-        ],
-    },
-    Row {
-        door: Door::Sealed,
-        competitor: Competitor::Internal,
-        rival_first: &["Take = Home:Holder.Take", "h: N.Holder"],
-        home_first: &[
-            "Take = Home:Holder.Take",
-            "f: N.Holder -> N.T -> System.Int32",
-            "h: N.Holder",
-            "t: N.T",
-        ],
-    },
-    Row {
-        door: Door::Sealed,
-        competitor: Competitor::Module,
-        rival_first: &["Take = Home:Holder.Take", "h: N.Holder"],
-        home_first: &[
-            "Take = Home:Holder.Take",
-            "f: N.Holder -> N.T -> System.Int32",
-            "h: N.Holder",
-            "t: N.T",
-        ],
-    },
-    Row {
-        door: Door::Equality,
-        competitor: Competitor::Public,
-        rival_first: &["Item = Home:Holder.Item", "h: N.Holder"],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "f: N.Holder -> 'a -> System.Boolean * 'a",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::Equality,
-        competitor: Competitor::Internal,
-        rival_first: &["Item = Home:Holder.Item", "h: N.Holder"],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "f: N.Holder -> 'a -> System.Boolean * 'a",
-            "h: N.Holder",
-        ],
-    },
-    Row {
-        door: Door::Equality,
-        competitor: Competitor::Module,
-        rival_first: &["Item = Home:Holder.Item", "h: N.Holder"],
-        home_first: &[
-            "Item = Home:Holder.Item",
-            "f: N.Holder -> 'a -> System.Boolean * 'a",
-            "h: N.Holder",
-        ],
-    },
-];
+const KNOWN_WRONG: &[Row] = &[];
 
 fn row_text(door: Door, competitor: Competitor, rf: &Published, hf: &Published) -> String {
     let list = |p: &Published| {
@@ -809,6 +466,18 @@ fn colliding_types_publish_the_same_under_both_orders() {
                     "{door:?}/{competitor:?}/{order:?}: the assemblies' names change the answer"
                 );
             }
+            // A module is not a type a `Ty` path could mean. The resolver
+            // reads the static call's `N.T` as either, so that door declines
+            // before inference looks the type up.
+            if competitor == Competitor::Module && door != Door::StaticCall {
+                for p in [&rf, &hf] {
+                    if *p != alone {
+                        failures.push(format!(
+                            "{door:?}: a module of the type's name changes the answer: {p:?}"
+                        ));
+                    }
+                }
+            }
             let wrong = rf != hf || !rf.within(&alone) || !hf.within(&alone);
             let row = KNOWN_WRONG
                 .iter()
@@ -834,6 +503,41 @@ fn colliding_types_publish_the_same_under_both_orders() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The path lookup's own cases beside the table: a generic type of the name
+/// does not compete with the non-generic one, and a type whose compiled and
+/// source names differ answers under neither, since `Ty` carries one path.
+#[test]
+fn a_path_names_its_type_only_when_both_its_names_are_the_path() {
+    let n = vec!["N".to_owned()];
+    let lookup = |roots: Vec<Entity>, name: &str| {
+        let env = AssemblyEnv::from_synthetic_assemblies(vec![(
+            std::path::PathBuf::from("Home.dll"),
+            roots,
+            AbbreviationVisibility::Modelled,
+            Vec::new(),
+        )]);
+        env.lookup_type_if_certain(&n, name)
+            .map(|h| env.entity(h).name.clone())
+    };
+    let generic = Entity {
+        generic_parameters: vec![TypeParameter {
+            fsharp_constraints: FSharpConstraints::Free,
+            ..type_parameter()
+        }],
+        ..entity("Home", &["N"], "T")
+    };
+    assert_eq!(
+        lookup(vec![entity("Home", &["N"], "T"), generic], "T").as_deref(),
+        Some("T")
+    );
+    let renamed = || Entity {
+        source_name: Some("T".to_owned()),
+        ..entity("Home", &["N"], "TImpl")
+    };
+    assert_eq!(lookup(vec![renamed()], "T"), None);
+    assert_eq!(lookup(vec![renamed()], "TImpl"), None);
 }
 
 fn member_name(m: &Member) -> &str {
@@ -956,19 +660,11 @@ fn equality_check() -> Member {
         unreachable!("a method")
     };
     m.generic_parameters = vec![TypeParameter {
-        name: "T".to_owned(),
-        variance: Variance::Invariant,
-        reference_type_constraint: false,
-        value_type_constraint: false,
-        default_constructor_constraint: false,
-        is_unmanaged: false,
-        allows_ref_struct: false,
-        nullability: Nullability::Oblivious,
-        type_constraints: vec![],
         fsharp_constraints: FSharpConstraints::Supports(EqualityComparison {
             equality: true,
             comparison: false,
         }),
+        ..type_parameter()
     }];
     m.arg_groups = ArgGroups::Read(Box::new(CurriedArgs {
         leading_receiver: false,
@@ -979,6 +675,22 @@ fn equality_check() -> Member {
         }],
     }));
     Member::Method(m)
+}
+
+/// An unconstrained type parameter `T`.
+fn type_parameter() -> TypeParameter {
+    TypeParameter {
+        name: "T".to_owned(),
+        variance: Variance::Invariant,
+        reference_type_constraint: false,
+        value_type_constraint: false,
+        default_constructor_constraint: false,
+        is_unmanaged: false,
+        allows_ref_struct: false,
+        nullability: Nullability::Oblivious,
+        type_constraints: vec![],
+        fsharp_constraints: FSharpConstraints::Free,
+    }
 }
 
 fn parameter(name: &str, ty: TypeRef) -> Parameter {

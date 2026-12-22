@@ -7,6 +7,10 @@ type Thing = { P: int }
 /// `P: string`.
 type GThing<'T> = { P: int; T: 'T }
 
+/// A record holding this assembly's `Thing`, beside the module-value
+/// fixture's `HolderA`, which holds that one's.
+type HolderB = { Item: Thing }
+
 module B =
     let item: Thing = { P = 1 }
     let take (t: Thing) = t.P
