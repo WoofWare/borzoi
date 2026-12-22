@@ -53,6 +53,8 @@
 //! second job is to re-declare `Tier.Contested`, which is what makes the
 //! contributor's auto-open of it *contested*.
 
+use std::collections::BTreeSet;
+
 use borzoi_assembly::{
     Access, AssemblyIdentity, Entity, EntityKind, FSharpConstraints, MemberMeasures, Nullability,
     TypeParameter, UnionCases, Variance, Version,
@@ -60,8 +62,8 @@ use borzoi_assembly::{
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::{AstNode, ImplFile, TextRange};
 use borzoi_sema::{
-    AbbreviationVisibility, AssemblyEnv, DeclineSite, ProjectItems, Resolution, SyntaxRecovery,
-    resolve_file,
+    AbbreviationVisibility, AssemblyEnv, DeclineSite, DeferredReason, ProjectItems, Resolution,
+    SyntaxRecovery, resolve_file,
 };
 
 /// One scope a name can be visible from without the probe naming it in an
@@ -851,6 +853,15 @@ pub fn deferred_verdict(site: Option<DeclineSite>) -> String {
     }
 }
 
+/// A deferral the resolver recorded with no [`DeclineSite`], spelled with each
+/// distinct reason it recorded, so a change of reason moves a line.
+pub fn unattributed_verdict(reasons: impl IntoIterator<Item = DeferredReason>) -> String {
+    let reasons: BTreeSet<String> = reasons.into_iter().map(|r| format!("{r:?}")).collect();
+    assert!(!reasons.is_empty(), "a recorded deferral has a reason");
+    let reasons: Vec<String> = reasons.into_iter().collect();
+    format!("deferred:unattributed({})", reasons.join("+"))
+}
+
 fn span(start: usize, end: usize) -> TextRange {
     TextRange::new(
         u32::try_from(start).unwrap().into(),
@@ -1097,8 +1108,14 @@ fn type_parameter(index: usize) -> TypeParameter {
 
 /// One entity as the projection gives an F# class (`kind` `Class`) or module
 /// (`kind` `Module`, sealed) of `name` at `arity` in `namespace` — `[]` for a
-/// nested one — of assembly `asm`.
-fn entity(asm: &str, namespace: Vec<String>, name: &str, kind: EntityKind, arity: usize) -> Entity {
+/// nested one — of assembly `asm`, with no members.
+pub fn entity(
+    asm: &str,
+    namespace: Vec<String>,
+    name: &str,
+    kind: EntityKind,
+    arity: usize,
+) -> Entity {
     let metadata_name = if arity == 0 {
         name.to_string()
     } else {
