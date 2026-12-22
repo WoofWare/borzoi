@@ -84,10 +84,54 @@ assert_eq "msbuild-cond-oracle-extra" "$(expect)"              "$(classify 'tool
 assert_eq "workload-oracle"          "$(expect msbuild)"       "$(classify 'tools/workload-oracle/Program.fs')"
 assert_eq "workload-oracle-extra"    "$(expect)"               "$(classify 'tools/workload-oracle-extra/x.fs')"
 
+# --- table-rows: reading the hostile-coverage table's diff ---------------------
+# Print the row paths `table-rows` reads from a diff, or `refused`.
+table_rows() {
+  local out
+  if out="$(printf '%s' "$1" | bash "$script" table-rows)"; then printf '%s' "$out" | tr '\n' ' '; else printf refused; fi
+}
+diff_head=$'diff --git a/t b/t\nindex 1..2 100644\n--- a/t\n+++ b/t\n'
+assert_eq "table-rows: a removed and an added row" "crates/cst/a.rs crates/sema/b.rs" \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n-crates/cst/a.rs\tpending\t3\n+crates/sema/b.rs\tpending\t3\n')"
+assert_eq "table-rows: two hunks" "crates/cst/a.rs crates/lsp/b.rs" \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n-crates/cst/a.rs\tpending\t3\n@@ -9 +9 @@\n+crates/lsp/b.rs\tpending\t3\n')"
+assert_eq "table-rows: an empty diff is refused" refused "$(table_rows '')"
+assert_eq "table-rows: headers alone are refused" refused "$(table_rows "$diff_head")"
+assert_eq "table-rows: an unknown header is refused" refused \
+  "$(table_rows $'old mode 100644\nnew mode 100755\n')"
+assert_eq "table-rows: a created file's header is refused" refused \
+  "$(table_rows $'diff --git a/t b/t\nnew file mode 100644\nindex 0..2\n--- /dev/null\n+++ b/t\n@@ -0,0 +1 @@\n+crates/cst/a.rs\tpending\t3\n')"
+assert_eq "table-rows: a mode change beside a row edit is refused" refused \
+  "$(table_rows $'diff --git a/t b/t\nold mode 100644\nnew mode 100755\nindex 1..2\n--- a/t\n+++ b/t\n@@ -1 +1 @@\n+crates/cst/a.rs\tpending\t3\n')"
+assert_eq "table-rows: a header line inside a hunk is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a.rs\tpending\t3\nindex 1..2\n')"
+assert_eq "table-rows: a removed line spelt like a header is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n--- crates/cst/a.rs\tpending\t3\n')"
+assert_eq "table-rows: a context line is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n crates/cst/a.rs\tpending\t3\n')"
+assert_eq "table-rows: a lost final newline is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a.rs\tpending\t3\n\\ No newline at end of file\n')"
+assert_eq "table-rows: a trailing tab is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a.rs\tpending\t3\t\n')"
+assert_eq "table-rows: a leading tab is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+\tcrates/cst/a.rs\tpending\t3\n')"
+assert_eq "table-rows: an empty detail is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a.rs\tpending\t\n')"
+assert_eq "table-rows: a path with spaces is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a b.rs\tpending\t3\n')"
+assert_eq "table-rows: a bare crate directory is refused" refused \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst\tpending\t3\n')"
+assert_eq "table-rows: a detail with spaces is a row" "crates/cst/a.rs" \
+  "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a.rs\tnot-applicable\ta closed grid of names\n')"
+for status in pending not-applicable draws; do
+  assert_eq "table-rows: status $status is a row" "crates/cst/a.rs" \
+    "$(table_rows "${diff_head}"$'@@ -1 +1 @@\n+crates/cst/a.rs\t'"$status"$'\tx\n')"
+done
+
 # --- base resolution / fail-open (real git repos) ----------------------------
 
 repo="$(mktemp -d)"
-trap 'rm -rf "$repo" "${fp:-}"' EXIT
+trap 'rm -rf "$repo" "${fp:-}" "${ht:-}" "${broken_git:-}"' EXIT
 git init -q "$repo"
 git -C "$repo" config user.email ci@test
 git -C "$repo" config user.name ci
@@ -176,6 +220,91 @@ fp_run() { ( cd "$fp" && "${clean_env[@]}" "$@" bash "$script" ) 2>/dev/null | s
 assert_eq "non-ancestor: old tip..HEAD (cst removed + msbuild added)" \
   "$(expect cst msbuild)" \
   "$(fp_run GITHUB_EVENT_NAME=merge_group GITHUB_MERGE_GROUP_BASE_SHA="$oldtip")"
+
+# --- the hostile-coverage table: a row edit counts as its own path ------------
+# A diff that only adds, removes or edits well-formed rows whose paths some
+# filter owns selects those paths' filters, old and new; anything else in the
+# table's diff keeps the table as itself, under `workspace`.
+table="crates/oracle-harness/src/hostile/boundaries.tsv"
+ht="$(mktemp -d)"
+git init -q "$ht"
+git -C "$ht" config user.email ci@test
+git -C "$ht" config user.name ci
+git -C "$ht" config commit.gpgsign false
+mkdir -p "$ht/$(dirname "$table")" "$ht/crates/oracle-harness/src/hostile"
+printf '# the header\n#\ncrates/cst/tests/all/a_sweep.rs\tpending\t3\n' > "$ht/$table"
+echo c > "$ht/crates/oracle-harness/src/hostile/coverage.rs"
+git -C "$ht" add -A
+git -C "$ht" commit -q -m table-base
+table_base="$(git -C "$ht" rev-parse HEAD)"
+
+# Commit the working tree on a branch from the base, run the detector for a
+# pull request (or the given event) against the base, and return to the base.
+ht_case() { # name expected setup-command...
+  ht_event pull_request GITHUB_PR_BASE_SHA "$@"
+}
+ht_event() { # event base-variable name expected setup-command...
+  local event="$1" base_var="$2" name="$3" expected="$4"
+  shift 4
+  git -C "$ht" checkout -q --detach "$table_base"
+  ( cd "$ht" && "$@" )
+  git -C "$ht" add -A
+  git -C "$ht" commit -q --allow-empty -m case
+  assert_eq "hostile table: $name" "$expected" \
+    "$( ( cd "$ht" && "${clean_env[@]}" GITHUB_EVENT_NAME="$event" "$base_var=$table_base" bash "$script" ) 2>/dev/null | sort | tr '\n' ' ')"
+  git -C "$ht" checkout -q --detach "$table_base"
+}
+add_row() { printf '%s\n' "$1" >> "$table"; }
+
+ht_case "an added nuget row selects nuget's filters" "$(expect lsp msbuild nuget)" \
+  add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2'
+ht_event merge_group GITHUB_MERGE_GROUP_BASE_SHA "a merge-queue diff reads the table too" "$(expect lsp msbuild nuget)" \
+  add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2'
+ht_case "an edited row selects its path's filter" "$(expect cst)" \
+  sed -i 's/\tpending\t3$/\tpending\t2/' "$table"
+ht_case "a moved row selects the old and the new path's filters" "$(expect cst sema)" \
+  sed -i 's|^crates/cst/tests/all/a_sweep.rs|crates/sema/tests/all/a_sweep.rs|' "$table"
+ht_case "a removed row selects its path's filter" "$(expect cst)" \
+  sed -i '/^crates\/cst/d' "$table"
+ht_case "a row for a workspace crate selects workspace" "$(expect workspace)" \
+  add_row $'crates/spawn/src/a_sweep.rs\tpending\t2'
+everything_but_none="$(expect workspace)"
+ht_case "an edited comment is the table itself" "$everything_but_none" \
+  sed -i 's/^# the header$/# a header/' "$table"
+ht_case "an added blank line is the table itself" "$everything_but_none" add_row ''
+ht_case "a row of two fields is the table itself" "$everything_but_none" \
+  add_row $'crates/nuget/tests/all/new_sweep.rs\tpending'
+ht_case "a row of four fields is the table itself" "$everything_but_none" \
+  add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2\tx'
+ht_case "an empty field is the table itself" "$everything_but_none" \
+  add_row $'crates/nuget/tests/all/new_sweep.rs\t\tpending\t2'
+ht_case "an unknown status is the table itself" "$everything_but_none" \
+  add_row $'crates/nuget/tests/all/new_sweep.rs\tdone\t2'
+ht_case "a path with a dot segment is the table itself" "$everything_but_none" \
+  add_row $'crates/nuget/../cst/x.rs\tpending\t2'
+ht_case "a row for crates/corpus-diff (no filter) is the table itself" "$everything_but_none" \
+  add_row $'crates/corpus-diff/tests/a_sweep.rs\tpending\t3'
+ht_case "a row outside crates/ is the table itself" "$everything_but_none" \
+  add_row $'tools/stats/src/a_sweep.rs\tpending\t3'
+ht_case "a row for crates/oracle-harness selects workspace" "$everything_but_none" \
+  add_row $'crates/oracle-harness/src/a_sweep.rs\tpending\t2'
+ht_case "a lost final newline is the table itself" "$everything_but_none" \
+  bash -c "printf '%s' \"\$(cat $table)\" > $table"
+ht_case "a mode change is the table itself" "$everything_but_none" chmod +x "$table"
+ht_case "a deleted table is the table itself" "$everything_but_none" rm "$table"
+# A git whose `diff --name-only` fails: the detector cannot list the changes,
+# so it fails open.
+broken_git="$(mktemp -d)"
+printf '#!/usr/bin/env bash\nif [[ " $* " == *" --name-only "* ]]; then exit 1; fi\nexec %q "$@"\n' \
+  "$(command -v git)" > "$broken_git/git"
+chmod +x "$broken_git/git"
+assert_eq "fail-open: git cannot list the changes" "$everything" \
+  "$( ( cd "$repo" && "${clean_env[@]}" PATH="$broken_git:$PATH" GITHUB_EVENT_NAME=pull_request GITHUB_PR_BASE_SHA="$base" bash "$script" ) 2>/dev/null | sort | tr '\n' ' ')"
+both() { add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2'; echo d >> crates/oracle-harness/src/hostile/coverage.rs; }
+ht_case "a row edit beside a change to coverage.rs selects workspace too" \
+  "$(expect lsp msbuild nuget workspace)" both
+lsp_and_row() { add_row $'crates/nuget/tests/all/new_sweep.rs\tpending\t2'; mkdir -p crates/cst; echo x > crates/cst/x.rs; }
+ht_case "a row edit beside a crate change selects both" "$(expect cst lsp msbuild nuget)" lsp_and_row
 
 # --- $GITHUB_OUTPUT sink -----------------------------------------------------
 
