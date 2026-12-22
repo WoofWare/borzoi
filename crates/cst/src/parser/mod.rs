@@ -1449,9 +1449,13 @@ struct Parser<'src> {
     rhs_closed_cleanly: bool,
     /// How many of [`Self::errors`] report a construct FCS's grammar recovers
     /// in place ([`Self::push_in_place_recovery_error`]): an unfinished
-    /// operator, a guardless `when`, a pattern path ending in a dot. FCS's
-    /// parser reduces those without entering an error state, so they leave a
-    /// binding as clean as FCS's for what follows it.
+    /// operator, a guardless `when`, a pattern path ending in a dot, an
+    /// expression `let` with nothing between its bindings and its body. FCS's
+    /// parser reduces the first three without entering an error state, so they
+    /// leave a binding as clean as FCS's for what follows it. It does enter
+    /// one for the `let`. Where the lex filter gave that `let` a block, FCS
+    /// keeps it, its body and the declarations after it; elsewhere (`e, let x
+    /// = 1⏎ x`) FCS drops it, and we keep it and read on as if it were clean.
     in_place_recoveries: usize,
     /// Warning-severity diagnostics (FCS `warning(...)` cases that leave
     /// `hadErrors` false). Kept separate from `errors` — see [`Parse`].
