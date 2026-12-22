@@ -18,12 +18,12 @@
 //!    `global.json`'s `workloads-update-mode` or the install state's
 //!    `useWorkloadSets` opts out.
 //!
-//! That is the rule of SDKs 10 and 11. Others differ (SDK 8 applies the third
-//! way only where the install state opts in, and reads its install state from
-//! another root), so for them we answer only where nothing says to use a set:
-//! no `global.json` setting and no install state. SDK 8 then selects none,
-//! whatever sets are there. For an SDK whose resolver we do not grade, a set
-//! of the host band declines too.
+//! That is the rule of SDKs 10 and 11. Others differ, between the bands of one
+//! major too: SDK 8.0.300 takes the highest set of its band, and SDK 8.0.400
+//! only where the install state opts in. So for them we answer only where
+//! nothing says to use a set: no `global.json` setting and no install state.
+//! Band 8.0.400 then selects none, whatever sets are there. For a band whose
+//! resolver we do not grade, a set of that band declines too.
 //!
 //! A version named by the first two is looked up among the host band's
 //! sets, then among the sets of the band the version spells, then among the
@@ -96,7 +96,7 @@ enum DefaultSelection {
     Highest,
     /// None, unless something opts in.
     OptIn,
-    /// No installed resolver of this major is graded.
+    /// No resolver of this band is graded.
     Ungraded,
 }
 
@@ -104,10 +104,12 @@ impl DefaultSelection {
     /// By the host band, each row held to that SDK's resolver by
     /// `workload_locator_diff`.
     fn of(band: &FeatureBand) -> DefaultSelection {
-        match band.major() {
-            8 => DefaultSelection::OptIn,
-            10 | 11 => DefaultSelection::Highest,
-            _ => DefaultSelection::Ungraded,
+        if matches!(band.major(), 10 | 11) {
+            DefaultSelection::Highest
+        } else if *band == FeatureBand::parse("8.0.400").expect("a band") {
+            DefaultSelection::OptIn
+        } else {
+            DefaultSelection::Ungraded
         }
     }
 }

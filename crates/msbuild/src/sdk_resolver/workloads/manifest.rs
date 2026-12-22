@@ -22,7 +22,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::super::global_json::{JsonValue, parse_strict_json, parse_strict_json_with_comments};
+use super::super::global_json::{JsonValue, parse_streamed_json, parse_strict_json};
 use super::{is_plain_release_version, unsupported};
 use crate::SdkResolveError;
 use crate::dotnet_io;
@@ -203,8 +203,10 @@ fn localization_catalogs(
 }
 
 /// `ReadLocalizationCatalog` over `text`: an object of strings, read with
-/// trailing commas allowed, as the manifest is.
+/// trailing commas allowed, as the manifest is, and by the same reader
+/// ([`parse_streamed_json`]); one holding a comment declines.
 fn read_catalog(text: &str) -> Option<Vec<(String, String)>> {
+    parse_streamed_json(text)?;
     let JsonValue::Object(entries) = parse_strict_json(text, true)? else {
         return None;
     };
@@ -440,8 +442,7 @@ fn string_map(
 /// `WorkloadManifestReader.ReadWorkloadManifest` over `text`, within the
 /// certified subset.
 fn read_manifest(text: &str) -> Result<Facts, &'static str> {
-    let document =
-        parse_strict_json_with_comments(text).ok_or("not JSON the strict reader accepts")?;
+    let document = parse_streamed_json(text).ok_or("not JSON the strict reader accepts")?;
     let top = fields(
         &document,
         &[
@@ -665,6 +666,28 @@ mod tests {
         assert!(!loads(r#"{"version": 1}"#));
         assert!(loads(r#"{"version": "1.0.0" /* c */}"#));
         assert!(!loads(r#"{"version" /* c */: "1.0.0"}"#));
+        assert!(!loads("{\"version\" // c\n /**/ \n: \"1.0.0\"}"));
+        // The reference's 4096-byte buffer holds a token of half its size, and
+        // it never returns from one that fills it.
+        for (open, close, filler) in [("/*", "*/", "c"), ("//", "\n", "c")] {
+            let text = |length: usize| {
+                let body = filler.repeat(length - open.len() - close.trim_end().len());
+                format!("{open}{body}{close}{{\"version\": \"1.0.0\"}}")
+            };
+            assert!(loads(&text(2048)), "{open}");
+            assert!(!loads(&text(2049)), "{open}");
+        }
+        let described = |length: usize| {
+            let text = "d".repeat(length - 2);
+            format!("{{\"version\": \"1.0.0\", \"description\": \"{text}\"}}")
+        };
+        assert!(loads(&described(2048)));
+        assert!(!loads(&described(2049)));
+        let number = |digits: usize| {
+            let digits = "1".repeat(digits);
+            format!("{{\"version\": \"1.0.0\", \"data\": {digits}}}")
+        };
+        assert!(!loads(&number(2049)));
         assert!(!loads(
             r#"{"version": "1.0.0", "packs": {"p": {"version": "1"}}}"#
         ));

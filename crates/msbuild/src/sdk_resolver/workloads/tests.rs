@@ -356,6 +356,35 @@ fn baseline_workload_set_does_not_change_the_answer() {
     );
 }
 
+/// Whether a set of the host's band is used when nothing names one moved within
+/// SDK 8 (#1015): 8.0.300 uses it and 8.0.400 does not. We answer for the band
+/// whose resolver is graded, and decline on the rest.
+#[test]
+fn a_set_of_an_ungraded_band_declines() {
+    for (host, band, answers) in [
+        ("8.0.425", "8.0.400", true),
+        ("8.0.318", "8.0.300", false),
+        ("8.0.100", "8.0.100", false),
+        ("9.0.304", "9.0.300", false),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload"]);
+        manifest(root, band, "w.workload", "1.0.0");
+        let newest = manifest(root, band, "w.workload", "2.0.0");
+        let bare = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+        assert_eq!(bare, SdkResolution::Roots(vec![newest]), "{host}");
+        write_set(
+            root,
+            band,
+            band,
+            &[("s.workloadset.json", r#"{"w.workload": "1.0.0"}"#)],
+        );
+        let with_set = resolve_targets(root, &version_dir, &no_user_env());
+        assert_eq!(with_set.ok(), answers.then_some(bare), "{host}");
+    }
+}
+
 /// Sets in a band that is neither the host's nor the baseline's are never
 /// read without a pin, however malformed.
 #[test]

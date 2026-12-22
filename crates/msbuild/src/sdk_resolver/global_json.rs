@@ -330,30 +330,40 @@ pub(super) fn parse_strict_json(text: &str, trailing_commas: bool) -> Option<Jso
     Some(value)
 }
 
-/// [`parse_strict_json`] with trailing commas, of a document that may hold
-/// comments, as `System.Text.Json` reads it when it skips them.
+/// The longest comment, string or other token [`parse_streamed_json`] takes, in
+/// bytes. The reference reads a stream through a 4096-byte buffer, and never
+/// returns from a comment or string that fills it (probed on the resolvers of
+/// SDK 8.0.425 and 10.0.401, with a 4096-byte comment and a 5000-byte string).
+const MAX_STREAMED_TOKEN: usize = 2048;
+
+/// A manifest or a `global.json` as the workload resolver's
+/// `Utf8JsonStreamReader` reads it, skipping comments and allowing trailing
+/// commas, or `None`.
 ///
-/// [`strip_jsonc_comments`] is more lenient than that reader, so a document
-/// that holds a comment is `None` where the two may differ:
+/// [`strip_jsonc_comments`] is more lenient than that reader, so a document is
+/// `None` too where the two may differ:
 ///
-/// - it holds a lone `\r`, which ends a `//` comment there and not here;
-/// - it holds a U+2028 or U+2029, which that reader throws on in a `//`
-///   comment;
+/// - a token is longer than [`MAX_STREAMED_TOKEN`];
+/// - it holds a comment, and a lone `\r`, which ends a `//` comment there and
+///   not here;
+/// - it holds a comment, and a U+2028 or U+2029, which that reader throws on
+///   in a `//` comment;
 /// - a comment stands between a property's name and its `:`, where that reader
 ///   throws.
 ///
 /// `workload_locator_diff` puts comments at every place in a manifest and in a
 /// `global.json` to each SDK's resolver.
-pub(super) fn parse_strict_json_with_comments(text: &str) -> Option<JsonValue> {
-    let (stripped, comments) = strip_jsonc_comments_noting_places(text).ok()?;
-    let lone_cr = text.replace("\r\n", "\n").contains('\r');
-    let before_colon = |place: &usize| {
-        stripped[*place..]
-            .trim_start_matches([' ', '\t', '\n', '\r'])
-            .starts_with(':')
-    };
-    if !comments.is_empty()
-        && (lone_cr || text.contains(['\u{2028}', '\u{2029}']) || comments.iter().any(before_colon))
+pub(super) fn parse_streamed_json(text: &str) -> Option<JsonValue> {
+    let Stripped {
+        text: stripped,
+        comments,
+        comment_before_colon,
+        longest_token,
+    } = strip_comments(text).ok()?;
+    let lone_cr = || text.replace("\r\n", "\n").contains('\r');
+    if longest_token > MAX_STREAMED_TOKEN
+        || comment_before_colon
+        || (comments && (text.contains(['\u{2028}', '\u{2029}']) || lone_cr()))
     {
         return None;
     }
@@ -401,7 +411,7 @@ pub enum GlobalJsonWorkloads {
 /// `sdk` block) and walks every top-level `sdk` occurrence in order, a later
 /// value replacing an earlier one.
 fn read_workload_settings(text: &str) -> GlobalJsonWorkloads {
-    let Some(JsonValue::Object(top)) = parse_strict_json_with_comments(text) else {
+    let Some(JsonValue::Object(top)) = parse_streamed_json(text) else {
         return GlobalJsonWorkloads::Unmodelled;
     };
     let mut workload_version = None;
@@ -1255,19 +1265,34 @@ impl<'s> Parser<'s> {
 /// swallowed and the broken file would be accepted as valid, hiding
 /// an obvious config typo. .NET's JSONC consumer rejects this too.
 fn strip_jsonc_comments(input: &str) -> Result<String, GlobalJsonError> {
-    strip_jsonc_comments_noting_places(input).map(|(stripped, _)| stripped)
+    strip_comments(input).map(|stripped| stripped.text)
 }
 
-/// [`strip_jsonc_comments`], with the place in the output where each comment
-/// stood.
-fn strip_jsonc_comments_noting_places(
-    input: &str,
-) -> Result<(String, Vec<usize>), GlobalJsonError> {
+/// A document without its comments, and what one pass over it saw.
+struct Stripped {
+    text: String,
+    /// Whether it held any comment.
+    comments: bool,
+    /// Whether nothing but whitespace stood between some comment and a `:`.
+    comment_before_colon: bool,
+    /// The length in bytes of the longest comment, string literal, or run of
+    /// bytes that are neither whitespace nor punctuation.
+    longest_token: usize,
+}
+
+/// [`strip_jsonc_comments`], in one pass.
+fn strip_comments(input: &str) -> Result<Stripped, GlobalJsonError> {
     let bytes = input.as_bytes();
     let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut places = Vec::new();
+    let mut comments = false;
+    let mut comment_since_token = false;
+    let mut comment_before_colon = false;
+    let mut longest_token = 0;
+    // Where the run of other bytes that ends at `i` began.
+    let mut run_start = 0;
     let mut i = 0;
     while i < bytes.len() {
+        let start = i;
         let b = bytes[i];
         if b == b'"' {
             // Copy string literal verbatim. Track backslash escapes so
@@ -1287,21 +1312,24 @@ fn strip_jsonc_comments_noting_places(
                     break;
                 }
             }
+            comment_since_token = false;
+            longest_token = longest_token.max(i - start);
+            run_start = i;
         } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
             // Line comment: skip to (but keep) the newline. Preserving
             // line breaks keeps the position-hint useful.
-            places.push(out.len());
             i += 2;
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
             }
+            (comments, comment_since_token) = (true, true);
+            longest_token = longest_token.max(i - start);
+            run_start = i;
         } else if b == b'/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
             // Block comment: skip to `*/` and consume it. Substitute a
             // single space so `tr/*x*/ue` doesn't collapse into `true`
             // and a malformed file silently parse as valid — the
             // comment must still act as a token delimiter.
-            let start = i;
-            places.push(out.len());
             i += 2;
             while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
                 i += 1;
@@ -1315,14 +1343,33 @@ fn strip_jsonc_comments_noting_places(
                 });
             }
             out.push(b' ');
+            (comments, comment_since_token) = (true, true);
+            longest_token = longest_token.max(i - start);
+            run_start = i;
         } else {
             out.push(b);
             i += 1;
+            match b {
+                b' ' | b'\t' | b'\n' | b'\r' => run_start = i,
+                b'{' | b'}' | b'[' | b']' | b':' | b',' => {
+                    comment_before_colon |= b == b':' && comment_since_token;
+                    comment_since_token = false;
+                    run_start = i;
+                }
+                _ => {
+                    comment_since_token = false;
+                    longest_token = longest_token.max(i - run_start);
+                }
+            }
         }
     }
-    // Safe: we only ever copy whole input bytes or omit ASCII ranges.
-    let stripped = String::from_utf8(out).expect("strip preserves UTF-8 validity");
-    Ok((stripped, places))
+    Ok(Stripped {
+        // Safe: we only ever copy whole input bytes or omit ASCII ranges.
+        text: String::from_utf8(out).expect("strip preserves UTF-8 validity"),
+        comments,
+        comment_before_colon,
+        longest_token,
+    })
 }
 
 #[cfg(test)]

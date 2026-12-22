@@ -1358,6 +1358,9 @@ const GLOBAL_JSON_TOKENS: &[&str] = &[
 #[test]
 fn comments_are_read_as_the_resolver_reads_them() {
     let mut failures = Vec::new();
+    // The longest token we take: the resolver never returns from a longer one
+    // that fills its buffer, so none of those is put to it.
+    let longest = format!("/*{}*/", "c".repeat(2044));
     for sdk in graded_sdks() {
         let mut oracle = Oracle::spawn_on(&sdk);
         let host = SetHost::of(&sdk);
@@ -1374,7 +1377,7 @@ fn comments_are_read_as_the_resolver_reads_them() {
             ("global.json", GLOBAL_JSON_TOKENS),
         ] {
             let (mut committed, mut threw) = (0, 0);
-            for comment in COMMENTS {
+            for comment in COMMENTS.iter().copied().chain([longest.as_str()]) {
                 for gap in 0..=tokens.len() {
                     let (before, after) = tokens.split_at(gap);
                     let text = format!("{}{comment}{}", before.concat(), after.concat());
@@ -1419,7 +1422,7 @@ fn comments_are_read_as_the_resolver_reads_them() {
                     let loads = response["ok"] == json!(true);
                     committed += usize::from(ours);
                     threw += usize::from(!loads);
-                    let certified = !UNFINISHED.contains(comment)
+                    let certified = !UNFINISHED.contains(&comment)
                         && !text.contains('\u{2028}')
                         && !text.replace("\r\n", "").contains('\r');
                     if (ours && !loads) || (loads && certified && !ours) {
@@ -1861,9 +1864,10 @@ struct SetLayout {
     description: String,
 }
 
-/// The host of a [`SetLayout`], in the major the graded resolver is built for:
-/// which set a provider selects by default moved between majors (#1015), and a
-/// real provider only ever meets a host of its own version.
+/// The host of a [`SetLayout`], in the band the graded resolver is built for
+/// (for a prerelease, in its major): which set a provider selects by default
+/// moved between SDKs (#1015), and a real provider only ever meets a host of
+/// its own version.
 struct SetHost {
     /// The host version, which is its own band's name.
     version: &'static str,
@@ -1877,7 +1881,7 @@ struct SetHost {
     /// A set of the host band that the SDK installers drop under the baseline
     /// band.
     stock_baseline: &'static str,
-    /// Whether we model how this major selects a set. Where we do not, we
+    /// Whether we model how this band selects a set. Where we do not, we
     /// must commit only where no `global.json` setting or install state says
     /// anything about sets.
     selection_modelled: bool,
@@ -1890,6 +1894,16 @@ const SET_HOST_10: SetHost = SetHost {
     older_band: "9.0.100",
     older_version: "9.0.105",
     stock_baseline: "10.0.100-baseline.26505.2",
+    selection_modelled: true,
+};
+
+const SET_HOST_11: SetHost = SetHost {
+    version: "11.0.100",
+    sets: ["11.0.100", "11.0.101", "11.0.100.1", "11.0.200"],
+    next_band: "11.0.200",
+    older_band: "10.0.100",
+    older_version: "10.0.105",
+    stock_baseline: "11.0.100-baseline.26505.2",
     selection_modelled: true,
 };
 
@@ -1908,7 +1922,8 @@ impl SetHost {
         let name = sdk.file_name().and_then(|n| n.to_str()).unwrap();
         match name.split('.').next() {
             Some("8") => &SET_HOST_8,
-            Some("10" | "11") => &SET_HOST_10,
+            Some("10") => &SET_HOST_10,
+            Some("11") => &SET_HOST_11,
             _ => panic!("no workload-set host is written for SDK {name}"),
         }
     }
