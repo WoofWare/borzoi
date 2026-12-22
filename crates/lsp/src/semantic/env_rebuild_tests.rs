@@ -450,3 +450,36 @@ fn an_entry_does_not_outlive_the_dll_it_was_read_from() {
         assert_eq!(opens(fixture), 0, "and is cached again; {replaced:?}");
     }
 }
+
+/// A DLL reached through a link that leads elsewhere only while the DLL is
+/// opened, and back again by the time anything else looks: the entry the
+/// miss would leave is of the other file, so none is left.
+#[test]
+fn a_miss_that_opened_another_file_leaves_no_entry() {
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let (here, elsewhere, link) = (root.join("a"), root.join("b"), root.join("link"));
+    std::fs::create_dir_all(&here).unwrap();
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    std::fs::write(here.join("P.dll"), small_assembly()).unwrap();
+    std::fs::write(elsewhere.join("P.dll"), small_assembly()).unwrap();
+    settle();
+    let dll = link.join("P.dll");
+    let lead = |to: &Path| {
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(to, &link).unwrap();
+    };
+    let cache = AssemblyCache::at(root.join("cache"));
+    for (opened, cached) in [(&elsewhere, false), (&here, true)] {
+        lead(&here);
+        let observer = borzoi_msbuild::observed::Observer::new();
+        let stamp = borzoi_msbuild::observed::stat(&observer, &dll).unwrap();
+        cache.get_or_populate(&dll, stamp, || {
+            lead(opened);
+            let read = super::enumerate_dll_type_defs(&dll, &observer);
+            lead(&here);
+            read.ok()
+        });
+        assert_eq!(cache.has_entry(&dll), cached, "opened {}", opened.display());
+    }
+}

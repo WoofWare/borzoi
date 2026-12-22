@@ -5149,7 +5149,8 @@ both sides of the reads (#1770):
   rejected build also removes the entries of the versions that moved
   (#1769). It finds them by the DLL's path as the build spelt it: a canonical
   path is lost with a link on the way to it. An entry that a killed process
-  left behind serves only the DLL it was read from, by its stamp. A version
+  left behind serves only the DLL it was read from, by its stamp, which is
+  the opened file's, not one taken before or after. A version
   extracted again gives its DLLs the modification times of its archive, and
   an overwrite can put one back, but the change time still moves.
 

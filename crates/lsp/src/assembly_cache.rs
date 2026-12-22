@@ -120,6 +120,15 @@ struct Header {
     digest: u128,
 }
 
+/// The whole-file read a computed value came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadOf {
+    /// The stamp the open file had before it was read.
+    pub stamp: FileStamp,
+    /// The digest of the bytes read.
+    pub digest: u128,
+}
+
 /// What [`AssemblyCache::get_or_populate`] serves.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Served<T> {
@@ -222,15 +231,16 @@ impl AssemblyCache {
 
     /// Return the cached value for `dll`, whose settled stamp is `stamp`, with
     /// the digest of the bytes it was computed from, or run `compute` to
-    /// produce it and that digest and (best-effort) persist them for the next
-    /// warm start.
+    /// produce it, with the read it came from, and (best-effort) persist it
+    /// for the next warm start.
     ///
-    /// A fresh entry is persisted only if the DLL still has `stamp` once
-    /// `compute` has read it, so a DLL overwritten *while* `compute` reads its
-    /// bytes (a concurrent restore) is never cached. The entry carries `stamp`
-    /// itself (not a later `stat`), so nothing that happens after the check can
-    /// record mismatched metadata. `compute` returning `None` (an
-    /// unreadable/unparseable DLL) is propagated and caches nothing.
+    /// A fresh entry is persisted only if the file `compute` opened had
+    /// `stamp`: not one that replaced the DLL after `stamp` was taken (a
+    /// concurrent restore), even if the DLL is back by now. A write to the
+    /// open file while it is read moves its change time past the settled
+    /// `stamp` for good, so nothing asks for the entry it leaves. `compute`
+    /// returning `None` (an unreadable/unparseable DLL) is propagated and
+    /// caches nothing.
     ///
     /// A disabled cache always misses, never `stat`s, and never writes, so this
     /// is exactly `compute()` with an off-by-default fast path.
@@ -238,16 +248,16 @@ impl AssemblyCache {
         &self,
         dll: &Path,
         stamp: FileStamp,
-        compute: impl FnOnce() -> Option<(T, u128)>,
+        compute: impl FnOnce() -> Option<(T, ReadOf)>,
     ) -> Option<Served<T>> {
         let stamp = stamp_of(stamp);
         if let Some((value, digest)) = self.read_entry::<T>(dll, stamp) {
             tracing::debug!(dll = %dll.display(), "assembly-cache hit");
             return Some(Served::Cached { value, digest });
         }
-        let (value, digest) = compute()?;
-        if self.dir.is_some() && dll_stamp(dll) == Some(stamp) {
-            self.write_entry(dll, stamp, &value, digest);
+        let (value, read) = compute()?;
+        if stamp_of(read.stamp) == stamp {
+            self.write_entry(dll, stamp, &value, read.digest);
         }
         Some(Served::Computed(value))
     }
@@ -514,6 +524,14 @@ mod tests {
         AssemblyCache::enabled_when(dir, true)
     }
 
+    /// A read of `dll` as it is now, whose bytes have the digest `digest`.
+    fn read_of(dll: &Path, digest: u128) -> ReadOf {
+        ReadOf {
+            stamp: stamp_now(dll).unwrap(),
+            digest,
+        }
+    }
+
     #[test]
     fn round_trips_a_payload() {
         let tmp = tempfile::tempdir().unwrap();
@@ -620,7 +638,10 @@ mod tests {
 
         // Miss ⇒ compute runs and the result is persisted.
         assert_eq!(
-            cache.get_or_populate(&dll, stamp_now(&dll).unwrap(), || Some((vec![7u32], 3))),
+            cache.get_or_populate(&dll, stamp_now(&dll).unwrap(), || Some((
+                vec![7u32],
+                read_of(&dll, 3)
+            ))),
             Some(Served::Computed(vec![7]))
         );
         // Warm hit ⇒ compute must not run again (the file is unchanged), and
@@ -637,12 +658,11 @@ mod tests {
     }
 
     #[test]
-    fn get_or_populate_does_not_persist_a_mid_compute_overwrite() {
-        // TOCTOU: a DLL overwritten *while* its bytes are read+parsed yields a
-        // value from the *old* bytes, but a stat-at-store would record the *new*
-        // file's metadata — a warm start would then hand back the stale value.
-        // `get_or_populate` snapshots the stat before compute and refuses to
-        // persist when the file moved, which we drive from inside compute.
+    fn get_or_populate_does_not_serve_a_mid_compute_overwrite() {
+        // A DLL overwritten *while* its bytes are read+parsed yields a value
+        // from the *old* bytes. An entry of it carries the stamp the file had
+        // when it was opened, which the overwrite moved, so a warm start
+        // recomputes. Driven from inside compute.
         let tmp = tempfile::tempdir().unwrap();
         let cache = enabled_cache(tmp.path().join("cache"));
         let dll = dll_fixture(tmp.path(), "a.dll", b"old contents..");
@@ -651,9 +671,10 @@ mod tests {
         let got = cache.get_or_populate(&dll, stamp_now(&dll).unwrap(), || {
             // A concurrent restore rewrites the DLL (same length and mtime)
             // during the read+parse this closure stands in for.
+            let read = read_of(&dll, 0);
             std::fs::write(&dll, b"new contents..").unwrap();
             set_mtime(&dll, 1_000);
-            Some((vec![42u32], 0)) // "projected from the old bytes"
+            Some((vec![42u32], read)) // "projected from the old bytes"
         });
         assert_eq!(
             got,
@@ -661,12 +682,10 @@ mod tests {
             "the computed value is still returned"
         );
 
-        // Nothing was persisted: a fresh read misses, so a warm start recomputes
-        // rather than trusting an entry whose metadata never matched its value.
         assert_eq!(
             cache.read::<Vec<u32>>(&dll),
             None,
-            "a mid-compute overwrite must not be cached"
+            "the entry must not serve the overwritten DLL"
         );
     }
 

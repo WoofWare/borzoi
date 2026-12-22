@@ -1317,17 +1317,31 @@ pub fn record_cached_read(observer: &Observer, path: &Path, stamp: FileStamp, di
 /// stamp moves it, so the stamp never speaks for bytes the read did not
 /// see. A read that fails after the stamp is recorded with its failure.
 pub fn read_stamped(observer: &Observer, path: &Path) -> Result<Vec<u8>, Failure> {
-    read_stamped_digest(observer, path).map(|(bytes, _)| bytes)
+    read_stamped_whole(observer, path).map(|read| read.bytes)
 }
 
-/// [`read_stamped`], with the digest of the bytes it recorded.
-pub fn read_stamped_digest(observer: &Observer, path: &Path) -> Result<(Vec<u8>, u128), Failure> {
+/// What [`read_stamped_whole`] read: the bytes, with what it recorded of them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WholeRead {
+    pub bytes: Vec<u8>,
+    /// The stamp the open file had before it was read.
+    pub stamp: FileStamp,
+    /// The digest of `bytes`.
+    pub digest: u128,
+}
+
+/// [`read_stamped`], with the stamp and digest it recorded.
+pub fn read_stamped_whole(observer: &Observer, path: &Path) -> Result<WholeRead, Failure> {
     let (stamp, bytes) = stamped_bytes(path);
-    let (recorded, digest) = recorded_stamp(path, stamp, bytes.as_deref());
+    let (recorded, digest) = recorded_stamp(path, stamp.clone(), bytes.as_deref());
     observer.record_open(path, Observation::Stamp(recorded));
     let bytes = bytes?;
     let digest = digest.expect("a whole-file read that succeeded records its bytes' digest");
-    Ok((bytes, digest))
+    Ok(WholeRead {
+        bytes,
+        stamp: stamp?,
+        digest,
+    })
 }
 
 /// The file's [`FileStamp`] now ([`std::fs::metadata`]), without recording

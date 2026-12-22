@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, Served};
+use crate::assembly_cache::{AssemblyCache, ReadOf, Served};
 use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
@@ -5054,9 +5054,8 @@ fn enumerate_dll_type_defs_cached(
 /// read+parse+project); a miss computes it and (best-effort) stores the
 /// result for the next warm start. A disabled cache always misses and never
 /// writes. The cached value is identical to a fresh computation, so the env
-/// is byte-identical either way. [`AssemblyCache::get_or_populate`]
-/// brackets the read+parse with a `stat` so a DLL overwritten mid-compute is
-/// never persisted with mismatched metadata.
+/// is byte-identical either way. [`AssemblyCache::get_or_populate`] stores
+/// only what was read from a file opened at the stamp taken here.
 ///
 /// Only a *projection* is cached, so a cache hit is always a success and the
 /// [`SkipCause`] is only ever produced by a live computation.
@@ -5101,19 +5100,22 @@ fn installed_dll_type_defs(
 
 /// Read, parse, and enumerate the type definitions of one referenced DLL
 /// ([`read_dll`], which records the read, and [`project_dll`]), with the
-/// digest of the bytes read.
+/// stamp of the file opened and the digest of the bytes read.
 fn enumerate_dll_type_defs(
     path: &Path,
     observer: &Observer,
-) -> Result<(ReferencedAssemblyProjection, u128), SkipCause> {
-    let (bytes, digest) = read_dll(path, observer)?;
-    Ok((project_dll(path, &bytes)?, digest))
+) -> Result<(ReferencedAssemblyProjection, ReadOf), SkipCause> {
+    let read = read_dll(path, observer)?;
+    let of = ReadOf {
+        stamp: read.stamp,
+        digest: read.digest,
+    };
+    Ok((project_dll(path, &read.bytes)?, of))
 }
 
-/// The bytes of the DLL at `path`, and their digest, read through
-/// `observer`, which records the read.
-fn read_dll(path: &Path, observer: &Observer) -> Result<(Vec<u8>, u128), SkipCause> {
-    msbuild_observed::read_stamped_digest(observer, path).map_err(|err| {
+/// The DLL at `path`, read whole through `observer`, which records the read.
+fn read_dll(path: &Path, observer: &Observer) -> Result<msbuild_observed::WholeRead, SkipCause> {
+    msbuild_observed::read_stamped_whole(observer, path).map_err(|err| {
         tracing::warn!(dll = %path.display(), error = %err, "failed to read DLL; skipping");
         SkipCause::UnknownIdentity
     })
@@ -10330,7 +10332,7 @@ mod tests {
         renamed[at] = b'J';
         fs::write(&dll, &renamed).unwrap();
         settle();
-        let (fresh, digest) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
+        let (fresh, read) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
         assert_ne!(
             names(&fresh),
             names(&cold),
@@ -10339,7 +10341,7 @@ mod tests {
         // Asked as installed, the cache serves the planted entry.
         let stamp = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
         let cold_names = names(&cold);
-        cache.get_or_populate(&dll, stamp, || Some((cold, 0)));
+        cache.get_or_populate(&dll, stamp, || Some((cold, ReadOf { stamp, digest: 0 })));
         let cached = entries();
         assert_eq!(cached.len(), 1, "precondition: one entry, planted");
         let stale = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
@@ -10372,7 +10374,7 @@ mod tests {
             .collect();
         assert_eq!(
             digests,
-            [borzoi_msbuild::observed::StampedRead::Bytes(digest)],
+            [borzoi_msbuild::observed::StampedRead::Bytes(read.digest)],
             "the read records the bytes now there"
         );
     }
