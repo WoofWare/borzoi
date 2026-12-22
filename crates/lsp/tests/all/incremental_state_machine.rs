@@ -1398,12 +1398,10 @@ fn case_strategy_in(
 ///
 /// It is the child bound because it makes the same judgement, that a peer on
 /// this machine will never answer, and load stretches both: a run that allows
-/// its children more allows these waits more, through the one variable. What
-/// load stretches furthest here is the first answer of a session with a
-/// subscriber. Its server thread starts under
-/// [`crate::common::with_subscriber`]'s lock, which every such session in
-/// this binary holds for its whole script, so that answer waits out the
-/// sessions ahead of it.
+/// its children more allows these waits more, through the one variable. A
+/// session with a subscriber waits for no other session: the lock of
+/// [`crate::common::with_subscriber`] covers only installing a subscriber,
+/// not the scope it runs.
 fn hang_guard() -> Duration {
     borzoi_spawn::default_timeout()
 }
@@ -1738,9 +1736,7 @@ impl Client {
             .with_ownership_ceiling(&root);
             state.set_client_capabilities(mode.caps());
             state.set_workspace_roots(vec![root]);
-            // A session with no instrument installs no subscriber, so the
-            // fresh sessions a comparison starts never wait for the
-            // long-lived one's ([`crate::common::with_subscriber`]).
+            // A session with no instrument installs no subscriber.
             match instrument {
                 Instrument::None => {
                     run_inbox(&server, inbox, state, None).expect("server loop ends cleanly");
@@ -3766,6 +3762,23 @@ fn fresh_sessions_agree_with_each_other() {
     if let Err(err) = result {
         panic!("{err}");
     }
+}
+
+/// A session with a subscriber answers while another thread's subscriber
+/// scope is live: its server thread's scope does not wait for this one to
+/// end ([`crate::common::with_subscriber`]), so its first barrier is answered
+/// within [`hang_guard`].
+#[test]
+fn a_hooked_session_answers_inside_another_subscriber_scope() {
+    let (_tmp, world) = new_world(&[]);
+    crate::common::with_subscriber(tracing::subscriber::NoSubscriber::default(), || {
+        let mut client = Client::start_with(
+            &world.root,
+            Mode::Pull,
+            Instrument::Hooks(HookHandle::default()),
+        );
+        client.settle();
+    });
 }
 
 // ---------------------------------------------------------------------------
