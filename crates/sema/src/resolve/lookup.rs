@@ -6,6 +6,7 @@ use borzoi_cst::syntax::{TextRange, TextSize};
 
 use borzoi_assembly::{EntityKind, UnionCases};
 
+use super::assembly::PatternHead;
 use super::path_set::PathPrefixes;
 use crate::AssemblyEnv;
 use crate::assembly_env::{EntityHandle, OpenFoldSpace, OpenFoldSurface, OpenFoldTarget};
@@ -6517,7 +6518,9 @@ impl<'a> Resolver<'a> {
                 false,
                 shadow_at,
             ) {
-                TieredResolution::Resolved { payload, .. } => (Some(payload), None),
+                TieredResolution::Resolved { payload, tier } => {
+                    Self::pattern_head_at(payload, tier)
+                }
                 TieredResolution::ShadowDeferred(site) => (None, Some(site)),
                 // A no-match here is the surface's contest: the tiers above it
                 // declined, and the surface itself is unwalkable.
@@ -6531,10 +6534,38 @@ impl<'a> Resolver<'a> {
             };
         }
         match self.resolve_assembly_path_tiered(leaf, false, shadow_at) {
-            TieredResolution::Resolved { payload, .. } => (Some(payload), None),
+            TieredResolution::Resolved { payload, tier } => Self::pattern_head_at(payload, tier),
             TieredResolution::ShadowDeferred(site) => (None, Some(site)),
             // Nothing resolves or shadows the head: no guard declined it.
             TieredResolution::NoMatch => (None, None),
+        }
+    }
+
+    /// A pattern head's reading found at `tier`: a union case's whatever the
+    /// tier, an enum field's only at an explicit `open`.
+    ///
+    /// FCS tries every type of the head's name in scope, latest first, and
+    /// takes the first with a case or literal field of the name
+    /// (`ResolvePatternLongIdentPrim`'s `tyconSearch`). Below the explicit
+    /// opens, the order in which the enclosing namespace, the implicit opens
+    /// and the root enter that list is not modelled with the certainty an
+    /// enum's reading needs, so there it declines as the reading of any other
+    /// type of the name does.
+    fn pattern_head_at(
+        (head, payload): (PatternHead, Vec<(TextRange, Resolution)>),
+        tier: DeclineTier,
+    ) -> (Option<Vec<(TextRange, Resolution)>>, Option<DeclineSite>) {
+        match (head, tier) {
+            (PatternHead::UnionCase, _) | (PatternHead::EnumField, DeclineTier::ExplicitOpen) => {
+                (Some(payload), None)
+            }
+            (PatternHead::EnumField, _) => (
+                None,
+                Some(DeclineSite {
+                    cause: DeclineCause::CasePatternHeadOccupied,
+                    tier,
+                }),
+            ),
         }
     }
 

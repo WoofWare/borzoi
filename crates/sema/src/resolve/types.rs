@@ -3913,10 +3913,13 @@ impl<'a> Resolver<'a> {
                         // multi-segment head, and `case_reference` (single-segment)
                         // does not see it.
                         let binds_anyway = self.record_qualified_case_pattern(&segs);
+                        // A literal field heads no applied pattern: FCS reports
+                        // FS3191, so what it binds under one is no claim.
                         undecided = applied
                             && !binds_anyway
                             && self.committed_pattern_head(&segs).is_none_or(|res| {
-                                self.case_attributes_of(res).may_abandon_pattern()
+                                matches!(res, Resolution::Member { .. })
+                                    || self.case_attributes_of(res).may_abandon_pattern()
                             });
                     } else if applied
                         && let [single] = segs.as_slice()

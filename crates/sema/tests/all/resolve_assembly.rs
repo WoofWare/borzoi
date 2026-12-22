@@ -6771,3 +6771,232 @@ fn an_undecidable_carrier_reaches_a_renderer_but_is_never_classified_a_case() {
          `Tags` class, so no consumer may commit either reading"
     );
 }
+
+/// How an assembly in [`enum_env`] carries its F# signature.
+#[derive(Clone, Copy)]
+enum Provenance {
+    /// None: a C# assembly, which FCS reads through IL.
+    Il,
+    /// An authoritative one, which FCS reads.
+    FSharp,
+    /// One that could not be read: FCS still reads it.
+    FSharpUnreadable,
+}
+
+/// A public, non-generic enum `Demo2.Color` with literal fields `Red` and
+/// `Green`, cloned from a fixture class so its metadata fields stay valid.
+/// `red_obsolete` puts an `[<Obsolete>]` of that level (`true` for an
+/// error) on `Red`.
+fn enum_color(red_obsolete: Option<bool>) -> Entity {
+    use borzoi_assembly::{Field, Nullability, Obsolete, Primitive, TypeRef};
+    let mut e = fixture_entities()
+        .into_iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.is_empty()
+        })
+        .expect("a non-generic Demo class in the fixture");
+    e.namespace = vec!["Demo2".to_string()];
+    e.name = "Color".to_string();
+    e.kind = EntityKind::Enum;
+    e.is_struct = true;
+    e.nested_types = vec![];
+    let field = |name: &str, obsolete: Option<bool>| {
+        Member::Field(Field {
+            name: name.to_string(),
+            access: Access::Public,
+            ty: TypeRef::Primitive(Primitive::I4),
+            is_static: true,
+            is_init_only: false,
+            is_volatile: false,
+            obsolete: obsolete.map(|is_error| Obsolete {
+                message: None,
+                is_error,
+            }),
+            is_literal: true,
+            is_required: false,
+            compiler_feature_required: vec![],
+            nullability: Nullability::Oblivious,
+            custom_attrs: vec![],
+        })
+    };
+    e.members = vec![field("Red", red_obsolete), field("Green", None)];
+    e
+}
+
+/// An env of one assembly per `(roots, provenance)`.
+fn enum_env(assemblies: Vec<(Vec<Entity>, Provenance)>) -> AssemblyEnv {
+    AssemblyEnv::from_assemblies_with_projection_knowability(
+        assemblies
+            .into_iter()
+            .enumerate()
+            .map(|(i, (roots, provenance))| AssemblyProjectionInput {
+                existence: borzoi_sema::ExistenceInput::Synthetic,
+                path: PathBuf::from(format!("Enum{i}.dll")),
+                roots,
+                abbreviation_visibility: match provenance {
+                    Provenance::FSharpUnreadable => AbbreviationVisibility::Unknowable,
+                    Provenance::Il | Provenance::FSharp => AbbreviationVisibility::Modelled,
+                },
+                extension_index_unknowable: matches!(provenance, Provenance::FSharpUnreadable),
+                signature_non_authoritative: !matches!(provenance, Provenance::FSharp),
+                auto_opens: Vec::new(),
+                manifest_identity: None,
+                type_forwarders: Vec::new(),
+                doc_id_dialect: None,
+                has_assembly_references: None,
+                qualified_names: None,
+            })
+            .collect(),
+    )
+}
+
+/// [`enum_color`] alone, in an assembly of `provenance`, and its handle.
+fn env_enum_color(
+    red_obsolete: Option<bool>,
+    provenance: Provenance,
+) -> (AssemblyEnv, EntityHandle) {
+    let env = enum_env(vec![(vec![enum_color(red_obsolete)], provenance)]);
+    let handle = env
+        .lookup_type(&["Demo2".to_string()], "Color", 0)
+        .expect("Demo2.Color");
+    (env, handle)
+}
+
+/// A two-segment pattern headed by an explicitly opened referenced enum
+/// resolves as FCS reads it (`ResolvePatternLongIdentPrim`'s `tyconSearch`):
+/// the head to the enum, the whole path to its literal field.
+#[test]
+fn an_explicitly_opened_enum_heads_a_pattern() {
+    let (env, color) = env_enum_color(None, Provenance::Il);
+    let src = "module M\nopen Demo2\nlet f x = match x with Color.Red -> 1 | _ -> 0\n";
+    let rf = resolve(src, &env);
+    let head = span(usize::from(at(src, "Color.Red").start()), "Color".len());
+    assert_eq!(rf.resolution_at(head), Some(Resolution::Entity(color)));
+    match rf.resolution_at(at(src, "Color.Red")) {
+        Some(Resolution::Member { parent, idx }) => {
+            assert_eq!(parent, color);
+            assert_eq!(env.member_display_name(parent, idx), "Red");
+        }
+        other => panic!("`Color.Red` should name the field, got {other:?}"),
+    }
+}
+
+/// The head of `src`'s `Color.Red` and the whole path both decline.
+fn assert_enum_head_declines(src: &str, env: &AssemblyEnv, why: &str) {
+    let rf = resolve(src, env);
+    let whole = at(src, "Color.Red");
+    let head = span(usize::from(whole.start()), "Color".len());
+    for range in [head, whole] {
+        let got = rf.resolution_at(range);
+        assert!(
+            matches!(got, None | Some(Resolution::Deferred(_))),
+            "{why}: {range:?} should decline, got {got:?}"
+        );
+    }
+}
+
+/// Below the explicit opens the enum's reading declines: the order in which
+/// the enclosing namespace, the implicit opens and the root supply a type of
+/// the head's name is not modelled with the certainty it needs.
+#[test]
+fn an_enum_head_below_the_explicit_opens_declines() {
+    let (env, _) = env_enum_color(None, Provenance::Il);
+    assert_enum_head_declines(
+        "namespace Demo2\nmodule M =\n    let f x = match x with Color.Red -> 1 | _ -> 0\n",
+        &env,
+        "the enclosing namespace",
+    );
+}
+
+/// What FCS checks before it reads the pattern may reject it, or is read
+/// from data the projection does not carry: an error-level `[<Obsolete>]`
+/// on the field, an F# assembly's enum.
+#[test]
+fn an_enum_head_whose_checks_may_reject_it_declines() {
+    let src = "module M\nopen Demo2\nlet f x = match x with Color.Red -> 1 | _ -> 0\n";
+    let (env, _) = env_enum_color(Some(true), Provenance::Il);
+    assert_enum_head_declines(src, &env, "an obsolete-as-error field");
+    let (env, _) = env_enum_color(None, Provenance::FSharp);
+    assert_enum_head_declines(src, &env, "an F# assembly's enum");
+    let (env, _) = env_enum_color(None, Provenance::FSharpUnreadable);
+    assert_enum_head_declines(
+        src,
+        &env,
+        "an enum of an F# assembly whose signature is unread",
+    );
+    // The control: a warning-level `[<Obsolete>]` commits.
+    let (env, _) = env_enum_color(Some(false), Provenance::Il);
+    assert!(matches!(
+        resolve(src, &env).resolution_at(at(src, "Color.Red")),
+        Some(Resolution::Member { .. })
+    ));
+}
+
+/// An applied head that names a literal field binds nothing certain: FCS
+/// reports FS3191 there.
+#[test]
+fn an_applied_enum_head_binds_nothing_certain() {
+    let (env, _) = env_enum_color(None, Provenance::Il);
+    let src = "module M\nopen Demo2\nlet f x = match x with Color.Red y -> y | _ -> 0\n";
+    let rf = resolve(src, &env);
+    assert!(matches!(
+        rf.resolution_at(at(src, "Color.Red")),
+        Some(Resolution::Member { .. })
+    ));
+    let y = at(src, "y ->");
+    let y = span(usize::from(y.start()), 1);
+    assert!(
+        !rf.defs().any(|d| d.range == y),
+        "the binder under an applied literal head must not be interned"
+    );
+}
+
+/// Another type of the head's name beside the enum is one more type FCS's
+/// search may take first, whatever its kind or arity: the pattern declines.
+#[test]
+fn an_enum_head_beside_another_type_of_its_name_declines() {
+    let src = "module M\nopen Demo2\nlet f x = match x with Color.Red -> 1 | _ -> 0\n";
+    let mut generic = fixture_entities()
+        .into_iter()
+        .find(|e| {
+            e.namespace == ["Demo"]
+                && e.kind == EntityKind::Class
+                && e.generic_parameters.len() == 1
+        })
+        .expect("an arity-1 Demo class in the fixture");
+    generic.namespace = vec!["Demo2".to_string()];
+    generic.name = "Color".to_string();
+    generic.nested_types = vec![];
+    let env = enum_env(vec![(vec![enum_color(None), generic], Provenance::Il)]);
+    assert_enum_head_declines(src, &env, "a generic class beside the enum");
+}
+
+/// A later-opened module of the head's name is no type to FCS when it is
+/// one, and is read through IL as a class when the module is only an IL
+/// guess, whose literal field FCS's search would take first.
+#[test]
+fn a_later_opened_module_of_the_heads_name_is_transparent_only_when_certain() {
+    let src = "module M\nopen Demo2\nopen Later\nlet f x = match x with Color.Red -> 1 | _ -> 0\n";
+    let module = |provenance| {
+        let mut m = enum_color(None);
+        m.namespace = vec!["Later".to_string()];
+        m.kind = EntityKind::Module;
+        m.is_struct = false;
+        (vec![m], provenance)
+    };
+    let guessed = enum_env(vec![
+        (vec![enum_color(None)], Provenance::Il),
+        module(Provenance::Il),
+    ]);
+    assert_enum_head_declines(src, &guessed, "a module the IL only suggests");
+    let certain = enum_env(vec![
+        (vec![enum_color(None)], Provenance::Il),
+        module(Provenance::FSharp),
+    ]);
+    assert!(matches!(
+        resolve(src, &certain).resolution_at(at(src, "Color.Red")),
+        Some(Resolution::Member { .. })
+    ));
+}

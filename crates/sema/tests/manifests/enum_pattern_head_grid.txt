@@ -1,14 +1,14 @@
 # Generated; do not edit by hand. One line per graded item, sorted.
 # Regenerate with:
 #   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all enum_pattern_head_grid::enum_pattern_heads_agree_with_fcs
-besideObsoleteField/explicitOpen/none/applied/0	fcs type EhOpen.Partly errors [3191] | ours decline
+besideObsoleteField/explicitOpen/none/applied/0	fcs type EhOpen.Partly errors [3191] | ours entity EhOpen.Partly
 besideObsoleteField/explicitOpen/none/applied/1	fcs unrecorded | ours decline
 besideObsoleteField/explicitOpen/none/applied/binder	fcs binds | ours declines
 besideObsoleteField/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
-besideObsoleteField/explicitOpen/none/applied/whole	fcs field EhOpen.Partly.B errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-besideObsoleteField/explicitOpen/none/nullary/0	fcs type EhOpen.Partly | ours decline
+besideObsoleteField/explicitOpen/none/applied/whole	fcs field EhOpen.Partly.B errors [3191] | ours member EhOpen.Partly.B
+besideObsoleteField/explicitOpen/none/nullary/0	fcs type EhOpen.Partly | ours entity EhOpen.Partly
 besideObsoleteField/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
-besideObsoleteField/explicitOpen/none/nullary/whole	fcs field EhOpen.Partly.B | ours decline case_pattern_head_occupied@explicit_open
+besideObsoleteField/explicitOpen/none/nullary/whole	fcs field EhOpen.Partly.B | ours member EhOpen.Partly.B
 enum/enclosing/none/applied/0	fcs type EhEnc.Shade errors [3191] | ours decline
 enum/enclosing/none/applied/1	fcs unrecorded | ours decline
 enum/enclosing/none/applied/binder	fcs binds | ours declines
@@ -25,22 +25,22 @@ enum/enclosingChild/none/applied/whole	fcs unrecorded | ours decline
 enum/enclosingChild/none/nullary/0	fcs unrecorded | ours decline
 enum/enclosingChild/none/nullary/1	fcs unrecorded | ours decline
 enum/enclosingChild/none/nullary/whole	fcs unrecorded | ours decline
-enum/explicitOpen/earlierOpenWith/applied/0	fcs type EhOpen.Hue8 errors [3191] | ours decline
+enum/explicitOpen/earlierOpenWith/applied/0	fcs type EhOpen.Hue8 errors [3191] | ours entity EhOpen.Hue8
 enum/explicitOpen/earlierOpenWith/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/earlierOpenWith/applied/binder	fcs binds | ours declines
 enum/explicitOpen/earlierOpenWith/applied/use	fcs project | ours decline opaque_binder@pre_walk
-enum/explicitOpen/earlierOpenWith/applied/whole	fcs field EhOpen.Hue8.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/earlierOpenWith/nullary/0	fcs type EhOpen.Hue8 | ours decline
+enum/explicitOpen/earlierOpenWith/applied/whole	fcs field EhOpen.Hue8.Red errors [3191] | ours member EhOpen.Hue8.Red
+enum/explicitOpen/earlierOpenWith/nullary/0	fcs type EhOpen.Hue8 | ours entity EhOpen.Hue8
 enum/explicitOpen/earlierOpenWith/nullary/1	fcs unrecorded | ours decline
-enum/explicitOpen/earlierOpenWith/nullary/whole	fcs field EhOpen.Hue8.Red | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/laterOpenWith/applied/0	fcs type EhOther.Hue6 errors [3191] | ours decline
+enum/explicitOpen/earlierOpenWith/nullary/whole	fcs field EhOpen.Hue8.Red | ours member EhOpen.Hue8.Red
+enum/explicitOpen/laterOpenWith/applied/0	fcs type EhOther.Hue6 errors [3191] | ours entity EhOther.Hue6
 enum/explicitOpen/laterOpenWith/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/laterOpenWith/applied/binder	fcs binds | ours declines
 enum/explicitOpen/laterOpenWith/applied/use	fcs project | ours decline opaque_binder@pre_walk
-enum/explicitOpen/laterOpenWith/applied/whole	fcs field EhOther.Hue6.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/laterOpenWith/nullary/0	fcs type EhOther.Hue6 | ours decline
+enum/explicitOpen/laterOpenWith/applied/whole	fcs field EhOther.Hue6.Red errors [3191] | ours member EhOther.Hue6.Red
+enum/explicitOpen/laterOpenWith/nullary/0	fcs type EhOther.Hue6 | ours entity EhOther.Hue6
 enum/explicitOpen/laterOpenWith/nullary/1	fcs unrecorded | ours decline
-enum/explicitOpen/laterOpenWith/nullary/whole	fcs field EhOther.Hue6.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/laterOpenWith/nullary/whole	fcs field EhOther.Hue6.Red | ours member EhOther.Hue6.Red
 enum/explicitOpen/laterOpenWithout/applied/0	fcs type EhOpen.Hue7 errors [3191] | ours decline
 enum/explicitOpen/laterOpenWithout/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/laterOpenWithout/applied/binder	fcs binds | ours declines
@@ -49,14 +49,14 @@ enum/explicitOpen/laterOpenWithout/applied/whole	fcs field EhOpen.Hue7.Red error
 enum/explicitOpen/laterOpenWithout/nullary/0	fcs type EhOpen.Hue7 | ours decline
 enum/explicitOpen/laterOpenWithout/nullary/1	fcs unrecorded | ours decline
 enum/explicitOpen/laterOpenWithout/nullary/whole	fcs field EhOpen.Hue7.Red | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/module/applied/0	fcs type EhOpen.Hue1 errors [3191] | ours decline
+enum/explicitOpen/module/applied/0	fcs type EhOpen.Hue1 errors [3191] | ours entity EhOpen.Hue1
 enum/explicitOpen/module/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/module/applied/binder	fcs binds | ours declines
 enum/explicitOpen/module/applied/use	fcs project | ours decline opaque_binder@pre_walk
-enum/explicitOpen/module/applied/whole	fcs field EhOpen.Hue1.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/module/nullary/0	fcs type EhOpen.Hue1 | ours decline
+enum/explicitOpen/module/applied/whole	fcs field EhOpen.Hue1.Red errors [3191] | ours member EhOpen.Hue1.Red
+enum/explicitOpen/module/nullary/0	fcs type EhOpen.Hue1 | ours entity EhOpen.Hue1
 enum/explicitOpen/module/nullary/1	fcs unrecorded | ours decline
-enum/explicitOpen/module/nullary/whole	fcs field EhOpen.Hue1.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/module/nullary/whole	fcs field EhOpen.Hue1.Red | ours member EhOpen.Hue1.Red
 enum/explicitOpen/moduleOnlyLiteral/applied/0	fcs project errors [3191] | ours decline
 enum/explicitOpen/moduleOnlyLiteral/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/moduleOnlyLiteral/applied/binder	fcs binds | ours declines
@@ -65,22 +65,22 @@ enum/explicitOpen/moduleOnlyLiteral/applied/whole	fcs project errors [3191] | ou
 enum/explicitOpen/moduleOnlyLiteral/nullary/0	fcs project | ours decline
 enum/explicitOpen/moduleOnlyLiteral/nullary/1	fcs unrecorded | ours decline
 enum/explicitOpen/moduleOnlyLiteral/nullary/whole	fcs project | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/moduleWithLiteral/applied/0	fcs type EhOpen.Hue2 errors [3191] | ours decline
+enum/explicitOpen/moduleWithLiteral/applied/0	fcs type EhOpen.Hue2 errors [3191] | ours entity EhOpen.Hue2
 enum/explicitOpen/moduleWithLiteral/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/moduleWithLiteral/applied/binder	fcs binds | ours declines
 enum/explicitOpen/moduleWithLiteral/applied/use	fcs project | ours decline opaque_binder@pre_walk
-enum/explicitOpen/moduleWithLiteral/applied/whole	fcs field EhOpen.Hue2.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/moduleWithLiteral/nullary/0	fcs type EhOpen.Hue2 | ours decline
+enum/explicitOpen/moduleWithLiteral/applied/whole	fcs field EhOpen.Hue2.Red errors [3191] | ours member EhOpen.Hue2.Red
+enum/explicitOpen/moduleWithLiteral/nullary/0	fcs type EhOpen.Hue2 | ours entity EhOpen.Hue2
 enum/explicitOpen/moduleWithLiteral/nullary/1	fcs unrecorded | ours decline
-enum/explicitOpen/moduleWithLiteral/nullary/whole	fcs field EhOpen.Hue2.Red | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/none/applied/0	fcs type EhOpen.Hue0 errors [3191] | ours decline
+enum/explicitOpen/moduleWithLiteral/nullary/whole	fcs field EhOpen.Hue2.Red | ours member EhOpen.Hue2.Red
+enum/explicitOpen/none/applied/0	fcs type EhOpen.Hue0 errors [3191] | ours entity EhOpen.Hue0
 enum/explicitOpen/none/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/none/applied/binder	fcs binds | ours declines
 enum/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
-enum/explicitOpen/none/applied/whole	fcs field EhOpen.Hue0.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-enum/explicitOpen/none/nullary/0	fcs type EhOpen.Hue0 | ours decline
+enum/explicitOpen/none/applied/whole	fcs field EhOpen.Hue0.Red errors [3191] | ours member EhOpen.Hue0.Red
+enum/explicitOpen/none/nullary/0	fcs type EhOpen.Hue0 | ours entity EhOpen.Hue0
 enum/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
-enum/explicitOpen/none/nullary/whole	fcs field EhOpen.Hue0.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/none/nullary/whole	fcs field EhOpen.Hue0.Red | ours member EhOpen.Hue0.Red
 enum/explicitOpen/typeWith/applied/0	fcs project errors [725] | ours project
 enum/explicitOpen/typeWith/applied/1	fcs unrecorded | ours decline
 enum/explicitOpen/typeWith/applied/binder	fcs binds | ours interns
@@ -113,14 +113,14 @@ enum/root/none/applied/whole	fcs field EhRootHue.Warm errors [3191] | ours decli
 enum/root/none/nullary/0	fcs type EhRootHue | ours decline
 enum/root/none/nullary/1	fcs unrecorded | ours decline
 enum/root/none/nullary/whole	fcs field EhRootHue.Warm | ours decline case_pattern_head_occupied@root
-enumBcl/explicitOpen/none/applied/0	fcs type System.DayOfWeek errors [3191] | ours decline
+enumBcl/explicitOpen/none/applied/0	fcs type System.DayOfWeek errors [3191] | ours entity System.DayOfWeek
 enumBcl/explicitOpen/none/applied/1	fcs unrecorded | ours decline
 enumBcl/explicitOpen/none/applied/binder	fcs binds | ours declines
 enumBcl/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
-enumBcl/explicitOpen/none/applied/whole	fcs field System.DayOfWeek.Monday errors [3191] | ours decline case_pattern_head_occupied@explicit_open
-enumBcl/explicitOpen/none/nullary/0	fcs type System.DayOfWeek | ours decline
+enumBcl/explicitOpen/none/applied/whole	fcs field System.DayOfWeek.Monday errors [3191] | ours member System.DayOfWeek.Monday
+enumBcl/explicitOpen/none/nullary/0	fcs type System.DayOfWeek | ours entity System.DayOfWeek
 enumBcl/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
-enumBcl/explicitOpen/none/nullary/whole	fcs field System.DayOfWeek.Monday | ours decline case_pattern_head_occupied@explicit_open
+enumBcl/explicitOpen/none/nullary/whole	fcs field System.DayOfWeek.Monday | ours member System.DayOfWeek.Monday
 literal/enclosing/none/applied/0	fcs type EhEnc.Bounds errors [3191] | ours decline
 literal/enclosing/none/applied/1	fcs unrecorded | ours decline
 literal/enclosing/none/applied/binder	fcs binds | ours declines
