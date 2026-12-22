@@ -395,6 +395,39 @@ fn a_workload_set_with_a_trailing_comma_loads() {
     );
 }
 
+/// SDK 8.0.4xx's is the oldest resolver `workload_locator_diff` grades, so on
+/// an older host both locators decline, whatever the layout holds.
+#[test]
+fn a_host_older_than_sdk_8_0_400_declines() {
+    for (host, band, answered) in [
+        ("6.0.428", "6.0.400", false),
+        ("7.0.410", "7.0.400", false),
+        ("8.0.131", "8.0.100", false),
+        ("8.0.319", "8.0.300", false),
+        ("8.0.400", "8.0.400", true),
+        ("9.0.121", "9.0.100", true),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload"]);
+        let w = manifest(root, band, "w.workload", "1.0.0");
+        let expected = answered.then(|| SdkResolution::Roots(vec![w]));
+        assert_eq!(
+            resolve_targets(root, &version_dir, &no_user_env()).ok(),
+            expected,
+            "{host}"
+        );
+        let auto_import = resolve_workload_locator(
+            WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
+            root,
+            &version_dir,
+            &no_user_env(),
+            &Observer::new(),
+        );
+        assert_eq!(auto_import.is_ok(), answered, "{host}: {auto_import:?}");
+    }
+}
+
 /// An SDK older than 10.0.100 selects a workload set by rules of its own
 /// (#1015): SDK 8.0.4xx leaves the host band's unused unless the install state
 /// asks for them, where SDK 10 uses them. So on such a host whatever could

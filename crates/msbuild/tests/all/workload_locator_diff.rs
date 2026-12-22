@@ -74,6 +74,11 @@ const SDK11_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK11";
 /// release SDKs the corpus root holds too.
 const SDK8_ROOT_VAR: &str = "BORZOI_DOTNET_ROOT_SDK8";
 
+/// More SDK directories to grade, separated as `PATH` is: how one the devshell
+/// does not install (8.0.400 or later, as an older host declines) is graded by
+/// hand.
+const MORE_SDKS_VAR: &str = "BORZOI_WORKLOAD_SDKS";
+
 /// The SDK directories of the dotnet root `var` names that hold a workload
 /// resolver.
 fn sdks_of(var: &str) -> Vec<PathBuf> {
@@ -91,15 +96,18 @@ fn sdks_of(var: &str) -> Vec<PathBuf> {
 }
 
 /// Every SDK directory of the corpus root, and SDK 8, so every installed
-/// resolver is graded.
+/// resolver is graded; and those [`MORE_SDKS_VAR`] names.
 fn graded_sdks() -> Vec<PathBuf> {
     let mut sdks = sdks_of(SDK11_ROOT_VAR);
     let sdk8: Vec<PathBuf> = sdks_of(SDK8_ROOT_VAR)
         .into_iter()
-        .filter(|sdk| Era::of(sdk) == Era::Sdk8)
+        .filter(|sdk| Era::of(sdk).is_older())
         .collect();
     assert!(!sdk8.is_empty(), "{SDK8_ROOT_VAR} must hold an SDK 8");
     sdks.extend(sdk8);
+    if let Some(more) = std::env::var_os(MORE_SDKS_VAR) {
+        sdks.extend(std::env::split_paths(&more).filter(|sdk| !sdk.as_os_str().is_empty()));
+    }
     sdks.sort();
     assert!(
         sdks.iter().any(|sdk| sdk
@@ -115,9 +123,10 @@ fn graded_sdks() -> Vec<PathBuf> {
 /// since what we answer turns on whether the host is older than SDK 10.0.100.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Era {
-    /// SDK 8.0.4xx. Its provider selects a workload set, and orders some
-    /// prerelease manifest versions, otherwise than later ones do.
-    Sdk8,
+    /// An SDK older than 10.0.100, on hosts of its own band
+    /// (`{major}.0.{hundreds}00`). Its provider selects a workload set, and
+    /// orders some prerelease manifest versions, otherwise than later ones do.
+    Older { major: u64, hundreds: u64 },
     /// SDK 10.0.100 and later.
     Sdk10,
 }
@@ -125,19 +134,36 @@ enum Era {
 impl Era {
     fn of(sdk: &Path) -> Era {
         let version = sdk.file_name().and_then(|n| n.to_str()).unwrap();
-        if version.starts_with("8.") {
-            Era::Sdk8
-        } else {
-            Era::Sdk10
+        let number = |at: usize| -> u64 {
+            let field = version.split(['.', '-']).nth(at);
+            field.and_then(|f| f.parse().ok()).expect("an SDK version")
+        };
+        match number(0) {
+            major @ ..10 => Era::Older {
+                major,
+                hundreds: number(2) / 100,
+            },
+            _ => Era::Sdk10,
         }
     }
 
-    /// The host version of a sweep that fixes one.
-    fn host(self) -> &'static str {
+    fn is_older(self) -> bool {
+        self != Era::Sdk10
+    }
+
+    /// The major version, and the band in it, of the host a sweep that fixes
+    /// one asks about.
+    fn band(self) -> (u64, u64) {
         match self {
-            Era::Sdk8 => "8.0.400",
-            Era::Sdk10 => "10.0.100",
+            Era::Older { major, hundreds } => (major, hundreds),
+            Era::Sdk10 => (10, 1),
         }
+    }
+
+    /// The version of that host.
+    fn host(self) -> String {
+        let (major, hundreds) = self.band();
+        format!("{major}.0.{hundreds}00")
     }
 }
 
@@ -431,13 +457,13 @@ struct Host {
 
 fn gen_host(rng: &mut SplitMix64, era: Era) -> Host {
     let (major, hundreds) = match era {
-        Era::Sdk8 => (8, 4),
+        Era::Older { .. } => era.band(),
         Era::Sdk10 => (10 + rng.below(3) as u64, 1 + rng.below(3) as u64),
     };
     let minor = 0;
     let patch = hundreds * 100 + *rng.pick(&[0, 0, 1, 12]);
     let pre = match (era, rng.below(3)) {
-        (Era::Sdk8, _) | (_, 0) => None,
+        (Era::Older { .. }, _) | (_, 0) => None,
         (_, 1) => Some(("preview", 1 + rng.below(8) as u64)),
         _ => Some(("rc", 1 + rng.below(2) as u64)),
     };
@@ -508,12 +534,9 @@ struct Layout {
 impl Host {
     /// The host of version [`Era::host`].
     fn fixed(era: Era) -> Host {
-        let (major, hundreds) = match era {
-            Era::Sdk8 => (8, 4),
-            Era::Sdk10 => (10, 1),
-        };
+        let (major, hundreds) = era.band();
         Host {
-            version: era.host().to_owned(),
+            version: era.host(),
             major,
             minor: 0,
             hundreds,
@@ -834,9 +857,9 @@ fn sweep_locators(seed: u64, cases: usize) {
             cases * 2,
             hosts.len()
         );
-        // An SDK 8 host is never drawn as a prerelease ([`gen_host`]).
+        // An older host is never drawn as a prerelease ([`gen_host`]).
         let prerelease_floor = match Era::of(&sdk) {
-            Era::Sdk8 => 0,
+            Era::Older { .. } => 0,
             Era::Sdk10 => cases / 3,
         };
         assert!(
@@ -1447,7 +1470,7 @@ impl Commented {
 struct Planted {
     _dir: tempfile::TempDir,
     dotnet_root: PathBuf,
-    host: &'static str,
+    host: String,
     /// The locator whose answer the document decides: both read the
     /// `global.json`, and only the auto-import one a flat manifest.
     locator: &'static str,
@@ -1499,7 +1522,7 @@ impl Planted {
             global_json,
             process_architecture: None,
         };
-        committed(self.locator, &self.dotnet_root, self.host, &env)
+        committed(self.locator, &self.dotnet_root, &self.host, &env)
     }
 
     fn theirs(&self, oracle: &mut Oracle) -> Result<Vec<String>, String> {
@@ -1943,9 +1966,9 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
         let mut committed = 0;
         for (case, set) in sets.iter().enumerate() {
             let dotnet = root.join(format!("c{case}"));
-            let sdk_dir = dotnet.join("sdk").join(host);
+            let sdk_dir = dotnet.join("sdk").join(&host);
             std::fs::create_dir_all(&sdk_dir).unwrap();
-            let id_dir = dotnet.join("sdk-manifests").join(host).join("contoso.one");
+            let id_dir = dotnet.join("sdk-manifests").join(&host).join("contoso.one");
             for name in set {
                 write(
                     &id_dir.join(name).join("WorkloadManifest.json"),
@@ -1994,7 +2017,7 @@ fn the_highest_manifest_version_directory_is_the_resolver_s() {
                     .collect::<Vec<_>>()
             });
             let must = set.len() == 1
-                || test_support::workload_manifest_versions_are_told_apart(set, host);
+                || test_support::workload_manifest_versions_are_told_apart(set, &host);
             match (&ours, &theirs) {
                 (Some(ours), Some(theirs)) if ours == theirs => committed += 1,
                 (Some(ours), _) => failures.push(format!(
@@ -2047,44 +2070,43 @@ struct SetLayout {
 
 /// The versions a [`SetLayout`] is built from.
 struct SetVersions {
-    host: &'static str,
+    host: String,
     /// Set versions of the host's band, and one of another band, last.
-    sets: [&'static str; 4],
+    sets: [String; 4],
     /// The band directory of the last of `sets`.
-    other_band: &'static str,
+    other_band: String,
     /// A set version no layout holds.
-    missing: &'static str,
+    missing: String,
     /// A band below the host's, and a set entry naming a manifest in it.
-    older_band: &'static str,
-    in_older_band: &'static str,
+    older_band: String,
+    in_older_band: String,
 }
 
 impl SetVersions {
     fn of(era: Era) -> SetVersions {
-        match era {
-            Era::Sdk8 => SetVersions {
-                host: era.host(),
-                sets: ["8.0.400", "8.0.401", "8.0.400.1", "8.0.300"],
-                other_band: "8.0.300",
-                missing: "8.0.405",
-                older_band: "7.0.100",
-                in_older_band: "1.0.0/7.0.105",
-            },
-            Era::Sdk10 => SetVersions {
-                host: era.host(),
-                sets: ["10.0.100", "10.0.101", "10.0.100.1", "10.0.200"],
-                other_band: "10.0.200",
-                missing: "10.0.105",
-                older_band: "9.0.100",
-                in_older_band: "1.0.0/9.0.105",
-            },
+        let (major, hundreds) = era.band();
+        let older = major - 1;
+        let other_band = if hundreds == 1 { 2 } else { hundreds - 1 };
+        let other_band = format!("{major}.0.{other_band}00");
+        SetVersions {
+            host: era.host(),
+            sets: [
+                era.host(),
+                format!("{major}.0.{hundreds}01"),
+                format!("{major}.0.{hundreds}00.1"),
+                other_band.clone(),
+            ],
+            other_band,
+            missing: format!("{major}.0.{hundreds}05"),
+            older_band: format!("{older}.0.100"),
+            in_older_band: format!("1.0.0/{older}.0.105"),
         }
     }
 }
 
 fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayout {
     let versions = SetVersions::of(era);
-    let host = versions.host;
+    let host = versions.host.as_str();
     let dir = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(dir.path()).unwrap();
     let dotnet_root = root.join("dotnet");
@@ -2110,7 +2132,7 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
     }
     let older = dotnet_root
         .join("sdk-manifests")
-        .join(versions.older_band)
+        .join(&versions.older_band)
         .join("contoso.three/1.0.0");
     write(&older.join("WorkloadManifest.json"), MANIFEST_JSON);
     write(&older.join("WorkloadManifest.targets"), "<Project />");
@@ -2126,7 +2148,7 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
                 continue;
             }
             let value = match (id, rng.below(4)) {
-                ("contoso.three", _) => versions.in_older_band.to_owned(),
+                ("contoso.three", _) => versions.in_older_band.clone(),
                 (_, 0) => "9.9.9".to_owned(),
                 (_, n) => format!("{n}.0.0"),
             };
@@ -2147,7 +2169,7 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
             continue;
         }
         let band = if *version == versions.sets[3] {
-            versions.other_band
+            versions.other_band.as_str()
         } else {
             selecting = true;
             host
@@ -2163,7 +2185,7 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
             &body,
         );
         description.push_str(&format!("set {band}/{version}: {body}\n"));
-        set_versions.push(*version);
+        set_versions.push(version.as_str());
     }
     if rng.below(3) == 0 {
         let body = set_body(rng, &mut in_domain);
@@ -2176,7 +2198,7 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
     }
     let pick_version = |rng: &mut SplitMix64| -> String {
         match rng.below(4) {
-            0 => versions.missing.to_owned(),
+            0 => versions.missing.clone(),
             _ if !set_versions.is_empty() => (*rng.pick(&set_versions)).to_owned(),
             _ => host.to_owned(),
         }
@@ -2251,7 +2273,7 @@ fn gen_set_layout(rng: &mut SplitMix64, era: Era, architecture: &str) -> SetLayo
         description.push_str(&format!("global.json: {body}\n"));
         path
     });
-    if era == Era::Sdk8 && selecting {
+    if era.is_older() && selecting {
         in_domain = false;
     }
     SetLayout {
@@ -2375,9 +2397,9 @@ fn sweep_sets(seed: u64, cases: usize) {
             sdk.display(),
             cases * 2
         );
-        // Most layouts select something, which declines on an SDK 8 host.
+        // Most layouts select something, which declines on an older host.
         let floor = match era {
-            Era::Sdk8 => cases / 10,
+            Era::Older { .. } => cases / 10,
             Era::Sdk10 => cases / 2,
         };
         assert!(committed >= floor, "{}: {committed}", sdk.display());
@@ -2719,7 +2741,7 @@ fn sweep_packs(seed: u64, cases: usize) {
         // What the committed auto-import answers reached.
         let (mut found, mut aliased, mut user, mut repeated) = (0, 0, 0, 0);
         for case in 0..cases {
-            let layout = gen_pack_layout(&mut rng, host);
+            let layout = gen_pack_layout(&mut rng, &host);
             for locator in [
                 WORKLOAD_MANIFEST_TARGETS_LOCATOR,
                 WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
@@ -2730,7 +2752,7 @@ fn sweep_packs(seed: u64, cases: usize) {
                     global_json: Default::default(),
                     process_architecture: None,
                 };
-                let sdk_dir = layout.dotnet_root.join("sdk").join(host);
+                let sdk_dir = layout.dotnet_root.join("sdk").join(&host);
                 let ours = match resolve_workload_locator(
                     locator,
                     &layout.dotnet_root,
@@ -3106,7 +3128,7 @@ fn planted_sdk_packs_resolve_as_planted() {
             let dir = tempfile::TempDir::new().unwrap();
             let root = host_fs::canonicalize(dir.path()).unwrap();
             let dotnet_root = root.join("dotnet");
-            let sdk_dir = dotnet_root.join("sdk").join(host);
+            let sdk_dir = dotnet_root.join("sdk").join(&host);
             std::fs::create_dir_all(&sdk_dir).unwrap();
             write(&sdk_dir.join(RID_CHAIN), plant.chain);
             let known: Vec<&str> = plant.manifests.iter().map(|(id, _)| *id).collect();
@@ -3118,7 +3140,7 @@ fn planted_sdk_packs_resolve_as_planted() {
                 write(
                     &dotnet_root
                         .join("sdk-manifests")
-                        .join(host)
+                        .join(&host)
                         .join(id)
                         .join("1.0.0")
                         .join("WorkloadManifest.json"),
@@ -3134,7 +3156,7 @@ fn planted_sdk_packs_resolve_as_planted() {
                 write(
                     &dotnet_root
                         .join("metadata/workloads")
-                        .join(host)
+                        .join(&host)
                         .join("userlocal"),
                     "",
                 );

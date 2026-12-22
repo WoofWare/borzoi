@@ -72,7 +72,8 @@
 //! These are the rules of every provider from SDK 10.0.100 on. An older one
 //! selects workload sets and orders manifest versions by rules of its own
 //! (`predates_sdk_10`), so on an older host this answers only where neither
-//! difference can matter.
+//! difference can matter. One older than SDK 8.0.400 differs in more than
+//! that, and on such a host this declines.
 //!
 //! What still degrades with [`SdkResolveError::UnsupportedLayout`]
 //! rather than resolving: a workload set, install state or `global.json`
@@ -84,11 +85,11 @@
 //! user-local root (we cannot see what a real build would), a host
 //! SDK version or band directory name outside the spellings
 //! `SdkFeatureBand` (`feature_band.rs`) certifies, a host SDK version with
-//! build metadata, workload environment overrides, manifest version
-//! directories beside each other whose names `ManifestVersion` does not
-//! certify or cannot tell apart (the reference may throw comparing them, or
-//! pick by an order we cannot see), and any directory or
-//! known-list file that exists but cannot be enumerated/read (the
+//! build metadata or older than 8.0.400, workload environment overrides,
+//! manifest version directories beside each other whose names
+//! `ManifestVersion` does not certify or cannot tell apart (the reference may
+//! throw comparing them, or pick by an order we cannot see), and any directory
+//! or known-list file that exists but cannot be enumerated/read (the
 //! real provider throws there; an empty answer would be wrongly
 //! certified as exact), and any file the resolver reads (a known list,
 //! the runtime identifier chain, a flat manifest, or for the auto-import
@@ -434,8 +435,7 @@ fn runtime_identifier_chain(
 /// the first to follow the rules this module models in full. An older one
 /// selects workload sets otherwise (`workload_sets::select`) and orders some
 /// prerelease manifest versions otherwise
-/// ([`ManifestVersion::orders_alike_before_sdk_10`]). `workload_locator_diff`
-/// grades SDK 8.0.4xx's; no other older one is graded.
+/// ([`ManifestVersion::orders_alike_before_sdk_10`]).
 fn predates_sdk_10(band: &FeatureBand) -> bool {
     *band < FeatureBand::parse("10.0.100").expect("a release band parses")
 }
@@ -446,6 +446,12 @@ fn predates_sdk_10(band: &FeatureBand) -> bool {
 /// degrades, and so does one with build metadata: `WorkloadResolver.Create`
 /// hands the raw version to `WorkloadFileBasedInstall.IsUserLocal`, whose
 /// `System.Version` parse of `10.0.100+abc` throws.
+///
+/// So does a host older than SDK 8.0.400, whose resolver is the oldest
+/// `workload_locator_diff` grades. An older one loads every manifest for
+/// either locator, keeps more prerelease bands apart, and passes over a
+/// version directory whose name is no release version, none of which this
+/// module does.
 fn host_feature_band(sdk_version_dir: &Path) -> Result<FeatureBand, SdkResolveError> {
     let name = sdk_version_dir
         .file_name()
@@ -456,11 +462,17 @@ fn host_feature_band(sdk_version_dir: &Path) -> Result<FeatureBand, SdkResolveEr
             "host SDK version with build metadata: {name}"
         )));
     }
-    FeatureBand::parse(name).ok_or_else(|| {
+    let band = FeatureBand::parse(name).ok_or_else(|| {
         unsupported(format!(
             "host SDK directory is not a version whose feature band we certify: {name}"
         ))
-    })
+    })?;
+    if band < FeatureBand::parse("8.0.400").expect("a release band parses") {
+        return Err(unsupported(format!(
+            "SDK {name} is older than 8.0.400, the oldest SDK whose workload resolution we model"
+        )));
+    }
+    Ok(band)
 }
 
 /// The feature band [`resolve_workload_locator`] takes a host SDK version
@@ -644,8 +656,8 @@ fn workload_roots(
         // which architecture that is declines on an install-state file
         // under any, and under the older arch-less location too. So does
         // every host older than SDK 10.0.100, whose provider applies what it
-        // says by other rules, and looks for it elsewhere: under the dotnet
-        // root alone before 9.0, and in the arch-less location before 8.0.4xx.
+        // says by other rules, and before 9.0 looks for it under the dotnet
+        // root alone.
         if env.process_architecture.is_some() && !predates_sdk_10(band) {
             continue;
         }

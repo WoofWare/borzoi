@@ -167,12 +167,12 @@ fn baseline_band() -> FeatureBand {
 ///
 /// SDK 8.0.4xx and 9.0 use the host band's sets only where the install state's
 /// `useWorkloadSets` is `true` (from SDK 10 they are used unless it is
-/// `false`), and ignore `global.json`'s `workloads-update-mode`; an earlier
-/// SDK uses them whenever there is one. Before 9.0 a set in the host band's
-/// directory counts whatever band its version spells. So this declines on any
-/// set directory in the host band and on a `global.json` that pins a version;
-/// `super::workload_roots` has declined on any install state. The baseline
-/// sets are then loaded and never used, but each must load.
+/// `false`), and ignore `global.json`'s `workloads-update-mode`. Before 9.0 a
+/// set in the host band's directory counts whatever band its version spells.
+/// So this declines on any set directory in the host band and on a
+/// `global.json` that pins a version; `super::workload_roots` has declined on
+/// any install state. The baseline sets are then loaded and never used, but
+/// each must load.
 fn nothing_to_select(
     band: &FeatureBand,
     roots: &WorkloadRoots,
