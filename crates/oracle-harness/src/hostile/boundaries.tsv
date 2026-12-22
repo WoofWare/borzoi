@@ -419,6 +419,7 @@ crates/sema/tests/all/open_trace_path.rs	not-applicable	a closed table of the fo
 crates/sema/tests/all/overload_corpus_diff.rs	pending	3
 crates/sema/tests/all/project_half_matrix.rs	pending	3
 crates/sema/tests/all/record_label_gen_diff.rs	pending	3
+crates/sema/tests/all/record_label_use_grid.rs	not-applicable	a closed table of record field labels in construction, copy-and-update, patterns, type- and module-qualified and nested labels and named union-case fields, crossed with where the record type is known (annotations, a typed expression, an explicit constructor, an argument, if and match branches), where the record is declared (same file, an earlier file's namespace, opened and unopened modules, a signatured module), RequireQualifiedAccess, a private representation, a spread and ill-typed uses, each held to FCS; every name is the table's own fixed spelling, so no value is drawn from a hostile alphabet
 crates/sema/tests/all/referenced_oracle.rs	draws	referenced_change=change
 crates/sema/tests/all/reopened_namespace_grid.rs	pending	3
 crates/sema/tests/all/resolve_case_pattern_gen_diff.rs	pending	3
