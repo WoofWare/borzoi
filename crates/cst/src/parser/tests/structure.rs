@@ -5139,8 +5139,9 @@ fn union_case_attr_without_leading_bar_errors_losslessly() {
 
 /// Phase 10.7 — a standalone `[<assembly: …>]` (not attached to a carrier) parses
 /// into a `ModuleDecl::Attributes` whose `attributes()` yields the lists; the
-/// following declaration parses separately. Bare-at-EOF likewise yields an
-/// `Attributes` decl with no error on our side.
+/// following declaration parses separately. Bare at EOF it still yields an
+/// `Attributes` decl, with an error, as FCS's `attributes recover` does
+/// (FS3158, #648).
 #[test]
 fn standalone_attributes_facade() {
     use crate::syntax::{AstNode, AttributesDecl, ImplFile, ModuleDecl};
@@ -5165,11 +5166,16 @@ fn standalone_attributes_facade() {
     );
     assert_lossless(source, &multi);
 
-    // Bare at EOF — one Attributes decl, parsed without error on our side.
+    // Bare at EOF — one Attributes decl, and an error at the end of the file.
     let eof = "[<assembly: Foo>]\n";
     let eof_parse = parse(eof);
-    assert!(
-        eof_parse.errors.is_empty(),
+    assert_eq!(
+        eof_parse
+            .errors
+            .iter()
+            .map(|e| e.span.clone())
+            .collect::<Vec<_>>(),
+        vec![eof.len()..eof.len()],
         "EOF errors: {:?}",
         eof_parse.errors
     );
@@ -8474,15 +8480,25 @@ IMPL_FILE@0..35
 /// (`module A = begin [<assembly: Foo>] end`) recovers to an `ATTRIBUTES_DECL`
 /// — the `begin`-delimited `end` is the end-of-scope sentinel for the
 /// standalone-attributes branch, exactly like an ordinary body's `OBLOCKEND`.
-/// FCS produces the same `NestedModule > [Attributes]` shape (while also
-/// reporting a recovery diagnostic we don't model). Without the
-/// `begin_delimited` end-of-scope check this fell to the deferred-error arm and
-/// left bare `ATTRIBUTE_LIST` siblings instead.
+/// FCS produces the same `NestedModule > [Attributes]` shape, and reports
+/// the attribute list's missing declaration (#648); so do we, at the `end`.
+/// Without the `begin_delimited` end-of-scope check this fell to the
+/// deferred-error arm and left bare `ATTRIBUTE_LIST` siblings instead.
 #[test]
 fn module_begin_end_trailing_attributes_recover() {
     let src = "module A = begin\n    [<assembly: Foo>]\nend\n";
     let parse = parse(src);
-    assert!(parse.errors.is_empty(), "errors: {:?}", parse.errors);
+    let end = src.find("end").unwrap();
+    assert_eq!(
+        parse
+            .errors
+            .iter()
+            .map(|e| e.span.clone())
+            .collect::<Vec<_>>(),
+        vec![end..end + 3],
+        "errors: {:?}",
+        parse.errors
+    );
     let module = parse
         .root
         .descendants()
@@ -8741,4 +8757,37 @@ fn mixed_enum_operator_case_diagnostic_spans_name() {
         "anchors on the operator name"
     );
     assert_lossless(source, &parse);
+}
+
+/// An attribute list at the end of a nested module's body, its declaration
+/// dedented out of the body, is an error (#648 (B)): FCS's `attributes
+/// recover` reports "Incomplete structured construct". The `Attributes`
+/// decl stays in `M`, and `let y` is the file's next declaration.
+#[test]
+fn attributes_at_the_end_of_a_nested_body_are_an_error() {
+    use crate::syntax::{AstNode, ImplFile, ModuleDecl};
+    let src = "module M =\n    let x = 1\n    [<Obsolete>]\nlet y = 2\n";
+    let parse = parse(src);
+    assert_eq!(parse.errors.len(), 1, "errors: {:?}", parse.errors);
+    let decls: Vec<ModuleDecl> = ImplFile::cast(parse.root.clone())
+        .and_then(|f| f.modules().next())
+        .expect("a MODULE_OR_NAMESPACE")
+        .decls()
+        .collect();
+    let [ModuleDecl::NestedModule(m), ModuleDecl::Let(_)] = decls.as_slice() else {
+        panic!(
+            "expected `module M` then `let y`:\n{}",
+            debug_tree(&parse.root)
+        );
+    };
+    let inner: Vec<ModuleDecl> = m.decls().collect();
+    assert!(
+        matches!(
+            inner.as_slice(),
+            [ModuleDecl::Let(_), ModuleDecl::Attributes(_)]
+        ),
+        "expected `let x` then the attributes in `M`:\n{}",
+        debug_tree(&parse.root)
+    );
+    assert_lossless(src, &parse);
 }

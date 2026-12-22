@@ -3676,11 +3676,11 @@ fn diff_ast_standalone_attributes_arg() {
 }
 
 /// Phase 10.7 — a standalone attribute at EOF (no following declaration). FCS
-/// emits the `Attributes` decl (with a parse error, elided by the normaliser);
-/// our shape matches and we parse it without error.
+/// emits the `Attributes` decl with a parse error (FS3158), and so do we
+/// (#648 (B)).
 #[test]
 fn diff_ast_standalone_attributes_eof() {
-    assert_asts_match_fcs_rejects_ours_accepts("[<assembly: Foo>]\n");
+    assert_asts_match_allow_errors("[<assembly: Foo>]\n");
 }
 
 /// Phase 10.7 — the following expression on the *same line*
@@ -3694,10 +3694,11 @@ fn diff_ast_standalone_attributes_same_line_expr() {
 /// Phase 10.7 — a standalone attribute at the *end of a nested module body*,
 /// followed by a sibling `module B`: the attr belongs to `A` (an `Attributes`
 /// decl), not the outer `module B`. The end-of-scope `OBLOCKEND` must be treated
-/// like EOF rather than letting the raw lookahead cross into `module B`.
+/// like EOF rather than letting the raw lookahead cross into `module B`. Both
+/// parsers report the attribute list's missing declaration (#648 (B)).
 #[test]
 fn diff_ast_standalone_attributes_end_of_nested_body() {
-    assert_asts_match_fcs_rejects_ours_accepts(
+    assert_asts_match_allow_errors(
         "module A =\n    [<assembly: Foo>]\nmodule B =\n    let x = 1\n",
     );
 }
@@ -3705,12 +3706,22 @@ fn diff_ast_standalone_attributes_end_of_nested_body() {
 /// Phase 10.7 — adjacent attribute lists must not fold across a scope close: a
 /// `[<A>]` at the end of nested `module A` followed by a `[<B>]` in the enclosing
 /// scope yields A's `Attributes([A])` *and* an outer `Attributes([B])` (not one
-/// folded run). Guards `parse_attribute_lists` stopping at `OBLOCKEND`.
+/// folded run). Guards `parse_attribute_lists` stopping at `OBLOCKEND`. Both
+/// parsers report `[<assembly: A>]`'s missing declaration (#648 (B)).
 #[test]
 fn diff_ast_standalone_attributes_no_cross_scope_fold() {
-    assert_asts_match_fcs_rejects_ours_accepts(
-        "module A =\n    [<assembly: A>]\n[<assembly: B>]\nignore 0\n",
-    );
+    assert_asts_match_allow_errors("module A =\n    [<assembly: A>]\n[<assembly: B>]\nignore 0\n");
+}
+
+/// #648 (B), the issue's shapes: an attribute list followed by the end of a
+/// nested body whose next declaration is dedented out of it, by the end of
+/// the file after a declaration, and by a verbose body's `end`. FCS's
+/// `attributes recover` keeps the `Attributes` decl and reports; so do we.
+#[test]
+fn diff_ast_standalone_attributes_end_of_scope_both_reject() {
+    assert_asts_match_allow_errors("module M =\n    let x = 1\n    [<Obsolete>]\nlet y = 2\n");
+    assert_asts_match_allow_errors("let x = 1\n[<Obsolete>]\n");
+    assert_asts_match_allow_errors("module A = begin\n    [<assembly: Foo>]\nend\n");
 }
 
 // ---- Phase 10.7d (nested module-header attributes): SynComponentInfo ----
