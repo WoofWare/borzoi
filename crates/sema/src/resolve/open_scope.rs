@@ -35,7 +35,7 @@ pub(super) struct OpenScope {
     /// file's explicit `open` decls (an `open` is in scope for the decls after
     /// it).
     ///
-    /// Name resolution walks these through [`Resolver::open_reading_prefixes`]
+    /// Name resolution walks these through [`Resolver::contributors_in_order`]
     /// **latest-open-first** and, within an open, in the group's priority order:
     /// the latest `open` with a *complete* reading of the name wins (F# is
     /// latest-open-wins, not ambiguity — `open Demo; open Demo.Sub; Calc` is
@@ -277,7 +277,7 @@ impl InternedPrefix {
 }
 
 /// A borrowed prefix and its id: what the walks over the open state's
-/// readings ([`Resolver::assembly_prefixes_by_priority`]) yield.
+/// readings ([`Resolver::contributors_in_order`]) yield.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PrefixRef<'a> {
     pub(super) id: PathId,
