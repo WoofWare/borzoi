@@ -97,6 +97,43 @@ pub fn parse_fsproj_with_imports(
     }
 }
 
+/// The verdict a probe's read of one list gives, as a verdict manifest spells
+/// it: `not exact`; or `exact, no list` where the walk captured none; or
+/// `exact, N rows` and, after a colon, each row's marks in order, separated
+/// by ` | `: the names it marks unknown, `incomplete` where its metadata may
+/// hold names it does not list, and `unspelt` where the walk does not claim
+/// its escaped spelling, or `clean` for none of these.
+pub fn list_verdict(read: &borzoi_msbuild::test_support::ItemRead) -> String {
+    if !read.exact {
+        return "not exact".to_owned();
+    }
+    let Some(rows) = read.items.as_deref() else {
+        return "exact, no list".to_owned();
+    };
+    let mut out = format!("exact, {} rows", rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        let mut unknown: Vec<&str> = row.uncertain_metadata.iter().map(String::as_str).collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+        let mut marks = Vec::new();
+        if !unknown.is_empty() {
+            marks.push(format!("unknown {}", unknown.join(" ")));
+        }
+        if !row.metadata_complete {
+            marks.push("incomplete".to_owned());
+        }
+        if row.escaped_identity.is_none() {
+            marks.push("unspelt".to_owned());
+        }
+        if marks.is_empty() {
+            marks.push("clean".to_owned());
+        }
+        out.push_str(if i == 0 { ": " } else { " | " });
+        out.push_str(&marks.join(", "));
+    }
+    out
+}
+
 /// Root of the F# corpus the differential tests walk, taken from the
 /// `BORZOI_CORPUS` environment variable.
 ///
@@ -768,6 +805,60 @@ impl Oracle {
                         escaped,
                         metadata,
                     }
+                })
+                .collect(),
+        )
+    }
+
+    /// [`Self::items_meta`] in the evaluation a design-time host loads (the
+    /// op's `designTime`), which evaluates every item group's items whatever
+    /// its gate, and so may reject what a build accepts.
+    pub fn items_meta_design_time(
+        &mut self,
+        xml: &str,
+        path: &Path,
+        item_type: &str,
+        metadata: &[&str],
+    ) -> Option<Vec<(String, HashMap<String, String>)>> {
+        let resp = self.request(&serde_json::json!({
+            "op": "itemsMeta",
+            "xml": xml,
+            "path": path.to_string_lossy().into_owned(),
+            "itemType": item_type,
+            "metadata": metadata,
+            "designTime": true,
+        }));
+        if resp["ok"].as_bool() != Some(true) {
+            return None;
+        }
+        Some(
+            resp["items"]
+                .as_array()
+                .expect("oracle ok response carries an items array")
+                .iter()
+                .map(|item| {
+                    // Only the design-time evaluation leaves it out, so this
+                    // shows the oracle took the flag.
+                    assert!(
+                        item["escaped"].is_null(),
+                        "a design-time item reports an escaped spelling: {item}"
+                    );
+                    let identity = item["identity"]
+                        .as_str()
+                        .expect("each item carries a string identity")
+                        .to_string();
+                    let metadata = item["metadata"]
+                        .as_object()
+                        .expect("each item carries a metadata object")
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                k.clone(),
+                                v.as_str().expect("metadata value is a string").to_string(),
+                            )
+                        })
+                        .collect();
+                    (identity, metadata)
                 })
                 .collect(),
         )
