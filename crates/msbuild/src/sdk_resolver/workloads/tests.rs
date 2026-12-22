@@ -323,6 +323,12 @@ fn a_streamed_document_that_may_fill_the_reader_s_buffer_declines() {
         format!(r#"{{{}"version": "1.0.0"}}"#, " ".repeat(5000)),
         format!(r#"/*{long}*/{{"version": "1.0.0"}}"#),
         format!("/*{long}"),
+        // Unfinished, so the reader asks for more past the end of its buffer.
+        format!(r#"{{"version": "1.0.0",{}"#, " ".repeat(5000)),
+        // A `//` comment ends at the lone `\r` for the reader, which then meets
+        // one long block comment, and not for a reader that goes on to the line
+        // feed, which meets short tokens.
+        format!("{{//\r/*\n{}*/\"version\": \"1.0.0\"}}", "[]".repeat(2600)),
     ];
     for text in &manifests {
         let tmp = TempDir::new().unwrap();

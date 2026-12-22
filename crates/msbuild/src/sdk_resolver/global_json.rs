@@ -347,10 +347,12 @@ pub(super) fn parse_strict_json(text: &str, trailing_commas: bool) -> Option<Jso
 const MAX_STREAMED_SPAN: usize = 1024;
 
 /// Whether the workload resolver's stream reader gets to the end of `text`, or
-/// to where it throws, for certain. A document with an unterminated comment is
-/// `false`, since one may fill the buffer.
+/// to where it throws, for certain. `false` where a comment is unterminated,
+/// since one may fill the buffer, and where one stands beside a lone `\r`,
+/// which ends a `//` comment there and not here, so that what follows is read as
+/// another comment there and as tokens here.
 pub(super) fn spans_fit_the_stream(text: &str) -> bool {
-    strip_comments(text).is_ok_and(|stripped| stripped.longest_span <= MAX_STREAMED_SPAN)
+    strip_comments(text).is_ok_and(|stripped| stripped.fits_the_stream(text))
 }
 
 /// A `global.json` as the workload resolver's `Utf8JsonStreamReader` reads it,
@@ -359,9 +361,7 @@ pub(super) fn spans_fit_the_stream(text: &str) -> bool {
 /// [`strip_jsonc_comments`] is more lenient than that reader, so a document is
 /// `None` too where the two may differ:
 ///
-/// - more than [`MAX_STREAMED_SPAN`] bytes pass without a token's end;
-/// - it holds a comment, and a lone `\r`, which ends a `//` comment there and
-///   not here;
+/// - [`spans_fit_the_stream`] refuses it;
 /// - it holds a comment, and a U+2028 or U+2029, which that reader throws on
 ///   in a `//` comment;
 /// - a comment stands between a property's name and its `:`, where that reader
@@ -370,20 +370,14 @@ pub(super) fn spans_fit_the_stream(text: &str) -> bool {
 /// `workload_locator_diff` puts comments at every place in a `global.json`, and
 /// documents of many buffers with spans up to the bound, to each SDK's resolver.
 fn parse_streamed_json(text: &str) -> Option<JsonValue> {
-    let Stripped {
-        text: stripped,
-        comments,
-        comment_before_colon,
-        longest_span,
-    } = strip_comments(text).ok()?;
-    let lone_cr = || text.replace("\r\n", "\n").contains('\r');
-    if longest_span > MAX_STREAMED_SPAN
-        || comment_before_colon
-        || (comments && (text.contains(['\u{2028}', '\u{2029}']) || lone_cr()))
+    let stripped = strip_comments(text).ok()?;
+    if !stripped.fits_the_stream(text)
+        || stripped.comment_before_colon
+        || (stripped.comments && text.contains(['\u{2028}', '\u{2029}']))
     {
         return None;
     }
-    parse_strict_json(&stripped, true)
+    parse_strict_json(&stripped.text, true)
 }
 
 /// What MSBuild's workload manifest provider reads of a `global.json`
@@ -1292,9 +1286,17 @@ struct Stripped {
     /// Whether nothing but whitespace stood between some comment and a `:`.
     comment_before_colon: bool,
     /// The most bytes from the end of one token (or the start) to the end of
-    /// the next. A token is a string, a bracket or brace, or a run of other
+    /// the next (or of the document). A token is a string, a bracket or brace, or a run of other
     /// bytes (a number, a literal); whitespace, comments, `:` and `,` end none.
     longest_span: usize,
+}
+
+impl Stripped {
+    /// [`spans_fit_the_stream`], of the document `text` this was made from.
+    fn fits_the_stream(&self, text: &str) -> bool {
+        let lone_cr = || text.replace("\r\n", "\n").contains('\r');
+        self.longest_span <= MAX_STREAMED_SPAN && !(self.comments && lone_cr())
+    }
 }
 
 /// [`strip_jsonc_comments`], in one pass.
@@ -1384,6 +1386,9 @@ fn strip_comments(input: &str) -> Result<Stripped, GlobalJsonError> {
                 }
             }
         }
+    }
+    if !in_run {
+        longest_span = longest_span.max(bytes.len() - last_end);
     }
     Ok(Stripped {
         // Safe: we only ever copy whole input bytes or omit ASCII ranges.
