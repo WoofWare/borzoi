@@ -15,17 +15,35 @@
 //! uses, `Equals(T, IEqualityComparer)`, so a walk of such a text's typed
 //! tree never ends (#1589).
 //!
+//! Nor does it finish for a use of a member of a second class: a static
+//! member or a constructor, no extension, dispatch slot or slot's
+//! implementation, stated to compile as an instance method
+//! (`CompilationRepresentation(Instance)`, which wins over `Static` where
+//! both are stated). `takesInstanceArg` takes such a member to take an
+//! object, and the same rewriting follows, whatever its parameters; a call
+//! of one with no parameter, and a base constructor under `inherit`, end the
+//! oracle's process instead (#1713). A constructor takes an object only
+//! where it is not called plainly (under `inherit`, as an object
+//! expression's base, from another constructor), so a text that only calls
+//! one plainly is refused though FCS converts it.
+//!
 //! `check-currencies` therefore refuses, before it reads any body, a text
-//! that *declares* a member of the class
-//! (`membersCompiledStaticWithAGroupOfTwo` in `tools/fcs-dump`), with an
-//! error that names the members; and it answers every other text of the
-//! table here. The table holds that claim, cell by cell:
+//! that *declares* a member of either class
+//! (`membersCompiledStaticWithAGroupOfTwo` and `membersStaticStatedInstance`
+//! in `tools/fcs-dump`), with an error of the class's own wording
+//! ([`Class`]) that names the members; and it answers every other text of
+//! the table here. The table holds that claim, cell by cell:
 //!
 //! * the union table: the attribute or not, by how equality and comparison
 //!   are provided, by the shape of the cases;
-//! * the member table: a member by its host type, the compiled form it is
-//!   given, its parameters, and how the text uses it;
-//! * a list of texts that are neither.
+//! * the member table: an instance or static member by its host type (a
+//!   union with a null case or without, a record, a struct record, a class),
+//!   the compiled form it is given, its parameters, and how the text uses it;
+//! * a list of texts that are neither: among them a self-call, an intrinsic
+//!   augmentation, both forms stated at once, constructors stated in either
+//!   form and used every way, a module's function stated in either form, and
+//!   extension members stated `Instance`, the last two and constructors
+//!   stated `Static` answered.
 //!
 //! What each cell must get is derived from how its text is built
 //! ([`Expected`]), and the oracle reads FCS's symbols of the text, so the two
@@ -47,14 +65,16 @@
 //! member is how the cell is built, and is not checked: the walk that would
 //! show it does not return.
 //!
-//! Outside the claim, each a text `check-currencies` does not refuse and gives
-//! no answer, so that no cell here is one:
-//!
-//! * a text that *uses* a member of the class declared elsewhere, as
-//!   `(Some 1).Equals(Some 2, comparer)` uses FSharp.Core's (#1703);
-//! * a text that declares and uses a member of another class FCS cannot
-//!   convert a use of, a static member stated to compile as an instance
-//!   method (`CompilationRepresentation(Instance)`) (#1713).
+//! Outside the claim, a text `check-currencies` does not refuse and gives no
+//! answer, so that no cell here is one: a text that *uses* a member of either
+//! class declared elsewhere, as `(Some 1).Equals(Some 2, comparer)` uses
+//! FSharp.Core's (#1703). The oracle's other kinds that walk a typed tree
+//! refuse neither class (#1704). A text that quotes a use of a static member
+//! of the second class (`<@ T.M(1) @>`), or uses one in a
+//! `[<ReflectedDefinition>]` body, gets no answer either, and is refused by
+//! nothing here: FCS translates a quotation, and such a body, while it checks
+//! the text, with the same rewriting, so the oracle's process ends inside the
+//! check, before the declarations the refusal reads are reached.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -77,6 +97,8 @@ enum Expected {
     Rejected(BTreeSet<i64>),
     /// The refusal.
     Refused {
+        /// Which of the oracle's two refusals.
+        class: Class,
         /// The documentation signature of each member of the class the text
         /// declares, in the order FCS's implementation file holds them: the
         /// compiler's own before the text's.
@@ -96,29 +118,60 @@ enum Outcome {
     Refused(String),
 }
 
-/// The words of the oracle's refusal before the members it names.
-const REFUSAL: &str = "check-currencies: the text declares a member FCS cannot convert a use of \
-                       (an instance member that compiles as a static method and has two or more \
-                       parameters in one group), so its typed tree is not read: ";
+/// A class of member FCS cannot convert a use of, which `check-currencies`
+/// refuses a text for declaring.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Class {
+    /// An instance member, no extension, that compiles as a static method
+    /// and has two or more parameters in one group
+    /// (`membersCompiledStaticWithAGroupOfTwo`).
+    StaticWithAGroupOfTwo,
+    /// A static member or a constructor, no extension, stated to compile as
+    /// an instance method (`membersStaticStatedInstance`).
+    StaticStatedInstance,
+}
+
+impl Class {
+    /// The words of the oracle's refusal before the members it names.
+    fn refusal(self) -> &'static str {
+        match self {
+            Class::StaticWithAGroupOfTwo => {
+                "check-currencies: the text declares a member FCS cannot convert a use of \
+                 (an instance member that compiles as a static method and has two or more \
+                 parameters in one group), so its typed tree is not read: "
+            }
+            Class::StaticStatedInstance => {
+                "check-currencies: the text declares a member FCS cannot convert a use of \
+                 (a static member or a constructor stated to compile as an instance method), so \
+                 its typed tree is not read: "
+            }
+        }
+    }
+}
 
 impl Expected {
     fn rejected(codes: &[i64]) -> Expected {
         Expected::Rejected(codes.iter().copied().collect())
     }
 
-    /// The refusal for `members`, of a text some body of which uses one.
+    /// The refusal for `members` of the class of an instance member with a
+    /// group of two, of a text some body of which uses one.
     fn refused(members: &[&str]) -> Expected {
-        Expected::Refused {
-            members: members.iter().map(|member| (*member).to_owned()).collect(),
-            converts: false,
-        }
+        Expected::refused_as(Class::StaticWithAGroupOfTwo, members, false)
     }
 
-    /// The refusal for `members`, of a text no body of which uses one.
+    /// The refusal for `members` of the class of an instance member with a
+    /// group of two, of a text no body of which uses one.
     fn refused_though_convertible(members: &[&str]) -> Expected {
+        Expected::refused_as(Class::StaticWithAGroupOfTwo, members, true)
+    }
+
+    /// The refusal for `members` of `class`.
+    fn refused_as(class: Class, members: &[&str], converts: bool) -> Expected {
         Expected::Refused {
+            class,
             members: members.iter().map(|member| (*member).to_owned()).collect(),
-            converts: true,
+            converts,
         }
     }
 
@@ -128,8 +181,8 @@ impl Expected {
         match self {
             Expected::Clean => Outcome::Clean,
             Expected::Rejected(codes) => Outcome::Rejected(codes.clone()),
-            Expected::Refused { members, .. } => {
-                Outcome::Refused(format!("{REFUSAL}{}", members.join(", ")))
+            Expected::Refused { class, members, .. } => {
+                Outcome::Refused(format!("{}{}", class.refusal(), members.join(", ")))
             }
         }
     }
@@ -376,36 +429,57 @@ fn union_cells() -> Vec<Cell> {
 }
 
 /// A type a member is declared on. None has an equality the compiler makes,
-/// so the member under test is the only one of the class it could declare.
+/// so the member under test is the only one of either class it could declare.
 struct Host {
     name: &'static str,
+    /// The type's declaration, its members to follow at an indent of four.
     declaration: &'static str,
     /// An expression of the type.
     value: &'static str,
     /// Whether the type is a union with a null case, whose instance members
     /// compile as static methods unless stated otherwise.
     null_case: bool,
+    /// Whether the type is a struct, so that [`Host::value`] is no place a
+    /// setter can write to (FS0257).
+    is_struct: bool,
 }
 
-const HOSTS: [Host; 3] = [
+const HOSTS: [Host; 5] = [
     Host {
         name: "a union with a null case",
         declaration: "[<CompilationRepresentation(CompilationRepresentationFlags.UseNullAsTrueValue)>]\n\
                       [<NoEquality; NoComparison>]\ntype T =\n    | A\n    | B of string\n",
         value: "(B \"x\")",
         null_case: true,
+        is_struct: false,
     },
     Host {
         name: "a union",
         declaration: "[<NoEquality; NoComparison>]\ntype T =\n    | A\n    | B of string\n",
         value: "(B \"x\")",
         null_case: false,
+        is_struct: false,
     },
     Host {
         name: "a record",
         declaration: "[<NoEquality; NoComparison>]\ntype T =\n    { F: int }\n",
         value: "{ F = 1 }",
         null_case: false,
+        is_struct: false,
+    },
+    Host {
+        name: "a struct record",
+        declaration: "[<Struct; NoEquality; NoComparison>]\ntype T =\n    { F: int }\n",
+        value: "{ F = 1 }",
+        null_case: false,
+        is_struct: true,
+    },
+    Host {
+        name: "a class",
+        declaration: "type T() =\n",
+        value: "(T())",
+        null_case: false,
+        is_struct: false,
     },
 ];
 
@@ -429,100 +503,180 @@ impl Form {
     }
 }
 
+/// Whether a [`Member`] is an instance or a static member, and its
+/// documentation signature where a form would put it in a refused class.
+#[derive(Clone, Copy, Debug)]
+enum Receiver {
+    /// An instance member, with its documentation signature if one of its
+    /// parameter groups has two or more parameters.
+    Instance { wide: Option<&'static str> },
+    /// A static member, with its documentation signature.
+    Static { signature: &'static str },
+}
+
 /// A member of a [`Host`].
 struct Member {
     name: &'static str,
     declaration: &'static str,
-    /// A use that calls it, `{r}` standing for the receiver.
+    /// A use that calls it, `{r}` standing for a value of the host.
     call: &'static str,
-    /// Its documentation signature, if one of its parameter groups has two
-    /// or more parameters.
-    wide: Option<&'static str>,
-    is_instance: bool,
+    receiver: Receiver,
+    /// Whether [`Member::call`] writes to the value it is called on.
+    writes: bool,
     /// Whether it is a method named `M`, which a text can also take as a
     /// function and name in `nameof`.
     is_method: bool,
 }
 
-const MEMBERS: [Member; 10] = [
+const MEMBERS: [Member; 16] = [
     Member {
         name: "no parameter",
         declaration: "member this.M() = 1",
         call: "{r}.M()",
-        wide: None,
-        is_instance: true,
+        receiver: Receiver::Instance { wide: None },
+        writes: false,
         is_method: false,
     },
     Member {
         name: "one parameter",
         declaration: "member this.M(x: int) = x",
         call: "{r}.M(1)",
-        wide: None,
-        is_instance: true,
+        receiver: Receiver::Instance { wide: None },
+        writes: false,
         is_method: true,
     },
     Member {
         name: "two parameters",
         declaration: "member this.M(x: int, y: int) = x + y",
         call: "{r}.M(1, 2)",
-        wide: Some("M:Checked.T.M(System.Int32,System.Int32)"),
-        is_instance: true,
+        receiver: Receiver::Instance {
+            wide: Some("M:Checked.T.M(System.Int32,System.Int32)"),
+        },
+        writes: false,
         is_method: true,
     },
     Member {
         name: "three parameters",
         declaration: "member this.M(x: int, y: int, z: int) = x + y + z",
         call: "{r}.M(1, 2, 3)",
-        wide: Some("M:Checked.T.M(System.Int32,System.Int32,System.Int32)"),
-        is_instance: true,
+        receiver: Receiver::Instance {
+            wide: Some("M:Checked.T.M(System.Int32,System.Int32,System.Int32)"),
+        },
+        writes: false,
         is_method: false,
     },
     Member {
         name: "two groups of one parameter",
         declaration: "member this.M (x: int) (y: int) = x + y",
         call: "{r}.M 1 2",
-        wide: None,
-        is_instance: true,
+        receiver: Receiver::Instance { wide: None },
+        writes: false,
         is_method: true,
     },
     Member {
         name: "one parameter that is a pair",
         declaration: "member this.M(p: int * int) = fst p",
         call: "{r}.M((1, 2))",
-        wide: None,
-        is_instance: true,
+        receiver: Receiver::Instance { wide: None },
+        writes: false,
         is_method: false,
     },
     Member {
         name: "a property",
         declaration: "member this.P = 1",
         call: "{r}.P",
-        wide: None,
-        is_instance: true,
+        receiver: Receiver::Instance { wide: None },
+        writes: false,
         is_method: false,
     },
     Member {
         name: "an indexer of two",
         declaration: "member this.Item with get (i: int, j: int) = i + j",
         call: "{r}.[1, 2]",
-        wide: Some("P:Checked.T.Item(System.Int32,System.Int32)"),
-        is_instance: true,
+        receiver: Receiver::Instance {
+            wide: Some("P:Checked.T.Item(System.Int32,System.Int32)"),
+        },
+        writes: false,
         is_method: false,
     },
     Member {
         name: "an indexer's setter",
         declaration: "member this.Item with set (i: int) (v: int) = ignore (i + v)",
         call: "{r}.[1] <- 2",
-        wide: Some("P:Checked.T.Item(System.Int32,System.Int32)"),
-        is_instance: true,
+        receiver: Receiver::Instance {
+            wide: Some("P:Checked.T.Item(System.Int32,System.Int32)"),
+        },
+        writes: true,
         is_method: false,
+    },
+    Member {
+        name: "a static member of no parameter",
+        declaration: "static member M() = 1",
+        call: "T.M()",
+        receiver: Receiver::Static {
+            signature: "M:Checked.T.M",
+        },
+        writes: false,
+        is_method: false,
+    },
+    Member {
+        name: "a static member of one parameter",
+        declaration: "static member M(x: int) = x",
+        call: "T.M(1)",
+        receiver: Receiver::Static {
+            signature: "M:Checked.T.M(System.Int32)",
+        },
+        writes: false,
+        is_method: true,
     },
     Member {
         name: "a static member of two parameters",
         declaration: "static member M(x: int, y: int) = x + y",
         call: "T.M(1, 2)",
-        wide: None,
-        is_instance: false,
+        receiver: Receiver::Static {
+            signature: "M:Checked.T.M(System.Int32,System.Int32)",
+        },
+        writes: false,
+        is_method: true,
+    },
+    Member {
+        name: "a static member of two groups of one parameter",
+        declaration: "static member M (x: int) (y: int) = x + y",
+        call: "T.M 1 2",
+        receiver: Receiver::Static {
+            signature: "M:Checked.T.M(System.Int32,System.Int32)",
+        },
+        writes: false,
+        is_method: true,
+    },
+    Member {
+        name: "a static property",
+        declaration: "static member P = 1",
+        call: "T.P",
+        receiver: Receiver::Static {
+            signature: "P:Checked.T.P",
+        },
+        writes: false,
+        is_method: false,
+    },
+    Member {
+        name: "a static property's setter",
+        declaration: "static member P with set (v: int) = ignore v",
+        call: "T.P <- 2",
+        receiver: Receiver::Static {
+            signature: "P:Checked.T.P(System.Int32)",
+        },
+        writes: false,
+        is_method: false,
+    },
+    Member {
+        name: "an operator",
+        declaration: "static member (+) (a: T, b: T) = a",
+        call: "{r} + {r}",
+        receiver: Receiver::Static {
+            signature: "M:Checked.T.op_Addition(Checked.T,Checked.T)",
+        },
+        writes: false,
         is_method: false,
     },
 ];
@@ -550,49 +704,68 @@ impl Use {
     }
 }
 
-/// The member table: every host, form and instance member, by each use the
-/// member has, and the static member with no form stated.
-///
-/// The static member by each stated form is an axis the table does not hold:
-/// a static member stated `Instance` is of another class FCS cannot convert a
-/// use of, which the oracle does not refuse and gives no answer for (#1713),
-/// and a cell that waits out its bound pins nothing.
+/// What a member's cell must get, by where the member sits and how it is used.
+fn member_expected(host: &Host, form: Form, member: &Member, used: Use) -> Expected {
+    if host.is_struct && member.writes && used == Use::Called {
+        return Expected::rejected(&[257]);
+    }
+    match member.receiver {
+        Receiver::Instance { wide } => {
+            let compiles_static = match form {
+                Form::Unstated => host.null_case,
+                Form::Static => true,
+                Form::Instance => false,
+            };
+            match wide {
+                Some(signature) if compiles_static && used.is_in_a_body() => {
+                    Expected::refused(&[signature])
+                }
+                Some(signature) if compiles_static => {
+                    Expected::refused_though_convertible(&[signature])
+                }
+                _ => Expected::Clean,
+            }
+        }
+        Receiver::Static { signature } => match form {
+            Form::Instance => Expected::refused_as(
+                Class::StaticStatedInstance,
+                &[signature],
+                !used.is_in_a_body(),
+            ),
+            Form::Unstated | Form::Static => Expected::Clean,
+        },
+    }
+}
+
+/// The member table: every host, form and member, by each use the member
+/// has.
 fn member_cells() -> Vec<Cell> {
     let mut cells = Vec::new();
     for host in &HOSTS {
         for form in Form::ALL {
             for member in &MEMBERS {
-                if !member.is_instance && form != Form::Unstated {
-                    continue;
-                }
                 let uses: &[Use] = if member.is_method {
                     &[Use::Unused, Use::Called, Use::FirstClass, Use::NameOf]
                 } else {
                     &[Use::Unused, Use::Called]
                 };
+                let owner = match member.receiver {
+                    Receiver::Instance { .. } => host.value,
+                    Receiver::Static { .. } => "T",
+                };
                 for &used in uses {
-                    let compiles_static = member.is_instance
-                        && match form {
-                            Form::Unstated => host.null_case,
-                            Form::Static => true,
-                            Form::Instance => false,
-                        };
-                    let expected = match member.wide {
-                        Some(signature) if compiles_static && used.is_in_a_body() => {
-                            Expected::refused(&[signature])
-                        }
-                        Some(signature) if compiles_static => {
-                            Expected::refused_though_convertible(&[signature])
-                        }
-                        _ => Expected::Clean,
-                    };
                     let use_text = match used {
                         Use::Unused => String::new(),
                         Use::Called => {
                             format!("let r = {}\n", member.call.replace("{r}", host.value))
                         }
-                        Use::FirstClass => format!("let f = {}.M\n", host.value),
-                        Use::NameOf => "let n = nameof (Unchecked.defaultof<T>.M)\n".to_owned(),
+                        Use::FirstClass => format!("let f = {owner}.M\n"),
+                        Use::NameOf => match member.receiver {
+                            Receiver::Instance { .. } => {
+                                "let n = nameof (Unchecked.defaultof<T>.M)\n".to_owned()
+                            }
+                            Receiver::Static { .. } => "let n = nameof T.M\n".to_owned(),
+                        },
                     };
                     cells.push(Cell {
                         name: format!(
@@ -607,7 +780,7 @@ fn member_cells() -> Vec<Cell> {
                             if form == Form::Unstated { "" } else { "    " },
                             member.declaration
                         ),
-                        expected,
+                        expected: member_expected(host, form, member, used),
                     });
                 }
             }
@@ -821,6 +994,153 @@ fn other_cells() -> Vec<Cell> {
             Expected::Clean,
         ),
         file(
+            "a static member stated Instance that calls itself",
+            format!(
+                "type T() =\n    {INSTANCE_FORM}    \
+                 static member M(x: int, y: int) : int = if x = 0 then y else T.M(0, x)\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &[M2], false),
+        ),
+        file(
+            "a static member stated Instance in an intrinsic augmentation, called",
+            format!(
+                "[<NoEquality; NoComparison>]\ntype T =\n    | A\n    | B of string\n\
+                 type T with\n    {INSTANCE_FORM}    static member M(x: int, y: int) = x + y\n\
+                 let r = T.M(1, 2)\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &[M2], false),
+        ),
+        file(
+            "a static member stated Instance in an intrinsic augmentation, unused",
+            format!(
+                "[<NoEquality; NoComparison>]\ntype T =\n    | A\n    | B of string\n\
+                 type T with\n    {INSTANCE_FORM}    static member M(x: int, y: int) = x + y\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &[M2], true),
+        ),
+        file(
+            "a static member stated both Static and Instance, called",
+            "type T() =\n    \
+             [<CompilationRepresentation(CompilationRepresentationFlags.Static ||| CompilationRepresentationFlags.Instance)>]\n    \
+             static member M(x: int, y: int) = x + y\nlet r = T.M(1, 2)\n"
+                .to_owned(),
+            Expected::refused_as(Class::StaticStatedInstance, &[M2], false),
+        ),
+        file(
+            "a static member stated Instance in a nested module",
+            format!(
+                "module Outer =\n    type T() =\n        {INSTANCE_FORM}        \
+                 static member M(x: int) = x\n    let r = T.M(1)\n"
+            ),
+            Expected::refused_as(
+                Class::StaticStatedInstance,
+                &["M:Checked.Outer.T.M(System.Int32)"],
+                false,
+            ),
+        ),
+        file(
+            "a static member stated Instance beside an instance member compiled static with a group of two",
+            format!(
+                "type T() =\n    {INSTANCE_FORM}    static member M(x: int) = x\n    \
+                 {STATIC_FORM}    member this.N(x: int, y: int) = x + y\n"
+            ),
+            Expected::refused_though_convertible(&["M:Checked.T.N(System.Int32,System.Int32)"]),
+        ),
+        file(
+            "a constructor stated Instance, inherited from",
+            format!(
+                "type T(x: int) =\n    {INSTANCE_FORM}    new() = T(1)\n    member this.X = x\n\
+                 type U() =\n    inherit T()\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &["M:Checked.T.#ctor"], false),
+        ),
+        file(
+            "a constructor stated Instance, called by another",
+            format!(
+                "type T(x: int) =\n    {INSTANCE_FORM}    new(x: int, y: int) = T(x + y)\n    \
+                 new() = T(1, 2)\n    member this.X = x\n"
+            ),
+            Expected::refused_as(
+                Class::StaticStatedInstance,
+                &["M:Checked.T.#ctor(System.Int32,System.Int32)"],
+                false,
+            ),
+        ),
+        file(
+            "a constructor stated Instance, an object expression's base",
+            format!(
+                "type T(x: int) =\n    {INSTANCE_FORM}    new() = T(1)\n    member this.X = x\n\
+                 let o = {{ new T() with override this.ToString() = \"t\" }}\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &["M:Checked.T.#ctor"], false),
+        ),
+        file(
+            "a primary constructor stated Instance, inherited from",
+            "type T [<CompilationRepresentation(CompilationRepresentationFlags.Instance)>] (x: int) =\n    \
+             member this.X = x\n\
+             type U() =\n    inherit T(1)\n"
+                .to_owned(),
+            Expected::refused_as(
+                Class::StaticStatedInstance,
+                &["M:Checked.T.#ctor(System.Int32)"],
+                false,
+            ),
+        ),
+        file(
+            "a constructor stated Instance, called",
+            format!(
+                "type T(x: int) =\n    {INSTANCE_FORM}    new() = T(1)\n    member this.X = x\n\
+                 let r = T().X\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &["M:Checked.T.#ctor"], true),
+        ),
+        file(
+            "a constructor stated Instance, called in a quotation",
+            format!(
+                "type T(x: int) =\n    {INSTANCE_FORM}    new() = T(1)\n    member this.X = x\n\
+                 let q = <@ T() @>\n"
+            ),
+            Expected::refused_as(Class::StaticStatedInstance, &["M:Checked.T.#ctor"], true),
+        ),
+        file(
+            "a constructor stated Static, inherited from and called by another",
+            format!(
+                "type T(x: int) =\n    {STATIC_FORM}    new(x: int, y: int) = T(x + y)\n    \
+                 new() = T(1, 2)\n    member this.X = x\n\
+                 type U() =\n    inherit T(1, 2)\n"
+            ),
+            Expected::Clean,
+        ),
+        file(
+            "a constructor stated Static, called",
+            format!(
+                "type T(x: int) =\n    {STATIC_FORM}    new() = T(1)\n    member this.X = x\n\
+                 let r = T().X\n"
+            ),
+            Expected::Clean,
+        ),
+        file(
+            "an extension static member stated Instance, called",
+            format!(
+                "{HOST}module E =\n    type T with\n        {INSTANCE_FORM}        \
+                 static member X(x: int, y: int) = x + y\nopen E\nlet r = T.X(1, 2)\n"
+            ),
+            Expected::Clean,
+        ),
+        file(
+            "an extension instance member stated Instance, called",
+            format!(
+                "{HOST}module E =\n    type T with\n        {INSTANCE_FORM}        \
+                 member this.X(x: int, y: int) = x + y\nopen E\nlet r = (B \"x\").X(1, 2)\n"
+            ),
+            Expected::Clean,
+        ),
+        file(
+            "a module's function stated Instance, called",
+            format!("{INSTANCE_FORM}let f (x: int) (y: int) = x + y\nlet r = f 1 2\n"),
+            Expected::Clean,
+        ),
+        file(
             "another assembly's compiler-made equality that is no member of the class, called",
             format!(
                 "let r = (ValueSome 1).Equals(ValueSome 2, {COMPARER})\nlet s = [ 1 ].Equals([ 2 ], {COMPARER})\n"
@@ -830,11 +1150,15 @@ fn other_cells() -> Vec<Cell> {
     ]
 }
 
-/// How many cells are refused though FCS converts their text whole: a member
-/// of the class that is declared and unused in each form that compiles
-/// static (four host and form pairs by four members), one named only in
-/// `nameof` (the four pairs), and four of [`other_cells`].
-const CONVERTIBLE_AND_REFUSED: usize = 24;
+/// How many cells are refused though FCS converts their text whole: an
+/// instance member of the first class that is declared and unused in each
+/// form that compiles static (six host and form pairs by four members), one
+/// named only in `nameof` (the six pairs); a static member stated `Instance`
+/// that is declared and unused (five hosts by seven members), one named only
+/// in `nameof` (five hosts by three methods); and eight of [`other_cells`],
+/// two of them a constructor stated `Instance` that is only called plainly,
+/// the second in a quotation.
+const CONVERTIBLE_AND_REFUSED: usize = 88;
 
 /// How long one request of the table may take: a quarter of the run's child
 /// bound, 30 s unless `BORZOI_CHILD_TIMEOUT_SECS` says otherwise. A text is
