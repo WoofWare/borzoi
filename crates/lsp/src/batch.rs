@@ -83,14 +83,15 @@ use std::sync::Arc;
 
 use lsp_server::{Message, Notification, Request, RequestId, Response};
 use lsp_types::notification::{
-    Cancel, DidChangeTextDocument, DidCloseTextDocument, DidOpenTextDocument, Exit,
-    Notification as NotificationTrait,
+    Cancel, DidChangeTextDocument, DidChangeWatchedFiles, DidCloseTextDocument,
+    DidOpenTextDocument, Exit, Notification as NotificationTrait,
 };
 use lsp_types::request::{
     Completion, DocumentDiagnosticRequest, DocumentSymbolRequest, HoverRequest, References,
     Request as RequestTrait, SemanticTokensFullRequest, Shutdown, WorkspaceSymbolRequest,
 };
 use lsp_types::{CancelParams, NumberOrString, Uri};
+use serde::Deserialize as _;
 use serde_json::Value;
 
 use crate::vfs::DocumentKey;
@@ -231,14 +232,7 @@ impl Incoming {
 fn read_notification(notification: Notification) -> Incoming {
     match notification.method.as_str() {
         Exit::METHOD => Incoming::Exit,
-        Cancel::METHOD => Incoming::Cancel(
-            serde_json::from_value::<CancelParams>(notification.params)
-                .ok()
-                .map(|params| match params.id {
-                    NumberOrString::Number(n) => RequestId::from(n),
-                    NumberOrString::String(s) => RequestId::from(s),
-                }),
-        ),
+        Cancel::METHOD => Incoming::Cancel(cancelled_id(&notification.params)),
         DidOpenTextDocument::METHOD => {
             match notification.extract::<<DidOpenTextDocument as NotificationTrait>::Params>(
                 DidOpenTextDocument::METHOD,
@@ -276,6 +270,52 @@ fn read_notification(notification: Notification) -> Incoming {
             }
         }
         _ => Incoming::Notification(notification),
+    }
+}
+
+/// The request a `$/cancelRequest`'s parameters name, or `None` when they do
+/// not parse.
+fn cancelled_id(params: &Value) -> Option<RequestId> {
+    CancelParams::deserialize(params)
+        .ok()
+        .map(|params| match params.id {
+            NumberOrString::Number(n) => RequestId::from(n),
+            NumberOrString::String(s) => RequestId::from(s),
+        })
+}
+
+/// What a notification's arrival means to a request running when it arrives
+/// ([`crate::inbox`]): whether the loop, once it handles it, may read or
+/// change anything the run read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Arrival {
+    /// A text sync, a watch event or `exit`: the run stops for it. These are
+    /// every notification [`read_notification`] parses into something the
+    /// loop applies, and the one `handle_other_notification` acts on.
+    Stops,
+    /// `$/cancelRequest` naming this request: the run stops if it answers
+    /// it.
+    Cancels(RequestId),
+    /// Any other notification, and a cancellation whose parameters do not
+    /// parse: the loop changes nothing for it.
+    Nothing,
+}
+
+/// [`Arrival`] of `notification`, by its method alone, but for the id a
+/// cancellation names. A text sync whose parameters the loop will not apply
+/// still stops a run: deciding that would parse every document.
+pub(crate) fn arrival(notification: &Notification) -> Arrival {
+    match notification.method.as_str() {
+        DidOpenTextDocument::METHOD
+        | DidChangeTextDocument::METHOD
+        | DidCloseTextDocument::METHOD
+        | DidChangeWatchedFiles::METHOD
+        | Exit::METHOD => Arrival::Stops,
+        Cancel::METHOD => match cancelled_id(&notification.params) {
+            Some(id) => Arrival::Cancels(id),
+            None => Arrival::Nothing,
+        },
+        _ => Arrival::Nothing,
     }
 }
 

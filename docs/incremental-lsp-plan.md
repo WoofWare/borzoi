@@ -3970,8 +3970,9 @@ the stop:
 - Every request read before `exit` is answered exactly once. Only the loop
   sends a request's answer, after a run that was not superseded or as a
   refusal; an abandoned run sends nothing.
-- A request is answered with a result only if no notification was counted
-  between the moment the loop read the counter for its run and its last
+- A request is answered with a result only if no notification that stops a
+  run was counted, and no cancellation of a request the run answers was
+  logged, between the moment the loop read them for its run and its last
   checkpoint, which follows the handler. Every notification counted before
   that read was planned before the run began, and is applied before it. So
   no answer carries a result computed against a text when the server had
@@ -4088,7 +4089,12 @@ The oracle, as built:
   interleaving of up to three notifications with one request, by an explorer
   that replays a prefix of choices: one answer, computed after every
   notification counted before its last checkpoint; every notification
-  applied once, in order; some schedules stop the run and some do not. Its
+  applied once, in order; some schedules stop the run and some do not. It
+  now draws four kinds (a text sync, an ignored notification, a
+  cancellation of the running request and one of another): every sequence
+  of up to two and some of three, a run stopping only for a text sync or its
+  own cancellation published since its step read, and an answer only with
+  no such cancellation published before its last checkpoint (#743). Its
   first version passed both orders it exists for (a count before the push,
   the counter read after the channel): it performed the push and the count
   itself rather than as `send` describes them, and had no point after the
@@ -4099,8 +4105,9 @@ The oracle, as built:
 - `incremental_state_machine::a_session_whose_requests_stop_agrees_with_a_fresh_one`:
   the cases of `warm_session_agrees_with_a_fresh_one`, with the long-lived
   session's requests stopping at up to sixteen checkpoints drawn from a hash
-  of the case (a notification the server ignores, sent from a subscriber
-  before the checkpoint reads the count). Every answer and everything the
+  of the case (a `didChange` with no content change, which stops a run and
+  applies nothing, sent from a subscriber before the checkpoint reads the
+  count). Every answer and everything the
   client displays equals fresh sessions'. The default run stops 63 runs.
 - `dispatch_coalescing::a_coalesced_batch_agrees_with_its_messages_one_at_a_time`,
   Stage 8's property, with a third delivery: a prefix handed over, and the
@@ -4319,10 +4326,10 @@ left is what Stage 9 alone left: the re-evaluation before the edit is sent
   thread, and a message is in the inbox, and a notification counted, when
   its send returns; the baseline's harness writes to Stage 8's connection,
   which its loop reads directly.
-- **Every notification stops a running request**, not only a text sync: the
-  input thread cannot know what the request reads, and a cancellation of
-  the running request should stop it too. A notification that changes
-  nothing the request read costs the rest of a unit.
+- **Every notification the loop applies stops a running request**, not only
+  a text sync: the input thread cannot know what the request reads. A
+  cancellation stops it when it names the request or one its run answers
+  (#743); a notification the loop applies as nothing stops nothing.
 - **A re-run waits behind the requests that arrived while it ran**, a change
   to Stage 8's plan.
 - **The loop's input thread moved into `run_with_fetcher`** from `main`
@@ -4351,8 +4358,17 @@ left is what Stage 9 alone left: the re-evaluation before the edit is sent
   `borzoi-msbuild`, held to `same_as_reference`).
 - A client whose notifications never pause starves its requests, now also
   mid-request: each stops at its next checkpoint.
-- A notification that cannot change what a request read (a cancellation of
-  another request, `didSave`) stops it all the same.
+- A notification that cannot change what a request read does not stop it
+  (#743): the input thread counts only the notifications the loop
+  applies (text syncs, watch events, `exit`, by method), and logs each
+  `$/cancelRequest`'s id, which stops a run only when it names the request
+  or one the run answers too (`inbox::Watch::for_requests`). The exhaustive
+  interleaving test draws text syncs, ignored notifications and both kinds
+  of cancellation, and holds that a run stops only for one published since
+  its step read; `dispatch_coalescing::a_notification_that_changes_nothing_does_not_stop_a_running_request`
+  holds the loop to it. The cost moves: a cancellation of a request still
+  waiting, or of a `workspace/diagnostic` sweep in flight, is now planned
+  only once the running request finishes.
 - A `workspace/diagnostic` sweep in flight is not stopped (as in Stage 8):
   a message waits for at most one of its steps, the largest of which is one
   evaluation. Putting that evaluation under the checkpoints would bound it
