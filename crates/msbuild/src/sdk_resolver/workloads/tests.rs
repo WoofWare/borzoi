@@ -385,6 +385,83 @@ fn a_set_of_an_ungraded_band_declines() {
     }
 }
 
+/// SDK 8.0.1xx takes the highest set in its band's directory whatever band the
+/// set's version spells, and the installers of every SDK 8 drop their baseline
+/// set there: beside SDK 8.0.425, SDK 8.0.134 uses 8.0.425's, over the newer
+/// manifests of its own. So a band whose resolver is not graded declines where
+/// its `workloadsets` directory exists at all.
+#[test]
+fn another_band_s_set_beside_an_ungraded_host_declines() {
+    let tmp = TempDir::new().unwrap();
+    let root = tmp.path();
+    let version_dir = host_sdk(root, "8.0.134", &["w.workload"]);
+    manifest(root, "8.0.100", "w.workload", "8.0.31");
+    let newest = manifest(root, "8.0.100", "w.workload", "8.0.34");
+    let bare = resolve_targets(root, &version_dir, &no_user_env()).unwrap();
+    assert_eq!(bare, SdkResolution::Roots(vec![newest]));
+    write_set(
+        root,
+        "8.0.100",
+        "8.0.425-baseline.26421.9",
+        &[(
+            "baseline.workloadset.json",
+            r#"{"w.workload": "8.0.31/8.0.100",}"#,
+        )],
+    );
+    assert!(resolve_targets(root, &version_dir, &no_user_env()).is_err());
+}
+
+/// A set directory holding no set file is no set to SDK 8.0.407 and later, and
+/// throws in SDKs 8.0.400 to 8.0.406 and 9.0.100. The bands whose providers
+/// choose as SDK 10's does read it as no set; the rest decline.
+#[test]
+fn an_empty_set_directory_declines_outside_the_modelled_bands() {
+    for (host, band, answers) in [
+        ("8.0.404", "8.0.400", false),
+        ("9.0.100", "9.0.100", false),
+        ("10.0.401", "10.0.400", true),
+    ] {
+        for set_band in [band, "8.0.100"] {
+            let tmp = TempDir::new().unwrap();
+            let root = tmp.path();
+            let version_dir = host_sdk(root, host, &["w.workload"]);
+            manifest(root, band, "w.workload", "1.0.0");
+            write_set(root, set_band, host, &[]);
+            assert_eq!(
+                resolve_targets(root, &version_dir, &no_user_env()).is_ok(),
+                answers,
+                "{host} beside an empty set of {set_band}"
+            );
+        }
+    }
+}
+
+/// The default moved within a major's previews too (SDK 10's first needed an
+/// opt-in), so a prerelease host is of an ungraded band.
+#[test]
+fn a_set_of_a_prerelease_host_s_band_declines() {
+    for (host, band) in [
+        ("11.0.100-rc.1.26425.128", "11.0.100-rc.1"),
+        ("10.0.100-preview.1.25120.13", "10.0.100-preview.1"),
+    ] {
+        let tmp = TempDir::new().unwrap();
+        let root = tmp.path();
+        let version_dir = host_sdk(root, host, &["w.workload"]);
+        manifest(root, band, "w.workload", "1.0.0");
+        assert!(resolve_targets(root, &version_dir, &no_user_env()).is_ok());
+        write_set(
+            root,
+            band,
+            band,
+            &[("s.workloadset.json", r#"{"w.workload": "1.0.0"}"#)],
+        );
+        assert!(
+            resolve_targets(root, &version_dir, &no_user_env()).is_err(),
+            "{host}"
+        );
+    }
+}
+
 /// Sets in a band that is neither the host's nor the baseline's are never
 /// read without a pin, however malformed.
 #[test]

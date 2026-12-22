@@ -18,12 +18,16 @@
 //!    `global.json`'s `workloads-update-mode` or the install state's
 //!    `useWorkloadSets` opts out.
 //!
-//! That is the rule of SDKs 10 and 11. Others differ, between the bands of one
-//! major too: SDK 8.0.300 takes the highest set of its band, and SDK 8.0.400
-//! only where the install state opts in. So for them we answer only where
-//! nothing says to use a set: no `global.json` setting and no install state.
-//! Band 8.0.400 then selects none, whatever sets are there. For a band whose
-//! resolver we do not grade, a set of that band declines too.
+//! That is the rule of the release bands of SDKs 10 and 11. Others differ,
+//! between the bands of one major and between the builds of one band: SDK
+//! 8.0.300 takes the highest set of its band's directory, whatever band the
+//! set's version spells, and SDK 8.0.400 only where the install state opts in;
+//! a set directory holding no set file is no set to SDK 8.0.407 and throws in
+//! 8.0.406; SDK 10's first preview needed an opt-in. So for them we answer only
+//! where nothing could be selected: no `global.json` setting, no install state
+//! and no empty set directory, and, for any band but 8.0.400, no `workloadsets`
+//! directory of the host's band at all. Band 8.0.400 then selects none,
+//! whatever sets are there.
 //!
 //! A version named by the first two is looked up among the host band's
 //! sets, then among the sets of the band the version spells, then among the
@@ -91,25 +95,27 @@ pub(super) struct Selection {
 type Sets = Vec<(String, Vec<SetEntry>)>;
 
 /// How an SDK's provider selects a workload set nothing names.
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum DefaultSelection {
     /// The highest set of the host band, unless something opts out.
     Highest,
     /// None, unless something opts in.
     OptIn,
-    /// No resolver of this band is graded.
-    Ungraded,
+    /// By a rule we do not model.
+    Unmodelled,
 }
 
 impl DefaultSelection {
-    /// By the host band, each row held to that SDK's resolver by
-    /// `workload_locator_diff`.
+    /// By the host band. `workload_locator_diff` grades 8.0.400, 10.0.100,
+    /// 10.0.400 and, by its prerelease, 11.0.100. The bands of SDK 10 between
+    /// those two rest on their providers' source, which is one or the other's.
     fn of(band: &FeatureBand) -> DefaultSelection {
-        if matches!(band.major(), 10 | 11) {
+        if band.is_release() && matches!(band.major(), 10 | 11) {
             DefaultSelection::Highest
         } else if *band == FeatureBand::parse("8.0.400").expect("a band") {
             DefaultSelection::OptIn
         } else {
-            DefaultSelection::Ungraded
+            DefaultSelection::Unmodelled
         }
     }
 }
@@ -125,12 +131,13 @@ pub(super) fn select(
     architecture: Option<ProcessArchitecture>,
     observer: &Observer,
 ) -> Result<Selection, SdkResolveError> {
-    let host_sets = load_sets(band, roots, observer)?;
+    let default_selection = DefaultSelection::of(band);
+    let modelled = default_selection == DefaultSelection::Highest;
+    let host_sets = load_sets(band, roots, modelled, observer)?;
     let baseline_band =
         FeatureBand::parse(BASELINE_WORKLOAD_SET_BAND).expect("the baseline band parses");
-    let baseline_sets = load_sets(&baseline_band, roots, observer)?;
-    let default_selection = DefaultSelection::of(band);
-    if !matches!(default_selection, DefaultSelection::Highest) {
+    let baseline_sets = load_sets(&baseline_band, roots, modelled, observer)?;
+    if !modelled {
         // Where `architecture` is `None` the caller has checked that no root
         // holds an install state.
         let install_state = architecture.is_some_and(|architecture| {
@@ -138,10 +145,11 @@ pub(super) fn select(
                 dotnet_io::file_exists(observer, &install_state_path(root, band, architecture))
             })
         });
-        if *global_json != GlobalJsonWorkloads::Silent
-            || install_state
-            || (matches!(default_selection, DefaultSelection::Ungraded) && !host_sets.is_empty())
-        {
+        let sets_of_the_band = default_selection == DefaultSelection::Unmodelled
+            && roots
+                .all()
+                .any(|root| observed::exists(observer, &sets_root(root, band)));
+        if *global_json != GlobalJsonWorkloads::Silent || install_state || sets_of_the_band {
             return Err(unsupported(format!(
                 "how the SDKs of band {band} select a workload set is not modelled"
             )));
@@ -231,7 +239,7 @@ fn find_set(
         return Ok(found);
     }
     if version_band != *band
-        && let Some(found) = lookup(&load_sets(&version_band, roots, observer)?)
+        && let Some(found) = lookup(&load_sets(&version_band, roots, true, observer)?)
     {
         return Ok(found);
     }
@@ -297,6 +305,13 @@ fn set_version_band(version: &str) -> Option<FeatureBand> {
     }
 }
 
+/// Where the sets of `band` under `root` live.
+fn sets_root(root: &Path, band: &FeatureBand) -> PathBuf {
+    root.join("sdk-manifests")
+        .join(band.to_string())
+        .join("workloadsets")
+}
+
 /// `GetAvailableWorkloadSets(band)`: every loadable set under
 /// `{root}/sdk-manifests/{band}/workloadsets` of each manifest root, the
 /// dotnet root's first and the user-local root's over them by version.
@@ -306,24 +321,31 @@ fn set_version_band(version: &str) -> Option<FeatureBand> {
 /// could take on some host (its name ends `.workloadset.json` in any
 /// casing) must be one it takes on every host, a regular file, and a JSON
 /// object of plain entries, no id repeated in any casing within the set.
+///
+/// Where `empty_is_none` is false, a set directory holding no set file declines:
+/// some providers throw on one.
 fn load_sets(
     band: &FeatureBand,
     roots: &WorkloadRoots,
+    empty_is_none: bool,
     observer: &Observer,
 ) -> Result<Sets, SdkResolveError> {
     let manifest_roots: Vec<&Path> = roots.manifest_roots().collect();
     let mut sets: Sets = Vec::new();
     for root in manifest_roots.into_iter().rev() {
-        let sets_root = root
-            .join("sdk-manifests")
-            .join(band.to_string())
-            .join("workloadsets");
+        let sets_root = sets_root(root, band);
         if !observed::is_dir(observer, &sets_root) {
             continue;
         }
         for set_dir in read_dir_or_degrade(&sets_root, observer)? {
             let (Some(entries), case_variant) = load_set(&set_dir.path, band, observer)? else {
-                continue;
+                if empty_is_none {
+                    continue;
+                }
+                return Err(unsupported(format!(
+                    "a workload set directory holding no set, which some SDKs refuse: {}",
+                    set_dir.path.display()
+                )));
             };
             let Some(version) = set_dir.name.to_str().map(str::to_owned) else {
                 return Err(unsupported(format!(

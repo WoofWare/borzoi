@@ -1955,10 +1955,11 @@ struct SetLayout {
     description: String,
 }
 
-/// The host of a [`SetLayout`], in the band the graded resolver is built for
-/// (for a prerelease, its release band): which set a provider selects by
-/// default moved between bands (#1015), and a real provider only ever meets a
-/// host of its own version.
+/// The host of a [`SetLayout`], in the feature band of the graded resolver's
+/// SDK: which set a provider selects by default moved between bands (#1015),
+/// and a real provider only ever meets a host of its own version. A prerelease
+/// SDK's resolver is given the release band it precedes, so it stands in for
+/// that release's; a prerelease band's own sets decline.
 struct SetHost {
     /// The host version, which is its own band's name.
     version: String,
@@ -2110,6 +2111,37 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
             &body,
         );
         description.push_str(&format!("stock set {}: {body}\n", host.stock_baseline));
+    }
+    if rng.below(4) == 0 {
+        // A set in the host band's folder whose version is of another band,
+        // which one provider passes over and another counts.
+        let body = set_body(rng, &mut in_domain);
+        let version = format!("{}.1", host.next_band);
+        write(
+            &dotnet_root
+                .join("sdk-manifests")
+                .join(&host.version)
+                .join("workloadsets")
+                .join(&version)
+                .join("x.workloadset.json"),
+            &body,
+        );
+        description.push_str(&format!("set {}/{version}: {body}\n", host.version));
+    }
+    if rng.below(6) == 0 {
+        // A set directory holding no set file, which some SDKs of a band we do
+        // not model throw on.
+        let band = *rng.pick(&[host.version.as_str(), "8.0.100"]);
+        std::fs::create_dir_all(
+            dotnet_root
+                .join("sdk-manifests")
+                .join(band)
+                .join("workloadsets")
+                .join(format!("{}.7", host.version)),
+        )
+        .unwrap();
+        in_domain &= host.selection_modelled;
+        description.push_str(&format!("empty set directory in {band}\n"));
     }
     let pick_version = |rng: &mut SplitMix64| -> String {
         match rng.below(4) {

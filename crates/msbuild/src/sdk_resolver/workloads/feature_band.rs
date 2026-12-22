@@ -144,6 +144,11 @@ impl FeatureBand {
         self.major
     }
 
+    /// Whether this is a release's band, not a prerelease's own.
+    pub(crate) fn is_release(&self) -> bool {
+        self.prerelease.is_empty()
+    }
+
     /// The release band this one belongs to (`ToStringWithoutPrerelease`).
     pub(crate) fn without_prerelease(&self) -> FeatureBand {
         FeatureBand {
