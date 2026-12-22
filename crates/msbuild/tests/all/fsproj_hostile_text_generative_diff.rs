@@ -54,23 +54,18 @@ const READ: &[&str] = &["A", "B", "U", "X"];
 /// The properties graded.
 const GRADED: &[&str] = &["A", "B", "U", "X", "R", "After", "Delta", "DefineConstants"];
 
-/// A property value: plain, or hostile with the dimensions it carries.
-fn draw_value(rng: &mut SplitMix64) -> hostile::Drawn<String> {
+/// A property value: plain, or, half the time in a project that mixes hostile
+/// values in (`mixes`), one of `hostile` with the dimensions it carries.
+fn draw_value(
+    rng: &mut SplitMix64,
+    mixes: bool,
+    hostile: &[hostile::Entry<value::Value>],
+) -> hostile::Drawn<String> {
     let plain = *rng.pick(PLAIN);
-    match value::alphabet().sample(rng.next()) {
-        Some(entry) => hostile::Drawn::of(entry).map(|v| v.render(plain)),
-        None => hostile::Drawn::plain(plain.to_owned()),
-    }
-}
-
-/// [`draw_value`] for a property's last write: no hostile value a later
-/// write would put back, as nothing does.
-fn draw_final_value(rng: &mut SplitMix64) -> hostile::Drawn<String> {
-    let plain = *rng.pick(PLAIN);
-    let finals = value::alphabet().filtered(|entry| entry.value.write == value::Write::Final);
-    match hostile::sample(&finals, rng.next()) {
-        Some(entry) => hostile::Drawn::of(entry).map(|v| v.render(plain)),
-        None => hostile::Drawn::plain(plain.to_owned()),
+    if mixes && rng.below(2) == 0 {
+        hostile::Drawn::of(rng.pick(hostile)).map(|v| v.render(plain))
+    } else {
+        hostile::Drawn::plain(plain.to_owned())
     }
 }
 
@@ -241,10 +236,9 @@ fn xml_attribute(s: &str) -> String {
 }
 
 /// Items every generated project declares before its site: `J`, which a
-/// function's argument names as an item list (`@(J)`), and `Foo`, which a
-/// value of the item-expression dimension completes one over
-/// (`@(Foo->…)`).
-const ITEMS: &str = "<ItemGroup><J Include=\"1.0\" /><Foo Include=\"f\" /></ItemGroup>";
+/// function's argument names as an item list (`@(J)`), and `I`, which the
+/// values of the item-expression dimension name (`@(I)`, `@(I->…)`).
+const ITEMS: &str = "<ItemGroup><J Include=\"1.0\" /><I Include=\"i\" /></ItemGroup>";
 
 /// The item types a site's `{I}` is: two whose lists are graded, and one whose
 /// is not.
@@ -384,10 +378,53 @@ fn gate(rng: &mut SplitMix64) -> String {
     }
 }
 
+/// The project of `before`, the first writes of its properties, the generated
+/// `site`, perhaps after `hidden`, and `after`, the writes that follow it.
+fn project(before: &str, hidden: &str, site: &str, after: &str) -> String {
+    format!(
+        "<Project>\n  <PropertyGroup>{before}</PropertyGroup>\n  {ITEMS}\n  \
+         <ItemGroup><Compile Include=\"first.fs\" /><ProjectReference Include=\"first.fsproj\" /></ItemGroup>\n  {hidden}\n  \
+         {site}\n  <ItemGroup><Compile Include=\"last.fs\" /></ItemGroup>\n  \
+         <PropertyGroup><After>ok</After>{after}</PropertyGroup>\n  {DEFINES}\n</Project>\n"
+    )
+}
+
+/// One project for each entry of the hostile alphabet, and a plain one, so that
+/// what the census owes is reached whatever the random projects draw. `A` holds
+/// the value, `R` reads it in the property pass, and only then is a value that
+/// is to be put back reset.
+fn witnesses() -> Vec<Drawn> {
+    let entries = value::alphabet().entries().iter();
+    std::iter::once(hostile::Drawn::plain("abc".to_owned()))
+        .chain(entries.map(|entry| hostile::Drawn::of(entry).map(|v| v.render("abc"))))
+        .map(|drawn| {
+            let after = if drawn.hostile.contains(&Dimension::OverwrittenLater) {
+                format!("<A>{RESET}</A>")
+            } else {
+                String::new()
+            };
+            Drawn {
+                xml: project(
+                    &format!("<A>{}</A>", xml_text(&drawn.value)),
+                    "",
+                    "<PropertyGroup><R>$(A)</R></PropertyGroup>",
+                    &after,
+                ),
+                hostile: drawn.hostile.into_iter().collect(),
+            }
+        })
+        .collect()
+}
+
 fn draw(rng: &mut SplitMix64) -> Drawn {
-    let (a, b) = (draw_value(rng), draw_value(rng));
-    let (held, real) = (draw_value(rng), draw_value(rng));
-    let rewritten = draw_final_value(rng);
+    let every = value::alphabet().entries();
+    // The values for a property's last write: none a later write would put
+    // back, as nothing does.
+    let last = value::alphabet().filtered(|entry| entry.value.write == value::Write::Final);
+    let mixes = hostile::mixes(rng.next());
+    let (a, b) = (draw_value(rng, mixes, every), draw_value(rng, mixes, every));
+    let (held, real) = (draw_value(rng, mixes, &last), draw_value(rng, mixes, &last));
+    let rewritten = draw_value(rng, mixes, &last);
     let rewrite = *rng.pick(&[None, None, Some("A"), Some("B")]);
     let (body, gate) = (text(rng, READ), gate(rng));
     let site = rng
@@ -408,6 +445,10 @@ fn draw(rng: &mut SplitMix64) -> Drawn {
     for drawn in [&a, &b, &held, &real] {
         hostile.extend(drawn.hostile.iter().copied());
     }
+    // Whether the site reads such a value before its reset turns on the site
+    // and on what its text names, so only the witness, which does, is credited
+    // with the dimension.
+    hostile.remove(&Dimension::OverwrittenLater);
     let before = format!(
         "{}{}{}<U Condition=\"{}\">{}</U><X>{REFUSED}</X>",
         write(rng, "A", &a),
@@ -426,13 +467,10 @@ fn draw(rng: &mut SplitMix64) -> Drawn {
         after.push_str(&write(rng, name, &rewritten));
         hostile.extend(rewritten.hostile.iter().copied());
     }
-    let xml = format!(
-        "<Project>\n  <PropertyGroup>{before}</PropertyGroup>\n  {ITEMS}\n  \
-         <ItemGroup><Compile Include=\"first.fs\" /><ProjectReference Include=\"first.fsproj\" /></ItemGroup>\n  {hidden}\n  \
-         {site}\n  <ItemGroup><Compile Include=\"last.fs\" /></ItemGroup>\n  \
-         <PropertyGroup><After>ok</After>{after}</PropertyGroup>\n  {DEFINES}\n</Project>\n"
-    );
-    Drawn { xml, hostile }
+    Drawn {
+        xml: project(&before, &hidden, &site, &after),
+        hostile,
+    }
 }
 
 /// What the sweep saw: the projects, those MSBuild evaluates, and of those how
@@ -458,6 +496,7 @@ fn paths(response: &serde_json::Value, item_type: &str, dir: &Path) -> Vec<PathB
         .collect()
 }
 
+/// The [`witnesses`], then `cases` random projects, each graded.
 fn sweep(seed: u64, cases: usize) -> Tally {
     let census = coverage::open(
         "crates/msbuild/tests/all/fsproj_hostile_text_generative_diff.rs",
@@ -474,15 +513,17 @@ fn sweep(seed: u64, cases: usize) -> Tally {
     )
     .unwrap();
     std::fs::write(dir.join("hidden.props"), HIDDEN).unwrap();
-    let project = dir.join("Demo.fsproj");
+    let path = dir.join("Demo.fsproj");
     let mut tally = Tally::default();
     let mut failures: Vec<String> = Vec::new();
-    while tally.cases < cases {
+    let drawn = witnesses()
+        .into_iter()
+        .chain(std::iter::from_fn(|| Some(draw(&mut rng))).take(cases));
+    for Drawn { xml, hostile } in drawn {
         tally.cases += 1;
-        let Drawn { xml, hostile } = draw(&mut rng);
-        std::fs::write(&project, &xml).unwrap();
+        std::fs::write(&path, &xml).unwrap();
         let parsed = parse_fsproj_with_imports(
-            &borzoi_msbuild::ProjectFile::buffer(&project, &xml).expect("a full path"),
+            &borzoi_msbuild::ProjectFile::buffer(&path, &xml).expect("a full path"),
             &HashMap::new(),
             &common::oracle_environment(),
             None,
@@ -490,7 +531,7 @@ fn sweep(seed: u64, cases: usize) -> Tally {
         )
         .expect("well-formed");
         let Some(theirs) = oracle.try_evaluated(
-            &project,
+            &path,
             &[],
             GRADED,
             &["Compile", "ProjectReference", "Defines"],
@@ -504,12 +545,13 @@ fn sweep(seed: u64, cases: usize) -> Tally {
         let mut committed = BTreeMap::new();
         for name in GRADED {
             let ours = match parsed.property(name) {
-                PropertyRead::Value(value) => value,
-                PropertyRead::Unset => String::new(),
+                PropertyRead::Value(value) => Some(value),
+                PropertyRead::Unset => None,
                 PropertyRead::UnsetInexact(_) | PropertyRead::Untrusted(_) => continue,
             };
-            let theirs = theirs["properties"][*name].as_str().unwrap_or_default();
-            if ours != theirs {
+            // `null` where MSBuild holds no such property, which is not `""`.
+            let theirs = theirs["properties"][*name].as_str();
+            if ours.as_deref() != theirs {
                 wrong.push(format!("$({name}): ours {ours:?}, MSBuild's {theirs:?}"));
             }
             committed.insert(*name, ours);
