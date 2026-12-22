@@ -729,7 +729,8 @@ struct OurSide {
 /// exactness assertion in [`evaluate_both`] fires on the second set first.
 #[derive(Default)]
 struct CaseCensus {
-    /// `(name, globals index)` pairs we committed a value for, served.
+    /// `(name, globals index)` pairs we committed a value for, served, under a
+    /// set MSBuild evaluates the document under.
     committed: usize,
     /// Global sets under which MSBuild, started in the first startup
     /// directory, evaluates the document rather than rejecting it.
@@ -747,7 +748,8 @@ struct CaseCensus {
 /// in the first startup directory; the `startup_` fields hold the global set
 /// fixed and vary the startup directory.
 struct NameCensus {
-    /// Global sets we committed a value under, of [`global_sets`]'s length.
+    /// Global sets we committed a value under, of those MSBuild evaluates the
+    /// document under, as are the two counts below.
     committed_sets: usize,
     /// Global sets where the name was in our table but its provenance was
     /// untrusted — a modelled decline.
@@ -994,9 +996,12 @@ fn sweep_case(
     }
 
     let mut census = CaseCensus::default();
+    // The sets MSBuild evaluates the document under: a commit under any other
+    // grades nothing, so it covers nothing either.
+    let graded: Vec<&Point> = points.iter().filter(|p| p.theirs[0].is_some()).collect();
     for (globals, point) in sets.iter().zip(&points) {
-        census.committed += point.served.committed.len();
         if point.theirs[0].is_some() {
+            census.committed += point.served.committed.len();
             census.evaluated_sets += 1;
         } else {
             let names: Vec<&str> = globals.iter().map(|(name, _)| name.as_str()).collect();
@@ -1011,7 +1016,7 @@ fn sweep_case(
             .filter_map(|p| p.theirs[0].as_ref())
             .filter_map(|t| t.get(*name))
             .collect();
-        let our_values: BTreeSet<&String> = points
+        let our_values: BTreeSet<&String> = graded
             .iter()
             .filter_map(|p| p.served.committed.get(*name))
             .collect();
@@ -1030,7 +1035,9 @@ fn sweep_case(
             let ours: BTreeSet<&String> = point
                 .supplied
                 .iter()
-                .filter_map(|o| o.committed.get(*name))
+                .zip(&point.theirs)
+                .filter(|(_, theirs)| theirs.is_some())
+                .filter_map(|(o, _)| o.committed.get(*name))
                 .collect();
             startup.1 += usize::from(ours.len() >= 2);
             startup.2 += usize::from(point.served.untrusted.contains(*name));
@@ -1039,15 +1046,15 @@ fn sweep_case(
         census.by_name.insert(
             (*name).to_string(),
             NameCensus {
-                committed_sets: points
+                committed_sets: graded
                     .iter()
                     .filter(|p| p.served.committed.contains_key(*name))
                     .count(),
-                untrusted_sets: points
+                untrusted_sets: graded
                     .iter()
                     .filter(|p| p.served.untrusted.contains(*name))
                     .count(),
-                absent_sets: points
+                absent_sets: graded
                     .iter()
                     .filter(|p| p.served.absent.contains(*name))
                     .count(),

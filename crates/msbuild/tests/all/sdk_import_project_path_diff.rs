@@ -285,7 +285,7 @@ fn child_environment(layout: &Layout) -> HashMap<String, String> {
     env
 }
 
-/// MSBuild's `Seen`, or its output when the evaluation fails.
+/// MSBuild's `Seen`, or its output when it rejects the project.
 fn msbuild_seen(proj: &Path, env: &HashMap<String, String>) -> Result<String, String> {
     msbuild_seen_from(proj, env, proj.parent().unwrap())
 }
@@ -310,7 +310,9 @@ fn msbuild_seen_from(
     if out.status.success() {
         Ok(stdout.trim().to_string())
     } else {
-        Err(format!("{stdout}{}", String::from_utf8_lossy(&out.stderr)))
+        let output = format!("{stdout}{}", String::from_utf8_lossy(&out.stderr));
+        common::assert_project_rejected(&output, proj);
+        Err(output)
     }
 }
 
@@ -655,7 +657,8 @@ fn msbuild_seen_from_every_cwd(
     for cwd in [layout.empty_cwd(), layout.full_cwd()] {
         answers.push(msbuild_seen_from(&proj, &env, &cwd));
     }
-    if answers.iter().all(|a| *a == answers[0]) {
+    // Two rejections are one answer, however MSBuild words them.
+    if answers.iter().all(Result::is_err) || answers.iter().all(|a| *a == answers[0]) {
         answers.swap_remove(0)
     } else {
         Err(format!("{MOVES}: {answers:#?}"))
@@ -665,7 +668,9 @@ fn msbuild_seen_from_every_cwd(
 #[test]
 fn sdk_import_project_paths_through_a_property_resolve_as_msbuild_does() {
     for kind in KINDS {
-        let tally = check_property_cases(0, 24, kind);
+        // A seed whose cases hold an answer that moves with MSBuild's working
+        // directory: about one plain case in 160 does.
+        let tally = check_property_cases(100, 40, kind);
         assert!(
             tally.imported > 0 && tally.failed > 0,
             "{kind:?}: {tally:?}"

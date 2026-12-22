@@ -460,6 +460,8 @@ struct Outcome {
     /// The must-commit obligation was checked.
     checked_must_commit: bool,
     msbuild_rejected: bool,
+    /// What the walk committed was held to `dotnet msbuild` too.
+    graded_by_cli: bool,
     committed: usize,
     findings: Vec<String>,
 }
@@ -571,6 +573,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
         && !committed.is_empty()
         && let Some(cli) = cli_properties(&spelt, &sdks)
     {
+        outcome.graded_by_cli = true;
         for (name, ours) in &committed {
             let theirs = cli.get(*name).map(String::as_str).filter(|v| !v.is_empty());
             if theirs != ours.as_deref().filter(|v| !v.is_empty()) {
@@ -588,7 +591,7 @@ fn evaluate(shared: &mut Shared, case: &Case) -> Outcome {
 }
 
 /// `dotnet msbuild -getProperty` of [`PROPERTIES`] on `project`, with
-/// `MSBuildSDKsPath` at `sdks`, or `None` when it fails.
+/// `MSBuildSDKsPath` at `sdks`, or `None` when it rejects the project.
 fn cli_properties(project: &Path, sdks: &Path) -> Option<HashMap<String, String>> {
     let mut cmd = std::process::Command::new("dotnet");
     cmd.args(["msbuild", "-nologo"]);
@@ -603,6 +606,8 @@ fn cli_properties(project: &Path, sdks: &Path) -> Option<HashMap<String, String>
         .run()
         .expect("dotnet msbuild runs to completion");
     if !out.status.success() {
+        let output = [out.stdout, out.stderr].concat();
+        common::assert_project_rejected(&String::from_utf8_lossy(&output), project);
         return None;
     }
     let json: serde_json::Value =
@@ -627,6 +632,7 @@ struct Census {
     counts: BTreeMap<(String, &'static str), usize>,
     findings: Vec<Vec<String>>,
     must_commit: usize,
+    graded_by_cli: usize,
 }
 
 fn sweep(seed: u64, cases: usize) -> Census {
@@ -646,6 +652,7 @@ fn sweep(seed: u64, cases: usize) -> Census {
             "declined"
         };
         census.must_commit += usize::from(outcome.checked_must_commit);
+        census.graded_by_cli += usize::from(outcome.graded_by_cli);
         let mut routes = vec![format!("project {}", case.project_class())];
         for (import, gate) in &case.imports {
             routes.push(format!(
@@ -709,6 +716,11 @@ fn path_spellings_are_read_as_msbuild_reads_them() {
         census.must_commit >= 30,
         "only {} must-commit cases",
         census.must_commit
+    );
+    assert!(
+        census.graded_by_cli >= 5,
+        "only {} cases held to `dotnet msbuild`",
+        census.graded_by_cli
     );
 }
 
