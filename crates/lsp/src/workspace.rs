@@ -43,7 +43,6 @@
 //! [`crate::fsproj_diagnostics`]), but evaluation still completes and the
 //! body's own `<DefineConstants>` are still collected.
 
-use crate::assembly_cache::Vouched;
 use crate::inbox::{Superseded, Watch, never_superseded};
 use crate::observed::EvaluationCounts;
 use crate::read_checks::{Basis, Check, Epoch, ReadChecks, a_fact};
@@ -845,8 +844,7 @@ pub struct CacheChecks {
 }
 
 /// The DLLs an env build may serve from the assembly cache
-/// ([`Workspace::installed_dlls`]), each with what vouches for its contents:
-/// those inside an installed version whose contents the env's checks will
+/// ([`Workspace::installed_dlls`]): those inside an installed version whose contents the env's checks will
 /// trust (D3's axiom). Beside them, for each package version a DLL of the
 /// build lies in, the stamp of its commit marker where that showed the
 /// version committed before the reads began. The checks of what the build
@@ -854,7 +852,7 @@ pub struct CacheChecks {
 /// it, and only once each marker is found unmoved across the reads.
 #[derive(Debug)]
 pub struct InstalledDlls {
-    dlls: HashMap<PathBuf, Vouched>,
+    dlls: HashSet<PathBuf>,
     markers: HashMap<PathBuf, Option<Stamp>>,
     /// The package version each package's DLL among `dlls` lies in.
     packaged: Vec<(PathBuf, PathBuf)>,
@@ -862,7 +860,7 @@ pub struct InstalledDlls {
 
 impl InstalledDlls {
     /// The DLLs the build may serve from the assembly cache.
-    pub fn dlls(&self) -> &HashMap<PathBuf, Vouched> {
+    pub fn dlls(&self) -> &HashSet<PathBuf> {
         &self.dlls
     }
 }
@@ -947,7 +945,7 @@ fn path_key(path: &Path) -> crate::paths::PathKey {
 
 /// Whether the package version at `version` under the NuGet folder was
 /// extracted completely before `started`: its `.nupkg.metadata`, which NuGet
-/// writes last, is there with a stamp no later than [`crate::vfs::RACY_WINDOW`]
+/// writes last, is a regular file with a stamp no later than [`crate::vfs::RACY_WINDOW`]
 /// before `started`. Never outside a generation, where there is no `started`.
 fn nuget_committed_before(checker: &ReadChecks, version: &Path, started: Option<Nanos>) -> bool {
     nuget_commit_stamp(checker, version, started).is_some()
@@ -963,7 +961,7 @@ fn nuget_commit_stamp(
 ) -> Option<Stamp> {
     let started = started?;
     checker
-        .stamp(&nuget_marker(version))
+        .regular_stamp(&nuget_marker(version))
         .filter(|stamp| !stamp.is_racy(started))
 }
 
@@ -1953,19 +1951,19 @@ impl Workspace {
                 })
                 .collect()
         });
-        let mut vouched = HashMap::new();
+        let mut vouched = HashSet::new();
         let mut packaged = Vec::new();
         for (dll, eligible) in cache_eligible(&roots, dlls) {
             match eligible {
                 Eligible::Pack => {
-                    vouched.insert(dll, Vouched::Pack);
+                    vouched.insert(dll);
                 }
                 Eligible::Package(version) => {
                     let marker = markers
                         .get(&version)
                         .expect("a package version a DLL lies in has its marker's verdict");
-                    if let Some(marker) = marker {
-                        vouched.insert(dll.clone(), Vouched::Package(*marker));
+                    if marker.is_some() {
+                        vouched.insert(dll.clone());
                         packaged.push((dll, version));
                     }
                 }
@@ -2011,7 +2009,7 @@ impl Workspace {
                 .iter()
                 .filter_map(|(version, stood)| Some((version, stood.as_ref()?)))
                 .filter(|(version, stood)| {
-                    self.checker.stamp(&nuget_marker(version)).as_ref() != Some(*stood)
+                    self.checker.regular_stamp(&nuget_marker(version)).as_ref() != Some(*stood)
                 })
                 .map(|(version, _)| version.clone())
                 .collect()
@@ -2050,7 +2048,7 @@ impl Workspace {
         for read in reads.reads() {
             let served = answered(&read.observation) && a_fact(&read.observation);
             assert!(
-                !(installed.dlls.contains_key(&read.path) && served)
+                !(installed.dlls.contains(&read.path) && served)
                     || exempt.contains(read.path.as_path()),
                 "a DLL the env build trusted is confirmed by its bytes: {read:?}"
             );

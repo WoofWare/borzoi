@@ -41,8 +41,17 @@ struct Version {
     /// The build after whose reads its marker moves, and how; it moves only
     /// if that build is made.
     moved: Option<(usize, MarkerOp)>,
-    /// Whether its DLL is removed with that move.
-    emptied: bool,
+    /// What goes with that move.
+    gone: Gone,
+}
+
+/// What of a version is removed with its marker's move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Gone {
+    Nothing,
+    Dll,
+    /// The version directory, a link into another tree.
+    Version,
 }
 
 #[derive(Clone, Debug)]
@@ -63,12 +72,12 @@ fn case() -> impl Strategy<Value = Case> {
         2 => Just(None),
         3 => (0..3usize, op).prop_map(Some),
     ];
-    let version =
-        (any::<bool>(), moved, any::<bool>()).prop_map(|(cached, moved, emptied)| Version {
-            cached,
-            moved,
-            emptied,
-        });
+    let gone = prop_oneof![Just(Gone::Nothing), Just(Gone::Dll), Just(Gone::Version)];
+    let version = (any::<bool>(), moved, gone).prop_map(|(cached, moved, gone)| Version {
+        cached,
+        moved,
+        gone,
+    });
     (
         prop::collection::vec(version, VERSIONS..=VERSIONS),
         prop_oneof![2 => Just(None), 1 => (0..3usize).prop_map(Some)],
@@ -89,8 +98,9 @@ struct Fixture {
 }
 
 fn lay_down(root: &Path, versions: usize, bytes: &[u8]) -> Fixture {
-    // The package folder is reached through a link, so that the spelling an
-    // entry is kept under is not the DLL's own.
+    // The package folder is reached through a link, and each version
+    // directory through another, so that no DLL's path is its canonical one,
+    // and what it resolved to is lost with the version.
     std::fs::create_dir_all(root.join("folder")).unwrap();
     let nuget = root.join("nuget");
     std::os::unix::fs::symlink(root.join("folder"), &nuget).unwrap();
@@ -101,8 +111,11 @@ fn lay_down(root: &Path, versions: usize, bytes: &[u8]) -> Fixture {
         .iter()
         .enumerate()
         .map(|(v, version)| {
+            let held = root.join(format!("held{v}"));
+            std::fs::create_dir_all(held.join("lib/net10.0")).unwrap();
+            std::fs::create_dir_all(version.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&held, version).unwrap();
             let lib = version.join("lib/net10.0");
-            std::fs::create_dir_all(&lib).unwrap();
             let dll = lib.join(format!("P{v}.dll"));
             std::fs::write(&dll, bytes).unwrap();
             std::fs::write(version.join(".nupkg.metadata"), "{}").unwrap();
@@ -301,8 +314,10 @@ fn a_build_whose_markers_moved_is_made_again_within_its_bounds() {
                     && at == build
                 {
                     apply(op, &fixture.versions[v]);
-                    if version.emptied {
-                        std::fs::remove_file(&fixture.dlls[v]).unwrap();
+                    match version.gone {
+                        Gone::Nothing => {}
+                        Gone::Dll => std::fs::remove_file(&fixture.dlls[v]).unwrap(),
+                        Gone::Version => std::fs::remove_file(&fixture.versions[v]).unwrap(),
                     }
                 }
             }
@@ -384,39 +399,54 @@ fn a_build_whose_markers_moved_is_made_again_within_its_bounds() {
     assert!(reached.iter().all(|&count| count >= 5), "{reached:?}");
 }
 
-/// A version removed and extracted again between two builds, its DLL
-/// rewritten at the same size and with its old modification time, as an
-/// archive's entries have: the entry the first build left is of the DLL that
-/// was there then, and the second reads the DLL.
+/// A DLL replaced between two builds by another at the same size and with
+/// its old modification time: by its version's extraction, as an archive's
+/// entries have (the marker moves too), or in place, the marker standing. The
+/// entry the first build left is of the DLL that was there then, and the
+/// second reads the DLL.
 #[test]
-fn an_entry_does_not_outlive_its_versions_extraction() {
+fn an_entry_does_not_outlive_the_dll_it_was_read_from() {
     let tmp = TempDir::new().unwrap();
     let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
-    let fixture = lay_down(&root, 2, &small_assembly());
+    let replaced = [
+        (Some(MarkerOp::RemoveRestoreOldMtime), true),
+        (None, true),
+        (None, false),
+    ];
+    let fixtures: Vec<Fixture> = (0..replaced.len())
+        .map(|i| lay_down(&root.join(i.to_string()), 2, &small_assembly()))
+        .collect();
     settle();
     let opens = |fixture: &Fixture| {
         build(fixture, &fixture.dlls, false, &Watch::unwatched(), |_| {}).contents_opens
     };
-    assert_eq!(opens(&fixture), 2, "precondition: nothing is cached");
-    assert_eq!(opens(&fixture), 0, "precondition: both DLLs are cached");
-
-    let dll = &fixture.dlls[0];
-    let mtime = crate::observed::host_fs::metadata(dll)
-        .unwrap()
-        .modified()
-        .unwrap();
-    let mut bytes = crate::observed::host_fs::read(dll).unwrap();
-    // The DOS stub's text: no reader of the assembly looks at it.
-    bytes[0x50] ^= 1;
-    std::fs::remove_file(dll).unwrap();
-    std::fs::write(dll, bytes).unwrap();
-    set_mtime(dll, mtime);
-    apply(MarkerOp::RemoveRestoreOldMtime, &fixture.versions[0]);
+    for (fixture, (marker, new_file)) in fixtures.iter().zip(replaced) {
+        assert_eq!(opens(fixture), 2, "precondition: nothing is cached");
+        assert_eq!(opens(fixture), 0, "precondition: both DLLs are cached");
+        let dll = &fixture.dlls[0];
+        let mtime = crate::observed::host_fs::metadata(dll)
+            .unwrap()
+            .modified()
+            .unwrap();
+        let mut bytes = crate::observed::host_fs::read(dll).unwrap();
+        // The DOS stub's text: no reader of the assembly looks at it.
+        bytes[0x50] ^= 1;
+        if new_file {
+            std::fs::remove_file(dll).unwrap();
+        }
+        std::fs::write(dll, bytes).unwrap();
+        set_mtime(dll, mtime);
+        if let Some(op) = marker {
+            apply(op, &fixture.versions[0]);
+        }
+    }
     settle();
-    assert_eq!(
-        opens(&fixture),
-        1,
-        "the extracted version's DLL is read, and the other's is served"
-    );
-    assert_eq!(opens(&fixture), 0, "and is cached again");
+    for (fixture, replaced) in fixtures.iter().zip(replaced) {
+        assert_eq!(
+            opens(fixture),
+            1,
+            "the replaced DLL is read, and the other served; (marker, new file) {replaced:?}"
+        );
+        assert_eq!(opens(fixture), 0, "and is cached again; {replaced:?}");
+    }
 }

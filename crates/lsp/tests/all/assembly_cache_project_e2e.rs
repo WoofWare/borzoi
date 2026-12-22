@@ -51,11 +51,9 @@ use std::os::unix::fs::MetadataExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-use borzoi::assembly_cache::{AssemblyCache, Vouched};
-use borzoi::observed::HostDisk;
+use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::{DllCache, SemanticState, build_env_from_dll_paths};
-use borzoi::vfs::Disk as _;
 use borzoi_assembly::Entity;
 use borzoi_msbuild::observed::{Observer, ReadSet, STAMP_RACY_WINDOW};
 use borzoi_sema::AssemblyEnv;
@@ -214,15 +212,7 @@ fn warm_restart_of_a_project_with_no_project_references_or_unification() {
         .filter(|dll| expected.contains(dll))
         .chain(dlls.iter().filter(|dll| !expected.contains(dll)))
         .filter(|dll| {
-            let vouched = match packages.get(dll) {
-                Some(version) => Vouched::Package(
-                    HostDisk
-                        .stat(&version.join(".nupkg.metadata"))
-                        .expect("a committed version has a marker"),
-                ),
-                None => Vouched::Pack,
-            };
-            let installed = HashMap::from([(**dll).clone()].map(|dll| (dll, vouched)));
+            let installed = HashSet::from([(*dll).clone()]);
             let observer = Observer::new();
             build_env_from_dll_paths(
                 std::iter::once(dll.as_path()),
@@ -400,10 +390,7 @@ fn assert_no_racy_stamp(dlls: &[PathBuf]) {
 /// recorded. (The cache's staleness check `stat`s each DLL outside it.)
 fn build(dlls: &[PathBuf], cache: &AssemblyCache) -> (AssemblyEnv, Vec<PathBuf>, u64, ReadSet) {
     let observer = Observer::new();
-    let installed: HashMap<PathBuf, Vouched> = dlls
-        .iter()
-        .map(|dll| (dll.clone(), Vouched::Pack))
-        .collect();
+    let installed: HashSet<PathBuf> = dlls.iter().cloned().collect();
     let (env, kept) = build_env_from_dll_paths(
         dlls.iter().map(PathBuf::as_path),
         DllCache::Installed {

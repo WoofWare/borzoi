@@ -241,7 +241,7 @@ fn check(root: &str, folders: &[String], dlls: &[String]) -> BTreeMap<PathBuf, E
             &HashSet::new(),
         )
         .dlls()
-        .keys()
+        .iter()
         .cloned()
         .collect();
     let packs: BTreeSet<PathBuf> = cached

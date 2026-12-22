@@ -31,7 +31,7 @@ use borzoi_sema::{
     ProjectFile, ResolvedProject, SourceFile, SyntaxRecovery, Ty,
 };
 
-use crate::assembly_cache::{AssemblyCache, Served, Vouched};
+use crate::assembly_cache::{AssemblyCache, Served};
 use crate::cst_panic_safe::{parse_sig_with_symbols, parse_with_symbols};
 use crate::paths::{lexically_normalize, paths_equal};
 use crate::project_assets::{
@@ -5027,7 +5027,7 @@ pub enum DllCache<'a> {
     /// event, and an entry found by the stamp cannot stand for them.
     Installed {
         cache: &'a AssemblyCache,
-        installed: &'a HashMap<PathBuf, Vouched>,
+        installed: &'a HashSet<PathBuf>,
     },
 }
 
@@ -5040,16 +5040,17 @@ fn enumerate_dll_type_defs_cached(
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
     match cache {
-        DllCache::Installed { cache, installed } => installed
-            .get(path)
-            .map(|vouched| installed_dll_type_defs(cache, path, *vouched, observer)),
-        DllCache::Unused => None,
+        DllCache::Installed { cache, installed } if installed.contains(path) => {
+            installed_dll_type_defs(cache, path, observer)
+        }
+        DllCache::Installed { .. } | DllCache::Unused => {
+            enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection)
+        }
     }
-    .unwrap_or_else(|| enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection))
 }
 
-/// [`enumerate_dll_type_defs`] of an installed DLL, whose contents `vouched`
-/// vouches for, through the on-disk cache: a hit returns the stored projection (skipping the
+/// [`enumerate_dll_type_defs`] of an installed DLL through the on-disk
+/// cache: a hit returns the stored projection (skipping the
 /// read+parse+project); a miss computes it and (best-effort) stores the
 /// result for the next warm start. A disabled cache always misses and never
 /// writes. The cached value is identical to a fresh computation, so the env
@@ -5062,7 +5063,6 @@ fn enumerate_dll_type_defs_cached(
 fn installed_dll_type_defs(
     cache: &AssemblyCache,
     path: &Path,
-    vouched: Vouched,
     observer: &Observer,
 ) -> Result<ReferencedAssemblyProjection, SkipCause> {
     // A cache hit stands for the bytes the read that computed it saw, as of
@@ -5073,13 +5073,12 @@ fn installed_dll_type_defs(
     // digest; the stamp taken here was a `stat` all the same.
     let stamp = match msbuild_observed::stat(observer, path) {
         Ok(stamp) if !stamp.racy => stamp,
-        // A racy stamp speaks for the DLL only when it was taken, so the
-        // cache's check, by size and modification time, cannot rest on it:
-        // read the DLL.
+        // A racy stamp speaks for the DLL only when it was taken, so no entry
+        // can be found by it: read the DLL.
         _ => return enumerate_dll_type_defs(path, observer).map(|(projection, _)| projection),
     };
     let mut cause = None;
-    let served = cache.get_or_populate(path, vouched, || {
+    let served = cache.get_or_populate(path, stamp, || {
         match enumerate_dll_type_defs(path, observer) {
             Ok(computed) => Some(computed),
             Err(why) => {
@@ -10252,10 +10251,9 @@ mod tests {
     /// The assembly cache serves installed DLLs only. An installed DLL's
     /// warm hit opens nothing. A DLL not installed is read, parsed and
     /// projected with the cache neither asked nor written: rewritten with
-    /// other bytes of the same size, its modification time put back (as an
-    /// extraction that keeps an archive's times does), and read once its
-    /// stamp has settled, it is projected afresh, though the cache holds an
-    /// entry its stamp still matches.
+    /// other bytes and read once its stamp has settled, it is projected
+    /// afresh, though the cache holds an entry of its earlier bytes under the
+    /// stamp it has now (planted, since a rewrite moves the stamp).
     #[test]
     fn the_assembly_cache_serves_installed_dlls_only() {
         let Some(installed) = std::env::var_os("DOTNET_ROOT").map(PathBuf::from) else {
@@ -10300,8 +10298,8 @@ mod tests {
             entries.sort();
             entries
         };
-        let all = HashMap::from([(dll.clone(), Vouched::Pack)]);
-        let none = HashMap::new();
+        let all = HashSet::from([dll.clone()]);
+        let none = HashSet::new();
         let through = |installed| DllCache::Installed {
             cache: &cache,
             installed,
@@ -10316,9 +10314,8 @@ mod tests {
             0,
             "an installed DLL's warm hit opened it"
         );
-        let cached = entries();
         assert_eq!(
-            cached.len(),
+            entries().len(),
             1,
             "precondition: the cold build wrote one entry"
         );
@@ -10331,34 +10328,24 @@ mod tests {
             + 1;
         let mut renamed = bytes.clone();
         renamed[at] = b'J';
-        let mtime = crate::observed::host_fs::metadata(&dll)
-            .unwrap()
-            .modified()
-            .unwrap();
         fs::write(&dll, &renamed).unwrap();
-        crate::observed::host_fs::open_with(fs::File::options().write(true), &dll)
-            .unwrap()
-            .set_modified(mtime)
-            .unwrap();
         settle();
-        let meta = crate::observed::host_fs::metadata(&dll).unwrap();
-        assert_eq!(
-            (meta.len(), meta.modified().unwrap()),
-            (bytes.len() as u64, mtime),
-            "precondition: the rewrite kept the size and modification time"
-        );
         let (fresh, digest) = enumerate_dll_type_defs(&dll, &Observer::new()).unwrap();
         assert_ne!(
             names(&fresh),
             names(&cold),
             "precondition: the rewrite changed the projection"
         );
-        // The entry still matches the DLL's stamp: asked as installed, the
-        // cache serves the projection of the bytes it was written from.
+        // Asked as installed, the cache serves the planted entry.
+        let stamp = msbuild_observed::stat(&Observer::new(), &dll).unwrap();
+        let cold_names = names(&cold);
+        cache.get_or_populate(&dll, stamp, || Some((cold, 0)));
+        let cached = entries();
+        assert_eq!(cached.len(), 1, "precondition: one entry, planted");
         let stale = enumerate_dll_type_defs_cached(through(&all), &dll, &Observer::new()).unwrap();
         assert_eq!(
             names(&stale),
-            names(&cold),
+            cold_names,
             "precondition: the cache holds an entry the rewritten DLL's stamp matches"
         );
 

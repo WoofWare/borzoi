@@ -69,7 +69,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use borzoi::assembly_cache::{AssemblyCache, Vouched};
+use borzoi::assembly_cache::AssemblyCache;
 use borzoi::handlers::served_resolution_with_range;
 use borzoi::semantic::{DllCache, build_env_from_dll_paths};
 use borzoi_cst::parser::parse;
@@ -1084,10 +1084,7 @@ fn every_alias_use_agrees_with_fcs_under_every_reference_set() {
                 }
             }
         }
-        let installed: std::collections::HashMap<PathBuf, Vouched> = ours_refs
-            .iter()
-            .map(|dll| (dll.clone(), Vouched::Pack))
-            .collect();
+        let installed: std::collections::HashSet<PathBuf> = ours_refs.iter().cloned().collect();
         let (env, kept) = build_env_from_dll_paths(
             ours_refs.iter().map(PathBuf::as_path),
             DllCache::Installed {

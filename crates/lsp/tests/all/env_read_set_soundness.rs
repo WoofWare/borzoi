@@ -39,7 +39,7 @@
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
-use borzoi::assembly_cache::{AssemblyCache, Vouched};
+use borzoi::assembly_cache::AssemblyCache;
 use borzoi::sdk_discovery::SdkDiscoveryEnv;
 use borzoi::semantic::SemanticState;
 use borzoi::vfs::Nanos;
@@ -1066,9 +1066,9 @@ fn only_installed_dlls_touch_the_assembly_cache() {
     }
     // The entities a build of `dll` alone builds through `cache`, and how
     // many files it opened: through no cache, they are the DLL's own.
-    let alone = |dll: &PathBuf, vouched: Vouched, cache: &AssemblyCache| {
+    let alone = |dll: &PathBuf, cache: &AssemblyCache| {
         let observer = borzoi_msbuild::observed::Observer::new();
-        let installed = std::collections::HashMap::from([(dll.clone(), vouched)]);
+        let installed = std::collections::HashSet::from([dll.clone()]);
         let (env, _) = borzoi::semantic::build_env_from_dll_paths(
             std::iter::once(dll.as_path()),
             borzoi::semantic::DllCache::Installed {
@@ -1085,7 +1085,7 @@ fn only_installed_dlls_touch_the_assembly_cache() {
     };
     let own: Vec<Vec<String>> = dlls
         .iter()
-        .map(|dll| alone(dll, Vouched::Pack, &AssemblyCache::disabled()).0)
+        .map(|dll| alone(dll, &AssemblyCache::disabled()).0)
         .collect();
     assert!(
         own.iter()
@@ -1101,20 +1101,6 @@ fn only_installed_dlls_touch_the_assembly_cache() {
             .unwrap();
         assert!(!stamp.racy, "precondition: {} has settled", dll.display());
     }
-    // What vouches for each installed DLL now, inside a generation.
-    let vouched = {
-        let mut ws = workspace(&root);
-        ws.begin_generation(now());
-        let installed = ws.installed_dlls(
-            &borzoi::semantic::ProjectId::new(&entry),
-            Some(&dotnet),
-            std::slice::from_ref(&nuget),
-            &dlls,
-            ws.reads_begin(),
-            &std::collections::HashSet::new(),
-        );
-        installed.dlls().clone()
-    };
     let pack = dotnet.join("packs");
     let count = |under: &Path| dlls.iter().filter(|dll| dll.starts_with(under)).count();
     let (packs, package_dlls) = (count(&pack), count(&nuget));
@@ -1174,8 +1160,7 @@ fn only_installed_dlls_touch_the_assembly_cache() {
             .collect();
         for i in order {
             let dll = &dlls[i];
-            let vouched = vouched.get(dll).copied().unwrap_or(Vouched::Pack);
-            let (entities, opens) = alone(dll, vouched, &probe);
+            let (entities, opens) = alone(dll, &probe);
             assert_eq!(
                 (opens == 0, entities == own[i]),
                 (is_installed(dll), true),
@@ -1228,7 +1213,7 @@ fn an_installed_dll_that_cannot_be_read_is_recorded_absent() {
             &std::collections::HashSet::new(),
         )
         .dlls()
-        .contains_key(&pack_dll),
+        .contains(&pack_dll),
         "precondition: the pack's DLL is installed contents, which the cache serves"
     );
     let (reads, _) = semantic.env_reads_for_project(&entry, Some(&dotnet), &tfm, &ws);

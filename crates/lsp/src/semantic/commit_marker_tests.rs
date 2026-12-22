@@ -6,7 +6,8 @@
 //!
 //! Over generated cases on the host file system: two package versions, each
 //! with a marker op (none, removed, rewritten, removed and put back with its
-//! old modification time, or appearing with an old modification time) made
+//! old modification time, appearing with an old modification time, or a
+//! directory all along) made
 //! at one point of the span (before the DLLs are judged installed, between
 //! that and the reads, between two reads, or after them), and DLLs present
 //! and served from the cache, present and not, or absent. The properties:
@@ -44,6 +45,9 @@ pub(super) enum MarkerOp {
     RemoveRestoreOldMtime,
     /// Absent at first, and written with an old modification time.
     AppearOldMtime,
+    /// No file: a directory of the marker's name, there all along. The
+    /// version was never committed.
+    NotAFile,
 }
 
 /// A DLL's state.
@@ -79,6 +83,7 @@ fn version(dlls: usize) -> impl Strategy<Value = Version> {
         1 => Just(MarkerOp::Rewrite),
         1 => Just(MarkerOp::RemoveRestoreOldMtime),
         1 => Just(MarkerOp::AppearOldMtime),
+        1 => Just(MarkerOp::NotAFile),
     ];
     let state = prop_oneof![
         2 => Just(DllState::Hit),
@@ -119,8 +124,14 @@ fn lay_down(root: &Path, case: &[Version; 2], bytes: &[u8]) -> Fixture {
     for (v, version) in case.iter().enumerate() {
         let lib = versions[v].join("lib/net10.0");
         std::fs::create_dir_all(&lib).unwrap();
-        if version.op != MarkerOp::AppearOldMtime {
-            std::fs::write(versions[v].join(".nupkg.metadata"), "{}").unwrap();
+        let marker = versions[v].join(".nupkg.metadata");
+        match version.op {
+            MarkerOp::AppearOldMtime => {}
+            MarkerOp::NotAFile => std::fs::create_dir(&marker).unwrap(),
+            MarkerOp::None
+            | MarkerOp::Remove
+            | MarkerOp::Rewrite
+            | MarkerOp::RemoveRestoreOldMtime => std::fs::write(&marker, "{}").unwrap(),
         }
         for (i, state) in version.dlls.iter().enumerate() {
             let dll = lib.join(format!("P{v}D{i}.dll"));
@@ -148,7 +159,7 @@ pub(super) fn set_mtime(path: &Path, mtime: std::time::SystemTime) {
 pub(super) fn apply(op: MarkerOp, version: &Path) {
     let marker = version.join(".nupkg.metadata");
     match op {
-        MarkerOp::None => {}
+        MarkerOp::None | MarkerOp::NotAFile => {}
         MarkerOp::Remove => std::fs::remove_file(&marker).unwrap(),
         MarkerOp::Rewrite => std::fs::write(&marker, "{ }").unwrap(),
         MarkerOp::RemoveRestoreOldMtime => {
@@ -225,7 +236,7 @@ fn verdict(
 /// How often each dimension was reached.
 #[derive(Debug, Default)]
 struct Reached {
-    ops_in_span: [u64; 5],
+    ops_in_span: [u64; 6],
     at: [u64; READS + 2],
     /// DLLs with an entry the first build's reads were served.
     hits: u64,
@@ -242,6 +253,7 @@ fn op_index(op: MarkerOp) -> usize {
         MarkerOp::Rewrite => 2,
         MarkerOp::RemoveRestoreOldMtime => 3,
         MarkerOp::AppearOldMtime => 4,
+        MarkerOp::NotAFile => 5,
     }
 }
 
@@ -453,7 +465,7 @@ fn run_all(
 #[test]
 fn a_package_version_is_trusted_only_while_its_marker_stands() {
     let mut runner = proptest::test_runner::TestRunner::deterministic();
-    let cases: Vec<[Version; 2]> = (0..40)
+    let cases: Vec<[Version; 2]> = (0..60)
         .map(|_| {
             [
                 version(DLLS_PER_VERSION[0])

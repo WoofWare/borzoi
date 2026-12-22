@@ -311,7 +311,7 @@ must reach the cache first.
 | 15 | `SidecarManager` latch (`semantic.rs:438`) | — | never (process lifetime) | the sidecar's own content addressing |
 | 16 | `PublishState` (`publish.rs:49`) | target `Uri` | each publish | none needed (it records what was sent) |
 | 17 | `warned_uncertain_projects` (`server.rs:187`) | project identity | recomputed after every message | derived from state, by design |
-| — | `AssemblyCache`, on disk (`assembly_cache.rs`) | canonical DLL path | an env build across whose reads the package's commit marker moved | binary tag + DLL `(size, mtime)` + package commit marker's stamp |
+| — | `AssemblyCache`, on disk (`assembly_cache.rs`) | DLL path | an env build across whose reads the package's commit marker moved | binary tag + DLL stamp |
 | — | C# sidecar metadata, on disk | input content | never | content-addressed |
 | — | SourceLink sources, on disk (`goto_source.rs`) | URL | never | immutable by URL |
 | — | the pull `resultId`, held by the client (`pull.rs:62`) | 128-bit hash of (text, symbols, version) | — | the hash itself: already the design this plan proposes |
@@ -5114,8 +5114,10 @@ while a `stat` finds that device and inode, across any event. A bytes-stamp
 cannot be recorded without its digest.
 
 **The assembly cache serves only installed contents.** An entry is found
-by the DLL's size and modification time, so it speaks for the bytes only
-where the stamp does: inside the installed contents, under D3's axiom. An
+by the DLL's path and serves only the stamp it was read under (device,
+inode, size, modification and change time; schema 5), so it speaks for the
+bytes only where the stamp does: inside the installed contents, under D3's
+axiom. An
 env build asks the workspace which of its DLLs it may serve from the cache
 (`Workspace::installed_dlls`), which judges each by its own path: the version
 directory the partition of the build's reads places it in must be a
@@ -5132,8 +5134,8 @@ in the entry.
 A package's DLL is eligible only on its version's commit marker, checked on
 both sides of the reads (#1770):
 
-- Before them, the marker must be there with a stamp settled when the reads
-  began: the extraction had finished. Outside a generation there is no such
+- Before them, the marker must be a regular file with a stamp settled when
+  the reads began: the extraction had finished. Outside a generation there is no such
   time, so no package DLL is eligible.
 - After them, the marker is stamped again. If any trusted marker moved, the
   build is rejected (`MovedVersions`): a version may have been removed or
@@ -5143,13 +5145,13 @@ both sides of the reads (#1770):
   most as many builds as versions, plus one; and after a notification no
   further build begins. Every build's reads are counted, a rejected one's
   included.
-- An entry carries the marker's stamp (schema 5), and serves only a build
-  that finds the same one. A version extracted again has DLLs with the
-  modification times its archive gives them, so size and modification time
-  would not tell its entries from the last extraction's. Since a miss writes
-  its entry during the build, before the second check, a rejected build also
-  removes the entries of the versions that moved (#1769); one that a killed
-  process left behind is a miss, by the marker.
+- Since a miss writes its entry during the build, before the second check, a
+  rejected build also removes the entries of the versions that moved
+  (#1769). It finds them by the DLL's path as the build spelt it: a canonical
+  path is lost with a link on the way to it. An entry that a killed process
+  left behind serves only the DLL it was read from, by its stamp. A version
+  extracted again gives its DLLs the modification times of its archive, and
+  an overwrite can put one back, but the change time still moves.
 
 The checks of what the build read (`Workspace::contents_checks`) take the
 same verdicts on package versions, so they assert that every settled read of
@@ -5251,9 +5253,9 @@ Oracle:
   On WoofWare.Incremental (net5.0, whose reference pack is a NuGet package)
   all 157 DLLs are packages'; the warm build opens none.
 - `semantic::tests::the_assembly_cache_serves_installed_dlls_only`: a DLL
-  not installed is projected afresh after a rewrite that keeps its size and
-  modification time, though the cache holds an entry that stamp matches,
-  and no entry is written for it.
+  not installed is projected afresh after a rewrite, though the cache holds
+  an entry of its earlier bytes under the stamp it has now, and no entry is
+  written for it.
 - `workspace::installed_dlls_tests`: which DLLs are eligible, and by which
   version, equals a naive reference over path components, crossed over where a package folder lies
   (a sibling of the dotnet root, the root, an ancestor, inside the root
@@ -5282,20 +5284,22 @@ Oracle:
 - `semantic::commit_marker_tests`: an env build's seam on the host file
   system, two package versions, their DLLs with an entry in the cache,
   without one, or absent, each marker removed, rewritten, put back with its
-  old modification time, or appearing with an old one, before the versions
-  are judged, before, between or after the reads: in the build that stands,
+  old modification time, appearing with an old one, or a directory all
+  along, before the versions are judged, before, between or after the reads: in the build that stands,
   a read is exempt or served from the cache only if its version's marker
   stood across the span; every present DLL of a version whose marker stood
   is exempt, and served where there was an entry; and a build is made again
   exactly for versions that moved, each at most once.
 - `semantic::env_rebuild_tests`: the rebuild loop itself, held to a model
   over four package versions whose markers move (with or without their DLL
-  going) after the reads of the first, second or third build, a notification
+  or version directory going) after the reads of the first, second or third build, a notification
   arriving after one, and references the caller may not keep: how many
   builds are made, that none begins after the notification, that the opens
   and stats reported are of every build, and exactly which entries the cache
-  is left holding. Beside it, an entry does not outlive its version's
-  extraction, though the DLL keeps its size and modification time.
+  is left holding, where the version directories are links that may go too.
+  Beside it, an entry does not outlive the DLL it was read from, replaced by
+  its version's extraction or in place, at the same size and modification
+  time.
 - `semantic::tests::pdb_image_cache_reads_the_dll_again_only_after_an_event`
   and `observed::tests::a_settled_whole_file_read_holds_only_while_its_bytes_do`:
   the two other confirmers.
