@@ -1,0 +1,54 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all record_label_use_grid::record_labels_agree_with_fcs
+form/caseField/field	fcs U2.field | ours decline
+form/copyAndUpdate/F	fcs R2.F | ours decline
+form/copyAndUpdateParameterTyped/G	fcs R2.G | ours decline
+form/moduleQualified/F	fcs N2.F | ours decline
+form/nestedPath/F	fcs R2.F | ours decline
+form/nestedPath/Inner	fcs T2.Inner | ours decline
+form/pattern/F	fcs R2.F | ours decline
+form/patternUnannotated/G	fcs R2.G | ours decline
+form/typeQualified/F	fcs R2.F | ours decline
+illTyped/annotatedLacksLabel/F	fcs R0.F errors [764] | ours decline
+illTyped/annotatedLacksLabel/H	fcs nothing errors [1129, 764] | ours decline
+kind/computationExpression/F	fcs C12.F | ours decline
+kind/inheritInBraces/F	fcs K11.F | ours decline
+kind/privateRepresentation/F	fcs nothing errors [1093, 1093] | ours decline
+kind/requireQualifiedAccess/F	fcs Q8.F | ours decline
+kind/spreadCarried/F	fcs Spread10.F | ours decline
+kind/spreadOwn/G	fcs Spread10.G | ours decline
+name/abbreviation/F	fcs Q2.F | ours decline
+name/genericArity/F	fcs P2<'a>.F | ours decline
+name/nestedModuleShadow/F	fcs Inner.R2n.F | ours decline
+name/nonGenericArity/F	fcs P2.F | ours decline
+name/outerAfterNested/F	fcs R2n.F | ours decline
+notResult/afterPattern/F	fcs Rnr.F | ours decline
+notResult/afterScrutinee/F	fcs Rnr.F | ours decline
+notResult/fieldValue/F	fcs Snr.F | ours decline
+notResult/innerLet/F	fcs Snr.F | ours decline
+notResult/patternUnderAnnotation/F	fcs Snr.F | ours decline
+notResult/scrutinee/F	fcs Snr.F | ours decline
+notResult/sequenceElement/F	fcs Snr.F | ours decline
+place/earlierFileSameNamespace/F	fcs E4.F | ours decline
+place/notOpened/F	fcs O6.F | ours decline
+place/opened/F	fcs O5.F | ours decline
+place/signatured/F	fcs O7.F | ours decline
+pos/argument/F	fcs R0.F | ours decline
+pos/explicitConstructor/F	fcs K1.F | ours decline
+pos/ifElse/F	fcs R0.F | ours decline
+pos/ifThen/F	fcs R0.F | ours decline
+pos/lambdaResult/F	fcs R0.F | ours decline
+pos/letAnnotation/F	fcs R0.F | ours decline
+pos/letAnnotation/G	fcs R0.G | ours decline
+pos/letBodySequence/F	fcs R0.F | ours decline
+pos/matchFirst/F	fcs R0.F | ours decline
+pos/matchLast/F	fcs R0.F | ours decline
+pos/memberAnnotation/F	fcs R0.F | ours decline
+pos/parenthesised/F	fcs R0.F | ours decline
+pos/propertyAnnotation/F	fcs R0.F | ours decline
+pos/typedExpr/F	fcs R0.F | ours decline
+pos/unannotated/F	fcs S0.F | ours decline
+share/all/P	fcs C3.P | ours decline
+share/allUnannotated/P	fcs D3.P | ours decline
+share/none/F	fcs A3.F | ours decline
