@@ -267,7 +267,7 @@ impl State {
 
     /// End the generation, logging what its source reads, its project
     /// evaluations, its ownership walks, its parses, its assembly envs and
-    /// its folds cost.
+    /// its folds cost, and its hostfxr asks.
     pub fn end_generation(&mut self) -> crate::observed::Generation {
         let counts = self.workspace.end_generation();
         let semantic = self.semantic.end_generation();
@@ -282,6 +282,7 @@ impl State {
                 validation: counts.envs,
             },
             semantic.folds,
+            counts.hostfxr,
         )
     }
 

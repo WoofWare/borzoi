@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use borzoi::observed::HostfxrCounts;
 use borzoi::sdk_discovery::{HostfxrHelper, SdkDiscovery, SdkDiscoveryEnv};
 use borzoi::sdk_host::{HostfxrAnswer, HostfxrAsker, Recorder, ResultKey, ask_hostfxr};
 use borzoi::vfs::Nanos;
@@ -1580,6 +1581,14 @@ fn a_generation_asks_each_question_once() {
             asks,
             "every ask is answered in the server"
         );
+        assert_eq!(
+            counts.hostfxr,
+            HostfxrCounts {
+                asks,
+                answered_in_server: asks
+            },
+            "the generation's counts are its asker's"
+        );
         (counts.evaluations.evaluated, asks)
     };
     assert_eq!(generation(&mut workspace), (2, 2), "two evaluations");
@@ -1588,6 +1597,63 @@ fn a_generation_asks_each_question_once() {
     }
     assert_eq!((asker.spawns(), asker.fallbacks()), (1, 0));
     assert_eq!(asker.answered_in_server() as u64, asker.asks());
+}
+
+/// Two workspaces with askers of their own count their own asks: a
+/// generation of one that asks moves none of the other's counts. And the
+/// in-server count is its own column: `a`'s install holds the devshell's
+/// hostfxr, a listed version in its layout, whose asks the server answers in
+/// its own process; `b`'s holds a higher, unlisted version beside it (a link
+/// to the same library), which the cross-check asks and the server answers
+/// in a fork.
+#[test]
+fn the_ask_counts_of_two_workspaces_do_not_mix() {
+    let tree_a = Tree::build(&base());
+    let mut forked = base();
+    forked.fxr = Fxr::HigherWithLibrary;
+    let tree_b = Tree::build(&forked);
+    let asker_a = HostfxrAsker::new(helper().to_path_buf());
+    let asker_b = HostfxrAsker::new(helper().to_path_buf());
+    let mut a = crate::common::workspace(env(&tree_a.root(), &asker_a));
+    let mut b = crate::common::workspace(env(&tree_b.root(), &asker_b));
+    let generation = |workspace: &mut Workspace, project: Option<&Path>| {
+        workspace.begin_generation(Nanos::of(SystemTime::now()));
+        if let Some(project) = project {
+            assert!(served_pick(workspace, project).is_some(), "{project:?}");
+        }
+        workspace.end_generation().hostfxr
+    };
+    b.begin_generation(Nanos::of(SystemTime::now()));
+    let a_counts = generation(&mut a, Some(&tree_a.project()));
+    assert!(a_counts.asks > 0, "the generation asked");
+    assert_eq!(
+        a_counts,
+        HostfxrCounts {
+            asks: asker_a.asks(),
+            answered_in_server: asker_a.asks()
+        }
+    );
+    assert_eq!(
+        b.end_generation().hostfxr,
+        HostfxrCounts::default(),
+        "a's asks are not b's, though b's generation was open around them"
+    );
+    let b_counts = generation(&mut b, Some(&tree_b.project()));
+    assert!(b_counts.asks > 0, "the generation asked");
+    assert_eq!(
+        b_counts,
+        HostfxrCounts {
+            asks: asker_b.asks(),
+            answered_in_server: 0
+        },
+        "an unlisted version is answered in a fork"
+    );
+    assert_eq!(generation(&mut a, None), HostfxrCounts::default());
+    assert_eq!(
+        asker_a.asks(),
+        a_counts.asks,
+        "b asked nothing through a's asker"
+    );
 }
 
 /// A `global.json` replaced by a FIFO between generations is never opened:
