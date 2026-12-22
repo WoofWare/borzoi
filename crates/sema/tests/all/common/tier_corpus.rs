@@ -1095,8 +1095,14 @@ fn type_parameter(index: usize) -> TypeParameter {
 
 /// One entity as the projection gives an F# class (`kind` `Class`) or module
 /// (`kind` `Module`, sealed) of `name` at `arity` in `namespace` — `[]` for a
-/// nested one — of assembly `asm`.
-fn entity(asm: &str, namespace: Vec<String>, name: &str, kind: EntityKind, arity: usize) -> Entity {
+/// nested one — of assembly `asm`, with no members.
+pub fn entity(
+    asm: &str,
+    namespace: Vec<String>,
+    name: &str,
+    kind: EntityKind,
+    arity: usize,
+) -> Entity {
     let metadata_name = if arity == 0 {
         name.to_string()
     } else {
