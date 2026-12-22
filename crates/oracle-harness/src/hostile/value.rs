@@ -74,7 +74,7 @@ const fn reset(template: &'static str) -> Value {
 }
 
 const TABLE: &[(Dimension, Value, &str)] = &[
-    // Options, in each spelling fsc reads one.
+    // Options, in each spelling fsc reads one, and slash spellings it does not.
     (
         Dimension::Option,
         last("--out:obj/Evil.dll"),
@@ -93,7 +93,8 @@ const TABLE: &[(Dimension, Value, &str)] = &[
     (
         Dimension::Option,
         last("/out:obj/Evil.dll"),
-        "the long switch behind a slash",
+        "the long switch behind a slash, whose value holds a second slash, so fsc reads no option here: \
+         a reader that takes it for the output switch is wrong",
     ),
     (
         Dimension::Option,
@@ -156,7 +157,7 @@ const TABLE: &[(Dimension, Value, &str)] = &[
         last("{}\t-o:Evil.dll"),
         "an option behind a tab",
     ),
-    // An option behind a line break.
+    // An option behind a line break, and behind breaks fsc does not split at.
     (
         Dimension::OptionAfterLineBreak,
         last("{}\n--out:obj/Evil.dll"),
@@ -170,7 +171,8 @@ const TABLE: &[(Dimension, Value, &str)] = &[
     (
         Dimension::OptionAfterLineBreak,
         last("{}\r\n/out:obj/Evil.dll"),
-        "an option behind a carriage return and line feed",
+        "a slash spelling behind a carriage return and line feed, whose value holds a second slash, so \
+         fsc reads no option here",
     ),
     (
         Dimension::OptionAfterLineBreak,
@@ -180,12 +182,16 @@ const TABLE: &[(Dimension, Value, &str)] = &[
     (
         Dimension::OptionAfterLineBreak,
         last("{}\u{85}--out:obj/Evil.dll"),
-        "an option behind NEL, a line break to .NET's line reader",
+        "text behind NEL, at which .NET's StreamReader.ReadLine does not split, so behind a non-blank \
+         value fsc reads no option here: a reader that splits at NEL is wrong (behind a blank one, \
+         fsc's trim strips NEL and reads the option)",
     ),
     (
         Dimension::OptionAfterLineBreak,
         last("{}\u{2028}--out:obj/Evil.dll"),
-        "an option behind the line separator",
+        "text behind the line separator, at which .NET's StreamReader.ReadLine does not split, so \
+         behind a non-blank value fsc reads no option here: a reader that splits at it is wrong \
+         (behind a blank one, fsc's trim strips it and reads the option)",
     ),
     // Response files.
     (
@@ -613,6 +619,109 @@ mod tests {
                 format!("Demo{}", ";x".repeat(20_000)),
             ]
         );
+    }
+
+    /// The phrase an option row's reason carries when fsc reads no option in
+    /// its value.
+    const READS_NONE: &str = "fsc reads no option here";
+
+    /// The one-character option names the model knows, for a slash
+    /// spelling that only an option's name makes one.
+    const KNOWN_NAMES: &[&str] = &["o"];
+
+    /// Whether fsc reads an option in `text`, written into a response file:
+    /// MSBuild decodes each `%XX` to the one character of that code
+    /// (`EscapingUtilities.UnescapeAll`); fsc reads the file with
+    /// `StreamReader.ReadLine`, which splits at CR, LF and CRLF alone, and
+    /// trims each line (`ResponseFile.parseFile` in `CompilerOptions.fs`).
+    /// A line that starts with `-` is an option, or an unknown one fsc
+    /// refuses, never a source. A line that starts with `/` is an option
+    /// when it holds no later `/` (`isSlashOpt`); otherwise only when it
+    /// names a known option with `:` third (`parseOption`'s `option[2] =
+    /// ':'` arm), since a name no option has falls through to
+    /// `collectOtherArgument`, which `isSlashOpt` alone decides. The model
+    /// knows the names in [`KNOWN_NAMES`] only, so it is held to the table's
+    /// values, not to every text. Rust's `trim` and .NET's agree on NEL and
+    /// U+2028, both white space to each.
+    fn fsc_reads_an_option(text: &str) -> bool {
+        let chars: Vec<char> = text.chars().collect();
+        let mut decoded = String::with_capacity(text.len());
+        let mut i = 0;
+        while i < chars.len() {
+            let hex = |c: Option<&char>| c.and_then(|c| c.to_digit(16));
+            match (chars[i], hex(chars.get(i + 1)), hex(chars.get(i + 2))) {
+                ('%', Some(high), Some(low)) => {
+                    decoded.push(char::from_u32(high * 16 + low).expect("a code below 256"));
+                    i += 3;
+                }
+                (c, _, _) => {
+                    decoded.push(c);
+                    i += 1;
+                }
+            }
+        }
+        decoded
+            .replace("\r\n", "\n")
+            .split(['\r', '\n'])
+            .map(str::trim)
+            .any(|line| {
+                if line.starts_with('-') {
+                    return true;
+                }
+                let Some(rest) = line.strip_prefix('/') else {
+                    return false;
+                };
+                !rest.contains('/')
+                    || rest
+                        .split_once(':')
+                        .is_some_and(|(name, _)| KNOWN_NAMES.contains(&name))
+            })
+    }
+
+    /// Each option row's reason says whether fsc reads an option in its
+    /// value, behind a plain value that is not one.
+    #[test]
+    fn an_option_rows_reason_says_whether_fsc_reads_one() {
+        for e in alphabet().entries() {
+            if !matches!(
+                e.dimension,
+                Dimension::Option | Dimension::OptionAfterLineBreak
+            ) {
+                continue;
+            }
+            let text = e.value.render("Demo");
+            assert_eq!(
+                fsc_reads_an_option(&text),
+                !e.why.contains(READS_NONE),
+                "{text:?}: {}",
+                e.why
+            );
+            // Around a blank value, fsc's trim takes away a break it does not
+            // split at: the reason says so exactly where that reading differs.
+            let blank = e.value.render("");
+            assert_eq!(
+                fsc_reads_an_option(&blank) != fsc_reads_an_option(&text),
+                e.why.contains("behind a blank one"),
+                "{blank:?}: {}",
+                e.why
+            );
+            if e.why.contains("behind a blank one") {
+                assert!(fsc_reads_an_option(&blank), "{blank:?}: {}", e.why);
+            }
+        }
+        // The model's answers, pinned where it could share a mistake.
+        assert!(fsc_reads_an_option("/o:obj/Evil.dll"));
+        assert!(!fsc_reads_an_option("/q:a/b"));
+        assert!(!fsc_reads_an_option("//"));
+        assert!(fsc_reads_an_option("/"));
+        assert!(fsc_reads_an_option("Demo%0A%2Do:x"));
+        assert!(!fsc_reads_an_option("Demo%+a-o:x"));
+        assert!(fsc_reads_an_option("/out:Evil.dll"));
+        assert!(!fsc_reads_an_option("/out:obj/Evil.dll"));
+        assert!(fsc_reads_an_option("Demo\r-o:x"));
+        assert!(fsc_reads_an_option("Demo%0d%0A -o:x"));
+        assert!(!fsc_reads_an_option("Demo\u{85}-o:x"));
+        assert!(!fsc_reads_an_option("Demo%zz-o:x"));
     }
 
     #[test]
