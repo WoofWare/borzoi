@@ -8,7 +8,8 @@
 //! systematic answer is to stop asserting the ladder and start *measuring* it.
 //!
 //! The corpus ([`crate::common::tier_corpus`]) plants a distinct simple name
-//! for every singleton and every unordered pair of [`Tier`]s — and, for the
+//! for every singleton and every unordered pair of
+//! [`Tier`](crate::common::tier_corpus::Tier)s — and, for the
 //! risk families, for every tier paired with a
 //! [`Risk`](crate::common::tier_corpus::Risk) — and the probe template is
 //! uniform, so one case puts exactly two things in contention (two visible
@@ -51,7 +52,7 @@
 //! integer.
 //!
 //! That channel is the resolver's own
-//! [`DeclineSite`] — which guard spoke and the ladder tier it spoke from — not
+//! [`DeclineSite`](borzoi_sema::DeclineSite) — which guard spoke and the ladder tier it spoke from — not
 //! a label the table asserts by hand. It rides in the ratchet key, so a change
 //! that keeps a case deferring while moving *which* guard declined it fails
 //! here. That is exactly the shape of a reorder of the ladder, and it is the
@@ -78,37 +79,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::common::tier_corpus::{self, Plant, Tier};
+use crate::common::corpus_manifest::{check_manifest, regenerate};
+use crate::common::tier_corpus::{
+    self, DENIED, NOTHING, Order, Ours, Plant, Target, deferred_verdict, describe, our_target,
+};
 use crate::common::{
     ensure_tier_corpus_built, fixture_file, invoke_fcs_dump_with_refs, parse_fcs_uses,
 };
 use borzoi_assembly::Ecma335Assembly;
-use borzoi_cst::parser::parse;
-use borzoi_cst::syntax::TextRange;
-use borzoi_cst::syntax::{AstNode, ImplFile};
-use borzoi_sema::{
-    AssemblyEnv, DeclineSite, ProjectItems, Resolution, SyntaxRecovery, resolve_file,
-};
-
-/// Which assembly the probe references first. FCS imports references in this
-/// order and the name environment is last-write-wins, so it is a *dimension*,
-/// not an implementation detail.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-enum Order {
-    ContributorFirst,
-    DecoyFirst,
-}
-
-impl Order {
-    const ALL: [Order; 2] = [Order::ContributorFirst, Order::DecoyFirst];
-
-    fn label(self) -> &'static str {
-        match self {
-            Order::ContributorFirst => "contributor-first",
-            Order::DecoyFirst => "decoy-first",
-        }
-    }
-}
+use borzoi_oracle_harness::manifest::Manifest;
+use borzoi_sema::AssemblyEnv;
 
 /// The divergences this sweep records but does not fix, each with the scope
 /// error it is a symptom of. Keyed `"<plant>/<order>"`.
@@ -445,35 +425,6 @@ mod decline {
     pub const CONTESTED_DROPPED: &str = "a contested manifest auto-open is among the contenders; the env drops it from the opens \
          entirely rather than scoping it to the contributing assembly's content";
 }
-
-/// The sentinel `ours` of a divergence where we committed nothing at all: for a
-/// single-segment name, silence is the resolver's "no shadow is possible"
-/// claim, so it names a verdict just as a tier does.
-const DENIED: &str = "denied";
-/// The `ours` of a **decline**: we recorded a deferral, which is sound but is
-/// also the entire cost of every veto — spelled with the guard that declined
-/// and the ladder tier it spoke from, so the ratchet is two-sided on the reason
-/// and not merely on the fact.
-///
-/// A reorder of the ladder is precisely a change that keeps cases deferring
-/// while moving *which* guard does it. Keying on the bare word `deferred` would
-/// let every such move through; keying on the cause makes each one a row that
-/// has to be re-justified.
-fn deferred_verdict(site: Option<DeclineSite>) -> String {
-    match site {
-        Some(s) => format!("deferred:{}@{}", s.cause.label(), s.tier.label()),
-        // The census did not attribute this one. In this corpus that is
-        // always the same thing — the walk found nothing at the written arity,
-        // and on a *dotted* path recording nothing is not a claim (a bare one
-        // would be [`Ours::Denied`]) — and the `J` family is the only family
-        // that reaches it. `our_target` asserts the stronger half rather than
-        // leaving it to the reader: a *recorded* deferral always names a
-        // guard, so this can never be a threading gap in disguise.
-        None => "deferred:no-claim".to_string(),
-    }
-}
-/// The sentinel `fcs` of a divergence where FCS resolved the span to nothing.
-const NOTHING: &str = "nothing";
 
 /// Every case where we **decline** — record a deferral — and FCS binds
 /// something, with the tier it binds and the channel that made us decline.
@@ -2771,153 +2722,6 @@ fn known_records() -> BTreeMap<(String, String, String), &'static str> {
         .collect()
 }
 
-/// The `(assembly, full name)` currency both oracles report in.
-type Target = (String, String);
-
-fn span(start: usize, end: usize) -> TextRange {
-    TextRange::new(
-        u32::try_from(start).unwrap().into(),
-        u32::try_from(end).unwrap().into(),
-    )
-}
-
-/// Name the tier a reported target came from, for a readable failure. `None`
-/// when the target is not one of the plant's own declarations — which is
-/// itself the interesting case, so the caller prints the raw target too.
-fn tier_of(plant: &Plant, target: &Target) -> Option<Tier> {
-    plant
-        .tiers
-        .iter()
-        .copied()
-        .find(|&t| plant.declaration(t) == (target.0.as_str(), target.1.clone()))
-}
-
-fn describe(plant: &Plant, target: &Target) -> String {
-    if let Some(t) = tier_of(plant, target) {
-        return format!("{t:?}");
-    }
-    // A risk plant has a second declaration nothing enumerates: the one its
-    // `[<AutoOpen>]` module hides. Naming it keeps a recorded row readable —
-    // and keeps "the hidden entity won" distinct from "we cannot account for
-    // this target at all", which is a corpus bug rather than a ladder fact.
-    if plant
-        .hidden_declaration()
-        .is_some_and(|d| d == (target.0.as_str(), target.1.clone()))
-    {
-        let tier = plant.risk.tier().expect("a hidden declaration has a tier");
-        return format!("Hidden@{tier:?}");
-    }
-    // Its project-side twin, matched on the full name alone: the entity is
-    // compiled with the probe, so its assembly is whatever FCS names the
-    // throwaway compilation rather than a fixture constant.
-    if plant
-        .project_hidden_full_name()
-        .is_some_and(|full| full == target.1)
-    {
-        return "Hidden@Project".to_string();
-    }
-    format!("<not a plant declaration: {}/{}>", target.0, target.1)
-}
-
-/// Our verdict for one probe. The three cases are genuinely different claims,
-/// and collapsing the last two — as "an `Option<Target>`" does — is what hides
-/// the arity-fallback branch from this sweep.
-#[derive(Clone, PartialEq, Eq, Debug)]
-enum Ours {
-    /// We committed this entity. Bound by certain-implies-exact.
-    Entity(Target),
-    /// We recorded a deferral: something may bind here, but we cannot say
-    /// what. Makes no claim, and is always sound — which is exactly why it
-    /// needs a table of its own ([`KNOWN_DEFERRALS`]) rather than a counter: a
-    /// sound answer is still a lost binding, and nothing else here can tell one
-    /// deferral from a thousand.
-    ///
-    /// The payload is **which guard** declined and the ladder tier it spoke
-    /// from ([`ResolvedFile::decline_site`]), and it rides in the ratchet key.
-    /// That is what makes the table two-sided on the *reason*: without it, a
-    /// change that keeps a case deferring while moving the guard that did it —
-    /// exactly what reordering the ladder does — passes unremarked. `None`
-    /// where the resolver declined without naming a guard, which is itself
-    /// worth seeing in the table.
-    Deferred(Option<DeclineSite>),
-    /// We denied that anything can bind. For a single-segment name, recording
-    /// nothing is not an absence of opinion but an opinion — the resolver's
-    /// "no shadow is possible" signal — and [`Resolution::Unresolved`] is the
-    /// same claim made explicitly. Either is a claim FCS can contradict.
-    ///
-    /// Reachable only for [`tier_corpus::Form::Bare`]: `defer_shadowable_type`
-    /// marks single-segment paths only, so a *dotted* deferral records nothing
-    /// either and its silence says nothing at all. That distinction belongs
-    /// here, at the one place a verdict is decided, so
-    /// [`report_tier_ladder`] cannot print `(denied)` for a sound dotted
-    /// deferral (codex review).
-    Denied,
-}
-
-/// Our verdict for one probe, at the plant's span.
-fn our_target(env: &AssemblyEnv, src: &str, plant: &Plant) -> Ours {
-    let parsed = parse(src);
-    assert!(
-        parsed.errors.is_empty(),
-        "tier probe for {} does not parse: {:?}",
-        plant.name,
-        parsed.errors
-    );
-    let recovery = SyntaxRecovery::of(&parsed);
-    let file = ImplFile::cast(parsed.root).expect("probe is an impl file");
-    let rf = resolve_file(&file, &ProjectItems::default(), env, &recovery);
-    let (start, end) = tier_corpus::probe_use_span(src, plant);
-    // The census keys a path decline at the **whole written path**, which for a
-    // dotted probe is not the leaf both oracles report the use at.
-    let (path_start, path_end) = tier_corpus::probe_path_span(src, plant);
-    let site = rf.decline_site(span(path_start, path_end));
-    match rf.resolution_at(span(start, end)) {
-        // `entity_full_name` is the currency `fcs-dump` was taught to report
-        // in: nesting-aware, and named from `source_name` so a generic's
-        // compiled backtick arity never reaches the comparison.
-        Some(Resolution::Entity(h)) => {
-            Ours::Entity((env.entity(h).assembly.name.clone(), env.entity_full_name(h)))
-        }
-        // A recorded deferral is a guard's doing, so it always names one.
-        // Asserting it here — rather than trusting the threading — is what
-        // keeps `deferred:no-claim` meaning "nothing declined this" instead of
-        // silently absorbing a census gap.
-        Some(Resolution::Deferred(_)) => {
-            assert!(
-                site.is_some(),
-                "tier probe {}: recorded a deferral with no decline site",
-                plant.name
-            );
-            Ours::Deferred(site)
-        }
-        // A recorded no-match is a claim only where the resolver makes one.
-        Some(Resolution::Unresolved) | None if plant.form == tier_corpus::Form::Bare => {
-            Ours::Denied
-        }
-        Some(Resolution::Unresolved) | None => Ours::Deferred(site),
-        // Nothing else is reachable from this corpus, and each would be a
-        // distinct bug rather than a deferral: the probe declares no type of
-        // the plant's name, is resolved against an empty `ProjectItems`, and
-        // binds no local — so a `Local`/`Item` verdict means the walk
-        // wrong-targeted an in-file or project binder, and a `Member` one
-        // means it bound a *value* for a type-position name. A catch-all arm
-        // would launder all three into "no claim", which is exactly the
-        // collapse this sweep exists to prevent.
-        Some(
-            res @ (Resolution::Local(_)
-            | Resolution::Item(_)
-            | Resolution::EarlierFileType { .. }
-            | Resolution::Member { .. }
-            | Resolution::UnionCase { .. }),
-        ) => {
-            panic!(
-                "tier probe {}: type position resolved to {res:?}",
-                plant.name
-            )
-        }
-    }
-}
-
 /// FCS's verdict for one probe.
 fn fcs_target(refs: &[&std::path::Path], src: &str, plant: &Plant) -> Option<Target> {
     let (start, end) = tier_corpus::probe_use_span(src, plant);
@@ -3120,6 +2924,27 @@ fn tier_ladder_is_sound_against_fcs() {
         or_none(stale),
         observations.len(),
     );
+
+    // Both columns of every case, pinned: what FCS binds, and our verdict with
+    // the guard and tier of a decline. The tables above judge the cases; the
+    // manifest is what `tier_order_replay` holds a run without .NET to, so FCS
+    // moving under an unchanged verdict of ours fails here too.
+    let manifest = Manifest::from_keyed(observations.iter().map(|(key, (ours, fcs))| {
+        let plant = &plants[key.split('/').next().expect("keyed <plant>/<order>")];
+        (
+            key.clone(),
+            tier_corpus::manifest_value(
+                &tier_corpus::show_fcs(plant, fcs.as_ref()),
+                &tier_corpus::show_ours(plant, ours),
+            ),
+        )
+    }))
+    .expect("tier manifest entries are single lines");
+    check_manifest(
+        tier_corpus::MANIFEST,
+        &manifest,
+        &regenerate("tier_order_diff::tier_ladder_is_sound_against_fcs"),
+    );
 }
 
 /// The measurement behind the ladder, printed rather than asserted: which tier
@@ -3150,6 +2975,52 @@ fn report_tier_ladder() {
             format!("{:?}", plant.arity),
             format!("{:?}", plant.tiers),
             show_fcs,
+        );
+    }
+}
+
+/// The entities `tier_order_replay` resolves over are the ones the real DLLs
+/// project to, in every field resolution reads ([`tier_corpus::entity_shape`]),
+/// with the same `[<assembly: AutoOpen>]` paths, nothing dropped and every
+/// abbreviation modelled. So the replay drifting from the projection fails
+/// here, structurally, and not only once some verdict happens to move.
+#[test]
+fn hand_built_entities_match_the_projection() {
+    use borzoi_assembly::EcmaView;
+    let (contributor, decoy) = ensure_tier_corpus_built();
+    let plants = tier_corpus::corpus();
+    for (dll, synthetic) in [contributor, decoy]
+        .into_iter()
+        .zip(tier_corpus::synthetic_assemblies(&plants))
+    {
+        let bytes = std::fs::read(dll).expect("read tier fixture dll");
+        let view = Ecma335Assembly::parse(&bytes).expect("parse tier fixture dll");
+        let (roots, skips) = view
+            .enumerate_type_defs_with_skips()
+            .expect("enumerate tier fixture");
+        assert!(
+            skips.dropped_types.is_empty() && !skips.fsharp_abbreviations_unknowable,
+            "{}: the projection drops types or abbreviations, which the hand-built \
+             entities do not model",
+            synthetic.name
+        );
+        assert_eq!(
+            view.assembly_auto_opens().expect("read assembly AutoOpens"),
+            synthetic.auto_opens,
+            "{}: [<assembly: AutoOpen>] paths",
+            synthetic.name
+        );
+        let shapes = |roots: &[borzoi_assembly::Entity]| -> BTreeSet<String> {
+            roots.iter().flat_map(tier_corpus::entity_shape).collect()
+        };
+        let (real, built) = (shapes(&roots), shapes(&synthetic.roots));
+        let missing: Vec<&String> = real.difference(&built).collect();
+        let extra: Vec<&String> = built.difference(&real).collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "{}: the hand-built entities differ from the projection.\nonly projected: \
+             {missing:#?}\nonly hand-built: {extra:#?}",
+            synthetic.name
         );
     }
 }
