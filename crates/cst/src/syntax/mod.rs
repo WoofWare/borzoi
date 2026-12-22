@@ -87,7 +87,7 @@ impl rowan::Language for FSharpLang {
 }
 
 mod flat;
-pub(crate) use flat::{Builder, Checkpoint};
+pub(crate) use flat::{Builder, Checkpoint, SoleNode};
 pub use flat::{
     Direction, NodeOrToken, Structure, SyntaxElement, SyntaxNode, SyntaxText, SyntaxToken,
     TextRange, TextSize, TokenAtOffset, WalkEvent,

@@ -11,7 +11,7 @@
 //! production built it: the parser reads [`TreeBuilder::height_if_closed_now`]
 //! and stops short of [`super::MAX_TREE_HEIGHT`].
 
-use crate::syntax::{Builder, Checkpoint, SyntaxKind, SyntaxNode};
+use crate::syntax::{Builder, Checkpoint, SoleNode, SyntaxKind, SyntaxNode};
 
 /// One finished element awaiting a parent.
 #[derive(Clone, Copy)]
@@ -72,6 +72,12 @@ impl TreeBuilder {
 
     pub(super) fn checkpoint(&self) -> Checkpoint {
         self.inner.checkpoint()
+    }
+
+    /// The node finished since `checkpoint`, when it is the one element
+    /// awaiting a parent since then other than trivia tokens.
+    pub(super) fn sole_node_since(&self, checkpoint: Checkpoint) -> Option<SoleNode> {
+        self.inner.sole_node_since(checkpoint)
     }
 
     /// Open a node whose children start at `checkpoint`, wrapping the elements

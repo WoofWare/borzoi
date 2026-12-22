@@ -404,6 +404,15 @@ impl Checkpoint {
     }
 }
 
+/// What [`Builder::sole_node_since`] reports of a node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SoleNode {
+    pub(crate) kind: SyntaxKind,
+    /// The kind of its first leaf in document order: a token, or an empty
+    /// node.
+    pub(crate) first_leaf: SyntaxKind,
+}
+
 /// Writes a [`Tree`] from the parser's operations, with rowan's
 /// `GreenNodeBuilder` interface: tokens, nodes opened and finished, and
 /// nodes opened around elements already finished
@@ -469,6 +478,27 @@ impl Builder {
             #[cfg(feature = "rowan-reference")]
             green: self.green.checkpoint(),
         }
+    }
+
+    /// The node finished since `checkpoint`, when it is the one element
+    /// awaiting a parent since then other than trivia tokens.
+    pub(crate) fn sole_node_since(&self, checkpoint: Checkpoint) -> Option<SoleNode> {
+        let mut since = self
+            .pending
+            .get(checkpoint.pending..)?
+            .iter()
+            .map(|&id| (id, &self.post[id as usize]))
+            .filter(|(_, e)| !(e.is_token && e.kind.is_trivia()));
+        let (id, node) = since.next()?;
+        if node.is_token || since.next().is_some() {
+            return None;
+        }
+        // A subtree is contiguous in postorder and starts at its first leaf.
+        let first_leaf = &self.post[(id + 1 - node.size) as usize];
+        Some(SoleNode {
+            kind: node.kind,
+            first_leaf: first_leaf.kind,
+        })
     }
 
     /// Open a node whose children are the elements finished since

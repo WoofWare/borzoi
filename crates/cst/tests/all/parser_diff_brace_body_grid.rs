@@ -16,10 +16,10 @@
 //! declaration that FCS keeps; the recovered trees are graded and that
 //! declaration must survive ours.
 //!
-//! The `seq { @ = b }` context ([`KNOWN_CONTEXT`]) is a known divergence:
-//! FCS shifts an `=` directly after the brace body's first `appExpr` into a
+//! FCS also shifts an `=` directly after a brace body's first `appExpr` into a
 //! record field binding, which is FS0609 when that `appExpr` is not a long
-//! identifier, and we parse an equality (WoofWare/borzoi#1054).
+//! identifier. [`diff_brace_body_first_app_expr_before_equals`] crosses such
+//! heads with brace contexts.
 
 use crate::common::normalised_ast::{normalise_fcs_dump, normalise_parse};
 use crate::common::recovery::{Relation, fcs_units, grade, our_units};
@@ -120,8 +120,8 @@ fn assert_agree_outside_damage(source: &str, parse: &borzoi_cst::parser::Parse, 
 ///
 /// `known` lists cells (the declaration, without the module header and the
 /// trailing [`AFTER`]) that diverge for a reason outside this grid's subject,
-/// as [`Outcome::OnlyFcsRejects`] and in no other way. Each must still diverge, so
-/// the list cannot outlive the defect it records.
+/// in any way. Each must still diverge, so the list cannot outlive the defect
+/// it records.
 fn sweep(what: &str, cells: impl IntoIterator<Item = String>, known: &[String]) {
     let mut total = 0;
     let mut accepted = 0;
@@ -152,8 +152,10 @@ fn sweep(what: &str, cells: impl IntoIterator<Item = String>, known: &[String]) 
             }
             Err(_) => {
                 let message = take_silenced_panic().map_or_else(String::new, |p| p.message);
-                let first_line = message.lines().next().unwrap_or_default().to_owned();
-                failures.push(first_line);
+                if !is_known {
+                    let first_line = message.lines().next().unwrap_or_default().to_owned();
+                    failures.push(first_line);
+                }
             }
         }
     }
@@ -253,15 +255,93 @@ const CONTEXTS: &[&str] = &[
     "let x =\n    (@)\n    = b\n",
 ];
 
-/// The context whose every cell is a known divergence: each shape is an
-/// `appExpr` other than a long identifier, directly followed by the `=`, so
-/// FCS shifts the `=` into a record field binding and reports FS0609, while we
-/// parse an equality (WoofWare/borzoi#1054).
-const KNOWN_CONTEXT: &str = "let x = seq { @ = b }\n";
-
 /// Every brace shape in every context.
 #[test]
 fn diff_brace_body_followed_by_a_classifying_token() {
-    let known: Vec<String> = cross(&[KNOWN_CONTEXT], BRACE_SHAPES).collect();
-    sweep("brace-body", cross(CONTEXTS, BRACE_SHAPES), &known);
+    sweep("brace-body", cross(CONTEXTS, BRACE_SHAPES), &[]);
+}
+
+/// A brace body's first expression, the hole of each of [`FIRST_CONTEXTS`]:
+/// `appExpr`s that are not long identifiers (FS0609 before an `=`), of every
+/// form that can head a body; long identifiers, which make a record; and, as
+/// controls, expressions that are not `appExpr`s, so the `=` after them is an
+/// equality. Heads FCS reads past the brace body (`if a then c`, `fun x -> x`,
+/// `lazy a`) are left out: their recovery diverges for WoofWare/borzoi#1058.
+const FIRST_EXPRS: &[&str] = &[
+    "f x",
+    "f (x)",
+    "(a)",
+    "(f x)",
+    "a.[0]",
+    "a[0]",
+    "a.M()",
+    "a.M ()",
+    "a<int>",
+    "1",
+    "\"s\"",
+    "[a]",
+    "[|a|]",
+    "(a, c)",
+    "{ a }",
+    "{ A = 1 }",
+    "{ r with A = 1 }",
+    "builder { a }",
+    "{| A = 1 |}",
+    "_.M",
+    "?x",
+    "!a",
+    "<@ a @>",
+    "typeof<int>",
+    "a.b.[0]",
+    "a",
+    "a.b",
+    "-a",
+    "a + c",
+    "( * )",
+];
+
+/// Long identifiers our record parser does not read as field names
+/// (WoofWare/borzoi#1055): FCS makes the brace a record, and we parse an
+/// equality in a computation expression. Every cell they head is a known
+/// divergence where a complete value follows the `=` (`@ = b`). A bare
+/// `( * )` is no name: in an expression it is a wildcard, so it heads FS0609
+/// like any other `appExpr`.
+const UNMODELLED_FIELD_NAMES: &[&str] = &[
+    "(+)", "(*)", "(|A|_|)", "M.( * )", "M.(+)", "a.(+)", "base.X",
+];
+
+/// Brace bodies whose first expression is followed by `=`: bare and under a
+/// builder, alone, before another binding or a statement, laid out offside,
+/// and with an incomplete value, where FCS reports only the value's error;
+/// and, as controls, followed by `with`, by nothing, and by a statement.
+const FIRST_CONTEXTS: &[&str] = &[
+    "let x = { @ = b }\n",
+    "let x = seq { @ = b }\n",
+    "let x = builder { @ = b; c }\n",
+    "let x = seq { @ = b; C = 1 }\n",
+    "let x =\n    seq {\n        @ = b\n    }\n",
+    "let x =\n    {\n        @ = b\n        C = 1\n    }\n",
+    INCOMPLETE_VALUE,
+    "let x = { @ with A = 1 }\n",
+    "let x = seq { @ }\n",
+    "let x = seq { @; c }\n",
+];
+
+/// The context of [`FIRST_CONTEXTS`] whose value is incomplete: both
+/// parsers reject it.
+const INCOMPLETE_VALUE: &str = "let x = seq { @ = let y }\n";
+
+/// Every first expression in every context, for FS0609
+/// (WoofWare/borzoi#1054).
+#[test]
+fn diff_brace_body_first_app_expr_before_equals() {
+    let complete: Vec<&str> = FIRST_CONTEXTS
+        .iter()
+        .copied()
+        .filter(|c| c.contains("@ = b"))
+        .collect();
+    let known: Vec<String> = cross(&complete, UNMODELLED_FIELD_NAMES).collect();
+    let heads = FIRST_EXPRS.iter().chain(UNMODELLED_FIELD_NAMES);
+    let heads: Vec<&str> = heads.copied().collect();
+    sweep("first-app-expr", cross(FIRST_CONTEXTS, &heads), &known);
 }
