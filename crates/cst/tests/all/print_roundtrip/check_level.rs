@@ -944,6 +944,17 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
             true,
         ),
         ("let x = query { for y in ys do op into g }\n", false),
+        ("let x = query { for y in ys do op y z into g }\n", false),
+        ("let x = query { for y in ys do op y into (g) }\n", false),
+        ("let x = query { for y in ys do op y into (g, h) }\n", false),
+        // F# binds nothing that is no pattern of names, and a custom
+        // operation is one name.
+        ("let x = seq { max into 2 }\n", true),
+        ("let x = seq { max into (g, 2) }\n", true),
+        ("let x = seq { max into ((g)) }\n", true),
+        ("let x = seq { max into g.H }\n", true),
+        ("let x = seq { Operators.max into g }\n", true),
+        ("let x = seq { max g.into g }\n", true),
         // Anywhere else `into` is a name.
         ("let x = f into g\n", true),
         ("let x = async { return f into g }\n", true),
