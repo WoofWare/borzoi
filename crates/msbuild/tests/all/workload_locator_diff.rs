@@ -1363,10 +1363,10 @@ fn comments_are_read_as_the_resolver_reads_them() {
         let host = SetHost::of(&sdk);
         let dir = tempfile::TempDir::new().unwrap();
         let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
-        std::fs::create_dir_all(dotnet_root.join("sdk").join(host.version)).unwrap();
+        std::fs::create_dir_all(dotnet_root.join("sdk").join(&host.version)).unwrap();
         let manifest = dotnet_root
             .join("sdk-manifests")
-            .join(host.version)
+            .join(&host.version)
             .join("contoso.one/WorkloadManifest.json");
         let global_json = dotnet_root.with_file_name("global.json");
         for (document, tokens) in [
@@ -1402,7 +1402,7 @@ fn comments_are_read_as_the_resolver_reads_them() {
                         resolve_workload_locator(
                             WORKLOAD_AUTO_IMPORT_PROPS_LOCATOR,
                             &dotnet_root,
-                            &dotnet_root.join("sdk").join(host.version),
+                            &dotnet_root.join("sdk").join(&host.version),
                             &env,
                             &Observer::new(),
                         )
@@ -1468,9 +1468,10 @@ fn filler(rng: &mut SplitMix64, length: usize) -> String {
 
 /// A manifest several of the resolver's read buffers long, whose spans from one
 /// token's end to the next are up to [`LONGEST_SPAN`], filled before a value, a
-/// name or a comma, or by a long string, wherever a buffer happens to end.
+/// name or a comma, or by a long string, wherever a buffer happens to end. The
+/// `version`, without which the resolver throws, comes last.
 fn long_span_manifest(rng: &mut SplitMix64) -> String {
-    let mut text = r#"{"version":"1.0.0","data":["#.to_owned();
+    let mut text = r#"{"data":["#.to_owned();
     // The bytes since the last token's end.
     let mut since = 0usize;
     while text.len() < 20_000 {
@@ -1488,7 +1489,7 @@ fn long_span_manifest(rng: &mut SplitMix64) -> String {
         };
         text.push_str(&element);
     }
-    text + "0]}"
+    text + r#"0],"version":"1.0.0"}"#
 }
 
 /// The resolver returns from every [`long_span_manifest`], and we load each. A
@@ -1502,11 +1503,11 @@ fn a_manifest_with_long_spans_is_read_to_its_end() {
         let mut rng = SplitMix64(0x0040_9600);
         let dir = tempfile::TempDir::new().unwrap();
         let dotnet_root = host_fs::canonicalize(dir.path()).unwrap().join("dotnet");
-        let sdk_dir = dotnet_root.join("sdk").join(host.version);
+        let sdk_dir = dotnet_root.join("sdk").join(&host.version);
         std::fs::create_dir_all(&sdk_dir).unwrap();
         let manifest = dotnet_root
             .join("sdk-manifests")
-            .join(host.version)
+            .join(&host.version)
             .join("contoso.one/WorkloadManifest.json");
         for case in 0..150 {
             let text = long_span_manifest(&mut rng);
@@ -1955,66 +1956,52 @@ struct SetLayout {
 }
 
 /// The host of a [`SetLayout`], in the band the graded resolver is built for
-/// (for a prerelease, in its major): which set a provider selects by default
-/// moved between SDKs (#1015), and a real provider only ever meets a host of
-/// its own version.
+/// (for a prerelease, its release band): which set a provider selects by
+/// default moved between bands (#1015), and a real provider only ever meets a
+/// host of its own version.
 struct SetHost {
     /// The host version, which is its own band's name.
-    version: &'static str,
+    version: String,
     /// The names of workload sets: three of the host's band, one of the next.
-    sets: [&'static str; 4],
+    sets: [String; 4],
     /// The band that last set lives in.
-    next_band: &'static str,
+    next_band: String,
     /// A band below the host's, and a version in it.
-    older_band: &'static str,
-    older_version: &'static str,
+    older_band: String,
+    older_version: String,
     /// A set of the host band that the SDK installers drop under the baseline
     /// band.
-    stock_baseline: &'static str,
+    stock_baseline: String,
     /// Whether we model how this band selects a set. Where we do not, we
     /// must commit only where no `global.json` setting or install state says
     /// anything about sets.
     selection_modelled: bool,
 }
 
-const SET_HOST_10: SetHost = SetHost {
-    version: "10.0.100",
-    sets: ["10.0.100", "10.0.101", "10.0.100.1", "10.0.200"],
-    next_band: "10.0.200",
-    older_band: "9.0.100",
-    older_version: "9.0.105",
-    stock_baseline: "10.0.100-baseline.26505.2",
-    selection_modelled: true,
-};
-
-const SET_HOST_11: SetHost = SetHost {
-    version: "11.0.100",
-    sets: ["11.0.100", "11.0.101", "11.0.100.1", "11.0.200"],
-    next_band: "11.0.200",
-    older_band: "10.0.100",
-    older_version: "10.0.105",
-    stock_baseline: "11.0.100-baseline.26505.2",
-    selection_modelled: true,
-};
-
-const SET_HOST_8: SetHost = SetHost {
-    version: "8.0.400",
-    sets: ["8.0.400", "8.0.401", "8.0.400.1", "8.0.500"],
-    next_band: "8.0.500",
-    older_band: "7.0.100",
-    older_version: "7.0.105",
-    stock_baseline: "8.0.400-baseline.26505.2",
-    selection_modelled: false,
-};
-
 impl SetHost {
-    fn of(sdk: &Path) -> &'static SetHost {
+    fn of(sdk: &Path) -> SetHost {
         let name = sdk.file_name().and_then(|n| n.to_str()).unwrap();
-        match name.split('.').next() {
-            Some("8") => &SET_HOST_8,
-            Some("10") => &SET_HOST_10,
-            Some("11") => &SET_HOST_11,
-            _ => panic!("no workload-set host is written for SDK {name}"),
+        let core = name.split('-').next().unwrap();
+        let numbers: Vec<u32> = core.split('.').map(|n| n.parse().unwrap()).collect();
+        let [major, minor, patch] = numbers[..] else {
+            panic!("an SDK version of three numbers: {name}");
+        };
+        let hundreds = patch / 100;
+        let band = format!("{major}.{minor}.{hundreds}00");
+        let next_band = format!("{major}.{minor}.{}00", hundreds + 1);
+        SetHost {
+            sets: [
+                band.clone(),
+                format!("{major}.{minor}.{hundreds}01"),
+                format!("{band}.1"),
+                next_band.clone(),
+            ],
+            next_band,
+            older_band: format!("{}.0.100", major - 1),
+            older_version: format!("{}.0.105", major - 1),
+            stock_baseline: format!("{band}-baseline.26505.2"),
+            selection_modelled: major >= 10,
+            version: band,
         }
     }
 }
@@ -2023,7 +2010,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
     let dir = tempfile::TempDir::new().unwrap();
     let root = host_fs::canonicalize(dir.path()).unwrap();
     let dotnet_root = root.join("dotnet");
-    std::fs::create_dir_all(dotnet_root.join("sdk").join(host.version)).unwrap();
+    std::fs::create_dir_all(dotnet_root.join("sdk").join(&host.version)).unwrap();
     let mut description = String::new();
     let mut in_domain = true;
     // Whether anything says which set to use, or to use one.
@@ -2035,7 +2022,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
             }
             let dir = dotnet_root
                 .join("sdk-manifests")
-                .join(host.version)
+                .join(&host.version)
                 .join(id)
                 .join(version);
             write(&dir.join("WorkloadManifest.json"), MANIFEST_JSON);
@@ -2047,7 +2034,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
     }
     let older = dotnet_root
         .join("sdk-manifests")
-        .join(host.older_band)
+        .join(&host.older_band)
         .join("contoso.three/1.0.0");
     write(&older.join("WorkloadManifest.json"), MANIFEST_JSON);
     write(&older.join("WorkloadManifest.targets"), "<Project />");
@@ -2086,10 +2073,10 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
         if rng.below(3) != 0 {
             continue;
         }
-        let band = if version.starts_with(host.next_band) {
-            host.next_band
+        let band = if version.starts_with(&host.next_band) {
+            &host.next_band
         } else {
-            host.version
+            &host.version
         };
         let body = set_body(rng, &mut in_domain);
         write(
@@ -2102,7 +2089,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
             &body,
         );
         description.push_str(&format!("set {band}/{version}: {body}\n"));
-        set_versions.push(*version);
+        set_versions.push(version.as_str());
     }
     if rng.below(3) == 0 {
         let body = set_body(rng, &mut in_domain);
@@ -2118,7 +2105,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
         write(
             &dotnet_root
                 .join("sdk-manifests/8.0.100/workloadsets")
-                .join(host.stock_baseline)
+                .join(&host.stock_baseline)
                 .join("baseline.workloadset.json"),
             &body,
         );
@@ -2161,7 +2148,7 @@ fn gen_set_layout(rng: &mut SplitMix64, architecture: &str, host: &SetHost) -> S
             &dotnet_root
                 .join("metadata/workloads")
                 .join(arch)
-                .join(host.version)
+                .join(&host.version)
                 .join("InstallState/default.json"),
             &body,
         );
@@ -2238,7 +2225,7 @@ fn sweep_sets(seed: u64, cases: usize) {
         let mut rng = SplitMix64(seed);
         let (mut committed, mut answered) = (0, 0);
         for case in 0..cases {
-            let layout = gen_set_layout(&mut rng, &architecture, host);
+            let layout = gen_set_layout(&mut rng, &architecture, &host);
             let global_json = layout.global_json.as_ref().map(|path| {
                 borzoi_msbuild::parse_global_json(&host_fs::read_to_string(path).unwrap())
                     .expect("the generated global.json parses")
@@ -2257,7 +2244,7 @@ fn sweep_sets(seed: u64, cases: usize) {
                             .expect("the oracle names an Architecture member"),
                     ),
                 };
-                let sdk_dir = layout.dotnet_root.join("sdk").join(host.version);
+                let sdk_dir = layout.dotnet_root.join("sdk").join(&host.version);
                 let ours = match resolve_workload_locator(
                     locator,
                     &layout.dotnet_root,
