@@ -404,9 +404,54 @@ let v = System.String('a', 2).Substring 1
         printing: Printing::Printer,
         verdict: "same",
     },
-    // The heads the printer writes in parentheses and the lowering takes
-    // without: a prefix operator's application, which binds tighter than the
-    // application it heads.
+    // An operator that is only ever prefix binds tighter than the application
+    // it heads. Applied to a byref-like value, it must be applied to all its
+    // arguments at once.
+    Pair {
+        name: "a prefix operator's application as a head, in parentheses",
+        original: "\
+let (!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let r (f: int) (a: System.ReadOnlySpan<int>) = !f a
+",
+        printing: Printing::Text(
+            "\
+let (!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let r (f: int) (a: System.ReadOnlySpan<int>) = (!f) a
+",
+        ),
+        verdict: "printing-errors FS0418",
+    },
+    Pair {
+        name: "every kind of head that takes a byref-like argument, as the printer writes it",
+        original: "\
+let (!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let (~~) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let (+!) (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let g (x: int) (y: System.ReadOnlySpan<int>) = x + y.Length
+let h (x: int, z: int) (y: System.ReadOnlySpan<int>) = x + z + y.Length
+let r (f: int) (a: System.ReadOnlySpan<int>) = !f a
+let s (f: int) (a: System.ReadOnlySpan<int>) = ~~f a
+let t (f: int) (a: System.ReadOnlySpan<int>) = (+!) f a
+let u (f: int) (a: System.ReadOnlySpan<int>) = g f a
+let v (f: int) (a: System.ReadOnlySpan<int>) = h (f, 1) a
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
+    // The heads F# takes only in parentheses, as the printer writes them.
+    Pair {
+        name: "heads that need their parentheses, as the printer writes them",
+        original: "\
+let (~-) (x: int) (y: int) = x + y
+let (++) (x: int) (y: int) (z: int) = x + y + z
+let r (f: int) = (-f) 1
+let s (f: int) = (f ++ f) 1
+let t = (async { return 1 }) |> ignore
+let u (b: bool) (f: int -> int) (g: int -> int) = (if b then f else g) 1
+",
+        printing: Printing::Printer,
+        verdict: "same",
+    },
     Pair {
         name: "a prefix operator's application as a head, as the printer writes it",
         original: "\
@@ -905,7 +950,8 @@ fn the_comparison_tells_each_pair_as_fcs_does() {
 }
 
 /// Which spellings of an application lower. The printer writes a head that is
-/// a name, a member access or an application bare, and FCS's checker can tell
+/// a name, a member access or an application bare (a prefix operator's too, if
+/// it is only ever prefix), and FCS's checker can tell
 /// one in parentheses from it, so the lowering must decline the second or the
 /// tree would be printed as another program; and `e into p` as a statement of
 /// a builder's braces is no application at all.
@@ -927,10 +973,12 @@ fn the_lowering_declines_a_head_the_printer_would_not_write() {
         ("let x = (y.F) a\n", false),
         ("let x = ((f a).F) b\n", false),
         ("let x = (f a).F b\n", true),
-        // The printer writes the second for both, which the checker cannot
-        // tell apart.
         ("let x = !f a\n", true),
-        ("let x = (!f) a\n", true),
+        ("let x = (!f) a\n", false),
+        ("let x = (~~~f) a\n", false),
+        // An operator that is also infix negates the whole of `f a`.
+        ("let x = -f a\n", true),
+        ("let x = (-f) a\n", true),
         ("let x = (!f a) b\n", false),
         // Heads that the printer writes in parentheses.
         ("let x = (a + b) c\n", true),

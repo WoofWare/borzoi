@@ -1019,9 +1019,12 @@ fn written_bare<V: Version>(head: &Expr<V>) -> Option<Decline> {
         Expr::Name(_) | Expr::FieldGet { .. } => {
             Some(Decline("expr: application of a parenthesised name"))
         }
-        Expr::App { .. } | Expr::MethodApp { .. } => {
-            Some(Decline("expr: application of a parenthesised application"))
-        }
+        Expr::App { .. }
+        | Expr::MethodApp { .. }
+        | Expr::Prefix {
+            op: PrefixOperator::PrefixOnly(_),
+            ..
+        } => Some(Decline("expr: application of a parenthesised application")),
         _ => None,
     }
 }

@@ -30,7 +30,7 @@
 //! Elsewhere layout matters only between declarations: each starts its own
 //! line, and a nested module's declarations are indented two columns past it.
 
-use crate::names::{EntityPath, Ident, LongIdent, Operator, TyparName, ValueName};
+use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, TyparName, ValueName};
 use crate::tree::{
     Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
@@ -566,7 +566,11 @@ impl Printer {
     /// arguments that follow it, so that a custom operation (`pick (1) (2)`)
     /// is none and a function's arity is not met. Each stays the head without
     /// parentheses: the first two are atomic, and application associates to
-    /// the left.
+    /// the left. An operator that is only ever prefix is another application,
+    /// and binds tighter than the one it heads (`!(f) (a)`); one that is also
+    /// infix binds looser (`-(f) (a)` negates `f a`), so F# takes it as a head
+    /// only in parentheses, as it does what is left but an operator's value,
+    /// which it reads alike either way.
     fn head<V: Version>(&mut self, func: &Expr<V>) {
         match func {
             Expr::Name(name) => self.long_ident(name),
@@ -575,7 +579,12 @@ impl Printer {
                 self.out.push('.');
                 self.ident(field);
             }
-            Expr::App { .. } | Expr::MethodApp { .. } => self.expr_bare(func),
+            Expr::App { .. }
+            | Expr::MethodApp { .. }
+            | Expr::Prefix {
+                op: PrefixOperator::PrefixOnly(_),
+                ..
+            } => self.expr_bare(func),
             _ => self.expr(func),
         }
     }

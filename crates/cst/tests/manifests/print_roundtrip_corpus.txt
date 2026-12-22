@@ -135,7 +135,7 @@ src/Compiler/Checking/MethodCalls.fs	kept=75 dropped=17
 src/Compiler/Checking/MethodCalls.fsi	signature file
 src/Compiler/Checking/MethodOverrides.fs	kept=50 dropped=4
 src/Compiler/Checking/MethodOverrides.fsi	signature file
-src/Compiler/Checking/NameResolution.fs	kept=244 dropped=55
+src/Compiler/Checking/NameResolution.fs	kept=243 dropped=56
 src/Compiler/Checking/NameResolution.fsi	signature file
 src/Compiler/Checking/NicePrint.fs	kept=207 dropped=10
 src/Compiler/Checking/NicePrint.fsi	signature file
