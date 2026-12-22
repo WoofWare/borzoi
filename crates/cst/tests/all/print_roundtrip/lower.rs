@@ -123,7 +123,7 @@ fn params<V: Version>(ps: Vec1<Pat<V>>) -> L<Params<V>> {
 }
 
 /// What lowering a file kept and dropped.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Tally {
     /// Declarations lowered, nested modules' own declarations counted instead
     /// of the module.
