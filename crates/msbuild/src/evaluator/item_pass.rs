@@ -1402,8 +1402,14 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
     // Update is not an item-list uncertainty; MSBuild ignores it entirely.
     let (gate, condition_tainted) = evaluate_item_condition_silent_with_sdk_taint(node, state);
     if condition_tainted {
-        if has_update || remove.is_some() {
+        if remove.is_some() {
             state.invalidate_item_list(item_type);
+            return;
+        }
+        // An `Update` that may run changes no identity: what it may write
+        // becomes unknown.
+        if has_update {
+            mark_update_names_unknown(node, item_type, state);
             return;
         }
         state.taint_item_list(item_type);
@@ -1421,7 +1427,7 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
         return;
     }
     if has_update {
-        state.invalidate_item_list(item_type);
+        apply_generic_item_update(node, item_type, state);
         return;
     }
     let include = attribute(node, "Include");
@@ -1526,6 +1532,187 @@ fn walk_generic_item_child(node: Node<'_, '_>, state: &mut State<'_>) {
     }
 }
 
+/// Apply `node`, an `Update` of the generic list `item_type` whose own gate is
+/// decided true, to the items already in the list.
+///
+/// MSBuild's `Update` changes the metadata of the items it matches and never
+/// which items a list holds. The walk applies it where it knows what it
+/// matches and when it applies: its spec is read exactly
+/// ([`resolve_item_spec`]); it cannot strand in MSBuild's batch of `Update`s
+/// ([`update_may_strand`], which also refuses a spec reading a name that is
+/// not certain on every trust channel, an SDK-tainted one among them), so it
+/// applies where document order puts it; and
+/// every comparison of an item with a fragment is decided
+/// ([`UpdateFragments::names`]). Each matched item then takes the element's
+/// metadata as a copy does ([`EvaluatedItem::with_metadata_applied`]), where a
+/// metadatum under a gate the walk does not decide is uncertain
+/// ([`read_generic_item_metadata`]). Any other
+/// `Update` leaves every name it may write unknown on the whole list
+/// ([`mark_update_names_unknown`]).
+fn apply_generic_item_update(node: Node<'_, '_>, item_type: &str, state: &mut State<'_>) {
+    let update = attribute(node, "Update").unwrap_or_default().to_string();
+    let spec = resolve_item_spec(&update, state);
+    let Some(spec) = spec.filter(|_| !update_may_strand(node, state)) else {
+        mark_update_names_unknown(node, item_type, state);
+        return;
+    };
+    let key = item_key(item_type);
+    let project_dir = state.entry_project_dir.clone();
+    let items = state
+        .evaluated_items
+        .get(&key)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let fragments = UpdateFragments::new(&spec.identities, &project_dir);
+    let matched: Option<Vec<bool>> = items
+        .iter()
+        .map(|item| fragments.names(&UpdateForm::new(&item.identity, &project_dir)))
+        .collect();
+    let Some(matched) = matched else {
+        mark_update_names_unknown(node, item_type, state);
+        return;
+    };
+    if !matched.contains(&true) {
+        return;
+    }
+    let metadata = read_generic_item_metadata(node, state);
+    if let Some(items) = state.evaluated_items.get_mut(&key) {
+        for (item, matched) in items.iter_mut().zip(matched) {
+            if matched {
+                *item = item.clone().with_metadata_applied(&metadata);
+            }
+        }
+    }
+}
+
+/// How an `Update` compares one identity, decoded, read once per identity.
+/// Two package-id-shaped identities compare as ASCII ignoring case, whatever
+/// the project directory; any other pair compares by
+/// [`item_spec::comparison_key`], and the comparison is decided only when
+/// both have a key that is neither spelt so that MSBuild's versions key it
+/// apart ([`item_spec::key_is_version_dependent`]) nor compared as written
+/// ([`crate::glob::compares_unnormalised`]).
+struct UpdateForm {
+    /// The identity in ASCII lower case, when it has the package-id shape.
+    package_id: Option<String>,
+    /// Its comparison key, when a comparison by key is decided for it.
+    key: Option<String>,
+}
+
+impl UpdateForm {
+    fn new(identity: &str, project_dir: &Path) -> UpdateForm {
+        let decidable = !item_spec::key_is_version_dependent(identity)
+            && !crate::glob::compares_unnormalised(identity);
+        UpdateForm {
+            package_id: is_package_id_shape(identity).then(|| identity.to_ascii_lowercase()),
+            key: decidable
+                .then(|| item_spec::comparison_key(identity, project_dir))
+                .flatten(),
+        }
+    }
+}
+
+/// An `Update`'s fragments, each read once into its [`UpdateForm`], as sets a
+/// row is looked up in.
+struct UpdateFragments {
+    /// The package-id-shaped fragments.
+    package_ids: HashSet<String>,
+    /// The keys of the other fragments; `None` when one has no decided key.
+    other_keys: Option<HashSet<String>>,
+    /// The keys of every fragment; `None` when one has no decided key.
+    all_keys: Option<HashSet<String>>,
+}
+
+impl UpdateFragments {
+    fn new(fragments: &[String], project_dir: &Path) -> UpdateFragments {
+        let forms: Vec<UpdateForm> = fragments
+            .iter()
+            .map(|fragment| UpdateForm::new(fragment, project_dir))
+            .collect();
+        let keys = |forms: &mut dyn Iterator<Item = &UpdateForm>| {
+            forms
+                .map(|form| form.key.clone())
+                .collect::<Option<HashSet<_>>>()
+        };
+        UpdateFragments {
+            package_ids: forms
+                .iter()
+                .filter_map(|form| form.package_id.clone())
+                .collect(),
+            other_keys: keys(&mut forms.iter().filter(|form| form.package_id.is_none())),
+            all_keys: keys(&mut forms.iter()),
+        }
+    }
+
+    /// Whether a fragment names the row `row`, when every comparison of the
+    /// row with a fragment is decided; `None` otherwise, even when a decided
+    /// comparison matches.
+    fn names(&self, row: &UpdateForm) -> Option<bool> {
+        let (by_id, keys) = match &row.package_id {
+            Some(id) => (self.package_ids.contains(id), self.other_keys.as_ref()?),
+            None => (false, self.all_keys.as_ref()?),
+        };
+        if keys.is_empty() {
+            return Some(by_id);
+        }
+        Some(by_id || keys.contains(row.key.as_ref()?))
+    }
+}
+
+/// Leave every metadata name `node`, an `Update` of `item_type` that may run,
+/// may write unknown on every row of the type, present and later: the
+/// metadata attributes and child elements it declares, whatever their gates.
+/// The list's identities stay as exact as they were.
+fn mark_update_names_unknown(node: Node<'_, '_>, item_type: &str, state: &mut State<'_>) {
+    let names = node
+        .attributes()
+        .map(|attr| attr.name())
+        .filter(|name| is_item_metadata_attribute(name))
+        .chain(
+            node.children()
+                .filter(Node::is_element)
+                .map(|child| child.tag_name().name()),
+        )
+        .map(item_key);
+    state
+        .item_unknown_names
+        .entry(item_key(item_type))
+        .or_default()
+        .extend(names);
+}
+
+/// The rows of the item table `key` (an [`item_key`]) as a reader of it takes
+/// them: each item with every name an `Update` left unknown
+/// ([`State::item_unknown_names`]) removed and marked uncertain, and the
+/// type's item-definition defaults it does not hold marked uncertain
+/// ([`helper_item_definition_default_uncertainties`]).
+pub(super) fn table_rows(key: &str, state: &State<'_>) -> Vec<EvaluatedItem> {
+    let unknown = state.item_unknown_names.get(key);
+    state
+        .evaluated_items
+        .get(key)
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .map(|item| {
+            let mut item = item.clone();
+            for name in unknown.into_iter().flatten() {
+                item.metadata.remove(name);
+                #[cfg(any(test, feature = "test-support"))]
+                item.exact_metadata.remove(name);
+                // Marked whatever marked the name before: a definition's
+                // default is a mark a reader drops from a row holding its
+                // definitions.
+                item.metadata_uncertainties
+                    .push(HelperMetadataUncertainty::new(name, "an Update"));
+            }
+            let defaults = helper_item_definition_default_uncertainties(key, &item, state);
+            item.metadata_uncertainties.extend(defaults);
+            item
+        })
+        .collect()
+}
+
 /// The most items one helper list holds. `@(H)` appends a copy of `H`, so a
 /// line per doubling grows a list exponentially in the document's size; past
 /// this the list stops growing and is tainted, which bounds both its memory and
@@ -1596,8 +1783,8 @@ fn resolve_generic_exclude_set(node: Node<'_, '_>, state: &mut State<'_>) -> Opt
     Some(ExcludeSet(keys))
 }
 
-/// The identities an item spec (`Remove` / `Exclude`) names, when we know them
-/// exactly: literal fragments, and the items of each `@(Type)` /
+/// The identities an item spec (`Remove` / `Exclude` / `Update`) names, when
+/// we know them exactly: literal fragments, and the items of each `@(Type)` /
 /// `@(Type->Exists())` expression in it.
 struct ItemSpec {
     identities: Vec<String>,
@@ -1634,7 +1821,7 @@ impl ItemSpec {
     }
 }
 
-/// Resolve a `Remove`/`Exclude` value. `None` when its expansion leaned on a
+/// Resolve a `Remove`/`Exclude`/`Update` value. `None` when its expansion leaned on a
 /// value we could not pin, or when it holds a fragment we do not evaluate — a
 /// wildcard (which glob-matches, not path-matches), a transform, an item
 /// function other than `Exists`, or an item list we do not know exactly.
@@ -1753,24 +1940,7 @@ pub(super) fn item_list_view(item_type: &str, state: &State<'_>) -> Option<Vec<E
     if state.tainted_item_lists.contains(&key) || state.untracked_item_lists.contains(&key) {
         return None;
     }
-    let items = state
-        .evaluated_items
-        .get(&key)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    Some(
-        items
-            .iter()
-            .map(|item| {
-                // The source type's item-definition defaults are metadata the
-                // copied item carries.
-                let mut item = item.clone();
-                let defaults = helper_item_definition_default_uncertainties(&key, &item, state);
-                item.metadata_uncertainties.extend(defaults);
-                item
-            })
-            .collect(),
-    )
+    Some(table_rows(&key, state))
 }
 
 fn project_reference_view(state: &State<'_>) -> Option<Vec<EvaluatedItem>> {
@@ -2690,9 +2860,9 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
     }
 }
 
-/// Whether `node`, an element of an item type whose `Update`s the walk models
-/// (`Compile`, `PackageReference`), may leave entries in MSBuild's batch of
-/// updates that it applies late, out of document order.
+/// Whether `node`, an element of an item type whose `Update`s the walk models,
+/// may leave entries in MSBuild's batch of updates that it applies late, out
+/// of document order.
 ///
 /// The mechanism is `LazyItemList.ComputeItems`. Consecutive `Update`s of one
 /// type join a batch keyed by `NormalizePathForComparisonNoThrow`. An
@@ -2710,7 +2880,8 @@ fn walk_package_reference(node: Node<'_, '_>, state: &mut State<'_>) {
 /// whichever operations MSBuild runs: one whose spec, read exactly, has at
 /// most one fragment, or whose first fragment holds an expansion character
 /// (the SDK's `Update="@(Compile)"`). Every other `Update` of the type is
-/// true here, run or not, and the caller declines the list.
+/// true here, run or not, and the caller must not apply it in document
+/// order.
 fn update_may_strand(node: Node<'_, '_>, state: &State<'_>) -> bool {
     let Some(update) = attribute(node, "Update") else {
         return false;
@@ -3657,8 +3828,7 @@ fn resolve_dependency_identity_sources(
                     node.range(),
                 );
             }
-            let items = state.evaluated_items.get(&key).cloned().unwrap_or_default();
-            for item in items {
+            for item in table_rows(&key, state) {
                 note_identity_outside_package_id_shape(&item.identity, node, state);
                 let metadata = PackageMetadata::from_item(&item);
                 let mut metadata_uncertainties = item.metadata_uncertainties.clone();
@@ -3677,9 +3847,6 @@ fn resolve_dependency_identity_sources(
                         .into_iter()
                         .map(|name| HelperMetadataUncertainty::new(name, "")),
                 );
-                metadata_uncertainties.extend(helper_item_definition_default_uncertainties(
-                    &key, &item, state,
-                ));
                 #[cfg(any(test, feature = "test-support"))]
                 let mut row = item.clone();
                 #[cfg(any(test, feature = "test-support"))]
@@ -3844,9 +4011,10 @@ impl EvaluatedItem {
         }
     }
 
-    /// This item copied by an `Include="@(…)"` whose element declares
-    /// `metadata`: the element's values win, and a metadatum the element sets
-    /// or leaves uncertain replaces whatever the source carried for it.
+    /// This item copied by an `Include="@(…)"`, or matched by an `Update`,
+    /// whose element declares `metadata`: the element's values win, and a
+    /// metadatum the element sets or leaves uncertain replaces whatever the
+    /// item carried for it.
     fn with_metadata_applied(mut self, metadata: &GenericItemMetadata) -> EvaluatedItem {
         let element_names: HashSet<String> = metadata
             .exact
@@ -5078,6 +5246,86 @@ fn finalize_metadata_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Whether the `Update` fragment `fragment` names the item `identity`,
+    /// pair by pair, as MSBuild compares them, when the walk decides it: two
+    /// package-id-shaped identities compare as ASCII ignoring case; two
+    /// others by key, unless either is version-dependent or compared as
+    /// written. The reference [`UpdateFragments::names`] is held to.
+    fn reference_update_names_item(
+        fragment: &str,
+        identity: &str,
+        project_dir: &Path,
+    ) -> Option<bool> {
+        if is_package_id_shape(fragment) && is_package_id_shape(identity) {
+            return Some(fragment.eq_ignore_ascii_case(identity));
+        }
+        let decidable = |id: &str| {
+            !item_spec::key_is_version_dependent(id) && !crate::glob::compares_unnormalised(id)
+        };
+        if !decidable(fragment) || !decidable(identity) {
+            return None;
+        }
+        Some(
+            item_spec::comparison_key(fragment, project_dir)?
+                == item_spec::comparison_key(identity, project_dir)?,
+        )
+    }
+
+    /// Over every row and every spec of up to three fragments drawn from an
+    /// alphabet of each kind of spelling, [`UpdateFragments::names`] answers
+    /// as comparing the row with each fragment in turn does: a match if any
+    /// fragment matches, and undecided if any comparison is.
+    #[test]
+    fn update_fragments_name_a_row_as_each_pair_does() {
+        let alphabet = [
+            "Alpha",
+            "alpha",
+            "Beta",
+            "Alpha.Core",
+            "a/b",
+            "A/B",
+            "./a/b",
+            "a\\b",
+            "a/",
+            "a:b",
+            "./Alpha",
+            "Alpha.",
+            "\u{c5}",
+            "/abs/x",
+            "../Proj/Alpha",
+        ];
+        for project_dir in [Path::new("/root/Proj"), Path::new("/root/Pr\u{f6}j")] {
+            let mut specs: Vec<Vec<String>> = vec![Vec::new()];
+            for _ in 0..3 {
+                let longer: Vec<Vec<String>> = specs
+                    .iter()
+                    .filter(|spec| spec.len() == specs.last().map_or(0, Vec::len))
+                    .flat_map(|spec| {
+                        alphabet.iter().map(move |fragment| {
+                            let mut spec = spec.clone();
+                            spec.push((*fragment).to_string());
+                            spec
+                        })
+                    })
+                    .collect();
+                specs.extend(longer);
+            }
+            for spec in &specs {
+                let fragments = UpdateFragments::new(spec, project_dir);
+                for row in alphabet {
+                    let expected = spec.iter().try_fold(false, |found, fragment| {
+                        Some(found | reference_update_names_item(fragment, row, project_dir)?)
+                    });
+                    let actual = fragments.names(&UpdateForm::new(row, project_dir));
+                    assert_eq!(
+                        actual, expected,
+                        "{row:?} under {spec:?} in {project_dir:?}"
+                    );
+                }
+            }
+        }
+    }
 
     /// MSBuild's `SemiColonTokenizer` (`src/Build/Evaluation/SemiColonTokenizer.cs`),
     /// ported as the reference: a `;` separates only outside an item list,

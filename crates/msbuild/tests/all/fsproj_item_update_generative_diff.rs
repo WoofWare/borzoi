@@ -1033,11 +1033,15 @@ fn every_verdict_is_pinned() {
             ),
         ));
     }
-    let (cases, _, certain, _, _) = by_type["PackageReference"];
-    assert!(
-        certain * 40 >= cases,
-        "only {certain} of {cases} PackageReference lists are exact with an update's value"
-    );
+    // The package list's `Update`s apply in its own capture, and the plain
+    // type's in the generic tables.
+    for item_type in ["PackageReference", "Helper"] {
+        let (cases, _, certain, _, _) = by_type[item_type];
+        assert!(
+            certain * 40 >= cases,
+            "only {certain} of {cases} {item_type} lists are exact with an update's value"
+        );
+    }
     manifest::check(
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/manifests/item_update_verdicts.txt"),
         &Manifest::from_keyed(pins).expect("well-formed entries"),

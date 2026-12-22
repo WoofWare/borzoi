@@ -20,7 +20,7 @@ use std::path::PathBuf;
 
 use super::item_pass::{
     PackageItemKind, helper_item_definition_default_uncertainties, is_package_id_shape,
-    item_list_view,
+    item_list_view, table_rows,
 };
 pub use super::property_reads::{InexactUnset, PropertyRead};
 use super::{EvaluatedItem, HelperMetadataUncertainty, HelperMetadataUncertaintyKind};
@@ -351,24 +351,14 @@ impl State<'_> {
         let exact = view
             .as_ref()
             .is_some_and(|items| items.iter().all(|item| !item.identity.contains('\\')));
-        // The rows are the table's own: an item declared directly holds its
-        // type's definitions already, and only a copy is left with them
-        // uncertain. A type with no table reads as the view.
-        let items = match self.evaluated_items.get(&key) {
-            Some(list) => Some(
-                list.iter()
-                    .map(|item| {
-                        let mut item = item.clone();
-                        if !item.definitions_applied {
-                            item.metadata_uncertainties.extend(
-                                helper_item_definition_default_uncertainties(&key, &item, self),
-                            );
-                        }
-                        row(&item)
-                    })
-                    .collect(),
-            ),
-            None => view.map(|items| items.iter().map(row).collect()),
+        // The rows are the table's own ([`table_rows`]): an item declared
+        // directly holds its type's definitions already, so `row` drops the
+        // mark that a definition may set a name, and only a copy is left
+        // with them uncertain. A type with no table reads as the view.
+        let items = if self.evaluated_items.contains_key(&key) {
+            Some(table_rows(&key, self).iter().map(row).collect())
+        } else {
+            view.map(|items| items.iter().map(row).collect())
         };
         ItemRead {
             items,
@@ -511,6 +501,125 @@ mod package_reference_tests {
         let row = &read.items.as_ref().unwrap()[0];
         assert_eq!(row.metadata.get("pack").map(String::as_str), Some("y"));
         assert_eq!(row.metadata.get("version").map(String::as_str), Some("2"));
+    }
+}
+
+#[cfg(test)]
+mod generic_update_tests {
+    use super::tests::read;
+
+    /// An `Update` whose gate, spec and match are decided writes the rows it
+    /// matches, and leaves the list exact (MSBuild: one item `a`, `M` `2`).
+    #[test]
+    fn an_update_writes_the_rows_it_matches() {
+        let reads = read(
+            "<ItemGroup><K Include=\"a;b\" M=\"1\" /><K Update=\"a\" M=\"2\" /></ItemGroup>",
+            &[],
+            &["K"],
+        );
+        let read = &reads.items["K"];
+        assert!(read.exact, "{read:?}");
+        let rows = read.items.as_ref().unwrap();
+        let values: Vec<(&str, &str)> = rows
+            .iter()
+            .map(|row| (row.identity.as_str(), row.metadata["m"].as_str()))
+            .collect();
+        assert_eq!(values, [("a", "2"), ("b", "1")]);
+        assert!(rows.iter().all(|row| row.uncertain_metadata.is_empty()));
+    }
+
+    /// An `Update` the walk cannot apply exactly leaves the identities as
+    /// they were, and every name it may write unknown on every row, a row
+    /// added after it among them.
+    #[test]
+    fn an_update_not_applied_makes_its_names_unknown() {
+        for (included, update) in [
+            // A match the walk does not decide: non-ASCII identities.
+            (
+                "\u{e5};a",
+                "<K Update=\"\u{c5}\" M=\"2\"><P Condition=\"false\">x</P></K>",
+            ),
+            // An identity whose key MSBuild's versions differ on (a trailing
+            // separator), and one MSBuild compares as written (a `:`).
+            ("a/;b", "<K Update=\"a\" M=\"2\"><P>x</P></K>"),
+            ("a:b;b", "<K Update=\"./a:b\" M=\"2\"><P>x</P></K>"),
+            // A gate it does not decide.
+            (
+                "a;b",
+                "<K Update=\"a\" M=\"2\" Condition=\"'\u{c9}' == '\u{e9}'\"><P>x</P></K>",
+            ),
+            // A spec that may strand.
+            ("a;b", "<K Update=\"a;a\" M=\"2\"><P>x</P></K>"),
+            // A spec reading a property an SDK-gated write may change.
+            ("a;b", "<K Update=\"$(Id)\" M=\"2\"><P>x</P></K>"),
+        ] {
+            let reads = read(
+                &format!(
+                    "<PropertyGroup><Id>a</Id></PropertyGroup>\
+                     <PropertyGroup Condition=\"'$(RoslynTargetsPath)' == 'true'\">\
+                     <Id>b</Id></PropertyGroup>\
+                     <ItemGroup><K Include=\"{included}\" M=\"1\" N=\"1\" />{update}\
+                     <K Include=\"c\" M=\"1\" N=\"1\" /></ItemGroup>"
+                ),
+                &[],
+                &["K"],
+            );
+            let read = &reads.items["K"];
+            assert!(read.exact, "{update}: {read:?}");
+            let rows = read.items.as_ref().unwrap();
+            let identities: Vec<&str> = rows.iter().map(|row| row.identity.as_str()).collect();
+            let mut expected: Vec<&str> = included.split(';').collect();
+            expected.push("c");
+            assert_eq!(identities, expected, "{update}");
+            for row in rows {
+                let mut unknown = row.uncertain_metadata.clone();
+                unknown.sort();
+                assert_eq!(unknown, ["m", "p"], "{update}: {row:?}");
+                assert_eq!(row.metadata["n"], "1", "{update}");
+            }
+        }
+    }
+
+    /// A copy whose source type defines a name holds that name's default as
+    /// uncertain; an `Update` of the copy the walk cannot apply leaves the
+    /// name unknown, not absent (MSBuild: `x`).
+    #[test]
+    fn an_update_not_applied_to_a_copy_leaves_its_names_unknown() {
+        let reads = read(
+            "<ItemDefinitionGroup><H><Flavor>d</Flavor></H></ItemDefinitionGroup>\
+             <ItemGroup><H Include=\"a\" /><K Include=\"@(H)\" />\
+             <K Update=\"a;a\" Flavor=\"x\" /></ItemGroup>",
+            &[],
+            &["K"],
+        );
+        let read = &reads.items["K"];
+        let row = &read.items.as_ref().unwrap()[0];
+        assert!(
+            row.uncertain_metadata.contains(&"flavor".to_owned()),
+            "{read:?}"
+        );
+    }
+
+    /// An `Update` costs a comparison key per identity, not one per pair of a
+    /// row and a fragment: `Update="@(K)"` on a list of 4096 rows (twelve
+    /// doublings of one, which stays under the cap and exact) matches every
+    /// row with one key for each identity.
+    #[test]
+    fn an_update_costs_a_key_per_identity() {
+        let doublings = "<K Include=\"@(K)\" />".repeat(12);
+        let body = format!(
+            "<ItemGroup><K Include=\"a/b\" />{doublings}<K Update=\"@(K)\" M=\"1\" /></ItemGroup>"
+        );
+        super::super::item_spec::COMPARISON_KEYS.with(|count| count.set(0));
+        let reads = read(&body, &[], &["K"]);
+        let keys = super::super::item_spec::COMPARISON_KEYS.with(std::cell::Cell::get);
+        let read = &reads.items["K"];
+        assert!(read.exact, "{read:?}");
+        let rows = read.items.as_ref().unwrap();
+        assert_eq!(rows.len(), 4096);
+        assert!(rows.iter().all(|row| row.metadata["m"] == "1"));
+        // A key for each of the spec's 4096 fragments and each row.
+        assert_eq!(keys, 2 * 4096, "comparison keys");
     }
 }
 
