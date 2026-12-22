@@ -705,22 +705,25 @@ fn lower_access(a: NormalisedAccess) -> Access {
     }
 }
 
+/// Whether `( e )` is the operator's value `( * )`, whose parentheses are part
+/// of its spelling. It cannot be an operator token, as `(*` opens a comment, so
+/// FCS parses it as a parenthesised `*` wildcard and its checker reads that as
+/// the operator (`CheckExpressions.fs`, `TcExprUndelayed`).
+fn is_star(e: &NormalisedExpr) -> bool {
+    matches!(
+        e,
+        NormalisedExpr::IndexRange {
+            lower: None,
+            upper: None
+        }
+    )
+}
+
 fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     use NormalisedExpr as N;
     let b = |e: &NormalisedExpr| expr(e).map(Box::new);
     Ok(match e {
-        // `( * )` cannot be an operator token, as `(*` opens a comment, so FCS
-        // parses it as a parenthesised `*` wildcard and its checker reads that
-        // as the operator (`CheckExpressions.fs`, `TcExprUndelayed`).
-        N::Paren(inner)
-            if matches!(
-                &**inner,
-                N::IndexRange {
-                    lower: None,
-                    upper: None
-                }
-            ) =>
-        {
+        N::Paren(inner) if is_star(inner) => {
             Expr::OpValue(Operator::new("*").expect("an operator"))
         }
         N::Paren(inner) => return expr(inner),
@@ -971,10 +974,12 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
 /// One in parentheses is refused where it is a name or an operator's value,
 /// which the printer writes bare: F#'s checker finds the name of `nameof (x :
 /// t)` and none in `nameof ((x) : t)`, and the parse is all the oracle sees of
-/// that.
+/// that. The parentheses `( * )` is spelled with ([`is_star`]) are not such.
 fn annotated<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
     let read = expr(e)?;
-    if matches!(e, NormalisedExpr::Paren(_)) && matches!(read, Expr::Name(_) | Expr::OpValue(_)) {
+    if matches!(e, NormalisedExpr::Paren(inner) if !is_star(inner))
+        && matches!(read, Expr::Name(_) | Expr::OpValue(_))
+    {
         return decline("expr: annotation of a parenthesised name");
     }
     Ok(read)
