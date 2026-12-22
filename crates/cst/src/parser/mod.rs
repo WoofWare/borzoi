@@ -156,6 +156,8 @@ mod expr_control;
 mod expr_op;
 mod feature_gates;
 mod filtered_cursor;
+#[cfg(feature = "fsyacc-reference")]
+pub mod fsyacc;
 mod measure;
 mod numeric;
 mod pat;
