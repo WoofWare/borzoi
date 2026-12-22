@@ -140,6 +140,12 @@ checker against a file defining both of its names, and the printing to FCS's
 parse in each context that reads a prefix spelling otherwise (a literal
 operand, an argument, nested in itself), at every version.
 
+A type applied to one argument is written in angle brackets or postfix
+(`tree::TypeArgs`), as the source wrote it: F#'s checker reads `newton
+metre` as a product of measures and `metre<newton>` as `metre` applied to an
+argument, which a measure refuses (FS0707). A postfix application to several
+arguments, `(int, string) Map`, has no form of its own.
+
 The crate's own tests (`tests/all/`) need no F# compiler. `stack_bound` holds
 the binding check to the printer's stack: each holder that checks what a
 pattern binds (`LinearPat`, `Params`, `LetBang`, and `Binding`, which counts a

@@ -28,8 +28,8 @@ use borzoi_print::print_impl_file;
 use borzoi_print::tree::{
     Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Const, DeclRefusal,
     ExceptionDefn, Expr, ImplFile, LetBindings, ModuleBindings, ModuleBody, ModuleDecl,
-    ModuleDecls, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeDefn, TypeRepr,
-    UnionCase,
+    ModuleDecls, Namespace, NamespaceName, NestedModule, Pat, RecDecls, Type, TypeArgs, TypeDefn,
+    TypeRepr, UnionCase,
 };
 use borzoi_print::vec::{Vec1, Vec2};
 use borzoi_print::version::{
@@ -128,10 +128,10 @@ pub(super) fn int() -> Type {
 pub(super) fn list_of_a() -> TypeRepr {
     TypeRepr::Abbrev(Type::App {
         head: LongIdent::single(ident("list")),
-        args: Vec1::new(
+        args: TypeArgs::Angle(Vec1::new(
             Type::Var(TyparName::new("a").expect("a type variable")),
             Vec::new(),
-        ),
+        )),
     })
 }
 

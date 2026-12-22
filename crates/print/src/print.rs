@@ -34,8 +34,8 @@ use crate::names::{EntityPath, Ident, LongIdent, Operator, PrefixOperator, Typar
 use crate::tree::{
     Access, Args, AsAlias, Attribute, AttributeArgs, Binding, BindingHead, Comp, CompClause,
     CompItem, Const, Context, Expr, ForDirection, ForSource, ImplFile, LetBindings, ListBody,
-    MatchClause, ModuleDecl, NamespaceName, NestedModule, Pat, Range, Stmt, Type, TypeDefn,
-    TypeRepr, UnionField, UseName, needs_parentheses,
+    MatchClause, ModuleDecl, NamespaceName, NestedModule, Pat, Range, Stmt, Type, TypeArgs,
+    TypeDefn, TypeRepr, UnionField, UseName, needs_parentheses,
 };
 use crate::version::{Gate, Version};
 
@@ -1028,12 +1028,23 @@ impl Printer {
         self.out.push('(');
         match t {
             Type::Name(name) => self.long_ident(name),
-            Type::App { head, args } => {
+            Type::App {
+                head,
+                args: TypeArgs::Angle(args),
+            } => {
                 // The `<` must touch the name, or it is a less-than.
                 self.long_ident(head);
                 self.out.push('<');
                 self.separated(args.as_slice(), ", ", Self::ty);
                 self.out.push('>');
+            }
+            Type::App {
+                head,
+                args: TypeArgs::Postfix(arg),
+            } => {
+                self.ty(arg);
+                self.out.push(' ');
+                self.long_ident(head);
             }
             Type::Var(name) => self.typar(name),
             Type::Fun { arg, ret } => {
@@ -2667,6 +2678,34 @@ mod tests {
         // The last count is the last statement's, at its `return`.
         let last_count = p.out.rfind("return (a)").expect("a statement");
         assert_eq!(p.scanned, last_count, "of {}", p.out.len());
+    }
+
+    /// A type applied postfix is written before its type, each in
+    /// parentheses; in angle brackets, after it.
+    #[test]
+    fn a_postfix_type_application_is_written_postfix() {
+        use crate::tree::{Type, TypeArgs};
+        let named = |s: &str| Type::Name(LongIdent::single(id(s)));
+        let typed = |ty| Expr::Typed {
+            expr: Box::new(name("y")),
+            ty,
+        };
+        let postfix = Type::App {
+            head: LongIdent::single(id("list")),
+            args: TypeArgs::Postfix(Box::new(named("int"))),
+        };
+        assert_eq!(
+            let_x(typed(postfix.clone())),
+            "let x = ((y) : ((int) list))\n"
+        );
+        let angle = Type::App {
+            head: LongIdent::single(id("option")),
+            args: TypeArgs::Angle(Vec1::new(postfix, Vec::new())),
+        };
+        assert_eq!(
+            let_x(typed(angle)),
+            "let x = ((y) : (option<((int) list)>))\n"
+        );
     }
 
     #[test]

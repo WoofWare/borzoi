@@ -7,8 +7,8 @@ use borzoi_print::names::{
     UnionCaseName, ValueName,
 };
 use borzoi_print::tree::{
-    Const, ExceptionDefn, ForDirection, ModuleBody, RecordField, Type, TypeRepr, UnionCase,
-    UnionField,
+    Const, ExceptionDefn, ForDirection, ModuleBody, RecordField, Type, TypeArgs, TypeRepr,
+    UnionCase, UnionField,
 };
 use borzoi_print::vec::Vec1;
 use borzoi_print::version::DefaultVersion;
@@ -129,7 +129,7 @@ fn name_positions(id: &Ident) -> ImplFile {
     let path = LongIdent(Vec1::new(id.clone(), vec![id.clone()]));
     let ty = Type::App {
         head: single(id),
-        args: Vec1::new(Type::Name(path.clone()), Vec::new()),
+        args: TypeArgs::Angle(Vec1::new(Type::Name(path.clone()), Vec::new())),
     };
     let decls = vec![
         ModuleDecl::Open(path.clone()),
