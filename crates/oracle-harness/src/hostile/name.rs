@@ -432,12 +432,13 @@ const TABLE: &[(Dimension, Name, &str)] = &[
     (
         Dimension::LineBreak,
         name(&[Stem, Lit("\u{85}".as_bytes()), Ext]),
-        "NEL, a line break to .NET's line reader and to no Unix tool",
+        "NEL, a line break to Unicode but not to .NET's StreamReader.ReadLine nor to any Unix tool",
     ),
     (
         Dimension::LineBreak,
         name(&[Stem, Lit("\u{2028}".as_bytes()), Ext]),
-        "the line separator, a line break to .NET and whitespace JSON does not allow raw",
+        "the line separator, a line break to Unicode but not to .NET's StreamReader.ReadLine, and \
+         whitespace JSON does not allow raw",
     ),
     (
         Dimension::LineBreak,
