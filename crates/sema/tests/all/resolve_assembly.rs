@@ -17,6 +17,7 @@ use borzoi_assembly::{
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
     AbbreviationVisibility, AssemblyEnv, AssemblyProjectionInput, EntityHandle, ProjectItems,
     Resolution, ResolvedFile, SemanticClass, SyntaxRecovery, resolve_file, resolve_project,
@@ -3911,10 +3912,12 @@ fn an_open_under_an_incomplete_prefix_does_not_fall_through_to_a_root_module() {
     root_sub.kind = EntityKind::Module;
     root_sub.nested_types = vec![];
 
-    let mut env = AssemblyEnv::from_entities(vec![parent, root_sub]);
     // Projection dropped a type in `Parent`'s (root) namespace — so `Parent.Sub` may exist
     // in FCS's world and be invisible in ours.
-    env.mark_namespace_dropped_type(vec![]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![parent, root_sub]),
+        &[Gap::DroppedType(vec![])],
+    );
 
     let src = "open Parent\nopen Sub\nlet x = Zero()\n";
     let rf = resolve(src, &env);
@@ -3949,8 +3952,10 @@ fn a_lone_module_under_a_dropped_type_names_no_definite_target() {
     m.kind = EntityKind::Module;
     m.nested_types = vec![];
 
-    let mut env = AssemblyEnv::from_entities(vec![m]);
-    env.mark_namespace_dropped_type(vec!["Drop".to_string()]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![m]),
+        &[Gap::DroppedType(vec!["Drop".to_string()])],
+    );
 
     let src = "open Drop.M\nlet x = Zero()\n";
     let rf = resolve(src, &env);
@@ -4028,8 +4033,10 @@ fn a_rooted_open_is_not_vetoed_by_an_incomplete_prefix() {
     root_sub.kind = EntityKind::Module;
     root_sub.nested_types = vec![];
 
-    let mut env = AssemblyEnv::from_entities(vec![parent, root_sub]);
-    env.mark_namespace_dropped_type(vec!["Inc".to_string()]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![parent, root_sub]),
+        &[Gap::DroppedType(vec!["Inc".to_string()])],
+    );
 
     let src = "open Inc.Parent\nopen global.Sub\nlet x = Zero()\n";
     let rf = resolve(src, &env);
@@ -4068,8 +4075,10 @@ fn an_incomplete_prefix_does_not_leak_into_a_sibling_top_level_block() {
     sub.kind = EntityKind::Module;
     sub.nested_types = vec![];
 
-    let mut env = AssemblyEnv::from_entities(vec![parent, sub]);
-    env.mark_namespace_dropped_type(vec!["Inc".to_string()]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![parent, sub]),
+        &[Gap::DroppedType(vec!["Inc".to_string()])],
+    );
 
     // Two top-level BLOCKS: the first opens the incomplete module, the second is
     // unrelated and opens `Sub`.
@@ -4124,8 +4133,10 @@ fn a_newer_definite_prefix_outranks_an_incomplete_one() {
     sub.kind = EntityKind::Module;
     sub.nested_types = vec![];
 
-    let mut env = AssemblyEnv::from_entities(vec![parent, sub]);
-    env.mark_namespace_dropped_type(vec!["Inc".to_string()]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![parent, sub]),
+        &[Gap::DroppedType(vec!["Inc".to_string()])],
+    );
 
     let src = "module M\nopen Inc.Parent\nopen Clean\nopen Sub\nlet x = Zero()\n";
     let rf = resolve(src, &env);
@@ -4177,10 +4188,12 @@ fn a_dropped_type_at_another_split_of_the_module_path_defers() {
     a.members = vec![];
     a.nested_types = vec![b];
 
-    let mut env = AssemblyEnv::from_entities(vec![a]);
     // Another assembly dropped a top-level type in `A.B` — the OTHER split of the same
     // FQN. It could be a same-named module whose members FCS merges here.
-    env.mark_namespace_dropped_type(vec!["A".to_string(), "B".to_string()]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![a]),
+        &[Gap::DroppedType(vec!["A".to_string(), "B".to_string()])],
+    );
 
     let src = "open A.B.C\nlet x = Zero()\n";
     let rf = resolve(src, &env);
@@ -4930,10 +4943,12 @@ fn an_open_of_a_wholly_dropped_module_is_not_a_no_op() {
     vals.name = "A".to_string();
     vals.kind = EntityKind::Module;
     vals.nested_types = vec![];
-    let mut env = AssemblyEnv::from_entities(vec![vals]);
     // The only TypeDef at `Drop.M` was dropped: it is recorded under its
     // namespace, and nothing visible remains at the path.
-    env.mark_namespace_dropped_type(vec!["Drop".to_string()]);
+    let env = lacking(
+        &AssemblyEnv::from_entities(vec![vals]),
+        &[Gap::DroppedType(vec!["Drop".to_string()])],
+    );
 
     let src = "open Vals.A\nopen Drop.M\nlet x = Zero ()\n";
     let rf = resolve(src, &env);

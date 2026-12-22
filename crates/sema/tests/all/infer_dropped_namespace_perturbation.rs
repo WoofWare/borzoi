@@ -1,5 +1,5 @@
 //! A **perturbation oracle** for the per-namespace dropped-type marker
-//! ([`AssemblyEnv::mark_namespace_dropped_type`]), over the whole inference
+//! (an env lacking a `Gap::DroppedType`), over the whole inference
 //! surface rather than one door at a time.
 //!
 //! The marker says: *some type in this namespace was dropped during projection,
@@ -45,6 +45,7 @@
 //! capped, both published the same, and this oracle passed. Catching that class
 //! needs a reference that reads everything — FCS — not a self-perturbation.
 
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::collections::HashMap;
 
 use crate::common::{ensure_assembly_fixture_built, ensure_system_runtime_dll};
@@ -211,10 +212,14 @@ fn a_marked_namespace_contributes_nothing_we_publish() {
              perturbs nothing"
         );
 
-        let mut whole = AssemblyEnv::from_entities(all.clone());
-        whole.mark_namespace_dropped_type(namespace.clone());
-        let mut pruned = AssemblyEnv::from_entities(pruned_entities);
-        pruned.mark_namespace_dropped_type(namespace.clone());
+        let whole = lacking(
+            &AssemblyEnv::from_entities(all.clone()),
+            &[Gap::DroppedType(namespace.clone())],
+        );
+        let pruned = lacking(
+            &AssemblyEnv::from_entities(pruned_entities),
+            &[Gap::DroppedType(namespace.clone())],
+        );
 
         let mut checked = 0usize;
         for src in SOURCES {

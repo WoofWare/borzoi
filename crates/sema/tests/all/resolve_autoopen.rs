@@ -14,6 +14,7 @@
 //! recovery end to end: the IL method is `PrintFormatLikeLine`, matched by its
 //! `CompilationSourceName("printfnLike")`.
 
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
 use borzoi_assembly::{Ecma335Assembly, Member};
@@ -993,9 +994,13 @@ fn a_dropped_type_in_the_winning_prefix_still_defers_under_the_manifest_veto() {
     // `DirectOps` target's owning namespace) is what makes the predicate fire
     // name-blind, and `SemaAutoOpen.ExplicitBeats` is what makes the *winning*
     // prefix untrustworthy.
-    let mut env = fixture_env();
-    env.mark_namespace_dropped_type(vec!["SemaAutoOpen".into()]);
-    env.mark_namespace_dropped_type(vec!["SemaAutoOpen".into(), "ExplicitBeats".into()]);
+    let env = lacking(
+        &fixture_env(),
+        &[
+            Gap::DroppedType(vec!["SemaAutoOpen".into()]),
+            Gap::DroppedType(vec!["SemaAutoOpen".into(), "ExplicitBeats".into()]),
+        ],
+    );
     let src =
         "namespace SemaAutoOpen.ExplicitBeats\n\nmodule M =\n    let f (x: DirectShadow) = x\n";
     let rf = resolve(src, &env);
@@ -1031,8 +1036,10 @@ fn a_dropped_type_in_the_surfaces_namespace_defers_conservatively() {
     // stop being reachable questions once nothing name-blind can commit. A probe
     // for any of them now passes whether or not the guard is present — asserting
     // nothing — so this one test carries the whole class.
-    let mut env = fixture_env();
-    env.mark_namespace_dropped_type(vec!["SemaAutoOpen".into()]);
+    let env = lacking(
+        &fixture_env(),
+        &[Gap::DroppedType(vec!["SemaAutoOpen".into()])],
+    );
     let src =
         "namespace SemaAutoOpen.ExplicitBeats\n\nmodule M =\n    let f (x: DirectShadow) = x\n";
     let rf = resolve(src, &env);

@@ -41,6 +41,7 @@
 //! `tests/fixtures/union_case_shadow_env`; each namespace there is opened only
 //! by the rows written against it.
 
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use std::path::{Path, PathBuf};
 
 use crate::common::{
@@ -2243,8 +2244,10 @@ fn the_shadowing_grid_agrees_with_fcs() {
 #[test]
 fn a_dropped_type_in_an_empty_implicit_namespace_withholds_every_implicit_case() {
     let fsharp_core = ensure_fsharp_core_dll();
-    let mut env = env_of(&[fsharp_core.as_path()]);
-    env.mark_namespace_dropped_type(Vec::new());
+    let env = lacking(
+        &env_of(&[fsharp_core.as_path()]),
+        &[Gap::DroppedType(Vec::new())],
+    );
     let src = "module UcDropped\nlet a = Some 1\nlet f x = match x with Some y -> y | _ -> 0\n";
     let proj = resolve_project(&[impl_file(src, false)], &env);
     for nth in 0..2 {
@@ -2263,7 +2266,7 @@ fn a_dropped_type_in_an_empty_implicit_namespace_withholds_every_implicit_case()
 #[test]
 fn a_dropped_type_marked_after_a_fold_still_withholds_every_implicit_case() {
     let fsharp_core = ensure_fsharp_core_dll();
-    let mut env = env_of(&[fsharp_core.as_path()]);
+    let env = env_of(&[fsharp_core.as_path()]);
     let src = "module UcDroppedLate\nlet a = Some 1\nlet f x = match x with Some y -> y | _ -> 0\n";
     let before = resolve_project(&[impl_file(src, false)], &env);
     assert!(
@@ -2273,7 +2276,7 @@ fn a_dropped_type_marked_after_a_fold_still_withholds_every_implicit_case() {
         ),
         "`Some` commits before the mark, so the fold has read the seed"
     );
-    env.mark_namespace_dropped_type(Vec::new());
+    let env = lacking(&env, &[Gap::DroppedType(Vec::new())]);
     let after = resolve_project(&[impl_file(src, false)], &env);
     for nth in 0..2 {
         let span = probe_span(src, "Some", nth);

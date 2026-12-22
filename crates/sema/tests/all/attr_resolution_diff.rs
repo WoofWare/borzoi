@@ -34,6 +34,7 @@
 use crate::common::{
     AttrsOracle, ensure_fsharp_core_dll, fixture_file, invoke_fcs_dump, parse_fcs_attrs,
 };
+use borzoi_sema::test_support::missing::{Gap, lacking};
 
 use borzoi_assembly::{Ecma335Assembly, EcmaView};
 use borzoi_cst::parser::parse;
@@ -802,8 +803,7 @@ fn internal_suffix_occupant_defers_the_fallthrough() {
 /// attribute candidate must defer (codex round 5).
 #[test]
 fn unknowable_auto_open_surface_defers_every_candidate() {
-    let mut env = fsharp_core_env();
-    env.mark_extension_surface_unknowable();
+    let env = lacking(&fsharp_core_env(), &[Gap::UnreadAutoOpens]);
     let verdict = verdict_at(&env, "module Test\n\n[<Literal>]\nlet X = 5\n", "Literal");
     assert!(
         matches!(verdict, Some(Resolution::Deferred(_))),
