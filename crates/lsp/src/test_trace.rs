@@ -146,8 +146,40 @@ impl Visit for FieldVisitor<'_> {
     }
 }
 
+/// The integration tests' helper, shared by path: it installs a global
+/// subscriber that answers every callsite `sometimes` before the first scope,
+/// so a callsite another thread reached first, with no subscriber, still
+/// reaches this one.
+#[path = "../tests/all/common/subscriber.rs"]
+mod subscriber;
+
+/// `f`'s result, and every span `f` opened on this thread. Captures on other
+/// threads may be live at the same time; one nested in `f` takes this
+/// thread's spans while it lasts, so a nested capture's spans are not in
+/// this one.
 pub(crate) fn capture<T>(f: impl FnOnce() -> T) -> (T, CapturedTrace) {
     let subscriber = CaptureSubscriber::new();
-    let result = tracing::subscriber::with_default(subscriber.clone(), f);
+    let result = subscriber::with_subscriber(subscriber.clone(), f);
     (result, subscriber.trace())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::capture;
+
+    /// A callsite used by nothing else, so its first use is in this test.
+    fn probe() {
+        let _s = tracing::info_span!("test_trace.probe").entered();
+    }
+
+    /// A span the capturing thread opens is captured even when another
+    /// thread, with no subscriber, reached its callsite first.
+    #[test]
+    fn a_capture_sees_a_span_whose_callsite_another_thread_reached_first() {
+        let ((), trace) = capture(|| {
+            std::thread::spawn(probe).join().unwrap();
+            probe();
+        });
+        assert_eq!(trace.spans_named("test_trace.probe").len(), 1);
+    }
 }

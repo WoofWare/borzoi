@@ -699,6 +699,26 @@ mod tests {
         }
     }
 
+    /// Every install of a `tracing` subscriber outside the one helper must
+    /// say why, so the bans must not fall out of the crate's `clippy.toml`.
+    #[test]
+    fn clippy_config_bans_installing_a_subscriber_directly() {
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let crate_config = host_fs::read_to_string(manifest.join("clippy.toml")).unwrap();
+        for module in ["tracing::subscriber", "tracing::dispatcher"] {
+            for function in ["with_default", "set_default", "set_global_default"] {
+                let method = format!("{module}::{function}");
+                assert!(
+                    crate_config
+                        .lines()
+                        .filter(|line| !line.trim_start().starts_with('#'))
+                        .any(|line| line.contains(&format!("path = \"{method}\""))),
+                    "crates/lsp/clippy.toml does not ban {method}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_host_read_stamps_what_it_read() {
         let tmp = tempfile::TempDir::new().unwrap();
