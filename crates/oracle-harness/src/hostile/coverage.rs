@@ -655,6 +655,49 @@ mod tests {
         }
     }
 
+    /// Every census manifest is merged key by key: the root `.gitattributes`
+    /// names it by literal path, as `every_merge_driver_manifest_is_keyed`
+    /// (in `manifest`) requires of the files it names.
+    #[test]
+    fn every_census_manifest_goes_to_the_merge_driver() {
+        let root = workspace();
+        let attributes =
+            std::fs::read_to_string(root.join(".gitattributes")).expect(".gitattributes");
+        let routed: BTreeSet<&str> = attributes
+            .lines()
+            .filter_map(|line| line.strip_suffix(" merge=borzoi-manifest"))
+            .collect();
+        let rows = parse(BOUNDARIES).expect("boundaries.tsv parses");
+        let mut missing = Vec::new();
+        let mut censuses = 0;
+        for row in &rows {
+            let Status::Draws(declared) = &row.status else {
+                continue;
+            };
+            for declared in declared {
+                censuses += 1;
+                let path = manifest_path(&root, declared);
+                let relative = path
+                    .strip_prefix(&root)
+                    .expect("a manifest path is under the workspace")
+                    .to_str()
+                    .expect("a manifest path is UTF-8")
+                    .to_owned();
+                if !routed.contains(relative.as_str()) {
+                    missing.push(format!("{relative} merge=borzoi-manifest"));
+                }
+            }
+        }
+        assert!(censuses > 0, "boundaries.tsv declares no census");
+        assert!(
+            missing.is_empty(),
+            "the root .gitattributes does not send {} census manifest(s) to the keyed merge \
+             driver; add these lines:\n  {}",
+            missing.len(),
+            missing.join("\n  ")
+        );
+    }
+
     #[test]
     fn markers_are_tokens_not_text() {
         let quiet = r#"
