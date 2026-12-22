@@ -232,3 +232,40 @@ fn parse_fsharp_corpus() {
         &regenerate_ignored("parser_corpus"),
     );
 }
+
+/// The lex filter accounts for every significant raw token of every corpus
+/// file, by its filtered stream or by its swallowed list and never both
+/// ([`crate::common::swallowed::swallowed_partition`]), at each version whose
+/// filtered stream can differ in shape.
+#[test]
+#[ignore = "full-corpus lex filter (~1 min); run with --ignored under nix develop"]
+fn swallowed_tokens_partition_the_corpus() {
+    use borzoi_cst::language_version::LanguageVersion;
+
+    use crate::common::swallowed::swallowed_partition;
+
+    let root = corpus_root();
+    let mut files = collect_fsharp_corpus_files(&root)
+        .unwrap_or_else(|err| panic!("walk F# corpus under {}: {err}", root.display()));
+    assert!(!files.is_empty(), "no .fs/.fsi/.fsx files under {root:?}");
+    sort_by_corpus_key(&root, &mut files);
+    let failures = par_map(files.len(), |i| {
+        let path = &files[i];
+        let src = match read_corpus_source(path) {
+            Ok(src) => src,
+            Err(err) if err.is_non_utf8() => return None,
+            Err(err) => panic!("{err}"),
+        };
+        LanguageVersion::SHAPE_REPRESENTATIVES
+            .iter()
+            .find_map(|&lang| swallowed_partition(&src, lang).err())
+            .map(|failure| format!("{}:\n{failure}", corpus_relative(&root, path)))
+    });
+    let failures: Vec<String> = failures.into_iter().flatten().collect();
+    assert!(
+        failures.is_empty(),
+        "{} corpus files break the swallowed-token partition:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+}
