@@ -74,6 +74,43 @@ pub fn parse_fsproj_with_imports(
     .0
 }
 
+/// The verdict a probe's read of one list gives, as a verdict manifest spells
+/// it: `not exact`; or `exact, no list` where the walk captured none; or
+/// `exact, N rows` and, after a colon, each row's marks in order, separated
+/// by ` | `: the names it marks unknown, `incomplete` where its metadata may
+/// hold names it does not list, and `unspelt` where the walk does not claim
+/// its escaped spelling, or `clean` for none of these.
+pub fn list_verdict(read: &borzoi_msbuild::test_support::ItemRead) -> String {
+    if !read.exact {
+        return "not exact".to_owned();
+    }
+    let Some(rows) = read.items.as_deref() else {
+        return "exact, no list".to_owned();
+    };
+    let mut out = format!("exact, {} rows", rows.len());
+    for (i, row) in rows.iter().enumerate() {
+        let mut unknown: Vec<&str> = row.uncertain_metadata.iter().map(String::as_str).collect();
+        unknown.sort_unstable();
+        unknown.dedup();
+        let mut marks = Vec::new();
+        if !unknown.is_empty() {
+            marks.push(format!("unknown {}", unknown.join(" ")));
+        }
+        if !row.metadata_complete {
+            marks.push("incomplete".to_owned());
+        }
+        if row.escaped_identity.is_none() {
+            marks.push("unspelt".to_owned());
+        }
+        if marks.is_empty() {
+            marks.push("clean".to_owned());
+        }
+        out.push_str(if i == 0 { ": " } else { " | " });
+        out.push_str(&marks.join(", "));
+    }
+    out
+}
+
 /// [`parse_fsproj_with_imports`], and the work of the one evaluation it
 /// publishes, the reused one ([`borzoi_msbuild::test_support::WalkCosts`]):
 /// the reference evaluation's is not counted.

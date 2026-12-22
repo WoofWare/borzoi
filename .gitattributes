@@ -22,6 +22,7 @@ crates/msbuild/tests/manifests/hostile/arm_history.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/hostile/refused_history.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/rejection_chains_wrong.txt merge=borzoi-manifest
 crates/msbuild/tests/manifests/path_fixup_pins.txt merge=borzoi-manifest
+crates/msbuild/tests/manifests/generic_item_verdicts.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_corpus_diff.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_corpus_dump.txt merge=borzoi-manifest
 crates/sema/tests/manifests/infer_check_order_pins.txt merge=borzoi-manifest
