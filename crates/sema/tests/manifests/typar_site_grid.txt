@@ -1191,8 +1191,8 @@ implicit/attributeArgument/1	fcs resolved implicit/attributeArgument/1 declares 
 implicit/bodyAttribute/0	fcs resolved implicit/bodyAttribute/0 declares | ours decline opaque
 implicit/bodyAttribute/1	fcs errors [824] record implicit/bodyAttribute/1 declares | ours decline region
 implicit/bodyAttribute/2	fcs resolved implicit/bodyAttribute/0 | ours decline opaque
-implicit/bodyLambda/0	fcs resolved implicit/bodyLambda/0 declares | ours decline opaque
-implicit/bodyLambda/1	fcs resolved implicit/bodyLambda/0 | ours decline opaque
+implicit/bodyLambda/0	fcs resolved implicit/bodyLambda/0 declares | ours commit implicit/bodyLambda/0 interns
+implicit/bodyLambda/1	fcs resolved implicit/bodyLambda/0 | ours commit implicit/bodyLambda/0
 implicit/bodyMatch/0	fcs resolved implicit/bodyMatch/0 declares | ours decline opaque
 implicit/bodyMatch/1	fcs resolved implicit/bodyMatch/0 | ours decline opaque
 implicit/bodyMatch/2	fcs resolved implicit/bodyMatch/0 | ours decline opaque
@@ -1208,33 +1208,33 @@ implicit/bodyObjectExpression/2	fcs resolved implicit/bodyObjectExpression/0 | o
 implicit/bodyObjectExpression/3	fcs resolved implicit/bodyObjectExpression/5 | ours decline opaque
 implicit/bodyObjectExpression/4	fcs resolved implicit/bodyObjectExpression/5 | ours decline opaque
 implicit/bodyObjectExpression/5	fcs resolved implicit/bodyObjectExpression/5 declares | ours decline opaque
-implicit/bodyTypedExpr/0	fcs resolved implicit/bodyTypedExpr/0 declares | ours decline opaque
-implicit/bodyTypedExpr/1	fcs resolved implicit/bodyTypedExpr/0 | ours decline opaque
+implicit/bodyTypedExpr/0	fcs resolved implicit/bodyTypedExpr/0 declares | ours commit implicit/bodyTypedExpr/0 interns
+implicit/bodyTypedExpr/1	fcs resolved implicit/bodyTypedExpr/0 | ours commit implicit/bodyTypedExpr/0
 implicit/bodyUse/0	fcs resolved implicit/bodyUse/0 declares | ours decline opaque
 implicit/bodyUse/1	fcs resolved implicit/bodyUse/0 | ours decline opaque
 implicit/class/0	fcs resolved implicit/class/0 declares | ours decline opaque
 implicit/class/1	fcs resolved implicit/class/0 | ours decline opaque
 implicit/complexBeforeSimple/0	fcs resolved implicit/complexBeforeSimple/1 | ours decline opaque
 implicit/complexBeforeSimple/1	fcs resolved implicit/complexBeforeSimple/1 declares | ours decline opaque
-implicit/curried/0	fcs resolved implicit/curried/0 declares | ours decline opaque
-implicit/curried/1	fcs resolved implicit/curried/0 | ours decline opaque
+implicit/curried/0	fcs resolved implicit/curried/0 declares | ours commit implicit/curried/0 interns
+implicit/curried/1	fcs resolved implicit/curried/0 | ours commit implicit/curried/0
 implicit/doubleParenTuple/0	fcs resolved implicit/doubleParenTuple/0 declares | ours decline opaque
 implicit/doubleParenTuple/1	fcs resolved implicit/doubleParenTuple/0 | ours decline opaque
 implicit/explicitThenImplicit/0	fcs resolved implicit/explicitThenImplicit/0 declares | ours commit implicit/explicitThenImplicit/0 interns
 implicit/explicitThenImplicit/1	fcs resolved implicit/explicitThenImplicit/0 | ours commit implicit/explicitThenImplicit/0
 implicit/explicitThenImplicit/2	fcs resolved implicit/explicitThenImplicit/2 declares | ours decline opaque
-implicit/functionTypedArgument/0	fcs resolved implicit/functionTypedArgument/0 declares | ours decline opaque
-implicit/functionTypedArgument/1	fcs resolved implicit/functionTypedArgument/1 declares | ours decline opaque
-implicit/functionTypedArgument/2	fcs resolved implicit/functionTypedArgument/0 | ours decline opaque
-implicit/functionTypedArgument/3	fcs resolved implicit/functionTypedArgument/1 | ours decline opaque
-implicit/hatSigil/0	fcs resolved implicit/hatSigil/0 declares | ours decline opaque
-implicit/hatSigil/1	fcs resolved implicit/hatSigil/0 | ours decline opaque
+implicit/functionTypedArgument/0	fcs resolved implicit/functionTypedArgument/0 declares | ours commit implicit/functionTypedArgument/0 interns
+implicit/functionTypedArgument/1	fcs resolved implicit/functionTypedArgument/1 declares | ours commit implicit/functionTypedArgument/1 interns
+implicit/functionTypedArgument/2	fcs resolved implicit/functionTypedArgument/0 | ours commit implicit/functionTypedArgument/0
+implicit/functionTypedArgument/3	fcs resolved implicit/functionTypedArgument/1 | ours commit implicit/functionTypedArgument/1
+implicit/hatSigil/0	fcs resolved implicit/hatSigil/0 declares | ours commit implicit/hatSigil/0 interns
+implicit/hatSigil/1	fcs resolved implicit/hatSigil/0 | ours commit implicit/hatSigil/0
 implicit/letRec/0	fcs resolved implicit/letRec/0 declares | ours decline opaque
 implicit/letRec/1	fcs resolved implicit/letRec/1 declares | ours decline opaque
 implicit/localFresh/0	fcs resolved implicit/localFresh/0 declares | ours decline opaque
 implicit/localFresh/1	fcs resolved implicit/localFresh/0 | ours decline opaque
-implicit/localReuse/0	fcs resolved implicit/localReuse/0 declares | ours decline opaque
-implicit/localReuse/1	fcs resolved implicit/localReuse/0 | ours decline opaque
+implicit/localReuse/0	fcs resolved implicit/localReuse/0 declares | ours commit implicit/localReuse/0 interns
+implicit/localReuse/1	fcs resolved implicit/localReuse/0 | ours commit implicit/localReuse/0
 implicit/localReuse/2	fcs resolved implicit/localReuse/2 declares | ours decline opaque
 implicit/localReuse/3	fcs resolved implicit/localReuse/2 | ours decline opaque
 implicit/member/0	fcs resolved implicit/member/0 declares | ours decline opaque
@@ -1247,45 +1247,45 @@ implicit/namespaceRec/0	fcs resolved implicit/namespaceRec/0 declares | ours dec
 implicit/namespaceRec/1	fcs resolved implicit/namespaceRec/1 declares | ours decline opaque
 implicit/parenName/0	fcs resolved implicit/parenName/0 declares | ours decline opaque
 implicit/parenName/1	fcs resolved implicit/parenName/0 | ours decline opaque
-implicit/privateHead/0	fcs resolved implicit/privateHead/0 declares | ours decline opaque
-implicit/privateHead/1	fcs resolved implicit/privateHead/0 | ours decline opaque
-implicit/returnType/0	fcs resolved implicit/returnType/0 declares | ours decline opaque
-implicit/returnType/1	fcs resolved implicit/returnType/0 | ours decline opaque
+implicit/privateHead/0	fcs resolved implicit/privateHead/0 declares | ours commit implicit/privateHead/0 interns
+implicit/privateHead/1	fcs resolved implicit/privateHead/0 | ours commit implicit/privateHead/0
+implicit/returnType/0	fcs resolved implicit/returnType/0 declares | ours commit implicit/returnType/0 interns
+implicit/returnType/1	fcs resolved implicit/returnType/0 | ours commit implicit/returnType/0
 implicit/returnTypeOnly/0	fcs resolved implicit/returnTypeOnly/0 declares | ours decline opaque
 implicit/trailingWhen/0	fcs resolved implicit/trailingWhen/0 declares | ours decline opaque
 implicit/trailingWhen/1	fcs resolved implicit/trailingWhen/0 | ours decline
 implicit/trailingWhen/2	fcs resolved implicit/trailingWhen/0 | ours decline opaque
 implicit/tupleInTuple/0	fcs resolved implicit/tupleInTuple/1 | ours decline opaque
 implicit/tupleInTuple/1	fcs resolved implicit/tupleInTuple/1 declares | ours decline opaque
-implicit/tupled/0	fcs resolved implicit/tupled/0 declares | ours decline opaque
-implicit/tupled/1	fcs resolved implicit/tupled/0 | ours decline opaque
-implicit/twoNames/0	fcs resolved implicit/twoNames/0 declares | ours decline opaque
-implicit/twoNames/1	fcs resolved implicit/twoNames/1 declares | ours decline opaque
-implicit/twoNames/2	fcs resolved implicit/twoNames/1 | ours decline opaque
-implicit/twoNames/3	fcs resolved implicit/twoNames/0 | ours decline opaque
+implicit/tupled/0	fcs resolved implicit/tupled/0 declares | ours commit implicit/tupled/0 interns
+implicit/tupled/1	fcs resolved implicit/tupled/0 | ours commit implicit/tupled/0
+implicit/twoNames/0	fcs resolved implicit/twoNames/0 declares | ours commit implicit/twoNames/0 interns
+implicit/twoNames/1	fcs resolved implicit/twoNames/1 declares | ours commit implicit/twoNames/1 interns
+implicit/twoNames/2	fcs resolved implicit/twoNames/1 | ours commit implicit/twoNames/1
+implicit/twoNames/3	fcs resolved implicit/twoNames/0 | ours commit implicit/twoNames/0
 implicit/typedArgument/0	fcs resolved implicit/typedArgument/0 declares | ours decline opaque
 implicit/typedArgument/1	fcs resolved implicit/typedArgument/1 declares | ours decline opaque
 implicit/typedInTyped/0	fcs resolved implicit/typedInTyped/1 | ours decline opaque
 implicit/typedInTyped/1	fcs resolved implicit/typedInTyped/1 declares | ours decline opaque
 implicit/typedTuple/0	fcs resolved implicit/typedTuple/0 declares | ours decline opaque
 implicit/typedTuple/1	fcs resolved implicit/typedTuple/0 | ours decline opaque
-implicit/unitThenTyped/0	fcs resolved implicit/unitThenTyped/0 declares | ours decline opaque
-implicit/unitThenTyped/1	fcs resolved implicit/unitThenTyped/0 | ours decline opaque
-implicit/unresolvedAfter/0	fcs resolved implicit/unresolvedAfter/0 declares | ours decline opaque
-implicit/unresolvedAfter/1	fcs resolved implicit/unresolvedAfter/0 | ours decline opaque
+implicit/unitThenTyped/0	fcs resolved implicit/unitThenTyped/0 declares | ours commit implicit/unitThenTyped/0 interns
+implicit/unitThenTyped/1	fcs resolved implicit/unitThenTyped/0 | ours commit implicit/unitThenTyped/0
+implicit/unresolvedAfter/0	fcs resolved implicit/unresolvedAfter/0 declares | ours commit implicit/unresolvedAfter/0 interns
+implicit/unresolvedAfter/1	fcs resolved implicit/unresolvedAfter/0 | ours commit implicit/unresolvedAfter/0
 implicit/unresolvedAround/0	fcs unrecorded | ours decline opaque
 implicit/unresolvedAround/1	fcs resolved implicit/unresolvedAround/1 declares | ours decline opaque
-implicit/unresolvedBefore/0	fcs resolved implicit/unresolvedBefore/0 declares | ours decline opaque
-implicit/unresolvedBefore/1	fcs resolved implicit/unresolvedBefore/0 | ours decline opaque
+implicit/unresolvedBefore/0	fcs resolved implicit/unresolvedBefore/0 declares | ours commit implicit/unresolvedBefore/0 interns
+implicit/unresolvedBefore/1	fcs resolved implicit/unresolvedBefore/0 | ours commit implicit/unresolvedBefore/0
 implicit/unresolvedSameAnnotation/0	fcs resolved implicit/unresolvedSameAnnotation/0 declares | ours decline opaque
 implicit/unresolvedSameAnnotation/1	fcs resolved implicit/unresolvedSameAnnotation/0 | ours decline opaque
 implicit/valueAnnotatedHead/0	fcs resolved implicit/valueAnnotatedHead/0 declares | ours decline opaque
 implicit/valueReturnType/0	fcs resolved implicit/valueReturnType/0 declares | ours decline opaque
-implicit/wildcardArgument/0	fcs resolved implicit/wildcardArgument/0 declares | ours decline opaque
-implicit/wildcardArgument/1	fcs resolved implicit/wildcardArgument/0 | ours decline opaque
-implicit/wrongArityAfter/0	fcs resolved implicit/wrongArityAfter/0 declares | ours decline opaque
-implicit/wrongArityAfter/1	fcs resolved implicit/wrongArityAfter/0 | ours decline opaque
+implicit/wildcardArgument/0	fcs resolved implicit/wildcardArgument/0 declares | ours commit implicit/wildcardArgument/0 interns
+implicit/wildcardArgument/1	fcs resolved implicit/wildcardArgument/0 | ours commit implicit/wildcardArgument/0
+implicit/wrongArityAfter/0	fcs resolved implicit/wrongArityAfter/0 declares | ours commit implicit/wrongArityAfter/0 interns
+implicit/wrongArityAfter/1	fcs resolved implicit/wrongArityAfter/0 | ours commit implicit/wrongArityAfter/0
 implicit/wrongArityAround/0	fcs errors [33] | ours decline opaque
 implicit/wrongArityAround/1	fcs resolved implicit/wrongArityAround/1 declares | ours decline opaque
-implicit/wrongArityBefore/0	fcs resolved implicit/wrongArityBefore/0 declares | ours decline opaque
-implicit/wrongArityBefore/1	fcs resolved implicit/wrongArityBefore/0 | ours decline opaque
+implicit/wrongArityBefore/0	fcs resolved implicit/wrongArityBefore/0 declares | ours commit implicit/wrongArityBefore/0 interns
+implicit/wrongArityBefore/1	fcs resolved implicit/wrongArityBefore/0 | ours commit implicit/wrongArityBefore/0

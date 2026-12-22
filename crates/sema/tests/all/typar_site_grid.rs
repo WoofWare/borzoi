@@ -34,6 +34,8 @@ use crate::common::corpus_manifest::{check_manifest, manifest_path, regenerate};
 use crate::common::use_grade::{
     FcsVerdict, Graded, OurVerdict, Site, grade_project, is_wrong, our_verdict, resolve_sources,
 };
+use crate::common::{ensure_fsharp_core_dll, ensure_system_runtime_dll};
+use crate::unmodelled_contributor_grid::env_of;
 use borzoi_cst::syntax::TextRange;
 use borzoi_oracle_harness::manifest::Manifest;
 use borzoi_sema::{AssemblyEnv, ResolvedProject};
@@ -500,5 +502,152 @@ fn we_commit_only_what_the_manifest_says_fcs_does() {
         "{} failure(s):\n{}",
         failures.len(),
         failures.join("\n")
+    );
+}
+
+/// Rows with FSharp.Core and the BCL referenced, where an annotation's
+/// application head commits to a referenced type: `(id, source)`, each
+/// after the row's header.
+const REFERENCED_ROWS: &[(&str, &str)] = &[
+    ("listAndBare", "let f (x: 'a list) (y: 'a) = y\n"),
+    ("listReturn", "let f (x: 'a) : 'a list = [x]\n"),
+    (
+        "optionBody",
+        "let f (x: 'a option) (d: 'a) = defaultArg x (d : 'a)\n",
+    ),
+    (
+        "mapTwo",
+        "let f (m: Map<'k, 'v>) (k: 'k) : 'v option = Map.tryFind k m\n",
+    ),
+    (
+        "seqArgument",
+        "let f (xs: seq<'a>) : 'a list = List.ofSeq xs\n",
+    ),
+    (
+        "bclGeneric",
+        "let f (xs: System.Collections.Generic.List<'a>) (x: 'a) = xs.Add x\n",
+    ),
+    ("measureAndBare", "let f (x: float<'u>) (y: 'u) = y\n"),
+    ("measureOnly", "let f (x: float<'u>) : float<'u> = x\n"),
+    ("measureAndList", "let f (x: float<'u>) (y: 'u list) = y\n"),
+    ("measureLiteral", "let f (x: float<'u>) = x * 1.0<'u>\n"),
+    (
+        "floatWithMeasure",
+        "let f (x: 'u) = LanguagePrimitives.FloatWithMeasure<'u> 1.0\n",
+    ),
+    (
+        "defaultofBody",
+        "let f (x: 'a) = (Unchecked.defaultof<'a>, x)\n",
+    ),
+    (
+        "returnOnlyGeneralized",
+        "let parse (s: string) : Result<'a, string> =\n    let fail (m: string) : Result<'a, string> = Error m\n    (fail s : Result<'a, string>)\n",
+    ),
+    (
+        "mapMeasureArgument",
+        "let f (y: 'u) (m: Map<'a, float<'u>>) (z: 'a) = z\n",
+    ),
+    (
+        "mapFunctionKey",
+        "let f (m: Map<(obj -> int), 'a>) (z: 'a) = z\n",
+    ),
+    (
+        "nullableConstraint",
+        "let f (p: System.Collections.Generic.KeyValuePair<System.Nullable<string>, 'a>) (z: 'a) = z\n",
+    ),
+    (
+        "resultArgument",
+        "let f (r: Result<'a, string>) (z: 'a) = z\n",
+    ),
+    (
+        "listOfFunctions",
+        "let f (r: ('a -> int) list) (z: 'a) = z\n",
+    ),
+    (
+        "argumentNotGeneralized",
+        "let parse (s: 'a) : Result<'a, string> =\n    let ok (m: 'a) : Result<'a, string> = Ok m\n    (ok s : Result<'a, string>)\n",
+    ),
+];
+
+const REFERENCED_NAME: &str = "typar_site_grid_referenced";
+
+/// [`REFERENCED_ROWS`] as a project, as [`project`] builds [`IMPLICIT_ROWS`].
+fn referenced_project() -> (Vec<(String, String)>, Vec<Site>) {
+    let mut files = Vec::new();
+    let mut sites = Vec::new();
+    for (n, (id, body)) in REFERENCED_ROWS.iter().enumerate() {
+        let header = format!("module Q{n:03}\n");
+        let text = header.clone() + body;
+        for (k, (s, e)) in typar_ranges(&text)
+            .into_iter()
+            .filter(|(s, _)| *s >= header.len())
+            .enumerate()
+        {
+            sites.push(Site {
+                file: n,
+                range: TextRange::new(
+                    u32::try_from(s).unwrap().into(),
+                    u32::try_from(e).unwrap().into(),
+                ),
+                label: format!("referenced/{id}/{k}"),
+            });
+        }
+        files.push((format!("Q{n:03}.fs"), text));
+    }
+    (files, sites)
+}
+
+/// The type parameters of [`REFERENCED_ROWS`], with FSharp.Core and the BCL
+/// read by both sides, held to FCS as [`type_parameter_sites_agree_with_fcs`]
+/// holds the closed table, and pinned in their own manifest.
+#[test]
+fn type_parameters_beside_referenced_types_agree_with_fcs() {
+    let (files, sites) = referenced_project();
+    let borrowed: Vec<(&str, String)> =
+        files.iter().map(|(n, s)| (n.as_str(), s.clone())).collect();
+    let runtime = ensure_system_runtime_dll();
+    let netstandard = runtime.parent().expect("ref dir").join("netstandard.dll");
+    let fsharp_core = ensure_fsharp_core_dll();
+    let env = env_of(&[&fsharp_core, &runtime, &netstandard]);
+    let graded = grade_project("typar_sites_referenced", &borrowed, &sites, &sites, &env);
+    let mut failures: Vec<String> = Vec::new();
+    let mut entries: Vec<String> = Vec::new();
+    for ((g, b), site) in graded.sites.iter().zip(&graded.binders).zip(&sites) {
+        if is_wrong(g) {
+            failures.push(format!(
+                "[{}] FCS {:?} (errors {:?}) | we gave {:?}",
+                g.label, g.fcs, g.errors, g.ours
+            ));
+        }
+        let resolves_to_itself = matches!(
+            g.fcs,
+            FcsVerdict::Resolved(f, r) | FcsVerdict::FreshBinder(f, r)
+                if (f, r) == (site.file, site.range)
+        );
+        if b.walk_interns && !b.fcs_binds && !resolves_to_itself {
+            failures.push(format!(
+                "[{}] the walk interns a binder FCS does not declare",
+                g.label
+            ));
+        }
+        entries.push(format!(
+            "{}\tfcs {} | ours {}",
+            g.label,
+            fcs_column(g, &sites, b.fcs_binds),
+            ours_column(&graded.proj, &sites, site)
+        ));
+    }
+    failures.extend(graded.completeness_failures.iter().cloned());
+    assert!(
+        failures.is_empty(),
+        "{} failure(s):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    let manifest = Manifest::from_entries(entries).expect("manifest entries");
+    check_manifest(
+        REFERENCED_NAME,
+        &manifest,
+        &regenerate("typar_site_grid::type_parameters_beside_referenced_types_agree_with_fcs"),
     );
 }

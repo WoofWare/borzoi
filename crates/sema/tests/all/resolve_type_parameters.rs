@@ -253,11 +253,133 @@ fn typar_decl_range_excludes_leading_whitespace() {
     assert_typar_use("type Box< 'T> = 'T -> 'T\n", "'T", 1, 0);
 }
 
+// ---- implicit parameters in a module-level `let` head ---------------------
+
+#[test]
+fn implicit_typar_is_declared_at_its_first_head_occurrence() {
+    // FCS declares `'a` at the argument's annotation; the return type's
+    // resolves there.
+    let src = "let id (x: 'a) : 'a = x\n";
+    assert_typar_use(src, "'a", 0, 0);
+    assert_typar_use(src, "'a", 1, 0);
+}
+
+#[test]
+fn implicit_typar_resolves_in_the_body() {
+    let src = "let f (x: 'a, y: 'a) = fun (z: 'a) -> (x : 'a)\n";
+    for n in 1..4 {
+        assert_typar_use(src, "'a", n, 0);
+    }
+}
+
+#[test]
+fn implicit_typar_first_in_the_return_type() {
+    // No argument mentions `'b`: the return type declares it.
+    let src = "let f (x: 'a) : 'b * 'a = failwith \"\"\n";
+    assert_typar_use(src, "'b", 0, 0);
+    assert_typar_use(src, "'a", 1, 0);
+}
+
+#[test]
+fn a_typar_only_the_return_type_names_is_not_carried_into_the_body() {
+    // `fail` may generalise `'a` away (it is in no argument's type), after
+    // which FCS declares a later `'a` afresh.
+    let src =
+        "let p (s: 'b) : 'a =\n    let fail (m: 'b) : 'a = failwith \"\"\n    (fail s : 'a)\n";
+    assert_typar_use(src, "'a", 0, 0);
+    assert_typar_unrecorded(src, "'a", 1);
+    assert_typar_unrecorded(src, "'a", 2);
+    assert_typar_use(src, "'b", 1, 0);
+}
+
+#[test]
+fn an_expression_type_argument_declines_the_name() {
+    // It may be a unit of measure (`FloatWithMeasure<'u>`).
+    let src = "let f (x: 'a) = (Unchecked.defaultof<'a>, x)\n";
+    assert_typar_unrecorded(src, "'a", 0);
+    assert_typar_unrecorded(src, "'a", 1);
+}
+
+#[test]
+fn implicit_typar_in_a_tuple_inside_a_tuple_declines() {
+    // FCS declares `'a` at `z: 'a`: the inner tuple becomes a later match.
+    let src = "let f ((x: 'a, y: 'a), z: 'a) = z\n";
+    for n in 0..3 {
+        assert_typar_unrecorded(src, "'a", n);
+    }
+}
+
+#[test]
+fn implicit_typar_beside_an_uncommitted_type_name_declines() {
+    // FCS drops `Nope -> 'a` and declares `'a` at `y: 'a`.
+    let src = "let f (x: Nope -> 'a) (y: 'a) = y\n";
+    assert_typar_unrecorded(src, "'a", 0);
+    assert_typar_unrecorded(src, "'a", 1);
+}
+
+#[test]
+fn implicit_typar_declines_in_recursive_groups_and_modules() {
+    // FCS declares the return type's `'a` afresh in each of these.
+    for src in [
+        "let rec f (x: 'a) : 'a = f x\n",
+        "module rec M\nlet f (x: 'a) : 'a = x\n",
+        "let rec f (x: 'a) = g x\nand g (y: 'a) = y\n",
+    ] {
+        assert_typar_unrecorded(src, "'a", 0);
+        assert_typar_unrecorded(src, "'a", 1);
+    }
+}
+
+#[test]
+fn implicit_typar_in_an_attribute_or_object_expression_declines() {
+    // FCS checks the attribute's `'a` apart from the head's, and names the
+    // parameter at the object expression member's `'a`.
+    for src in [
+        "let f (x: 'a) =\n    let g ([<Foo((null : 'a))>] y) = y\n    g x\n",
+        "let f (x: 'a) =\n    { new System.IComparable with\n        member _.CompareTo (y: 'a) = 0 }\n",
+    ] {
+        assert_typar_unrecorded(src, "'a", 0);
+        assert_typar_unrecorded(src, "'a", 1);
+    }
+}
+
+#[test]
+fn implicit_typar_in_inline_il_declines() {
+    // FCS declares the inline IL's `'a` afresh (FSharp.Core's array2.fs).
+    let src = "let inline f (x: 'a) : 'a = (# \"ldarg.0\" (x : 'a) : 'a #)\n";
+    for n in 0..4 {
+        assert_typar_unrecorded(src, "'a", n);
+    }
+}
+
+#[test]
+fn implicit_typar_under_a_trailing_when_declines() {
+    let src = "let f (x: 'a when 'a : comparison) (y: 'a) = y\n";
+    for n in 0..3 {
+        assert_typar_unrecorded(src, "'a", n);
+    }
+}
+
+#[test]
+fn implicit_typar_in_a_when_clause_of_the_body_declines() {
+    let src = "let f (x: 'a) =\n    let g (y: 'b when 'b :> ('a -> 'a)) = y\n    g\n";
+    for n in 0..3 {
+        assert_typar_unrecorded(src, "'a", n);
+    }
+}
+
+#[test]
+fn implicit_typar_declines_only_the_name_that_breaks_the_rule() {
+    // `'b` is in a non-simple argument; `'a` is not.
+    let src = "let f (x: 'a) (Some (y: 'b)) : 'a = x\n";
+    assert_typar_use(src, "'a", 1, 0);
+    assert_typar_unrecorded(src, "'b", 0);
+}
+
 // ---- sound-deferral boundary ------------------------------------------------
 
 #[test]
-fn implicitly_generalized_typar_is_unrecorded() {
-    // No explicit `<'a>` header: implicit generalization is a later slice, so
-    // the `'a` annotation must defer (record nothing) — never wrong-bind.
-    assert_typar_unrecorded("let id (x: 'a) = x\n", "'a", 0);
+fn implicit_typar_of_a_local_let_is_unrecorded() {
+    // Only a module-level `let` declares its implicit parameters.
+    assert_typar_unrecorded("let g () =\n    let id (x: 'a) = x\n    id\n", "'a", 0);
 }
