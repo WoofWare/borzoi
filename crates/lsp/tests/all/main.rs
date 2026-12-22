@@ -78,6 +78,7 @@ mod sdk_project_fold_e2e;
 mod sdk_resolution_exactness_diff;
 mod sdk_resolution_oracle;
 mod sdk_resolution_override_classification;
+mod served_framework_grid;
 mod served_precedence_abutting_grid;
 mod served_precedence_table;
 mod served_reference_grid;

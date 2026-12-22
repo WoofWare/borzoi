@@ -636,10 +636,9 @@ fn evaluated(
     root: &Path,
 ) -> Option<Evaluated> {
     let xml = host_fs::read_to_string(fsproj).unwrap();
-    let path = fsproj.to_string_lossy().into_owned();
-    let values = oracle.project_values(&xml, &path, &["DefineConstants", "LangVersion"])?;
+    let values = oracle.project_values(&xml, fsproj, &["DefineConstants", "LangVersion"], &[])?;
     let compile = oracle
-        .items(&xml, &path, "Compile")
+        .items(&xml, fsproj, "Compile", &[])
         .expect("MSBuild rejects the items' evaluation of a project it evaluated")
         .iter()
         .map(|item| relative(Path::new(item), root))
