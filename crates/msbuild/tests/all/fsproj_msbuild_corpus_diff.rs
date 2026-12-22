@@ -53,8 +53,8 @@
 //!
 //! A skipped or declined facet is not evidence of correctness: it means the
 //! parser reported uncertainty specific to that output (`items_uncertain`,
-//! `package_references_uncertain`, `define_constants_uncertain`) or the
-//! comparison would be unfair. For `DefineConstants`, the only matched
+//! `define_constants_uncertain`), the walk's probe does not read a package
+//! list exactly, or the comparison would be unfair. For `DefineConstants`, the only matched
 //! mismatch is MSBuild having extra well-known SDK-injected symbols (`DEBUG`,
 //! `TRACE`, and TFM/platform symbols) after every parser-reported symbol has
 //! been accounted for.
@@ -77,11 +77,10 @@ use borzoi_oracle_harness::manifest::{self, Manifest, ManifestDiff, UPDATE_ENV};
 use crate::common;
 
 use crate::common::parse_fsproj_with_imports_costed;
+use borzoi_msbuild::test_support::ItemRead;
 use borzoi_msbuild::{
-    Diagnostic, GlobResolver, GlobalJson, ItemKind, PackageRefOp, PackageReference,
-    PackageReferenceUncertaintyCause, PackageReferenceUncertaintyCauseKind, ParsedProject,
-    SdkPathEntry, SdkResolution, SdkResolveError, SdkVersion,
-    StructuralPackageReferenceUncertainty, VersionSpec, find_global_json, glob_resolver,
+    Diagnostic, GlobResolver, GlobalJson, ItemKind, ParsedProject, SdkPathEntry, SdkResolution,
+    SdkResolveError, SdkVersion, VersionSpec, find_global_json, glob_resolver,
     nuget_package_version, parse_fsproj, parse_global_json, resolve_sdk, target_frameworks,
     workloads,
 };
@@ -471,6 +470,28 @@ fn compare_project(project: &Path, host: &DotnetHost) -> ProjectReport {
         Ok(parsed) => parsed,
         Err(e) => return ProjectReport::error(display, Stage::Parse, e.to_string()),
     };
+    // The package lists, read through the walk's probe of an evaluation of
+    // the same inputs.
+    let probe = borzoi_msbuild::test_support::ReadProbe {
+        item_types: vec![
+            "PackageReference".to_owned(),
+            "FrameworkReference".to_owned(),
+        ],
+        ..borzoi_msbuild::test_support::ReadProbe::default()
+    };
+    let reads = match borzoi_msbuild::test_support::parse_fsproj_reads(
+        &borzoi_msbuild::ProjectFile::buffer(&fsproj, &source)
+            .expect("a project path spelt as its full path"),
+        &extra_properties,
+        &host.environment,
+        Some(&resolver),
+        Some(&glob_resolver::resolve as &GlobResolver<'_>),
+        None,
+        &probe,
+    ) {
+        Ok((_, reads)) => reads,
+        Err(e) => return ProjectReport::error(display, Stage::Parse, e.to_string()),
+    };
     let walk = WalkCensus {
         second_walk: costs.second_walks > 0,
         refusal_paths: costs.refusal_paths,
@@ -510,8 +531,8 @@ fn compare_project(project: &Path, host: &DotnetHost) -> ProjectReport {
     let facets = vec![
         compare_compile(&parsed, &msbuild),
         compare_project_references(&parsed, &msbuild),
-        compare_package_references(&parsed, &msbuild),
-        compare_framework_references(&parsed, &msbuild),
+        compare_package_references(&reads.items["PackageReference"], &msbuild),
+        compare_framework_references(&reads.items["FrameworkReference"], &msbuild),
         compare_target_frameworks(&parsed, &msbuild),
         compare_define_constants(&parsed, &msbuild),
         compare_lang_version(&parsed, &msbuild),
@@ -727,59 +748,83 @@ fn compare_project_references(parsed: &ParsedProject, msbuild: &MsbuildOutput) -
     compare_vec("project_references", ours, theirs)
 }
 
-fn compare_package_references(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    if parsed.package_references_uncertain {
-        return FacetReport::skipped(
-            "package_references",
-            format!(
-                "package_references_uncertain=true; {}",
-                package_uncertainty_summary(parsed)
-            ),
-        )
-        .classed(package_decline_class(parsed));
+/// The package and framework facets' decline: the probe does not read the
+/// list exactly.
+fn list_not_exact(facet: &'static str) -> FacetReport {
+    FacetReport::skipped(
+        facet,
+        "the probe does not read the list exactly".to_string(),
+    )
+    .classed("decline(list not exact)".to_string())
+}
+
+/// An exact `PackageReference` list is MSBuild's: its identities, and on each
+/// row every package metadatum the row does not mark unknown (unset reads as
+/// `None` on both sides).
+fn compare_package_references(read: &ItemRead, msbuild: &MsbuildOutput) -> FacetReport {
+    if !read.exact {
+        return list_not_exact("package_references");
     }
-    if parsed
-        .package_references
+    let rows = read.items.as_deref().unwrap_or_default();
+    let known = |i: usize| -> Vec<&'static str> {
+        PACKAGE_METADATA
+            .iter()
+            .copied()
+            .filter(|name| {
+                rows.get(i).is_none_or(|row| {
+                    let lower = name.to_ascii_lowercase();
+                    !row.uncertain_metadata.contains(&lower)
+                        && (row.metadata_complete || row.metadata.contains_key(&lower))
+                })
+            })
+            .collect()
+    };
+    let ours: Vec<PackageView> = rows
         .iter()
-        .any(|p| p.op != PackageRefOp::Include)
-    {
-        return FacetReport::skipped(
-            "package_references",
-            "PackageReference Update items are captured separately by this crate, \
-             while MSBuild's item view folds them into existing items"
-                .to_string(),
-        )
-        .classed("skip(PackageReference Update)".to_string());
-    }
-    let ours: Vec<PackageView> = parsed
-        .package_references
-        .iter()
-        .map(package_view_from_ours)
+        .enumerate()
+        .map(|(i, row)| PackageView {
+            id: row.identity.clone(),
+            metadata: known(i)
+                .into_iter()
+                .map(|name| {
+                    let value = row
+                        .metadata
+                        .get(&name.to_ascii_lowercase())
+                        .filter(|v| !v.is_empty())
+                        .cloned();
+                    (name, value)
+                })
+                .collect(),
+        })
         .collect();
     let theirs: Vec<PackageView> = msbuild
         .items
         .package_reference
         .iter()
-        .map(package_view_from_msbuild)
+        .enumerate()
+        .map(|(i, item)| PackageView {
+            id: item.identity.clone(),
+            metadata: known(i)
+                .into_iter()
+                .map(|name| {
+                    let value = item.metadata.get(name).filter(|v| !v.is_empty()).cloned();
+                    (name, value)
+                })
+                .collect(),
+        })
         .collect();
     compare_vec("package_references", ours, theirs)
 }
 
-fn compare_framework_references(parsed: &ParsedProject, msbuild: &MsbuildOutput) -> FacetReport {
-    if parsed.package_references_uncertain {
-        return FacetReport::skipped(
-            "framework_references",
-            format!(
-                "package_references_uncertain=true; {}",
-                package_uncertainty_summary(parsed)
-            ),
-        )
-        .classed(package_decline_class(parsed));
+fn compare_framework_references(read: &ItemRead, msbuild: &MsbuildOutput) -> FacetReport {
+    if !read.exact {
+        return list_not_exact("framework_references");
     }
-    let ours: Vec<String> = parsed
-        .framework_references
+    let ours: Vec<String> = read
+        .items
         .iter()
-        .map(|f| f.name.clone())
+        .flatten()
+        .map(|row| row.identity.clone())
         .collect();
     let theirs: Vec<String> = msbuild
         .items
@@ -898,29 +943,6 @@ where
         )
     } else {
         "different values".to_string()
-    }
-}
-
-fn package_view_from_ours(pr: &PackageReference) -> PackageView {
-    PackageView {
-        id: pr.id.clone(),
-        version: pr.version.clone(),
-        version_override: pr.version_override.clone(),
-        include_assets: pr.include_assets.clone(),
-        exclude_assets: pr.exclude_assets.clone(),
-        private_assets: pr.private_assets.clone(),
-    }
-}
-
-fn package_view_from_msbuild(item: &MsbuildItem) -> PackageView {
-    let field = |name: &str| item.metadata.get(name).filter(|v| !v.is_empty()).cloned();
-    PackageView {
-        id: item.identity.clone(),
-        version: field("Version"),
-        version_override: field("VersionOverride"),
-        include_assets: field("IncludeAssets"),
-        exclude_assets: field("ExcludeAssets"),
-        private_assets: field("PrivateAssets"),
     }
 }
 
@@ -1288,15 +1310,6 @@ fn compile_decline_class(parsed: &ParsedProject) -> String {
     }
 }
 
-/// The manifest class of a package/framework decline: its first recorded cause.
-fn package_decline_class(parsed: &ParsedProject) -> String {
-    let cause = match parsed.package_reference_uncertainties.first() {
-        Some(cause) => variant_path(&format!("{:?}", cause.kind)),
-        None => "no recorded cause".to_string(),
-    };
-    format!("decline(package_references_uncertain: {cause})")
-}
-
 fn diagnostics_summary(parsed: &ParsedProject) -> String {
     let rendered: Vec<String> = parsed
         .diagnostics
@@ -1312,119 +1325,6 @@ fn diagnostics_summary(parsed: &ParsedProject) -> String {
             rendered.join(" | "),
             parsed.diagnostics.len().saturating_sub(rendered.len())
         )
-    }
-}
-
-fn package_uncertainty_summary(parsed: &ParsedProject) -> String {
-    let rendered: Vec<String> = parsed
-        .package_reference_uncertainties
-        .iter()
-        .take(3)
-        .map(render_package_reference_uncertainty_cause)
-        .collect();
-    if rendered.is_empty() {
-        return diagnostics_summary(parsed);
-    }
-    format!(
-        "first package uncertainty cause(s): {}; omitted={}",
-        rendered.join(" | "),
-        parsed
-            .package_reference_uncertainties
-            .len()
-            .saturating_sub(rendered.len())
-    )
-}
-
-fn render_package_reference_uncertainty_cause(cause: &PackageReferenceUncertaintyCause) -> String {
-    let message = match &cause.kind {
-        PackageReferenceUncertaintyCauseKind::Diagnostic(kind) => {
-            format!("{kind:?}")
-        }
-        PackageReferenceUncertaintyCauseKind::Structural(kind) => {
-            structural_package_reference_uncertainty_message(kind)
-        }
-        PackageReferenceUncertaintyCauseKind::DirectoryPackagesProps { path } => {
-            format!(
-                "{} is not folded into package reference capture",
-                path.display()
-            )
-        }
-        PackageReferenceUncertaintyCauseKind::ManagePackageVersionsCentrally => {
-            "ManagePackageVersionsCentrally=true; central package versions are not folded in"
-                .to_string()
-        }
-        PackageReferenceUncertaintyCauseKind::PackageVersion => {
-            "<PackageVersion> central package metadata is not folded in".to_string()
-        }
-        PackageReferenceUncertaintyCauseKind::GlobalPackageReference => {
-            "<GlobalPackageReference> implicit package is not folded in".to_string()
-        }
-        PackageReferenceUncertaintyCauseKind::ItemDefinitionDefault => {
-            "<ItemDefinitionGroup> package defaults are not applied".to_string()
-        }
-        PackageReferenceUncertaintyCauseKind::SdkDependencyItemPropertyEvaluation => {
-            "a package decision read a property whose write could not be pinned down".to_string()
-        }
-        PackageReferenceUncertaintyCauseKind::UnsupportedItemOperation { item, operation } => {
-            format!("<{item} {operation}=...> can change the dependency item set")
-        }
-        PackageReferenceUncertaintyCauseKind::UnevaluableIdentity { value } => {
-            format!("dependency identity {value:?} could not be reduced to literal items")
-        }
-        PackageReferenceUncertaintyCauseKind::UnsupportedGlob { pattern } => {
-            format!("dependency identity glob {pattern:?} is not expanded")
-        }
-        PackageReferenceUncertaintyCauseKind::UnsupportedExclude { value } => {
-            format!("Exclude={value:?} could not be reduced to literal identities")
-        }
-        PackageReferenceUncertaintyCauseKind::UnevaluableMetadata { name, value } => {
-            format!("metadata {name}={value:?} could not be evaluated")
-        }
-        PackageReferenceUncertaintyCauseKind::UnreadableMetadata { name, value } => {
-            format!("metadata {name}={value:?} may read differently in MSBuild")
-        }
-        PackageReferenceUncertaintyCauseKind::VersionlessPackageReference { id } => {
-            format!("<PackageReference Include={id:?}> has no local version")
-        }
-        PackageReferenceUncertaintyCauseKind::DuplicateUpdateIdentity { id } => {
-            format!(
-                "<PackageReference Update> names {id:?} more than once; MSBuild applies such \
-                 an update position-independently"
-            )
-        }
-        PackageReferenceUncertaintyCauseKind::UnmodelledUpdateBatch { update } => {
-            format!(
-                "<PackageReference Update={update:?}> may strand fragments in MSBuild's batch \
-                 of Updates"
-            )
-        }
-    };
-    format!("{:?} {message}", cause.origin)
-}
-
-fn structural_package_reference_uncertainty_message(
-    kind: &StructuralPackageReferenceUncertainty,
-) -> String {
-    match kind {
-        StructuralPackageReferenceUncertainty::ProjectSdkUnsupported { sdk } => {
-            format!("project SDK '{sdk}' was not evaluated and may hide dependency items")
-        }
-        StructuralPackageReferenceUncertainty::ExplicitSdkUnsupported { sdk } => {
-            format!("explicit SDK import '{sdk}' was not evaluated and may hide dependency items")
-        }
-        StructuralPackageReferenceUncertainty::SdkImportProjectUnresolved { sdk, project } => {
-            format!(
-                "dropped SDK import '{sdk}' Project=\"{project}\" because the Project path could not be resolved"
-            )
-        }
-        StructuralPackageReferenceUncertainty::ImportProjectUnresolved { project } => {
-            format!(
-                "dropped <Import Project=\"{project}\"> because the Project path could not be resolved"
-            )
-        }
-        StructuralPackageReferenceUncertainty::UnsupportedChoose => {
-            "unsupported <Choose> may hide dependency items".to_string()
-        }
     }
 }
 
@@ -1570,12 +1470,18 @@ struct CompileView {
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct PackageView {
     id: String,
-    version: Option<String>,
-    version_override: Option<String>,
-    include_assets: Option<String>,
-    exclude_assets: Option<String>,
-    private_assets: Option<String>,
+    /// The metadata compared, each `None` where unset.
+    metadata: Vec<(&'static str, Option<String>)>,
 }
+
+/// The package metadata the package facet compares.
+const PACKAGE_METADATA: [&str; 5] = [
+    "Version",
+    "VersionOverride",
+    "IncludeAssets",
+    "ExcludeAssets",
+    "PrivateAssets",
+];
 
 #[derive(Debug, Serialize)]
 struct ProjectReport {

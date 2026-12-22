@@ -135,7 +135,7 @@ fn all_projects_after_the_property_pass_is_exact_or_declined() {
                 violations.push(format!("{label}: ProjectReference: {failure}"));
             }
             let probe = ReadProbe {
-                item_types: vec!["ProjectReference".to_owned()],
+                item_types: vec!["ProjectReference".to_owned(), "PackageReference".to_owned()],
                 ..ReadProbe::default()
             };
             let (_, reads) = parse_fsproj_reads(
@@ -164,15 +164,17 @@ fn all_projects_after_the_property_pass_is_exact_or_declined() {
                     ));
                 }
             }
-            if !ours.package_references_uncertain {
-                let our_packages: BTreeSet<String> = ours
-                    .package_references
+            let packages = &reads.items["PackageReference"];
+            if packages.exact {
+                let our_packages: BTreeSet<String> = packages
+                    .items
                     .iter()
-                    .map(|package| package.id.clone())
+                    .flatten()
+                    .map(|row| row.identity.clone())
                     .collect();
                 if our_packages != their_packages {
                     violations.push(format!(
-                        "{label}: PackageReference {our_packages:?} committed, MSBuild holds \
+                        "{label}: PackageReference {our_packages:?} read exactly, MSBuild holds \
                          {their_packages:?}"
                     ));
                 }

@@ -9,8 +9,6 @@ items (1):
   Compile       AssemblyCheck.fs
 project_references (1):
   ../../src/FSharp.Core/FSharp.Core.fsproj
-package_references (0, uncertain=true):
-framework_references (0):
 diagnostics (7):
   SdkResolverAbsent { name: "Microsoft.NET.Sdk" }
   UndefinedProperty { name: "FSharpNetCoreProductTargetFramework" }

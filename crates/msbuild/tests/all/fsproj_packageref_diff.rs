@@ -1,20 +1,20 @@
-//! Differential tests: our `<PackageReference>` / `<FrameworkReference>`
-//! capture vs `dotnet msbuild -getItem:PackageReference,FrameworkReference`
-//! for the same project. Ground-truth validation of the *capture semantics*
-//! — the `Version`/`VersionOverride`/`*Assets` metadata (attribute or child
+//! Differential tests: the `<PackageReference>` / `<FrameworkReference>` lists
+//! the walk's probe reads (`test_support::parse_fsproj_reads`) vs `dotnet
+//! msbuild -getItem:PackageReference,FrameworkReference` for the same
+//! project. Ground-truth validation of the lists' semantics — the
+//! `Version`/`VersionOverride`/`*Assets` metadata (attribute or child
 //! element), `Include="A;B"` splitting, `$(…)` expansion, and `Condition`
-//! evaluation — against a real MSBuild evaluation.
+//! evaluation — against a real MSBuild evaluation. Each fixture's lists must
+//! be exact, and are compared on identities and every metadatum a row does
+//! not mark unknown.
 //!
 //! Scope: the always-on fixtures are bare `<Project>` files, so MSBuild
 //! injects no implicit packages (e.g. FSharp.Core) and both sides see exactly
-//! the project's own references. The ignored `sdk_style_*` fixtures are the
-//! future oracle for SDK-injected package/framework references; they are
-//! expected to fail until SDK dependency items are modelled directly.
-//! `Update` items *are* diffed here: MSBuild's item view collapses Include +
-//! matching `Update` (a prior `Include`'s metadata is overwritten per key by
-//! each following `Update`, and a lone `Update` matching no prior `Include` is
-//! dropped), and our capture now folds Updates the same way, so the effective
-//! `PackageReference` set is compared directly.
+//! the project's own references; the `sdk_style_*` fixtures walk the real
+//! SDK. `Update` items are diffed here: MSBuild's item view collapses Include
+//! and matching `Update` (a prior `Include`'s metadata is overwritten per key
+//! by each following `Update`, and a lone `Update` matching no prior
+//! `Include` is dropped), and the probe's rows hold the effective list.
 //!
 //! Each fixture spawns `dotnet msbuild`, so these run under `nix develop`
 //! (offline SDK) like the sibling `fsproj_msbuild_diff` tests.
@@ -27,11 +27,9 @@ use std::time::Duration;
 
 use crate::common;
 
-use crate::common::parse_fsproj_with_imports;
-use borzoi_msbuild::{
-    DiagnosticKind, GlobalPackageReference, PackageReference, PackageReferenceUncertaintyCauseKind,
-    PackageVersion, resolve_sdk, workloads,
-};
+use crate::common::{assert_rows_match, parse_package_lists};
+use borzoi_msbuild::test_support::EvaluationReads;
+use borzoi_msbuild::{resolve_sdk, workloads};
 use borzoi_oracle_harness::BoundedCommand;
 use serde::Deserialize;
 
@@ -63,66 +61,53 @@ struct GetItemOutput {
     items: Items,
 }
 
-/// The metadata keys we model, in a stable order, for a package reference —
-/// pulled from an MSBuild item's metadata map (absent → `None`).
-fn msbuild_pkg_fields(item: &MsbuildItem) -> (String, Vec<(&'static str, Option<String>)>) {
-    let g = |k: &str| item.metadata.get(k).filter(|v| !v.is_empty()).cloned();
-    (
-        item.identity.clone(),
-        vec![
-            ("Version", g("Version")),
-            ("VersionOverride", g("VersionOverride")),
-            ("IncludeAssets", g("IncludeAssets")),
-            ("ExcludeAssets", g("ExcludeAssets")),
-            ("PrivateAssets", g("PrivateAssets")),
-        ],
-    )
+/// The package metadata these fixtures write and compare.
+const PKG_METADATA: [&str; 5] = [
+    "Version",
+    "VersionOverride",
+    "IncludeAssets",
+    "ExcludeAssets",
+    "PrivateAssets",
+];
+
+/// MSBuild's items, as [`assert_rows_match`] takes them.
+fn theirs(items: &[MsbuildItem]) -> Vec<(String, std::collections::HashMap<String, String>)> {
+    items
+        .iter()
+        .map(|item| {
+            (
+                item.identity.clone(),
+                item.metadata
+                    .iter()
+                    .map(|(k, v)| (k.clone(), v.clone()))
+                    .collect(),
+            )
+        })
+        .collect()
 }
 
-fn ours_pkg_fields(pr: &PackageReference) -> (String, Vec<(&'static str, Option<String>)>) {
-    (
-        pr.id.clone(),
-        vec![
-            ("Version", pr.version.clone()),
-            ("VersionOverride", pr.version_override.clone()),
-            ("IncludeAssets", pr.include_assets.clone()),
-            ("ExcludeAssets", pr.exclude_assets.clone()),
-            ("PrivateAssets", pr.private_assets.clone()),
-        ],
-    )
-}
-
-fn msbuild_package_version_fields(item: &MsbuildItem) -> (String, Option<String>) {
-    (
-        item.identity.clone(),
-        item.metadata
-            .get("Version")
-            .filter(|v| !v.is_empty())
-            .cloned(),
-    )
-}
-
-fn ours_package_version_fields(pv: &PackageVersion) -> (String, Option<String>) {
-    (pv.id.clone(), pv.version.clone())
-}
-
-fn msbuild_global_pkg_fields(item: &MsbuildItem) -> (String, Vec<(&'static str, Option<String>)>) {
-    msbuild_pkg_fields(item)
-}
-
-fn ours_global_pkg_fields(
-    pr: &GlobalPackageReference,
-) -> (String, Vec<(&'static str, Option<String>)>) {
-    (
-        pr.id.clone(),
-        vec![
-            ("Version", pr.version.clone()),
-            ("VersionOverride", pr.version_override.clone()),
-            ("IncludeAssets", pr.include_assets.clone()),
-            ("ExcludeAssets", pr.exclude_assets.clone()),
-            ("PrivateAssets", pr.private_assets.clone()),
-        ],
-    )
+/// The PackageReference and FrameworkReference lists of `reads` are exact and
+/// MSBuild's.
+fn assert_dependency_lists_match(reads: &EvaluationReads, msbuild: &GetItemOutput, xml: &str) {
+    for item_type in ["PackageReference", "FrameworkReference"] {
+        assert!(
+            reads.items[item_type].exact,
+            "the {item_type} list is not exact: {:?}\n{xml}",
+            reads.items[item_type]
+        );
+    }
+    assert_rows_match(
+        &reads.items["PackageReference"],
+        &theirs(&msbuild.items.package_reference),
+        &PKG_METADATA,
+        &format!("PackageReference of\n{xml}"),
+    );
+    assert_rows_match(
+        &reads.items["FrameworkReference"],
+        &theirs(&msbuild.items.framework_reference),
+        &[],
+        &format!("FrameworkReference of\n{xml}"),
+    );
 }
 
 /// Budget for one `dotnet msbuild` evaluation. A cold one restores packages and
@@ -180,7 +165,7 @@ fn assert_captures_match(xml: &str, extras: &[(&str, &str)]) {
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect();
-    let parsed = parse_fsproj_with_imports(
+    let (_, reads) = parse_package_lists(
         &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
             .expect("a project path spelt as its full path"),
         &props,
@@ -189,50 +174,12 @@ fn assert_captures_match(xml: &str, extras: &[(&str, &str)]) {
         None,
     )
     .unwrap_or_else(|e| panic!("our parse: {e}"));
-    assert!(
-        !parsed.package_references_uncertain,
-        "fixture unexpectedly flagged uncertain: {xml}"
-    );
-
     let msbuild = run_get_item(&proj, extras);
-
-    let ours_pkg: Vec<_> = parsed
-        .package_references
-        .iter()
-        .map(ours_pkg_fields)
-        .collect();
-    let theirs_pkg: Vec<_> = msbuild
-        .items
-        .package_reference
-        .iter()
-        .map(msbuild_pkg_fields)
-        .collect();
-    assert_eq!(
-        ours_pkg, theirs_pkg,
-        "PackageReference mismatch for:\n{xml}"
-    );
-
-    let ours_fw: Vec<&str> = parsed
-        .framework_references
-        .iter()
-        .map(|f| f.name.as_str())
-        .collect();
-    let theirs_fw: Vec<&str> = msbuild
-        .items
-        .framework_reference
-        .iter()
-        .map(|i| i.identity.as_str())
-        .collect();
-    assert_eq!(
-        ours_fw, theirs_fw,
-        "FrameworkReference mismatch for:\n{xml}"
-    );
+    assert_dependency_lists_match(&reads, &msbuild, xml);
 }
 
-/// Same differential check as `assert_captures_match`, but for CPM item types.
-/// These items intentionally keep `package_references_uncertain=true` until
-/// effective CPM application lands, so this oracle compares only the captured
-/// item data.
+/// Same differential check as `assert_captures_match`, but for CPM item types,
+/// whose rows are compared whether or not the list is exact.
 fn assert_cpm_items_match(xml: &str, extras: &[(&str, &str)]) {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let proj = dir.path().join("Diff.proj");
@@ -242,7 +189,7 @@ fn assert_cpm_items_match(xml: &str, extras: &[(&str, &str)]) {
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect();
-    let parsed = parse_fsproj_with_imports(
+    let (_, reads) = parse_package_lists(
         &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
             .expect("a project path spelt as its full path"),
         &props,
@@ -253,47 +200,23 @@ fn assert_cpm_items_match(xml: &str, extras: &[(&str, &str)]) {
     .unwrap_or_else(|e| panic!("our parse: {e}"));
 
     let msbuild = run_get_item_set(&proj, extras, "PackageVersion,GlobalPackageReference");
-
-    let ours_versions: Vec<_> = parsed
-        .package_versions
-        .iter()
-        .map(ours_package_version_fields)
-        .collect();
-    let theirs_versions: Vec<_> = msbuild
-        .items
-        .package_version
-        .iter()
-        .map(msbuild_package_version_fields)
-        .collect();
-    assert_eq!(
-        ours_versions, theirs_versions,
-        "PackageVersion mismatch for:\n{xml}"
+    assert_rows_match(
+        &reads.items["PackageVersion"],
+        &theirs(&msbuild.items.package_version),
+        &["Version"],
+        &format!("PackageVersion of\n{xml}"),
     );
-
-    let ours_global: Vec<_> = parsed
-        .global_package_references
-        .iter()
-        .map(ours_global_pkg_fields)
-        .collect();
-    let theirs_global: Vec<_> = msbuild
-        .items
-        .global_package_reference
-        .iter()
-        .map(msbuild_global_pkg_fields)
-        .collect();
-    assert_eq!(
-        ours_global, theirs_global,
-        "GlobalPackageReference mismatch for:\n{xml}"
+    assert_rows_match(
+        &reads.items["GlobalPackageReference"],
+        &theirs(&msbuild.items.global_package_reference),
+        &PKG_METADATA,
+        &format!("GlobalPackageReference of\n{xml}"),
     );
 }
 
 /// SDK-style F# projects need a real SDK resolver on our side and a `.fsproj`
-/// extension on both sides so the F# SDK targets import. These fixtures are
-/// ignored today because the real SDK chain still trips concrete uncertainty
-/// causes — chiefly hook-point imports gated on undefined properties
-/// (`AlternateCommonProps`, `CustomBeforeDirectoryBuildProps`, …) — even
-/// though clean SDK dependency items are now trusted; later slices should
-/// enable them one by one as those remaining paths become exact.
+/// extension on both sides so the F# SDK targets import; their package and
+/// framework lists must be exact and MSBuild's.
 fn assert_sdk_captures_match(xml: &str, extras: &[(&str, &str)]) {
     let dir = tempfile::TempDir::new().expect("tempdir");
     let proj = dir.path().join("Diff.fsproj");
@@ -323,7 +246,7 @@ fn assert_sdk_captures_match(xml: &str, extras: &[(&str, &str)]) {
             observer,
         )
     };
-    let parsed = parse_fsproj_with_imports(
+    let (_, reads) = parse_package_lists(
         &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
             .expect("a project path spelt as its full path"),
         &props,
@@ -332,45 +255,8 @@ fn assert_sdk_captures_match(xml: &str, extras: &[(&str, &str)]) {
         None,
     )
     .unwrap_or_else(|e| panic!("our parse: {e}"));
-    assert!(
-        !parsed.package_references_uncertain,
-        "SDK fixture still flagged package-reference uncertainty: {xml}\ncauses: {:#?}",
-        parsed.package_reference_uncertainties
-    );
-
     let msbuild = run_get_item(&proj, extras);
-
-    let ours_pkg: Vec<_> = parsed
-        .package_references
-        .iter()
-        .map(ours_pkg_fields)
-        .collect();
-    let theirs_pkg: Vec<_> = msbuild
-        .items
-        .package_reference
-        .iter()
-        .map(msbuild_pkg_fields)
-        .collect();
-    assert_eq!(
-        ours_pkg, theirs_pkg,
-        "PackageReference mismatch for SDK fixture:\n{xml}"
-    );
-
-    let ours_fw: Vec<&str> = parsed
-        .framework_references
-        .iter()
-        .map(|f| f.name.as_str())
-        .collect();
-    let theirs_fw: Vec<&str> = msbuild
-        .items
-        .framework_reference
-        .iter()
-        .map(|i| i.identity.as_str())
-        .collect();
-    assert_eq!(
-        ours_fw, theirs_fw,
-        "FrameworkReference mismatch for SDK fixture:\n{xml}"
-    );
+    assert_dependency_lists_match(&reads, &msbuild, xml);
 }
 
 #[test]
@@ -382,229 +268,6 @@ fn sdk_style_netcoreapp_fsharp_implicit_dependencies_match_msbuild() {
   </PropertyGroup>
 </Project>"#,
         &[],
-    );
-}
-
-/// The F# SDK's `Microsoft.FSharp.Core.NetSdk.props` derives
-/// `FSharpCoreMaximumMajorVersion` /`_FSharpCoreLibraryPacksFolder` with the
-/// property functions Stage 3 of `docs/completed/property-expression-plan.md` pinned
-/// (`$([System.Version]::Parse('$(FSCorePackageVersion.Split('-')[0])').Major)`,
-/// `$([MSBuild]::EnsureTrailingSlash(...))`, and a `Contains('{')` condition
-/// guard). Before Stage 3 those were `Unsupported`, poisoning the reference set
-/// with property-function-shaped causes; now the whole real `net10.0` SDK chain
-/// yields *no* uncertainty cause whose expression/condition is one of those
-/// shapes.
-///
-/// The full fixture
-/// ([`sdk_style_netcoreapp_fsharp_implicit_dependencies_match_msbuild`]) now
-/// passes outright; this remains as a focused sentinel that pins the Stage-3
-/// property-function win specifically, so a regression there is diagnosed
-/// without decoding the whole capture diff.
-#[test]
-fn sdk_style_netcoreapp_fsharp_property_functions_leave_no_cause() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let proj = dir.path().join("Diff.fsproj");
-    let xml = r#"<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-  </PropertyGroup>
-</Project>"#;
-    std::fs::write(&proj, xml).expect("write project");
-
-    let dotnet_root = common::dotnet_root_from_env();
-    let (user_dotnet_root, overrides_present) = common::workload_env_from_process();
-    let workload_env = workloads::WorkloadEnvironment {
-        user_dotnet_root: user_dotnet_root.as_deref(),
-        overrides_present,
-        // The fixture tempdir has no global.json above it.
-        global_json: Default::default(),
-        process_architecture: None,
-    };
-    let resolver = |name: &str, observer: &borzoi_msbuild::observed::Observer| {
-        resolve_sdk(
-            &dotnet_root,
-            None,
-            name,
-            None,
-            None,
-            &workload_env,
-            observer,
-        )
-    };
-    let parsed = parse_fsproj_with_imports(
-        &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
-            .expect("a project path spelt as its full path"),
-        &Default::default(),
-        &common::oracle_environment(),
-        Some(&resolver),
-        None,
-    )
-    .unwrap_or_else(|e| panic!("our parse: {e}"));
-
-    // The F# props file uses exactly these property-function fragments; if any
-    // still failed to evaluate it would surface as an `UnsupportedProperty
-    // Expression`/`UnsupportedCondition` cause quoting the fragment.
-    const FSCORE_FUNCTION_MARKERS: &[&str] = &[
-        "System.Version]::Parse",
-        "FSCorePackageVersion.Split",
-        "FSCorePackageVersion.Contains",
-        "EnsureTrailingSlash",
-    ];
-    let offending: Vec<&str> = parsed
-        .package_reference_uncertainties
-        .iter()
-        .filter_map(|cause| match &cause.kind {
-            PackageReferenceUncertaintyCauseKind::Diagnostic(
-                DiagnosticKind::UnsupportedPropertyExpression { expression },
-            ) => Some(expression.as_str()),
-            PackageReferenceUncertaintyCauseKind::Diagnostic(
-                DiagnosticKind::UnsupportedCondition { condition },
-            ) => Some(condition.as_str()),
-            _ => None,
-        })
-        .filter(|text| FSCORE_FUNCTION_MARKERS.iter().any(|m| text.contains(m)))
-        .collect();
-    assert!(
-        offending.is_empty(),
-        "F# SDK property-function expressions should evaluate cleanly after \
-         Stage 3, but these remain as uncertainty causes: {offending:#?}"
-    );
-}
-
-/// The Stage-C `[System.String]::IsNullOrEmpty` keystone (2026-07-14): the real
-/// `net10.0` chain's *first* `walk_opaque` latch was the
-/// `Microsoft.WorkflowBuildExtensions.targets` import gate, whose condition
-/// `(… and !$([System.String]::IsNullOrEmpty('$(TargetFrameworkVersion)')) …)`
-/// we could not evaluate, so it degraded to `UnsupportedCondition` — latching
-/// opacity and turning ~30 downstream undefined-property *reads*, 5
-/// SDK-property taints, and 4 structural import skips into cascade causes.
-///
-/// With `IsNullOrEmpty` modelled the gate resolves exactly (to `Skip`), the
-/// latch never fires, and the whole cascade collapses. This asserts the shape
-/// of that win directly: the surviving causes carry **no** `UndefinedProperty`
-/// read, **no** `Structural` skip, and **no** `SdkDependencyItemPropertyEvaluation`
-/// taint — the three families that were pure collateral of the latch. The full
-/// fixture now passes; this remains as a focused sentinel for the keystone.
-#[test]
-fn sdk_style_netcoreapp_workflow_gate_no_longer_cascades() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let proj = dir.path().join("Diff.fsproj");
-    let xml = r#"<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-  </PropertyGroup>
-</Project>"#;
-    std::fs::write(&proj, xml).expect("write project");
-
-    let dotnet_root = common::dotnet_root_from_env();
-    let (user_dotnet_root, overrides_present) = common::workload_env_from_process();
-    let workload_env = workloads::WorkloadEnvironment {
-        user_dotnet_root: user_dotnet_root.as_deref(),
-        overrides_present,
-        global_json: Default::default(),
-        process_architecture: None,
-    };
-    let resolver = |name: &str, observer: &borzoi_msbuild::observed::Observer| {
-        resolve_sdk(
-            &dotnet_root,
-            None,
-            name,
-            None,
-            None,
-            &workload_env,
-            observer,
-        )
-    };
-    let parsed = parse_fsproj_with_imports(
-        &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
-            .expect("a project path spelt as its full path"),
-        &Default::default(),
-        &common::oracle_environment(),
-        Some(&resolver),
-        None,
-    )
-    .unwrap_or_else(|e| panic!("our parse: {e}"));
-
-    let cascade_causes: Vec<String> = parsed
-        .package_reference_uncertainties
-        .iter()
-        .filter(|cause| {
-            matches!(
-                cause.kind,
-                PackageReferenceUncertaintyCauseKind::Diagnostic(
-                    DiagnosticKind::UndefinedProperty { .. }
-                ) | PackageReferenceUncertaintyCauseKind::Structural(_)
-                    | PackageReferenceUncertaintyCauseKind::SdkDependencyItemPropertyEvaluation
-            )
-        })
-        .map(|cause| format!("{:?}", cause.kind))
-        .collect();
-    assert!(
-        cascade_causes.is_empty(),
-        "the WorkflowBuildExtensions import gate should no longer latch \
-         `walk_opaque`, so no undefined-read / structural-skip / SDK-taint cause \
-         should survive; found: {cascade_causes:#?}"
-    );
-}
-
-/// The F# SDK's `Microsoft.FSharp.NetSdk.props` declares an
-/// `<ItemDefinitionGroup>` setting `<PackageReference><GeneratePathProperty>`
-/// true on every package reference. That was the real net10.0 chain's third
-/// residual uncertainty cause (`ItemDefinitionDefault`) — over-conservative,
-/// because `GeneratePathProperty` is not one of the metadata we capture
-/// (id / Version / VersionOverride / *Assets), so the default cannot perturb
-/// the captured set. With item-definition defaults now screened against the
-/// captured-metadata set, the real chain yields no `ItemDefinitionDefault`
-/// cause. The full fixture now passes; this remains as a focused sentinel.
-#[test]
-fn sdk_style_netcoreapp_fsharp_path_property_default_is_inert() {
-    let dir = tempfile::TempDir::new().expect("tempdir");
-    let proj = dir.path().join("Diff.fsproj");
-    let xml = r#"<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
-  </PropertyGroup>
-</Project>"#;
-    std::fs::write(&proj, xml).expect("write project");
-
-    let dotnet_root = common::dotnet_root_from_env();
-    let (user_dotnet_root, overrides_present) = common::workload_env_from_process();
-    let workload_env = workloads::WorkloadEnvironment {
-        user_dotnet_root: user_dotnet_root.as_deref(),
-        overrides_present,
-        global_json: Default::default(),
-        process_architecture: None,
-    };
-    let resolver = |name: &str, observer: &borzoi_msbuild::observed::Observer| {
-        resolve_sdk(
-            &dotnet_root,
-            None,
-            name,
-            None,
-            None,
-            &workload_env,
-            observer,
-        )
-    };
-    let parsed = parse_fsproj_with_imports(
-        &borzoi_msbuild::ProjectFile::buffer(&proj, xml)
-            .expect("a project path spelt as its full path"),
-        &Default::default(),
-        &common::oracle_environment(),
-        Some(&resolver),
-        None,
-    )
-    .unwrap_or_else(|e| panic!("our parse: {e}"));
-
-    assert!(
-        !parsed
-            .package_reference_uncertainties
-            .iter()
-            .any(|cause| cause.kind == PackageReferenceUncertaintyCauseKind::ItemDefinitionDefault),
-        "the F# SDK GeneratePathProperty item-definition default touches no \
-         captured metadata and must raise no ItemDefinitionDefault cause; \
-         causes: {:#?}",
-        parsed.package_reference_uncertainties
     );
 }
 
@@ -1142,7 +805,8 @@ fn run_get_items_and_properties(
 }
 
 /// Build `<canonical tempdir>/Directory.Packages.props` + `src/Diff.fsproj`,
-/// parse ours with the real SDK resolver, and hand back both sides.
+/// parse ours with the real SDK resolver, and hand back both sides, with the
+/// walk's probe of the package lists.
 /// The tempdir is canonicalised up front so tempdir-rooted path property
 /// values compare byte-for-byte between the two sides.
 fn eval_cpm_fixture_both_ways(
@@ -1152,6 +816,7 @@ fn eval_cpm_fixture_both_ways(
     properties: &[&str],
 ) -> (
     borzoi_msbuild::ParsedProject,
+    EvaluationReads,
     GetItemsAndPropertiesOutput,
     tempfile::TempDir,
 ) {
@@ -1183,7 +848,7 @@ fn eval_cpm_fixture_both_ways(
             observer,
         )
     };
-    let parsed = parse_fsproj_with_imports(
+    let (parsed, reads) = parse_package_lists(
         &borzoi_msbuild::ProjectFile::buffer(&proj, project_xml)
             .expect("a project path spelt as its full path"),
         &std::collections::HashMap::new(),
@@ -1194,21 +859,12 @@ fn eval_cpm_fixture_both_ways(
     .unwrap_or_else(|e| panic!("our parse: {e}"));
 
     let msbuild = run_get_items_and_properties(&proj, item_set, properties);
-    (parsed, msbuild, dir)
-}
-
-fn has_directory_packages_props_cause(parsed: &borzoi_msbuild::ParsedProject) -> bool {
-    parsed.package_reference_uncertainties.iter().any(|cause| {
-        matches!(
-            cause.kind,
-            borzoi_msbuild::PackageReferenceUncertaintyCauseKind::DirectoryPackagesProps { .. }
-        )
-    })
+    (parsed, reads, msbuild, dir)
 }
 
 #[test]
 fn sdk_style_cpm_central_versions_flow_through_real_nuget_props_chain() {
-    let (parsed, msbuild, _dir) = eval_cpm_fixture_both_ways(
+    let (_, reads, msbuild, _dir) = eval_cpm_fixture_both_ways(
         r#"<Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -1230,21 +886,11 @@ fn sdk_style_cpm_central_versions_flow_through_real_nuget_props_chain() {
         &["CentralPackageVersionsFileImported"],
     );
 
-    let ours: Vec<_> = parsed
-        .package_versions
-        .iter()
-        .map(ours_package_version_fields)
-        .collect();
-    let theirs: Vec<_> = msbuild
-        .items
-        .package_version
-        .iter()
-        .map(msbuild_package_version_fields)
-        .collect();
-    assert_eq!(
-        ours, theirs,
-        "PackageVersion mismatch; our uncertainties: {:#?}",
-        parsed.package_reference_uncertainties
+    assert_rows_match(
+        &reads.items["PackageVersion"],
+        &theirs(&msbuild.items.package_version),
+        &["Version"],
+        "PackageVersion",
     );
     assert_eq!(
         msbuild
@@ -1254,25 +900,17 @@ fn sdk_style_cpm_central_versions_flow_through_real_nuget_props_chain() {
         Some("true"),
         "oracle sanity: MSBuild itself must have imported the central file"
     );
-    // The explicit reference is captured versionless. Central-version
-    // *application* is deliberately not asserted here: the real SDK ships
-    // evaluation-time `<PackageReference Update=…>` items
-    // (Microsoft.NET.Sdk.DefaultItems.*), and the inline-CPM envelope
-    // conservatively refuses to apply versions while any Update op is in
-    // the captured set. Application through the identical NuGet.props
-    // chain is pinned by the `nuget_props_chain` unit tests, whose fake
-    // SDK has no Update items; refining the envelope per-id is a
-    // follow-up slice.
-    let ours_nj = parsed
-        .package_references
-        .iter()
-        .find(|pr| pr.id == "Newtonsoft.Json")
-        .expect("explicit reference captured");
-    assert_eq!(ours_nj.op, borzoi_msbuild::PackageRefOp::Include);
+    // The explicit reference is in the list. Central-version application is
+    // not asserted: MSBuild's evaluated items carry no version for it, which
+    // NuGet resolves in a later target.
     assert!(
-        !has_directory_packages_props_cause(&parsed),
-        "the walked central file must discharge the blanket cause: {:#?}",
-        parsed.package_reference_uncertainties
+        reads.items["PackageReference"]
+            .items
+            .iter()
+            .flatten()
+            .any(|row| row.identity == "Newtonsoft.Json"),
+        "explicit reference read: {:?}",
+        reads.items["PackageReference"]
     );
 }
 
@@ -1285,7 +923,7 @@ fn sdk_style_cpm_probe_properties_match_msbuild() {
     // canonicalised (the resolver and MSBuild may name the same file
     // through different symlink prefixes); tempdir-rooted and scalar
     // probes compare byte-for-byte.
-    let (parsed, msbuild, _dir) = eval_cpm_fixture_both_ways(
+    let (parsed, _, msbuild, _dir) = eval_cpm_fixture_both_ways(
         r#"<Project>
   <ItemGroup>
     <PackageVersion Include="Newtonsoft.Json" Version="13.0.1" />
@@ -1373,7 +1011,7 @@ fn sdk_style_cpm_probe_properties_match_msbuild() {
 
 #[test]
 fn sdk_style_cpm_version_override_matches_msbuild() {
-    let (parsed, msbuild, _dir) = eval_cpm_fixture_both_ways(
+    let (_, reads, msbuild, _dir) = eval_cpm_fixture_both_ways(
         r#"<Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -1396,67 +1034,30 @@ fn sdk_style_cpm_version_override_matches_msbuild() {
         &["CentralPackageVersionsFileImported"],
     );
 
-    let ours_versions: Vec<_> = parsed
-        .package_versions
-        .iter()
-        .map(ours_package_version_fields)
-        .collect();
-    let theirs_versions: Vec<_> = msbuild
-        .items
-        .package_version
-        .iter()
-        .map(msbuild_package_version_fields)
-        .collect();
-    assert_eq!(ours_versions, theirs_versions, "PackageVersion mismatch");
-
-    let ours_by_id = |id: &str| {
-        parsed
-            .package_references
-            .iter()
-            .find(|pr| pr.id == id)
-            .unwrap_or_else(|| panic!("{id} captured"))
-    };
-    let theirs_by_id = |id: &str| {
-        msbuild
-            .items
-            .package_reference
-            .iter()
-            .find(|item| item.identity == id)
-            .unwrap_or_else(|| panic!("{id} in msbuild output"))
-    };
-
-    // The `VersionOverride` metadata is captured verbatim and must match
-    // MSBuild's evaluated item view exactly (Serilog carries it, Newtonsoft
-    // does not).
-    for id in ["Newtonsoft.Json", "Serilog"] {
-        let g = |k: &str| {
-            theirs_by_id(id)
-                .metadata
-                .get(k)
-                .filter(|v| !v.is_empty())
-                .cloned()
-        };
-        assert_eq!(
-            ours_by_id(id).version_override,
-            g("VersionOverride"),
-            "captured VersionOverride for {id} diverges"
-        );
-    }
-
-    // The *effective* `version` is our own CPM computation and deliberately
-    // diverges from MSBuild's evaluated `-getItem:PackageReference` (which
-    // shows no version — NuGet resolves central/override versions in a later
-    // target, not during evaluation): the versionless include takes the
-    // central `PackageVersion`, and `Serilog` takes its `VersionOverride`.
-    assert_eq!(
-        ours_by_id("Newtonsoft.Json").version.as_deref(),
-        Some("13.0.1"),
-        "central version not applied to versionless include"
+    assert_rows_match(
+        &reads.items["PackageVersion"],
+        &theirs(&msbuild.items.package_version),
+        &["Version"],
+        "PackageVersion",
     );
-    assert_eq!(
-        ours_by_id("Serilog").version.as_deref(),
-        Some("2.0.0"),
-        "VersionOverride not applied as effective version"
+    // `VersionOverride` reads as MSBuild's evaluated item view holds it
+    // (Serilog carries it, Newtonsoft does not), and is known on both rows, so
+    // both are compared.
+    for row in reads.items["PackageReference"].items.iter().flatten() {
+        if ["Newtonsoft.Json", "Serilog"].contains(&row.identity.as_str()) {
+            assert!(
+                !row.uncertain_metadata
+                    .contains(&"versionoverride".to_owned())
+                    && row.metadata_complete,
+                "{row:?}"
+            );
+        }
+    }
+    assert_rows_match(
+        &reads.items["PackageReference"],
+        &theirs(&msbuild.items.package_reference),
+        &["VersionOverride"],
+        "PackageReference",
     );
 }
 
@@ -1465,7 +1066,7 @@ fn sdk_style_cpm_global_package_reference_capture_matches_msbuild() {
     // GlobalPackageReference blocks inline version application (that
     // envelope is deliberately conservative), but the *capture* of the
     // central file's items must still match MSBuild exactly.
-    let (parsed, msbuild, _dir) = eval_cpm_fixture_both_ways(
+    let (_, reads, msbuild, _dir) = eval_cpm_fixture_both_ways(
         r#"<Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -1493,42 +1094,36 @@ fn sdk_style_cpm_global_package_reference_capture_matches_msbuild() {
     // this walker does not model yet — so MSBuild's PackageVersion list
     // is a strict superset here. Ours must be exactly the declared items
     // and every one of them present in MSBuild's list.
-    let ours_versions: Vec<_> = parsed
-        .package_versions
-        .iter()
-        .map(ours_package_version_fields)
-        .collect();
-    let theirs_versions: Vec<_> = msbuild
+    let versions = &reads.items["PackageVersion"];
+    let ours_versions: Vec<(&str, Option<&str>)> = versions
         .items
-        .package_version
         .iter()
-        .map(msbuild_package_version_fields)
+        .flatten()
+        .map(|row| {
+            (
+                row.identity.as_str(),
+                row.metadata.get("version").map(String::as_str),
+            )
+        })
         .collect();
     assert_eq!(
         ours_versions,
-        vec![("Newtonsoft.Json".to_string(), Some("13.0.1".to_string()))],
+        [("Newtonsoft.Json", Some("13.0.1"))],
         "PackageVersion capture"
     );
-    for declared in &ours_versions {
+    for (identity, version) in &ours_versions {
         assert!(
-            theirs_versions.contains(declared),
-            "msbuild lost a declared PackageVersion: {declared:?} vs {theirs_versions:?}"
+            msbuild.items.package_version.iter().any(|item| {
+                item.identity == *identity
+                    && item.metadata.get("Version").map(String::as_str) == *version
+            }),
+            "msbuild lost a declared PackageVersion: {identity} {version:?}"
         );
     }
-
-    let ours_global: Vec<_> = parsed
-        .global_package_references
-        .iter()
-        .map(ours_global_pkg_fields)
-        .collect();
-    let theirs_global: Vec<_> = msbuild
-        .items
-        .global_package_reference
-        .iter()
-        .map(msbuild_global_pkg_fields)
-        .collect();
-    assert_eq!(
-        ours_global, theirs_global,
-        "GlobalPackageReference mismatch"
+    assert_rows_match(
+        &reads.items["GlobalPackageReference"],
+        &theirs(&msbuild.items.global_package_reference),
+        &PKG_METADATA,
+        "GlobalPackageReference",
     );
 }
