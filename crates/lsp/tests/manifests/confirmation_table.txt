@@ -1,0 +1,744 @@
+# Whether each kind of cached value is kept or computed again after a move on
+# disk and a watch event, and whether the value served then is current or stale
+# against a fresh State over the same disk (tests/all/confirmation_table.rs).
+# Columns: kind | what moved | event | when it arrived, then the outcome:
+# whether it was kept, current or stale, whether the value served differs from
+# the one served before the move, and the files the event's generation and the
+# next opened. Every move is settled (outside the racy window) before anything
+# reads it again. Buffer diagnostics are a push client's between generations,
+# and a pull client's before delivery, as only a pull client is sent a
+# workspace/diagnostic report.
+#
+# Not graded: a source save or a structural event before delivery. Each owes a
+# pull client a diagnostic refresh whatever moved, sent once the sweep has
+# replied, which this table does not follow; watch_event_responses pins it.
+# Left out: an event inside a generation that has already confirmed the value.
+# The server gives every message its own generation and takes the event as its
+# first act (`handle_other_notification`), so no such cell occurs.
+# Left out: XML doc files, which no stage of #1784 changes.
+# An owner's row cannot say whether the walk ran again, only which owner is
+# served: `unseen`.
+#
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 cargo test -p borzoi --test all confirmation_table::
+env-contents | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	built-again current value-moved opens=3
+env-contents | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=confirmed-dll | event=no-class:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=confirmed-dll | event=none | between-generations	built-again current value-moved opens=3
+env-contents | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=confirmed-dll | event=source-save:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-contents | moved=confirmed-dll | event=structural:unread-path | between-generations	built-again current value-moved opens=6
+env-contents | moved=confirmed-dll | event=unparsable-params | between-generations	built-again current value-moved opens=4
+env-contents | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-contents | moved=confirmed-import | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+env-contents | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=confirmed-import | event=no-class:unread-path | between-generations	kept current value-same opens=3
+env-contents | moved=confirmed-import | event=none | between-generations	kept current value-same opens=2
+env-contents | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=confirmed-import | event=source-save:unread-path | between-generations	kept current value-same opens=3
+env-contents | moved=confirmed-import | event=structural:moved-path | between-generations	kept current value-same opens=3
+env-contents | moved=confirmed-import | event=structural:unread-path | between-generations	kept current value-same opens=3
+env-contents | moved=confirmed-import | event=unparsable-params | between-generations	kept current value-same opens=3
+env-contents | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-contents | moved=confirmed-source | event=assembly-input:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=confirmed-source | event=no-class:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=confirmed-source | event=none | between-generations	kept current value-same opens=5
+env-contents | moved=confirmed-source | event=source-save:moved-path | between-generations	kept current value-same opens=8
+env-contents | moved=confirmed-source | event=source-save:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-contents | moved=confirmed-source | event=structural:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=confirmed-source | event=unparsable-params | between-generations	kept current value-same opens=8
+env-contents | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	built-again current value-moved opens=3
+env-contents | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=installed-dotnet-dll | event=none | between-generations	kept stale value-same opens=5
+env-contents | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-contents | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	built-again current value-moved opens=6
+env-contents | moved=installed-dotnet-dll | event=unparsable-params | between-generations	built-again current value-moved opens=4
+env-contents | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-contents | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	kept stale value-same opens=7
+env-contents | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	kept stale value-same opens=7
+env-contents | moved=installed-dotnet-import | event=none | between-generations	kept stale value-same opens=5
+env-contents | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	kept stale value-same opens=7
+env-contents | moved=installed-dotnet-import | event=structural:moved-path | between-generations	built-again current value-moved opens=7
+env-contents | moved=installed-dotnet-import | event=structural:unread-path | between-generations	built-again current value-moved opens=7
+env-contents | moved=installed-dotnet-import | event=unparsable-params | between-generations	kept stale value-same opens=7
+env-contents | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-contents | moved=nothing | event=assembly-input:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-contents | moved=nothing | event=no-class:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=nothing | event=none | between-generations	kept current value-same opens=5
+env-contents | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-contents | moved=nothing | event=source-save:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-contents | moved=nothing | event=structural:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=nothing | event=unparsable-params | between-generations	kept current value-same opens=8
+env-contents | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	built-again current value-moved opens=3
+env-contents | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-dll-same-marker | event=none | between-generations	kept stale value-same opens=5
+env-contents | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-contents | moved=package-dll-same-marker | event=structural:unread-path | between-generations	built-again current value-moved opens=6
+env-contents | moved=package-dll-same-marker | event=unparsable-params | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-contents | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-contents | moved=package-import-same-marker | event=no-class:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=package-import-same-marker | event=none | between-generations	kept current value-same opens=5
+env-contents | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=package-import-same-marker | event=source-save:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=package-import-same-marker | event=structural:moved-path | between-generations	kept current value-same opens=8
+env-contents | moved=package-import-same-marker | event=structural:unread-path | between-generations	kept current value-same opens=8
+env-contents | moved=package-import-same-marker | event=unparsable-params | between-generations	kept current value-same opens=8
+env-contents | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	built-again current value-moved opens=3
+env-contents | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-reextracted-new-marker | event=none | between-generations	kept stale value-same opens=5
+env-contents | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-contents | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	built-again current value-moved opens=4
+env-contents | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	built-again current value-moved opens=6
+env-contents | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	built-again current value-moved opens=6
+env-contents | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	built-again current value-moved opens=4
+env-resolution | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	built=1 resolved-again=0 current value-same opens=3
+env-resolution | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=confirmed-dll | event=no-class:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=confirmed-dll | event=none | between-generations	built=1 resolved-again=0 current value-same opens=3
+env-resolution | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=confirmed-dll | event=source-save:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-resolution | moved=confirmed-dll | event=structural:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=6
+env-resolution | moved=confirmed-dll | event=unparsable-params | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-resolution | moved=confirmed-import | event=assembly-input:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=3
+env-resolution | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=confirmed-import | event=no-class:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=3
+env-resolution | moved=confirmed-import | event=none | between-generations	built=0 resolved-again=1 current value-same opens=2
+env-resolution | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=confirmed-import | event=source-save:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=3
+env-resolution | moved=confirmed-import | event=structural:moved-path | between-generations	built=0 resolved-again=1 current value-same opens=3
+env-resolution | moved=confirmed-import | event=structural:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=3
+env-resolution | moved=confirmed-import | event=unparsable-params | between-generations	built=0 resolved-again=1 current value-same opens=3
+env-resolution | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-resolution | moved=confirmed-source | event=assembly-input:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=confirmed-source | event=no-class:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=confirmed-source | event=none | between-generations	kept current value-same opens=5
+env-resolution | moved=confirmed-source | event=source-save:moved-path | between-generations	kept current value-same opens=8
+env-resolution | moved=confirmed-source | event=source-save:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-resolution | moved=confirmed-source | event=structural:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=confirmed-source | event=unparsable-params | between-generations	kept current value-same opens=8
+env-resolution | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	built=1 resolved-again=0 current value-same opens=3
+env-resolution | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=installed-dotnet-dll | event=none | between-generations	kept current value-same opens=5
+env-resolution | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-resolution | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=6
+env-resolution | moved=installed-dotnet-dll | event=unparsable-params | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-resolution | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	built=0 resolved-again=1 stale value-same opens=7
+env-resolution | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	built=0 resolved-again=1 stale value-same opens=7
+env-resolution | moved=installed-dotnet-import | event=none | between-generations	kept stale value-same opens=5
+env-resolution | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	built=0 resolved-again=1 stale value-same opens=7
+env-resolution | moved=installed-dotnet-import | event=structural:moved-path | between-generations	built=1 resolved-again=0 current value-moved opens=7
+env-resolution | moved=installed-dotnet-import | event=structural:unread-path | between-generations	built=1 resolved-again=0 current value-moved opens=7
+env-resolution | moved=installed-dotnet-import | event=unparsable-params | between-generations	built=0 resolved-again=1 stale value-same opens=7
+env-resolution | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-resolution | moved=nothing | event=assembly-input:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-resolution | moved=nothing | event=no-class:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=nothing | event=none | between-generations	kept current value-same opens=5
+env-resolution | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-resolution | moved=nothing | event=source-save:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+env-resolution | moved=nothing | event=structural:unread-path | between-generations	kept current value-same opens=8
+env-resolution | moved=nothing | event=unparsable-params | between-generations	kept current value-same opens=8
+env-resolution | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	built=1 resolved-again=0 current value-same opens=3
+env-resolution | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-dll-same-marker | event=none | between-generations	kept current value-same opens=5
+env-resolution | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+env-resolution | moved=package-dll-same-marker | event=structural:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=6
+env-resolution | moved=package-dll-same-marker | event=unparsable-params | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+env-resolution | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=8
+env-resolution | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+env-resolution | moved=package-import-same-marker | event=no-class:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=8
+env-resolution | moved=package-import-same-marker | event=none | between-generations	kept current value-same opens=5
+env-resolution | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=package-import-same-marker | event=source-save:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=8
+env-resolution | moved=package-import-same-marker | event=structural:moved-path | between-generations	built=0 resolved-again=1 current value-same opens=8
+env-resolution | moved=package-import-same-marker | event=structural:unread-path | between-generations	built=0 resolved-again=1 current value-same opens=8
+env-resolution | moved=package-import-same-marker | event=unparsable-params | between-generations	built=0 resolved-again=1 current value-same opens=8
+env-resolution | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	built=1 resolved-again=0 current value-same opens=3
+env-resolution | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-reextracted-new-marker | event=none | between-generations	kept current value-same opens=5
+env-resolution | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+env-resolution | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=4
+env-resolution | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	built=1 resolved-again=0 current value-same opens=6
+env-resolution | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	built=1 resolved-again=0 current value-same opens=6
+env-resolution | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	built=1 resolved-again=0 current value-same opens=4
+evaluation | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=confirmed-dll | event=no-class:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-dll | event=none | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=confirmed-dll | event=source-save:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+evaluation | moved=confirmed-dll | event=structural:unread-path | between-generations	kept current value-same opens=5
+evaluation | moved=confirmed-dll | event=unparsable-params | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+evaluation | moved=confirmed-import | event=assembly-input:unread-path | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=confirmed-import | event=no-class:unread-path | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-import | event=none | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=confirmed-import | event=source-save:unread-path | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-import | event=structural:moved-path | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-import | event=structural:unread-path | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-import | event=unparsable-params | between-generations	evaluated-again current value-moved opens=2
+evaluation | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+evaluation | moved=confirmed-source | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=confirmed-source | event=no-class:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-source | event=none | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-source | event=source-save:moved-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-source | event=source-save:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+evaluation | moved=confirmed-source | event=structural:unread-path | between-generations	kept current value-same opens=5
+evaluation | moved=confirmed-source | event=unparsable-params | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-dll | event=none | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+evaluation | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	kept current value-same opens=5
+evaluation | moved=installed-dotnet-dll | event=unparsable-params | between-generations	kept current value-same opens=3
+evaluation | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+evaluation | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=installed-dotnet-import | event=none | between-generations	kept stale value-same opens=3
+evaluation | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=installed-dotnet-import | event=structural:moved-path | between-generations	evaluated-again current value-moved opens=4
+evaluation | moved=installed-dotnet-import | event=structural:unread-path | between-generations	evaluated-again current value-moved opens=4
+evaluation | moved=installed-dotnet-import | event=unparsable-params | between-generations	kept stale value-same opens=3
+evaluation | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+evaluation | moved=nothing | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+evaluation | moved=nothing | event=no-class:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=nothing | event=none | between-generations	kept current value-same opens=3
+evaluation | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+evaluation | moved=nothing | event=source-save:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+evaluation | moved=nothing | event=structural:unread-path | between-generations	kept current value-same opens=5
+evaluation | moved=nothing | event=unparsable-params | between-generations	kept current value-same opens=3
+evaluation | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	kept current value-same opens=3
+evaluation | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=package-dll-same-marker | event=none | between-generations	kept current value-same opens=3
+evaluation | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	kept current value-same opens=3
+evaluation | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+evaluation | moved=package-dll-same-marker | event=structural:unread-path | between-generations	kept current value-same opens=5
+evaluation | moved=package-dll-same-marker | event=unparsable-params | between-generations	kept current value-same opens=3
+evaluation | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+evaluation | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+evaluation | moved=package-import-same-marker | event=no-class:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-import-same-marker | event=none | between-generations	kept stale value-same opens=3
+evaluation | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=package-import-same-marker | event=source-save:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-import-same-marker | event=structural:moved-path | between-generations	evaluated-again current value-moved opens=5
+evaluation | moved=package-import-same-marker | event=structural:unread-path | between-generations	evaluated-again current value-moved opens=5
+evaluation | moved=package-import-same-marker | event=unparsable-params | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=none | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+evaluation | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	kept stale value-same opens=3
+evaluation | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	evaluated-again current value-moved opens=5
+evaluation | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	evaluated-again current value-moved opens=5
+evaluation | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	kept stale value-same opens=3
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=assembly-input:moved-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=assembly-input:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=no-class:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=no-class:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=none | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=none | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=source-save:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=structural:moved-path | before-delivery	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=structural:unread-path | between-generations	published-again=1 current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=unparsable-params | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-dll | event=unparsable-params | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-import | event=assembly-input:moved-path | before-delivery	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=confirmed-import | event=assembly-input:unread-path | before-delivery	refreshed=1 current value-moved opens=2
+fsproj-buffer-diagnostics | moved=confirmed-import | event=assembly-input:unread-path | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-import | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=confirmed-import | event=no-class:unread-path | before-delivery	refreshed=1 current value-moved opens=2
+fsproj-buffer-diagnostics | moved=confirmed-import | event=no-class:unread-path | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-import | event=none | before-delivery	refreshed=1 current value-moved opens=2
+fsproj-buffer-diagnostics | moved=confirmed-import | event=none | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-import | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=confirmed-import | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-import | event=source-save:unread-path | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-import | event=structural:moved-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-import | event=structural:moved-path | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-import | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-import | event=structural:unread-path | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-import | event=unparsable-params | before-delivery	refreshed=1 current value-moved opens=2
+fsproj-buffer-diagnostics | moved=confirmed-import | event=unparsable-params | between-generations	published-again=1 current value-moved opens=1
+fsproj-buffer-diagnostics | moved=confirmed-source | event=assembly-input:moved-path | before-delivery	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=confirmed-source | event=assembly-input:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-source | event=assembly-input:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-source | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=confirmed-source | event=no-class:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-source | event=no-class:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-source | event=none | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-source | event=none | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-source | event=source-save:moved-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-source | event=source-save:moved-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-source | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-source | event=source-save:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-source | event=structural:moved-path | before-delivery	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=confirmed-source | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=confirmed-source | event=structural:unread-path | between-generations	published-again=1 current value-same opens=0
+fsproj-buffer-diagnostics | moved=confirmed-source | event=unparsable-params | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=confirmed-source | event=unparsable-params | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=assembly-input:moved-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=assembly-input:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=no-class:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=none | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=none | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=structural:moved-path | before-delivery	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	published-again=1 current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=unparsable-params | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-dll | event=unparsable-params | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=assembly-input:moved-path | before-delivery	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=assembly-input:unread-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=no-class:unread-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=none | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=none | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=structural:moved-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=structural:moved-path | between-generations	published-again=1 current value-moved opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=structural:unread-path | between-generations	published-again=1 current value-moved opens=0
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=unparsable-params | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=installed-dotnet-import | event=unparsable-params | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=nothing | event=assembly-input:moved-path | before-delivery	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=assembly-input:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=nothing | event=assembly-input:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=nothing | event=no-class:moved-path | before-delivery	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=no-class:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=nothing | event=no-class:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=nothing | event=none | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=nothing | event=none | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=nothing | event=source-save:moved-path | before-delivery	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=nothing | event=source-save:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=nothing | event=structural:moved-path | before-delivery	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+fsproj-buffer-diagnostics | moved=nothing | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=nothing | event=structural:unread-path | between-generations	published-again=1 current value-same opens=0
+fsproj-buffer-diagnostics | moved=nothing | event=unparsable-params | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=nothing | event=unparsable-params | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=assembly-input:moved-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=assembly-input:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=no-class:unread-path | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=none | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=none | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=structural:moved-path | before-delivery	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=structural:unread-path | between-generations	published-again=1 current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=unparsable-params | before-delivery	kept current value-same opens=4
+fsproj-buffer-diagnostics | moved=package-dll-same-marker | event=unparsable-params | between-generations	kept current value-same opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=assembly-input:moved-path | before-delivery	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=assembly-input:unread-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=no-class:moved-path | before-delivery	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=no-class:unread-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=no-class:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=none | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=none | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=source-save:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=structural:moved-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=structural:moved-path | between-generations	published-again=1 current value-moved opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=structural:unread-path | between-generations	published-again=1 current value-moved opens=0
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=unparsable-params | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-import-same-marker | event=unparsable-params | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=assembly-input:moved-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=assembly-input:unread-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=no-class:moved-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=no-class:unread-path | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=none | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=none | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=source-save:moved-path | before-delivery	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=source-save:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	kept stale value-same opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=structural:moved-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	published-again=1 current value-moved opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=structural:unread-path | before-delivery	not graded: the event owes a refresh, see watch_event_responses
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	published-again=1 current value-moved opens=0
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=unparsable-params | before-delivery	kept stale value-same opens=4
+fsproj-buffer-diagnostics | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	kept stale value-same opens=0
+owner | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=confirmed-dll | event=no-class:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-dll | event=none | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=confirmed-dll | event=source-save:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+owner | moved=confirmed-dll | event=structural:unread-path | between-generations	unseen current value-same opens=6
+owner | moved=confirmed-dll | event=unparsable-params | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+owner | moved=confirmed-import | event=assembly-input:unread-path | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=confirmed-import | event=no-class:unread-path | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-import | event=none | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=confirmed-import | event=source-save:unread-path | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-import | event=structural:moved-path | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-import | event=structural:unread-path | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-import | event=unparsable-params | between-generations	unseen current value-moved opens=4
+owner | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+owner | moved=confirmed-source | event=assembly-input:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=confirmed-source | event=no-class:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-source | event=none | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-source | event=source-save:moved-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-source | event=source-save:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+owner | moved=confirmed-source | event=structural:unread-path | between-generations	unseen current value-same opens=6
+owner | moved=confirmed-source | event=unparsable-params | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-dll | event=none | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+owner | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	unseen current value-same opens=6
+owner | moved=installed-dotnet-dll | event=unparsable-params | between-generations	unseen current value-same opens=4
+owner | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+owner | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=installed-dotnet-import | event=none | between-generations	unseen stale value-same opens=4
+owner | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=installed-dotnet-import | event=structural:moved-path | between-generations	unseen current value-moved opens=5
+owner | moved=installed-dotnet-import | event=structural:unread-path | between-generations	unseen current value-moved opens=5
+owner | moved=installed-dotnet-import | event=unparsable-params | between-generations	unseen stale value-same opens=4
+owner | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+owner | moved=nothing | event=assembly-input:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+owner | moved=nothing | event=no-class:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=nothing | event=none | between-generations	unseen current value-same opens=4
+owner | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+owner | moved=nothing | event=source-save:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+owner | moved=nothing | event=structural:unread-path | between-generations	unseen current value-same opens=6
+owner | moved=nothing | event=unparsable-params | between-generations	unseen current value-same opens=4
+owner | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	unseen current value-same opens=4
+owner | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=package-dll-same-marker | event=none | between-generations	unseen current value-same opens=4
+owner | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	unseen current value-same opens=4
+owner | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+owner | moved=package-dll-same-marker | event=structural:unread-path | between-generations	unseen current value-same opens=6
+owner | moved=package-dll-same-marker | event=unparsable-params | between-generations	unseen current value-same opens=4
+owner | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+owner | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+owner | moved=package-import-same-marker | event=no-class:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-import-same-marker | event=none | between-generations	unseen stale value-same opens=4
+owner | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=package-import-same-marker | event=source-save:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-import-same-marker | event=structural:moved-path | between-generations	unseen current value-moved opens=6
+owner | moved=package-import-same-marker | event=structural:unread-path | between-generations	unseen current value-moved opens=6
+owner | moved=package-import-same-marker | event=unparsable-params | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=none | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+owner | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	unseen stale value-same opens=4
+owner | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	unseen current value-moved opens=6
+owner | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	unseen current value-moved opens=6
+owner | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	unseen stale value-same opens=4
+parses | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=3
+parses | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+parses | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=confirmed-dll | event=no-class:unread-path | between-generations	kept current value-same opens=3
+parses | moved=confirmed-dll | event=none | between-generations	kept current value-same opens=3
+parses | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=confirmed-dll | event=source-save:unread-path | between-generations	kept current value-same opens=3
+parses | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+parses | moved=confirmed-dll | event=structural:unread-path | between-generations	kept current value-same opens=5
+parses | moved=confirmed-dll | event=unparsable-params | between-generations	kept current value-same opens=3
+parses | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+parses | moved=confirmed-import | event=assembly-input:unread-path | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=confirmed-import | event=no-class:unread-path | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-import | event=none | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=confirmed-import | event=source-save:unread-path | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-import | event=structural:moved-path | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-import | event=structural:unread-path | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-import | event=unparsable-params | between-generations	parsed-again current value-moved opens=3
+parses | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+parses | moved=confirmed-source | event=assembly-input:unread-path | between-generations	parsed-again current value-moved opens=4
+parses | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=confirmed-source | event=no-class:unread-path | between-generations	parsed-again current value-moved opens=4
+parses | moved=confirmed-source | event=none | between-generations	parsed-again current value-moved opens=4
+parses | moved=confirmed-source | event=source-save:moved-path | between-generations	parsed-again current value-moved opens=4
+parses | moved=confirmed-source | event=source-save:unread-path | between-generations	parsed-again current value-moved opens=4
+parses | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+parses | moved=confirmed-source | event=structural:unread-path | between-generations	parsed-again current value-moved opens=6
+parses | moved=confirmed-source | event=unparsable-params | between-generations	parsed-again current value-moved opens=4
+parses | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=3
+parses | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+parses | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	kept current value-same opens=3
+parses | moved=installed-dotnet-dll | event=none | between-generations	kept current value-same opens=3
+parses | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	kept current value-same opens=3
+parses | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+parses | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	kept current value-same opens=5
+parses | moved=installed-dotnet-dll | event=unparsable-params | between-generations	kept current value-same opens=3
+parses | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+parses | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=installed-dotnet-import | event=none | between-generations	kept stale value-same opens=3
+parses | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=installed-dotnet-import | event=structural:moved-path | between-generations	parsed-again current value-moved opens=5
+parses | moved=installed-dotnet-import | event=structural:unread-path | between-generations	parsed-again current value-moved opens=5
+parses | moved=installed-dotnet-import | event=unparsable-params | between-generations	kept stale value-same opens=3
+parses | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+parses | moved=nothing | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+parses | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+parses | moved=nothing | event=no-class:unread-path | between-generations	kept current value-same opens=3
+parses | moved=nothing | event=none | between-generations	kept current value-same opens=3
+parses | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+parses | moved=nothing | event=source-save:unread-path | between-generations	kept current value-same opens=3
+parses | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+parses | moved=nothing | event=structural:unread-path | between-generations	kept current value-same opens=5
+parses | moved=nothing | event=unparsable-params | between-generations	kept current value-same opens=3
+parses | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	kept current value-same opens=3
+parses | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	kept current value-same opens=3
+parses | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	kept current value-same opens=3
+parses | moved=package-dll-same-marker | event=none | between-generations	kept current value-same opens=3
+parses | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	kept current value-same opens=3
+parses | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+parses | moved=package-dll-same-marker | event=structural:unread-path | between-generations	kept current value-same opens=5
+parses | moved=package-dll-same-marker | event=unparsable-params | between-generations	kept current value-same opens=3
+parses | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+parses | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+parses | moved=package-import-same-marker | event=no-class:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=package-import-same-marker | event=none | between-generations	kept stale value-same opens=3
+parses | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=package-import-same-marker | event=source-save:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=package-import-same-marker | event=structural:moved-path | between-generations	parsed-again current value-moved opens=6
+parses | moved=package-import-same-marker | event=structural:unread-path | between-generations	parsed-again current value-moved opens=6
+parses | moved=package-import-same-marker | event=unparsable-params | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=none | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+parses | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	kept stale value-same opens=3
+parses | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	parsed-again current value-moved opens=6
+parses | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	parsed-again current value-moved opens=6
+parses | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	kept stale value-same opens=3
+pdb-image | moved=confirmed-dll | event=assembly-input:moved-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=confirmed-dll | event=assembly-input:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=confirmed-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=confirmed-dll | event=no-class:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=confirmed-dll | event=none | between-generations	computed-again=1 current value-same opens=0
+pdb-image | moved=confirmed-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=confirmed-dll | event=source-save:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=confirmed-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+pdb-image | moved=confirmed-dll | event=structural:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=confirmed-dll | event=unparsable-params | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=confirmed-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+pdb-image | moved=confirmed-import | event=assembly-input:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=confirmed-import | event=no-class:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-import | event=none | between-generations	kept current value-same opens=0
+pdb-image | moved=confirmed-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=confirmed-import | event=source-save:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-import | event=structural:moved-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-import | event=structural:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-import | event=unparsable-params | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-source | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+pdb-image | moved=confirmed-source | event=assembly-input:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-source | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=confirmed-source | event=no-class:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-source | event=none | between-generations	kept current value-same opens=0
+pdb-image | moved=confirmed-source | event=source-save:moved-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-source | event=source-save:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-source | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+pdb-image | moved=confirmed-source | event=structural:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=confirmed-source | event=unparsable-params | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-dll | event=assembly-input:moved-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-dll | event=assembly-input:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-dll | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=installed-dotnet-dll | event=no-class:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-dll | event=none | between-generations	kept current value-same opens=0
+pdb-image | moved=installed-dotnet-dll | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=installed-dotnet-dll | event=source-save:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-dll | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+pdb-image | moved=installed-dotnet-dll | event=structural:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-dll | event=unparsable-params | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-import | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+pdb-image | moved=installed-dotnet-import | event=assembly-input:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-import | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=installed-dotnet-import | event=no-class:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-import | event=none | between-generations	kept current value-same opens=0
+pdb-image | moved=installed-dotnet-import | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=installed-dotnet-import | event=source-save:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-import | event=structural:moved-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-import | event=structural:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=installed-dotnet-import | event=unparsable-params | between-generations	kept current value-same opens=2
+pdb-image | moved=nothing | event=assembly-input:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+pdb-image | moved=nothing | event=assembly-input:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=nothing | event=no-class:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+pdb-image | moved=nothing | event=no-class:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=nothing | event=none | between-generations	kept current value-same opens=0
+pdb-image | moved=nothing | event=source-save:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+pdb-image | moved=nothing | event=source-save:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=nothing | event=structural:moved-path | between-generations	cannot occur: nothing moved, so no moved path to name
+pdb-image | moved=nothing | event=structural:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=nothing | event=unparsable-params | between-generations	kept current value-same opens=2
+pdb-image | moved=package-dll-same-marker | event=assembly-input:moved-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=package-dll-same-marker | event=assembly-input:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=package-dll-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=package-dll-same-marker | event=no-class:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=package-dll-same-marker | event=none | between-generations	computed-again=1 current value-same opens=0
+pdb-image | moved=package-dll-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=package-dll-same-marker | event=source-save:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=package-dll-same-marker | event=structural:moved-path | between-generations	cannot occur: this move rewrites no file of class structural
+pdb-image | moved=package-dll-same-marker | event=structural:unread-path | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=package-dll-same-marker | event=unparsable-params | between-generations	computed-again=1 current value-same opens=2
+pdb-image | moved=package-import-same-marker | event=assembly-input:moved-path | between-generations	cannot occur: this move rewrites no file of class assembly-input
+pdb-image | moved=package-import-same-marker | event=assembly-input:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=package-import-same-marker | event=no-class:moved-path | between-generations	cannot occur: this move rewrites no file of class no-class
+pdb-image | moved=package-import-same-marker | event=no-class:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=package-import-same-marker | event=none | between-generations	kept current value-same opens=0
+pdb-image | moved=package-import-same-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=package-import-same-marker | event=source-save:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=package-import-same-marker | event=structural:moved-path | between-generations	kept current value-same opens=2
+pdb-image | moved=package-import-same-marker | event=structural:unread-path | between-generations	kept current value-same opens=2
+pdb-image | moved=package-import-same-marker | event=unparsable-params | between-generations	kept current value-same opens=2
+pdb-image | moved=package-reextracted-new-marker | event=assembly-input:moved-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=assembly-input:unread-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=no-class:moved-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=no-class:unread-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=none | between-generations	computed-again=1 current value-same opens=0
+pdb-image | moved=package-reextracted-new-marker | event=source-save:moved-path | between-generations	cannot occur: this move rewrites no file of class source-save
+pdb-image | moved=package-reextracted-new-marker | event=source-save:unread-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=structural:moved-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=structural:unread-path | between-generations	computed-again=1 current value-same opens=1
+pdb-image | moved=package-reextracted-new-marker | event=unparsable-params | between-generations	computed-again=1 current value-same opens=1
