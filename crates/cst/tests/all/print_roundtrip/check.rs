@@ -27,8 +27,10 @@ use crate::common::{fcs_check_diagnostics_at, par_map};
 /// the value they match, which a tree cannot define: `DivBy`, partial and
 /// giving nothing to match after its expression, `Keep`, partial and over
 /// every type, and `Given`, total and of two expressions; and `picker`, a
-/// builder whose one custom operation, `pick`, takes two arguments. A checked
-/// tree that fails is one F# cannot express, whatever its leaves meant.
+/// builder whose one custom operation, `pick`, takes two arguments; and
+/// `Meth.L`, whose overloads take functions of one argument and of two. A
+/// checked tree that fails is one F# cannot express, whatever its leaves
+/// meant.
 pub const PRELUDE: &str = "\
 type B() =
     member this.Bind (m: 'a, f: 'a -> obj) : obj = f m
@@ -74,6 +76,8 @@ type Meth =
     static member G (x: int) : int = x
     static member H () : int = 0
     static member H (x: obj) : string = \"\"
+    static member L (f: string -> string -> int) : int = 0
+    static member L (f: int -> int) : int = 1
 [<System.AttributeUsage(System.AttributeTargets.All, AllowMultiple = true)>]
 type AAttribute () =
     inherit System.Attribute ()
