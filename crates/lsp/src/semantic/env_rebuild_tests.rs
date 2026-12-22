@@ -751,3 +751,33 @@ fn a_marker_does_not_speak_for_a_dll_opened_elsewhere() {
         assert_eq!(entry_files(&fixture), 0, "build {run} caches nothing");
     }
 }
+
+/// One DLL listed twice, under two spellings equal as paths: only the one
+/// spelt as its components is looked up in the cache, and the other is read
+/// by every build.
+#[test]
+fn a_dll_is_looked_up_by_the_spelling_judged() {
+    let tmp = TempDir::new().unwrap();
+    let root = crate::observed::host_fs::canonicalize(tmp.path()).unwrap();
+    let fixture = lay_down(&root, &[Spelled::Plain]);
+    settle();
+    let plain = fixture.dlls[0].clone();
+    for between in ["/./", "//"] {
+        let odd = PathBuf::from(
+            plain
+                .to_str()
+                .unwrap()
+                .replace("/net10.0/", &format!("/net10.0{between}")),
+        );
+        assert!(
+            plain == odd && plain.as_os_str() != odd.as_os_str(),
+            "precondition: equal as paths, and spelt apart"
+        );
+        for dlls in [[plain.clone(), odd.clone()], [odd.clone(), plain.clone()]] {
+            build(&fixture, &dlls, false, &Watch::unwatched(), |_| {});
+            let warm = build(&fixture, &dlls, false, &Watch::unwatched(), |_| {});
+            assert_eq!(warm.contents_opens, 1, "the odd spelling is read: {dlls:?}");
+            assert_eq!(entry_files(&fixture), 1, "{dlls:?}");
+        }
+    }
+}

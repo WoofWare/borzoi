@@ -541,7 +541,8 @@ fn a_marker_put_back_with_its_old_mtime_after_the_reads_is_not_trusted() {
 /// A marker shows its version committed only before a time the reads are
 /// known to have begun after: not outside a generation, which has none, and
 /// not where it was written after the generation began, though it has settled
-/// by the time it is asked for.
+/// by the time it is asked for, nor so shortly before that a rewrite since
+/// could have left it as it is.
 #[test]
 fn a_marker_shows_nothing_of_reads_that_began_before_it() {
     let case = [DLLS_PER_VERSION[0], DLLS_PER_VERSION[1]].map(|dlls| Version {
@@ -578,5 +579,9 @@ fn a_marker_shows_nothing_of_reads_that_began_before_it() {
     ws.end_generation();
     ws.begin_generation(now());
     assert_eq!(of_first(&ws), (2, READS), "and before the next generation");
+    ws.end_generation();
+    apply(MarkerOp::Rewrite, &fixture.versions[0]);
+    ws.begin_generation(now());
+    assert_eq!(of_first(&ws), (0, 1), "the first's marker is just written");
     ws.end_generation();
 }
