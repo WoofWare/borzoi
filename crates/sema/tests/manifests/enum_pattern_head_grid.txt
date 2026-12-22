@@ -1,0 +1,219 @@
+# Generated; do not edit by hand. One line per graded item, sorted.
+# Regenerate with:
+#   BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-sema --test all enum_pattern_head_grid::enum_pattern_heads_agree_with_fcs
+besideObsoleteField/explicitOpen/none/applied/0	fcs type EhOpen.Partly errors [3191] | ours decline
+besideObsoleteField/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+besideObsoleteField/explicitOpen/none/applied/binder	fcs binds | ours declines
+besideObsoleteField/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+besideObsoleteField/explicitOpen/none/applied/whole	fcs field EhOpen.Partly.B errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+besideObsoleteField/explicitOpen/none/nullary/0	fcs type EhOpen.Partly | ours decline
+besideObsoleteField/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+besideObsoleteField/explicitOpen/none/nullary/whole	fcs field EhOpen.Partly.B | ours decline case_pattern_head_occupied@explicit_open
+enum/enclosing/none/applied/0	fcs type EhEnc.Shade errors [3191] | ours decline
+enum/enclosing/none/applied/1	fcs unrecorded | ours decline
+enum/enclosing/none/applied/binder	fcs binds | ours declines
+enum/enclosing/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/enclosing/none/applied/whole	fcs field EhEnc.Shade.Dark errors [3191] | ours decline case_pattern_head_occupied@enclosing_namespace
+enum/enclosing/none/nullary/0	fcs type EhEnc.Shade | ours decline
+enum/enclosing/none/nullary/1	fcs unrecorded | ours decline
+enum/enclosing/none/nullary/whole	fcs field EhEnc.Shade.Dark | ours decline case_pattern_head_occupied@enclosing_namespace
+enum/enclosingChild/none/applied/0	fcs unrecorded | ours decline
+enum/enclosingChild/none/applied/1	fcs unrecorded | ours decline
+enum/enclosingChild/none/applied/binder	fcs abandons | ours declines
+enum/enclosingChild/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/enclosingChild/none/applied/whole	fcs unrecorded | ours decline
+enum/enclosingChild/none/nullary/0	fcs unrecorded | ours decline
+enum/enclosingChild/none/nullary/1	fcs unrecorded | ours decline
+enum/enclosingChild/none/nullary/whole	fcs unrecorded | ours decline
+enum/explicitOpen/earlierOpenWith/applied/0	fcs type EhOpen.Hue8 errors [3191] | ours decline
+enum/explicitOpen/earlierOpenWith/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/earlierOpenWith/applied/binder	fcs binds | ours declines
+enum/explicitOpen/earlierOpenWith/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/earlierOpenWith/applied/whole	fcs field EhOpen.Hue8.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/earlierOpenWith/nullary/0	fcs type EhOpen.Hue8 | ours decline
+enum/explicitOpen/earlierOpenWith/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/earlierOpenWith/nullary/whole	fcs field EhOpen.Hue8.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/laterOpenWith/applied/0	fcs type EhOther.Hue6 errors [3191] | ours decline
+enum/explicitOpen/laterOpenWith/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/laterOpenWith/applied/binder	fcs binds | ours declines
+enum/explicitOpen/laterOpenWith/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/laterOpenWith/applied/whole	fcs field EhOther.Hue6.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/laterOpenWith/nullary/0	fcs type EhOther.Hue6 | ours decline
+enum/explicitOpen/laterOpenWith/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/laterOpenWith/nullary/whole	fcs field EhOther.Hue6.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/laterOpenWithout/applied/0	fcs type EhOpen.Hue7 errors [3191] | ours decline
+enum/explicitOpen/laterOpenWithout/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/laterOpenWithout/applied/binder	fcs binds | ours declines
+enum/explicitOpen/laterOpenWithout/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/laterOpenWithout/applied/whole	fcs field EhOpen.Hue7.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/laterOpenWithout/nullary/0	fcs type EhOpen.Hue7 | ours decline
+enum/explicitOpen/laterOpenWithout/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/laterOpenWithout/nullary/whole	fcs field EhOpen.Hue7.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/module/applied/0	fcs type EhOpen.Hue1 errors [3191] | ours decline
+enum/explicitOpen/module/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/module/applied/binder	fcs binds | ours declines
+enum/explicitOpen/module/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/module/applied/whole	fcs field EhOpen.Hue1.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/module/nullary/0	fcs type EhOpen.Hue1 | ours decline
+enum/explicitOpen/module/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/module/nullary/whole	fcs field EhOpen.Hue1.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/moduleOnlyLiteral/applied/0	fcs project errors [3191] | ours decline
+enum/explicitOpen/moduleOnlyLiteral/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/moduleOnlyLiteral/applied/binder	fcs binds | ours declines
+enum/explicitOpen/moduleOnlyLiteral/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/moduleOnlyLiteral/applied/whole	fcs project errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/moduleOnlyLiteral/nullary/0	fcs project | ours decline
+enum/explicitOpen/moduleOnlyLiteral/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/moduleOnlyLiteral/nullary/whole	fcs project | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/moduleWithLiteral/applied/0	fcs type EhOpen.Hue2 errors [3191] | ours decline
+enum/explicitOpen/moduleWithLiteral/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/moduleWithLiteral/applied/binder	fcs binds | ours declines
+enum/explicitOpen/moduleWithLiteral/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/moduleWithLiteral/applied/whole	fcs field EhOpen.Hue2.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/moduleWithLiteral/nullary/0	fcs type EhOpen.Hue2 | ours decline
+enum/explicitOpen/moduleWithLiteral/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/moduleWithLiteral/nullary/whole	fcs field EhOpen.Hue2.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/none/applied/0	fcs type EhOpen.Hue0 errors [3191] | ours decline
+enum/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/none/applied/binder	fcs binds | ours declines
+enum/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/none/applied/whole	fcs field EhOpen.Hue0.Red errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/none/nullary/0	fcs type EhOpen.Hue0 | ours decline
+enum/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/none/nullary/whole	fcs field EhOpen.Hue0.Red | ours decline case_pattern_head_occupied@explicit_open
+enum/explicitOpen/typeWith/applied/0	fcs project errors [725] | ours project
+enum/explicitOpen/typeWith/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/typeWith/applied/binder	fcs binds | ours interns
+enum/explicitOpen/typeWith/applied/use	fcs project | ours project
+enum/explicitOpen/typeWith/applied/whole	fcs project errors [725] | ours project
+enum/explicitOpen/typeWith/nullary/0	fcs project | ours project
+enum/explicitOpen/typeWith/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/typeWith/nullary/whole	fcs project | ours project
+enum/explicitOpen/typeWithout/applied/0	fcs type EhOpen.Hue5 errors [3191] | ours decline
+enum/explicitOpen/typeWithout/applied/1	fcs unrecorded | ours decline
+enum/explicitOpen/typeWithout/applied/binder	fcs binds | ours declines
+enum/explicitOpen/typeWithout/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/explicitOpen/typeWithout/applied/whole	fcs field EhOpen.Hue5.Red errors [3191] | ours decline project_type_shadow@pre_walk
+enum/explicitOpen/typeWithout/nullary/0	fcs type EhOpen.Hue5 | ours decline
+enum/explicitOpen/typeWithout/nullary/1	fcs unrecorded | ours decline
+enum/explicitOpen/typeWithout/nullary/whole	fcs field EhOpen.Hue5.Red | ours decline project_type_shadow@pre_walk
+enum/implicitOpen/none/applied/0	fcs unrecorded | ours decline
+enum/implicitOpen/none/applied/1	fcs unrecorded | ours decline
+enum/implicitOpen/none/applied/binder	fcs abandons | ours declines
+enum/implicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/implicitOpen/none/applied/whole	fcs unrecorded | ours decline case_pattern_head_occupied@implicit_open
+enum/implicitOpen/none/nullary/0	fcs unrecorded | ours decline
+enum/implicitOpen/none/nullary/1	fcs unrecorded | ours decline
+enum/implicitOpen/none/nullary/whole	fcs unrecorded | ours decline case_pattern_head_occupied@implicit_open
+enum/root/none/applied/0	fcs type EhRootHue errors [3191] | ours decline
+enum/root/none/applied/1	fcs unrecorded | ours decline
+enum/root/none/applied/binder	fcs binds | ours declines
+enum/root/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enum/root/none/applied/whole	fcs field EhRootHue.Warm errors [3191] | ours decline case_pattern_head_occupied@root
+enum/root/none/nullary/0	fcs type EhRootHue | ours decline
+enum/root/none/nullary/1	fcs unrecorded | ours decline
+enum/root/none/nullary/whole	fcs field EhRootHue.Warm | ours decline case_pattern_head_occupied@root
+enumBcl/explicitOpen/none/applied/0	fcs type System.DayOfWeek errors [3191] | ours decline
+enumBcl/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+enumBcl/explicitOpen/none/applied/binder	fcs binds | ours declines
+enumBcl/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+enumBcl/explicitOpen/none/applied/whole	fcs field System.DayOfWeek.Monday errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+enumBcl/explicitOpen/none/nullary/0	fcs type System.DayOfWeek | ours decline
+enumBcl/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+enumBcl/explicitOpen/none/nullary/whole	fcs field System.DayOfWeek.Monday | ours decline case_pattern_head_occupied@explicit_open
+literal/enclosing/none/applied/0	fcs type EhEnc.Bounds errors [3191] | ours decline
+literal/enclosing/none/applied/1	fcs unrecorded | ours decline
+literal/enclosing/none/applied/binder	fcs binds | ours declines
+literal/enclosing/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+literal/enclosing/none/applied/whole	fcs field EhEnc.Bounds.Low errors [3191] | ours decline case_pattern_head_occupied@enclosing_namespace
+literal/enclosing/none/nullary/0	fcs type EhEnc.Bounds | ours decline
+literal/enclosing/none/nullary/1	fcs unrecorded | ours decline
+literal/enclosing/none/nullary/whole	fcs field EhEnc.Bounds.Low | ours decline case_pattern_head_occupied@enclosing_namespace
+literal/explicitOpen/none/applied/0	fcs type EhOpen.Limits errors [3191] | ours decline
+literal/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+literal/explicitOpen/none/applied/binder	fcs binds | ours declines
+literal/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+literal/explicitOpen/none/applied/whole	fcs field EhOpen.Limits.Top errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+literal/explicitOpen/none/nullary/0	fcs type EhOpen.Limits | ours decline
+literal/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+literal/explicitOpen/none/nullary/whole	fcs field EhOpen.Limits.Top | ours decline case_pattern_head_occupied@explicit_open
+literal/implicitOpen/none/applied/0	fcs unrecorded | ours decline
+literal/implicitOpen/none/applied/1	fcs unrecorded | ours decline
+literal/implicitOpen/none/applied/binder	fcs abandons | ours declines
+literal/implicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+literal/implicitOpen/none/applied/whole	fcs unrecorded | ours decline case_pattern_head_occupied@implicit_open
+literal/implicitOpen/none/nullary/0	fcs unrecorded | ours decline
+literal/implicitOpen/none/nullary/1	fcs unrecorded | ours decline
+literal/implicitOpen/none/nullary/whole	fcs unrecorded | ours decline case_pattern_head_occupied@implicit_open
+literal/root/none/applied/0	fcs type EhRootBounds errors [3191] | ours decline
+literal/root/none/applied/1	fcs unrecorded | ours decline
+literal/root/none/applied/binder	fcs binds | ours declines
+literal/root/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+literal/root/none/applied/whole	fcs field EhRootBounds.High errors [3191] | ours decline case_pattern_head_occupied@root
+literal/root/none/nullary/0	fcs type EhRootBounds | ours decline
+literal/root/none/nullary/1	fcs unrecorded | ours decline
+literal/root/none/nullary/whole	fcs field EhRootBounds.High | ours decline case_pattern_head_occupied@root
+literalBcl/explicitOpen/none/applied/0	fcs type System.Int32 errors [3191] | ours decline
+literalBcl/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+literalBcl/explicitOpen/none/applied/binder	fcs binds | ours declines
+literalBcl/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+literalBcl/explicitOpen/none/applied/whole	fcs field System.Int32.MaxValue errors [3191] | ours decline case_pattern_head_occupied@explicit_open
+literalBcl/explicitOpen/none/nullary/0	fcs type System.Int32 | ours decline
+literalBcl/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+literalBcl/explicitOpen/none/nullary/whole	fcs field System.Int32.MaxValue | ours decline case_pattern_head_occupied@explicit_open
+nonLiteralInstance/explicitOpen/none/applied/0	fcs type EhOpen.Partly errors [728, 729] | ours decline
+nonLiteralInstance/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+nonLiteralInstance/explicitOpen/none/applied/binder	fcs abandons | ours declines
+nonLiteralInstance/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+nonLiteralInstance/explicitOpen/none/applied/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+nonLiteralInstance/explicitOpen/none/nullary/0	fcs type EhOpen.Partly errors [728, 729] | ours decline
+nonLiteralInstance/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+nonLiteralInstance/explicitOpen/none/nullary/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+nonLiteralStatic/explicitOpen/none/applied/0	fcs type EhOpen.Limits errors [729] | ours decline
+nonLiteralStatic/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+nonLiteralStatic/explicitOpen/none/applied/binder	fcs abandons | ours declines
+nonLiteralStatic/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+nonLiteralStatic/explicitOpen/none/applied/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+nonLiteralStatic/explicitOpen/none/nullary/0	fcs type EhOpen.Limits errors [729] | ours decline
+nonLiteralStatic/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+nonLiteralStatic/explicitOpen/none/nullary/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+obsoleteEnum/explicitOpen/none/applied/0	fcs unrecorded | ours decline
+obsoleteEnum/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+obsoleteEnum/explicitOpen/none/applied/binder	fcs abandons | ours declines
+obsoleteEnum/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+obsoleteEnum/explicitOpen/none/applied/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+obsoleteEnum/explicitOpen/none/nullary/0	fcs unrecorded | ours decline
+obsoleteEnum/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+obsoleteEnum/explicitOpen/none/nullary/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+obsoleteField/explicitOpen/none/applied/0	fcs type EhOpen.Partly errors [101] | ours decline
+obsoleteField/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+obsoleteField/explicitOpen/none/applied/binder	fcs abandons | ours declines
+obsoleteField/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+obsoleteField/explicitOpen/none/applied/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+obsoleteField/explicitOpen/none/nullary/0	fcs type EhOpen.Partly errors [101] | ours decline
+obsoleteField/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+obsoleteField/explicitOpen/none/nullary/whole	fcs unrecorded | ours decline case_pattern_head_occupied@explicit_open
+unionChoice/explicitOpen/none/applied/0	fcs type Microsoft.FSharp.Core.Choice | ours decline
+unionChoice/explicitOpen/none/applied/1	fcs unrecorded | ours decline
+unionChoice/explicitOpen/none/applied/binder	fcs binds | ours declines
+unionChoice/explicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+unionChoice/explicitOpen/none/applied/whole	fcs unioncase Microsoft.FSharp.Core.Choice<_,_>.Choice1Of2 | ours decline case_pattern_head_occupied@explicit_open
+unionChoice/explicitOpen/none/nullary/0	fcs type Microsoft.FSharp.Core.Choice errors [19] | ours decline
+unionChoice/explicitOpen/none/nullary/1	fcs unrecorded | ours decline
+unionChoice/explicitOpen/none/nullary/whole	fcs unioncase Microsoft.FSharp.Core.Choice<_,_>.Choice1Of2 errors [19] | ours decline case_pattern_head_occupied@explicit_open
+unionChoice/implicitOpen/none/applied/0	fcs type Microsoft.FSharp.Core.Choice | ours decline
+unionChoice/implicitOpen/none/applied/1	fcs unrecorded | ours decline
+unionChoice/implicitOpen/none/applied/binder	fcs binds | ours declines
+unionChoice/implicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+unionChoice/implicitOpen/none/applied/whole	fcs unioncase Microsoft.FSharp.Core.Choice<_,_>.Choice1Of2 | ours decline manifest_surface_contest@whole_walk
+unionChoice/implicitOpen/none/nullary/0	fcs type Microsoft.FSharp.Core.Choice errors [19] | ours decline
+unionChoice/implicitOpen/none/nullary/1	fcs unrecorded | ours decline
+unionChoice/implicitOpen/none/nullary/whole	fcs unioncase Microsoft.FSharp.Core.Choice<_,_>.Choice1Of2 errors [19] | ours decline manifest_surface_contest@whole_walk
+unionOption/implicitOpen/none/applied/0	fcs type Microsoft.FSharp.Core.Option errors [725] | ours decline
+unionOption/implicitOpen/none/applied/1	fcs unrecorded | ours decline
+unionOption/implicitOpen/none/applied/binder	fcs binds | ours declines
+unionOption/implicitOpen/none/applied/use	fcs project | ours decline opaque_binder@pre_walk
+unionOption/implicitOpen/none/applied/whole	fcs unioncase Microsoft.FSharp.Core.Option<_>.None errors [725] | ours decline manifest_surface_contest@whole_walk
+unionOption/implicitOpen/none/nullary/0	fcs type Microsoft.FSharp.Core.Option | ours decline
+unionOption/implicitOpen/none/nullary/1	fcs unrecorded | ours decline
+unionOption/implicitOpen/none/nullary/whole	fcs unioncase Microsoft.FSharp.Core.Option<_>.None | ours decline manifest_surface_contest@whole_walk

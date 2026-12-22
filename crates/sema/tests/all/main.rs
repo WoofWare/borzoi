@@ -39,6 +39,7 @@ mod companion_module_case_matrix;
 mod contributor_name_oracle;
 mod decline_cause;
 mod entity_placement;
+mod enum_pattern_head_grid;
 mod explicit_impl_unreachable;
 mod exported_names;
 mod extension_shadow_diff;
