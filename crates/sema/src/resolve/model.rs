@@ -78,8 +78,17 @@ pub(super) type DeclOrder = (usize, u32);
 /// precede its own. A rank, not the offset itself, so an edit that moves
 /// declarations without reordering them leaves a file's export indices equal
 /// and its successors' incremental reuse intact.
+///
+/// A paired implementation's own declarations and those its slot appends from
+/// the signature ([`FileSurface::append_signature_exports`]) hold positions in
+/// two files. Every [`DeclPos::Own`] sorts before every
+/// [`DeclPos::Signature`], so a file's own declaration is ranked among its
+/// own declarations only, and moving the implementation's text cannot
+/// renumber them. (A signature-derived decl's rank counts the own positions
+/// too; the derivation reads none: it gives such a case no ordinal, and the
+/// slot appends no type.)
 fn decl_ordinals(decls: &[ExportDecl]) -> Vec<u32> {
-    let mut positions: Vec<TextSize> = decls.iter().map(|d| d.pos).collect();
+    let mut positions: Vec<DeclPos> = decls.iter().map(|d| d.pos).collect();
     positions.sort_unstable();
     positions.dedup();
     decls
@@ -2197,9 +2206,11 @@ pub(super) fn superseded_by_a_value(
 /// declare adds them block by block (`open_member_order`). Every top-level
 /// header pushes a header decl in source order ([`ExportDeclKind::Namespace`],
 /// or a [`ExportDeclKind::Module`] with `header`), so the count is monotone in
-/// the position, which is all an ordering needs.
+/// the position, which is all an ordering needs. A header a paired
+/// signature contributes ([`DeclPos::Signature`]) sorts after every own
+/// position, so it is never counted.
 pub(super) fn top_level_block_ordinals(decls: &[ExportDecl]) -> impl Fn(TextSize) -> usize + use<> {
-    let starts: Vec<TextSize> = decls
+    let starts: Vec<DeclPos> = decls
         .iter()
         .filter(|d| {
             matches!(
@@ -2209,7 +2220,7 @@ pub(super) fn top_level_block_ordinals(decls: &[ExportDecl]) -> impl Fn(TextSize
         })
         .map(|d| d.pos)
         .collect();
-    move |pos| starts.partition_point(|s| *s <= pos)
+    move |pos| starts.partition_point(|s| *s <= DeclPos::Own(pos))
 }
 
 /// Record `path` as a hidden-value module, filed by marker provenance.
@@ -2845,10 +2856,10 @@ type ExportedTypeFacts = (bool, TypeSlot, Option<u32>);
 pub(super) struct ExportDecl {
     /// Qualified path — per-kind meaning (see the type docs and [`ExportDeclKind`]).
     pub(super) path: DeclPath,
-    /// Source position of the declaring occurrence (start). Provenance for
-    /// positional contests and the future same-file convergence
-    /// (`docs/export-decl-model-plan.md` Stage 4). No Stage-2 derivation reads it.
-    pub(super) pos: TextSize,
+    /// Source position of the declaring occurrence (start), and which file's
+    /// text it is a position in. The derivation reads it only as a rank
+    /// ([`decl_ordinals`]).
+    pub(super) pos: DeclPos,
     /// Whether the declaration sits under an anonymous top-level module
     /// ([`Resolver::anonymous_root`](super::state::Resolver)). Such declarations are
     /// not cross-file-addressable (the export writers are guarded `!anonymous_root`),
@@ -2857,6 +2868,18 @@ pub(super) struct ExportDecl {
     /// keeps the derivations faithful without losing that information (plan pitfall 1).
     pub(super) anonymous_root: bool,
     pub(super) kind: ExportDeclKind,
+}
+
+/// Where an [`ExportDecl`] was declared: a position in the file whose surface
+/// holds it, or, for a decl a paired implementation's slot appends
+/// ([`FileSurface::append_signature_exports`]), a position in its signature.
+/// Positions of the two origins are in different texts, so they are never
+/// compared as offsets: the derived order puts every `Own` before every
+/// `Signature` (what [`decl_ordinals`] relies on).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum DeclPos {
+    Own(TextSize),
+    Signature(TextSize),
 }
 
 /// How many declarations of one member name a container makes, as far as the
@@ -4341,14 +4364,14 @@ impl FileSurface {
                     prefix = prefix.extended(names, std::slice::from_ref(segment));
                     self.export_decls.push(ExportDecl {
                         path: prefix.clone(),
-                        pos: TextSize::from(0),
+                        pos: DeclPos::Signature(TextSize::from(0)),
                         anonymous_root: false,
                         kind: ExportDeclKind::Namespace,
                     });
                 }
                 self.export_decls.push(ExportDecl {
                     path: DeclPath::new(names, &root.path),
-                    pos: TextSize::from(0),
+                    pos: DeclPos::Signature(TextSize::from(0)),
                     anonymous_root: false,
                     kind: ExportDeclKind::Module {
                         header: true,
@@ -4381,7 +4404,7 @@ impl FileSurface {
             });
             self.export_decls.push(ExportDecl {
                 path: ex.path.clone(),
-                pos: ex.pos,
+                pos: DeclPos::Signature(ex.pos),
                 anonymous_root: false,
                 kind: ExportDeclKind::Item {
                     item: Some(item_idx),

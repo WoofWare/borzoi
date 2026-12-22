@@ -2386,7 +2386,7 @@ impl<'a> Resolver<'a> {
     ) {
         let decl = model::ExportDecl {
             path,
-            pos,
+            pos: model::DeclPos::Own(pos),
             anonymous_root,
             kind,
         };
