@@ -798,6 +798,35 @@ fn lsp_loader_reports_import_failure_for_uncertain_compile_items() {
     }
 }
 
+/// The loader takes the Compile items from the served build, not from the
+/// evaluator: a project whose `TargetFrameworks` the walk cannot compute is
+/// served as pass 1 in place of an inner build, whose Compile list the
+/// evaluator itself does not doubt (nothing in it reads `TargetFramework`).
+#[test]
+fn lsp_loader_skips_a_discarded_inner_build_s_compile_items() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let project = tmp.path().join("Plural.fsproj");
+    write(
+        &project,
+        r#"<Project>
+  <PropertyGroup>
+    <Tfms>net8.0;net10.0</Tfms>
+    <TargetFrameworks>$(Tfms.Substring(0))</TargetFrameworks>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="A.fs" />
+  </ItemGroup>
+</Project>
+"#,
+    );
+    write(&tmp.path().join("A.fs"), "module A\nlet x = 1\n");
+
+    match load_lsp_project(&project) {
+        Err(LoadSkip::ItemsUncertain { .. }) => {}
+        other => panic!("expected an items-uncertain skip, got {other:?}"),
+    }
+}
+
 #[test]
 fn lsp_loader_reports_condition_details_for_uncertain_compile_items() {
     let tmp = tempfile::tempdir().expect("tempdir");

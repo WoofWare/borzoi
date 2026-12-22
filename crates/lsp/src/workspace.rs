@@ -57,13 +57,15 @@ use std::path::{Component, Path, PathBuf};
 
 use borzoi_cst::language_version::LanguageVersion;
 use borzoi_msbuild::{
-    GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown, ResolvedItem,
-    SdkResolution, SdkResolveError, SdkResolver, SdkVersion, parse_fsproj_with_imports_reusing,
-    target_frameworks,
+    CompileItemsUnknown, GlobResolver, ParsedProject, ProjectFile, ProjectReferencesUnknown,
+    ResolvedItem, SdkResolution, SdkResolveError, SdkResolver, SdkVersion,
+    parse_fsproj_with_imports_reusing, target_frameworks,
 };
 
 use crate::paths::{lexically_normalize, paths_equal};
-use crate::project_deferral::{DefinesUnknown, ProjectEvaluation, ReferencesUnknown};
+use crate::project_deferral::{
+    CompileUnknown, DefinesUnknown, ProjectEvaluation, ReferencesUnknown,
+};
 use crate::project_graph::{
     Edge, EdgeKind, NodeResult, NodeTfm, ProjectGraph, ProjectKind, build_graph, classify,
 };
@@ -330,10 +332,11 @@ struct EvaluatedProject {
     /// declines nothing anyone has been observed to write.
     not_an_inner_build: bool,
     /// `parsed` is pass 1, served in place of an inner build the LSP did not
-    /// serve ([`ServedEvaluation::discarded`]): its `DefineConstants` and
-    /// `<ProjectReference>` list are not the served build's, though nothing in
-    /// the evaluation says so. The served verdicts fold it in
-    /// ([`served_defines`], [`served_references`]). Set wherever
+    /// serve ([`ServedEvaluation::discarded`]): its Compile items,
+    /// `DefineConstants` and `<ProjectReference>` list are not the served
+    /// build's, though nothing in the evaluation says so. The served verdicts
+    /// fold it in ([`served_compile`], [`served_defines`],
+    /// [`served_references`]). Set wherever
     /// [`Self::not_an_inner_build`] is, since that pass is discarded too.
     inner_build_discarded: bool,
 }
@@ -354,6 +357,21 @@ fn served_defines<'a>(
             Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded)
         }
         Verdict::Certain(defines) => Verdict::Certain(defines),
+    }
+}
+
+/// The served build's Compile items, formed as [`served_defines`] forms the
+/// defines: the evaluator's doubt first, then a discarded inner build.
+fn served_compile<'a>(
+    evaluated: Verdict<&'a [ResolvedItem], CompileItemsUnknown<'a>>,
+    inner_build_discarded: bool,
+) -> Verdict<&'a [ResolvedItem], CompileUnknown<'a>> {
+    match evaluated {
+        Verdict::Unknown(causes) => Verdict::Unknown(CompileUnknown::Evaluation(causes)),
+        Verdict::Certain(_) if inner_build_discarded => {
+            Verdict::Unknown(CompileUnknown::InnerBuildDiscarded)
+        }
+        Verdict::Certain(items) => Verdict::Certain(items),
     }
 }
 
@@ -394,12 +412,14 @@ pub(crate) struct ServedFacts {
 /// in.
 fn form_evaluation<'a>(
     parsed: &'a ParsedProject,
+    compile: Verdict<&'a [ResolvedItem], CompileItemsUnknown<'a>>,
     defines: Verdict<&'a [String], &'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
     references: Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>,
     facts: ServedFacts,
 ) -> ProjectEvaluation<'a> {
     ProjectEvaluation::Evaluated {
         parsed,
+        compile: served_compile(compile, facts.inner_build_discarded),
         defines: served_defines(defines, facts.inner_build_discarded),
         references: served_references(references, facts.inner_build_discarded),
         not_an_inner_build: facts.not_an_inner_build,
@@ -430,8 +450,12 @@ fn served_evaluation(parsed: &ParsedProject, facts: ServedFacts) -> ProjectEvalu
         clippy::disallowed_methods,
         reason = "forms the served build's verdicts from the evaluator's, here and nowhere else"
     )]
-    let (defines, references) = (parsed.define_constants(), parsed.project_references());
-    form_evaluation(parsed, defines, references, facts)
+    let (compile, defines, references) = (
+        parsed.compile_items(),
+        parsed.define_constants(),
+        parsed.project_references(),
+    );
+    form_evaluation(parsed, compile, defines, references, facts)
 }
 
 impl EvaluatedProject {
@@ -444,6 +468,17 @@ impl EvaluatedProject {
             unreachable!("an evaluated project is served as `Evaluated`")
         };
         defines
+    }
+
+    /// The served build's Compile items, or why the LSP does not take the
+    /// evaluation's for the build's ([`served_compile`]). Production reads it
+    /// through [`Self::evaluation`]; the tests ask it directly.
+    #[cfg(test)]
+    fn compile(&self) -> Verdict<&[ResolvedItem], CompileUnknown<'_>> {
+        let ProjectEvaluation::Evaluated { compile, .. } = self.evaluation() else {
+            unreachable!("an evaluated project is served as `Evaluated`")
+        };
+        compile
     }
 
     /// The served build's `<ProjectReference>` items, or why the LSP does not
@@ -2060,8 +2095,8 @@ impl Workspace {
     ///
     /// Coherence with the parses survives observably: any parse input that
     /// leans on the untrusted `TargetFramework` has already flipped its own
-    /// uncertainty flag (`define_constants_uncertain` / `items_uncertain`),
-    /// refusing the fold outright.
+    /// verdict (the defines or the Compile items, `Unknown`), refusing the
+    /// fold outright.
     pub fn served_tfm_for_project(&mut self, project_path: &Path) -> ServedTfm {
         let caller_owns_tfm = caller_owns_target_framework(&self.extra_build_properties);
         match self.evaluated(project_path) {
@@ -2218,8 +2253,8 @@ impl Workspace {
     /// for a script, which is a standalone `.fsx` sitting under an unrelated
     /// `.fsproj`: telling it that project's problems would be nonsense.
     ///
-    /// An *inconclusive* membership (`Unknown`, from an `items_uncertain`
-    /// project) therefore stays in scope. That is exactly the case where the
+    /// An *inconclusive* membership (`Unknown`, from a project whose served
+    /// Compile verdict is `Unknown`) therefore stays in scope. That is exactly the case where the
     /// handlers do select the project and `build_parses` then refuses on the
     /// same uncertainty, so it is the case that most needs explaining.
     pub fn reporting_project(&mut self, file: &Path) -> Option<PathBuf> {
@@ -2271,7 +2306,7 @@ impl Workspace {
     ///    ownership.
     /// 2. Otherwise, a **conclusive membership in `linking_project`** wins:
     ///    its evaluated `<Compile>` list contains `file` and is trustworthy
-    ///    (`!items_uncertain`), so its `DefineConstants` govern. An uncertain
+    ///    (its served verdict is `Certain`), so its `DefineConstants` govern. An uncertain
     ///    or failed evaluation proves nothing (the listed item may be stale
     ///    under an unapplied `<Compile Remove>`) and donates nothing.
     /// 3. Otherwise, fall back to [`Self::symbols_for`]'s heuristic exactly.
@@ -2815,26 +2850,35 @@ impl Workspace {
     ///   in its resolved `<Compile>` list.
     /// - `Membership::NotMember` — the project evaluated completely and `file`
     ///   is absent, so the absence is authoritative.
-    /// - `Membership::Unknown` — the project's Compile set is untrustworthy
-    ///   (`items_uncertain`) or it didn't evaluate at all. The `items` list is
+    /// - `Membership::Unknown` — the served Compile set is untrustworthy (its
+    ///   verdict is `Unknown`) or it didn't evaluate at all. The `items` list is
     ///   unreliable in both directions: a missing item may have been dropped by
     ///   a condition/operation the parser couldn't model, and a *present* item
     ///   may be stale (e.g. a `<Compile Remove>` is diagnosed but not applied,
     ///   leaving the item behind). So we can conclude neither membership nor
     ///   non-membership.
     ///
-    /// We gate on `items_uncertain`, not `is_partial`: a project whose only
+    /// We gate on the Compile verdict, not `is_partial`: a project whose only
     /// divergences are harmless (undefined properties / skipped `<Target>`s in
     /// imported SDK files) still has a faithful Compile set, so its membership
     /// verdict *is* authoritative — gating on `is_partial` would make every
     /// real SDK project inconclusive.
     fn membership(&mut self, project_path: &Path, file: &Path) -> Membership {
-        match self.project(project_path) {
-            // Untrustworthy Compile set first: its items prove nothing.
-            Some(p) if p.items_uncertain => Membership::Unknown,
-            Some(p) if project_contains(&p.items, file) => Membership::Member,
-            Some(_) => Membership::NotMember,
-            None => Membership::Unknown,
+        match self.project_evaluation(project_path) {
+            ProjectEvaluation::Evaluated {
+                compile: Verdict::Certain(items),
+                ..
+            } if project_contains(items, file) => Membership::Member,
+            ProjectEvaluation::Evaluated {
+                compile: Verdict::Certain(_),
+                ..
+            } => Membership::NotMember,
+            // An untrustworthy Compile set proves nothing either way.
+            ProjectEvaluation::Evaluated {
+                compile: Verdict::Unknown(_),
+                ..
+            }
+            | ProjectEvaluation::Failed => Membership::Unknown,
         }
     }
 
@@ -3854,12 +3898,13 @@ fn evaluate_project(
 /// for `parsed` served as `build`, for the deferral tests, which must hold the
 /// explainer to the verdicts production can form. A hand-built
 /// `ParsedProject` cannot set the evaluator's verdicts, so a test may state
-/// them: `defines_doubt` replaces the defines verdict with these causes, and
-/// `references` replaces the reference verdict. Every verdict is one the
-/// evaluator publishes.
+/// them: `compile_doubt` replaces the Compile verdict with these causes,
+/// `defines_doubt` the defines verdict, and `references` the reference
+/// verdict. Every verdict is one the evaluator publishes.
 #[cfg(test)]
 pub(crate) fn served_evaluation_for_tests<'a>(
     parsed: &'a ParsedProject,
+    compile_doubt: Option<borzoi_msbuild::CompileItemsUnknown<'a>>,
     defines_doubt: Option<&'a [borzoi_msbuild::DefineConstantsUncertaintyCause]>,
     references: Option<Verdict<&'a [ResolvedItem], ProjectReferencesUnknown<'a>>>,
     build: &ServedBuild,
@@ -3868,36 +3913,18 @@ pub(crate) fn served_evaluation_for_tests<'a>(
         clippy::disallowed_methods,
         reason = "the evaluator's own verdicts, where a test states none in their place"
     )]
-    let (evaluated_defines, evaluated_references) =
-        (parsed.define_constants(), parsed.project_references());
+    let (evaluated_compile, evaluated_defines, evaluated_references) = (
+        parsed.compile_items(),
+        parsed.define_constants(),
+        parsed.project_references(),
+    );
     form_evaluation(
         parsed,
+        compile_doubt.map_or(evaluated_compile, Verdict::Unknown),
         defines_doubt.map_or(evaluated_defines, Verdict::Unknown),
         references.unwrap_or(evaluated_references),
         build.facts(),
     )
-}
-
-/// Mark an outer dispatch build served in place of a discarded inner one as
-/// uncertain on every axis a `$(TargetFramework)` gate can reach.
-///
-/// Its `DefineConstants`, its Compile items and its `<ProjectReference>`s are
-/// the *outer* build's, and no inner build has them — content gated on
-/// `'$(TargetFramework)' == ''` is reached here and nowhere else. Nothing in the
-/// evaluation says so on its own: a multi-targeted document never writes the
-/// singular, so that gate is decided cleanly under the evaluator's environment
-/// model, with no diagnostic and no `*_uncertain` flag.
-///
-/// The defines and the references the evaluation publishes as verdicts, so the
-/// served build's verdicts fold this in instead
-/// ([`EvaluatedProject::inner_build_discarded`]). The Compile items are still a
-/// value beside a flag, so their flag is set here: `items_uncertain` already
-/// means "this list may not be what the real build sees, so do not fold from
-/// it", and `parses_for_project` refuses the whole fold on it (`semantic.rs`),
-/// degrading to single-file analysis.
-fn discarded_inner_build(mut parsed: ParsedProject) -> ParsedProject {
-    parsed.items_uncertain = true;
-    parsed
 }
 
 /// The evaluation to serve for one project, and what is known about the TFM it
@@ -3922,8 +3949,8 @@ pub(crate) enum ServedBuild {
         chosen_tfm: Option<String>,
     },
     /// `parsed` is pass 1, served in place of an inner build the LSP did not
-    /// serve, through [`discarded_inner_build`]:
-    /// [`EvaluatedProject::inner_build_discarded`], which this becomes.
+    /// serve: [`EvaluatedProject::inner_build_discarded`], which this becomes,
+    /// and which the served verdicts fold in.
     Discarded {
         /// The document may overwrite the `TargetFramework` global it is
         /// evaluated under, so no evaluation of it is an inner build — see
@@ -3966,7 +3993,7 @@ impl ServedEvaluation {
         pass2_reads: Option<ReadSet>,
     ) -> Self {
         ServedEvaluation {
-            parsed: discarded_inner_build(pass1),
+            parsed: pass1,
             build: ServedBuild::Discarded {
                 not_an_inner_build,
                 tfm_unknown,
@@ -4592,9 +4619,10 @@ mod tests {
         );
         let evaluated = ws.evaluated(&proj).expect("the project evaluates");
         assert!(
-            evaluated.parsed.items_uncertain && matches!(evaluated.defines(), Verdict::Unknown(_)),
+            matches!(evaluated.compile(), Verdict::Unknown(_))
+                && matches!(evaluated.defines(), Verdict::Unknown(_)),
             "the outer build's Compile set {:?} and defines {:?} were served as the project's",
-            evaluated.parsed.items,
+            evaluated.compile(),
             evaluated.defines()
         );
         assert_eq!(
@@ -4634,9 +4662,10 @@ mod tests {
         );
         let evaluated = ws.evaluated(&proj).expect("the project evaluates");
         assert!(
-            evaluated.parsed.items_uncertain && matches!(evaluated.defines(), Verdict::Unknown(_)),
+            matches!(evaluated.compile(), Verdict::Unknown(_))
+                && matches!(evaluated.defines(), Verdict::Unknown(_)),
             "the outer build's Compile set {:?} and defines {:?} were served as the project's",
-            evaluated.parsed.items,
+            evaluated.compile(),
             evaluated.defines()
         );
         assert_eq!(
@@ -4694,7 +4723,7 @@ mod tests {
     #[test]
     fn multi_target_project_compile_items_fold() {
         // A $(TargetFramework)-gated <Compile> resolves under the chosen TFM
-        // instead of flipping items_uncertain.
+        // instead of doubting the Compile verdict.
         let tmp = TempDir::new().unwrap();
         let proj = tmp.path().join("Sample.fsproj");
         write_file(
@@ -4712,14 +4741,11 @@ mod tests {
             </Project>"#,
         );
         let mut ws = Workspace::default();
-        let parsed = ws.project(&proj).expect("evaluates");
-        assert!(
-            !parsed.items_uncertain,
-            "{:?}",
-            parsed.compile_condition_uncertainties
-        );
-        let includes: Vec<_> = parsed
-            .items
+        let evaluated = ws.evaluated(&proj).expect("evaluates");
+        let Verdict::Certain(items) = evaluated.compile() else {
+            panic!("{:?}", evaluated.compile())
+        };
+        let includes: Vec<_> = items
             .iter()
             .map(|i| i.include.file_name().unwrap().to_str().unwrap().to_string())
             .collect();
@@ -5229,10 +5255,10 @@ mod tests {
     /// that replaces it would therefore hand the semantic layer an outer-only
     /// `DefineConstants` as fact.
     ///
-    /// The assertion is on the flags rather than on `symbols_for_project`,
-    /// because the flags are the operative control: `parses_for_project`
-    /// refuses the whole fold on `items_uncertain ||
-    /// define_constants_uncertain` (`semantic.rs`), degrading to single-file
+    /// The assertion is on the verdicts rather than on `symbols_for_project`,
+    /// because the verdicts are the operative control: `parses_for_project`
+    /// refuses the whole fold on an `Unknown` Compile or defines verdict
+    /// (`semantic.rs`), degrading to single-file
     /// analysis. `symbols_for_project` deliberately still reports the raw set —
     /// that is the standing contract for every untrusted project, not something
     /// this shape changes.
@@ -5262,8 +5288,9 @@ mod tests {
             Verdict::Unknown(DefinesUnknown::InnerBuildDiscarded),
             "outer-only defines must not be served as fact, and the verdict names the override"
         );
-        assert!(
-            evaluated.parsed.items_uncertain,
+        assert_eq!(
+            evaluated.compile(),
+            Verdict::Unknown(CompileUnknown::InnerBuildDiscarded),
             "nor the outer build's Compile set"
         );
         assert_eq!(
@@ -5297,7 +5324,7 @@ mod tests {
         assert_eq!(ws.served_tfm_for_project(&proj), ServedTfm::Untrusted);
         let evaluated = ws.evaluated(&proj).expect("evaluates");
         assert!(matches!(evaluated.defines(), Verdict::Unknown(_)));
-        assert!(evaluated.parsed.items_uncertain);
+        assert!(matches!(evaluated.compile(), Verdict::Unknown(_)));
     }
 
     /// `TreatAsLocalProperty` may itself be computed: MSBuild expands `$(…)` in
@@ -5819,7 +5846,13 @@ mod tests {
 
         let mut ws = walled(Workspace::default(), &tmp);
         assert!(
-            ws.project(&proj).expect("evaluates").items_uncertain,
+            matches!(
+                ws.project_evaluation(&proj),
+                ProjectEvaluation::Evaluated {
+                    compile: Verdict::Unknown(_),
+                    ..
+                }
+            ),
             "precondition: the Remove's condition must be unevaluable"
         );
         assert!(!ws.symbols_for_linked(&file, &proj).contains("FOO"));

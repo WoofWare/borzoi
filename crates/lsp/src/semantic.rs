@@ -2600,10 +2600,11 @@ impl ParseInputs {
         if crate::project_deferral::evaluation_declines_project_fold(evaluation) {
             return Err(FoldRefusal::ProjectEvaluation);
         }
-        // The fold parses under the served build's defines, as the gate above
-        // accepted them: `{COMPILED}` (a `<Compile>` item is compiled, never a
-        // script) and the `Certain` verdict's own list.
+        // The fold parses the served build's Compile items under its defines,
+        // as the gate above accepted them: `{COMPILED}` (a `<Compile>` item is
+        // compiled, never a script) and each `Certain` verdict's own list.
         let ProjectEvaluation::Evaluated {
+            compile: Verdict::Certain(compile),
             defines: Verdict::Certain(defines),
             ..
         } = evaluation
@@ -2612,18 +2613,35 @@ impl ParseInputs {
         };
         let mut symbols = crate::workspace::implicit_symbols(false);
         symbols.extend(defines.iter().cloned());
+        // Accept every Compile flavour the list holds:
+        // `[CompileBefore, Compile, CompileAfter]` — F#-specific item kinds the
+        // msbuild parser already orders for us. Excluding any of them would
+        // silently drop real source from projects like FSharp.Core that depend
+        // on `<CompileBefore>` / `<CompileAfter>`. `ProjectReference` is *not*
+        // in the list (it is the reference verdict's); even so, we filter
+        // defensively in case the parser's split ever loosens.
+        let items: Vec<PathBuf> = compile
+            .iter()
+            .filter(|item| {
+                matches!(
+                    item.kind,
+                    ItemKind::Compile | ItemKind::CompileBefore | ItemKind::CompileAfter
+                )
+            })
+            .map(|item| item.include.clone())
+            .collect();
         let selection = workspace.lang_version_selection(project);
         let lang = selection.version;
         let compiler_floor = workspace.compiler_floor_for_project(project);
         let parsed = workspace
             .project(project)
             .expect("the evaluation gate above accepted this project");
-        // Gate on `items_uncertain`, *not* `is_partial`: we only need the Compile
-        // *order* to be trustworthy to fold over it. `is_partial` flips for any
+        // Gate on the Compile verdict, *not* `is_partial`: we only need the
+        // Compile *order* to be trustworthy to fold over it. `is_partial` flips for any
         // divergence from MSBuild — including the undefined properties and skipped
         // `<Target>`s every real SDK project's imported targets emit, none of which
         // change the Compile set — so gating on it would refuse essentially every
-        // real project. `items_uncertain` is the narrow signal: a Compile item or
+        // real project. The Compile verdict is the narrow signal: a Compile item or
         // its group couldn't be included/excluded faithfully (see
         // `Workspace::membership`'s `Membership::Unknown` arm, gated the same way).
         // When it's set we refuse and let handlers fall back to single-file
@@ -2657,24 +2675,6 @@ impl ParseInputs {
         // boundary.
         let lang_version_untrust = LangVersionDoubt::of(parsed, &selection);
         let off_ladder = crate::sdk_language::feature_switch_evidence(parsed);
-        // Accept every Compile flavour `ParsedProject.items` produces:
-        // `[CompileBefore, Compile, CompileAfter]` — F#-specific item kinds the
-        // msbuild parser already orders for us. Excluding any of them would
-        // silently drop real source from projects like FSharp.Core that depend
-        // on `<CompileBefore>` / `<CompileAfter>`. `ProjectReference` is *not*
-        // in `items` (it lives on `project_references`); even so, we filter
-        // defensively in case the parser's split ever loosens.
-        let items: Vec<PathBuf> = parsed
-            .items
-            .iter()
-            .filter(|item| {
-                matches!(
-                    item.kind,
-                    ItemKind::Compile | ItemKind::CompileBefore | ItemKind::CompileAfter
-                )
-            })
-            .map(|item| item.include.clone())
-            .collect();
         Ok(ParseInputs {
             items,
             symbols,
@@ -5884,7 +5884,16 @@ mod tests {
         {
             let parsed = ws.project(&proj).expect("evaluates");
             assert!(parsed.is_partial, "Target + undefined property diverge");
-            assert!(!parsed.items_uncertain, "but the Compile set is intact");
+            assert!(
+                matches!(
+                    ws.project_evaluation(&proj),
+                    ProjectEvaluation::Evaluated {
+                        compile: Verdict::Certain(_),
+                        ..
+                    }
+                ),
+                "but the Compile set is intact"
+            );
         }
         let parses = sema
             .parses_for_project(&proj, &mut ws, &Vfs::new())
