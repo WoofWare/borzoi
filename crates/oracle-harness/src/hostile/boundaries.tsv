@@ -354,6 +354,7 @@ crates/sema/src/resolve/open_name_screen.rs	pending	3
 crates/sema/src/resolve/path_set.rs	pending	3
 crates/sema/src/resolve/state.rs	pending	3
 crates/sema/src/resolve/unknowables.rs	pending	3
+crates/sema/src/resolve/unread_reference.rs	not-applicable	a closed table of F# programs, each a kind of name declared at a place relative to an open and used one way, resolved against a synthetic assembly and against the same env lacking an unread reference; the input is fixed source text and synthetic entities, so no file name, path, value or environment reaches it
 crates/sema/src/ty.rs	pending	3
 crates/sema/src/unify.rs	pending	3
 crates/sema/tests/all/ancestor_namespace_grid.rs	pending	3
