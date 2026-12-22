@@ -32,6 +32,7 @@ use std::collections::BTreeMap;
 use borzoi_cst::parser::parse;
 use borzoi_cst::syntax::TextRange;
 use borzoi_cst::syntax::{AstNode, ImplFile};
+use borzoi_sema::test_support::missing::{Gap, lacking};
 use borzoi_sema::{
     AssemblyEnv, DeferredReason, InferredFile, ProjectItems, Resolution, ResolvedFile,
     SyntaxRecovery, Ty, infer_file, resolve_file,
@@ -77,13 +78,12 @@ const ASSEMBLY_READING_SOURCES: &[&str] = &[
     "module M\nlet b = System.String.IsNullOrEmpty \"hi\"\n",
 ];
 
-/// The BCL env every test here reads through, and the same env marked
-/// incomplete. Cloning before marking is what keeps the pair comparable: the
-/// two differ in the flag and in nothing else.
+/// The BCL env every test here reads through, and the same env lacking an
+/// unread reference, as a host builds it. [`lacking`] clones, which keeps the
+/// pair comparable: the two differ in what they lack and in nothing else.
 fn complete_and_incomplete() -> (AssemblyEnv, AssemblyEnv) {
     let complete = full_bcl_env().clone();
-    let mut incomplete = complete.clone();
-    incomplete.mark_referenced_assemblies_incomplete();
+    let incomplete = lacking(&complete, &[Gap::UnreadReference]);
     assert!(!complete.identities_incomplete());
     assert!(incomplete.identities_incomplete());
     (complete, incomplete)
@@ -303,10 +303,17 @@ fn a_resolved_static_member_defers_too() {
     );
 }
 
-/// An attribute resolution lives in its own map. Pinned separately because that
-/// map also feeds `ResolvedFile::attribute_may_be`, whose `Deferred(_)` arm
-/// makes the demote *increase* deferral there — the safe direction, and worth a
-/// regression pin.
+/// An attribute resolution lives in its own map, which also feeds
+/// `ResolvedFile::attribute_may_be`, whose `Deferred(_)` arm makes a decline
+/// *increase* deferral there — the safe direction.
+///
+/// An unread reference also leaves the extension surface unknowable, so the
+/// attribute's candidates cannot be ruled between
+/// (`attribute_candidate_unrulable`): it declines as a shadowable type before
+/// the assembly leaf is reached, and the incomplete-projection seal leaves a
+/// deferral as it is. So this pins the decline an unread reference gives, not
+/// the seal of the attribute map, which no state a host builds reaches through
+/// a bare attribute.
 #[test]
 fn an_attribute_naming_an_assembly_type_defers() {
     let (complete, incomplete) = complete_and_incomplete();
@@ -325,7 +332,7 @@ fn an_attribute_naming_an_assembly_type_defers() {
     let rf = resolve(src, &incomplete);
     assert_eq!(
         rf.attribute_resolution_at(attr),
-        Some(Resolution::Deferred(DeferredReason::IncompleteAssemblies)),
+        Some(Resolution::Deferred(DeferredReason::ShadowableType)),
     );
 }
 

@@ -632,11 +632,13 @@ fn assembly_env(assembly: &Assembly) -> crate::assembly_env::AssemblyEnv {
             entity
         })
         .collect();
-    let mut env = AssemblyEnv::from_entities(roots);
-    for namespace in &assembly.dropped {
-        env.mark_namespace_dropped_type(segments(namespace));
-    }
-    env
+    use crate::test_support::missing::{Gap, lacking};
+    let gaps: Vec<Gap> = assembly
+        .dropped
+        .iter()
+        .map(|namespace| Gap::DroppedType(segments(namespace)))
+        .collect();
+    lacking(&AssemblyEnv::from_entities(roots), &gaps)
 }
 
 /// Resolve each generated project that parses cleanly against `env`, over a
