@@ -46,7 +46,7 @@ steps=(
   "cst utf16-width"                  # ~10 s
   "msbuild msbuild-corpus"           # ~2.5 min
   "msbuild sdk-chain-attribution"    # ~1 s
-  "msbuild rejection-soak"           # ~1.5 min
+  "msbuild rejection-soak"           # ~3 min
   "msbuild element-contents-soak"    # ~10 s
   "nuget nuget-soak"                 # ~15 s
   "nuget resolver-soak"              # ~50 s
