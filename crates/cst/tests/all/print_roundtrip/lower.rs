@@ -6,13 +6,14 @@
 //! print, by lowering each corpus file and dropping the declarations that use
 //! something the tree does not model.
 //!
-//! Parentheses are dropped everywhere but three places: the tree has none, and
+//! Parentheses are dropped everywhere but four places: the tree has none, and
 //! the printer adds its own. One exception is an argument, where F#'s checker
 //! reads them: `f (a, b)` and `f (x = c)` apply `f` to an argument list, and
 //! `f ((a, b))` to one tuple ([`application`]). Another is an application's
 //! head, which the checker also reads them round: `(f a) b` is declined, as
-//! the printer writes that head bare ([`written_bare`]). The third is a unit
-//! parameter: `let f () = …` has no parameter and `let f (()) = …` has one
+//! the printer writes that head bare ([`written_bare`]). So is a lambda's body
+//! that is a function, `fun x -> (fun y -> y)`, for the same reason
+//! ([`lambda`]). The fourth is a unit parameter: `let f () = …` has no parameter and `let f (()) = …` has one
 //! ([`param`]).
 
 use borzoi_print::names::{
@@ -839,10 +840,7 @@ fn expr<V: Version>(e: &NormalisedExpr) -> L<Expr<V>> {
             }
             acc
         }
-        N::Lambda { args, body } => Expr::Lambda {
-            params: params(vec1(args, param)?)?,
-            body: Box::new(expr(lambda_body(args, body)?)?),
-        },
+        N::Lambda { args, body } => lambda(args, body)?,
         N::Match { scrutinee, clauses } => Expr::Match {
             scrutinee: b(scrutinee)?,
             clauses: vec1(clauses, match_clause)?,
@@ -1446,6 +1444,30 @@ fn comp_clause<V: Version, K: Context>(cl: &NormalisedMatchClause) -> L<CompClau
         pat: linear(&cl.pat)?,
         guard: cl.when.as_deref().map(expr).transpose()?,
         body: comp(&cl.result)?,
+    })
+}
+
+/// `fun args -> body`.
+///
+/// A body in parentheses is refused where it is a function, which the printer
+/// writes bare: F#'s checker counts the arguments of `fun x -> fun y -> y` and
+/// not those of `fun x -> (fun y -> y)`, and the parse is all the oracle sees
+/// of that.
+fn lambda<V: Version>(args: &[NormalisedPat], body: &NormalisedExpr) -> L<Expr<V>> {
+    let params = params(vec1(args, param)?)?;
+    let written = lambda_body(args, body)?;
+    let body = expr(written)?;
+    if matches!(written, NormalisedExpr::Paren(_))
+        && matches!(
+            body,
+            Expr::Lambda { .. } | Expr::Function(_) | Expr::DotLambda { .. }
+        )
+    {
+        return decline("expr: a lambda's body that is a parenthesised function");
+    }
+    Ok(Expr::Lambda {
+        params,
+        body: Box::new(body),
     })
 }
 
