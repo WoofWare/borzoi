@@ -31,6 +31,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use borzoi_msbuild::observed::host_fs;
 use borzoi_msbuild::test_support::{ReadProbe, parse_fsproj_reads};
+use borzoi_oracle_harness::manifest::{self, Manifest};
 use common::{Oracle, SplitMix64, path_spelling};
 
 /// `PackageReference` and `FrameworkReference` are captured by the dependency
@@ -514,6 +515,67 @@ fn most_lists_are_clean() {
         tally.spelled,
         tally.rows,
         tally.spelled_apart
+    );
+}
+
+/// The cases of [`clean_generic_lists_match_msbuild`]'s sweep the pin covers.
+const PINNED_CASES: usize = 300;
+
+/// Every list of the first [`PINNED_CASES`] projects of the graded sweep's
+/// seed has its verdict ([`common::list_verdict`]) pinned in
+/// `generic_item_verdicts.txt`, so a change to what the tables answer moves a
+/// line in either direction. Each project is the document [`check`] hands
+/// both sides, under the path spelling it uses for that case. Pure Rust: the
+/// walk runs with an empty environment, and each project has no SDK, so no
+/// `dotnet` is asked anything. The graded sweep holds a line that is exact to
+/// MSBuild, unless MSBuild rejects the project.
+#[test]
+fn every_lists_verdict_is_pinned() {
+    let mut rng = SplitMix64(0x6e5e_71c5);
+    let mut pins = Vec::new();
+    for case in 0..PINNED_CASES {
+        let (xml, _) = project(&mut rng);
+        let xml = with_path_item(&xml);
+        let dir = tempfile::tempdir().unwrap();
+        let path = host_fs::canonicalize(dir.path())
+            .unwrap()
+            .join("proj/p.fsproj");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &xml).unwrap();
+        std::fs::write(path.with_file_name("items.props"), IMPORTED).unwrap();
+        // [`check`] counts the case before it picks the spelling.
+        let spelling = path_spelling::SPELLINGS[(case + 1) % path_spelling::SPELLINGS.len()];
+        let path = path_spelling::respell(&path, spelling);
+        let probe = ReadProbe {
+            properties: Vec::new(),
+            item_types: ITEM_TYPES.iter().map(|t| (*t).to_owned()).collect(),
+            targets: Vec::new(),
+            execute: None,
+        };
+        let (_, reads) = parse_fsproj_reads(
+            &borzoi_msbuild::ProjectFile::read(&path, &borzoi_msbuild::observed::Observer::new())
+                .expect("the project reads back from its full path"),
+            &HashMap::new(),
+            &HashMap::new(),
+            None,
+            None,
+            None,
+            &probe,
+        )
+        .unwrap();
+        for item_type in ITEM_TYPES {
+            pins.push((
+                format!("case {case:04} {item_type}"),
+                common::list_verdict(&reads.items[item_type]),
+            ));
+        }
+    }
+    manifest::check(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/manifests/generic_item_verdicts.txt"),
+        &Manifest::from_keyed(pins).expect("well-formed entries"),
+        "BORZOI_UPDATE_MANIFESTS=1 nix develop -c cargo test -p borzoi-msbuild --test all \\\n    \
+         fsproj_generic_items_generative_diff::every_lists_verdict_is_pinned",
     );
 }
 
